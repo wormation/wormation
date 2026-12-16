@@ -1,6 +1,9 @@
 <link rel="stylesheet" href="{{{uiRootPath}}}/css/site.css">
 <link rel="stylesheet" href="{{{uiRootPath}}}/css/muench-dev.css">
 <link rel="stylesheet" href="{{{uiRootPath}}}/css/branding.css">
+<link rel="stylesheet" href="{{{uiRootPath}}}/css/layout.css">
+<link rel="stylesheet" href="{{{uiRootPath}}}/css/search.css">
+<script defer src="{{{uiRootPath}}}/js/search.js"></script>
 <link rel="icon" type="image/svg+xml" href="{{{uiRootPath}}}/img/wormation-favicon.svg">
 <script>
   (() => {
@@ -9,6 +12,9 @@
       const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
       const theme = saved === 'dark' || saved === 'light' ? saved : (prefersDark ? 'dark' : 'light');
       document.documentElement.setAttribute('data-theme', theme);
+      if (localStorage.getItem('wormation-docs-width') === 'full') {
+        document.documentElement.dataset.docsWidth = 'full';
+      }
     } catch (_) {}
   })();
 </script>

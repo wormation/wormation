@@ -8,6 +8,7 @@
   "devDependencies": {
     "@antora/cli": "3.2.3",
     "@antora/site-generator": "3.2.3",
-    "mermaid": "12.4.1"
+    "mermaid": "12.4.1",
+    "parse5": "8.1.1"
   }
 }

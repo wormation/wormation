@@ -1,17 +1,11 @@
 /* Use Antora's collapse state for top-level sections, which the theme
    normally displays as permanently open headings. */
-@media (min-width: 1200px) {
-  .nav-container:has(.nav-item[data-depth="1"] > .nav-item-toggle[aria-expanded]) {
-    width: 16.5rem;
-  }
-}
-
 .nav-panel-menu.is-active .nav-menu:has(.nav-item-toggle[aria-expanded]) > .nav-menu-toggle {
   inline-size: 1.75rem;
   block-size: 1.75rem;
   margin-inline-end: 0.35rem;
   background-size: 1rem;
-  visibility: visible;
+  visibility: inherit;
   cursor: pointer;
 }
 
@@ -45,11 +39,9 @@
   content: none;
 }
 
-.nav-menu .nav-item[data-depth="1"] > .nav-item-toggle[aria-expanded] {
+.nav-menu .nav-item[data-depth] > .nav-item-toggle[aria-expanded] {
   display: grid;
   place-items: center;
-  inset-block-start: 0.25rem;
-  inset-inline-end: 0.35rem;
   inline-size: 1.75rem;
   block-size: 1.75rem;
   margin: 0;
@@ -60,7 +52,12 @@
   cursor: pointer;
 }
 
-.nav-menu .nav-item[data-depth="1"] > .nav-item-toggle::before {
+.nav-menu .nav-item[data-depth="1"] > .nav-item-toggle[aria-expanded] {
+  inset-block-start: 0.25rem;
+  inset-inline-end: 0.35rem;
+}
+
+.nav-menu .nav-item-toggle[aria-expanded]::before {
   content: "";
   inline-size: 0.44rem;
   block-size: 0.44rem;
@@ -69,7 +66,7 @@
   transform: rotate(-45deg);
 }
 
-.nav-menu .nav-item[data-depth="1"] > .nav-item-toggle:focus-visible {
+.nav-menu .nav-item-toggle:focus-visible {
   outline: 2px solid var(--nav-active-border);
   outline-offset: 1px;
 }
@@ -94,4 +91,33 @@
 
 .nav-menu .nav-item[data-depth="1"] > .nav-item-toggle[aria-expanded="false"] ~ .nav-list {
   display: none;
+}
+
+/* Align each nested toggle with its label, independently of the expanded list. */
+.nav-menu .nav-item[data-depth="1"] .nav-item:has(> .nav-item-toggle + .nav-text) {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  align-items: center;
+}
+
+.nav-menu .nav-item[data-depth="1"] .nav-item > .nav-item-toggle {
+  position: static;
+  justify-self: center;
+}
+
+.nav-menu .nav-item[data-depth="1"] .nav-item > .nav-item-toggle + .nav-text {
+  margin: 0;
+  font-size: .86rem;
+  line-height: 1.35;
+}
+
+.nav-menu .nav-item-toggle ~ .nav-list { grid-column: 1 / -1; }
+
+@media (min-width: 1024px) {
+  .nav-menu .nav-item[data-depth="1"]:has(> .nav-item-toggle) { margin-block-start: .15rem; }
+  .nav-menu .nav-item[data-depth="1"] > .nav-item-toggle + .nav-text { min-block-size: 1.9rem; }
+  .nav-menu .nav-item[data-depth="1"] > .nav-item-toggle[aria-expanded] { inset-block-start: .075rem; }
+  .nav-menu .nav-item[data-depth="1"]:has(> .nav-item-toggle) > .nav-list > .nav-item > .nav-link {
+    padding-block: .24rem;
+  }
 }

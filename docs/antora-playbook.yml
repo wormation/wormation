@@ -41,6 +41,12 @@ ui:
       contents: ../admin-ui/src/assets/brand/wormation-logo-dark.svg
     - path: css/branding.css
       contents: ./ui/css/branding.css
+    - path: css/layout.css
+      contents: ./ui/css/layout.css
+    - path: css/search.css
+      contents: ./ui/css/search.css
+    - path: js/search.js
+      contents: ./ui/js/search.js
     - path: partials/head-styles.hbs
       contents: ./ui/partials/head-styles.hbs
     - path: partials/header-content.hbs

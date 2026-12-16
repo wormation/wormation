@@ -6,6 +6,17 @@
         <img src="{{{uiRootPath}}}/img/wormation-logo-dark.svg" alt="{{site.title}}" width="147" height="32" class="brand-wordmark brand-wordmark-dark">
         <span class="brand-logo-sub">provided by muench.dev</span>
       </a>
+      {{#if page.componentVersion}}
+      <button type="button" class="docs-search-trigger" aria-label="Search docs" aria-haspopup="dialog"
+        aria-controls="docs-search" aria-keyshortcuts="Control+k Meta+k" hidden>
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <circle cx="10.5" cy="10.5" r="7"></circle>
+          <path d="m16 16 5 5"></path>
+        </svg>
+        <span>Search docs</span>
+        <kbd>Ctrl K</kbd>
+      </button>
+      {{/if}}
       <button class="navbar-burger" aria-controls="topbar-nav" aria-expanded="false" aria-label="Toggle main menu">
         <span></span>
         <span></span>
@@ -47,3 +58,16 @@
     </div>
   </nav>
 </header>
+{{#if page.componentVersion}}
+<dialog id="docs-search" aria-label="Search documentation" data-home="{{relativize page.componentVersion.url}}">
+  <div class="search-bar">
+    <input type="search" placeholder="Search docs…" aria-label="Search docs" autocomplete="off" maxlength="120" autofocus>
+    <button type="button" aria-label="Close search">Esc</button>
+  </div>
+  <div class="search-info">
+    <span>Wormation {{page.componentVersion.displayVersion}}</span>
+    <span role="status"></span>
+  </div>
+  <div class="search-results"></div>
+</dialog>
+{{/if}}
