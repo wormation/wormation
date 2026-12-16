@@ -19,6 +19,27 @@ struct Trace {
 }
 static TRACE: Mutex<Option<Trace>> = Mutex::new(None);
 
+pub(super) fn tls_client(url: &mut reqwest::Url) -> Option<reqwest::Client> {
+    let address = std::env::var("WORMATION_PILOT_TLS").ok()?;
+    if url.origin().ascii_serialization() != format!("https://{address}") {
+        return None;
+    }
+    if std::env::var("WORMATION_PILOT_BIND").as_deref() == Ok("127.0.0.1") {
+        url.set_host(Some("127.0.0.1")).unwrap();
+    }
+    let pem = std::fs::read(std::env::var_os("WORMATION_PILOT_CERT").unwrap()).unwrap();
+    Some(
+        reqwest::Client::builder()
+            .tls_certs_only([reqwest::Certificate::from_pem(&pem).unwrap()])
+            .timeout(std::time::Duration::from_secs(5))
+            .no_proxy()
+            .retry(reqwest::retry::never())
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap(),
+    )
+}
+
 static SCOPED: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
 pub(super) async fn scoped_request(mut req: reqwest::Request) -> Result<reqwest::Response, String> {
@@ -443,10 +464,13 @@ async fn installed_pilot_requests(pool: PgPool) {
         };
         let kind = &v.kinds[0];
         let recipe = v.credential_recipes.keys().next().unwrap();
+        let tls = std::env::var("WORMATION_PILOT_TLS")
+            .ok()
+            .filter(|_| !capacities);
         let host = if capacities {
             "api.capacities.io"
         } else {
-            "postiz.example:9443"
+            tls.as_deref().unwrap_or("postiz.example:9443")
         };
         let activate = async |grant: bool| {
             let types: Vec<_> = grant.then(|| recipe.clone()).into_iter().collect();
@@ -499,7 +523,7 @@ async fn installed_pilot_requests(pool: PgPool) {
         )
         .await
         .unwrap();
-        for (n, mode) in [
+        let mut cases = vec![
             (0, "ok"),
             (1, "ok"),
             (15, "ok"),
@@ -509,8 +533,43 @@ async fn installed_pilot_requests(pool: PgPool) {
             (1, "lost"),
             (16, "mixed"),
             (16, "stop"),
+            (1, "cancelled"),
             (1, "revoked"),
-        ] {
+        ];
+        if tls.is_some() {
+            cases = vec![
+                (1, "denied"),
+                (1, "ok"),
+                (1, "lost"),
+                (1, "redirect"),
+                (1, "cancelled"),
+                (1, "revoked"),
+            ];
+        }
+        for (n, mode) in cases {
+            if let Some(address) = &tls
+                && mode == "ok"
+            {
+                use wormation_db::plugin_network::{self, Change, Rule};
+                let ip = address
+                    .parse::<std::net::SocketAddrV4>()
+                    .unwrap()
+                    .ip()
+                    .to_owned();
+                assert!(ip.is_private());
+                let rule = Rule {
+                    cidr: format!("{ip}/32"),
+                    description: "TLS fixture".into(),
+                    enabled: true,
+                    revision: Uuid::new_v4(),
+                };
+                assert!(matches!(
+                    plugin_network::change(&pool, TENANT, owner, None, Some(&rule))
+                        .await
+                        .unwrap(),
+                    Change::Saved(_)
+                ));
+            }
             let run = queue::enqueue(
                 &pool,
                 TENANT,
@@ -550,6 +609,10 @@ async fn installed_pilot_requests(pool: PgPool) {
                 mode,
                 ..Default::default()
             });
+            let cancellation = tokio_util::sync::CancellationToken::new();
+            if mode == "cancelled" {
+                cancellation.cancel();
+            }
             let result = node
                 .execute(NodeContext {
                     node_id: "write",
@@ -565,14 +628,18 @@ async fn installed_pilot_requests(pool: PgPool) {
                     resumed: false,
                     credentials: &account,
                     collect_item_errors: mode == "mixed",
-                    cancellation: Default::default(),
+                    cancellation,
                     node_outputs: None,
                     lineage: None,
                     ai: None,
                 })
                 .await;
             let trace = TRACE.lock().unwrap().take().unwrap();
-            let expected = if mode == "revoked" || (!capacities && n != 1) {
+            // The independent TLS server asserts its own request counts.
+            let expected = if tls.is_some()
+                || matches!(mode, "revoked" | "cancelled")
+                || (!capacities && n != 1)
+            {
                 (0, 0)
             } else if matches!(mode, "wrong" | "oversize") {
                 (1, 0)

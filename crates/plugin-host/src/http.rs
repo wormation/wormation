@@ -164,6 +164,12 @@ impl Network {
         let encoded = credential
             .map(|credential| apply_http_credential(&mut request, credential))
             .transpose()?;
+        // The private pilot uses a short-lived CA, never the system trust
+        // store. Keep the production destination and range checks above.
+        #[cfg(test)]
+        let fixture = super::pilots::tls_client(request.url_mut());
+        #[cfg(test)]
+        let client = fixture.as_ref().unwrap_or(client);
         #[cfg(test)]
         if request.url().host_str() == Some("scoped.example") {
             return Ok((super::pilots::scoped_request(request).await?, encoded));
