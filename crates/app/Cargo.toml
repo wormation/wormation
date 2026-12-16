@@ -10,7 +10,7 @@ publish.workspace = true
 chrono.workspace = true
 wormation-db.workspace = true
 wormation-queue.workspace = true
-wormation-credentials.workspace = true
+wormation-credentials = { workspace = true, features = ["external"] }
 reqwest.workspace = true
 anyhow.workspace = true
 base64.workspace = true

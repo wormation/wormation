@@ -98,6 +98,7 @@ async fn pagination_and_download_failures_are_bounded() {
                     break;
                 }
             }
+            let reply = reply.replacen("\r\n", "\r\nConnection: close\r\n", 1);
             stream
                 .write_all(format!("HTTP/1.1 {reply}").as_bytes())
                 .await
