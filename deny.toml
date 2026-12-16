@@ -37,5 +37,3 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# Pinned candidate until crates.io publication.
-allow-git = ["https://github.com/wormation/plugin-sdk"]

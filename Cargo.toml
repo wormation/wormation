@@ -38,7 +38,7 @@ wormation-mcp = { path = "crates/mcp" }
 wormation-ai = { path = "crates/ai" }
 wormation-assistant = { path = "crates/assistant" }
 wormation-worker = { path = "crates/worker" }
-wormation-plugin-sdk = { version = "=0.1.0", git = "https://github.com/wormation/plugin-sdk", rev = "2b893f1a398250a13107530b93f6a823414d465b" }
+wormation-plugin-sdk = "=0.1.0"
 wormation-plugin-host = { path = "crates/plugin-host" }
 wormation-integrations = { path = "crates/integrations" }
 
