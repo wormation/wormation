@@ -6,6 +6,7 @@
 ** xref:security.adoc[]
 ** xref:wormationctl.adoc[]
 ** xref:deployment.adoc[]
+** xref:health-checks.adoc[]
 ** xref:queue-backends.adoc[]
 ** xref:backup-restore.adoc[]
 ** xref:licenses.adoc[]

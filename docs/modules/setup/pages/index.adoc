@@ -18,6 +18,7 @@ Install a release with Docker, then sign in and verify the worker.
 
 * xref:wormationctl.adoc[]
 * xref:deployment.adoc[]
+* xref:health-checks.adoc[]
 * xref:queue-backends.adoc[]
 * xref:backup-restore.adoc[]
 * xref:licenses.adoc[]

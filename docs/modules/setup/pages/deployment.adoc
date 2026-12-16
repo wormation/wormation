@@ -11,7 +11,8 @@ in one process. It accepts the usual server and worker environment variables. Le
 `all` to run the API separately, and start as many `wormation-worker` processes as needed.
 Co-located runs use the same queue configuration. PostgreSQL is the default.
 See xref:setup:queue-backends.adoc[] for Valkey, Redis and Kafka, connection budgets,
-readiness checks and cutover instructions.
+readiness checks and cutover instructions. See xref:health-checks.adoc[] to monitor
+the API and workers with Uptime Kuma or another HTTP monitor.
 
 Installation administrators can open *Admin settings → Installation → Deployment environment*
 to look up supported environment variables and see their values on the serving API replica.

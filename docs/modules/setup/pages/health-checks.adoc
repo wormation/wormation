@@ -1,0 +1,89 @@
+= Health checks and monitoring
+
+Use `GET /readyz` to alert when Wormation cannot reach a required dependency.
+Monitor the API and workers separately: the API can return `200` even when
+no worker is running. Neither probe executes a flow.
+
+== Choose a probe
+
+Both endpoints accept HTTP GET requests without a Wormation token.
+
+[cols="1,2,3",options="header"]
+|===
+|Endpoint |Success |What it checks
+
+|`/readyz`
+|`200 OK` with an empty body
+|Checks PostgreSQL, the stored backend configuration and any required external
+queue or event broker. Returns `503 Service Unavailable` if a check fails or
+exceeds the one-second deadline. A draining worker also returns `503`.
+
+|`/healthz`
+|`200 OK` with the body `ok`
+|Checks that the process can answer HTTP requests. It can still succeed
+during a database or broker outage. Use it for liveness probes.
+|===
+
+== Check the addresses
+
+The API listens on `0.0.0.0:8080` by default (`WORMATION_LISTEN`).
+From the API host, try:
+
+[source,shell]
+----
+curl -i http://127.0.0.1:8080/readyz
+curl -i http://127.0.0.1:8080/healthz
+----
+
+Workers serve both probes on their optional metrics listener. To enable it
+for a monitor on the same host, start the worker with
+`WORMATION_WORKER_METRICS_LISTEN=127.0.0.1:9091` and run:
+
+[source,shell]
+----
+curl -i http://127.0.0.1:9091/readyz
+----
+
+For a monitor on the same Docker Compose network, set
+`WORMATION_WORKER_METRICS_LISTEN: "0.0.0.0:9091"` under the `worker` service's
+`environment` and recreate the worker. Keep this port internal because it also
+serves `/metrics`. Use the Compose service names below: `127.0.0.1` inside
+the monitor container points to the monitor itself.
+
+== Configure Uptime Kuma
+
+. Select *Add New Monitor* and choose *HTTP(s)*.
+. Name the monitor `Wormation API` and enter `http://server:8080/readyz`
+  for a monitor on the Compose network. Otherwise, use the API address
+  reachable from Uptime Kuma.
+. Choose `GET`, accept status `200` and leave authentication disabled.
+  Use a status check rather than a keyword check because the body is empty.
+. As a starting point, set the heartbeat interval to 60 seconds, the request
+  timeout to 5 seconds and retries to 3. Save the monitor.
+. Repeat for `Wormation worker` using `http://worker:9091/readyz`.
+  To detect a single failed replica, target each worker individually rather
+  than checking a load-balanced address.
+
+== Route probes through nginx
+
+The stock Admin UI proxy does not forward these paths. If the monitor cannot
+reach the API directly, add exact matches to the nginx `server` block that
+serves the monitored hostname. This example assumes nginx can resolve the
+Compose service `server`.
+
+[source,nginx]
+----
+location = /readyz {
+    proxy_pass http://server:8080;
+}
+
+location = /healthz {
+    proxy_pass http://server:8080;
+}
+----
+
+Run `curl -i https://wormation.example.com/readyz` with your hostname from
+the monitor's network. If you see `200` with HTML, the proxy served the Admin
+UI instead of the probe. Check the routing before relying on the monitor.
+If `/healthz` returns `ok` but `/readyz` returns `503`, check the process
+logs and the xref:queue-backends.adoc[queue and event backend configuration].
