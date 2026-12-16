@@ -45,7 +45,7 @@ mkdir -p target/greeting-plugin/src
 ----
 
 Save this as `target/greeting-plugin/Cargo.toml`.
-The empty `[workspace]` makes this a standalone crate, and the relative dependency uses the SDK from this checkout.
+The empty `[workspace]` makes this a standalone crate. The dependency pins the same https://github.com/wormation/plugin-sdk[SDK] revision as the host.
 
 [source,toml]
 ----
@@ -59,7 +59,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 serde_json = "1"
-wormation-plugin-sdk = { path = "../../crates/plugin-sdk", features = ["guest"] }
+wormation-plugin-sdk = { version = "=0.1.0", git = "https://github.com/wormation/plugin-sdk", rev = "2b893f1a398250a13107530b93f6a823414d465b", features = ["guest"] }
 
 [workspace]
 ----

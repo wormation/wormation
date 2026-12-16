@@ -9227,11 +9227,13 @@ dependencies = [
  "wormation-db",
  "wormation-nodes",
  "wormation-observability",
+ "wormation-plugin-sdk",
 ]
 
 [[package]]
 name = "wormation-plugin-sdk"
-version = "0.26.0"
+version = "0.1.0"
+source = "git+https://github.com/wormation/plugin-sdk?rev=2b893f1a398250a13107530b93f6a823414d465b#2b893f1a398250a13107530b93f6a823414d465b"
 dependencies = [
  "serde_json",
  "wit-bindgen 0.64.0",

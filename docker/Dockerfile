@@ -48,7 +48,6 @@ RUN cargo chef cook --release --locked --target wasm32-wasip2 -p wormation-code-
 # Only these workspace members participate in the guest build.
 COPY Cargo.toml Cargo.lock ./
 COPY crates/expr crates/expr
-COPY crates/plugin-sdk crates/plugin-sdk
 COPY examples/plugins/code examples/plugins/code
 RUN cargo build --release --locked --target wasm32-wasip2 -p wormation-code-plugin
 

@@ -32,10 +32,7 @@ pub mod installer;
 mod telemetry;
 pub mod tenant;
 
-wasmtime::component::bindgen!({
-    path: "../plugin-sdk/wit",
-    world: "plugin",
-});
+include!(concat!(env!("OUT_DIR"), "/current.rs"));
 
 use bindings::PreparedPlugin;
 use wormation::node::{host, types};

@@ -50,7 +50,7 @@ sequenceDiagram
 == Nodes
 
 Built-in nodes are Rust implementations of the `Node` trait in `crates/nodes`.
-Custom nodes are WASM components implementing the `plugin` world in the `wormation:node` WIT package from `crates/plugin-sdk/wit`.
+Custom nodes are WASM components implementing the `plugin` world in the `wormation:node` WIT package from https://github.com/wormation/plugin-sdk[the pinned plugin SDK].
 
 == The gRPC API
 

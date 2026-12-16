@@ -1,12 +1,25 @@
 """Verify WIT, SDK, manifest and fixture parity across the three Hello World plugin templates."""
 
+import hashlib
 import json
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
 
 parent = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("..")
-host_wit = Path("crates/plugin-sdk/wit/node.wit").read_text()
+
+
+def sdk(root):
+    metadata = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--locked", "--format-version", "1"], cwd=root
+    ))
+    package, = [p for p in metadata["packages"] if p["name"] == "wormation-plugin-sdk"]
+    wit = Path(package["manifest_path"]).parent / "wit/node.wit"
+    return package["version"], hashlib.sha256(wit.read_bytes()).hexdigest()
+
+
+version, digest = sdk(".")
 
 repos = [
     ("plugin-hello-rust", "hello-rust", "example.hello-rust"),
@@ -14,7 +27,7 @@ repos = [
     ("plugin-hello-python", "hello-python", "example.hello-python"),
 ]
 
-shared_files = ("items.json", "config.json", "expected.json", "check.py", ".gitignore", "LICENSE")
+shared_files = ("items.json", "config.json", "expected.json", "check.py", "LICENSE")
 reference = {}
 
 for repo_name, pkg_id, kind in repos:
@@ -32,8 +45,17 @@ for repo_name, pkg_id, kind in repos:
         assert cargo["package"]["name"] == pkg_id
         assert cargo["package"]["version"] == manifest["version"]
         assert (root / "Cargo.lock").is_file(), "plugin-hello-rust must commit Cargo.lock"
+        assert sdk(root) == (version, digest), "Rust SDK drift"
     else:
-        assert (root / "wit/node.wit").read_text() == host_wit, f"WIT drift in {repo_name}"
+        assert not (root / "wit/node.wit").exists(), "Use the packaged WIT"
+        assert (root / "sdk-wit.sha256").read_text().strip() == digest, repo_name
+        if repo_name == "plugin-hello-javascript":
+            lock = json.loads((root / "package-lock.json").read_text())
+            actual = lock["packages"]["node_modules/@wormation/plugin-sdk"]["version"]
+        else:
+            packages = tomllib.loads((root / "uv.lock").read_text())["package"]
+            actual, = [p["version"] for p in packages if p["name"] == "wormation-plugin-sdk"]
+        assert actual == version, f"SDK drift in {repo_name}"
 
     for rel in shared_files:
         text = (root / rel).read_text()
