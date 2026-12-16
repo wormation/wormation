@@ -26,3 +26,23 @@ transport connects to a temporary loopback HTTPS server. The server verifies
 that a lost reply never triggers a retry and that redirects are not followed.
 To exercise the LAN interface itself, pass its local RFC1918 IPv4 address as
 the only argument. This binds the fixture on that interface instead.
+
+## Rehearse a cutover
+
+Build the server and worker, then build `plugin.wasm`, `clock.wasm` and
+`clock.wormation-plugin` in the Rust Hello template. Run from the core root:
+
+```sh
+export WORMATION_RUST_TEMPLATE="$PWD/../_plugins/plugin-hello-rust"
+cargo test --locked -p wormation-worker --lib pinned_runs_survive_plugin_upgrade -- --include-ignored
+python3 crates/plugin-host/fixtures/cutover.py "$WORMATION_RUST_TEMPLATE" \
+  plugin-hello-rust@v1.2.0 plugin-hello-javascript@v1.2.0 plugin-hello-python@v1.2.0
+```
+
+The worker test uses the development PostgreSQL test harness. The Python
+rehearsal starts its own disposable `postgres:18` container, serves only on
+loopback and uses `admin-ui/node_modules/.bin/buf`. It exercises the API
+before and after activation, restores a pre-activation dump into a second
+database, and checks admission and execution again. Omit the optional
+`repository@tag` arguments to skip download checks with `gh` and the
+sibling `plugin-release-action` checkout.

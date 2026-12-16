@@ -6,7 +6,7 @@ In the Admin UI, open *Admin settings → Plugins → Development* for starter r
 copyable build and release commands, and public and private distribution instructions.
 This reference covers the component interface, language templates, and installation options.
 
-A plugin is a WebAssembly component implementing the `plugin` world in
+By default a plugin is a WebAssembly component implementing the `plugin` world in
 https://github.com/wormation/plugin-sdk/blob/main/wit/node.wit[`wormation/plugin-sdk`]
 (`wormation:node@0.2.0`). A component can export
 several node types. A node declares its editor fields, input and output ports, and
@@ -20,6 +20,44 @@ When rebuilding, regenerate bindings from the new WIT and update namespace refer
 in Rust (`guest::wormation` and `guest::exports::wormation`), Python
 (`wit.imports.wormation` and `wit.exports.wormation`) or JavaScript
 (`wormation:node/host@0.2.0`). Publish rebuilt packages under a new manifest version.
+
+== Opt in to protocol 0.3
+
+SDK 0.2.0 adds the separate
+https://github.com/wormation/plugin-sdk/blob/v0.2.0/wit-v3/node.wit[`plugin-v3` world].
+Keep the default world for Wormation 0.26 and 0.27. For the new world,
+upgrade the packer, CI verifier, server and all workers. Follow the
+xref:marketplace:plugins.adoc[activation and rollback instructions] before
+installing a package.
+
+[cols="1,2,2",options="header"]
+|===
+|Language |Guest bindings |Build selection
+|Rust |`wormation_plugin_sdk::guest_v3` |Enable `guest-v3` and use `export_v3!`.
+|JavaScript |`@wormation/plugin-sdk/v3` |Use `witV3Path` from `@wormation/plugin-sdk/build` and `--world-name plugin-v3`.
+|Python |`wormation_plugin_sdk.v3.guest` |Use `wit_v3_path()` and `-w plugin-v3`.
+|===
+
+For example, a clock node reads UTC milliseconds during execution and
+returns an item for each input, with its source port and index. Set the
+same retry policy and capabilities on its descriptor and in the manifest:
+
+[source,toml]
+----
+id = "clock"
+version = "1.0.0"
+protocol = "0.3.0"
+kinds = ["example.clock"]
+
+[execution."example.clock"]
+automatic_retry = false
+requires = ["clock"]
+----
+
+The host rejects a mismatch at pack time. See
+xref:development:manifest.adoc[manifest capabilities] for batch windows,
+file transfers and Approval notifications. Grants belong to an installation,
+not the SDK or the component.
 
 == Build and run the example
 
