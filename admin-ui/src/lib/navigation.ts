@@ -1,5 +1,5 @@
 import { Activity, Braces, Building2, ClipboardCheck, GitBranch, History, KeyRound, MessageSquare, Package, Palette, Plug, Server, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Table2, Terminal, Ticket, Users, Vault, Workflow, type LucideIcon } from '@lucide/vue'
-import { Scale, ScrollText } from '@lucide/vue'
+import { Network, Scale, ScrollText } from '@lucide/vue'
 import type { RouteComponent } from 'vue-router'
 
 import type { useAuthStore } from '@/stores/auth'
@@ -40,6 +40,7 @@ export const adminSettingsSections = [
   { path: 'changelog', label: 'Changelog', icon: ScrollText, access: 'installationAdmin', component: () => import('@/views/ChangelogView.vue') },
   { path: 'workers', label: 'Workers', icon: Server, access: 'installationAdmin', component: () => import('@/views/WorkersView.vue') },
   { path: 'tenants', label: 'Tenants', icon: Building2, access: 'installationAdmin', component: () => import('@/views/TenantsView.vue') },
+  { path: 'network-access', label: 'Network access', icon: Network, access: 'installationAdmin', component: () => import('@/views/NetworkAccessView.vue') },
   { path: 'deployment-environment', label: 'Deployment environment', icon: Terminal, access: 'installationAdmin', component: () => import('@/views/DeploymentEnvironmentView.vue') },
   { path: 'appearance', label: 'Platform appearance', icon: Palette, access: 'installationAdmin', component: () => import('@/views/PlatformAppearanceView.vue') },
 ] as const satisfies readonly AdminSettingsSection[]

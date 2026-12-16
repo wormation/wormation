@@ -1,5 +1,6 @@
 mod environment;
 pub(super) mod logo;
+mod network;
 mod schemes;
 
 use std::time::Duration;
@@ -42,6 +43,27 @@ impl SystemApi {
 
 #[tonic::async_trait]
 impl SystemService for SystemApi {
+    async fn list_plugin_network_rules(
+        &self,
+        req: Request<pb::ListPluginNetworkRulesRequest>,
+    ) -> Result<Response<pb::ListPluginNetworkRulesResponse>, Status> {
+        network::list(&self.pool, req).await.map(Response::new)
+    }
+
+    async fn save_plugin_network_rule(
+        &self,
+        req: Request<pb::SavePluginNetworkRuleRequest>,
+    ) -> Result<Response<pb::SavePluginNetworkRuleResponse>, Status> {
+        network::save(&self.pool, req).await.map(Response::new)
+    }
+
+    async fn delete_plugin_network_rule(
+        &self,
+        req: Request<pb::DeletePluginNetworkRuleRequest>,
+    ) -> Result<Response<pb::DeletePluginNetworkRuleResponse>, Status> {
+        network::delete(&self.pool, req).await.map(Response::new)
+    }
+
     async fn get_update_status(
         &self,
         req: Request<pb::GetUpdateStatusRequest>,

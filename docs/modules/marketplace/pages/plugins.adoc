@@ -1,5 +1,29 @@
 = Install and manage plugins
 
+== Allow an internal HTTPS service
+
+Installed plugins can use public destinations by default. A hostname approval
+or credential does not by itself allow access to the worker's private network.
+Upgrade the server and all workers before enabling rules. Older workers still
+block private addresses. Each worker needs DNS, routing and a trusted TLS
+certificate chain for the destination.
+
+. Approve the plugin and its destination or Service URL as usual.
+. As installation administrator open *Admin settings → Network access*.
+  Choose the tenant and *Add range*.
+. Enter a single address such as `192.168.110.26` (`/32`) or a subnet such as
+  `192.168.110.0/24`. Add an optional description and choose *Save range*.
+  Enable up to 32 RFC 1918 IPv4 or unique-local IPv6 addresses or networks.
+. Test the credential and run the node. All installed plugins in the tenant
+  share the allowlist, including new installations and upgrades.
+
+Rules do not restrict existing public access or authorize additional hostnames.
+They do not apply to OAuth token requests, built-in nodes or development links.
+Disable or delete a rule to withdraw private access for subsequent invocations,
+including queued runs. A running invocation may finish. Upgrades and reinstalls
+keep the same network access. Check for overlapping entries before revoking
+access. Earlier plugin-specific rules are imported disabled for review.
+
 == Marketplace and private sources
 
 Check *Source* under each repository in search results and *Versions* to distinguish identical paths on different instances.
@@ -46,11 +70,14 @@ Choose *Preview* on the exact tag. Compare signature, component and bundle hashe
 exports and permissions. Confirm any source change and choose *Install version* within 15 minutes.
 After installation, review optional permissions and choose *Enable* to add the nodes to the palette.
 Choose *Not now* to leave the version disabled until you enable it in *Manage capabilities*. *Check for updates*
-uses only the recorded source. Replace the node in a draft, reconnect, test and publish.
+uses only the recorded source. If you installed a prerelease, *Include prereleases*
+is selected automatically, even for a tag like `v0.1.0` marked as a prerelease by the source.
+Replace the node in a draft, reconnect, test and publish.
 Roll back by republishing with the retained version. Execution uses local package bytes.
 
 *Outdated* shows a newer installed version of the same package (including disabled
 versions and prereleases) or a newer stable release listed by the recorded source.
+For an installed prerelease, it also shows newer prereleases from that source.
 An available release still needs review. If the check is incomplete or unavailable,
 retry with *Check for updates*. These checks never change a flow's pinned version.
 

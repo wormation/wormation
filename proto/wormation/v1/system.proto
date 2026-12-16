@@ -6,6 +6,9 @@ import "google/protobuf/empty.proto";
 
 // Installation diagnostics and appearance settings.
 service SystemService {
+  rpc ListPluginNetworkRules(ListPluginNetworkRulesRequest) returns (ListPluginNetworkRulesResponse);
+  rpc SavePluginNetworkRule(SavePluginNetworkRuleRequest) returns (SavePluginNetworkRuleResponse);
+  rpc DeletePluginNetworkRule(DeletePluginNetworkRuleRequest) returns (DeletePluginNetworkRuleResponse);
   rpc CreateCustomColorScheme(CreateCustomColorSchemeRequest) returns (CreateCustomColorSchemeResponse);
   rpc UpdateCustomColorScheme(UpdateCustomColorSchemeRequest) returns (UpdateCustomColorSchemeResponse);
   rpc DeleteCustomColorScheme(DeleteCustomColorSchemeRequest) returns (DeleteCustomColorSchemeResponse);
@@ -31,6 +34,35 @@ service SystemService {
   // Requires an installation administrator session.
   rpc SetInstanceLogo(SetInstanceLogoRequest) returns (SetInstanceLogoResponse);
 }
+
+message PluginNetworkRule {
+  reserved 1, 2, 3;
+  bool enabled = 4;
+  // Empty only for creation.
+  string revision = 5;
+  string cidr = 6;
+  string description = 7;
+}
+message ListPluginNetworkRulesRequest {
+  string tenant_id = 1;
+}
+message ListPluginNetworkRulesResponse {
+  reserved 1;
+  repeated PluginNetworkRule rules = 2;
+}
+message SavePluginNetworkRuleRequest {
+  string tenant_id = 1;
+  PluginNetworkRule rule = 2;
+  reserved 3;
+}
+message SavePluginNetworkRuleResponse {
+  PluginNetworkRule rule = 1;
+}
+message DeletePluginNetworkRuleRequest {
+  string tenant_id = 1;
+  string revision = 2;
+}
+message DeletePluginNetworkRuleResponse {}
 
 message GetChangelogRequest {}
 

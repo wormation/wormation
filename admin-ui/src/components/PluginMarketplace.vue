@@ -185,7 +185,7 @@ async function updates(origin: PluginOrigin) {
     return
   }
   instanceId.value = origin.instanceId
-  prerelease.value = false
+  prerelease.value = origin.prerelease
   return versions(target)
 }
 defineExpose({ updates })

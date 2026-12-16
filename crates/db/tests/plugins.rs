@@ -2,6 +2,79 @@ use wormation_db::{DEFAULT_TENANT_ID, PgPool, Uuid, plugins};
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn network_access_is_tenant_owned_without_any_installations(pool: PgPool) {
+    use wormation_db::plugin_network::{self as network, Change, Rule};
+    let other: Uuid = sqlx::query_scalar(
+        "INSERT INTO tenants (slug,name) VALUES ('network-other','Other') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let tenant = DEFAULT_TENANT_ID;
+    let actor: Uuid = sqlx::query_scalar(
+        "INSERT INTO users(tenant_id,email,password_hash) VALUES($1,'network@test.invalid','unused') RETURNING id",
+    ).bind(tenant).fetch_one(&pool).await.unwrap();
+    let mut rule = Rule {
+        cidr: "192.168.110.0/24".into(),
+        description: "Internal services".into(),
+        enabled: true,
+        revision: Uuid::nil(),
+    };
+    assert!(network::enabled(&pool, tenant).await.unwrap().is_empty());
+    let Change::Saved(created) = network::change(&pool, tenant, actor, None, Some(&rule))
+        .await
+        .unwrap()
+    else {
+        panic!("create failed")
+    };
+    assert_eq!(
+        network::enabled(&pool, tenant).await.unwrap(),
+        [rule.cidr.clone()]
+    );
+    assert!(network::enabled(&pool, other).await.unwrap().is_empty());
+    assert!(matches!(
+        network::change(&pool, other, actor, Some(created.revision), None)
+            .await
+            .unwrap(),
+        Change::Conflict
+    ));
+    assert!(matches!(
+        network::change(&pool, tenant, actor, None, Some(&rule))
+            .await
+            .unwrap(),
+        Change::Conflict
+    ));
+    rule.enabled = false;
+    rule.cidr = "192.168.110.26/32".into();
+    let Change::Saved(edited) =
+        network::change(&pool, tenant, actor, Some(created.revision), Some(&rule))
+            .await
+            .unwrap()
+    else {
+        panic!("edit failed")
+    };
+    assert_eq!(edited.cidr, rule.cidr);
+    assert!(network::enabled(&pool, tenant).await.unwrap().is_empty());
+    assert!(matches!(
+        network::change(&pool, tenant, actor, Some(created.revision), Some(&rule))
+            .await
+            .unwrap(),
+        Change::Conflict
+    ));
+    assert!(matches!(
+        network::change(&pool, tenant, actor, Some(edited.revision), None)
+            .await
+            .unwrap(),
+        Change::Saved(_)
+    ));
+    assert!(network::list(&pool, tenant).await.unwrap().is_empty());
+    let count:i64=sqlx::query_scalar("SELECT count(*) FROM audit_events WHERE tenant_id=$1 AND actor_id=$2 AND action LIKE 'plugin.network.%'")
+        .bind(tenant).bind(actor).fetch_one(&pool).await.unwrap();
+    assert_eq!(count, 3);
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn removal_pages_match_the_locked_check(pool: PgPool) {
     let tenant = DEFAULT_TENANT_ID;
     let install = async |version: &str, secret: bool| {

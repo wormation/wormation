@@ -45,7 +45,7 @@ impl HttpOptions {
         let builder =
             reqwest::Client::builder().user_agent(concat!("wormation/", env!("CARGO_PKG_VERSION")));
         if self.deny_private_networks {
-            builder.dns_resolver(Arc::new(PublicOnlyResolver))
+            builder.dns_resolver(Arc::new(PublicOnlyResolver(Vec::new())))
         } else {
             builder
         }
@@ -869,19 +869,117 @@ fn describe(err: reqwest::Error) -> String {
     msg
 }
 
-/// DNS resolver that drops non-public addresses. Applies to redirects too.
-struct PublicOnlyResolver;
+/// An empty list retains the ordinary public-only policy.
+struct PublicOnlyResolver(Vec<ipnet::IpNet>);
+
+fn plugin_ranges(values: &[String]) -> Result<Vec<ipnet::IpNet>, &'static str> {
+    use ipnet::IpNet;
+    if !(1..=32).contains(&values.len()) {
+        return Err("Enter between 1 and 32 addresses or networks.");
+    }
+    let mut ranges = Vec::new();
+    for value in values {
+        let value = value.trim();
+        let net = value
+            .parse::<IpNet>()
+            .or_else(|_| value.parse::<IpAddr>().map(IpNet::from))
+            .map_err(|_| "Enter a valid IP address or CIDR network.")?;
+        if net.network() != net.addr() {
+            return Err("Use the network address for a CIDR range (host bits must be zero).");
+        }
+        let valid = match net {
+            IpNet::V4(v) => v.network().is_private() && v.broadcast().is_private(),
+            IpNet::V6(v) => v.prefix_len() >= 7 && v.network().is_unique_local(),
+        };
+        if !valid || !plugin_address(net.addr(), &[net]) {
+            return Err("Only private IPv4 and unique-local IPv6 ranges are allowed.");
+        }
+        if ranges.contains(&net) {
+            return Err("Remove duplicate addresses or networks.");
+        }
+        ranges.push(net);
+    }
+    Ok(ranges)
+}
+
+fn plugin_address(ip: IpAddr, ranges: &[ipnet::IpNet]) -> bool {
+    let ip = ip.to_canonical();
+    if ip == IpAddr::from([0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254]) {
+        return false;
+    }
+    is_public(ip) || ranges.iter().any(|net| net.contains(&ip))
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("destination blocked by network policy")]
+struct BlockedDestination;
+
+impl HttpOptions {
+    pub fn normalize_plugin_range(value: &str) -> Result<String, &'static str> {
+        Ok(plugin_ranges(&[value.to_owned()])?[0].to_string())
+    }
+
+    /// Dedicated to a single already-authorized origin. No redirects, ambient
+    /// proxies or connection reuse across policy snapshots.
+    pub fn plugin_client(url: &reqwest::Url, ranges: &[String]) -> Result<reqwest::Client, String> {
+        let ranges = plugin_ranges(ranges)?;
+        if url.scheme() != "https"
+            || url.port().is_some()
+            || url.host_str().is_none_or(|h| {
+                h.trim_matches(['[', ']'])
+                    .parse()
+                    .is_ok_and(|ip| !plugin_address(ip, &ranges))
+            })
+        {
+            return Err(Self::plugin_blocked(Some(url)));
+        }
+        Self {
+            deny_private_networks: true,
+        }
+        .client_builder()
+        .dns_resolver(Arc::new(PublicOnlyResolver(ranges)))
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| "could not initialize plugin HTTP client".to_owned())
+    }
+
+    pub const PLUGIN_DENIAL: &'static str = "Network access blocked";
+
+    pub fn plugin_blocked(url: Option<&reqwest::Url>) -> String {
+        // Never echo a request path, query, userinfo or the worker's DNS answers.
+        let host = url
+            .and_then(reqwest::Url::host_str)
+            .unwrap_or("this destination");
+        format!(
+            "{}: {host} resolves to a restricted IP range. Ask an installation administrator to check this tenant’s allowlist under Admin settings → Network access. Loopback, link-local and metadata addresses always stay blocked.",
+            Self::PLUGIN_DENIAL
+        )
+    }
+
+    pub fn plugin_error(error: reqwest::Error) -> String {
+        let mut cause = std::error::Error::source(&error);
+        while let Some(err) = cause {
+            if err.is::<BlockedDestination>() {
+                return Self::plugin_blocked(error.url());
+            }
+            cause = err.source();
+        }
+        "plugin HTTP request failed".into()
+    }
+}
 
 impl Resolve for PublicOnlyResolver {
     fn resolve(&self, name: Name) -> Resolving {
+        let ranges = self.0.clone();
         Box::pin(async move {
             let host = name.as_str().to_owned();
             let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
                 .await?
-                .filter(|a| is_public(a.ip()))
+                .filter(|a| plugin_address(a.ip(), &ranges))
                 .collect();
             if addrs.is_empty() {
-                return Err(format!("{host} resolves only to blocked (private) addresses").into());
+                return Err(BlockedDestination.into());
             }
             Ok(Box::new(addrs.into_iter()) as Addrs)
         })
@@ -919,6 +1017,89 @@ pub fn is_public(ip: IpAddr) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn plugin_ranges_are_private_and_canonical() {
+        let normalize = |items: &[&str]| {
+            super::plugin_ranges(&items.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+                .map(|nets| nets.iter().map(ToString::to_string).collect::<Vec<_>>())
+        };
+        assert_eq!(
+            normalize(&["192.168.110.26", "fd12::1"]).unwrap(),
+            ["192.168.110.26/32", "fd12::1/128"]
+        );
+        for value in [
+            "",
+            "0.0.0.0/0",
+            "127.0.0.1",
+            "169.254.169.254",
+            "10.0.0.0/7",
+            "192.168.110.26/24",
+            "172.16.0.0/11",
+            "::ffff:192.168.110.26",
+            "fd00:ec2::254",
+            "fe80::/10",
+            "fc00::/6",
+            "224.0.0.1",
+            "::1",
+            "8.8.8.8",
+        ] {
+            assert!(normalize(&[value]).is_err(), "{value}");
+        }
+        assert!(normalize(&[]).is_err());
+        assert!(normalize(&["10.1.1.1", "10.1.1.1/32"]).is_err());
+    }
+
+    #[test]
+    fn plugin_dns_filters_each_answer_and_rechecks_after_address_changes() {
+        let ranges = super::plugin_ranges(&[
+            "192.168.110.26".into(),
+            "172.16.0.0/12".into(),
+            "fc00::/7".into(),
+        ])
+        .unwrap();
+        let allowed = |s: &str| super::plugin_address(s.parse().unwrap(), &ranges);
+        for ip in [
+            "192.168.110.26",
+            "::ffff:192.168.110.26",
+            "172.16.0.0",
+            "172.31.255.255",
+            "172.32.0.0", // public; exceptions do not narrow ordinary access
+            "fd12::1",
+            "8.8.8.8",
+        ] {
+            assert!(allowed(ip), "{ip}");
+        }
+        for ip in [
+            "192.168.110.27",
+            "::ffff:192.168.110.27",
+            "192.168.110.25",
+            "fd00:ec2::254",
+            "::ffff:169.254.169.254",
+            "::1",
+            "fe80::1",
+        ] {
+            assert!(!allowed(ip), "{ip}");
+        }
+        assert!(!super::plugin_address(
+            "192.168.110.26".parse().unwrap(),
+            &[]
+        ));
+    }
+
+    #[tokio::test]
+    async fn private_exception_does_not_authorize_localhost() {
+        let url = reqwest::Url::parse("https://localhost/secret-path?token=hidden").unwrap();
+        let client = super::HttpOptions::plugin_client(&url, &["10.0.0.0/8".into()]).unwrap();
+        let err = client.get(url).send().await.unwrap_err();
+        let message = super::HttpOptions::plugin_error(err);
+        assert!(
+            message.contains("localhost resolves to a restricted IP range"),
+            "{message}"
+        );
+        assert!(message.contains("Admin settings → Network access"));
+        assert!(!message.contains("secret-path") && !message.contains("hidden"));
+    }
+
     use axum::Router;
     use axum::http::StatusCode;
     use axum::routing::{get, post};

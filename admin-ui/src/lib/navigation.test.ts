@@ -12,7 +12,7 @@ const viewerLinks = ['/flows', '/library', '/tables']
 const operatorLinks = [...viewerLinks, '/chat', '/executions', '/approvals']
 const editorLinks = [...operatorLinks, '/credentials', '/environments']
 const tenantSections = ['team', 'tenant-profile', 'retention', 'plugins', 'environment-variables', 'git-sync', 'workflow-endpoints', 'flow-assistant', 'oauth-apps', 'secret-managers']
-const installationSections = ['authentication', 'system', 'changelog', 'workers', 'tenants', 'deployment-environment', 'appearance']
+const installationSections = ['authentication', 'system', 'changelog', 'workers', 'tenants', 'network-access', 'deployment-environment', 'appearance']
 
 describe('role-aware navigation', () => {
   it.each([

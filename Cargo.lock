@@ -9146,6 +9146,7 @@ dependencies = [
  "hex",
  "htmd",
  "html5ever",
+ "ipnet",
  "pulldown-cmark",
  "quick-xml",
  "rand 0.10.5",

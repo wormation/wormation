@@ -1,0 +1,122 @@
+use crate::{PgPool, Result, Uuid};
+
+#[derive(sqlx::FromRow, Debug)]
+pub struct Rule {
+    pub cidr: String,
+    pub description: String,
+    pub enabled: bool,
+    pub revision: Uuid,
+}
+
+pub async fn list(pool: &PgPool, tenant: Uuid) -> Result<Vec<Rule>> {
+    Ok(sqlx::query_as(
+        "SELECT cidr, description, enabled, revision FROM tenant_network_allowlist
+         WHERE tenant_id=$1 ORDER BY cidr",
+    )
+    .bind(tenant)
+    .fetch_all(pool)
+    .await?)
+}
+
+pub async fn enabled(pool: &PgPool, tenant: Uuid) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT cidr FROM tenant_network_allowlist WHERE tenant_id=$1 AND enabled ORDER BY cidr",
+    )
+    .bind(tenant)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Recheck the installation's ordinary grants even when its registry is warm.
+/// The private ranges themselves depend only on the tenant.
+pub async fn for_node(
+    pool: &PgPool,
+    tenant: Uuid,
+    installation: Uuid,
+) -> Result<Option<(Vec<String>, Vec<String>)>> {
+    Ok(sqlx::query_as(
+        "SELECT approved_hosts, ARRAY(SELECT cidr FROM tenant_network_allowlist
+            WHERE tenant_id=$1 AND enabled)
+         FROM plugin_versions WHERE tenant_id=$1 AND installation=$2 AND enabled",
+    )
+    .bind(tenant)
+    .bind(installation)
+    .fetch_optional(pool)
+    .await?)
+}
+
+pub enum Change {
+    Saved(Rule),
+    Conflict,
+    Full,
+}
+
+/// Serialize edits per tenant to enforce the enabled range limit. Revisions
+/// change on every write, so stale forms cannot recreate a deleted entry.
+pub async fn change(
+    pool: &PgPool,
+    tenant: Uuid,
+    actor: Uuid,
+    revision: Option<Uuid>,
+    input: Option<&Rule>,
+) -> Result<Change> {
+    let mut tx = pool.begin().await?;
+    if sqlx::query_scalar::<_, Uuid>("SELECT id FROM tenants WHERE id=$1 FOR UPDATE")
+        .bind(tenant)
+        .fetch_optional(&mut *tx)
+        .await?
+        .is_none()
+    {
+        return Ok(Change::Conflict);
+    }
+    if input.is_some_and(|r| r.enabled)
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT count(*) >= 32 FROM tenant_network_allowlist
+         WHERE tenant_id=$1 AND enabled AND revision IS DISTINCT FROM $2",
+        )
+        .bind(tenant)
+        .bind(revision)
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        return Ok(Change::Full);
+    }
+    let row: Option<Rule> = match (revision, input) {
+        (None, Some(rule)) => sqlx::query_as(
+            "INSERT INTO tenant_network_allowlist(tenant_id,cidr,description,enabled)
+             VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING
+             RETURNING cidr,description,enabled,revision")
+            .bind(tenant).bind(&rule.cidr).bind(&rule.description).bind(rule.enabled)
+            .fetch_optional(&mut *tx).await?,
+        (Some(old), Some(rule)) => sqlx::query_as(
+            "UPDATE tenant_network_allowlist SET cidr=$3,description=$4,enabled=$5,revision=gen_random_uuid()
+             WHERE tenant_id=$1 AND revision=$2
+             RETURNING cidr,description,enabled,revision")
+            .bind(tenant).bind(old).bind(&rule.cidr).bind(&rule.description).bind(rule.enabled)
+            .fetch_optional(&mut *tx).await?,
+        (Some(old), None) => sqlx::query_as(
+            "DELETE FROM tenant_network_allowlist WHERE tenant_id=$1 AND revision=$2
+             RETURNING cidr,description,enabled,revision")
+            .bind(tenant).bind(old).fetch_optional(&mut *tx).await?,
+        (None,None) => None,
+    };
+    let Some(row) = row else {
+        return Ok(Change::Conflict);
+    };
+    let action = match (input, revision) {
+        (None, _) => "plugin.network.delete",
+        (_, None) => "plugin.network.create",
+        _ => "plugin.network.update",
+    };
+    crate::team::audit(
+        &mut *tx,
+        tenant,
+        Some(actor),
+        action,
+        Some(row.revision),
+        &serde_json::json!({"enabled":row.enabled,"previous":revision}),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Change::Saved(row))
+}

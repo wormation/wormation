@@ -32,6 +32,7 @@ pub mod oidc;
 pub mod oidc_settings;
 pub mod packages;
 pub mod plugin_links;
+pub mod plugin_network;
 pub mod plugins;
 pub mod plugins_dev;
 pub mod published_fleet;

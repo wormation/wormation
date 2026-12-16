@@ -40,11 +40,12 @@ function source(origin: PluginOrigin) {
     : JSON.stringify([origin.instanceId, String(origin.repositoryId), origin.repository])
 }
 
-type Check = { versions: Maxima; warning: string }
+type Check = { stable: Maxima; all: Maxima; warning: string }
 
 async function check(origin: PluginOrigin, catalog: ListPluginSourcesResponse | null, signal: AbortSignal): Promise<Check> {
-  const versions: Maxima = new Map()
-  const unavailable = { versions, warning: 'Update check unavailable' }
+  const stable: Maxima = new Map()
+  const all: Maxima = new Map()
+  const unavailable = { stable, all, warning: 'Update check unavailable' }
   if (!catalog) return unavailable
   const target = originTarget(origin, catalog.instances)
   if (!target || (origin.sourceId ? !catalog.sources.some(s => s.id === origin.sourceId) : !catalog.discoveryEnabled)) return unavailable
@@ -52,20 +53,22 @@ async function check(origin: PluginOrigin, catalog: ListPluginSourcesResponse | 
   // FetchPlugin accepts zero-based pages below 1000.
   for (let page = 0; page < 1000 && !signal.aborted; page++) {
     try {
-      const { data } = await pollPlugin(target, page, false, signal, () => !signal.aborted)
+      const { data } = await pollPlugin(target, page, origin.prerelease, signal, () => !signal.aborted)
       partial ||= data.warnings.length > 0
       for (const release of data.releases) {
-        if (release.prerelease || release.tag.length > 65 || !release.tag.startsWith('v')) continue
+        if (release.tag.length > 65 || !release.tag.startsWith('v')) continue
         const version = parse(release.tag.slice(1))
-        if (version && !version.pre.length) record(versions, release.package, version)
+        if (!version) continue
+        record(all, release.package, version)
+        if (!release.prerelease && !version.pre.length) record(stable, release.package, version)
       }
-      if (!data.more) return { versions, warning: partial ? 'Incomplete' : '' }
+      if (!data.more) return { stable, all, warning: partial ? 'Incomplete' : '' }
     } catch {
       if (!page) return unavailable
       break
     }
   }
-  return { versions, warning: 'Incomplete' }
+  return { stable, all, warning: 'Incomplete' }
 }
 
 export function usePluginUpdates(plugins: Ref<PluginVersion[]>, tab: Ref<string>) {
@@ -77,7 +80,12 @@ export function usePluginUpdates(plugins: Ref<PluginVersion[]>, tab: Ref<string>
     const controller = new AbortController()
     cleanup(() => controller.abort())
     const origins = new Map<string, PluginOrigin>()
-    for (const row of rows) if (row.origin) origins.set(source(row.origin), row.origin)
+    // Share one listing per source, including prereleases if any installed version needs them.
+    for (const { origin } of rows) {
+      if (!origin) continue
+      const key = source(origin)
+      if (origin.prerelease || !origins.has(key)) origins.set(key, origin)
+    }
     const queue = origins.entries()
     async function worker() {
       for (const [key, origin] of queue) {
@@ -86,7 +94,8 @@ export function usePluginUpdates(plugins: Ref<PluginVersion[]>, tab: Ref<string>
         if (controller.signal.aborted) return
         const previous = checks.value.get(key)
         if (result.warning && previous) {
-          for (const [id, version] of previous.versions) record(result.versions, id, version)
+          for (const [id, version] of previous.stable) record(result.stable, id, version)
+          for (const [id, version] of previous.all) record(result.all, id, version)
         }
         checks.value.set(key, result)
       }
@@ -105,7 +114,7 @@ export function usePluginUpdates(plugins: Ref<PluginVersion[]>, tab: Ref<string>
     const current = parse(row.version)
     const local = installed.value.get(row.package)
     const result = row.origin && checks.value.get(source(row.origin))
-    const remote = result?.versions.get(row.package)
+    const remote = (row.origin?.prerelease ? result?.all : result?.stable)?.get(row.package)
     const reasons = []
     if (current && local && compare(local, current) > 0) reasons.push(`${local.text} installed`)
     if (current && remote && compare(remote, current) > 0 && (!local || compare(local, remote) !== 0)) {

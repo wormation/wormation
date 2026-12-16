@@ -213,14 +213,29 @@ async fn run_connection_test(
         let options = HttpOptions {
             deny_private_networks: true,
         };
-        let client = options.authenticated_client();
+        let ranges = if credential.kind.starts_with("plugin:devlink.") {
+            Vec::new()
+        } else {
+            wormation_db::plugin_network::enabled(resolver.pool, resolver.tenant)
+                .await
+                .map_err(|_| "could not check plugin network policy")?
+        };
+        let url = reqwest::Url::parse(&format!("{origin}{path}"))
+            .map_err(|_| "invalid plugin test endpoint")?;
+        if url.origin().ascii_serialization() != origin {
+            return Err("invalid plugin test endpoint".into());
+        }
+        let client = if !ranges.is_empty() {
+            HttpOptions::plugin_client(&url, &ranges)?
+        } else if options.allows(&url) {
+            options.authenticated_client()
+        } else {
+            return Err(HttpOptions::plugin_blocked(Some(&url)));
+        };
         let mut request = client
-            .get(format!("{origin}{path}"))
+            .get(url)
             .build()
             .map_err(|_| "invalid plugin test endpoint")?;
-        if !options.allows(request.url()) {
-            return Err("plugin test target is not allowed".into());
-        }
         apply_http_credential(
             &mut request,
             &definition.http(credential, grant.destinations())?,
@@ -228,7 +243,7 @@ async fn run_connection_test(
         let status = client
             .execute(request)
             .await
-            .map_err(|_| "plugin connection failed")?
+            .map_err(HttpOptions::plugin_error)?
             .status();
         if !status.is_success() {
             return Err(format!(

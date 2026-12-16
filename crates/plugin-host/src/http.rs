@@ -13,12 +13,25 @@ const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 pub struct Network {
     options: HttpOptions,
     client: Client,
+    ranges: Vec<String>,
 }
 
 impl Network {
     pub fn new(options: HttpOptions) -> Self {
         let client = options.authenticated_client();
-        Self { options, client }
+        Self {
+            options,
+            client,
+            ranges: Vec::new(),
+        }
+    }
+
+    pub fn scoped(ranges: Vec<String>) -> Self {
+        let mut network = Self::new(HttpOptions {
+            deny_private_networks: true,
+        });
+        network.ranges = ranges;
+        network
     }
 
     pub async fn fetch(
@@ -30,7 +43,6 @@ impl Network {
         let url = Url::parse(&request.url).map_err(|_| "invalid plugin HTTP URL")?;
         let host = url.host_str().ok_or("plugin HTTP URL needs a host")?;
         if !(hosts.contains(host) || hosts.contains("*"))
-            || !self.options.allows(&url)
             || !url.username().is_empty()
             || url.password().is_some()
         {
@@ -49,7 +61,18 @@ impl Network {
         if method == Method::CONNECT || method == Method::TRACE {
             return Err("plugin HTTP method is not allowed".into());
         }
-        let mut builder = self.client.request(method, url);
+        let scoped;
+        let client = if !self.ranges.is_empty() && url.scheme() == "https" && url.port().is_none() {
+            scoped = HttpOptions::plugin_client(&url, &self.ranges)?;
+            &scoped
+        } else if self.options.allows(&url) {
+            &self.client
+        } else if url.scheme() == "https" {
+            return Err(HttpOptions::plugin_blocked(Some(&url)));
+        } else {
+            return Err("plugin HTTP target is not allowed".into());
+        };
+        let mut builder = client.request(method, url);
         for (key, value) in request.headers {
             let name = header::HeaderName::from_bytes(key.as_bytes())
                 .map_err(|_| "invalid plugin HTTP header")?;
@@ -84,10 +107,9 @@ impl Network {
         let encoded = credential
             .map(|credential| apply_http_credential(&mut request, credential))
             .transpose()?;
-        let mut response =
-            wormation_observability::http_client::execute(&self.client, request, true)
-                .await
-                .map_err(|_| "plugin HTTP request failed")?;
+        let mut response = wormation_observability::http_client::execute(client, request, true)
+            .await
+            .map_err(HttpOptions::plugin_error)?;
         let status = response.status().as_u16();
         let mut headers: Vec<_> = response
             .headers()

@@ -153,6 +153,7 @@ fn origin(value: &Value) -> pb::PluginOrigin {
         release_id: r["release_id"].as_u64().unwrap_or_default(),
         asset_id: r["asset_id"].as_u64().unwrap_or_default(),
         tag: r["tag"].as_str().unwrap_or_default().into(),
+        prerelease: r["prerelease"] == true,
         commit: r["commit"].as_str().unwrap_or_default().into(),
         bundle_digest: value["bundle"].as_str().unwrap_or_default().into(),
         source_id: value["source"].as_str().unwrap_or_default().into(),
@@ -1278,8 +1279,15 @@ impl PluginService for PluginApi {
 }
 
 #[cfg(test)]
-mod icon_tests {
+mod tests {
     use serde_json::json;
+
+    #[test]
+    fn origin_preserves_forge_prerelease_for_plain_version_tags() {
+        let value = json!({"release": {"tag": "v0.1.0", "prerelease": true}});
+        assert!(super::origin(&value).prerelease);
+        assert!(!super::origin(&json!({"release": {"tag": "v0.1.0"}})).prerelease);
+    }
 
     #[test]
     fn package_icon_is_built_in_or_custom() {

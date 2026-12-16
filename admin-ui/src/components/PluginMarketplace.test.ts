@@ -91,6 +91,29 @@ it.each([
   }
 })
 
+it('sets Include prereleases from the installed release on each update check', async () => {
+  vi.useFakeTimers()
+  vi.mocked(pluginClient.listPluginSources).mockResolvedValue(create(ListPluginSourcesResponseSchema, { discoveryEnabled: true }))
+  const fetch = vi.mocked(pluginClient.fetchPlugin).mockResolvedValue(create(FetchPluginResponseSchema, { id: 'listing' }))
+  vi.mocked(pluginClient.getPluginFetch).mockResolvedValue(create(GetPluginFetchResponseSchema, { ready: true }))
+  const view = mount(PluginMarketplace, { props: { installed: [], modelValue: 'Marketplace' } })
+  try {
+    await flushPromises()
+    for (const prerelease of [true, false]) {
+      const job = view.vm.updates(create(PluginOriginSchema, {
+        repository: 'wormation/plugin-paperless-ngx', repositoryId: 42n, tag: 'v0.1.0', prerelease,
+      }))
+      await vi.advanceTimersByTimeAsync(1000)
+      await job
+      expect(fetch.mock.lastCall?.[0].prerelease).toBe(prerelease)
+      expect(view.get<HTMLInputElement>('input[type="checkbox"]').element.checked).toBe(prerelease)
+    }
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})
+
 it('rejects ambiguous forge roots and non-organization repositories', () => {
   for (const root of ['http://codeberg.org', 'https://codeberg.org.evil', 'https://user@codeberg.org',
     'https://codeberg.org:8443', 'https://codeberg.org/a', 'https://codeberg.org?', 'https://codeberg.org#']) {

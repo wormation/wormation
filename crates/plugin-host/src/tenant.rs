@@ -1089,6 +1089,7 @@ impl Catalog {
                     }
                 }
                 Arc::new(ComponentNode {
+                    installation: (!dev).then(|| (pool.clone(),tenant,version.installation)),
                     dev_network: if dev { self.dev_network.clone() } else { None },
                     guest_kind, descriptor, component: compiled.instance.clone(), runtime: runtime.clone(),
                     hosts: hosts.clone(), credential: version.allow_credential, binding,

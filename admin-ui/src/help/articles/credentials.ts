@@ -3,6 +3,7 @@ import type { GuideArticle } from '../topics'
 export default {
   intro: 'Store connection details a workflow can use without putting passwords or tokens into its definition.',
   sections: [
+    { title: 'Test a private plugin connection', paragraphs: ['If the worker reports a restricted IP range, ask an installation administrator to check the tenant’s allowlist under Admin settings → Network access.'] },
     { title: 'Change a Discord Webhook destination', paragraphs: [
       'Edit the Webhook URL credential and replace its encrypted URL with the one copied from the new channel’s Integrations → Webhooks settings. Save to switch every flow using this credential on its next run. The Discord Webhook preset checks the address without posting a message.',
     ] },

@@ -43,6 +43,9 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.TeamService/ConfigureAuthentication"
         | "/wormation.v1.TeamService/ListInstallationTenants"
         | "/wormation.v1.SystemService/GetSystemStatus"
+        | "/wormation.v1.SystemService/ListPluginNetworkRules"
+        | "/wormation.v1.SystemService/SavePluginNetworkRule"
+        | "/wormation.v1.SystemService/DeletePluginNetworkRule"
         | "/wormation.v1.SystemService/GetChangelog"
         | "/wormation.v1.SystemService/GetUpdateStatus"
         | "/wormation.v1.SystemService/CheckForUpdates"
@@ -639,6 +642,9 @@ mod tests {
             "/wormation.v1.TeamService/ConfigureAuthentication",
             "/wormation.v1.TeamService/ListInstallationTenants",
             "/wormation.v1.SystemService/GetSystemStatus",
+            "/wormation.v1.SystemService/ListPluginNetworkRules",
+            "/wormation.v1.SystemService/SavePluginNetworkRule",
+            "/wormation.v1.SystemService/DeletePluginNetworkRule",
             "/wormation.v1.SystemService/GetChangelog",
             "/wormation.v1.SystemService/GetUpdateStatus",
             "/wormation.v1.SystemService/CheckForUpdates",

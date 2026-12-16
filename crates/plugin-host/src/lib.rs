@@ -128,6 +128,7 @@ impl Runtime {
                 logs: 0,
                 telemetry: telemetry::Events::default(),
                 requests: 0,
+                network_denial: None,
                 wasi: WasiCtx::builder()
                     .allow_ip_name_lookup(false)
                     .allow_tcp(false)
@@ -179,6 +180,7 @@ impl Runtime {
                     component: compiled.instance.clone(),
                     runtime: self.clone(),
                     dev_network: None,
+                    installation: None,
                     hosts,
                     credential: false,
                     binding: None,
@@ -257,6 +259,7 @@ impl Runtime {
                 component: compiled.instance,
                 runtime: self.clone(),
                 dev_network: None,
+                installation: None,
                 hosts: Arc::new(hosts),
                 credential: false,
                 binding: None,
@@ -291,6 +294,7 @@ struct Call {
     logs: u8,
     telemetry: telemetry::Events,
     requests: u8,
+    network_denial: Option<String>,
     wasi: WasiCtx,
     resources: ResourceTable,
 }
@@ -362,14 +366,22 @@ impl host::Host for Call {
         self.requests += 1;
         let _scope = self.telemetry.current().map(tracing::Span::enter);
         let remaining = self.deadline.saturating_duration_since(Instant::now());
-        runtime.block_on(async {
+        let result = runtime.block_on(async {
             tokio::select! {
                 _ = cancel.cancelled() => Err("plugin execution cancelled".into()),
                 result = tokio::time::timeout(remaining, network.fetch(hosts, request, credential.as_deref())) => {
                     result.map_err(|_| "plugin HTTP deadline exceeded".to_owned())?
                 }
             }
-        })
+        });
+        // Some guests translate every HTTP failure into a generic error.
+        // Retain the host's explanation only if the guest also reports failure.
+        if let Err(message) = &result
+            && message.starts_with(HttpOptions::PLUGIN_DENIAL)
+        {
+            self.network_denial = Some(message.clone());
+        }
+        result
     }
 }
 
@@ -417,6 +429,7 @@ struct GrantedBinding {
 }
 
 struct ComponentNode {
+    installation: Option<(wormation_db::PgPool, wormation_db::Uuid, wormation_db::Uuid)>,
     dev_network: Option<http::Network>,
     guest_kind: String,
     descriptor: NodeDescriptor,
@@ -594,19 +607,34 @@ impl Node for ComponentNode {
         } else {
             None
         };
+        let mut hosts = self.hosts.clone();
+        let network = if let Some((pool, tenant, installation)) = &self.installation {
+            let (approved, ranges) =
+                wormation_db::plugin_network::for_node(pool, *tenant, *installation)
+                    .await
+                    .map_err(|_| {
+                        NodeError::Execution("could not load plugin network policy".into())
+                    })?
+                    .ok_or_else(|| {
+                        NodeError::Config("plugin version is no longer enabled".into())
+                    })?;
+            Arc::make_mut(&mut hosts).retain(|host| approved.contains(host));
+            http::Network::scoped(ranges)
+        } else {
+            self.dev_network
+                .clone()
+                .unwrap_or_else(|| runtime.http.clone())
+        };
+        if let Some(host) = credential_host {
+            Arc::make_mut(&mut hosts).insert(host);
+        }
         let call = CallMode::Execute {
             kind: descriptor.kind.to_string(),
             node_id: ctx.node_id.to_owned(),
             run_id: ctx.run.run_id.to_owned(),
             cancel: ctx.cancellation,
-            network: self
-                .dev_network
-                .clone()
-                .unwrap_or_else(|| runtime.http.clone()),
-            hosts: match credential_host {
-                Some(host) => Arc::new(self.hosts.iter().cloned().chain([host]).collect()),
-                None => self.hosts.clone(),
-            },
+            network,
+            hosts,
             credential,
             runtime: tokio::runtime::Handle::current(),
         };
@@ -731,6 +759,11 @@ fn execute_component(
         events.fallbacks,
         events.items,
     );
+    if !matches!(&result, Ok(Ok(_)))
+        && let Some(message) = store.data_mut().network_denial.take()
+    {
+        return Err(NodeError::Execution(message));
+    }
     match result.map_err(trap)? {
         Err(types::NodeError::Config(mut message)) => {
             message.truncate(message.floor_char_boundary(2048));

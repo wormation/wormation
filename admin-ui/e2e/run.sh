@@ -2,7 +2,7 @@
 set -euo pipefail
 
 cargo build --locked -p wormation-server --bin wormation-server
-if [[ -n ${E2E_CONNECT_DRILL:-} ]]; then
+if [[ -n ${E2E_CONNECT_DRILL:-}${E2E_PLUGIN_NETWORK:-} ]]; then
   cargo build --locked -p wormation-worker --bin wormation-worker
 fi
 server="$(pwd)/${CARGO_TARGET_DIR:-target}/debug/wormation-server"
@@ -19,6 +19,10 @@ cleanup() {
   rm -rf -- "$runtime"
 }
 trap cleanup EXIT
+if [[ ${E2E_PLUGIN_NETWORK:-} == 1 ]]; then
+  cargo build --locked -p wormation-hello-plugin --features contract-fixture --target wasm32-unknown-unknown --release --target-dir target
+  wasm-tools component new target/wasm32-unknown-unknown/release/wormation_hello_plugin.wasm -o "$runtime/network.wasm"
+fi
 if [[ ${E2E_NETWORK:-} == 1 ]]; then
   openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
     -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" -addext "basicConstraints=CA:FALSE" \

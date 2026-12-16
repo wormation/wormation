@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Installation administrators can allow private IP addresses and subnets per
+  tenant under **Network access**. Upgrade all workers before enabling ranges.
 - **Discord Webhook** sends confirmed channel messages without a bot using
   an encrypted Webhook URL credential. Upgrade workers before adding the node.
 - Credentials and OAuth apps can reference approved 1Password Connect fields.
@@ -55,6 +57,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- **Check for updates** and **Outdated** now include prereleases for plugins installed from a prerelease, even when the tag looks stable.
 - The quick menu waits for the initial page to load so opening it after a refresh no longer loses the search.
 - Discord v2 accepts expressions in React with Emoji and requires one Unicode emoji sequence or a custom `name:id` for both literals and rendered values.
 - Discord v2 rejects message responses with missing or non-string content or an incorrect channel. Empty message text remains valid.

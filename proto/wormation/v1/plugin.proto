@@ -135,6 +135,7 @@ message PluginOrigin {
   string instance_id = 11;
   string instance_name = 12;
   string base_url = 13;
+  bool prerelease = 14;
 }
 message MarketplaceInstance {
   string id = 1;

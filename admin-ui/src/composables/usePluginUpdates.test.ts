@@ -12,8 +12,8 @@ vi.mock('@/api/client', () => ({ pluginClient: { fetchPlugin: vi.fn(), getPlugin
 const fetch = vi.mocked(pluginClient.fetchPlugin)
 const status = vi.mocked(pluginClient.getPluginFetch)
 const upload = (version: string) => create(PluginVersionSchema, { package: 'demo', version })
-const repo = (version: string, instanceId = 'a') => create(PluginVersionSchema, {
-  package: 'demo', version, origin: { instanceId, repository: 'org/demo', repositoryId: 5n },
+const repo = (version: string, instanceId = 'a', prerelease = false) => create(PluginVersionSchema, {
+  package: 'demo', version, origin: { instanceId, repository: 'org/demo', repositoryId: 5n, prerelease },
 })
 const release = (tag: string, more = false) => create(GetPluginFetchResponseSchema, {
   ready: true, more, releases: [{ package: 'demo', tag }, { package: 'other', tag: 'v99.0.0' },
@@ -71,6 +71,24 @@ it('shares pages, isolates instances and private sources, and limits concurrency
   expect(evidence(newer).reasons).toBe('2.0.0 available')
   expect(evidence(other).reasons).toBe('1.10.0 installed')
   expect(evidence(git).reasons).toBe('3.0.0 available')
+})
+
+it('shares a listing but only offers forge-marked prereleases to prerelease installs', async () => {
+  const { rows, evidence } = setup()
+  const preview = repo('0.1.0', 'a', true)
+  const stable = repo('0.0.9')
+  status.mockResolvedValue(create(GetPluginFetchResponseSchema, {
+    ready: true, releases: [
+      { package: 'demo', tag: 'v0.1.1', prerelease: true },
+      { package: 'demo', tag: 'v0.0.10' },
+    ],
+  }))
+  rows.value = [preview, stable]
+  await vi.advanceTimersByTimeAsync(1100)
+  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(fetch.mock.calls[0]?.[0].prerelease).toBe(true)
+  expect(evidence(preview).reasons).toBe('0.1.1 available')
+  expect(evidence(stable).reasons).toBe('0.1.0 installed · 0.0.10 available')
 })
 
 it('retains local evidence on timeout, retries and ignores late jobs after a tenant reset', async () => {

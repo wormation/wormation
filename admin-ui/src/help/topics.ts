@@ -66,6 +66,7 @@ export const topics = {
   changelog: { title: 'Changelog', slug: 'admin-settings/changelog', load: () => import('./articles/changelog') },
   workers: { title: 'Workers', slug: 'admin-settings/workers', load: () => import('./articles/workers') },
   tenants: { title: 'Tenants', slug: 'admin-settings/tenants', load: () => import('./articles/tenants') },
+  'network-access': { title: 'Network access', slug: 'admin-settings/network-access', load: () => import('./articles/network-access') },
   'tenant-profile': { title: 'Tenant profile', slug: 'admin-settings/tenant-profile', load: () => import('./articles/tenantProfile') },
   retention: { title: 'Retention', slug: 'admin-settings/retention', load: () => import('./articles/retention') },
   'select-tenant': { title: 'Select tenant', slug: 'select-tenant', load: () => import('./articles/selectTenant') },
