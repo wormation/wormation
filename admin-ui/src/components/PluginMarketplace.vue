@@ -2,7 +2,7 @@
 import { create } from '@bufbuild/protobuf'
 import { ChevronRight, LoaderCircle, Search, Terminal } from '@lucide/vue'
 import MarketplaceRepository from './MarketplaceRepository.vue'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { errorMessage, pluginClient } from '@/api/client'
 import CredentialPicker from '@/components/CredentialPicker.vue'
@@ -16,15 +16,14 @@ import PluginProgress from '@/components/PluginProgress.vue'
 import PluginDevelopment from '@/components/PluginDevelopment.vue'
 import MarketplaceInstances from '@/components/MarketplaceInstances.vue'
 import { useConfirm } from '@/composables/useConfirm'
+import { originTarget, pollPlugin, repositoryTarget, type Remote, type Target } from '@/lib/pluginFetch'
 import {
   PluginSourceSchema,
   MarketplaceQuerySchema,
   type MarketplaceInstance,
-  type PluginRepository,
+  type ListPluginSourcesResponse,
   PluginFetchPhase,
-  PluginRepositorySchema,
   PluginSelectionSchema,
-  type FetchPluginRequest,
   type GetPluginFetchResponse,
   type PluginVersion,
   type PluginOrigin,
@@ -34,7 +33,7 @@ import {
 
 const tab = defineModel<string>({ required: true })
 const props = defineProps<{ installed: PluginVersion[] }>()
-const emit = defineEmits<{ installed: [plugin: PluginVersion | undefined] }>()
+const emit = defineEmits<{ installed: [plugin: PluginVersion | undefined]; catalog: [data: ListPluginSourcesResponse | null] }>()
 const confirm = useConfirm()
 const tabs = ['Installed', 'Marketplace', 'Marketplace instances', 'Private sources', 'Development'].map((value) => ({ value, label: value }))
 const instances = ref<MarketplaceInstance[]>([])
@@ -47,8 +46,6 @@ const form = ref<PluginSource>()
 const query = ref('')
 const results = ref<SearchPluginsResponse>()
 const searchPage = ref(0)
-type Target = FetchPluginRequest['target']
-type Remote = Extract<Target, { case: 'github' | 'sourceId' | 'marketplace' }>
 const remote = ref<Remote>()
 const prerelease = ref(false)
 const page = ref(0)
@@ -113,7 +110,12 @@ async function run(action: () => Promise<void>) {
   }
 }
 async function load() {
-  const data = await pluginClient.listPluginSources({}, { signal })
+  const data = await pluginClient.listPluginSources({}, { signal }).catch(error => {
+    if (!signal.aborted) emit('catalog', null)
+    throw error
+  })
+  if (signal.aborted) return
+  emit('catalog', data)
   const previousInstance = selected.value
   discovery.value = data.discoveryEnabled
   sources.value = data.sources
@@ -130,12 +132,6 @@ function testInstance(item: MarketplaceInstance) {
     await fetchJob({ case: 'testInstance', value: item })
     toast.success('Connection verified')
   })
-}
-function repoTarget(repo: PluginRepository): Remote {
-  if (!selected.value) return { case: 'github', value: repo }
-  return { case: 'marketplace', value: create(MarketplaceQuerySchema, {
-    instanceId: selected.value.id, revision: selected.value.revision, operation: { case: 'repository', value: repo },
-  }) }
 }
 function search(index: number) {
   return run(async () => {
@@ -159,24 +155,13 @@ async function fetchJob(target: Target, index = 0): Promise<Job> {
     validationLog.value = []
     phase.value = 'Queue'
   }
-  const { id } = await pluginClient.fetchPlugin({ target, page: index, prerelease: prerelease.value }, { signal })
-  const start = Date.now()
-  // Preview jobs have a 15-minute lifetime, including cold Wasm compilation.
-  while (Date.now() - start < (isPreview ? 900_000 : 100_000)) {
-    const slow = isPreview && Date.now() - start >= 15_000
-    await new Promise((resolve) => setTimeout(resolve, slow ? 3000 : 1000))
-    if (current !== generation || signal.aborted) throw new Error('Search cancelled')
-    const data = await pluginClient.getPluginFetch({ id }, { signal })
-    if (current !== generation) throw new Error('Search cancelled')
-    if (isPreview) validationLog.value = data.validationLog
-    if (data.error) throw new Error(data.error)
-    if (data.ready) return { id, data }
+  return pollPlugin(target, index, prerelease.value, signal, () => current === generation, data => {
     if (isPreview) {
+      validationLog.value = data.validationLog
       phase.value = data.phase === PluginFetchPhase.VALIDATING ? 'Validate'
         : data.phase === PluginFetchPhase.DOWNLOADING ? 'Download' : 'Queue'
     }
-  }
-  throw new Error('Fetch still pending. Check worker availability and retry.')
+  })
 }
 function versions(target: Remote, index = 0) {
   return run(async () => {
@@ -186,10 +171,14 @@ function versions(target: Remote, index = 0) {
     listing.value = await fetchJob(target, index)
   })
 }
-function updates(origin: PluginOrigin) {
+async function updates(origin: PluginOrigin) {
   if (busy.value) return
   tab.value = origin.sourceId ? 'Private sources' : 'Marketplace'
-  if (origin.instanceId && !available.value.some(i => i.id === origin.instanceId)) {
+  // Let the parent's v-model change reset the previous tab before opening Versions.
+  await nextTick()
+  if (signal.aborted) return
+  const target = originTarget(origin, available.value)
+  if (!target) {
     reset()
     results.value = undefined
     error.value = `${origin.instanceName} is disabled or no longer registered.`
@@ -197,11 +186,7 @@ function updates(origin: PluginOrigin) {
   }
   instanceId.value = origin.instanceId
   prerelease.value = false
-  return versions(
-    origin.sourceId
-      ? { case: 'sourceId', value: origin.sourceId }
-      : repoTarget(create(PluginRepositorySchema, { name: origin.repository, id: origin.repositoryId })),
-  )
+  return versions(target)
 }
 defineExpose({ updates })
 function edit(item?: PluginSource) {
@@ -339,7 +324,7 @@ function install(previewId: string) {
               </div>
               <Button
                 variant="outline"
-                @click="versions(repoTarget(repo))"
+                @click="versions(repositoryTarget(repo, selected))"
               >
                 Versions <ChevronRight />
               </Button>

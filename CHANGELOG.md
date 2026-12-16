@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Installed plugins show **Outdated** with the newest version installed in this
+  tenant and the newest stable release listed by the recorded source.
+
 ### Changed
 
 - The plugin host and examples now use the independent Wormation plugin SDK.

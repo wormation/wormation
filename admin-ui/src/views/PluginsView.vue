@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { Boxes, ChevronRight, Globe, KeyRound, PackageOpen, RefreshCw, ShieldCheck, SlidersHorizontal, Trash2, Upload } from '@lucide/vue'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useAuthStore } from '@/stores/auth'
+import { usePluginUpdates } from '@/composables/usePluginUpdates'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 
@@ -23,6 +25,9 @@ const plugins = ref<PluginVersion[]>([])
 const loading = ref(true)
 const marketplace = ref<InstanceType<typeof PluginMarketplace>>()
 const tab = ref('Installed')
+const auth = useAuthStore()
+const tenant = computed(() => auth.tenantContextStale || auth.switchingTenant ? null : auth.user?.tenantId)
+const { catalog, evidence } = usePluginUpdates(plugins, tab)
 const route = useRoute()
 const router = useRouter()
 const linkedHash = '#linked-directories'
@@ -124,24 +129,34 @@ const installed = computed(() => plugins.value.map(plugin => {
       ? kind.slice(prefix.length, -suffix.length) : kind,
     descriptor: plugin.enabled ? flowStore.typeMap.get(kind) : undefined,
   }))
-  return { plugin, nodes }
+  return { plugin, nodes, update: evidence(plugin) }
 }))
 
+let listGeneration = 0
 async function load() {
+  const generation = ++listGeneration
+  if (tenant.value === null) return
   try {
-    plugins.value = (await pluginClient.listPlugins({})).plugins
+    const response = await pluginClient.listPlugins({})
+    if (generation !== listGeneration) return
+    plugins.value = response.plugins
     if (plugins.value.some(plugin => plugin.enabled)) {
       // The installed IDs remain useful even if the editor catalog is unavailable.
       void flowStore.loadNodeTypes().catch(() => undefined)
     }
   } catch (failure) {
-    error.value = errorMessage(failure)
+    if (generation === listGeneration) error.value = errorMessage(failure)
   } finally {
-    loading.value = false
+    if (generation === listGeneration) loading.value = false
   }
 }
 
-onMounted(load)
+watch(tenant, () => {
+  catalog.value = undefined
+  plugins.value = []
+  loading.value = true
+  void load()
+}, { immediate: true, flush: 'sync' })
 
 async function perform(action: () => Promise<unknown>) {
   busy.value = true
@@ -270,9 +285,12 @@ async function reloadPlugins(removed: boolean) {
       v-bind="uploadProgress"
     />
     <PluginMarketplace
+      v-if="tenant !== null"
+      :key="tenant"
       ref="marketplace"
       v-model="tab"
       :installed="plugins"
+      @catalog="catalog = $event"
       @installed="promptActivation($event); flowStore.descriptors = []; load()"
     >
       <DevPluginLinks
@@ -305,7 +323,7 @@ async function reloadPlugins(removed: boolean) {
       class="divide-y overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm"
     >
       <li
-        v-for="{ plugin, nodes } in installed"
+        v-for="{ plugin, nodes, update } in installed"
         :key="`${plugin.package}@${plugin.version}`"
         class="min-w-0 p-4 sm:p-5"
       >
@@ -325,6 +343,10 @@ async function reloadPlugins(removed: boolean) {
                 </h2>
                 <span class="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">v{{ plugin.version }}</span>
                 <span
+                  v-if="update.reasons"
+                  class="min-w-0 text-xs [overflow-wrap:anywhere]"
+                ><strong class="rounded border px-1.5 py-0.5">Outdated</strong> · {{ update.reasons }}</span>
+                <span
                   v-if="plugin.credentialProvider"
                   class="text-xs font-medium text-primary-text"
                 >Credential provider</span>
@@ -340,6 +362,12 @@ async function reloadPlugins(removed: boolean) {
                   {{ plugin.nodeCount === 0n ? 'No linked nodes' : `${plugin.nodeCount} ${plugin.nodeCount === 1n ? 'node' : 'nodes'} in ${plugin.flowCount} ${plugin.flowCount === 1n ? 'flow' : 'flows'}` }}
                 </span>
               </div>
+              <p
+                v-if="update.warning"
+                class="text-xs text-muted-foreground [overflow-wrap:anywhere]"
+              >
+                {{ update.warning }} · Retry with Check for updates.
+              </p>
               <p class="text-sm text-muted-foreground [overflow-wrap:anywhere]">
                 <span v-if="plugin.origin?.instanceName">{{ plugin.origin.instanceName }} · </span>
                 {{ plugin.origin?.repository || 'Uploaded package' }}

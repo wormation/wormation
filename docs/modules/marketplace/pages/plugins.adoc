@@ -49,6 +49,11 @@ Choose *Not now* to leave the version disabled until you enable it in *Manage ca
 uses only the recorded source. Replace the node in a draft, reconnect, test and publish.
 Roll back by republishing with the retained version. Execution uses local package bytes.
 
+*Outdated* shows a newer installed version of the same package (including disabled
+versions and prereleases) or a newer stable release listed by the recorded source.
+An available release still needs review. If the check is incomplete or unavailable,
+retry with *Check for updates*. These checks never change a flow's pinned version.
+
 Upgrade workers before submitting new marketplace jobs.
 Set `WORMATION_PLUGIN_DISCOVERY=false` on servers and workers to disable marketplace discovery including connection tests.
 Workers deny internal Git and marketplace destinations unless listed as comma-separated exact HTTPS origins
