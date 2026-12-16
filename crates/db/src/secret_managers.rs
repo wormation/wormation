@@ -30,15 +30,44 @@ pub struct Connection {
 pub struct Reference {
     pub id: Uuid,
     pub manager_id: Uuid,
-    pub path: String,
-    pub field_key: String,
+    pub path: Option<String>,
+    pub field_key: Option<String>,
+    pub connect_locator: Option<Json<ConnectLocator>>,
     pub label: String,
     pub usage: Vec<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConnectLocator {
+    pub vault_id: String,
+    pub item_id: String,
+    pub field_id: String,
+}
+
+impl ConnectLocator {
+    pub fn valid(&self) -> bool {
+        let uuid = |s: &str| {
+            s.len() == 26
+                && s.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        };
+        uuid(&self.vault_id)
+            && uuid(&self.item_id)
+            && (1..=200).contains(&self.field_id.len())
+            && self
+                .field_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+    }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Binding {
     Approved(Uuid),
+    Connect {
+        manager_id: Uuid,
+        connect: ConnectLocator,
+        label: String,
+    },
     Draft {
         manager_id: Uuid,
         path: String,
@@ -85,7 +114,7 @@ pub async fn save(pool: &PgPool, tenant: Uuid, c: &Connection) -> Result<Option<
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::int+1) ON CONFLICT DO NOTHING RETURNING *"
     } else {
         "UPDATE secret_managers SET name=$3,provider=$4,origin=$5,mount=$6,auth_mount=$7,key_id=$8,sealed_fields=$9,
- revision=revision+1,checked_at=NULL,result=NULL WHERE tenant_id=$1 AND id=$2 AND revision=$10 RETURNING *"
+ revision=revision+1,checked_at=NULL,result=NULL WHERE tenant_id=$1 AND id=$2 AND provider=$4 AND revision=$10 RETURNING *"
     };
     Ok(sqlx::query_as(sql)
         .bind(tenant)
@@ -144,9 +173,9 @@ pub async fn delete(
     Ok(count.rows_affected() == 1)
 }
 
-pub async fn lookup(pool: &PgPool, tenant: Uuid, id: Uuid) -> Result<(Uuid, String, String)> {
+pub async fn lookup(pool: &PgPool, tenant: Uuid, id: Uuid) -> Result<Reference> {
     sqlx::query_as(
-        "SELECT manager_id,path,field_key FROM secret_references WHERE tenant_id=$1 AND id=$2",
+        "SELECT *, ARRAY[]::text[] AS usage FROM secret_references WHERE tenant_id=$1 AND id=$2",
     )
     .bind(tenant)
     .bind(id)
@@ -171,6 +200,17 @@ pub(crate) async fn bind(
                 .fetch_optional(&mut **tx)
                 .await?
             }
+            Binding::Connect { manager_id, connect, label } => {
+                if !connect.valid() {
+                    return Err(DbError::InvalidCredentialReference);
+                }
+                sqlx::query_scalar(
+                    "INSERT INTO secret_references AS r(tenant_id,id,manager_id,connect_locator,label)
+                     SELECT tenant_id,$2,id,$4,$5 FROM secret_managers WHERE tenant_id=$1 AND id=$3 AND provider='onepassword'
+                     ON CONFLICT (tenant_id,manager_id,connect_locator) DO UPDATE SET label=r.label RETURNING id",
+                ).bind(tenant).bind(Uuid::new_v4()).bind(manager_id).bind(Json(connect)).bind(label)
+                    .fetch_optional(&mut **tx).await?
+            }
             Binding::Draft {
                 manager_id,
                 path,
@@ -178,7 +218,7 @@ pub(crate) async fn bind(
                 label,
             } => sqlx::query_scalar(
                 "INSERT INTO secret_references AS r(tenant_id,id,manager_id,path,field_key,label)
- SELECT tenant_id,$2,id,$4,$5,$6 FROM secret_managers WHERE tenant_id=$1 AND id=$3
+ SELECT tenant_id,$2,id,$4,$5,$6 FROM secret_managers WHERE tenant_id=$1 AND id=$3 AND provider IN ('openbao','vault')
  ON CONFLICT (tenant_id,manager_id,path,field_key) DO UPDATE SET label=r.label RETURNING id",
             )
             .bind(tenant)
@@ -199,6 +239,8 @@ pub(crate) async fn bind(
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Probe {
     pub id: Uuid,
+    pub provider: Option<String>,
+    pub connect: Option<ConnectLocator>,
     pub origin: String,
     pub mount: String,
     pub auth_mount: String,

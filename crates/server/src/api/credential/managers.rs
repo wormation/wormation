@@ -9,6 +9,20 @@ pub(super) fn admin(p: &auth::Principal) -> Result<(), Status> {
     }
     Ok(())
 }
+fn connect(input: pb::ConnectLocator) -> Result<db::ConnectLocator, Status> {
+    let locator = db::ConnectLocator {
+        vault_id: input.vault_id,
+        item_id: input.item_id,
+        field_id: input.field_id,
+    };
+    if !locator.valid() {
+        return Err(Status::invalid_argument(
+            "Check the vault, item and field IDs",
+        ));
+    }
+    Ok(locator)
+}
+
 pub(super) fn bindings(
     p: &auth::Principal,
     fields: HashMap<String, pb::ManagedSecret>,
@@ -20,22 +34,39 @@ pub(super) fn bindings(
         .into_iter()
         .map(|(field, r)| {
             let binding = if !r.id.is_empty() {
-                if !r.manager_id.is_empty() || !r.path.is_empty() || !r.key.is_empty() {
+                if !r.manager_id.is_empty()
+                    || !r.path.is_empty()
+                    || !r.key.is_empty()
+                    || r.connect.is_some()
+                {
                     return Err(Status::invalid_argument(
                         "Select an existing ID or a new key",
                     ));
                 }
                 Binding::Approved(parse_id(&r.id)?)
             } else {
-                validate_path(&r.path, &r.key).map_err(Status::invalid_argument)?;
                 if r.label.trim().is_empty() || r.label.len() > 1250 || r.label.contains('\0') {
                     return Err(Status::invalid_argument("Enter a reference label"));
                 }
-                Binding::Draft {
-                    manager_id: parse_id(&r.manager_id)?,
-                    path: r.path,
-                    key: r.key,
-                    label: r.label.trim().into(),
+                let manager_id = parse_id(&r.manager_id)?;
+                let label = r.label.trim().into();
+                if let Some(locator) = r.connect {
+                    if !r.path.is_empty() || !r.key.is_empty() {
+                        return Err(Status::invalid_argument("Choose one secret locator"));
+                    }
+                    Binding::Connect {
+                        manager_id,
+                        label,
+                        connect: connect(locator)?,
+                    }
+                } else {
+                    validate_path(&r.path, &r.key).map_err(Status::invalid_argument)?;
+                    Binding::Draft {
+                        manager_id,
+                        label,
+                        path: r.path,
+                        key: r.key,
+                    }
                 }
             };
             Ok((field, binding))
@@ -94,12 +125,18 @@ impl CredentialApi {
             .manager
             .ok_or_else(|| Status::invalid_argument("Select a manager"))?;
         let name = validate_name(&m.name)?;
-        if name.is_empty()
-            || !matches!(m.provider.as_str(), "openbao" | "vault")
-            || !wormation_credentials::external::vault_path(&m.mount)
-            || (!m.auth_mount.is_empty()
-                && !wormation_credentials::external::vault_path(&m.auth_mount))
-        {
+        let valid = match m.provider.as_str() {
+            "openbao" | "vault" => {
+                wormation_credentials::external::vault_path(&m.mount)
+                    && (m.auth_mount.is_empty()
+                        || wormation_credentials::external::vault_path(&m.auth_mount))
+            }
+            "onepassword" => {
+                m.mount.is_empty() && m.auth_mount.is_empty() && input.role_id.is_empty()
+            }
+            _ => false,
+        };
+        if name.is_empty() || !valid {
             return Err(Status::invalid_argument("Check name, provider and mount"));
         }
         let origin = origin(&m.origin).map_err(Status::invalid_argument)?;
@@ -116,6 +153,14 @@ impl CredentialApi {
                     })?,
             )
         };
+        if current
+            .as_ref()
+            .is_some_and(|c| c.config.provider != m.provider)
+        {
+            return Err(Status::invalid_argument(
+                "Create a new manager to change provider",
+            ));
+        }
         let id = current.as_ref().map_or_else(Uuid::new_v4, |c| c.config.id);
         let key = self.key()?;
         let config = Manager {
@@ -192,8 +237,16 @@ impl CredentialApi {
                     .ok_or_else(|| Status::invalid_argument("Missing manager"))?,
             )
             .await?;
-        let read = !input.path.is_empty() || !input.key.is_empty();
-        if read {
+        let kv = !input.path.is_empty() || !input.key.is_empty();
+        let selector = input.connect.map(connect).transpose()?;
+        if (c.config.provider == "onepassword") != selector.is_some() || (kv && selector.is_some())
+        {
+            return Err(Status::invalid_argument(
+                "Check a known secret using the provider's IDs",
+            ));
+        }
+        let read = kv || selector.is_some();
+        if kv {
             validate_path(&input.path, &input.key).map_err(Status::invalid_argument)?;
         }
         let m = c.config;
@@ -206,6 +259,8 @@ impl CredentialApi {
             managed_fields: Default::default(),
             probe: Some(Probe {
                 id: m.id,
+                provider: Some(m.provider.clone()),
+                connect: selector,
                 origin: m.origin.clone(),
                 mount: m.mount.clone(),
                 auth_mount: m.auth_mount.clone(),
@@ -230,7 +285,9 @@ impl CredentialApi {
             };
             if status.status == "succeeded" {
                 response.ok = true;
-                response.result = if read {
+                response.result = if m.provider == "onepassword" {
+                    "Field is readable"
+                } else if read {
                     "Key is readable"
                 } else {
                     "Authenticated"

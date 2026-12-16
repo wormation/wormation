@@ -4,7 +4,8 @@ import { computed, onMounted, ref } from 'vue'
 import { credentialClient, errorMessage } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { ManagedSecretSchema, type ManagedSecret, type SecretManager } from '@/gen/wormation/v1/credential_pb'
+import { ConnectLocatorSchema, ManagedSecretSchema, type ManagedSecret, type SecretManager } from '@/gen/wormation/v1/credential_pb'
+import ConnectLocatorFields from './ConnectLocatorFields.vue'
 import SecretManagerDialog from './SecretManagerDialog.vue'
 import SimpleSelect from './SimpleSelect.vue'
 
@@ -16,11 +17,13 @@ const connecting = ref(false)
 const busy = ref(false)
 const path = ref('')
 const key = ref('')
+const locator = ref(create(ConnectLocatorSchema))
 const label = ref('')
 const search = ref('')
 const feedback = ref('')
 const adding = ref(false)
 const manager = computed(() => managers.value.find(m => m.id === managerId.value))
+const connect = computed(() => manager.value?.provider === 'onepassword')
 const current = computed(() => value.value?.id ? references.value.find(r => r.id === value.value?.id) : value.value)
 const available = computed(() => references.value.filter(r => r.managerId === managerId.value))
 const matches = computed(() => available.value.filter(r => r.label.toLowerCase().includes(search.value.toLowerCase())))
@@ -35,6 +38,7 @@ async function load(saved?: SecretManager) {
 }
 onMounted(() => load())
 function change(id?: string) {
+  locator.value = create(ConnectLocatorSchema)
   managerId.value = id
   value.value = undefined
   search.value = path.value = key.value = label.value = feedback.value = ''
@@ -43,11 +47,14 @@ function change(id?: string) {
 async function check() {
   const m = manager.value
   if (!m) return
-  const selected = current.value ?? create(ManagedSecretSchema, { managerId:m.id, path:path.value, key:key.value, label:label.value.trim() || `${path.value} · ${key.value}` })
-  if (!selected.path || !selected.key) { feedback.value = 'Enter a path and key.'; return }
+  const selected = current.value ?? create(ManagedSecretSchema, connect.value
+    ? { managerId: m.id, connect: locator.value, label: label.value.trim() }
+    : { managerId:m.id, path:path.value, key:key.value, label:label.value.trim() || `${path.value} · ${key.value}` })
+  if (!selected.label) { feedback.value = 'Enter a reusable label.'; return }
+  if (!connect.value && (!selected.path || !selected.key)) { feedback.value = 'Enter a path and key.'; return }
   busy.value = true
   try {
-    const response = await credentialClient.checkSecretManager({ draft:{manager:m}, path:selected.path, key:selected.key })
+    const response = await credentialClient.checkSecretManager({ draft:{manager:m}, path:selected.path, key:selected.key, connect:selected.connect })
     feedback.value = response.result
     if (response.ok && !current.value) value.value = selected
   } catch (e) { feedback.value = errorMessage(e) } finally { busy.value = false }
@@ -126,25 +133,31 @@ async function check() {
           </Button>
         </template>
         <template v-else>
-          <label>Secret path (relative to {{ manager.mount }})<Input
-            v-model="path"
-            placeholder="orders/api"
-          /></label>
-          <Button
-            v-if="path.startsWith(prefix)"
-            type="button"
-            variant="link"
-            @click="path=path.slice(prefix.length)"
-          >
-            Remove {{ prefix }} prefix
-          </Button>
-          <label>Key<Input
-            v-model="key"
-            placeholder="token"
-          /></label>
+          <ConnectLocatorFields
+            v-if="connect"
+            v-model="locator"
+          />
+          <template v-else>
+            <label>Secret path (relative to {{ manager.mount }})<Input
+              v-model="path"
+              placeholder="orders/api"
+            /></label>
+            <Button
+              v-if="path.startsWith(prefix)"
+              type="button"
+              variant="link"
+              @click="path=path.slice(prefix.length)"
+            >
+              Remove {{ prefix }} prefix
+            </Button>
+            <label>Key<Input
+              v-model="key"
+              placeholder="token"
+            /></label>
+          </template>
           <label>Label<Input
             v-model="label"
-            :placeholder="`${path} · ${key}`"
+            :placeholder="connect ? 'Orders API token' : `${path} · ${key}`"
           /></label>
           <p class="text-xs text-muted-foreground">
             Saving makes this reference reusable by other credential editors in this tenant.

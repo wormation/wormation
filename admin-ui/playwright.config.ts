@@ -11,6 +11,8 @@ const credentialPrivateKey = keys.privateKey
   .subarray(-32)
   .toString('hex')
 const credentialPublicKey = keys.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('hex')
+// The rotation drill starts and stops its two isolated workers itself.
+if (process.env.E2E_CONNECT_DRILL) process.env.E2E_DRILL_KEY ??= credentialPrivateKey
 
 export default defineConfig({
   testDir: './e2e',
@@ -61,7 +63,7 @@ export default defineConfig({
         'WORMATION_OIDC_PRIVATE_ORIGINS=http://127.0.0.1:18382',
         'WORMATION_OIDC_KEY_FILE="$E2E_RUNTIME/oidc.key"',
         'WORMATION_SECRET_MANAGER_PRIVATE_ORIGINS=https://127.0.0.1:19451',
-        'RUST_LOG=info "$E2E_SERVER" all',
+        process.env.E2E_CONNECT_DRILL ? 'RUST_LOG=info "$E2E_SERVER" serve' : 'RUST_LOG=info "$E2E_SERVER" all',
       ].join(' '),
       url: `${api}/readyz`,
       stdout: 'pipe',

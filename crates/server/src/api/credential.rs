@@ -1220,8 +1220,13 @@ impl CredentialService for CredentialApi {
             .map(|r| pb::ManagedSecret {
                 id: r.id.to_string(),
                 manager_id: r.manager_id.to_string(),
-                path: r.path,
-                key: r.field_key,
+                path: r.path.unwrap_or_default(),
+                key: r.field_key.unwrap_or_default(),
+                connect: r.connect_locator.map(|selector| pb::ConnectLocator {
+                    vault_id: selector.0.vault_id,
+                    item_id: selector.0.item_id,
+                    field_id: selector.0.field_id,
+                }),
                 label: r.label,
                 usage: r.usage,
             })
@@ -3381,8 +3386,176 @@ mod tests {
             secret_managers::references(&pool, tenant_id).await.unwrap()[0].usage,
             vec!["Orders"]
         );
+        let connect = api
+            .save_secret_manager(req(
+                pb::SaveSecretManagerRequest {
+                    manager: Some(pb::SecretManager {
+                        name: "Connect".into(),
+                        provider: "onepassword".into(),
+                        origin: "https://connect.example.test".into(),
+                        ..Default::default()
+                    }),
+                    secret: "connect-bootstrap".into(),
+                    ..Default::default()
+                },
+                &principal,
+            ))
+            .await
+            .unwrap()
+            .into_inner()
+            .manager
+            .unwrap();
+        let connect_id = parse_id(&connect.id).unwrap();
+        let selector = pb::ConnectLocator {
+            vault_id: "a".repeat(26),
+            item_id: "b".repeat(26),
+            field_id: "password".into(),
+        };
+        let probe = |manager| pb::CheckSecretManagerRequest {
+            draft: Some(pb::SaveSecretManagerRequest {
+                manager: Some(manager),
+                ..Default::default()
+            }),
+            connect: Some(selector.clone()),
+            ..Default::default()
+        };
+        assert_eq!(
+            api.check_secret_manager(req(probe(connect.clone()), &editor))
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::PermissionDenied
+        );
+        for invalid in [
+            pb::SecretManager {
+                revision: 42,
+                ..connect.clone()
+            },
+            pb::SecretManager {
+                origin: "https://new.example.test".into(),
+                ..connect.clone()
+            },
+            pb::SecretManager {
+                provider: "vault".into(),
+                mount: "secret".into(),
+                ..connect.clone()
+            },
+        ] {
+            assert!(
+                api.check_secret_manager(req(probe(invalid), &principal))
+                    .await
+                    .is_err()
+            );
+        }
+        let reference = pb::ManagedSecret {
+            manager_id: connect.id.clone(),
+            label: "Connect label".into(),
+            connect: Some(selector.clone()),
+            ..Default::default()
+        };
+        let create = |name: &str, reference| pb::CreateCredentialRequest {
+            name: name.into(),
+            r#type: "httpBearer".into(),
+            fields: HashMap::from([("origin".into(), "https://orders.example.test".into())]),
+            managed_fields: HashMap::from([("token".into(), reference)]),
+            ..Default::default()
+        };
+        assert!(
+            api.create_credential(req(
+                create(
+                    "Wrong manager",
+                    pb::ManagedSecret {
+                        manager_id: m.id.clone(),
+                        ..reference.clone()
+                    }
+                ),
+                &principal
+            ))
+            .await
+            .is_err()
+        );
+        assert_eq!(
+            secret_managers::references(&pool, tenant_id)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        let mut approved = String::new();
+        for name in ["Connect first", "Connect second"] {
+            let saved = api
+                .create_credential(req(create(name, reference.clone()), &principal))
+                .await
+                .unwrap()
+                .into_inner()
+                .credential
+                .unwrap();
+            let binding = &saved.managed_fields["token"];
+            assert!(binding.connect.is_none() && binding.manager_id.is_empty());
+            if approved.is_empty() {
+                approved.clone_from(&binding.id);
+            }
+            assert_eq!(approved, binding.id);
+        }
+        let app = api
+            .create_o_auth_app(req(
+                pb::CreateOAuthAppRequest {
+                    provider_id: "custom".into(),
+                    name: "Connect app".into(),
+                    client_id: "app".into(),
+                    managed_fields: HashMap::from([(
+                        "clientSecret".into(),
+                        pb::ManagedSecret {
+                            id: approved.clone(),
+                            ..Default::default()
+                        },
+                    )]),
+                    ..Default::default()
+                },
+                &principal,
+            ))
+            .await
+            .unwrap()
+            .into_inner()
+            .app
+            .unwrap();
+        assert_eq!(app.managed_fields["clientSecret"].id, approved);
+        let mapping = secret_managers::references(&pool, tenant_id)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|r| r.manager_id == connect_id)
+            .unwrap();
+        assert!(mapping.path.is_none() && mapping.field_key.is_none());
+        assert_eq!(mapping.usage.len(), 3);
+        assert!(
+            !secret_managers::delete(&pool, tenant_id, mapping.id, 0, true)
+                .await
+                .unwrap()
+        );
+        assert!(
+            secret_managers::lookup(&pool, Uuid::new_v4(), mapping.id)
+                .await
+                .is_err()
+        );
         let next = OpenKey::generate();
         credentials::rotate(&pool, &key, &next).await.unwrap();
+        let rotated = secret_managers::get(&pool, tenant_id, connect_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            next.open_fields(
+                Address {
+                    tenant: tenant_id,
+                    credential: connect_id
+                },
+                &rotated.sealed_fields.0
+            )
+            .unwrap()
+            .get("secret"),
+            Some("connect-bootstrap")
+        );
         let c = secret_managers::get(&pool, tenant_id, id)
             .await
             .unwrap()

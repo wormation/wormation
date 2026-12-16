@@ -4,7 +4,9 @@ import { credentialClient, errorMessage } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import type { SecretManager } from '@/gen/wormation/v1/credential_pb'
+import { create } from '@bufbuild/protobuf'
+import { ConnectLocatorSchema, type SecretManager } from '@/gen/wormation/v1/credential_pb'
+import ConnectLocatorFields from './ConnectLocatorFields.vue'
 import SimpleSelect from './SimpleSelect.vue'
 
 const props = defineProps<{ manager?: SecretManager; usage?: string[] }>()
@@ -12,6 +14,8 @@ const emit = defineEmits<{ saved: [manager: SecretManager] }>()
 const open = defineModel<boolean>('open', { required: true })
 const name = ref('')
 const provider = ref('openbao')
+const connect = computed(() => provider.value === 'onepassword')
+const locator = ref(create(ConnectLocatorSchema))
 const origin = ref('')
 const mount = ref('secret')
 const authMount = ref('approle')
@@ -24,10 +28,11 @@ const feedback = ref('')
 const busy = ref(false)
 const draft = computed(() => ({
   manager: { id: props.manager?.id, revision: props.manager?.revision, name: name.value.trim(), provider: provider.value,
-    origin: origin.value.trim(), mount: mount.value.trim(), authMount: method.value === 'token' ? '' : authMount.value.trim() },
+    origin: origin.value.trim(), mount: connect.value ? '' : mount.value.trim(), authMount: method.value === 'token' ? '' : authMount.value.trim() },
   secret: secret.value, roleId: method.value === 'token' ? '' : roleId.value,
 }))
 watch(open, (active) => {
+  locator.value = create(ConnectLocatorSchema)
   secret.value = roleId.value = path.value = key.value = feedback.value = ''
   if (!active) return
   const m = props.manager
@@ -39,7 +44,12 @@ watch(open, (active) => {
   method.value = m?.authMount ? 'approle' : 'token'
 }, { immediate: true })
 watch(method, () => { roleId.value = secret.value = '' })
-watch([draft, path, key], () => { feedback.value = '' })
+watch(provider, () => {
+  if (!props.manager) method.value = 'token'
+  locator.value = create(ConnectLocatorSchema)
+  secret.value = path.value = key.value = ''
+})
+watch([draft, path, key, locator], () => { feedback.value = '' }, { deep: true })
 async function submit(save: boolean) {
   if (busy.value) return
   busy.value = true
@@ -53,7 +63,8 @@ async function submit(save: boolean) {
         emit('saved', manager)
       }
     } else {
-      const { result } = await credentialClient.checkSecretManager({ draft: draft.value, path: path.value, key: key.value })
+      const { result } = await credentialClient.checkSecretManager({ draft: draft.value, path: path.value, key: key.value,
+        connect: connect.value ? locator.value : undefined })
       feedback.value = result
     }
   } catch (e) { feedback.value = errorMessage(e) } finally { busy.value = false }
@@ -65,7 +76,7 @@ async function submit(save: boolean) {
     <DialogContent class="max-h-[90vh] overflow-y-auto">
       <DialogHeader>
         <DialogTitle>{{ manager ? 'Edit' : 'Add' }} secret manager</DialogTitle>
-        <DialogDescription>Workers read secrets directly from KV v2 when a credential is used.</DialogDescription>
+        <DialogDescription>Workers read secrets when a credential is used. Save without checking to leave the connection untested.</DialogDescription>
       </DialogHeader>
       <form
         class="grid gap-4 text-sm"
@@ -83,8 +94,10 @@ async function submit(save: boolean) {
           </p>
           <div class="grid grid-cols-2 gap-3">
             <label>Provider<SimpleSelect
+              aria-label="Provider"
               :model-value="provider"
-              :options="[{value:'openbao',label:'OpenBao'},{value:'vault',label:'HashiCorp Vault'}]"
+              :disabled="!!manager"
+              :options="[{value:'openbao',label:'OpenBao'},{value:'vault',label:'HashiCorp Vault'},{value:'onepassword',label:'1Password Connect'}]"
               @update:model-value="provider = $event ?? provider"
             /></label>
             <label>Name<Input
@@ -96,9 +109,9 @@ async function submit(save: boolean) {
             v-model="origin"
             type="url"
             required
-            placeholder="https://bao.example.com"
+            :placeholder="connect ? 'https://connect.example.com' : 'https://bao.example.com'"
           /></label>
-          <label>Authentication<SimpleSelect
+          <label v-if="!connect">Authentication<SimpleSelect
             :model-value="method"
             :options="[{value:'token',label:'Token'},{value:'approle',label:'AppRole'}]"
             @update:model-value="method = $event ?? method"
@@ -112,13 +125,13 @@ async function submit(save: boolean) {
               autocomplete="off"
             /></label>
           </template>
-          <label>{{ method === 'token' ? 'Token' : 'Secret ID' }}<Input
+          <label>{{ connect ? 'Connect access token' : method === 'token' ? 'Token' : 'Secret ID' }}<Input
             v-model="secret"
             type="password"
             autocomplete="new-password"
             :placeholder="manager ? 'Leave login fields blank to keep current credentials' : ''"
           /></label>
-          <details>
+          <details v-if="!connect">
             <summary class="cursor-pointer">
               Advanced · KV v2 mount: {{ mount }}
             </summary>
@@ -128,7 +141,11 @@ async function submit(save: boolean) {
             /></label>
             <label v-if="method === 'approle'">AppRole mount<Input v-model="authMount" /></label>
           </details>
-          <details>
+          <ConnectLocatorFields
+            v-if="connect"
+            v-model="locator"
+          />
+          <details v-else>
             <summary class="cursor-pointer">
               Check a known secret
             </summary>
@@ -156,7 +173,7 @@ async function submit(save: boolean) {
             :disabled="busy"
             @click="submit(false)"
           >
-            Test connection
+            {{ connect ? 'Check known field' : 'Test connection' }}
           </Button>
           <Button
             type="button"

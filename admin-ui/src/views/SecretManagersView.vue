@@ -48,7 +48,7 @@ async function remove(m: SecretManager, r?:ManagedSecret) {
           Secret managers
         </h2>
         <p class="text-sm text-muted-foreground">
-          Connect OpenBao or HashiCorp Vault, then choose a key in a credential or OAuth app.
+          Connect OpenBao, HashiCorp Vault or 1Password Connect, then choose a field in a credential or OAuth app.
         </p>
       </div>
       <Button @click="edit()">
@@ -70,19 +70,19 @@ async function remove(m: SecretManager, r?:ManagedSecret) {
       <div class="flex flex-wrap items-center gap-2">
         <div class="mr-auto min-w-0">
           <h3 class="font-semibold">
-            {{ m.name }} · {{ m.provider === 'vault' ? 'HashiCorp Vault' : 'OpenBao' }}
+            {{ m.name }} · {{ m.provider === 'onepassword' ? '1Password Connect' : m.provider === 'vault' ? 'HashiCorp Vault' : m.provider === 'openbao' ? 'OpenBao' : 'Unknown provider' }}
           </h3>
           <p class="break-all text-muted-foreground">
-            {{ m.origin }} · {{ m.mount }} · {{ m.authMount ? 'AppRole' : 'Token' }}
+            {{ m.origin }} · {{ m.mount ? `${m.mount} · ` : '' }}{{ m.authMount ? 'AppRole' : 'Token' }}
           </p>
         </div>
         <Button
           size="sm"
           variant="outline"
           :disabled="!!checking"
-          @click="check(m)"
+          @click="m.provider === 'onepassword' ? edit(m) : check(m)"
         >
-          {{ checking === m.id ? 'Checking…' : 'Test connection' }}
+          {{ checking === m.id ? 'Checking…' : m.provider === 'onepassword' ? 'Check known field' : 'Test connection' }}
         </Button>
         <Button
           size="sm"

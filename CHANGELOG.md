@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Credentials and OAuth apps can reference approved 1Password Connect fields.
+  Upgrade workers before enabling the provider.
 - Flow editors show other viewers, refresh clean drafts and protect local edits
   with conflict comparison. Optional autosave shares draft revisions without publishing.
 - Installed plugins show **Outdated** with the newest version installed in this
