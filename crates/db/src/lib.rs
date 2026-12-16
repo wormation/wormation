@@ -159,18 +159,32 @@ impl RunStatus {
 }
 
 pub async fn connect(database_url: &str, max_connections: u32) -> Result<PgPool> {
-    Ok(PgPoolOptions::new()
+    Ok(pool_options(max_connections).connect(database_url).await?)
+}
+
+/// All replicas and integration fixtures must negotiate the same epochs.
+pub fn pool_options(max_connections: u32) -> PgPoolOptions {
+    PgPoolOptions::new()
         .max_connections(max_connections)
         .after_connect(|connection, _| {
             Box::pin(async move {
                 sqlx::query("SET wormation.behavior_epoch = '1'")
+                    .execute(&mut *connection)
+                    .await?;
+                sqlx::query("SET wormation.plugin_protocol = '0.3.0'")
                     .execute(connection)
                     .await?;
                 Ok(())
             })
         })
-        .connect(database_url)
-        .await?)
+}
+
+pub async fn plugin_protocol_v3(pool: &PgPool) -> Result<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS (SELECT FROM plugin_protocol_epoch)")
+            .fetch_one(pool)
+            .await?,
+    )
 }
 
 pub async fn versioned_writes(pool: &PgPool) -> Result<bool> {

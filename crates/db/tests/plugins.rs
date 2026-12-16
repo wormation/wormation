@@ -815,6 +815,19 @@ async fn plugin_versions_and_grants_are_tenant_scoped(pool: PgPool) {
             .await
             .is_some()
     );
+    let installation = plugins::list(&pool, tenant).await.unwrap()[0].installation;
+    let check = |owner, credential| {
+        wormation_db::plugin_network::for_request(
+            &pool,
+            owner,
+            installation,
+            credential,
+            credential.map(|_| "plugin:account"),
+        )
+    };
+    assert_eq!(check(tenant, None).await.unwrap().unwrap().0, hosts);
+    assert!(check(other, None).await.unwrap().is_none());
+    assert!(check(tenant, Some(Uuid::new_v4())).await.unwrap().is_none());
     assert!(
         plugins::granted_recipe(&pool, tenant, "plugin:account")
             .await

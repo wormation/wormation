@@ -45,6 +45,33 @@ pub async fn for_node(
     .await?)
 }
 
+/// Recheck the exact installation and its credential binding at request time.
+/// A selection without a recipe uses the package's generic HTTP grant.
+pub async fn for_request(
+    pool: &PgPool,
+    tenant: Uuid,
+    installation: Uuid,
+    credential: Option<Uuid>,
+    recipe: Option<&str>,
+) -> Result<Option<(Vec<String>, Vec<String>)>> {
+    Ok(sqlx::query_as(
+        "SELECT approved_hosts, ARRAY(SELECT cidr FROM tenant_network_allowlist
+            WHERE tenant_id=$1 AND enabled)
+         FROM plugin_versions WHERE tenant_id=$1 AND installation=$2 AND enabled
+         AND ($3::uuid IS NULL OR
+             ($4::text IS NULL AND allow_credential AND EXISTS (
+                 SELECT FROM credentials WHERE tenant_id=$1 AND id=$3))
+             OR ($4=ANY(approved_types) AND EXISTS (
+                 SELECT FROM active_plugin_credentials WHERE tenant_id=$1 AND id=$3 AND recipe=$4)))",
+    )
+    .bind(tenant)
+    .bind(installation)
+    .bind(credential)
+    .bind(recipe)
+    .fetch_optional(pool)
+    .await?)
+}
+
 pub enum Change {
     Saved(Rule),
     Conflict,
