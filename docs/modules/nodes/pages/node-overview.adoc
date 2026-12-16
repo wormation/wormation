@@ -394,6 +394,11 @@ xref:nodes:integrations.adoc[] for setup and xref:setup:credentials.adoc[] for a
 |Let an assigned reviewer decide from a Discord message.
 |Posts Approve and Reject buttons for a downstream *Approval* node; passes items through. Requires a configured Discord application and a linked reviewer account.
 
+|*Discord Webhook* +
+`integration.discordWebhook`
+|Send text to a Discord channel without a bot.
+|Send one confirmed message per input with mentions disabled. Returns message and channel IDs.
+
 |*Forgejo* +
 `integration.forgejo`
 |Work with issues, pull requests, or files on a Forgejo instance.

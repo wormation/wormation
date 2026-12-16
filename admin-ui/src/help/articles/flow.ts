@@ -468,6 +468,15 @@ export default {
       ],
     },
     {
+      title: 'Send a Discord message without a bot',
+      steps: [
+        'In Discord, open the target channel’s settings and choose Integrations → Webhooks. Copy the incoming webhook URL.',
+        'Add Discord Webhook and choose Create credential. Keep the Discord Webhook preset, name the credential and paste the URL into Webhook URL. Saving sends nothing.',
+        'Enter Message, for example “Deployment {{ $json.version }} succeeded”. Each item sends one nonblank message of up to 2,000 UTF-16 units. Most emoji count as two. Mentions do not notify anyone.',
+        'Run the flow. Check messageId and channelId in the output. Sending stops at the first failure without retrying. Check the channel before replaying to avoid duplicate posts.',
+      ],
+    },
+    {
       title: 'Send approval buttons to Discord',
       id: 'discord-approval-request',
       steps: [

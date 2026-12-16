@@ -78,6 +78,15 @@ If import reports `configure exactly one "sftp" credential`, check the credentia
 2. Import [`47-vector-store.json`](47-vector-store.json) and run it with no input. It upserts one synthetic vector with ID `compass` in the tenant's `node-smoke-test-vectors` collection, then searches using the same vector. It needs no model provider or credentials.
 3. Check that the **Find the exact match** node returns one item with one match: `id: "compass"`, `distance: 0`, `rank: 1`, and `metadata: {"title":"Compass"}`. Running it again should return the same result.
 
+## Discord Webhook
+
+Create a **Discord Webhook** credential named `Node Smoke Tests · Discord Webhook`
+in the editor and import [58 · Discord Webhook](58-discord-webhook.json).
+Run once and confirm one message in the test channel. Replace the URL in
+the credential with a second channel's webhook, then rerun the same flow.
+Check the second channel and compare the two `channelId` outputs.
+Use disposable test channels: this sends real messages.
+
 ## Call Package Entry fixture
 
 1. In a test tenant, open **Library → Import package** and select [`48-echo.wormation-package.json`](fixtures/48-echo.wormation-package.json). Preview and install the `node-smoke-tests/echo` release `1.0.0` in the `default` environment. It needs no credentials or environment variables.

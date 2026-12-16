@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Discord Webhook** sends confirmed channel messages without a bot using
+  an encrypted Webhook URL credential. Upgrade workers before adding the node.
 - Credentials and OAuth apps can reference approved 1Password Connect fields.
   Upgrade workers before enabling the provider.
 - Flow editors show other viewers, refresh clean drafts and protect local edits

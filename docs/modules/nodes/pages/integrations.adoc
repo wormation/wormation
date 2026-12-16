@@ -53,6 +53,7 @@ their owners and are used only to show which service a node connects to.
 |Slack |Send message, list channels.
 |Telegram |Send message using a Telegram Bot credential with origin `https://api.telegram.org`.
 |Discord |Manage channels, messages and members with a Discord Bot credential.
+|Discord Webhook |Send text to one channel using a secret webhook URL.
 |Discord Approval Request |Send Approve and Reject buttons for a downstream Approval.
 |Notion |Create or get a page, search pages.
 |Airtable |List or create records.
@@ -105,6 +106,29 @@ request and replace expressions with explicit test values. Check `errors`
 even with HTTP 200: `data` can be partial.
 Confirm mutations before sending. Closing the playground cannot undo a request.
 *Apply to node* copies the authored request, not the test values, to the draft.
+
+[#discord-webhook]
+=== Send a Discord message without a bot
+
+. In the target channel, open *Edit Channel → Integrations → Webhooks*.
+  Create or select an incoming webhook and copy its URL.
+. Add *Discord Webhook* after the trigger. Choose *Create credential*,
+  keep the *Discord Webhook* preset, name it and paste the URL in *Webhook URL*.
+  Saving stores the URL encrypted and sends nothing. Keep it out of flow text.
+. Enter *Message*, for example `Deployment {{ $json.version }} succeeded`.
+  Use nonblank text up to 2,000 UTF-16 units (most emoji count as two).
+  Each input produces one message in order. Mentions do not notify anyone.
+. Run once and check the channel. The output contains `messageId` and
+  `channelId` as strings. To change destinations, replace the URL in the
+  credential. This affects every flow using it.
+
+Only Discord's `https://discord.com/api/webhooks/` and
+`https://discord.com/api/v10/webhooks/` forms with ID and token are accepted.
+Remove query parameters. For a revoked webhook, copy a new URL; for a rate
+limit, respect the suggested delay. Sending stops at the first failing item
+(index starts at zero). After a timeout, server error or missing confirmation,
+check the channel before replaying: earlier messages may already have arrived.
+The node does not retry. Deploy updated workers before enabling this node.
 
 [#discord-actions]
 === Discord channels, messages and members

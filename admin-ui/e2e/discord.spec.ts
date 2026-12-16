@@ -11,6 +11,61 @@ import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
 import { RunService } from '../src/gen/wormation/v1/run_pb'
 import { VersionService } from '../src/gen/wormation/v1/version_pb'
 
+test('create a masked Discord Webhook inline and round-trip the smoke flow', async ({ page, baseURL }) => {
+  test.skip(process.env.E2E_VERSIONED !== '1', 'The smoke bundle pins behavior v1')
+  if (!baseURL) throw new Error('Missing base URL')
+  const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
+  await page.goto('/flows')
+  await page.getByLabel('Email', { exact: true }).fill(account.email)
+  await page.getByLabel('Password', { exact: true }).fill(account.password)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await page.getByRole('button', { name: 'New flow', exact: true }).click()
+  await page.getByRole('button', { name: 'Add a node after Start' }).click()
+  await page.getByRole('combobox', { name: 'Search nodes' }).fill('Discord Webhook')
+  await page.getByRole('option').filter({ has: page.getByText('Discord Webhook', { exact: true }) }).click()
+  await expect(page.getByText('Message', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('Channel ID', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Create credential' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New credential' })
+  await expect(dialog.getByText(/Integrations → Webhooks/)).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Test connection' })).toHaveCount(0)
+  const url = dialog.getByLabel('Webhook URL', { exact: true })
+  await expect(url).toHaveAttribute('type', 'password')
+  const name = 'Node Smoke Tests · Discord Webhook'
+  await dialog.getByLabel('Name', { exact: true }).fill(name)
+  const other = 'https://other.example.test/hook'
+  await url.fill(other)
+  await dialog.getByRole('button', { name: 'Save credential' }).click()
+  await expect(dialog.getByText(/Enter a Discord channel webhook URL/)).toBeVisible()
+  const secret = 'https://discord.com/api/webhooks/123/sentinel-private-token'
+  await url.fill(secret)
+  await dialog.getByRole('button', { name: 'Save credential' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByTitle(`Edit credential: ${name}`)).toBeVisible()
+  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const { token } = await createClient(AuthService, transport).login(account)
+  const caller = { headers: { Authorization: `Bearer ${token}`, 'x-wormation-node-versions': '1' } }
+  const api = createClient(CredentialService, transport)
+  const { credentials } = await api.listCredentials({}, caller)
+  const saved = credentials.find(c => c.name === name)
+  if (!saved) throw new Error('Missing inline credential')
+  expect(saved.type).toBe('webhookUrl')
+  expect(saved.publicMeta).toEqual({ presetId: 'discord-webhook' })
+  await expect(api.updateCredential({ id: saved.id, fields: { url: other } }, caller)).rejects.toThrow(/Discord channel webhook URL/)
+  const versions = createClient(VersionService, transport)
+  const bundleJson = await readFile('../examples/node-smoke-tests/58-discord-webhook.json', 'utf8')
+  const { flowIds } = await versions.importBundle({ bundleJson }, caller)
+  expect(flowIds).toHaveLength(1)
+  const exported = await versions.exportBundle({ flowIds }, caller)
+  expect(exported.bundleJson).toContain(name)
+  expect(exported.bundleJson).not.toContain('sentinel-private-token')
+  await api.updateCredential({ id: saved.id, fields: { url: 'https://discord.com/api/v10/webhooks/456/replacement-token' } }, caller)
+  expect((await versions.exportBundle({ flowIds }, caller)).bundleJson).toBe(exported.bundleJson)
+  const { credential } = await api.createCredential({ name: 'Generic webhook', type: 'webhookUrl', fields: { url: other } }, caller)
+  if (!credential) throw new Error('Missing generic credential')
+  await api.updateCredential({ id: credential.id, fields: { url: secret } }, caller)
+})
+
 test('legacy HTTP and Discord approval smoke bundles still run', async ({ baseURL }) => {
   test.skip(process.env.E2E_VERSIONED !== '1')
   const { E2E_RUNTIME, E2E_SERVER, E2E_DATABASE_URL } = process.env

@@ -492,6 +492,7 @@ impl CredentialService for CredentialApi {
             )
             .map_err(invalid_field)?;
         apply_preset_id(&mut public_meta, kind.id, req.preset_id.as_deref())?;
+        validate_preset_secret(&public_meta, &secrets)?;
         if let Some(app) = &oauth_app
             && let Some(preset) = public_meta
                 .get(presets::PRESET_ID_FIELD)
@@ -586,6 +587,7 @@ impl CredentialService for CredentialApi {
                 current.oauth_app_id.is_some(),
             )
             .map_err(invalid_field)?;
+        validate_preset_secret(&current.public_meta.0, &secrets)?;
         if let Some(expected) = req.replace_secrets_at {
             if !req.name.is_empty() || !public_meta.is_empty() || !sources.is_empty() {
                 return Err(Status::invalid_argument(
@@ -1599,6 +1601,24 @@ fn check_fixed_fields(
                 "create a new credential to change its destination",
             ));
         }
+    }
+    Ok(())
+}
+
+fn validate_preset_secret(
+    meta: &std::collections::BTreeMap<String, String>,
+    secrets: &SecretFields,
+) -> Result<(), Status> {
+    if meta
+        .get(presets::PRESET_ID_FIELD)
+        .is_some_and(|id| id == "discord-webhook")
+        && secrets
+            .get("url")
+            .is_some_and(|url| presets::discord_webhook(url).is_none())
+    {
+        return Err(Status::invalid_argument(
+            "Enter a Discord channel webhook URL",
+        ));
     }
     Ok(())
 }

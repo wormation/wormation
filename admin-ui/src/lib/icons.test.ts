@@ -4,8 +4,9 @@ import { BRAND_ICONS } from './brand-icons'
 import { findNodeIcon, nodeIcon } from './icons'
 import manifest from './node-icons.json'
 
-// Kinds that deliberately share a glyph: a trigger and the action for the same system.
+// Kinds that deliberately share a service glyph.
 const FAMILIES = [
+  ['integration.discord', 'integration.discordWebhook'],
   ['integration.kafka', 'trigger.kafka'],
   ['integration.mqtt', 'trigger.mqtt'],
   ['integration.rss', 'trigger.rss'],
@@ -17,7 +18,7 @@ describe('node icons', () => {
     expect(missing).toEqual([])
   })
 
-  it('gives each node kind its own icon outside trigger/action families', () => {
+  it('gives each node kind its own icon outside shared service families', () => {
     const byIcon = new Map<string, string[]>()
     for (const node of manifest) byIcon.set(node.icon, [...(byIcon.get(node.icon) ?? []), node.kind])
     const shared = [...byIcon.values()].filter((kinds) => kinds.length > 1).map((kinds) => kinds.sort())

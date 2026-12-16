@@ -120,6 +120,11 @@ pub struct CredentialType {
 
 pub const TYPES: &[CredentialType] = &[
     CredentialType {
+        id: "webhookUrl",
+        label: "Webhook URL",
+        fields: &[field("url", "Webhook URL", true, true)],
+    },
+    CredentialType {
         id: "webhookBearer",
         label: "Webhook Bearer",
         fields: &[field("token", "Bearer token", true, true)],
@@ -475,6 +480,15 @@ impl CredentialType {
             }
             if field.secret {
                 if !value.is_empty() {
+                    if self.id == "webhookUrl" {
+                        validate_url("url", &value)?;
+                        if !value.starts_with("https://")
+                            || value.contains("{{")
+                            || value.chars().any(char::is_whitespace)
+                        {
+                            return Err(Error::InvalidUrl("url"));
+                        }
+                    }
                     if external.contains_key(field.name) {
                         return Err(Error::DuplicateSecretSource(field.name));
                     }

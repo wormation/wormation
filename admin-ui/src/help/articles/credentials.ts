@@ -3,6 +3,9 @@ import type { GuideArticle } from '../topics'
 export default {
   intro: 'Store connection details a workflow can use without putting passwords or tokens into its definition.',
   sections: [
+    { title: 'Change a Discord Webhook destination', paragraphs: [
+      'Edit the Webhook URL credential and replace its encrypted URL with the one copied from the new channel’s Integrations → Webhooks settings. Save to switch every flow using this credential on its next run. The Discord Webhook preset checks the address without posting a message.',
+    ] },
     { title: 'Create a standalone provider account', steps: [
       'Have an administrator install the credential provider and approve its types and destinations under Admin settings → Plugins → Manage credential types.',
       'Choose New credential. Under Credential providers, select the type with the provider name and version. Enter the connection details and save. You can do this before installing any consuming plugins.',

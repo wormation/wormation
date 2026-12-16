@@ -1,0 +1,17 @@
+{
+  "format": 3,
+  "variables": {},
+  "flows": [{
+    "key": "de4713a3-de7a-4b45-87fa-313ed29db886",
+    "name": "58 · Discord Webhook",
+    "credentials": [{"type":"webhookUrl","name":"Node Smoke Tests · Discord Webhook"}],
+    "settings": {"tags":["node-smoke-test"]},
+    "definition": {
+      "nodes": [
+        {"id":"start","type":"trigger.start","position":{"x":0,"y":0},"config":{}},
+        {"id":"send","type":"integration.discordWebhook","behaviorVersion":1,"position":{"x":260,"y":0},"config":{"credential":"rustmation:credential:0","message":"Wormation webhook smoke test"}}
+      ],
+      "edges": [{"from":"start","to":"send"}]
+    }
+  }]
+}

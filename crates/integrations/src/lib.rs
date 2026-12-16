@@ -5,6 +5,7 @@ mod csv;
 mod database;
 mod discord;
 mod discord_approval;
+mod discord_webhook;
 pub mod events;
 mod external_agent;
 mod fixed_http;
@@ -103,6 +104,7 @@ pub fn register(
 ) {
     http::register(registry);
     discord::register(registry, pool.clone(), network);
+    discord_webhook::register(registry, network);
     capacities::register(registry, network);
     discord_approval::register(registry, pool.clone(), network);
     wordpress::register(registry, network);

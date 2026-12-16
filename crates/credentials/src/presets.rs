@@ -326,6 +326,21 @@ pub const PRESETS: &[ServicePreset] = &[
         setup_hint: "Create a long-lived access token under Security in your Home Assistant profile and enter the exact origin (including port if non-default).",
     },
     ServicePreset {
+        id: "discord-webhook",
+        display_name: "Discord Webhook",
+        icon: "brand:discord",
+        credential_type: "webhookUrl",
+        provider_id: None,
+        node_kinds: &["integration.discordWebhook"],
+        fixed_fields: &[],
+        default_fields: &[],
+        scope_options: &[],
+        test_path: None,
+        test_query: &[],
+        test_only_on_origin: None,
+        setup_hint: "Copy the Webhook URL from Discord channel settings under Integrations → Webhooks. Saving does not send a message.",
+    },
+    ServicePreset {
         id: "discord-bot",
         display_name: "Discord Bot",
         icon: "brand:discord",
@@ -360,6 +375,24 @@ pub const PRESETS: &[ServicePreset] = &[
     },
 ];
 
+/// Match the literal input before any URL parser can normalize escapes or traversal.
+pub fn discord_webhook(value: &str) -> Option<(&str, &str)> {
+    let tail = value.strip_prefix("https://discord.com/api/")?;
+    let (id, token) = tail
+        .strip_prefix("v10/")
+        .unwrap_or(tail)
+        .strip_prefix("webhooks/")?
+        .split_once('/')?;
+    (!id.starts_with('0')
+        && id.bytes().all(|b| b.is_ascii_digit())
+        && id.parse::<u64>().is_ok()
+        && !matches!(token, "" | "." | "..")
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~')))
+    .then_some((id, token))
+}
+
 pub fn by_id(id: &str) -> Option<&'static ServicePreset> {
     PRESETS.iter().find(|preset| preset.id == id)
 }
@@ -391,6 +424,46 @@ impl ServicePreset {
 mod tests {
     use super::*;
     use crate::descriptor;
+
+    #[test]
+    fn webhook_storage_is_generic_but_discord_requires_literal_parts() {
+        let kind = crate::descriptor::by_id("webhookUrl").unwrap();
+        assert!(!kind.testable());
+        let other = "https://hooks.example.test/service/secret";
+        let (meta, secrets) = kind
+            .split([("url".into(), other.into())].into(), true)
+            .unwrap();
+        assert!(meta.is_empty());
+        assert_eq!(secrets.get("url"), Some(other));
+        assert!(discord_webhook(other).is_none());
+        assert!(kind.split(Default::default(), true).is_err());
+        for prefix in ["api", "api/v10"] {
+            assert_eq!(
+                discord_webhook(&format!(
+                    "https://discord.com/{prefix}/webhooks/123/ab-CD_1"
+                )),
+                Some(("123", "ab-CD_1"))
+            );
+        }
+        for part in [
+            "discord.com:443/api/webhooks/1/a",
+            "u@discord.com/api/webhooks/1/a",
+            "discord.com/api/../api/webhooks/1/a",
+            "discord.com/api/v9/webhooks/1/a",
+            "discord.com/api/webhooks/0/a",
+            "discord.com/api/webhooks/+1/a",
+            "discord.com/api/webhooks/18446744073709551616/a",
+            "discord.com/api/webhooks/1/",
+            "discord.com/api/webhooks/1/%61",
+            "discord.com/api/webhooks/1/..",
+            "discord.com/api/webhooks/1/a/",
+            "discord.com/api/webhooks/1/a?wait=true",
+            "discord.com/api/webhooks/1/a#x",
+            "discord.com/api/webhooks/1/a\\b",
+        ] {
+            assert!(discord_webhook(&format!("https://{part}")).is_none());
+        }
+    }
 
     #[test]
     fn every_preset_references_a_valid_credential_type_and_provider() {

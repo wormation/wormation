@@ -331,6 +331,11 @@
   },
   {
     "category": "Integrations",
+    "icon": "brand:discord",
+    "kind": "integration.discordWebhook"
+  },
+  {
+    "category": "Integrations",
     "icon": "brand:forgejo",
     "kind": "integration.forgejo"
   },
