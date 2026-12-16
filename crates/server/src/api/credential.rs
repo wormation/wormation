@@ -2058,6 +2058,170 @@ mod tests {
 
     #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
     #[ignore = "needs Postgres (just test-db)"]
+    async fn plugin_oauth_api_binds_callback_to_reviewed_account(pool: PgPool) {
+        use axum::{
+            extract::{Query, State},
+            http::StatusCode,
+            response::IntoResponse,
+        };
+        use wormation_db::plugins;
+        let (mut api, p, key) = draft_api(&pool).await;
+        let redirect = "https://wormation.example/oauth/callback";
+        api.state.oauth_redirect = Some(redirect.parse().unwrap());
+        fn req<T>(body: T, p: &auth::Principal) -> Request<T> {
+            let mut r = Request::new(body);
+            r.extensions_mut().insert(p.clone());
+            r
+        }
+        let tenant = p.tenant_id;
+        let kind = "plugin:files";
+        let hosts = ["auth.example".to_owned(), "shared.example".to_owned()];
+        let recipe=serde_json::from_value(serde_json::json!({"definition":{
+            "id":"files","label":"Files","origin":"https://shared.example",
+            "fields":[{"name":"client_id","label":"Client ID","secret":false},{"name":"client_secret","label":"Client secret","secret":true}],
+            "auth":{"kind":"oauth2_authorization_code","authorization_url":"https://auth.example/authorize",
+              "token_url":"https://auth.example/token","client_id":"client_id","client_secret":"client_secret",
+              "scope":"files.read","offline":true,"routes":[{"method":"GET","path":"/files/v1"}]}
+        },"bindings":[]})).unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        plugins::install(
+            &mut tx,
+            tenant,
+            plugins::Upload {
+                package: "accounts",
+                version: "1.0.0",
+                digest: &[4; 32],
+                kinds: &[],
+                hosts: &hosts,
+                tenant_hosts: false,
+                hosts_from_credentials: false,
+                credential: false,
+                component: &[],
+                recipes: [(kind.to_owned(), recipe)].into(),
+                icon: "",
+                icons: serde_json::json!({}),
+            },
+            &[4; 32],
+            None,
+            None,
+            plugins::Provider::Contract("accounts@1.0.0#fixture"),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let approve = async |types: &[String]| {
+            plugins::activate(
+                &pool,
+                tenant,
+                plugins::Activation {
+                    package: "accounts",
+                    version: "1.0.0",
+                    enabled: false,
+                    hosts: &hosts,
+                    credential: false,
+                    approved_types: types,
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        };
+        approve(&[kind.into()]).await;
+        let types = api
+            .list_credential_types(req(pb::ListCredentialTypesRequest {}, &p))
+            .await
+            .unwrap()
+            .into_inner()
+            .types;
+        assert!(
+            types
+                .iter()
+                .any(|t| t.r#type == kind && t.authorization_code)
+        );
+        let saved = api
+            .create_credential(req(
+                pb::CreateCredentialRequest {
+                    r#type: kind.into(),
+                    name: "Files".into(),
+                    fields: [
+                        ("client_id".into(), "client".into()),
+                        ("client_secret".into(), "sentinel-secret".into()),
+                    ]
+                    .into(),
+                    ..Default::default()
+                },
+                &p,
+            ))
+            .await
+            .unwrap()
+            .into_inner()
+            .credential
+            .unwrap();
+        let begin = || {
+            api.begin_o_auth(req(
+                pb::BeginOAuthRequest {
+                    id: saved.id.clone(),
+                },
+                &p,
+            ))
+        };
+        let started = begin().await.unwrap().into_inner();
+        assert!(!started.authorization_url.contains("sentinel"));
+        let url = url::Url::parse(&started.authorization_url).unwrap();
+        assert_eq!(url.origin().ascii_serialization(), "https://auth.example");
+        assert_eq!(url.path(), "/authorize");
+        let pairs: BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(pairs.len(), url.query_pairs().count());
+        for (field, expected) in [
+            ("client_id", "client"),
+            ("scope", "files.read"),
+            ("code_challenge_method", "S256"),
+            ("access_type", "offline"),
+            ("prompt", "consent"),
+            ("redirect_uri", redirect),
+        ] {
+            assert_eq!(pairs[field], expected);
+        }
+        let callback = async |state: &str| {
+            let query =
+                serde_json::from_value(serde_json::json!({"state":state,"code":"sentinel-code"}))
+                    .unwrap();
+            let response = crate::oauth_callback::callback(State(api.state.clone()), Query(query))
+                .await
+                .into_response();
+            assert_eq!(response.headers()["cache-control"], "no-store");
+            response.status()
+        };
+        assert_eq!(callback(&"0".repeat(64)).await, StatusCode::BAD_REQUEST);
+        assert_eq!(callback(&pairs["state"]).await, StatusCode::ACCEPTED);
+        assert_eq!(callback(&pairs["state"]).await, StatusCode::BAD_REQUEST);
+        let job = credential_jobs::claim(&pool).await.unwrap().unwrap();
+        assert_eq!(job.id.to_string(), started.job_id);
+        assert_eq!(job.credential_id.unwrap().to_string(), saved.id);
+        let fields = key
+            .open_fields(
+                Address {
+                    tenant,
+                    credential: job.id,
+                },
+                &job.sealed_payload.0,
+            )
+            .unwrap();
+        assert_eq!(fields.get("code"), Some("sentinel-code"));
+        assert_eq!(
+            URL_SAFE_NO_PAD.encode(Sha256::digest(fields.get("verifier").unwrap().as_bytes())),
+            pairs["code_challenge"]
+        );
+        assert!(fields.get("credentialVersion").is_some());
+        approve(&[]).await;
+        assert_eq!(
+            begin().await.unwrap_err().code(),
+            tonic::Code::FailedPrecondition
+        );
+    }
+
+    #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+    #[ignore = "needs Postgres (just test-db)"]
     async fn plugin_credential_lifecycle(pool: PgPool) {
         use wormation_db::plugins;
         let (api, p, key) = draft_api(&pool).await;
