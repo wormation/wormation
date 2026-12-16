@@ -1,5 +1,32 @@
 = Install and manage plugins
 
+== Enable the 0.3 plugin protocol
+
+Existing 0.2 packages continue to work without activation. Before installing
+a 0.3 package, take a consistent database and artifact backup, upgrade every
+server and worker, apply migrations and complete the node behavior cutover.
+Stop admissions, drain running jobs and shut down all replicas. As the
+database owner run `SELECT activate_plugin_protocol_v3();`. This installs a
+one-way worker compatibility check. Active workers or running jobs block
+activation. Restart only upgraded replicas. An older worker cannot register
+or claim jobs, including jobs delivered by a broker.
+
+To roll back a package, restore a previous workflow revision. Keep compatible
+workers and package versions for queued and suspended runs. A host downgrade
+requires restoring the consistent pre-activation backup.
+
+== Review file transfers
+
+Open the installed version's permissions and review *Node permissions*.
+`binary-download` lets the named node save responses as files in the current
+run. `binary-upload` lets it send files referenced by its input items to an
+approved destination. Check the destination and account before granting either
+permission. Each checkbox applies to one node in this installation.
+
+Clear a checkbox and save to revoke access. The affected node will fail before
+execution, including in queued runs. Disabling the version clears its file
+permissions. Reinstalling or upgrading requires a new review.
+
 == Allow an internal HTTPS service
 
 Installed plugins can use public destinations by default. A hostname approval

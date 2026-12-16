@@ -4,6 +4,7 @@ use futures_util::{Stream, StreamExt, TryStreamExt, stream::BoxStream};
 use crate::{PgPool, Result, Uuid};
 
 pub const MAX_BYTES: i64 = 64 * 1024 * 1024;
+pub type Staging = sqlx::Transaction<'static, sqlx::Postgres>;
 const CHUNK_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, thiserror::Error)]

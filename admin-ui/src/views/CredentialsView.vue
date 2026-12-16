@@ -441,7 +441,7 @@ function rowActions(item: Credential): RowAction[] {
     icon: item.encryptionKeyMismatch ? KeyRound : Pencil,
     run: () => edit(item),
   }]
-  if (!item.encryptionKeyMismatch && item.type === 'oauth2AuthorizationCode') {
+  if (!item.encryptionKeyMismatch && (item.type === 'oauth2AuthorizationCode' || types.value.get(item.type)?.authorizationCode)) {
     actions.push({ label: 'Authorize', icon: KeyRound, run: () => check(item, true) })
   }
   if (!item.encryptionKeyMismatch && types.value.get(item.type)?.testable) {

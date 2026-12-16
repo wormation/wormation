@@ -207,7 +207,7 @@ fn pack(
     } else {
         let bytes = read_component(component.context("node plugins require --component")?)?;
         let runtime = Runtime::new(Limits::default(), Default::default(), None)?;
-        manifest.validate_exports(&runtime.compile(&bytes)?.descriptors)?;
+        manifest.validate_component(&runtime.compile(&bytes)?)?;
         let digest = Sha256::digest(&bytes).into();
         (bytes, digest)
     };

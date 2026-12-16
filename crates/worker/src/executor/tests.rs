@@ -21,6 +21,7 @@ mod interactive_debug;
 mod internal_tables;
 mod limit;
 mod mapping;
+mod plugin_protocol;
 mod postiz;
 mod screen_text;
 mod serial_batches;

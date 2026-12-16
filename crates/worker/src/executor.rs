@@ -511,6 +511,11 @@ impl Execution<'_> {
             .ok_or_else(|| anyhow!("unknown node type `{}`", node.kind))?;
         Span::current().record("wormation.node.runtime", implementation.runtime_kind());
         let allows_retry = implementation.allows_automatic_retry();
+        if !allows_retry && node.settings.retry.is_some() {
+            return Ok(Step::Failed(
+                "this node requires Retry on failure to be disabled".into(),
+            ));
+        }
         if !allows_retry && previous.is_some_and(|state| state.status == RunStatus::Running) {
             return Ok(Step::Failed(
                 "worker lost during a node invocation; its result is unknown and it was not repeated".into(),

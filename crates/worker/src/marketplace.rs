@@ -52,6 +52,8 @@ pub async fn run(
                     "Fetch exceeded 60 seconds. Check repository size and retry.".into()
                 } else if err.to_string() == "validation timeout" {
                     "Component validation exceeded 10 minutes. Check worker load and retry.".into()
+                } else if err.to_string() == "plugin protocol" {
+                    "Ask the installation administrator to upgrade all workers and activate plugin protocol 0.3.0.".into()
                 } else if err.to_string() == "validation" {
                     "Check tag, package ID, manifest, trusted signature and component exports. Publish a real bundle, not Git LFS.".into()
                 } else if err.to_string() == "selection" {
@@ -157,6 +159,10 @@ async fn execute(
             }
         }
     };
+    package
+        .check_protocol(pool)
+        .await
+        .context("plugin protocol")?;
     let mut preview = json!({
         "release": release, "bundle": hex::encode(Sha256::digest(&bytes)),
         "package": package.summary(), "source": c.source_id,

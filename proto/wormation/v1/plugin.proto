@@ -91,6 +91,14 @@ message PluginVersion {
   // Data-only provider, or consumer when only provider_pin is set.
   bool credential_provider = 20;
   string provider_pin = 21;
+  string installation = 22;
+  repeated PluginOperation operations = 23;
+}
+
+message PluginOperation {
+  string kind = 1;
+  string operation = 2;
+  bool approved = 3;
 }
 
 message PluginCredentialUsage {
@@ -293,6 +301,7 @@ message SetPluginActivationRequest {
   repeated PluginCredentialChange changes = 7;
   string installation = 8;
   bool acknowledge_unsigned = 9;
+  repeated PluginOperation operations = 10;
 }
 
 message SetPluginActivationResponse {

@@ -48,6 +48,7 @@ pub fn token_is_valid_for(fields: &SecretFields, duration: chrono::Duration) -> 
 
 #[derive(Deserialize)]
 struct TokenResponse {
+    scope: Option<String>,
     access_token: String,
     refresh_token: Option<String>,
     token_type: String,
@@ -145,6 +146,16 @@ pub async fn exchange(
     let seconds = response.expires_in.unwrap_or(300).clamp(1, 31_536_000);
     let expiry = Utc::now() + chrono::Duration::seconds(seconds);
     let mut tokens = SecretFields::default();
+    if let Some(required) = credential.public.get("requiredScope") {
+        let actual = response
+            .scope
+            .as_deref()
+            .or_else(|| saved_refresh.and_then(|_| credential.secrets.get("grantedScope")));
+        if actual != Some(required.as_str()) {
+            return Err(Error::Response);
+        }
+        tokens.insert("grantedScope".into(), required);
+    }
     tokens.insert("accessToken".into(), &token);
     tokens.insert("expiresAt".into(), &expiry.to_rfc3339());
     if let Some(refresh) = refresh_token

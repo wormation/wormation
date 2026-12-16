@@ -50,6 +50,7 @@ const editOpen = ref(false)
 const hosts = ref<string[]>([])
 const credential = ref(false)
 const approvedTypes = ref<string[]>([])
+const approvedOperations = ref<number[]>([])
 const candidates = ref<PluginCredentialCandidate[]>([])
 const selectedIds = ref<string[]>([])
 const installation = ref('')
@@ -212,6 +213,7 @@ function open(plugin: PluginVersion, afterInstall = false) {
   newHost.value = ''
   credential.value = plugin.allowCredential
   approvedTypes.value = [...plugin.approvedTypes]
+  approvedOperations.value = plugin.operations.flatMap((op, index) => op.approved ? [index] : [])
   editOpen.value = true
 }
 
@@ -221,8 +223,14 @@ async function activate(enabled: boolean) {
   await perform(async () => {
     await pluginClient.setPluginActivation({
       package: plugin.package, version: plugin.version, enabled: enabled && !plugin.credentialProvider,
+      ...(plugin.operations.length ? {
+        installation: plugin.installation,
+        operations: enabled ? plugin.operations.map((op, index) => ({
+          kind: op.kind, operation: op.operation, approved: approvedOperations.value.includes(index),
+        })) : [],
+      } : {}),
       ...(changes.value.length && enabled ? {
-        changes: changes.value, installation: installation.value, acknowledgeUnsigned: acknowledged.value,
+        changes: changes.value, installation: plugin.installation || installation.value, acknowledgeUnsigned: acknowledged.value,
       } : {}),
       hosts: enabled ? hosts.value : [], allowCredential: enabled && credential.value,
       approvedTypes: enabled ? plugin.credentialRequests
@@ -597,7 +605,8 @@ async function reloadPlugins(removed: boolean) {
               class="text-sm text-muted-foreground"
             >
               This plugin works with your own services. Add the exact host names it may call, such as
-              <code>shop.example.com</code>. Private networks stay blocked.
+              <code>shop.example.com</code> or <code>ha.example.com:8123</code>.
+              Private destinations also require the installation network allowlist.
             </p>
             <label
               v-for="host in hostChoices"
@@ -635,6 +644,27 @@ async function reloadPlugins(removed: boolean) {
                 Add host
               </Button>
             </form>
+          </fieldset>
+          <fieldset
+            v-if="editing.operations.length"
+            class="space-y-2 text-sm"
+          >
+            <legend class="font-semibold">
+              Node permissions
+            </legend>
+            <p>Uncheck a permission to revoke it. Nodes missing a required permission cannot run.</p>
+            <label
+              v-for="(op, index) in editing.operations"
+              :key="`${op.kind}:${op.operation}`"
+              class="flex items-start gap-2"
+            >
+              <input
+                v-model="approvedOperations"
+                type="checkbox"
+                :value="index"
+              >
+              <span class="break-all">{{ op.operation }} · {{ op.kind }}</span>
+            </label>
           </fieldset>
           <label
             v-if="editing.requestsCredential"

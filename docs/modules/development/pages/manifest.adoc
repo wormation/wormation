@@ -25,9 +25,38 @@ TOML or JSON. The manifest declares what the component is and what it wants to r
 |1 to 64 node kinds the component exports, each up to 100 characters. Use a unique
 namespace such as `acme.format`; see xref:development:sdk.adoc#write-a-component-in-rust[write a component in rust] for reserved namespaces.
 
+|`protocol`
+|0.3 guests only
+|Set `"0.3.0"` for components built from the `plugin-v3` world. Leave this
+field and `execution` out of existing 0.2 packages.
+
+|`execution`
+|0.3 guests only
+|Declare one table per exported kind, for example `[execution."example.clock"]`
+with `automatic_retry = false` and `requires = ["clock"]`. These declarations
+must match the guest descriptors. The host checks both when packing and
+installing. The supported requirements are `clock`, `expressions`, `batch`,
+`http`, `binary-download` and `binary-upload`.
+For `batch`, declare a single `main` input. Use the original index
+(`batch.offset` plus the local index) in expressions and outcomes. One instance
+receives up to 15 items at a time with a shared deadline and fuel budget.
+The host permits one request per item plus one preflight in the first
+window, even for empty input. Above 1,024 items, use the native integration.
+Binary operations require a separate installation and kind grant, a live
+worker claim and an approved HTTPS destination. They cannot use `batch`.
+`download` streams a GET with a positive response limit (64 MiB total).
+Include the returned reference in an output item's `binary` field or the
+host rolls back the download. `upload` requires `automatic_retry = false`,
+POST, and the original input item's `binary.id` from the current run.
+Supply `{"mediaType":"application/octet-stream","metadata":{"name":"example"}}`
+as metadata. The host builds multipart/related, limits the file to 5,000,000
+bytes and caps the response at 64 KiB.
+Declaring `http` does not grant network access. Set `automatic_retry = false`
+for a write whose result cannot safely be repeated after interruption.
+
 |`hosts`
 |no
-|Up to 32 exact HTTPS host names (no wildcards, paths or ports) the plugin's
+|Up to 32 exact HTTPS hosts including any non-default port (no wildcards or paths) the plugin's
 `http-fetch` calls may reach, for example `["api.example.com"]`. Empty means no network
 access. A tenant administrator approves hosts under *Manage capabilities*.
 

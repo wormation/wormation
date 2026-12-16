@@ -530,6 +530,7 @@ async fn execute(
             .map(|node| node.kind.as_str())
             .collect();
         let registry = plugins
+            .for_claim(claim)
             .registry(pool, run.tenant_id, registry, Some(&kinds))
             .await?;
         executor::run(pool, &registry, limits, run, &credentials).await

@@ -26,11 +26,15 @@ mod bindings;
 pub mod cli;
 #[cfg(all(feature = "plugin-dev-links", debug_assertions))]
 pub mod dev;
+mod extended;
 mod http;
 pub mod icon;
 pub mod installer;
+#[cfg(test)]
+mod pilots;
 mod telemetry;
 pub mod tenant;
+mod transfer;
 
 include!(concat!(env!("OUT_DIR"), "/current.rs"));
 
@@ -125,9 +129,12 @@ impl Runtime {
                     .build(),
                 deadline: Instant::now() + limits.timeout,
                 mode: CallMode::Metadata,
+                extended: None,
+                response_limit: None,
                 logs: 0,
                 telemetry: telemetry::Events::default(),
                 requests: 0,
+                request_limit: 16,
                 network_denial: None,
                 wasi: WasiCtx::builder()
                     .allow_ip_name_lookup(false)
@@ -175,12 +182,14 @@ impl Runtime {
                         .unwrap_or_default(),
                 );
                 Arc::new(ComponentNode {
+                    policy: compiled.policies.get(descriptor.kind.as_ref()).cloned(),
                     guest_kind: descriptor.kind.to_string(),
                     descriptor,
                     component: compiled.instance.clone(),
                     runtime: self.clone(),
                     dev_network: None,
                     installation: None,
+                    claim: None,
                     hosts,
                     credential: false,
                     binding: None,
@@ -205,7 +214,8 @@ impl Runtime {
         let instance = PreparedPlugin::new(linker, &component)?;
         let mut store = self.metadata_store()?;
         let guest = instance.instantiate(&mut store)?;
-        let descriptors = guest.call_descriptors(&mut store)?;
+        let mut policies = BTreeMap::new();
+        let descriptors = guest.call_descriptors(&mut store, &mut policies)?;
         ensure!(
             (1..=64).contains(&descriptors.len()),
             "declare between 1 and 64 node types"
@@ -223,6 +233,7 @@ impl Runtime {
             "component declares duplicate node kinds"
         );
         Ok(Compiled {
+            policies,
             instance,
             descriptors,
         })
@@ -243,6 +254,10 @@ impl Runtime {
         options.cli_exit_with_code(true);
         wasmtime_wasi::p2::add_to_linker_with_options_sync(&mut linker, &options)?;
         let compiled = self.compile_with(&linker, bytes)?;
+        ensure!(
+            compiled.policies.is_empty(),
+            "Code requires the 0.2.0 adapter"
+        );
         let [mut descriptor]: [NodeDescriptor; 1] = compiled
             .descriptors
             .try_into()
@@ -254,12 +269,14 @@ impl Runtime {
         descriptor.kind = "core.code".into();
         registry
             .register_all(vec![Arc::new(ComponentNode {
+                policy: None,
                 guest_kind: "builtin.code".into(),
                 descriptor,
                 component: compiled.instance,
                 runtime: self.clone(),
                 dev_network: None,
                 installation: None,
+                claim: None,
                 hosts: Arc::new(hosts),
                 credential: false,
                 binding: None,
@@ -269,6 +286,7 @@ impl Runtime {
 }
 
 struct Compiled {
+    policies: BTreeMap<String, extended::Policy>,
     instance: PreparedPlugin,
     descriptors: Vec<NodeDescriptor>,
 }
@@ -282,18 +300,22 @@ enum CallMode {
         cancel: CancellationToken,
         network: http::Network,
         hosts: Arc<HashSet<String>>,
+        access: Option<Box<extended::Access>>,
         credential: Option<Box<Resolved>>,
         runtime: tokio::runtime::Handle,
     },
 }
 
 struct Call {
+    extended: Option<extended::Execution>,
+    response_limit: Option<usize>,
     store_limits: StoreLimits,
     deadline: Instant,
     mode: CallMode,
     logs: u8,
     telemetry: telemetry::Events,
-    requests: u8,
+    requests: u16,
+    request_limit: u16,
     network_denial: Option<String>,
     wasi: WasiCtx,
     resources: ResourceTable,
@@ -354,22 +376,35 @@ impl host::Host for Call {
             hosts,
             runtime,
             cancel,
+            access,
             credential,
             ..
         } = &self.mode
         else {
             return Err("HTTP is available only during node execution".into());
         };
-        if self.requests >= 16 {
+        if self.requests >= self.request_limit {
             return Err("plugin HTTP request limit reached".into());
         }
         self.requests += 1;
         let _scope = self.telemetry.current().map(tracing::Span::enter);
         let remaining = self.deadline.saturating_duration_since(Instant::now());
+        let fetch = async {
+            if let Some(access) = access {
+                let (network, hosts) = access.refresh(hosts).await?;
+                network
+                    .fetch_limited(&hosts, request, credential.as_deref(), self.response_limit)
+                    .await
+            } else {
+                network
+                    .fetch_limited(hosts, request, credential.as_deref(), self.response_limit)
+                    .await
+            }
+        };
         let result = runtime.block_on(async {
             tokio::select! {
                 _ = cancel.cancelled() => Err("plugin execution cancelled".into()),
-                result = tokio::time::timeout(remaining, network.fetch(hosts, request, credential.as_deref())) => {
+                result = tokio::time::timeout(remaining, fetch) => {
                     result.map_err(|_| "plugin HTTP deadline exceeded".to_owned())?
                 }
             }
@@ -429,7 +464,9 @@ struct GrantedBinding {
 }
 
 struct ComponentNode {
+    policy: Option<extended::Policy>,
     installation: Option<(wormation_db::PgPool, wormation_db::Uuid, wormation_db::Uuid)>,
+    claim: Option<wormation_db::queue::Claim>,
     dev_network: Option<http::Network>,
     guest_kind: String,
     descriptor: NodeDescriptor,
@@ -451,6 +488,12 @@ impl ComponentNode {
 
 #[async_trait]
 impl Node for ComponentNode {
+    fn allows_automatic_retry(&self) -> bool {
+        self.policy
+            .as_ref()
+            .is_none_or(|policy| policy.automatic_retry)
+    }
+
     fn runtime_kind(&self) -> &'static str {
         "wasm"
     }
@@ -509,9 +552,54 @@ impl Node for ComponentNode {
         let descriptor = self.descriptor.clone();
         let guest_kind = self.guest_kind.clone();
         self.check_config(ctx.config).map_err(NodeError::Config)?;
+        if let Some((pool, tenant, installation)) = &self.installation
+            && let Some(policy) = &self.policy
+        {
+            if ctx.run.tenant_id != Some(*tenant) {
+                return Err(NodeError::Config("plugin tenant mismatch".into()));
+            }
+            let claim = self.claim.ok_or_else(|| {
+                NodeError::Execution("installed plugin requires a worker claim".into())
+            })?;
+            if ctx.run.run_id != claim.id.to_string()
+                || !wormation_db::plugin_network::active_invocation(
+                    pool,
+                    *tenant,
+                    *installation,
+                    claim,
+                    &descriptor.kind,
+                    None,
+                )
+                .await
+                .map_err(|_| NodeError::Execution("could not check plugin invocation".into()))?
+            {
+                return Err(NodeError::Execution(
+                    "plugin invocation no longer active".into(),
+                ));
+            }
+            for operation in ["binary-download", "binary-upload"] {
+                if policy.requires.contains(operation)
+                    && !wormation_db::plugin_network::active_invocation(
+                        pool,
+                        *tenant,
+                        *installation,
+                        claim,
+                        &descriptor.kind,
+                        Some(operation),
+                    )
+                    .await
+                    .map_err(|_| NodeError::Execution("could not check transfer approval".into()))?
+                {
+                    return Err(NodeError::Config(format!(
+                        "missing {operation} approval for this installation and kind"
+                    )));
+                }
+            }
+        }
         // With `hosts_from_credentials`, the selected credential's host joins
         // the approved hosts for this execution only.
         let mut credential_host = None;
+        let mut recipe_id = None;
         // Public connection data for exposed plugin credential types.
         let mut connection = None;
         let credential = if self.credential || self.binding.is_some() {
@@ -553,6 +641,7 @@ impl Node for ComponentNode {
                             let recipe = recipe.ok_or_else(|| {
                                 NodeError::Config("incompatible plugin credential".into())
                             })?;
+                            recipe_id = Some(recipe.clone());
                             Some(
                                 wormation_db::plugins::granted_recipe(
                                     &binding.pool,
@@ -586,11 +675,24 @@ impl Node for ComponentNode {
                             return Err(NodeError::Config("incompatible plugin credential".into()));
                         }
                         let definition = &grant.recipe.definition;
-                        let http = definition
+                        let mut http = definition
                             .http(&resolved, grant.destinations())
                             .map_err(NodeError::Config)?;
+                        if self.policy.is_some() {
+                            let base = definition
+                                .service_path(&resolved)
+                                .map_err(NodeError::Config)?;
+                            if !base.is_empty() {
+                                http.public.insert(
+                                    wormation_credentials::plugin::SERVICE_PATH_FIELD.into(),
+                                    base.into(),
+                                );
+                            }
+                        }
                         let origin = http.public.get("origin").cloned().unwrap_or_default();
-                        if grant.hosts_from_credentials {
+                        if grant.hosts_from_credentials
+                            && reqwest::Url::parse(&origin).is_ok_and(|url| url.port().is_none())
+                        {
                             credential_host = origin.strip_prefix("https://").map(str::to_owned);
                         }
                         if definition.expose {
@@ -625,6 +727,24 @@ impl Node for ComponentNode {
                 .clone()
                 .unwrap_or_else(|| runtime.http.clone())
         };
+        let access = self
+            .installation
+            .as_ref()
+            .filter(|_| self.policy.is_some())
+            .map(|(pool, tenant, installation)| {
+                Box::new(extended::Access {
+                    pool: pool.clone(),
+                    tenant: *tenant,
+                    installation: *installation,
+                    claim: self.claim,
+                    kind: descriptor.kind.to_string(),
+                    credential: credential
+                        .as_ref()
+                        .and_then(|_| ctx.config["credential"].as_str()?.parse().ok()),
+                    recipe: recipe_id,
+                    credential_host: credential_host.clone(),
+                })
+            });
         if let Some(host) = credential_host {
             Arc::make_mut(&mut hosts).insert(host);
         }
@@ -632,13 +752,17 @@ impl Node for ComponentNode {
             kind: descriptor.kind.to_string(),
             node_id: ctx.node_id.to_owned(),
             run_id: ctx.run.run_id.to_owned(),
-            cancel: ctx.cancellation,
+            cancel: ctx.cancellation.clone(),
             network,
             hosts,
+            access,
             credential,
             runtime: tokio::runtime::Handle::current(),
         };
         let config = self.guest_config(ctx.config, connection);
+        if let Some(policy) = &self.policy {
+            return extended::execute(self, policy, ctx, config, call).await;
+        }
         let run_input = ctx.run.input.to_string();
         let mut bytes = config.len() + run_input.len();
         if bytes > MAX_INPUT_BYTES {

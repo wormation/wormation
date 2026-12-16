@@ -9,11 +9,24 @@ use super::host::{HttpRequest, HttpResponse};
 
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 
+fn within_base(url: &Url, base: &str) -> bool {
+    let Some(rest) = url.path().strip_prefix(base) else {
+        return false;
+    };
+    // Reject ambiguous separators and traversal after proxy decoding.
+    let path = rest.to_ascii_lowercase();
+    (rest.is_empty() || rest.starts_with('/'))
+        && !["%2f", "%5c", "%2e", "%25", "%00", ";", "%3b"]
+            .iter()
+            .any(|token| path.contains(token))
+}
+
 #[derive(Clone)]
 pub struct Network {
     options: HttpOptions,
     client: Client,
     ranges: Vec<String>,
+    tenant_scoped: bool,
 }
 
 impl Network {
@@ -23,6 +36,7 @@ impl Network {
             options,
             client,
             ranges: Vec::new(),
+            tenant_scoped: false,
         }
     }
 
@@ -31,22 +45,60 @@ impl Network {
             deny_private_networks: true,
         });
         network.ranges = ranges;
+        network.tenant_scoped = true;
         network
     }
 
+    #[cfg(test)]
     pub async fn fetch(
         &self,
         hosts: &HashSet<String>,
         request: HttpRequest,
         credential: Option<&Resolved>,
     ) -> Result<HttpResponse, String> {
+        self.fetch_limited(hosts, request, credential, None).await
+    }
+
+    pub async fn fetch_limited(
+        &self,
+        hosts: &HashSet<String>,
+        request: HttpRequest,
+        credential: Option<&Resolved>,
+        limit: Option<usize>,
+    ) -> Result<HttpResponse, String> {
+        let (response, encoded) = self.send(hosts, request, credential, None).await?;
+        Self::read_response(response, credential, encoded, limit).await
+    }
+
+    pub(super) async fn send(
+        &self,
+        hosts: &HashSet<String>,
+        request: HttpRequest,
+        credential: Option<&Resolved>,
+        upload: Option<super::transfer::Upload>,
+    ) -> Result<(reqwest::Response, Option<zeroize::Zeroizing<String>>), String> {
         let url = Url::parse(&request.url).map_err(|_| "invalid plugin HTTP URL")?;
         let host = url.host_str().ok_or("plugin HTTP URL needs a host")?;
-        if !(hosts.contains(host) || hosts.contains("*"))
-            || !url.username().is_empty()
-            || url.password().is_some()
-        {
+        let approved = if self.tenant_scoped {
+            url.scheme() == "https"
+                && url.port() != Some(0)
+                && hosts.contains(
+                    url.origin()
+                        .ascii_serialization()
+                        .trim_start_matches("https://"),
+                )
+        } else {
+            hosts.contains(host) || hosts.contains("*")
+        };
+        if !approved || !url.username().is_empty() || url.password().is_some() {
             return Err("plugin HTTP target is not allowed".into());
+        }
+        if let Some(base) = credential.and_then(|c| {
+            c.public
+                .get(wormation_credentials::plugin::SERVICE_PATH_FIELD)
+        }) && !within_base(&url, base)
+        {
+            return Err("plugin request outside credential service path".into());
         }
         if request.headers.len() > 64
             || request
@@ -62,7 +114,7 @@ impl Network {
             return Err("plugin HTTP method is not allowed".into());
         }
         let scoped;
-        let client = if !self.ranges.is_empty() && url.scheme() == "https" && url.port().is_none() {
+        let client = if self.tenant_scoped && !self.ranges.is_empty() {
             scoped = HttpOptions::plugin_client(&url, &self.ranges)?;
             &scoped
         } else if self.options.allows(&url) {
@@ -100,17 +152,43 @@ impl Network {
             }
             builder = builder.header(name, value);
         }
-        if let Some(body) = request.body {
+        if let Some(upload) = upload {
+            builder = builder
+                .header(header::CONTENT_TYPE, upload.content_type)
+                .header(header::CONTENT_LENGTH, upload.length)
+                .body(upload.body);
+        } else if let Some(body) = request.body {
             builder = builder.body(body);
         }
         let mut request = builder.build().map_err(|_| "invalid plugin HTTP request")?;
         let encoded = credential
             .map(|credential| apply_http_credential(&mut request, credential))
             .transpose()?;
-        let mut response = wormation_observability::http_client::execute(client, request, true)
+        #[cfg(test)]
+        if let Some(response) = super::pilots::intercept(&request) {
+            return Ok((response?, encoded));
+        }
+        let response = wormation_observability::http_client::execute(client, request, true)
             .await
             .map_err(HttpOptions::plugin_error)?;
+        Ok((response, encoded))
+    }
+
+    pub(super) async fn read_response(
+        mut response: reqwest::Response,
+        credential: Option<&Resolved>,
+        encoded: Option<zeroize::Zeroizing<String>>,
+        limit: Option<usize>,
+    ) -> Result<HttpResponse, String> {
+        let limit = limit.unwrap_or(MAX_BODY_BYTES).min(MAX_BODY_BYTES);
         let status = response.status().as_u16();
+        if limit == 0 {
+            return Ok(HttpResponse {
+                status,
+                headers: vec![],
+                body: vec![],
+            });
+        }
         let mut headers: Vec<_> = response
             .headers()
             .iter()
@@ -124,8 +202,13 @@ impl Network {
             .await
             .map_err(|_| "could not read plugin HTTP response")?
         {
-            if body.len() + chunk.len() > MAX_BODY_BYTES {
-                return Err("plugin HTTP response exceeds 2 MiB".into());
+            if body.len() + chunk.len() > limit {
+                return Err(if limit == MAX_BODY_BYTES {
+                    "plugin HTTP response exceeds 2 MiB"
+                } else {
+                    "plugin HTTP response exceeds requested limit"
+                }
+                .into());
             }
             body.extend_from_slice(&chunk);
         }
@@ -134,7 +217,7 @@ impl Network {
             let text = std::str::from_utf8(&body)
                 .map_err(|_| "authenticated plugin responses must be UTF-8")?;
             body = redactor.redact(text).into_bytes();
-            if body.len() > MAX_BODY_BYTES {
+            if body.len() > limit {
                 return Err("redacted plugin HTTP response exceeds 2 MiB".into());
             }
             for (name, value) in &mut headers {
@@ -176,10 +259,38 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use wormation_credentials::SecretFields;
 
+    #[test]
+    fn service_paths_are_segment_boundaries() {
+        let allowed = |path: &str| {
+            within_base(
+                &Url::parse(&format!("https://example.org{path}")).unwrap(),
+                "/shop",
+            )
+        };
+        for path in ["/shop", "/shop/products?q=other", "/shop/a%20b"] {
+            assert!(allowed(path), "{path}");
+        }
+        for path in [
+            "/shop2",
+            "/shop/../other",
+            "/shop/%2e%2E/other",
+            "/shop/a%2F..",
+            "/shop/%252e%252e",
+            "/shop/..;x/private",
+        ] {
+            assert!(!allowed(path), "{path}");
+        }
+    }
+
     #[tokio::test]
     async fn plugin_strategies_map_fields_and_reject_header_conflicts() {
         use serde_json::json;
         for (auth, name, expected) in [
+            (
+                json!({"kind":"header","name":"Authorization","value":"key"}),
+                "Authorization",
+                "secret",
+            ),
             (
                 json!({"kind":"bearer","token":"key"}),
                 "Authorization",
@@ -319,6 +430,87 @@ mod tests {
                 .unwrap(),
             "authenticated requests must use the credential's exact origin",
         );
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn private_port_requires_both_exact_authority_and_network_grant() {
+        let make = || HttpRequest {
+            method: "GET".into(),
+            url: "https://10.2.3.4:8123/api".into(),
+            headers: vec![],
+            body: None,
+        };
+        let scoped = Network::scoped(vec!["10.2.3.4/32".into()]);
+        for wrong in ["10.2.3.4", "10.2.3.4:8124"] {
+            assert_eq!(
+                scoped
+                    .fetch(&HashSet::from([wrong.into()]), make(), None)
+                    .await
+                    .unwrap_err(),
+                "plugin HTTP target is not allowed"
+            );
+        }
+        let hosts = HashSet::from(["10.2.3.4:8123".into()]);
+        let denied = Network::scoped(vec![]);
+        assert!(
+            denied
+                .fetch(&hosts, make(), None)
+                .await
+                .unwrap_err()
+                .starts_with(HttpOptions::PLUGIN_DENIAL)
+        );
+        // Stop at header validation after the scoped client has accepted the URL.
+        let mut allowed = make();
+        allowed
+            .headers
+            .push(("Host".into(), "wrong.example".into()));
+        assert_eq!(
+            scoped.fetch(&hosts, allowed, None).await.unwrap_err(),
+            "plugin HTTP header is not allowed"
+        );
+    }
+
+    #[tokio::test]
+    async fn status_only_and_bounded_response_do_not_retry_writes() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            for _ in 0..3 {
+                let (mut client, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    assert!(request.len() < 4096);
+                    request.push(client.read_u8().await.unwrap());
+                }
+                assert!(request.starts_with(b"POST / HTTP/1.1"));
+                client.write_all(b"HTTP/1.1 202 Accepted\r\nContent-Length: 4\r\nConnection: close\r\n\r\ntest").await.unwrap();
+            }
+        });
+        let network = Network::new(HttpOptions::default());
+        let hosts = HashSet::from(["127.0.0.1".into()]);
+        let make = || HttpRequest {
+            method: "POST".into(),
+            url: format!("http://127.0.0.1:{port}/"),
+            headers: vec![],
+            body: None,
+        };
+        let ack = network
+            .fetch_limited(&hosts, make(), None, Some(0))
+            .await
+            .unwrap();
+        assert_eq!(ack.status, 202);
+        assert!(ack.headers.is_empty() && ack.body.is_empty());
+        let reply = network
+            .fetch_limited(&hosts, make(), None, Some(4))
+            .await
+            .unwrap();
+        assert_eq!(reply.body, b"test");
+        let error = network
+            .fetch_limited(&hosts, make(), None, Some(3))
+            .await
+            .unwrap_err();
+        assert!(error.contains("requested limit"));
         server.await.unwrap();
     }
 

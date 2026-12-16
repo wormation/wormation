@@ -1,11 +1,16 @@
 use crate::{PgPool, Result, Uuid};
 use wormation_credentials::plugin::Recipe;
 pub type Recipes = std::collections::BTreeMap<String, Recipe>;
+pub type Operations = std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
 
 const MAX_PACKAGES: i64 = 16;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Version {
+    #[sqlx(default, json)]
+    pub operation_requests: Operations,
+    #[sqlx(default, json)]
+    pub operation_grants: Operations,
     #[sqlx(default)]
     pub provider_pin: Option<String>,
     pub installation: Uuid,
@@ -37,7 +42,7 @@ macro_rules! columns {
     () => {
         "installation, signer, provider_pin, package, version, digest, kinds, requested_hosts, approved_hosts,
          requests_credential, allow_credential, enabled, provenance, credential_recipes, approved_types,
-         tenant_hosts, hosts_from_credentials, icon, icons"
+         tenant_hosts, hosts_from_credentials, icon, icons, operation_requests, operation_grants"
     };
 }
 
@@ -57,6 +62,11 @@ macro_rules! granted_origin {
             ") > 0 OR hosts_from_credentials END)
              AND (NOT (r.value->'definition'->'auth' ? 'token_url')
                OR substring(r.value->'definition'->'auth'->>'token_url' from '^[a-z][a-z0-9+.-]*://([^/?#:@]+)')
+                  = ANY(",
+            $hosts,
+            "))
+             AND (NOT (r.value->'definition'->'auth' ? 'authorization_url')
+               OR substring(r.value->'definition'->'auth'->>'authorization_url' from '^https://([^/?#:@]+)')
                   = ANY(",
             $hosts,
             ")))"
@@ -272,6 +282,26 @@ async fn upload_in(
     Ok(UploadResult::Installed(Box::new(installed)))
 }
 
+/// Called in the installation transaction after checking the signed policies.
+pub async fn record_operations(
+    db: &mut sqlx::PgConnection,
+    tenant: Uuid,
+    result: &mut UploadResult,
+    requests: Operations,
+) -> Result<()> {
+    if let UploadResult::Installed(row) = result
+        && !requests.is_empty()
+    {
+        row.operation_requests = sqlx::query_scalar::<_,sqlx::types::Json<Operations>>(
+            "UPDATE plugin_versions SET operation_requests=$3 WHERE tenant_id=$1 AND installation=$2
+             AND operation_requests='{}' AND NOT enabled AND NOT EXISTS
+             (SELECT FROM jsonb_object_keys($3::jsonb) k WHERE NOT (k=ANY(kinds)))
+             RETURNING operation_requests"
+        ).bind(tenant).bind(row.installation).bind(sqlx::types::Json(requests)).fetch_one(db).await?.0;
+    }
+    Ok(())
+}
+
 pub struct Activation<'a> {
     pub approved_types: &'a [String],
     pub package: &'a str,
@@ -295,7 +325,8 @@ pub async fn activate_in<'e>(
     update: Activation<'_>,
 ) -> Result<Option<Version>> {
     Ok(sqlx::query_as(concat!(
-        "UPDATE plugin_versions SET enabled = $4, approved_hosts = $5, allow_credential = $6, approved_types = $7
+        "UPDATE plugin_versions SET enabled = $4, approved_hosts = $5, allow_credential = $6, approved_types = $7,
+            operation_grants = CASE WHEN $4 THEN operation_grants ELSE '{}'::jsonb END
          WHERE tenant_id = $1 AND package = $2 AND version = $3
            AND (cardinality(kinds)>0 OR NOT $4)
            AND credential_recipes ?& $7 AND cardinality($7) <= 16 AND cardinality($5) <= 32

@@ -54,6 +54,7 @@ impl HttpOptions {
     pub fn authenticated_client(&self) -> reqwest::Client {
         self.client_builder()
             .no_proxy()
+            .retry(reqwest::retry::never())
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("static authenticated HTTP client config")
@@ -924,7 +925,7 @@ impl HttpOptions {
     pub fn plugin_client(url: &reqwest::Url, ranges: &[String]) -> Result<reqwest::Client, String> {
         let ranges = plugin_ranges(ranges)?;
         if url.scheme() != "https"
-            || url.port().is_some()
+            || url.port() == Some(0)
             || url.host_str().is_none_or(|h| {
                 h.trim_matches(['[', ']'])
                     .parse()
@@ -939,6 +940,7 @@ impl HttpOptions {
         .client_builder()
         .dns_resolver(Arc::new(PublicOnlyResolver(ranges)))
         .no_proxy()
+        .retry(reqwest::retry::never())
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| "could not initialize plugin HTTP client".to_owned())

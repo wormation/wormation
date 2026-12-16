@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in plugin protocol 0.3 supports per-kind retry policy, execution time,
+  field expressions and item outcomes. Installations must upgrade all workers
+  and activate the protocol before installing these packages.
+
 ## [0.27.0] - 2026-12-16
 
 ### Added

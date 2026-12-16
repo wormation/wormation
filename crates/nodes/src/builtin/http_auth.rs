@@ -14,6 +14,9 @@ pub const HTTP_CREDENTIALS: &[&str] = &[
 ];
 
 pub fn apply(request: &mut Request, credential: &Resolved) -> Result<Zeroizing<String>, String> {
+    if !wormation_credentials::plugin::permits_request(credential, request) {
+        return Err("request outside approved OAuth routes".into());
+    }
     if let Some(provider) = wormation_credentials::forge::Provider::from_kind(&credential.kind) {
         let root = provider
             .api_root(credential)

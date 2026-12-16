@@ -66,7 +66,7 @@ pub async fn apply(
     tenant: Uuid,
     actor: Option<Uuid>,
     mut review: Review,
-    activation: Option<plugins::Activation<'_>>,
+    activation: Option<(plugins::Activation<'_>, plugins::Operations)>,
 ) -> Result<plugins::Version> {
     if review.changes.len() > 100 || (activation.is_none() && review.changes.is_empty()) {
         return Err(Error::Invalid("select up to 100 credentials".into()));
@@ -79,8 +79,24 @@ pub async fn apply(
         ));
     }
     let mut tx = pool.begin().await?;
-    let version = if let Some(update) = activation {
-        plugins::activate_in(&mut *tx, tenant, update).await?
+    let version = if let Some((update, grants)) = activation {
+        let mut row=plugins::activate_in(&mut *tx, tenant, update).await?
+            .ok_or(Error::Conflict("plugin not installed or capability not requested"))?;
+        if !row.operation_requests.is_empty() || !grants.is_empty() {
+            if review.installation != row.installation.to_string() {
+                return Err(Error::Conflict("installation changed; reload capabilities"));
+            }
+            if (!row.enabled && !grants.is_empty()) || grants.iter().any(|(kind,ops)|
+                ops.is_empty() || !row.kinds.contains(kind) || row.operation_requests.get(kind).is_none_or(|requested| !ops.is_subset(requested))) {
+                return Err(Error::Invalid("operation not requested by this node".into()));
+            }
+            sqlx::query("UPDATE plugin_versions SET operation_grants=$3 WHERE tenant_id=$1 AND installation=$2")
+                .bind(tenant).bind(row.installation).bind(sqlx::types::Json(&grants)).execute(&mut *tx).await?;
+            team::audit(&mut *tx,tenant,actor,"plugin.operations.review",Some(row.installation),
+                &serde_json::json!({"grants":grants,"enabled":row.enabled})).await?;
+            row.operation_grants=grants;
+        }
+        Some(row)
     } else {
         plugins::lock(&mut tx, tenant, &review.installation).await?
     }
@@ -150,4 +166,114 @@ pub async fn apply(
     }
     tx.commit().await?;
     Ok(version)
+}
+
+#[cfg(test)]
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn operation_review_is_atomic_and_installation_bound(pool: PgPool) {
+    let tenant = wormation_db::DEFAULT_TENANT_ID;
+    let kind = "tenantpkg.files.download@1.0.0:fixture";
+    let grants = |kind: &str, op: &str| -> plugins::Operations {
+        [(kind.to_owned(), [op.to_owned()].into())].into()
+    };
+    let allowed = grants(kind, "binary-download");
+    let mut tx = pool.begin().await.unwrap();
+    let mut result = plugins::install(
+        &mut tx,
+        tenant,
+        plugins::Upload {
+            package: "files",
+            version: "1.0.0",
+            kinds: &[kind.into(), "other".into()],
+            digest: &[1; 32],
+            component: &[1],
+            hosts: &[],
+            credential: false,
+            tenant_hosts: false,
+            hosts_from_credentials: false,
+            recipes: Default::default(),
+            icon: "",
+            icons: serde_json::json!({}),
+        },
+        &[2; 32],
+        None,
+        None,
+        plugins::Provider::Standalone,
+    )
+    .await
+    .unwrap();
+    plugins::record_operations(&mut tx, tenant, &mut result, allowed.clone())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let plugins::UploadResult::Installed(version) = result else {
+        panic!("installation failed")
+    };
+    let id = version.installation;
+    let save = |tenant, installation: Uuid, enabled, operations| {
+        apply(
+            &pool,
+            tenant,
+            None,
+            Review {
+                installation: installation.to_string(),
+                acknowledge_unsigned: false,
+                changes: vec![],
+            },
+            Some((
+                plugins::Activation {
+                    package: "files",
+                    version: "1.0.0",
+                    enabled,
+                    hosts: &[],
+                    credential: false,
+                    approved_types: &[],
+                },
+                operations,
+            )),
+        )
+    };
+    assert!(
+        save(Uuid::new_v4(), id, true, allowed.clone())
+            .await
+            .is_err()
+    );
+    assert!(
+        save(tenant, Uuid::new_v4(), true, allowed.clone())
+            .await
+            .is_err()
+    );
+    assert!(
+        save(tenant, id, true, grants("other", "binary-download"))
+            .await
+            .is_err()
+    );
+    assert!(
+        save(tenant, id, true, grants(kind, "binary-upload"))
+            .await
+            .is_err()
+    );
+    assert!(!plugins::list(&pool, tenant).await.unwrap()[0].enabled);
+    for enabled in [true, false] {
+        assert_eq!(
+            save(tenant, id, true, allowed.clone())
+                .await
+                .unwrap()
+                .operation_grants,
+            allowed
+        );
+        assert!(
+            save(tenant, id, enabled, Default::default())
+                .await
+                .unwrap()
+                .operation_grants
+                .is_empty()
+        );
+        assert!(
+            plugins::list(&pool, tenant).await.unwrap()[0]
+                .operation_grants
+                .is_empty()
+        );
+    }
 }

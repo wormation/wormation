@@ -1,0 +1,782 @@
+//! Exact 0.3 adapter. The compiled component carries policy, never tenant state.
+use super::{
+    Call, CallMode, ComponentNode, MAX_INPUT_BYTES, bindings::Instance, trap, validate_ports,
+};
+use anyhow::ensure;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
+use tokio::sync::{mpsc, oneshot};
+use wormation_db::{PgPool, Uuid};
+use wormation_nodes::{NodeContext, NodeError, NodeResult, PortItems};
+
+pub(super) struct Access {
+    pub pool: PgPool,
+    pub tenant: Uuid,
+    pub installation: Uuid,
+    pub claim: Option<wormation_db::queue::Claim>,
+    pub kind: String,
+    pub credential: Option<Uuid>,
+    pub recipe: Option<String>,
+    pub credential_host: Option<String>,
+}
+
+impl Access {
+    pub async fn authorize(&self, capability: Option<&str>) -> Result<Uuid, String> {
+        let claim = self
+            .claim
+            .ok_or("plugin operation requires a worker claim")?;
+        if !wormation_db::plugin_network::active_invocation(
+            &self.pool,
+            self.tenant,
+            self.installation,
+            claim,
+            &self.kind,
+            capability,
+        )
+        .await
+        .map_err(|_| "could not check plugin invocation")?
+        {
+            return Err("plugin operation unavailable or invocation expired".into());
+        }
+        Ok(claim.id)
+    }
+
+    pub async fn refresh(
+        &self,
+        original: &std::collections::HashSet<String>,
+    ) -> Result<(super::http::Network, std::collections::HashSet<String>), String> {
+        let (mut hosts, ranges) = wormation_db::plugin_network::for_request(
+            &self.pool,
+            self.tenant,
+            self.installation,
+            self.credential,
+            self.recipe.as_deref(),
+        )
+        .await
+        .map_err(|_| "could not check plugin access")?
+        .ok_or("plugin access revoked")?;
+        self.authorize(None).await?;
+        hosts.extend(self.credential_host.clone());
+        Ok((
+            super::http::Network::scoped(ranges),
+            hosts
+                .into_iter()
+                .filter(|host| original.contains(host))
+                .collect(),
+        ))
+    }
+}
+
+include!(concat!(env!("OUT_DIR"), "/extended.rs"));
+use wormation::node::{host, types};
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    pub automatic_retry: bool,
+    pub requires: BTreeSet<String>,
+}
+
+pub(super) fn descriptors(
+    guest: &PluginV3,
+    store: &mut wasmtime::Store<Call>,
+    policies: &mut BTreeMap<String, Policy>,
+) -> anyhow::Result<Vec<super::types::Descriptor>> {
+    use types::Capability::*;
+    let mut result = Vec::new();
+    for d in guest.wormation_node_node().call_descriptors(store)? {
+        let mut requires = BTreeSet::new();
+        for capability in d.requires {
+            let name = match capability {
+                Clock => "clock",
+                Expressions => "expressions",
+                Http => "http",
+                Batch => "batch",
+                BinaryDownload => "binary-download",
+                BinaryUpload => "binary-upload",
+                Approval => {
+                    anyhow::bail!("unsupported capability {capability:?}; upgrade the host")
+                }
+            };
+            ensure!(requires.insert(name.into()), "duplicate capability {name}");
+        }
+        ensure!(
+            !requires.contains("batch") || d.inputs == ["main"],
+            "batch requires a single main input"
+        );
+        ensure!(
+            !requires.contains("binary-upload") || !d.automatic_retry,
+            "binary-upload requires automatic_retry = false"
+        );
+        ensure!(
+            !requires.contains("batch")
+                || !(requires.contains("binary-upload") || requires.contains("binary-download")),
+            "binary transfers require a non-batched kind"
+        );
+        policies.insert(
+            d.kind.clone(),
+            Policy {
+                automatic_retry: d.automatic_retry,
+                requires,
+            },
+        );
+        result.push(super::types::Descriptor {
+            kind: d.kind,
+            display_name: d.display_name,
+            category: d.category,
+            description: d.description,
+            icon: d.icon,
+            inputs: d.inputs,
+            outputs: d.outputs,
+            dynamic_outputs: d.dynamic_outputs,
+            config_schema: d.config_schema,
+        });
+    }
+    Ok(result)
+}
+
+struct Render {
+    field: String,
+    origin: types::Source,
+    reply: oneshot::Sender<Result<String, String>>,
+}
+
+pub(super) struct Execution {
+    policy: Policy,
+    render: mpsc::Sender<Render>,
+    window: Option<std::ops::Range<usize>>,
+    files: BTreeMap<(String, u32), Uuid>,
+    pending: super::transfer::Pending,
+}
+
+impl Call {
+    fn require(&self, name: &str) -> Result<&Execution, String> {
+        let CallMode::Execute { cancel, .. } = &self.mode else {
+            return Err("unavailable during metadata inspection".into());
+        };
+        if cancel.is_cancelled() || Instant::now() >= self.deadline {
+            return Err("execution expired".into());
+        }
+        self.extended
+            .as_ref()
+            .filter(|e| e.policy.requires.contains(name))
+            .ok_or_else(|| format!("missing {name} capability"))
+    }
+}
+
+impl types::Host for Call {}
+impl host::Host for Call {
+    fn log(&mut self, level: host::LogLevel, message: String) {
+        use super::host::LogLevel as Old;
+        use host::LogLevel::*;
+        let level = match level {
+            Trace => Old::Trace,
+            Debug => Old::Debug,
+            Info => Old::Info,
+            Warn => Old::Warn,
+            Error => Old::Error,
+        };
+        super::host::Host::log(self, level, message);
+    }
+    fn now_ms(&mut self) -> Result<i64, String> {
+        self.require("clock")?;
+        Ok(chrono::Utc::now().timestamp_millis())
+    }
+    fn render(&mut self, field: String, origin: types::Source) -> Result<String, String> {
+        let execution = self.require("expressions")?;
+        if execution
+            .window
+            .as_ref()
+            .is_some_and(|range| origin.port != "main" || !range.contains(&(origin.index as usize)))
+        {
+            return Err("render outside current batch".into());
+        }
+        let (reply, result) = oneshot::channel();
+        execution
+            .render
+            .blocking_send(Render {
+                field,
+                origin,
+                reply,
+            })
+            .map_err(|_| "execution stopped")?;
+        result.blocking_recv().map_err(|_| "execution stopped")?
+    }
+    fn http_fetch(&mut self, req: host::HttpRequest) -> Result<host::HttpResponse, String> {
+        self.require("http")?;
+        let deadline = self.deadline;
+        self.deadline = deadline.min(Instant::now() + Duration::from_millis(req.timeout_ms.into()));
+        self.response_limit = Some(req.max_response_bytes as usize);
+        let result = super::host::Host::http_fetch(
+            self,
+            super::host::HttpRequest {
+                method: req.method,
+                url: req.url,
+                headers: req.headers,
+                body: req.body,
+            },
+        );
+        self.response_limit = None;
+        self.deadline = deadline;
+        result.map(|r| host::HttpResponse {
+            status: r.status,
+            headers: r.headers,
+            body: r.body,
+        })
+    }
+    fn download(&mut self, req: host::HttpRequest) -> Result<String, String> {
+        let response = self.transfer(req, None)?;
+        String::from_utf8(response.body).map_err(|_| "invalid binary reference".into())
+    }
+    fn upload(
+        &mut self,
+        req: host::HttpRequest,
+        origin: types::Source,
+        binary_id: String,
+        metadata: String,
+    ) -> Result<host::HttpResponse, String> {
+        let id = binary_id
+            .parse::<Uuid>()
+            .map_err(|_| "invalid binary reference")?;
+        if self
+            .require("binary-upload")?
+            .files
+            .get(&(origin.port, origin.index))
+            != Some(&id)
+        {
+            return Err("upload requires the selected input item's binary reference".into());
+        }
+        self.transfer(req, Some((id, metadata)))
+    }
+    fn notify_approval(&mut self, _: String) -> Result<String, String> {
+        Err("approval unavailable".into())
+    }
+}
+
+impl Call {
+    fn transfer(
+        &mut self,
+        req: host::HttpRequest,
+        upload: Option<(Uuid, String)>,
+    ) -> Result<host::HttpResponse, String> {
+        let operation = if upload.is_some() {
+            "binary-upload"
+        } else {
+            "binary-download"
+        };
+        self.require(operation)?;
+        let CallMode::Execute {
+            runtime,
+            cancel,
+            access: Some(access),
+            hosts,
+            credential,
+            ..
+        } = &self.mode
+        else {
+            return Err("binary transfer requires an installed plugin".into());
+        };
+        if self.requests >= self.request_limit
+            || req.body.is_some()
+            || (upload.is_some()
+                && (req.method != "POST"
+                    || req
+                        .headers
+                        .iter()
+                        .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))))
+            || (upload.is_none() && (req.method != "GET" || req.max_response_bytes == 0))
+        {
+            return Err("invalid binary transfer or request limit reached".into());
+        }
+        self.requests += 1;
+        let timeout = self
+            .deadline
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_millis(req.timeout_ms.into()));
+        let pending = &mut self.extended.as_mut().unwrap().pending;
+        let transfer = async {
+            let run = access.authorize(Some(operation)).await?;
+            let body = match upload {
+                Some((id, json)) => Some(
+                    super::transfer::upload(&access.pool, access.tenant, run, id, &json).await?,
+                ),
+                None => None,
+            };
+            let (network, hosts) = access.refresh(hosts).await?;
+            let request = super::host::HttpRequest {
+                method: req.method,
+                url: req.url,
+                headers: req.headers,
+                body: None,
+            };
+            let credential = credential.as_deref();
+            let (response, encoded) = network.send(&hosts, request, credential, body).await?;
+            if operation == "binary-upload" {
+                let reply = super::http::Network::read_response(
+                    response,
+                    credential,
+                    encoded,
+                    Some(req.max_response_bytes.min(65536) as usize),
+                )
+                .await?;
+                return Ok(host::HttpResponse {
+                    status: reply.status,
+                    headers: reply.headers,
+                    body: reply.body,
+                });
+            }
+            let mut secrets = Vec::new();
+            if let Some(c) = credential {
+                secrets.extend(c.secrets.keys().filter_map(|k| c.secrets.get(k)));
+            }
+            if let Some(value) = encoded.as_ref() {
+                secrets.push(value.as_str())
+            }
+            let reference = pending
+                .download(
+                    &access.pool,
+                    access.tenant,
+                    run,
+                    response,
+                    req.max_response_bytes,
+                    secrets,
+                )
+                .await?;
+            Ok(host::HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: reference.into_bytes(),
+            })
+        };
+        runtime.block_on(async{
+            tokio::select!{
+                biased;
+                _=cancel.cancelled()=>Err("plugin execution cancelled".into()),
+                result=tokio::time::timeout(timeout,transfer)=>result.map_err(|_|"binary transfer deadline exceeded")?,
+            }
+        })
+    }
+}
+
+fn render(node: &ComponentNode, ctx: &NodeContext<'_>, request: &Render) -> Result<String, String> {
+    let field = node.descriptor.config_schema["fields"]
+        .as_array()
+        .and_then(|fields| {
+            fields.iter().find(|f| {
+                f["name"] == request.field
+                    && f["expression"] == true
+                    && f["runtimeExpression"] != false
+            })
+        })
+        .filter(|_| request.field != "credential")
+        .ok_or("not a declared expression field")?;
+    let template = if let Some(value) = ctx.config.get(&request.field) {
+        value
+    } else {
+        // A guest-authored default must not grant access to arbitrary
+        // variables or upstream nodes absent from the saved flow.
+        let default = field.get("default").ok_or("missing field")?;
+        if default.to_string().contains("{{") {
+            let path = default
+                .as_str()
+                .and_then(|s| s.strip_prefix("{{ $json."))
+                .and_then(|s| s.strip_suffix(" }}"))
+                .ok_or("unsupported expression default")?;
+            if !path.split('.').all(super::valid_identifier) {
+                return Err("unsupported expression default".into());
+            }
+        }
+        default
+    };
+    let items = ctx
+        .inputs
+        .get(&request.origin.port)
+        .ok_or("unknown input")?;
+    let index = request.origin.index as usize;
+    let item = items.get(index).ok_or("unknown input item")?;
+    let scope = ctx.scope().item(item, items, index);
+    let value = wormation_expr::render_bounded_value(template, &scope, MAX_INPUT_BYTES)
+        .map_err(|e| e.to_string())?;
+    let json = value.to_string();
+    if json.len() > MAX_INPUT_BYTES {
+        return Err("rendered field exceeds limit".into());
+    }
+    Ok(json)
+}
+
+pub(super) async fn execute(
+    node: &ComponentNode,
+    policy: &Policy,
+    mut ctx: NodeContext<'_>,
+    config: String,
+    call: CallMode,
+) -> Result<NodeResult, NodeError> {
+    // Validate the entire input before the first request. The guest sees only
+    // its window; render() uses the original scope on the async side.
+    const WINDOW: usize = 15;
+    let batch = policy.requires.contains("batch");
+    let main = ctx
+        .inputs
+        .get("main")
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if batch && (main.len() > 1024 || ctx.inputs.keys().any(|port| port != "main")) {
+        return Err(NodeError::Config(
+            "batch requires at most 1024 main items; use the native integration".into(),
+        ));
+    }
+    let total = main.len();
+    let mut bytes = config.len();
+    let mut windows = Vec::new();
+    for offset in (0..if batch { total.max(1) } else { 1 }).step_by(WINDOW) {
+        let end = (offset + WINDOW).min(total);
+        let mut inputs = Vec::new();
+        for (port, items) in &ctx.inputs {
+            let slice = if batch {
+                &items[offset..end]
+            } else {
+                items.as_slice()
+            };
+            let items = serde_json::to_string(slice).map_err(trap)?;
+            bytes = bytes.saturating_add(items.len());
+            inputs.push(types::PortItems {
+                port: port.clone(),
+                items,
+            });
+        }
+        if bytes > MAX_INPUT_BYTES {
+            return Err(trap("plugin input exceeds 32 MiB"));
+        }
+        windows.push((offset..end, inputs));
+    }
+    let mut context = types::Context {
+        node_id: ctx.node_id.into(),
+        run_id: ctx.run.run_id.into(),
+        batch: None,
+        config,
+        inputs: Vec::new(),
+        resumed: ctx.resumed,
+        collect_item_errors: ctx.collect_item_errors,
+    };
+    let runtime = node.runtime.clone();
+    let component = node.component.clone();
+    let descriptor = node.descriptor.clone();
+    let operation = super::telemetry::operation(&descriptor.config_schema, ctx.config);
+    let kind = node.guest_kind.clone();
+    // Keep borrowed scope, upstream outputs and credentials on this side of
+    // the blocking Wasmtime task. Only one render can be outstanding.
+    let (sender, mut receiver) = mpsc::channel(1);
+    let mut files = BTreeMap::new();
+    if policy.requires.contains("binary-upload") {
+        for (port, items) in &ctx.inputs {
+            for (index, item) in items.iter().enumerate() {
+                if let Some(id) = item["binary"]["id"].as_str().and_then(|s| s.parse().ok()) {
+                    files.insert((port.clone(), index as u32), id);
+                }
+            }
+        }
+    }
+    let execution = Execution {
+        files,
+        pending: Default::default(),
+        policy: policy.clone(),
+        render: sender,
+        window: None,
+    };
+    let task = tokio::task::spawn_blocking(move || {
+        let mut store = runtime.metadata_store().map_err(trap)?;
+        let Instance::Extended(guest) = component.instantiate(&mut store).map_err(trap)? else {
+            return Err(trap("incorrect component protocol"));
+        };
+        let interface = guest.wormation_node_node();
+        let ports = if descriptor.dynamic_outputs {
+            let ports = interface
+                .call_output_ports(&mut store, &kind, &context.config)
+                .map_err(trap)?;
+            validate_ports(&ports).map_err(trap)?;
+            ports
+        } else {
+            descriptor.outputs
+        };
+        store.data_mut().mode = call;
+        store.data_mut().extended = Some(execution);
+        store.data_mut().deadline = Instant::now() + runtime.execution.timeout;
+        store.set_fuel(runtime.execution.fuel).map_err(trap)?;
+        let mut rows = Vec::new();
+        let mut remaining = runtime.execution.output;
+        for (range, inputs) in windows {
+            context.inputs = inputs;
+            if batch {
+                let state = store.data_mut();
+                state.extended.as_mut().unwrap().window = Some(range.clone());
+                state.request_limit =
+                    state.requests + range.len() as u16 + u16::from(range.start == 0);
+                context.batch = Some(types::BatchWindow {
+                    offset: range.start as u32,
+                    total: total as u32,
+                });
+            }
+            let before = store.data().requests;
+            let result = interface.call_execute(&mut store, &kind, &context);
+            let state = store.data_mut();
+            wormation_observability::metrics::plugin_work(
+                &operation,
+                state.requests - before,
+                std::mem::take(&mut state.telemetry.fallbacks),
+                std::mem::take(&mut state.telemetry.items),
+            );
+            if !matches!(&result, Ok(Ok(_)))
+                && let Some(message) = state.network_denial.take()
+            {
+                return Err(NodeError::Execution(message));
+            }
+            let result = result.map_err(trap)?;
+            let chunk = match result {
+                Err(types::NodeError::Config(s)) => return Err(NodeError::Config(bounded(s))),
+                Err(types::NodeError::Execution(s)) => {
+                    return Err(NodeError::Execution(bounded(s)));
+                }
+                Ok(result) if !batch => {
+                    return Ok((
+                        ports,
+                        result,
+                        store.data_mut().extended.take().unwrap().pending,
+                    ));
+                }
+                Ok(types::NodeResult::Suspend(_)) => return Err(trap("batch cannot suspend")),
+                Ok(types::NodeResult::Output(chunk)) => chunk,
+            };
+            for row in &chunk {
+                let (origin, size) = match row {
+                    types::Outcome::Item(item) => {
+                        if !ports.contains(&item.port)
+                            || !serde_json::from_str::<Value>(&item.item)
+                                .is_ok_and(|v| v.is_object())
+                        {
+                            return Err(trap("invalid batch output"));
+                        }
+                        (
+                            item.origin
+                                .as_ref()
+                                .ok_or_else(|| trap("batch output requires origin"))?,
+                            item.item.len(),
+                        )
+                    }
+                    types::Outcome::Failure(error) => (&error.origin, error.message.len()),
+                };
+                if origin.port != "main" || !range.contains(&(origin.index as usize)) {
+                    return Err(trap("output outside current batch"));
+                }
+                if let types::Outcome::Failure(error) = row
+                    && !context.collect_item_errors
+                {
+                    return Err(NodeError::item(
+                        origin.index as usize,
+                        bounded(error.message.clone()),
+                    ));
+                }
+                remaining = remaining
+                    .checked_sub(size.max(1))
+                    .ok_or_else(|| trap("output limit exceeded"))?;
+            }
+            rows.extend(chunk);
+        }
+        Ok((ports, types::NodeResult::Output(rows), Default::default()))
+    });
+    while let Some(request) = receiver.recv().await {
+        let value = render(node, &ctx, &request);
+        let _ = request.reply.send(value);
+    }
+    let (ports, result, pending) = task.await.map_err(trap)??;
+    let output = match result {
+        types::NodeResult::Suspend(time) => Ok(NodeResult::Suspend {
+            until: chrono::DateTime::parse_from_rfc3339(&time)
+                .map_err(trap)?
+                .to_utc(),
+        }),
+        types::NodeResult::Output(rows) => output(
+            &node.descriptor.inputs,
+            node.runtime.execution.output,
+            &mut ctx,
+            &ports,
+            rows,
+        ),
+    }?;
+    if ctx.cancellation.is_cancelled() {
+        return Err(trap("plugin execution cancelled"));
+    }
+    let fence =
+        node.installation
+            .as_ref()
+            .zip(node.claim)
+            .map(
+                |((_, tenant, installation), claim)| super::transfer::Fence {
+                    tenant: *tenant,
+                    installation: *installation,
+                    claim,
+                    kind: &node.descriptor.kind,
+                },
+            );
+    pending.finish(&output, fence).await.map_err(trap)?;
+    Ok(output)
+}
+
+fn bounded(mut text: String) -> String {
+    text.truncate(text.floor_char_boundary(2048));
+    text
+}
+
+fn output(
+    inputs: &[String],
+    mut remaining: usize,
+    ctx: &mut NodeContext<'_>,
+    ports: &[String],
+    rows: Vec<types::Outcome>,
+) -> Result<NodeResult, NodeError> {
+    let mut items = PortItems::new();
+    // Match NodeResult::main for empty input and all-failed collected batches.
+    if ports == ["main"] {
+        items.insert("main".into(), Vec::new());
+    }
+    let mut errors = Vec::new();
+    let mut sources = ctx.output_sources();
+    let mut lineage = BTreeMap::new();
+    for row in rows {
+        let origin = match &row {
+            types::Outcome::Item(item) => item.origin.as_ref(),
+            types::Outcome::Failure(error) => Some(&error.origin),
+        };
+        let parent = origin
+            .map(|source| {
+                let port = inputs
+                    .iter()
+                    .position(|p| p == &source.port)
+                    .ok_or_else(|| trap("unknown source port"))?;
+                let index = source.index as usize;
+                let item = ctx
+                    .inputs
+                    .get(&source.port)
+                    .and_then(|v| v.get(index))
+                    .ok_or_else(|| trap("unknown source index"))?;
+                Ok::<_, NodeError>(((port, index), item))
+            })
+            .transpose()?;
+        match row {
+            types::Outcome::Failure(error) => {
+                let ((_, index), item) = parent.expect("failure has a source");
+                let message = bounded(error.message);
+                remaining = remaining
+                    .checked_sub(item.to_string().len() + message.len())
+                    .ok_or_else(|| trap("output limit exceeded"))?;
+                ctx.item_error(&mut errors, index, item, message)?;
+            }
+            types::Outcome::Item(item) => {
+                if !ports.contains(&item.port) {
+                    return Err(trap("unknown output port"));
+                }
+                remaining = remaining
+                    .checked_sub(item.item.len())
+                    .ok_or_else(|| trap("output limit exceeded"))?;
+                let value: Value = serde_json::from_str(&item.item).map_err(trap)?;
+                if !value.is_object() {
+                    return Err(trap("plugin output must be an object"));
+                }
+                if lineage
+                    .insert(item.port.clone(), parent.is_some())
+                    .is_some_and(|prior| prior != parent.is_some())
+                {
+                    return Err(trap("inconsistent output lineage"));
+                }
+                if let Some((parent, _)) = parent {
+                    sources.record(&item.port, parent, None)
+                }
+                items.entry(item.port).or_default().push(value);
+            }
+        }
+    }
+    ctx.record_sources(sources);
+    Ok(NodeResult::with_errors(items, errors))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use wormation_nodes::{ItemParents, LineageContext, RunInfo};
+
+    #[test]
+    fn mixed_outcomes_preserve_original_items_and_one_to_many_sources() {
+        let mut parents = BTreeMap::new();
+        let ports = ["main".to_owned()];
+        let mut ctx = NodeContext {
+            node_id: "test",
+            config: &Value::Null,
+            inputs: PortItems::from([("main".into(), vec![json!({"n":1}), json!({"n":2})])]),
+            run: RunInfo {
+                run_id: "run",
+                tenant_id: None,
+                manual: true,
+                input: &Value::Null,
+                variables: &Value::Null,
+            },
+            resumed: false,
+            collect_item_errors: true,
+            credentials: &wormation_credentials::NoCredentials,
+            cancellation: tokio_util::sync::CancellationToken::new(),
+            node_outputs: None,
+            lineage: Some(LineageContext {
+                linked: wormation_expr::LinkedItems {
+                    lineage: &[],
+                    outputs: &Default::default(),
+                },
+                parents: &mut parents,
+            }),
+            ai: None,
+        };
+        let origin = |index| types::Source {
+            port: "main".into(),
+            index,
+        };
+        let failure = || {
+            types::Outcome::Failure(types::ItemError {
+                origin: origin(0),
+                message: "invalid".into(),
+            })
+        };
+        let success = |index| {
+            types::Outcome::Item(types::OutputItem {
+                origin: Some(origin(index)),
+                item: r#"{"ok":true}"#.into(),
+                port: "main".into(),
+            })
+        };
+        let result = output(
+            &ports,
+            1024,
+            &mut ctx,
+            &ports,
+            vec![failure(), success(1), success(1)],
+        )
+        .unwrap();
+        let NodeResult::OutputWithErrors {
+            output: items,
+            errors,
+        } = result
+        else {
+            panic!("expected partial errors")
+        };
+        assert_eq!(items["main"].len(), 2);
+        assert_eq!(errors[0].item, json!({"n":1}));
+        assert_eq!(errors[0].error, "item 0: invalid");
+        ctx.collect_item_errors = false;
+        assert!(output(&ports, 1024, &mut ctx, &ports, vec![failure()]).is_err());
+        assert!(output(&ports, 1024, &mut ctx, &ports, vec![success(2)]).is_err());
+        assert!(output(&ports, 1, &mut ctx, &ports, vec![success(1)]).is_err());
+        assert_eq!(
+            parents["main"],
+            [ItemParents::One((0, 1)), ItemParents::One((0, 1))]
+        );
+    }
+}

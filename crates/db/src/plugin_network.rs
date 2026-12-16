@@ -72,6 +72,35 @@ pub async fn for_request(
     .await?)
 }
 
+/// Fence an outstanding call against cancellation, reclaim and reinstall.
+/// When called inside the staging transaction, hold both rows through commit.
+pub async fn active_invocation<'e>(
+    pool: impl sqlx::PgExecutor<'e>,
+    tenant: Uuid,
+    installation: Uuid,
+    claim: crate::queue::Claim,
+    kind: &str,
+    operation: Option<&str>,
+) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM plugin_versions v JOIN runs r USING(tenant_id)
+         WHERE v.tenant_id=$1 AND v.installation=$2 AND v.enabled
+           AND r.id=$3 AND r.attempts=$4 AND r.status='running' AND NOT r.cancel_requested
+           AND $5=ANY(v.kinds) AND ($6::text IS NULL OR
+             (jsonb_typeof(v.operation_grants -> $5::text)='array'
+              AND (v.operation_grants -> $5::text) ? $6))
+           FOR SHARE OF r,v)",
+    )
+    .bind(tenant)
+    .bind(installation)
+    .bind(claim.id)
+    .bind(claim.attempt)
+    .bind(kind)
+    .bind(operation)
+    .fetch_one(pool)
+    .await?)
+}
+
 pub enum Change {
     Saved(Rule),
     Conflict,

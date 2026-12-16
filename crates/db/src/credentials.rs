@@ -306,7 +306,13 @@ pub async fn update_sources(
     let update = sqlx::query_as(concat!(
         "UPDATE credentials SET name = coalesce(nullif($3, ''), name),
               key_id = CASE WHEN sealed_fields = '{}'::jsonb THEN $4 ELSE key_id END,
-              sealed_fields = ((CASE WHEN $5::jsonb ? 'clientSecret' OR $8::jsonb ? 'clientSecret' OR $9::jsonb ? 'clientSecret'
+              oauth_authorized_at = CASE WHEN plugin_contract->'definition'->'auth'->>'kind'='oauth2_authorization_code'
+                  AND ($5::jsonb <> '{}' OR $8::jsonb <> '{}' OR $9::jsonb <> '{}' OR public_meta || $6::jsonb <> public_meta)
+                  THEN NULL ELSE oauth_authorized_at END,
+              sealed_fields = ((CASE WHEN plugin_contract->'definition'->'auth'->>'kind'='oauth2_authorization_code'
+                  AND ($5::jsonb <> '{}' OR $8::jsonb <> '{}' OR $9::jsonb <> '{}' OR public_meta || $6::jsonb <> public_meta)
+                  THEN sealed_fields - 'accessToken' - 'expiresAt' - 'refreshToken' - 'grantedScope'
+                  WHEN $5::jsonb ? 'clientSecret' OR $8::jsonb ? 'clientSecret' OR $9::jsonb ? 'clientSecret'
                                     THEN sealed_fields - 'accessToken' - 'expiresAt'
                                     ELSE sealed_fields END) - ARRAY(SELECT jsonb_object_keys($8::jsonb || $9::jsonb))) || $5,
               external_fields = (external_fields - ARRAY(SELECT jsonb_object_keys($5 || $9::jsonb))) || $8,
@@ -397,8 +403,8 @@ pub async fn inbound(
     .await?)
 }
 
-pub async fn store_tokens(
-    pool: &PgPool,
+pub async fn store_tokens<'e>(
+    pool: impl sqlx::PgExecutor<'e>,
     address: Address,
     version: DateTime<Utc>,
     key_id: &str,

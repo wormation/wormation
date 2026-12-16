@@ -193,6 +193,7 @@ impl CredentialService for CredentialApi {
             .iter()
             .map(|kind| pb::CredentialType {
                 r#type: kind.id.into(),
+                authorization_code: kind.id == oauth::AUTHORIZATION_CODE,
                 display_name: kind.label.into(),
                 testable: kind.testable(),
                 supports_external_fields: kind.allows_external_fields(),
@@ -224,6 +225,7 @@ impl CredentialService for CredentialApi {
                         from_credentials: version.hosts_from_credentials,
                     });
                 types.push(pb::CredentialType {
+                    authorization_code: d.requires_consent() && !unavailable,
                     credential_provider,
                     r#type: id,
                     display_name: format!(
@@ -904,7 +906,32 @@ impl CredentialService for CredentialApi {
             .await
             .map_err(db_err)?
             .ok_or_else(|| Status::not_found("credential not found"))?;
-        if metadata.kind != oauth::AUTHORIZATION_CODE {
+        let consent = if metadata.kind.starts_with("plugin:") {
+            if !wormation_db::plugin_links::management_allowed(
+                pool,
+                address.tenant,
+                address.credential,
+                &metadata.kind,
+            )
+            .await
+            .map_err(db_err)?
+            {
+                return Err(Status::failed_precondition(
+                    "plugin credential is not approved",
+                ));
+            }
+            let grant = wormation_db::plugins::granted_recipe(pool, address.tenant, &metadata.kind)
+                .await
+                .map_err(db_err)?
+                .filter(|g| g.recipe.definition.granted(g.destinations()))
+                .ok_or_else(|| {
+                    Status::failed_precondition("plugin OAuth destinations unavailable")
+                })?;
+            grant.recipe.definition.consent(&metadata.public_meta.0)
+        } else {
+            None
+        };
+        if metadata.kind != oauth::AUTHORIZATION_CODE && consent.is_none() {
             return Err(Status::failed_precondition(
                 "the credential does not use authorization code",
             ));
@@ -914,7 +941,7 @@ impl CredentialService for CredentialApi {
             Status::failed_precondition("WORMATION_PUBLIC_BASE_URL is not configured")
         })?;
         let key = self.key()?;
-        let public = &metadata.public_meta.0;
+        let public = consent.as_ref().unwrap_or(&metadata.public_meta.0);
         let mut provider = public
             .get("authorizationUrl")
             .and_then(|value| url::Url::parse(value).ok())
@@ -976,7 +1003,11 @@ impl CredentialService for CredentialApi {
             }
         }
         let id = Uuid::new_v4();
-        let fields = SecretFields::from_strings(BTreeMap::from([("verifier".into(), verifier)]));
+        let mut fields = BTreeMap::from([("verifier".into(), verifier)]);
+        if consent.is_some() {
+            fields.insert("credentialVersion".into(), metadata.updated_at.to_rfc3339());
+        }
+        let fields = SecretFields::from_strings(fields);
         let payload = key
             .seal_fields(
                 Address {
@@ -2216,7 +2247,7 @@ mod tests {
                 tenant,
                 p.user_id,
                 review(&page, true),
-                Some(upgrade(true)),
+                Some((upgrade(true), Default::default())),
             )
         };
         assert!(share().await.is_err());
@@ -2239,9 +2270,15 @@ mod tests {
         let mut unconfirmed = review(&page, true);
         unconfirmed.acknowledge_unsigned = false;
         assert!(
-            links::apply(&pool, tenant, p.user_id, unconfirmed, Some(upgrade(true)))
-                .await
-                .is_err()
+            links::apply(
+                &pool,
+                tenant,
+                p.user_id,
+                unconfirmed,
+                Some((upgrade(true), Default::default()))
+            )
+            .await
+            .is_err()
         );
         assert!(
             plugins::granted_recipe(&pool, tenant, target)

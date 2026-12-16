@@ -33,6 +33,10 @@ pub struct Manifest {
     pub id: String,
     pub version: String,
     pub kinds: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub execution: BTreeMap<String, super::extended::Policy>,
     /// A data-only credential contract, never executable.
     #[serde(default, skip_serializing_if = "is_false")]
     pub credential_provider: bool,
@@ -78,13 +82,13 @@ fn is_false(value: &bool) -> bool {
 /// Maximum number of approved hosts per plugin version.
 pub const MAX_HOSTS: usize = 32;
 
-/// An exact host name as used in manifests and host approvals: lowercase,
-/// without scheme, port, path, userinfo or wildcard.
+/// An exact HTTPS authority, optionally including a non-default port.
 pub fn valid_host(host: &str) -> bool {
     !host.contains('*')
         && host.len() <= 253
-        && reqwest::Url::parse(&format!("https://{host}"))
-            .is_ok_and(|url| url.host_str() == Some(host))
+        && reqwest::Url::parse(&format!("https://{host}")).is_ok_and(|url| {
+            url.port() != Some(0) && url.origin().ascii_serialization() == format!("https://{host}")
+        })
 }
 
 pub struct Prepared {
@@ -186,6 +190,15 @@ impl Manifest {
             .collect()
     }
 
+    pub(super) fn validate_component(&self, compiled: &Compiled) -> Result<()> {
+        self.validate_exports(&compiled.descriptors)?;
+        ensure!(
+            self.execution == compiled.policies,
+            "execution policies must match the component descriptors"
+        );
+        Ok(())
+    }
+
     pub(crate) fn validate_exports(
         &self,
         descriptors: &[wormation_nodes::NodeDescriptor],
@@ -219,6 +232,17 @@ impl Manifest {
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
+        match self.protocol.as_deref() {
+            None => ensure!(
+                self.execution.is_empty(),
+                "execution requires protocol 0.3.0"
+            ),
+            Some("0.3.0") => ensure!(
+                !self.credential_provider && self.execution.keys().eq(self.kinds.iter()),
+                "protocol 0.3.0 requires one execution policy per kind"
+            ),
+            Some(_) => anyhow::bail!("unsupported plugin protocol; upgrade the host"),
+        }
         ensure!(
             self.id.len() <= 64 && valid_identifier(&self.id),
             "invalid plugin package id"
@@ -269,7 +293,7 @@ impl Manifest {
         for host in &self.hosts {
             ensure!(
                 valid_host(host),
-                "use an exact host name without a path, wildcard or port"
+                "use an exact HTTPS host with optional non-default port, no path or wildcard"
             );
         }
         ensure!(
@@ -283,6 +307,13 @@ impl Manifest {
         );
         let mut ids = HashSet::new();
         for d in &self.credential_types {
+            if d.requires_consent() {
+                ensure!(
+                    self.credential_provider
+                        || (self.requires_provider.is_some() && self.protocol.is_some()),
+                    "authorization code requires a standalone provider and protocol 0.3.0 consumers"
+                );
+            }
             d.validate(
                 &self.hosts,
                 self.tenant_hosts || self.hosts_from_credentials,
@@ -309,6 +340,17 @@ impl Manifest {
         let mut bound = HashSet::new();
         let mut required = std::collections::HashMap::new();
         for b in &self.credential_bindings {
+            for kind in &b.kinds {
+                if let Some(policy) = self.execution.get(kind) {
+                    ensure!(
+                        policy.requires.iter().any(|r| matches!(
+                            r.as_str(),
+                            "http" | "binary-download" | "binary-upload" | "approval"
+                        )),
+                        "credential binding requires a network operation for {kind}"
+                    );
+                }
+            }
             ensure!(
                 ids.contains(&b.local_id)
                     && !b.kinds.is_empty()
@@ -670,13 +712,20 @@ kinds = ["shop.api"]
     open.hosts.insert("shop.example".into());
     assert!(open.validate().is_err(), "needs an origin-less type");
 
-    for host in ["shop.example", "10.0.0.1", "xn--bcher-kva.example"] {
+    for host in [
+        "shop.example",
+        "10.0.0.1",
+        "xn--bcher-kva.example",
+        "ha.example:8123",
+    ] {
         assert!(valid_host(host), "{host}");
     }
     for host in [
         "Shop.example",
         "*.example",
         "shop.example:443",
+        "shop.example:0",
+        "shop.example:65536",
         "https://shop.example",
         "a/b",
         "",
@@ -822,6 +871,7 @@ fn qualify(package: &str, version: &str, digest: &[u8], kind: &str) -> String {
 
 #[derive(Clone)]
 pub struct Catalog {
+    claim: Option<wormation_db::queue::Claim>,
     dev_network: Option<super::http::Network>,
     progress: Option<Arc<dyn Fn(String) + Send + Sync>>,
     cache: Arc<Mutex<Cache>>,
@@ -831,6 +881,7 @@ pub struct Catalog {
 impl Default for Catalog {
     fn default() -> Self {
         Self {
+            claim: None,
             dev_network: None,
             progress: None,
             cache: Arc::new(Mutex::new(Cache::default())),
@@ -846,6 +897,14 @@ struct Cache {
 }
 
 impl Catalog {
+    /// Only worker registries receive a claim. Never put it in the shared cache.
+    pub fn for_claim(&self, claim: wormation_db::queue::Claim) -> Self {
+        Self {
+            claim: Some(claim),
+            ..self.clone()
+        }
+    }
+
     pub fn with_dev_network(mut self, options: HttpOptions) -> Self {
         self.dev_network = Some(super::http::Network::new(options));
         self
@@ -917,7 +976,11 @@ impl Catalog {
         self.report("Manifest and signature policy checks passed.");
         let (_, compiled) = self.compile(digest, bytes).await?;
         self.report("Checking node forms and exported kinds against the manifest.");
-        manifest.validate_exports(&compiled.descriptors)?;
+        manifest.validate_component(&compiled)?;
+        ensure!(
+            !dev || manifest.protocol.is_none(),
+            "protocol 0.3.0 requires an installed package"
+        );
         let kinds = &manifest.kinds;
         self.report(format!("Validated {} node export(s).", kinds.len()));
         let qualified_kinds = kinds
@@ -1089,6 +1152,8 @@ impl Catalog {
                     }
                 }
                 Arc::new(ComponentNode {
+                    policy: compiled.policies.get(&guest_kind).cloned(),
+                    claim: self.claim,
                     installation: (!dev).then(|| (pool.clone(),tenant,version.installation)),
                     dev_network: if dev { self.dev_network.clone() } else { None },
                     guest_kind, descriptor, component: compiled.instance.clone(), runtime: runtime.clone(),

@@ -62,10 +62,7 @@ impl Resolver<'_> {
             credential: id,
         };
         let (version, mut credential) = self.load(address).await?;
-        if oauth::token_is_valid_for(&credential.secrets, Duration::seconds(30)) {
-            return Ok(credential);
-        }
-        // A plugin type with the OAuth client-credentials strategy exchanges
+        // A plugin type with an OAuth strategy exchanges
         // at the token URL fixed in the credential's own (immutable) contract.
         // Callers check the plugin grant, including the token host, first.
         let plugin_request = if credential.kind.starts_with("plugin:") {
@@ -103,8 +100,10 @@ impl Resolver<'_> {
         } else {
             None
         };
-        let grant = match credential.kind.as_str() {
-            _ if plugin_request.is_some() => oauth::Grant::ClientCredentials,
+        if oauth::token_is_valid_for(&credential.secrets, Duration::seconds(30)) {
+            return Ok(credential);
+        }
+        let grant = match plugin_request.as_ref().unwrap_or(&credential).kind.as_str() {
             oauth::CLIENT_CREDENTIALS => oauth::Grant::ClientCredentials,
             oauth::AUTHORIZATION_CODE => match credential.secrets.get("refreshToken") {
                 Some(refresh) => oauth::Grant::Refresh(refresh),
@@ -116,6 +115,45 @@ impl Resolver<'_> {
             _ => return Ok(credential),
         };
         let key = self.key.ok_or(ResolveError::Unavailable)?;
+        // A refresh token may be single-use. Serialize exchanges across workers
+        // and let a waiter reload the winner rather than replay the old token.
+        if let Some(request) = &plugin_request
+            && request.kind == oauth::AUTHORIZATION_CODE
+        {
+            let mut tx = self.pool.begin().await.map_err(|_| ResolveError::Load)?;
+            let current: Option<bool> = sqlx::query_scalar(
+                "SELECT updated_at=$3 FROM credentials WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
+            )
+            .bind(address.tenant)
+            .bind(address.credential)
+            .bind(version)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| ResolveError::Load)?;
+            if current != Some(true) {
+                drop(tx);
+                let (_, updated) = self.load(address).await?;
+                return if oauth::token_is_valid_for(&updated.secrets, Duration::zero()) {
+                    Ok(updated)
+                } else {
+                    Err(ResolveError::Changed)
+                };
+            }
+            let tokens = self.services.exchange(request, grant).await?;
+            let public = key.public();
+            let sealed = public
+                .seal_fields(address, &tokens)
+                .map_err(|_| ResolveError::Invalid)?;
+            if !credentials::store_tokens(&mut *tx, address, version, &public.id(), &sealed)
+                .await
+                .map_err(|_| ResolveError::Load)?
+            {
+                return Err(ResolveError::Changed);
+            }
+            tx.commit().await.map_err(|_| ResolveError::Load)?;
+            credential.secrets.extend(tokens);
+            return Ok(credential);
+        }
         let tokens = match self
             .services
             .exchange(plugin_request.as_ref().unwrap_or(&credential), grant)
@@ -352,6 +390,9 @@ impl Resolver<'_> {
                 .map_err(|_| ResolveError::Load)?
                 .map(|grant| grant.recipe.definition)
             {
+                Some(definition) if definition.requires_consent() => {
+                    return Err(oauth::Error::NotAuthorized.into());
+                }
                 Some(definition) if definition.oauth() => Some(
                     definition
                         .token_request(&credential)

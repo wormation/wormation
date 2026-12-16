@@ -20,6 +20,23 @@ pub struct Package {
 }
 
 impl Package {
+    pub async fn check_protocol(&self, pool: &wormation_db::PgPool) -> Result<()> {
+        if self.prepared.manifest.protocol.is_some()
+            || self
+                .prepared
+                .manifest
+                .credential_types
+                .iter()
+                .any(|d| d.requires_consent())
+        {
+            ensure!(
+                wormation_db::plugin_protocol_v3(pool).await?,
+                "upgrade and drain workers, then activate plugin protocol 0.3.0"
+            );
+        }
+        Ok(())
+    }
+
     pub async fn prepare(
         catalog: &Catalog,
         manifest: Manifest,
@@ -72,6 +89,29 @@ impl Package {
         }
     }
 
+    pub fn operations(&self) -> plugins::Operations {
+        self.prepared
+            .qualified_kinds
+            .iter()
+            .zip(&self.prepared.manifest.kinds)
+            .filter_map(|(qualified, kind)| {
+                let policy = self.prepared.manifest.execution.get(kind)?;
+                let operations = policy
+                    .requires
+                    .iter()
+                    .filter(|op| {
+                        matches!(
+                            op.as_str(),
+                            "binary-upload" | "binary-download" | "approval"
+                        )
+                    })
+                    .cloned()
+                    .collect::<std::collections::BTreeSet<_>>();
+                (!operations.is_empty()).then(|| (qualified.clone(), operations))
+            })
+            .collect()
+    }
+
     pub fn summary(&self) -> Value {
         let mut summary = json!({"component":hex::encode(self.prepared.digest),"manifest":hex::encode(&self.manifest_hash),
             "signed":self.signed,"kinds":self.prepared.qualified_kinds,"hosts":self.hosts,
@@ -80,6 +120,11 @@ impl Package {
             "tenant_hosts":self.prepared.manifest.tenant_hosts,
             "hosts_from_credentials":self.prepared.manifest.hosts_from_credentials,
             "icon":self.icon(),"icons":self.icons});
+        if let Some(protocol) = &self.prepared.manifest.protocol {
+            summary["protocol"] = json!(protocol);
+            summary["execution"] = json!(self.prepared.manifest.execution);
+            summary["operations"] = json!(self.operations());
+        }
         if let Some(pin) = &self.provider_pin {
             summary["provider_pin"] = json!(pin);
             summary["credential_provider"] = json!(self.prepared.manifest.credential_provider);

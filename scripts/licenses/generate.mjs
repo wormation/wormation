@@ -16,6 +16,7 @@ if (bundle) assert(check && out, 'Production bundle requires --check and --out')
 const read = file => readFileSync(file, 'utf8')
 const run = (cmd, ...args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 128 << 20 })
 const metadata = JSON.parse(run('cargo', 'metadata', '--locked', '--offline', '--format-version', '1'))
+const workspace = new Set(metadata.workspace_members)
 const packages = new Map(metadata.packages.map(p => [`${p.name} v${p.version}`, p]))
 const version = metadata.packages.find(p => p.name === 'wormation-server').version
 const own = read('LICENSE')
@@ -72,7 +73,8 @@ for (const scope of ['server', 'worker', 'code-wasm']) {
     const key = line.split(' ').slice(0, 2).join(' ')
     const p = packages.get(key)
     assert(p, `Unknown package ${key}`)
-    if (!p.source) continue
+    // A locally staged external SDK is still shipped in the Code component.
+    if (workspace.has(p.id)) continue
     if (!scopes.has(key)) scopes.set(key, new Set())
     scopes.get(key).add(scope)
   }

@@ -109,6 +109,8 @@ it('distinguishes accounts selected in flows from available plugin credentials',
 it('offers activation for the installed version without automatically granting permissions', async () => {
   const plugin = create(PluginVersionSchema, {
     package: 'demo', version: '2.0.0', requestedHosts: ['example.org'], requestsCredential: true,
+    installation: 'installed-demo',
+    operations: [{ kind: 'files.read', operation: 'binary-download' }, { kind: 'files.send', operation: 'binary-upload' }],
   })
   vi.mocked(pluginClient.listPlugins).mockResolvedValue(create(ListPluginsResponseSchema, { plugins: [plugin] }))
   const view = mount(PluginsView, {
@@ -126,6 +128,8 @@ it('offers activation for the installed version without automatically granting p
     marketplace.vm.$emit('installed', plugin)
     await flushPromises()
     expect(document.body.textContent).toContain('Enable demo 2.0.0?')
+    expect(document.body.textContent).toContain('binary-download · files.read')
+    document.querySelector<HTMLInputElement>('[role="dialog"] input[value="0"]')?.click()
     click('Not now')
     await flushPromises()
     expect(pluginClient.setPluginActivation).not.toHaveBeenCalled()
@@ -135,6 +139,11 @@ it('offers activation for the installed version without automatically granting p
     await flushPromises()
     expect(pluginClient.setPluginActivation).toHaveBeenCalledWith({
       package: 'demo', version: '2.0.0', enabled: true, hosts: [], allowCredential: false, approvedTypes: [],
+      installation: 'installed-demo',
+      operations: [
+        { kind: 'files.read', operation: 'binary-download', approved: false },
+        { kind: 'files.send', operation: 'binary-upload', approved: false },
+      ],
     })
   } finally {
     view.unmount()

@@ -94,12 +94,47 @@ async fn execute(
             .load(address)
             .await
             .map_err(|err| err.to_string())?;
-        if credential.kind != oauth::AUTHORIZATION_CODE {
-            return Err("this credential does not use authorization code".into());
-        }
         let payload = key
             .open_fields(job.payload(), &job.sealed_payload.0)
             .map_err(|err| err.to_string())?;
+        let plugin_request = if credential.kind.starts_with("plugin:") {
+            if payload.get("credentialVersion") != Some(version.to_rfc3339().as_str())
+                || !wormation_db::plugin_links::management_allowed(
+                    resolver.pool,
+                    address.tenant,
+                    address.credential,
+                    &credential.kind,
+                )
+                .await
+                .map_err(|_| "could not check plugin credential")?
+            {
+                return Err("credential or approval changed during consent".into());
+            }
+            let grant = wormation_db::plugins::granted_recipe(
+                resolver.pool,
+                address.tenant,
+                &credential.kind,
+            )
+            .await
+            .map_err(|_| "could not check plugin approval")?
+            .filter(|g| {
+                g.recipe.definition.requires_consent()
+                    && g.recipe.definition.granted(g.destinations())
+            })
+            .ok_or("plugin OAuth grant unavailable")?;
+            Some(
+                grant
+                    .recipe
+                    .definition
+                    .token_request(&credential)
+                    .ok_or("incomplete plugin OAuth credential")?,
+            )
+        } else {
+            None
+        };
+        if credential.kind != oauth::AUTHORIZATION_CODE && plugin_request.is_none() {
+            return Err("this credential does not use authorization code".into());
+        }
         let code = payload.get("code").ok_or("authorization code missing")?;
         let verifier = payload
             .get("verifier")
@@ -111,7 +146,7 @@ async fn execute(
         let tokens = resolver
             .services
             .exchange(
-                &credential,
+                plugin_request.as_ref().unwrap_or(&credential),
                 oauth::Grant::AuthorizationCode {
                     code,
                     verifier,
@@ -220,7 +255,8 @@ async fn run_connection_test(
                 .await
                 .map_err(|_| "could not check plugin network policy")?
         };
-        let url = reqwest::Url::parse(&format!("{origin}{path}"))
+        let base = definition.service_path(credential)?;
+        let url = reqwest::Url::parse(&format!("{origin}{base}{path}"))
             .map_err(|_| "invalid plugin test endpoint")?;
         if url.origin().ascii_serialization() != origin {
             return Err("invalid plugin test endpoint".into());
@@ -1178,6 +1214,198 @@ mod tests {
             Some("tok-for-app-secret-v2")
         );
 
+        server.abort();
+    }
+
+    #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+    #[ignore = "needs Postgres (just test-db)"]
+    async fn plugin_consent_and_rotating_refresh_are_bound_to_one_account(pool: PgPool) {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use wormation_db::plugins;
+        let count = Arc::new(AtomicUsize::new(0));
+        let calls = count.clone();
+        let router=Router::new().route("/token",post(move |body:String|{
+            let attempt=calls.fetch_add(1,Ordering::SeqCst);
+            async move {
+                assert!(body.contains("client_secret=sentinel"));
+                assert!(!body.contains("grant_type=client_credentials"));
+                if attempt==0 {
+                    assert!(body.contains("grant_type=authorization_code") && body.contains("code_verifier=proof"));
+                    Json(json!({"access_token":"initial","token_type":"Bearer","refresh_token":"single-use","scope":"files.read","expires_in":10}))
+                }else{
+                    assert!(body.contains("refresh_token=single-use"));
+                    Json(json!({"access_token":"renewed","token_type":"Bearer","refresh_token":"rotated","expires_in":3600}))
+                }
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/token", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let tenant = DEFAULT_TENANT_ID;
+        let kind = "plugin:files";
+        let hosts = [
+            "127.0.0.1".into(),
+            "auth.example".into(),
+            "shared.example".into(),
+        ];
+        // Only this database fixture bypasses package HTTPS validation for loopback.
+        let recipe=serde_json::from_value(json!({"definition":{
+            "id":"files","label":"Files","origin":"https://shared.example",
+            "fields":[{"name":"client_id","label":"Client ID","secret":false},{"name":"client_secret","label":"Client secret","secret":true}],
+            "auth":{"kind":"oauth2_authorization_code","authorization_url":"https://auth.example/authorize",
+              "token_url":endpoint,"client_id":"client_id","client_secret":"client_secret","scope":"files.read",
+              "routes":[{"method":"GET","path":"/files/v1"}]}
+        },"bindings":[]})).unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        plugins::install(
+            &mut tx,
+            tenant,
+            plugins::Upload {
+                package: "accounts",
+                version: "1.0.0",
+                digest: &[4; 32],
+                kinds: &[],
+                hosts: &hosts,
+                tenant_hosts: false,
+                hosts_from_credentials: false,
+                credential: false,
+                component: &[],
+                recipes: [(kind.to_owned(), recipe)].into(),
+                icon: "",
+                icons: json!({}),
+            },
+            &[4; 32],
+            None,
+            None,
+            plugins::Provider::Contract("accounts@1.0.0#fixture"),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let approve = async |types: &[String]| {
+            plugins::activate(
+                &pool,
+                tenant,
+                plugins::Activation {
+                    package: "accounts",
+                    version: "1.0.0",
+                    enabled: false,
+                    hosts: &hosts,
+                    credential: false,
+                    approved_types: types,
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        };
+        approve(&[kind.into()]).await;
+        let owner = users::create(&pool, tenant, "files@example.invalid", "Files", "unused")
+            .await
+            .unwrap()
+            .id;
+        let key = OpenKey::generate();
+        let public = key.public();
+        let address = Address {
+            tenant,
+            credential: Uuid::new_v4(),
+        };
+        let seal = |address, values| {
+            public
+                .seal_fields(address, &SecretFields::from_strings(values))
+                .unwrap()
+        };
+        credentials::create(
+            &pool,
+            credentials::Create {
+                address,
+                owner,
+                name: "Files",
+                kind,
+                key_id: &public.id(),
+                sealed_fields: &seal(
+                    address,
+                    [("client_secret".into(), "sentinel".into())].into(),
+                ),
+                public_meta: &[("client_id".into(), "client".into())].into(),
+                inbound_verifier: None,
+            },
+        )
+        .await
+        .unwrap();
+        let services = Services::new(HttpOptions::default(), Default::default());
+        let resolver = Resolver {
+            pool: &pool,
+            tenant,
+            key: Some(&key),
+            services: &services,
+        };
+        assert!(resolver.resolve_for_test(address.credential).await.is_err());
+        assert_eq!(count.load(Ordering::SeqCst), 0);
+        let version = credentials::get(&pool, address)
+            .await
+            .unwrap()
+            .unwrap()
+            .updated_at;
+        let job = Address {
+            tenant,
+            credential: Uuid::new_v4(),
+        };
+        let state = [9; 32];
+        credential_jobs::begin_oauth(
+            &pool,
+            address,
+            job.credential,
+            &state,
+            "https://host.example/callback",
+            &seal(
+                job,
+                [
+                    ("credentialVersion".into(), version.to_rfc3339()),
+                    ("verifier".into(), "proof".into()),
+                ]
+                .into(),
+            ),
+        )
+        .await
+        .unwrap();
+        let code = || seal(job, [("code".into(), "once".into())].into());
+        assert!(
+            credential_jobs::callback(&pool, job, &state, Some(code()))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !credential_jobs::callback(&pool, job, &state, Some(code()))
+                .await
+                .unwrap()
+        );
+        let claimed = credential_jobs::claim(&pool).await.unwrap().unwrap();
+        execute(
+            &key,
+            &resolver,
+            &claimed,
+            &HttpOptions::default(),
+            &reqwest::Client::new(),
+        )
+        .await
+        .unwrap();
+        let (a, b) = tokio::join!(
+            resolver.resolve_for_test(address.credential),
+            resolver.resolve_for_test(address.credential)
+        );
+        for resolved in [a.unwrap(), b.unwrap()] {
+            assert_eq!(resolved.secrets.get("accessToken"), Some("renewed"));
+            assert_eq!(resolved.secrets.get("refreshToken"), Some("rotated"));
+            assert_eq!(resolved.secrets.get("grantedScope"), Some("files.read"));
+        }
+        assert!(resolver.resolve(address.credential).await.is_err());
+        approve(&[]).await;
+        assert!(resolver.resolve_for_test(address.credential).await.is_err());
+        assert_eq!(count.load(Ordering::SeqCst), 2);
         server.abort();
     }
 

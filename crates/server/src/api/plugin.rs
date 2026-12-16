@@ -60,6 +60,10 @@ fn requests(recipes: plugins::Recipes) -> Vec<pb::PluginCredentialRequest> {
                     Auth::Bearer { .. } => "Bearer".into(),
                     Auth::Basic { .. } => "Basic".into(),
                     Auth::Header { name, .. } => format!("Header: {name}"),
+                    Auth::OAuth2AuthorizationCode{authorization_url,token_url,scope,routes,..}=>format!(
+                        "OAuth 2 consent via {authorization_url}, exchange via {token_url} (scope {scope}); {}",
+                        routes.iter().map(|r|format!("{} {}",r.method,r.path)).collect::<Vec<_>>().join(", ")
+                    ),
                     Auth::OAuth2ClientCredentials {
                         token_url, scope, ..
                     } => match scope {
@@ -109,10 +113,31 @@ fn package_icon(icon: &str, icons: &Value) -> (String, Option<pb::IconGlyph>) {
     }
 }
 
+fn operations(
+    requests: plugins::Operations,
+    grants: &plugins::Operations,
+) -> Vec<pb::PluginOperation> {
+    let mut result = Vec::new();
+    for (kind, ops) in requests {
+        for operation in ops {
+            result.push(pb::PluginOperation {
+                approved: grants
+                    .get(&kind)
+                    .is_some_and(|set| set.contains(&operation)),
+                kind: kind.clone(),
+                operation,
+            });
+        }
+    }
+    result
+}
+
 fn to_pb(version: plugins::Version) -> pb::PluginVersion {
     let (icon, custom_icon) = package_icon(&version.icon, &version.icons);
     pb::PluginVersion {
         credential_provider: version.kinds.is_empty(),
+        installation: version.installation.to_string(),
+        operations: operations(version.operation_requests, &version.operation_grants),
         provider_pin: version.provider_pin.unwrap_or_default(),
         credential_usage: None,
         node_count: None,
@@ -317,6 +342,16 @@ fn preview(value: &Value) -> Result<pb::PluginVersion, Status> {
     );
     Ok(pb::PluginVersion {
         credential_provider: package["credential_provider"] == true,
+        operations: operations(
+            package
+                .get("operations")
+                .cloned()
+                .map(serde_json::from_value)
+                .transpose()
+                .map_err(|_| missing())?
+                .unwrap_or_default(),
+            &Default::default(),
+        ),
         provider_pin: package["provider_pin"].as_str().unwrap_or_default().into(),
         credential_requests: requests(match package.get("recipes") {
             Some(value) => serde_json::from_value(value.clone()).map_err(|_| missing())?,
@@ -862,6 +897,10 @@ impl PluginService for PluginApi {
             .map_err(|_| {
                 Status::failed_precondition("Signature policy or validation changed; preview again")
             })?;
+        package
+            .check_protocol(&self.0.pool)
+            .await
+            .map_err(|e| Status::failed_precondition(e.to_string()))?;
         if package.summary() != data["package"] {
             return Err(missing());
         }
@@ -884,7 +923,7 @@ impl PluginService for PluginApi {
                 "Confirm the package source change explicitly",
             ));
         }
-        let result = plugins::install(
+        let mut result = plugins::install(
             &mut tx,
             tenant,
             package.upload(),
@@ -895,6 +934,9 @@ impl PluginService for PluginApi {
         )
         .await
         .map_err(db_err)?;
+        plugins::record_operations(&mut tx, tenant, &mut result, package.operations())
+            .await
+            .map_err(db_err)?;
         let conflict = if matches!(result, plugins::UploadResult::Conflict) {
             sqlx::query_scalar::<_,bool>("SELECT digest<>$4 OR manifest_hash IS DISTINCT FROM $5 FROM plugin_versions WHERE tenant_id=$1 AND package=$2 AND version=$3")
                 .bind(tenant).bind(&r.package).bind(&package.prepared.manifest.version).bind(package.prepared.digest.as_slice())
@@ -1011,8 +1053,12 @@ impl PluginService for PluginApi {
         let package = Package::prepare(&self.0.plugins, manifest, req.component)
             .await
             .map_err(|error| Status::invalid_argument(format!("{error:#}")))?;
+        package
+            .check_protocol(&self.0.pool)
+            .await
+            .map_err(|e| Status::failed_precondition(e.to_string()))?;
         let mut tx = self.0.pool.begin().await.map_err(super::database_error)?;
-        let result = plugins::install(
+        let mut result = plugins::install(
             &mut tx,
             tenant,
             package.upload(),
@@ -1023,6 +1069,9 @@ impl PluginService for PluginApi {
         )
         .await
         .map_err(db_err)?;
+        plugins::record_operations(&mut tx, tenant, &mut result, package.operations())
+            .await
+            .map_err(db_err)?;
         tx.commit().await.map_err(super::database_error)?;
         Ok(Response::new(pb::UploadPluginResponse {
             plugin: Some(installed(result)?),
@@ -1083,7 +1132,7 @@ impl PluginService for PluginApi {
             *host = host.trim().trim_end_matches('.').to_ascii_lowercase();
             if !wormation_plugin_host::tenant::valid_host(host) {
                 return Err(Status::invalid_argument(format!(
-                    "`{host}` is not an exact host name; omit the scheme, port, path and wildcards"
+                    "`{host}` is not an exact HTTPS host; omit scheme, default port, path and wildcards"
                 )));
             }
         }
@@ -1110,6 +1159,10 @@ impl PluginService for PluginApi {
                 "start a worker and upgrade all live workers to support plugin credentials before enabling this version",
             ));
         }
+        let mut grants = plugins::Operations::new();
+        for op in req.operations.into_iter().filter(|op| op.approved) {
+            grants.entry(op.kind).or_default().insert(op.operation);
+        }
         let plugin = plugin_credentials::apply(
             &self.0.pool,
             tenant,
@@ -1128,14 +1181,17 @@ impl PluginService for PluginApi {
                     })
                     .collect(),
             },
-            Some(plugins::Activation {
-                approved_types: &req.approved_types,
-                package: &req.package,
-                version: &req.version,
-                enabled: req.enabled,
-                hosts: &req.hosts,
-                credential: req.allow_credential,
-            }),
+            Some((
+                plugins::Activation {
+                    approved_types: &req.approved_types,
+                    package: &req.package,
+                    version: &req.version,
+                    enabled: req.enabled,
+                    hosts: &req.hosts,
+                    credential: req.allow_credential,
+                },
+                grants,
+            )),
         )
         .await
         .map_err(super::app_err)?;

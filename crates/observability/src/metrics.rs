@@ -168,7 +168,7 @@ pub fn plugin_operation(operation: &str, outcome: &'static str, seconds: f64) {
         .observe(seconds);
 }
 
-pub fn plugin_work(operation: &str, requests: u8, fallbacks: u8, items: u8) {
+pub fn plugin_work(operation: &str, requests: u16, fallbacks: u8, items: u8) {
     static WORK: LazyLock<IntCounterVec> = LazyLock::new(|| {
         register_int_counter_vec!(
             "wormation_plugin_work_total",
@@ -180,8 +180,8 @@ pub fn plugin_work(operation: &str, requests: u8, fallbacks: u8, items: u8) {
     let label = operation_label(operation);
     for (event, count) in [
         ("request", requests),
-        ("fallback", fallbacks),
-        ("item", items),
+        ("fallback", u16::from(fallbacks)),
+        ("item", u16::from(items)),
     ] {
         WORK.with_label_values(&[label, event]).inc_by(count.into());
     }

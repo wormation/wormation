@@ -105,7 +105,7 @@ pub enum Error {
     #[error("invalid plugin authentication header value")]
     InvalidPluginHeader,
     #[error(
-        "use an https:// origin on a host approved for this plugin version, without port, path, query or user information"
+        "use an https:// origin with the approved host and port, without path, query or user information"
     )]
     UnapprovedPluginOrigin,
     #[error("a plugin connection field value is not allowed")]

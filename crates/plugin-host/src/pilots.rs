@@ -1,0 +1,314 @@
+//! Exercise real installed pilot components. Only the final HTTP transport
+//! is replaced; the origin, grants, request and credential are host-generated.
+use super::*;
+use serde_json::json;
+use std::sync::Mutex;
+use wormation_credentials::{Address, CredentialResolver, ResolveError, SecretFields};
+use wormation_db::{
+    DEFAULT_TENANT_ID as TENANT, PgPool, Uuid, credentials, flows, plugins, queue, users,
+};
+use wormation_nodes::RunInfo;
+
+const SPACE: &str = "ac7abb59-b1fd-4102-b549-78e5443610ac";
+const TOKEN: &str = "pilot-secret-sentinel";
+#[derive(Default)]
+struct Trace {
+    mode: &'static str,
+    reads: usize,
+    writes: Vec<Value>,
+}
+static TRACE: Mutex<Option<Trace>> = Mutex::new(None);
+
+pub(super) fn intercept(req: &reqwest::Request) -> Option<Result<reqwest::Response, String>> {
+    let capacities = match req.url().host_str()? {
+        "api.capacities.io" => true,
+        "postiz.example" => false,
+        _ => return None,
+    };
+    let mut trace = TRACE.lock().unwrap();
+    let Some(t) = trace.as_mut() else {
+        return Some(Err("no fixture".into()));
+    };
+    assert_eq!(req.url().scheme(), "https");
+    if capacities {
+        assert_eq!(req.headers()["authorization"], format!("Bearer {TOKEN}"));
+        assert_eq!(req.headers()["x-capacities-api-version"], "1.0.0");
+    } else {
+        assert_eq!(req.headers()["authorization"], TOKEN);
+        assert_eq!(req.url().port(), Some(9443));
+    }
+    let body = if req.method() == "GET" {
+        t.reads += 1;
+        if t.mode == "oversize" {
+            vec![b'a'; 524289]
+        } else if capacities {
+            assert_eq!(req.url().path(), "/space");
+            json!({"id":if t.mode=="wrong"{"bad"}else{SPACE}})
+                .to_string()
+                .into_bytes()
+        } else {
+            assert_eq!(req.url().path(), "/team/api/integrations");
+            json!([{"id":"channel-a","identifier":"example","disabled":t.mode=="wrong"}])
+                .to_string()
+                .into_bytes()
+        }
+    } else {
+        assert_eq!(req.method(), "POST");
+        t.writes
+            .push(serde_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap());
+        if t.mode == "lost" {
+            return Some(Err("interrupted".into()));
+        }
+        if capacities {
+            assert_eq!(req.url().path(), "/blocks/daily-note/append");
+            vec![0xff; 524289] // acknowledgement only
+        } else {
+            assert_eq!(req.url().path(), "/team/api/posts");
+            json!([{"postId":"post-example","integration":"channel-a"}])
+                .to_string()
+                .into_bytes()
+        }
+    };
+    Some(Ok(reqwest::Response::from(::http::Response::new(body))))
+}
+
+struct Account {
+    id: Uuid,
+    kind: String,
+    public: BTreeMap<String, String>,
+    field: &'static str,
+}
+#[async_trait]
+impl CredentialResolver for Account {
+    async fn resolve(&self, id: Uuid) -> Result<Resolved, ResolveError> {
+        assert_eq!(id, self.id);
+        Ok(Resolved {
+            kind: self.kind.clone(),
+            public: self.public.clone(),
+            secrets: SecretFields::from_strings([(self.field.into(), TOKEN.into())].into()),
+        })
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres and WORMATION_PILOT_DIR with built plugin checkouts"]
+async fn installed_pilot_requests(pool: PgPool) {
+    let Some(root) = std::env::var_os("WORMATION_PILOT_DIR") else {
+        return;
+    };
+    let pool = wormation_db::pool_options(5)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    for sql in [
+        "SELECT activate_node_behavior_versions()",
+        "SELECT activate_plugin_protocol_v3()",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    let owner = users::create(&pool, TENANT, "pilot@example.invalid", "Pilot", "fixture")
+        .await
+        .unwrap()
+        .id;
+    let flow = flows::save(
+        &pool,
+        TENANT,
+        flows::Save {
+            id: None,
+            name: "pilot",
+            definition: &Default::default(),
+            enabled: false,
+            settings: None,
+            credentials: &[],
+            registrations: &[],
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let catalog = tenant::Catalog::default();
+    for name in ["capacities", "postiz"] {
+        let capacities = name == "capacities";
+        let dir = Path::new(&root).join(format!("plugin-{name}"));
+        let manifest =
+            toml::from_str(&std::fs::read_to_string(dir.join("manifest.toml")).unwrap()).unwrap();
+        let package = installer::Package::prepare(
+            &catalog,
+            manifest,
+            std::fs::read(dir.join("plugin.wasm")).unwrap(),
+        )
+        .await
+        .unwrap();
+        package.check_protocol(&pool).await.unwrap();
+        let plugins::UploadResult::Installed(v) = plugins::upload(&pool, TENANT, package.upload())
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        let kind = &v.kinds[0];
+        let recipe = v.credential_recipes.keys().next().unwrap();
+        let host = if capacities {
+            "api.capacities.io"
+        } else {
+            "postiz.example:9443"
+        };
+        let activate = async |grant: bool| {
+            let types: Vec<_> = grant.then(|| recipe.clone()).into_iter().collect();
+            plugins::activate(
+                &pool,
+                TENANT,
+                plugins::Activation {
+                    package: name,
+                    version: &v.version,
+                    enabled: true,
+                    hosts: &[host.into()],
+                    credential: false,
+                    approved_types: &types,
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        };
+        activate(true).await;
+        let account = Account {
+            id: Uuid::new_v4(),
+            kind: recipe.clone(),
+            public: if capacities {
+                Default::default()
+            } else {
+                [
+                    ("origin".into(), format!("https://{host}")),
+                    ("service_path".into(), "/team/api".into()),
+                ]
+                .into()
+            },
+            field: if capacities { "token" } else { "api_key" },
+        };
+        credentials::create(
+            &pool,
+            credentials::Create {
+                address: Address {
+                    tenant: TENANT,
+                    credential: account.id,
+                },
+                owner,
+                name,
+                kind: recipe,
+                key_id: "fixture",
+                sealed_fields: &Default::default(),
+                public_meta: &account.public,
+                inbound_verifier: None,
+            },
+        )
+        .await
+        .unwrap();
+        for (n, mode) in [
+            (0, "ok"),
+            (1, "ok"),
+            (15, "ok"),
+            (16, "ok"),
+            (1, "wrong"),
+            (1, "oversize"),
+            (1, "lost"),
+            (16, "mixed"),
+            (16, "stop"),
+            (1, "revoked"),
+        ] {
+            let run = queue::enqueue(
+                &pool,
+                TENANT,
+                flow.id,
+                queue::Start::new("manual", queue::RunMode::Manual),
+                &json!({}),
+                None,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            let claim = queue::claim_next(&pool, "pilot")
+                .await
+                .unwrap()
+                .unwrap()
+                .claim();
+            let registry = catalog
+                .for_claim(claim)
+                .registry(&pool, TENANT, &Registry::default(), None)
+                .await
+                .unwrap();
+            if mode == "revoked" {
+                activate(false).await
+            }
+            let node = registry.get(kind).unwrap();
+            assert!(!node.allows_automatic_retry());
+            let config = if capacities {
+                json!({"credential":account.id,"spaceId":SPACE,"markdown":"{{ $json.note }}"})
+            } else {
+                json!({"credential":account.id,"accountId":"channel-a"})
+            };
+            let items=(0..n).map(|i|json!({
+                "note":if matches!(mode,"mixed"|"stop") && i==1{String::new()}else{format!("note {i}")},
+                "text":"Scheduled","scheduledAt":"2099-12-13T11:00:00+01:00"
+            })).collect();
+            *TRACE.lock().unwrap() = Some(Trace {
+                mode,
+                ..Default::default()
+            });
+            let result = node
+                .execute(NodeContext {
+                    node_id: "write",
+                    config: &config,
+                    inputs: [("main".into(), items)].into(),
+                    run: RunInfo {
+                        run_id: &run.to_string(),
+                        tenant_id: Some(TENANT),
+                        manual: true,
+                        input: &Value::Null,
+                        variables: &Value::Null,
+                    },
+                    resumed: false,
+                    credentials: &account,
+                    collect_item_errors: mode == "mixed",
+                    cancellation: Default::default(),
+                    node_outputs: None,
+                    lineage: None,
+                    ai: None,
+                })
+                .await;
+            let trace = TRACE.lock().unwrap().take().unwrap();
+            let expected = if mode == "revoked" || (!capacities && n != 1) {
+                (0, 0)
+            } else if matches!(mode, "wrong" | "oversize") {
+                (1, 0)
+            } else if mode == "stop" {
+                (1, 1)
+            } else {
+                (1, n - usize::from(mode == "mixed"))
+            };
+            let error = result.as_ref().err().map(ToString::to_string);
+            assert_eq!(
+                (trace.reads, trace.writes.len()),
+                expected,
+                "{name} {n} {mode}: {error:?}"
+            );
+            assert_eq!(
+                result.is_ok(),
+                (capacities || n == 1) && matches!(mode, "ok" | "mixed"),
+                "{name} {mode}: {error:?}"
+            );
+            if let Ok(NodeResult::Output(ports)) = &result {
+                assert_eq!(ports["main"].len(), n);
+                assert!(!json!(ports).to_string().contains(TOKEN));
+                if !capacities {
+                    assert_eq!(ports["main"][0]["scheduledAt"], "2099-12-13T10:00:00.000Z")
+                }
+            }
+            if capacities && mode == "mixed" {
+                assert!(matches!(result, Ok(NodeResult::OutputWithErrors { .. })));
+                assert_eq!(trace.writes.last().unwrap()["markdown"], "note 15");
+            }
+            assert!(!error.unwrap_or_default().contains(TOKEN));
+        }
+    }
+}

@@ -62,6 +62,7 @@ public fields:
 * `auth = { kind = "bearer", token = "api_key" }` uses a secret `api_key`.
 * `auth = { kind = "header", name = "X-Api-Key", value = "api_key" }`
 uses a secret `api_key` and a fixed non-routing `X-` header.
+Use `name = "Authorization"` for a raw value with no Bearer prefix.
 * `auth = { kind = "basic", username = "user", password = "password" }`
 uses a public `user` and secret `password`.
 * `auth = { kind = "oauth2_client_credentials", client_id = "client_id",
@@ -130,8 +131,10 @@ description = "…", placeholder = "…" }` renames and explains the *Service UR
 field, for example to tell users which part of a vendor's endpoint to copy.
 Descriptions are at most 300 characters. Add `path = true` to accept a base path
 after the host, such as a tenant or a subdirectory (`https://api.example.com/t1`):
-segments of letters, digits and `-._~`, no query or fragment. Authentication still
-applies to the whole origin; the guest receives the full address as `url`.
+segments of letters, digits and `-._~`, no query or fragment. The guest receives
+the full address as `url`. Protocol 0.3 restricts authenticated requests to
+that path and its descendants. Legacy guests retain origin-wide authentication.
+Connection tests append `test_path` to the configured base path.
 
 *Connection data for the guest.* With `expose = true`, a node with a selected
 credential of this type receives its public data in the config, in place of the
@@ -157,6 +160,41 @@ origin. The token URL must be HTTPS on a host listed in `hosts`; the administrat
 approves that host together with the type, and the worker contacts the token URL
 only while an enabled version may use the credential. Connection tests obtain a
 token and then probe `test_path`. Tokens never reach the guest.
+
+=== Authorization code with a standalone provider
+
+Use one credential type per service and scope. Consumers must use protocol
+0.3.0 and pin the provider. The provider requests the consent, token and API
+hosts. Review all three before approving a type. For example:
+
+[source,toml]
+----
+[[credential_types]]
+id = "files"
+label = "Read files"
+origin = "https://shared.example"
+fields = [
+  { name = "client_id", label = "Client ID", secret = false },
+  { name = "client_secret", label = "Client secret", secret = true }
+]
+[credential_types.auth]
+kind = "oauth2_authorization_code"
+client_id = "client_id"
+client_secret = "client_secret"
+authorization_url = "https://auth.example/authorize"
+token_url = "https://token.example/token"
+scope = "files.read"
+routes = [{ method = "GET", path = "/files/v1" }]
+offline = true
+----
+
+Save the account, then select *Authorize* in Credentials. The host generates
+one-use state and a PKCE challenge. The token response must confirm the exact
+scope. Refreshes can omit an unchanged scope. `offline` requests offline
+access and prompts for consent. A route permits the named method at that path
+and descendants, never a sibling service on the same origin. Link the account
+to the approved consumer separately. Neither tokens nor verifier enter guest
+configuration.
 
 *Several connection types per node.* Bind a kind to more than one type, with one
 `[[credential_bindings]]` entry per type and the same `required` flag, to offer
@@ -225,7 +263,10 @@ approved hosts, and the worker applies the token only there. The plugin cannot
 reach the URLs of other credentials or any other server, so it cannot send the
 items it processes elsewhere.
 
-The *Service URL* must be an `https://` origin without port, path, query or user
+Include a non-default port only when the exact host and port were explicitly
+approved, for example `ha.example.com:8123`. Approval of the host alone or
+`hosts_from_credentials` does not authorize another port.
+The *Service URL* must be an `https://` origin without path, query or user
 information. Private networks stay blocked when a request is sent, and redirects
 are not followed. To move a credential to another service, create a new one.
 Without a selected credential, for example on an optional binding, the plugin can
