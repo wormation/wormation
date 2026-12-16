@@ -1,0 +1,221 @@
+/* Keep the navigation at the viewport edge and give the article the remaining space. */
+@media screen {
+  :root {
+    --navbar-height: 3.5rem;
+    --docs-gap: .85rem;
+  }
+
+  body { padding-top: var(--navbar-height); }
+  .footer.brand-footer-surface { padding-block: .75rem; }
+  .brand-footer-inner { max-width: none; row-gap: .5rem; }
+  .header .navbar { height: var(--navbar-height); }
+  .toolbar, .nav-container { top: var(--navbar-height); }
+  .nav { height: calc(100dvh - var(--navbar-height) - 2.5rem); }
+
+  main > .content { padding: .6rem; }
+  main > .content > .doc { padding: 1rem; line-height: 1.55; border-radius: .65rem; }
+  .doc > h1.page:first-child { margin-block: 0 .75rem; padding-bottom: .45rem; }
+  .doc h2:not(.discrete) { margin: 1.3rem 0 0; padding: 0 0 .3rem; }
+  .doc :is(.paragraph, .ulist, .olist, .listingblock, .literalblock, .imageblock) { margin-top: .7rem; }
+  .doc :is(.ulist, .olist) li + li { margin-top: .25rem; }
+  .doc :is(.listingblock, .literalblock) pre { padding: .8rem 1rem; line-height: 1.45; }
+  .doc .listingblock pre.highlight > code { padding: 0; box-shadow: none; }
+  .doc table.tableblock { overflow-wrap: anywhere; }
+  .doc :is(h2, h3, h4)[id] { scroll-margin-top: 7rem; }
+  .doc :is(.listingblock, .literalblock, .imageblock) > .content { padding: 0; }
+  .toolbar .edit-this-page a { color: var(--text-muted); }
+  .toolbar .edit-this-page a:hover { color: var(--link-hover); }
+
+  .docs-sections { container-type: inline-size; }
+  .doc .docs-sections > ul {
+    display: grid;
+    gap: .6rem;
+    padding: 0;
+    list-style: none;
+  }
+
+  @container (min-width: 40rem) {
+    .doc .docs-sections > ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  @container (min-width: 78rem) {
+    .doc .docs-sections > ul { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+
+  .doc .docs-sections > ul > li {
+    position: relative;
+    margin: 0;
+    padding: .65rem .85rem;
+    border-radius: .5rem;
+    border: 1px solid var(--panel-border);
+    background: var(--surface-base);
+  }
+
+  .docs-sections a { display: block; font-weight: 700; margin-bottom: .1rem; }
+  .docs-sections a::before { content: "→"; float: right; }
+  .docs-sections a::after { content: ""; position: absolute; inset: 0; }
+  .doc .docs-sections > ul > li:is(:hover, :focus-within) {
+    background: var(--nav-hover-bg);
+    border-color: var(--nav-active-border);
+  }
+}
+
+@media screen and (min-width: 1024px) {
+  .nav { top: var(--navbar-height); height: calc(100dvh - var(--navbar-height)); }
+
+  main > .content {
+    padding: var(--docs-gap);
+    gap: var(--docs-gap);
+    overflow: visible;
+  }
+
+  main > .content > .doc {
+    margin: 0 auto;
+    max-width: none;
+    padding: 1.15rem 1.35rem;
+  }
+
+  .toc.sidebar .toc-menu { top: calc(6rem + var(--docs-gap)); margin: 0; padding: .7rem; }
+  .toc.sidebar .toc-menu h3 { height: auto; margin: 0 0 .45rem; }
+  .toc.sidebar .toc-menu ul { max-height: calc(100dvh - 11rem); }
+  .nav-panel-menu { padding: .5rem; }
+  .nav-menu h3.title { margin-bottom: .45rem; padding-block: .2rem .45rem; }
+}
+
+@media screen and (min-width: 1200px) {
+  .body { --docs-rail: 16.5rem; }
+  .nav-container { width: var(--docs-rail); }
+  /* Balance the two sides of the article, including the outer gutter. */
+  aside.toc.sidebar { flex-basis: calc(var(--docs-rail) - var(--docs-gap)); }
+}
+
+.docs-width { display: none; }
+
+@media screen and (min-width: 1600px) {
+  /* The contents rail and its gap occupy one sidebar width when present. */
+  :root:not([data-docs-width="full"]) main > .content > .doc {
+    max-width: 70%;
+  }
+
+  :root:not([data-docs-width="full"]) main > .content > .toc.sidebar + .doc {
+    max-width: calc((100% - var(--docs-rail)) * .7);
+    margin-inline-end: 0;
+  }
+
+  /* Keep the contents panel beside the article in both width modes. */
+  aside.toc.sidebar { margin-inline-end: auto; }
+
+  .docs-width {
+    display: flex;
+    flex: none;
+    margin-inline: .75rem;
+    padding: .12rem;
+    background: var(--surface-mid);
+    border: 1px solid var(--panel-border);
+    border-radius: .45rem;
+  }
+
+  .docs-width button {
+    padding: .32rem .65rem;
+    border: none;
+    border-radius: .3rem;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .docs-width button:hover { background: var(--nav-hover-bg); }
+  .docs-width button:focus-visible { outline: 2px solid var(--nav-active-border); }
+  .docs-width button[aria-pressed="true"] {
+    background: var(--nav-active-bg);
+    color: var(--nav-active-text);
+    box-shadow: inset 0 0 0 1px var(--panel-border);
+  }
+}
+
+@media screen and (max-width: 1420px) {
+  .navbar-end .brand-top-link { padding-inline: .5rem; margin-inline: 0; }
+}
+
+@media screen and (max-width: 1023px) {
+  .navbar-brand .navbar-burger { margin-left: 0; }
+  .nav { background: var(--surface-base); }
+}
+
+/* Both Antora version pickers need opaque theme surfaces, including missing pages. */
+.page-versions .version-menu-toggle,
+.nav-panel-explore .component .version a {
+  background: var(--surface-mid);
+  border: 1px solid var(--panel-border);
+  border-radius: .4rem;
+  color: var(--text-main);
+  opacity: 1;
+  cursor: pointer;
+}
+
+.page-versions .version-menu-toggle {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  padding: .43rem .65rem;
+  font-weight: 600;
+}
+
+.page-versions .version-menu-toggle::after,
+.nav-panel-explore .context .version::after {
+  content: "";
+  background: none;
+  width: .45rem;
+  height: .45rem;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.nav-panel-explore .context .version::after { margin-left: .55rem; transform: rotate(225deg); }
+.nav-panel-explore .context { box-shadow: none; }
+.nav-panel-explore .components { background: var(--surface-base); }
+
+.page-versions .version-menu {
+  top: calc(100% + .35rem);
+  width: 9rem;
+  max-height: min(60dvh, 26rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  align-items: stretch;
+  padding: .3rem;
+  border-radius: .6rem;
+  border: 1px solid var(--panel-border);
+  background: var(--surface-base);
+  box-shadow: 0 .65rem 2rem rgb(0 18 32 / 18%);
+}
+
+.page-versions .version-menu .version {
+  padding: .55rem .65rem;
+  border-radius: .35rem;
+  color: var(--text-main);
+}
+
+.page-versions .version-menu .version.is-missing { color: var(--text-muted); }
+.page-versions .version-menu .version.is-current { display: block; }
+.page-versions .version-menu .version.is-current,
+.nav-panel-explore .component .is-current a,
+.page-versions.is-active .version-menu-toggle {
+  background: var(--nav-active-bg);
+  color: var(--nav-active-text);
+  font-weight: 700;
+}
+
+.page-versions .version.is-current::after { content: "✓"; float: right; }
+
+.page-versions .version-menu .version:is(:hover, :focus-visible),
+.page-versions .version-menu-toggle:is(:hover, :focus-visible),
+.nav-panel-explore .component .version a:is(:hover, :focus-visible) {
+  background: var(--nav-hover-bg);
+  color: var(--link-hover);
+  text-decoration: none;
+  outline: 1px solid var(--nav-active-border);
+  outline-offset: -1px;
+}

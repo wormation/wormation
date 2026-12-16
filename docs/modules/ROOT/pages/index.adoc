@@ -2,18 +2,19 @@
 
 Build flows in the Admin UI and run them on workers. New here? xref:ROOT:quick-start.adoc[Choose an installation path].
 
-* xref:setup:index.adoc[Setup] — Install a release with Docker, then sign in and verify the worker.
+[.docs-sections]
+* xref:setup:index.adoc[Setup] Install Wormation with Docker, sign in and verify the worker.
 
-* xref:development:index.adoc[Development] — Start with the editor to build a flow, or choose a source or plugin track.
+* xref:development:index.adoc[Development] Build and debug flows, run from source or develop a plugin.
 
-* xref:architecture:index.adoc[Architecture] — Trace a run in code or investigate a deployment.
+* xref:architecture:index.adoc[Architecture] Trace a run through the server, queue and workers.
 
-* xref:marketplace:index.adoc[Plugin Marketplace] — Find a trusted source and preview the exact version before enabling a tenant package. Built-ins ship with Wormation. Local links are for testing; the flow Library distributes workflows.
+* xref:marketplace:index.adoc[Plugin Marketplace] Find, review and install plugins for your tenant.
 
-* xref:nodes:index.adoc[Node Reference] — Look up a display name or stable kind. Tenant-installed packages vary by installation. A documentation release is distinct from a built-in behavior version or a plugin version and digest.
+* xref:nodes:index.adoc[Node Reference] Look up a node's options, inputs, outputs and examples.
 
-* xref:ai:index.adoc[AI] — Choose the assistant for drafting, nodes for model calls during execution, or MCP for an external client. Check tenant permissions before granting tools.
+* xref:ai:index.adoc[AI] Draft flows with the assistant, call models or connect an MCP client.
 
-* xref:use-cases:index.adoc[Use Cases] — Choose an outcome, review the failure path, then run its tutorial.
+* xref:use-cases:index.adoc[Use Cases] Explore automation examples and how each handles failures.
 
-* xref:tutorials:index.adoc[Tutorials] — Run a first flow before trying an integration or developing a plugin.
+* xref:tutorials:index.adoc[Tutorials] Run your first flow, try an integration or build a plugin step by step.

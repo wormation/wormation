@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { check, ledger, preview } from './check-site.mjs'
+import { buildSearchIndexes } from './search-index.mjs'
 
 execFileSync('antora', ['--clean', '--log-failure-level', 'error', 'antora-playbook.yml', ...process.argv.slice(2)], { stdio: 'inherit' })
 
@@ -14,4 +15,5 @@ for (const [name, { page }] of Object.entries(ledger)) {
   if (!html.includes(alias)) throw new Error(`Unexpected redirect for ${name}`)
   writeFileSync(file, html.replace(alias, `<script>location.replace("${page}.html"+location.search+location.hash)</script>`))
 }
+buildSearchIndexes('build/site/wormation')
 check()
