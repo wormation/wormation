@@ -536,6 +536,9 @@ async fn installed_pilot_requests(pool: PgPool) {
             (1, "cancelled"),
             (1, "revoked"),
         ];
+        if !capacities {
+            cases.splice(1..1, [(1, "equal"), (1, "past")]);
+        }
         if tls.is_some() {
             cases = vec![
                 (1, "denied"),
@@ -613,31 +616,42 @@ async fn installed_pilot_requests(pool: PgPool) {
             if mode == "cancelled" {
                 cancellation.cancel();
             }
-            let result = node
-                .execute(NodeContext {
-                    node_id: "write",
-                    config: &config,
-                    inputs: [("main".into(), items)].into(),
-                    run: RunInfo {
-                        run_id: &run.to_string(),
-                        tenant_id: Some(TENANT),
-                        manual: true,
-                        input: &Value::Null,
-                        variables: &Value::Null,
-                    },
-                    resumed: false,
-                    credentials: &account,
-                    collect_item_errors: mode == "mixed",
-                    cancellation,
-                    node_outputs: None,
-                    lineage: None,
-                    ai: None,
-                })
+            let scheduled = chrono::DateTime::parse_from_rfc3339("2099-12-13T10:00:00Z")
+                .unwrap()
+                .timestamp_millis();
+            let now = match mode {
+                "equal" => scheduled,
+                "past" => scheduled + 1,
+                _ => scheduled - 1,
+            };
+            let result = extended::TEST_CLOCK_MS
+                .scope(
+                    now,
+                    node.execute(NodeContext {
+                        node_id: "write",
+                        config: &config,
+                        inputs: [("main".into(), items)].into(),
+                        run: RunInfo {
+                            run_id: &run.to_string(),
+                            tenant_id: Some(TENANT),
+                            manual: true,
+                            input: &Value::Null,
+                            variables: &Value::Null,
+                        },
+                        resumed: false,
+                        credentials: &account,
+                        collect_item_errors: mode == "mixed",
+                        cancellation,
+                        node_outputs: None,
+                        lineage: None,
+                        ai: None,
+                    }),
+                )
                 .await;
             let trace = TRACE.lock().unwrap().take().unwrap();
             // The independent TLS server asserts its own request counts.
             let expected = if tls.is_some()
-                || matches!(mode, "revoked" | "cancelled")
+                || matches!(mode, "revoked" | "cancelled" | "equal" | "past")
                 || (!capacities && n != 1)
             {
                 (0, 0)

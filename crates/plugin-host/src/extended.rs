@@ -150,7 +150,14 @@ struct Render {
     reply: oneshot::Sender<Result<String, String>>,
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(super) static TEST_CLOCK_MS: i64;
+}
+
 pub(super) struct Execution {
+    #[cfg(test)]
+    clock_ms: Option<i64>,
     policy: Policy,
     render: mpsc::Sender<Render>,
     window: Option<std::ops::Range<usize>>,
@@ -190,6 +197,10 @@ impl host::Host for Call {
     }
     fn now_ms(&mut self) -> Result<i64, String> {
         self.require("clock")?;
+        #[cfg(test)]
+        if let Some(ms) = self.extended.as_ref().and_then(|e| e.clock_ms) {
+            return Ok(ms);
+        }
         Ok(chrono::Utc::now().timestamp_millis())
     }
     fn render(&mut self, field: String, origin: types::Source) -> Result<String, String> {
@@ -513,6 +524,8 @@ pub(super) async fn execute(
         }
     }
     let execution = Execution {
+        #[cfg(test)]
+        clock_ms: TEST_CLOCK_MS.try_with(|ms| *ms).ok(),
         notification: if policy.requires.contains("approval") {
             Some(super::notification::Target::new(ctx.config).map_err(NodeError::Config)?)
         } else {

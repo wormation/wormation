@@ -2,6 +2,163 @@ use super::*;
 use wormation_db::plugins;
 use wormation_plugin_host::{installer::Package, tenant::Catalog};
 
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres and both Rust template components"]
+async fn pinned_runs_survive_plugin_upgrade_and_draft_rollback(pool: PgPool) {
+    let Some(dir) = std::env::var_os("WORMATION_RUST_TEMPLATE") else {
+        return;
+    };
+    let dir = std::path::Path::new(&dir);
+    let pool = wormation_db::pool_options(4)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let tenant = DEFAULT_TENANT_ID;
+    sqlx::query("SELECT activate_node_behavior_versions()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let install = async |component: &str, manifest: Value| {
+        let package = Package::prepare(
+            &Catalog::default(),
+            serde_json::from_value(manifest).unwrap(),
+            std::fs::read(dir.join(component)).unwrap(),
+        )
+        .await
+        .unwrap();
+        package.check_protocol(&pool).await.unwrap();
+        let plugins::UploadResult::Installed(version) =
+            plugins::upload(&pool, tenant, package.upload())
+                .await
+                .unwrap()
+        else {
+            panic!()
+        };
+        plugins::activate(
+            &pool,
+            tenant,
+            plugins::Activation {
+                package: "pilot",
+                version: &version.version,
+                enabled: true,
+                hosts: &[],
+                credential: false,
+                approved_types: &[],
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        version.kinds[0].clone()
+    };
+    let save = async |id: Option<Uuid>, kind: &str| {
+        let definition = FlowDefinition {
+            nodes: vec![
+                node("start", "trigger.start", Value::Null),
+                node("step", kind, json!({})),
+            ],
+            edges: vec![Edge::new("start", "step")],
+        };
+        flows::save(
+            &pool,
+            tenant,
+            flows::Save {
+                id,
+                name: "upgrade",
+                definition: &definition,
+                enabled: true,
+                settings: None,
+                credentials: &[],
+                registrations: &[],
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .id
+    };
+    let legacy = install(
+        "plugin.wasm",
+        json!({"id":"pilot","version":"1.0.0","kinds":["example.hello-rust"],
+            "icons":{"hello":std::fs::read_to_string(dir.join("assets/hello.svg")).unwrap()}}),
+    )
+    .await;
+    let flow = save(None, &legacy).await;
+    let enqueue = async || {
+        queue::enqueue(
+            &pool,
+            tenant,
+            flow,
+            queue::Start::new("manual", queue::RunMode::Manual),
+            &json!([{"name":"Ada"}]),
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    };
+    let before = enqueue().await;
+    sqlx::query("SELECT activate_plugin_protocol_v3()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let extended = install(
+        "clock.wasm",
+        json!({"id":"pilot","version":"2.0.0","protocol":"0.3.0","kinds":["example.clock"],
+        "execution":{"example.clock":{"automatic_retry":false,"requires":["clock"]}}}),
+    )
+    .await;
+    save(Some(flow), &extended).await;
+    let during = enqueue().await;
+    save(Some(flow), &legacy).await;
+    let after = enqueue().await;
+    let removal = plugins::inspect_removal(
+        &mut pool.acquire().await.unwrap(),
+        tenant,
+        "pilot",
+        "2.0.0",
+        false,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(removal.blocked() && removal.pending_nodes > 0);
+    for id in [before, during, after] {
+        let mut tx = pool.begin().await.unwrap();
+        let run = queue::claim_by_id(&mut tx, "upgraded", tenant, id)
+            .await
+            .unwrap()
+            .unwrap();
+        tx.commit().await.unwrap();
+        // A fresh worker must resolve the snapshot without a warm catalog.
+        let registry = Catalog::default()
+            .for_claim(run.claim())
+            .registry(
+                &pool,
+                tenant,
+                &Registry::with_builtins(&BuiltinOptions::default()),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            super::super::run(&pool, &registry, LIMITS, run, &UnexpectedCredential)
+                .await
+                .unwrap(),
+            Outcome::Succeeded
+        );
+        let rows = queue::port_items(&pool, tenant, id, "step", "main")
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        if id == during {
+            assert!(rows[0]["ms"].is_number() && rows[0].get("message").is_none());
+        } else {
+            assert_eq!(rows[0]["message"], "Hello Ada");
+        }
+    }
+}
+
 /// Set WORMATION_CLOCK_WASM to the component built from the SDK's
 /// fixtures/v3/guest.rs to run the cross-repository gate.
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
