@@ -279,6 +279,59 @@ async fn scoped_streams_commit_only_referenced_files(pool: PgPool) {
     });
     sqlx::query("UPDATE plugin_versions SET enabled=true,operation_requests=$1,operation_grants=$1 WHERE installation=$2")
         .bind(json!({kind:["binary-download"]})).bind(version.installation).execute(&pool).await.unwrap();
+    // A real short HTTP body, or a token split between frames, must also
+    // discard earlier, otherwise valid files from the same invocation.
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = [0; 1024];
+        assert!(socket.read(&mut request).await.unwrap() > 0);
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n\xffpartial")
+            .await
+            .unwrap();
+    });
+    let short = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(format!("http://{address}/"))
+        .send()
+        .await
+        .unwrap();
+    server.await.unwrap();
+    let frames = futures_util::stream::iter([
+        Ok::<_, std::io::Error>(Bytes::from_static(b"\xffsen")),
+        Ok(Bytes::from_static(b"tinel\xfe")),
+    ]);
+    let reflected = http::Response::new(reqwest::Body::wrap_stream(frames)).into();
+    for bad in [short, reflected] {
+        let mut batch = Pending::default();
+        let first = http::Response::new(vec![42]).into();
+        let reference: Value = serde_json::from_str(
+            &batch
+                .download(&pool, TENANT, run, first, 1, vec![])
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let error = batch
+            .download(&pool, TENANT, run, bad, 100, vec!["sentinel"])
+            .await
+            .unwrap_err();
+        assert_eq!(error, "could not persist download");
+        let output =
+            NodeResult::Output([("main".into(), vec![json!({"binary":reference})])].into());
+        assert!(batch.finish(&output, fence).await.is_err());
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM binary_objects WHERE run_id=$1")
+            .bind(run)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+    }
     let data = Bytes::from(vec![0xff; 5_000_000]);
     let response = || reqwest::Response::from(http::Response::new(data.clone()));
     let mut pending = Pending::default();
