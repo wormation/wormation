@@ -286,6 +286,26 @@ async fn signed_buttons_share_the_admin_decision_and_wake_up_once(pool: PgPool) 
         .await
         .unwrap();
 
+    let (cancelled_run, _, button) = park(&pool, flow).await;
+    wormation_db::runs::request_cancel(&pool, TENANT, cancelled_run)
+        .await
+        .unwrap()
+        .unwrap();
+    let cancelled = payload(APPLICATION, REVIEWER, button);
+    let reply = send(&cancelled, &cancelled, now)
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(reply["data"]["content"], "This approval request is closed.");
+    assert!(
+        queue::claim_next(&pool, "no-cancelled-resume")
+            .await
+            .unwrap()
+            .is_none()
+    );
+
     let (expired_run, _, button) = park(&pool, flow).await;
     sqlx::query("UPDATE run_approvals SET expires_at = now() WHERE tenant_id = $1 AND run_id = $2")
         .bind(TENANT)
