@@ -85,6 +85,26 @@ impl Route {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Auth {
+    /// Dedicated notification-only credential. The guest supplies the JSON
+    /// payload, never the target channel, authorization or callback ids.
+    Approval {
+        value: String,
+        path: String,
+    },
+    /// Insert one opaque segment immediately before the exact POST path.
+    #[serde(rename = "secret_path")]
+    SecretPath {
+        token: String,
+        prefix: String,
+        path: String,
+    },
+    /// Resolve a stored URL below a signed path prefix, never from config.
+    Webhook {
+        url: String,
+        paths: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        query: Option<String>,
+    },
     Bearer {
         token: String,
     },
@@ -123,8 +143,10 @@ impl Auth {
     /// The (secret, public) field names the strategy reads.
     fn fields(&self) -> (&str, Option<&str>) {
         match self {
+            Auth::SecretPath { token, .. } => (token, None),
+            Auth::Webhook { url, .. } => (url, None),
             Auth::Bearer { token } => (token, None),
-            Auth::Header { value, .. } => (value, None),
+            Auth::Approval { value, .. } | Auth::Header { value, .. } => (value, None),
             Auth::Basic { username, password } => (password, Some(username)),
             Auth::OAuth2AuthorizationCode {
                 client_id,
@@ -558,6 +580,44 @@ impl Definition {
         {
             return Err("invalid plugin credential test path");
         }
+        let valid_path =
+            |s: &str| s.len() <= 256 && s.starts_with('/') && s[1..].split('/').all(valid_segment);
+        match &self.auth {
+            Auth::SecretPath { prefix, path, .. }
+                if !valid_path(path)
+                    || !valid_segment(prefix)
+                    || prefix.len() > 32
+                    || self.origin.is_none()
+                    || self.test_path.is_some() =>
+            {
+                return Err(
+                    "secret paths require a fixed origin, segment prefix and exact POST path",
+                );
+            }
+            Auth::Webhook { paths, query, .. }
+                if self.origin.is_none()
+                    || self.test_path.is_some()
+                    || !(1..=4).contains(&paths.len())
+                    || paths.iter().any(|p| !valid_path(p))
+                    || query.as_ref().is_some_and(|q| {
+                        q.len() > 128
+                            || !q
+                                .split_once('=')
+                                .is_some_and(|(k, v)| valid_segment(k) && valid_segment(v))
+                    }) =>
+            {
+                return Err("webhooks require a fixed origin and approved paths");
+            }
+            _ => {}
+        }
+        if let Auth::Approval { path, .. } = &self.auth
+            && (self.origin.is_none()
+                || self.test_path.is_some()
+                || path.split('/').filter(|s| *s == "{channelId}").count() != 1
+                || !valid_path(&path.replace("{channelId}", "channel")))
+        {
+            return Err("approval requires a fixed origin and one {channelId} path segment");
+        }
         if let Auth::Header { name, .. } = &self.auth {
             let key = name.to_ascii_lowercase();
             if key.len() > 80
@@ -816,9 +876,11 @@ impl Definition {
                 if external.contains_key(&field.name) {
                     return Err(Error::DuplicateSecretSource("plugin secret"));
                 }
-                if matches!(self.auth, Auth::Bearer { .. } | Auth::Header { .. })
-                    && (value.trim().is_empty()
-                        || reqwest::header::HeaderValue::from_str(value).is_err())
+                if matches!(
+                    self.auth,
+                    Auth::Bearer { .. } | Auth::Header { .. } | Auth::Approval { .. }
+                ) && (value.trim().is_empty()
+                    || reqwest::header::HeaderValue::from_str(value).is_err())
                 {
                     return Err(Error::InvalidPluginHeader);
                 }
@@ -870,7 +932,40 @@ impl Definition {
             );
         }
         let (kind, key, source_key) = match &self.auth {
+            Auth::SecretPath {
+                token,
+                prefix,
+                path,
+            } => {
+                public.insert("prefix".into(), prefix.clone());
+                public.insert("path".into(), path.clone());
+                ("pluginSecretPath", "token", token)
+            }
+            Auth::Webhook { url, paths, query } => {
+                let raw = source.secrets.get(url).ok_or("missing webhook")?;
+                let tail = raw
+                    .strip_prefix(&public["origin"])
+                    .and_then(|path| {
+                        paths
+                            .iter()
+                            .find_map(|p| path.strip_prefix(p)?.strip_prefix('/'))
+                    })
+                    .ok_or("invalid webhook URL")?;
+                let (id, token) = tail.split_once('/').ok_or("invalid webhook URL")?;
+                if !valid_segment(id) || !valid_segment(token) || raw.len() > 2048 {
+                    return Err("invalid webhook URL".into());
+                }
+                if let Some(query) = query {
+                    public.insert("query".into(), query.clone());
+                }
+                ("pluginWebhook", "url", url)
+            }
             Auth::Bearer { token } => ("httpBearer", "token", token),
+            Auth::Approval { value, path } => {
+                public.insert("approvalPath".into(), path.clone());
+                public.insert("header".into(), "Authorization".into());
+                ("httpHeader", "value", value)
+            }
             Auth::Header { name, value } => {
                 public.insert("header".into(), name.clone());
                 ("httpHeader", "value", value)
@@ -897,12 +992,78 @@ impl Definition {
             .filter(|v| !v.is_empty())
             .ok_or("missing plugin secret")?;
         secrets.insert(key.into(), value);
+        if kind == "pluginWebhook" {
+            // Providers may echo just the trailing token, not the whole URL.
+            secrets.insert("token".into(), value.rsplit('/').next().unwrap_or_default());
+        }
         Ok(Resolved {
             kind: kind.into(),
             public,
             secrets,
         })
     }
+}
+
+/// Called only after checking the public origin and before transport.
+pub fn apply_secret_path(
+    credential: &Resolved,
+    request: &mut reqwest::Request,
+) -> Result<(), String> {
+    let url = request.url();
+    if request.method() != reqwest::Method::POST
+        || url.scheme() != "https"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || credential.public.get("origin") != Some(&url.origin().ascii_serialization())
+        || request
+            .headers()
+            .keys()
+            .any(|h| !matches!(h.as_str(), "content-type" | "accept"))
+    {
+        return Err("request outside approved secret path".into());
+    }
+    let token = credential
+        .secrets
+        .get("token")
+        .ok_or("missing secret path token")?;
+    match credential.kind.as_str() {
+        "pluginSecretPath"
+            if credential
+                .public
+                .get("path")
+                .is_some_and(|path| path == url.path())
+                && (1..=200).contains(&token.len())
+                && token
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b":_-".contains(&b)) =>
+        {
+            let prefix = credential
+                .public
+                .get("prefix")
+                .ok_or("missing path prefix")?;
+            let path = zeroize::Zeroizing::new(format!("/{prefix}{token}{}", url.path()));
+            request.url_mut().set_path(&path);
+        }
+        "pluginWebhook" if url.path() == "/" => {
+            let mut target =
+                url::Url::parse(credential.secrets.get("url").ok_or("missing webhook")?)
+                    .map_err(|_| "invalid webhook URL")?;
+            if target.origin() != url.origin()
+                || !target.username().is_empty()
+                || target.password().is_some()
+                || target.query().is_some()
+                || target.fragment().is_some()
+            {
+                return Err("invalid webhook URL".into());
+            }
+            target.set_query(credential.public.get("query").map(String::as_str));
+            *request.url_mut() = target;
+        }
+        _ => return Err("request outside approved secret path".into()),
+    }
+    Ok(())
 }
 
 pub fn permits_request(credential: &Resolved, request: &reqwest::Request) -> bool {

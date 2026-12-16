@@ -36,7 +36,7 @@ field and `execution` out of existing 0.2 packages.
 with `automatic_retry = false` and `requires = ["clock"]`. These declarations
 must match the guest descriptors. The host checks both when packing and
 installing. The supported requirements are `clock`, `expressions`, `batch`,
-`http`, `binary-download` and `binary-upload`.
+`http`, `binary-download`, `binary-upload` and `approval`.
 For `batch`, declare a single `main` input. Use the original index
 (`batch.offset` plus the local index) in expressions and outcomes. One instance
 receives up to 15 items at a time with a shared deadline and fuel budget.
@@ -51,6 +51,15 @@ POST, and the original input item's `binary.id` from the current run.
 Supply `{"mediaType":"application/octet-stream","metadata":{"name":"example"}}`
 as metadata. The host builds multipart/related, limits the file to 5,000,000
 bytes and caps the response at 64 KiB.
+
+`approval` requires `automatic_retry = false` and a dedicated notification
+credential. It may be combined with `clock` and `expressions` only. Declare
+fixed `channelId` and `approvalNodeId` config fields. Call `notify-approval`
+once with a JSON object containing exactly one `{"$approval":"approve"}` and
+one `{"$approval":"reject"}` in place of the two Discord button IDs. The
+host supplies both IDs for the same run and Approval node and returns only
+the HTTP status. Signed callbacks still require a pending Approval, a linked
+reviewer and the configured application. A notification never decides a run.
 Declaring `http` does not grant network access. Set `automatic_retry = false`
 for a write whose result cannot safely be repeated after interruption.
 

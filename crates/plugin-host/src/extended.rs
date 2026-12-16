@@ -96,9 +96,7 @@ pub(super) fn descriptors(
                 Batch => "batch",
                 BinaryDownload => "binary-download",
                 BinaryUpload => "binary-upload",
-                Approval => {
-                    anyhow::bail!("unsupported capability {capability:?}; upgrade the host")
-                }
+                Approval => "approval",
             };
             ensure!(requires.insert(name.into()), "duplicate capability {name}");
         }
@@ -114,6 +112,15 @@ pub(super) fn descriptors(
             !requires.contains("batch")
                 || !(requires.contains("binary-upload") || requires.contains("binary-download")),
             "binary transfers require a non-batched kind"
+        );
+        ensure!(
+            !requires.contains("approval")
+                || (!d.automatic_retry
+                    && requires.iter().all(|r: &String| matches!(
+                        r.as_str(),
+                        "approval" | "expressions" | "clock"
+                    ))),
+            "approval requires an isolated, non-retryable kind"
         );
         policies.insert(
             d.kind.clone(),
@@ -149,6 +156,7 @@ pub(super) struct Execution {
     window: Option<std::ops::Range<usize>>,
     files: BTreeMap<(String, u32), Uuid>,
     pending: super::transfer::Pending,
+    notification: Option<super::notification::Target>,
 }
 
 impl Call {
@@ -250,8 +258,34 @@ impl host::Host for Call {
         }
         self.transfer(req, Some((id, metadata)))
     }
-    fn notify_approval(&mut self, _: String) -> Result<String, String> {
-        Err("approval unavailable".into())
+    fn notify_approval(&mut self, message: String) -> Result<String, String> {
+        self.require("approval")?;
+        let target = self
+            .extended
+            .as_mut()
+            .and_then(|e| e.notification.take())
+            .ok_or("approval notification already attempted")?;
+        let CallMode::Execute {
+            runtime,
+            cancel,
+            access: Some(access),
+            hosts,
+            credential: Some(credential),
+            ..
+        } = &self.mode
+        else {
+            return Err("approval requires an installed plugin and credential".into());
+        };
+        let timeout = self.deadline.saturating_duration_since(Instant::now());
+        self.requests += 1;
+        runtime.block_on(async {
+            tokio::select! {
+                biased;
+                _=cancel.cancelled()=>Err("approval notification cancelled".into()),
+                result=tokio::time::timeout(timeout,target.send(access,hosts,credential,message))=>
+                    result.map_err(|_|"approval notification outcome unknown")?,
+            }
+        })
     }
 }
 
@@ -479,6 +513,11 @@ pub(super) async fn execute(
         }
     }
     let execution = Execution {
+        notification: if policy.requires.contains("approval") {
+            Some(super::notification::Target::new(ctx.config).map_err(NodeError::Config)?)
+        } else {
+            None
+        },
         files,
         pending: Default::default(),
         policy: policy.clone(),

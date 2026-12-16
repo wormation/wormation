@@ -161,6 +161,26 @@ approves that host together with the type, and the worker contacts the token URL
 only while an enabled version may use the credential. Connection tests obtain a
 token and then probe `test_path`. Tokens never reach the guest.
 
+=== Secret paths, webhooks and approval notifications
+
+These protocol 0.3 strategies require a fixed HTTPS origin, a required
+binding and a secret field. Omit `test_path`. Give each kind only the
+credential it needs. Review the paths in the activation dialog.
+
+* `auth = { kind = "secret_path", token = "key", prefix = "bot", path = "/sendMessage" }`
+  accepts only POST to the exact public path. The host prepends the prefix
+  and secret as one segment after checking the destination.
+* `auth = { kind = "webhook", url = "key", paths = ["/api/webhooks", "/api/v10/webhooks"], query = "wait=true" }`
+  accepts only POST to the origin root. Store the complete webhook URL,
+  ending in an ID and token, in `key`. The URL must match the declared
+  origin and a listed path. The host appends the fixed query.
+* `auth = { kind = "approval", value = "key", path = "/api/v10/channels/\{channelId}/messages" }`
+  uses the stored Authorization value only with `notify-approval`. Authorize
+  the notification kind separately from ordinary HTTP and webhook nodes.
+
+For secret paths and webhooks, send only `Content-Type` and `Accept`
+headers. Never put a token in the request URL or guest configuration.
+
 === Authorization code with a standalone provider
 
 Use one credential type per service and scope. Consumers must use protocol

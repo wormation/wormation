@@ -19,6 +19,46 @@ struct Trace {
 }
 static TRACE: Mutex<Option<Trace>> = Mutex::new(None);
 
+static SCOPED: Mutex<Vec<Value>> = Mutex::new(Vec::new());
+
+pub(super) async fn scoped_request(mut req: reqwest::Request) -> Result<reqwest::Response, String> {
+    use http_body_util::BodyExt;
+    let data = [0xff, 0x00, 0x81, 0xa7];
+    let payload = match (req.method().as_str(), req.url().path()) {
+        ("GET", "/file") => {
+            SCOPED.lock().unwrap().push(json!("download"));
+            data.to_vec()
+        }
+        ("POST", "/file") => {
+            assert!(
+                req.headers()["content-type"]
+                    .to_str()
+                    .unwrap()
+                    .starts_with("multipart/related;")
+            );
+            let body = req
+                .body_mut()
+                .take()
+                .unwrap()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes();
+            assert!(body.windows(data.len()).any(|bytes| bytes == data));
+            SCOPED.lock().unwrap().push(json!("upload"));
+            vec![]
+        }
+        ("POST", "/channels/123/messages") => {
+            assert_eq!(req.headers()["authorization"], TOKEN);
+            let body = serde_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap();
+            SCOPED.lock().unwrap().push(body);
+            TOKEN.as_bytes().to_vec()
+        }
+        _ => panic!("unexpected scoped request"),
+    };
+    Ok(::http::Response::new(payload).into())
+}
+
 pub(super) fn intercept(req: &reqwest::Request) -> Option<Result<reqwest::Response, String>> {
     let capacities = match req.url().host_str()? {
         "api.capacities.io" => true,
@@ -88,6 +128,261 @@ impl CredentialResolver for Account {
             secrets: SecretFields::from_strings([(self.field.into(), TOKEN.into())].into()),
         })
     }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres and WORMATION_SCOPED_WASM"]
+async fn installed_operations_use_the_claim_and_resume_once(pool: PgPool) {
+    use wormation_db::approvals::{self, Decision, DecisionResult};
+    use wormation_triggers::discord_approval::parse_button_id;
+    let Some(path) = std::env::var_os("WORMATION_SCOPED_WASM") else {
+        return;
+    };
+    let pool = wormation_db::pool_options(5)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    for sql in [
+        "SELECT activate_node_behavior_versions()",
+        "SELECT activate_plugin_protocol_v3()",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    let email = "reviewer@example.test";
+    let owner = users::create(&pool, TENANT, email, "Reviewer", "fixture")
+        .await
+        .unwrap()
+        .id;
+    assert!(
+        approvals::discord_link(&pool, TENANT, "111", email, "222")
+            .await
+            .unwrap()
+    );
+    let catalog = tenant::Catalog::default();
+    let manifest = toml::from_str(include_str!("../fixtures/scoped/manifest.toml")).unwrap();
+    let package = installer::Package::prepare(&catalog, manifest, std::fs::read(path).unwrap())
+        .await
+        .unwrap();
+    package.check_protocol(&pool).await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    let mut result = plugins::install(
+        &mut tx,
+        TENANT,
+        package.upload(),
+        &package.manifest_hash,
+        None,
+        None,
+        package.provider(),
+    )
+    .await
+    .unwrap();
+    plugins::record_operations(&mut tx, TENANT, &mut result, package.operations())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let plugins::UploadResult::Installed(v) = result else {
+        panic!()
+    };
+    assert_eq!(v.operation_requests.len(), 3);
+    let recipe = v.credential_recipes.keys().next().unwrap();
+    plugins::activate(
+        &pool,
+        TENANT,
+        plugins::Activation {
+            package: "scoped",
+            version: &v.version,
+            enabled: true,
+            hosts: &v.requested_hosts,
+            credential: false,
+            approved_types: std::slice::from_ref(recipe),
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let account = Account {
+        id: Uuid::new_v4(),
+        kind: recipe.clone(),
+        public: Default::default(),
+        field: "key",
+    };
+    credentials::create(
+        &pool,
+        credentials::Create {
+            address: Address {
+                tenant: TENANT,
+                credential: account.id,
+            },
+            owner,
+            name: "Scoped",
+            kind: recipe,
+            key_id: "fixture",
+            sealed_fields: &Default::default(),
+            public_meta: &account.public,
+            inbound_verifier: None,
+        },
+    )
+    .await
+    .unwrap();
+    let definition=serde_json::from_value(json!({"nodes":[{"id":"start","type":"trigger.start"},{"id":"review","type":"core.approval"}],
+        "edges":[{"from":"start","to":"review"}]})).unwrap();
+    let flow = flows::save(
+        &pool,
+        TENANT,
+        flows::Save {
+            id: None,
+            name: "Scoped",
+            definition: &definition,
+            enabled: true,
+            settings: None,
+            credentials: &[],
+            registrations: &[],
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let run = queue::enqueue(
+        &pool,
+        TENANT,
+        flow.id,
+        queue::Start::new("start", queue::RunMode::Manual),
+        &Value::Null,
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let claim = queue::claim_next(&pool, "scoped")
+        .await
+        .unwrap()
+        .unwrap()
+        .claim();
+    let registry = catalog
+        .for_claim(claim)
+        .registry(&pool, TENANT, &Registry::default(), None)
+        .await
+        .unwrap();
+    let invoke = async |kind: &str, input: Value, config: Value| {
+        let name = v.kinds.iter().find(|k| k.contains(kind)).unwrap();
+        registry
+            .get(name)
+            .unwrap()
+            .execute(NodeContext {
+                node_id: "operation",
+                config: &config,
+                inputs: [("main".into(), vec![input])].into(),
+                run: RunInfo {
+                    run_id: &run.to_string(),
+                    tenant_id: Some(TENANT),
+                    manual: true,
+                    input: &Value::Null,
+                    variables: &Value::Null,
+                },
+                resumed: false,
+                credentials: &account,
+                collect_item_errors: false,
+                cancellation: Default::default(),
+                node_outputs: None,
+                lineage: None,
+                ai: None,
+            })
+            .await
+    };
+    let notify = json!({"approvalNodeId":"review","channelId":"123","credential":account.id});
+    assert!(
+        invoke("test.notify", json!({}), notify.clone())
+            .await
+            .is_err()
+    );
+    assert!(invoke("test.download", json!({}), json!({})).await.is_err());
+    assert!(SCOPED.lock().unwrap().is_empty());
+    sqlx::query(
+        "UPDATE plugin_versions SET operation_grants=operation_requests WHERE installation=$1",
+    )
+    .bind(v.installation)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let NodeResult::Output(files) = invoke("test.download", json!({}), json!({})).await.unwrap()
+    else {
+        panic!()
+    };
+    let file = &files["main"][0];
+    assert_eq!(file["binary"]["size"], 4);
+    invoke("test.upload", file.clone(), json!({}))
+        .await
+        .unwrap();
+    let mut invalid = notify.clone();
+    invalid["approvalNodeId"] = json!("start");
+    assert!(invoke("test.notify", json!({}), invalid).await.is_err());
+    let NodeResult::Output(reply) = invoke("test.notify", json!({}), notify).await.unwrap() else {
+        panic!()
+    };
+    assert_eq!(reply["main"], [json!({"status":200})]);
+    let trace = std::mem::take(&mut *SCOPED.lock().unwrap());
+    assert_eq!(trace.len(), 3);
+    let (tenant, button, approve) =
+        parse_button_id(trace[2]["actions"][0].as_str().unwrap()).unwrap();
+    assert!(approve && tenant == TENANT);
+    assert_eq!(
+        parse_button_id(trace[2]["actions"][1].as_str().unwrap()),
+        Some((tenant, button, false))
+    );
+    let decide = |tenant, user| {
+        approvals::decide_from_discord(&pool, tenant, "111", user, button, Decision::Approve)
+    };
+    assert_ne!(
+        decide(TENANT, "222").await.unwrap(),
+        DecisionResult::Recorded
+    );
+    assert_eq!(
+        approvals::advance(
+            &pool,
+            TENANT,
+            claim,
+            "review",
+            approvals::Request {
+                approver_email: email,
+                prompt: "Approve?",
+                timeout_seconds: 90
+            },
+            None
+        )
+        .await
+        .unwrap(),
+        approvals::Advance::Parked
+    );
+    assert_ne!(
+        decide(Uuid::new_v4(), "222").await.unwrap(),
+        DecisionResult::Recorded
+    );
+    assert_ne!(
+        decide(TENANT, "333").await.unwrap(),
+        DecisionResult::Recorded
+    );
+    assert_eq!(
+        decide(TENANT, "222").await.unwrap(),
+        DecisionResult::Recorded
+    );
+    assert_ne!(
+        decide(TENANT, "222").await.unwrap(),
+        DecisionResult::Recorded
+    );
+    assert_eq!(
+        queue::claim_next(&pool, "resume")
+            .await
+            .unwrap()
+            .unwrap()
+            .id,
+        run
+    );
+    assert!(
+        queue::claim_next(&pool, "duplicate")
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]

@@ -30,6 +30,7 @@ mod extended;
 mod http;
 pub mod icon;
 pub mod installer;
+mod notification;
 #[cfg(test)]
 mod pilots;
 mod telemetry;
@@ -577,7 +578,7 @@ impl Node for ComponentNode {
                     "plugin invocation no longer active".into(),
                 ));
             }
-            for operation in ["binary-download", "binary-upload"] {
+            for operation in ["binary-download", "binary-upload", "approval"] {
                 if policy.requires.contains(operation)
                     && !wormation_db::plugin_network::active_invocation(
                         pool,

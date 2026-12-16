@@ -165,6 +165,10 @@ impl Network {
             .map(|credential| apply_http_credential(&mut request, credential))
             .transpose()?;
         #[cfg(test)]
+        if request.url().host_str() == Some("scoped.example") {
+            return Ok((super::pilots::scoped_request(request).await?, encoded));
+        }
+        #[cfg(test)]
         if let Some(response) = super::pilots::intercept(&request) {
             return Ok((response?, encoded));
         }
@@ -279,6 +283,81 @@ mod tests {
             "/shop/..;x/private",
         ] {
             assert!(!allowed(path), "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn secret_paths_are_fixed_posts_and_never_returned_to_guests() {
+        use serde_json::json;
+        use wormation_credentials::plugin::{Definition, Destinations};
+        let client = reqwest::Client::new();
+        let hosts = ["api.example.org".into()];
+        for (auth, input, path, expected) in [
+            (
+                json!({"kind":"secret_path","prefix":"bot","token":"key","path":"/sendMessage"}),
+                "SENTINEL_TOKEN",
+                "/sendMessage",
+                "/botSENTINEL_TOKEN/sendMessage",
+            ),
+            (
+                json!({"kind":"webhook","paths":["/api/webhooks"],"url":"key","query":"wait=true"}),
+                "https://api.example.org/api/webhooks/123/SENTINEL_TOKEN",
+                "/",
+                "/api/webhooks/123/SENTINEL_TOKEN?wait=true",
+            ),
+        ] {
+            let d:Definition=serde_json::from_value(json!({"id":"account","label":"Test",
+                "origin":"https://api.example.org","auth":auth,"fields":[{"name":"key","label":"Key","secret":true}]})).unwrap();
+            d.validate(&hosts.iter().cloned().collect(), false).unwrap();
+            let source = |value: &str| Resolved {
+                kind: "plugin:test".into(),
+                public: Default::default(),
+                secrets: SecretFields::from_strings([("key".into(), value.into())].into()),
+            };
+            assert!(
+                !d.projection(&source(input), "https://api.example.org")
+                    .to_string()
+                    .contains("SENTINEL")
+            );
+            let grant = Destinations::hosts(&hosts);
+            let credential = d.http(&source(input), grant).unwrap();
+            let url = format!("https://api.example.org{path}");
+            for builder in [
+                client.get(&url),
+                client.post(format!("https://other.example{path}")),
+                client.post(format!("{url}?override=true")),
+                client.post("https://api.example.org/other"),
+                client.post(&url).header("X-HTTP-Method-Override", "GET"),
+            ] {
+                let mut req = builder.build().unwrap();
+                let err = apply_http_credential(&mut req, &credential).unwrap_err();
+                assert!(!err.contains("SENTINEL") && !req.url().as_str().contains("SENTINEL"));
+            }
+            let mut req = client.post(url).build().unwrap();
+            let encoded = apply_http_credential(&mut req, &credential).unwrap();
+            assert_eq!(
+                req.url().as_str(),
+                format!("https://api.example.org{expected}")
+            );
+            let response = ::http::Response::builder()
+                .header("Location", req.url().as_str())
+                .body(format!("{input} SENTINEL_TOKEN"))
+                .unwrap();
+            let reply =
+                Network::read_response(response.into(), Some(&credential), Some(encoded), None)
+                    .await
+                    .unwrap();
+            assert!(!String::from_utf8(reply.body).unwrap().contains("SENTINEL"));
+            assert!(reply.headers.iter().all(|(_, v)| !v.contains("SENTINEL")));
+            if auth["kind"] == "webhook" {
+                for bad in [
+                    "https://other.example/api/webhooks/123/abc",
+                    "https://api.example.org/api/webhooks/123/../abc",
+                    "https://api.example.org/api/webhooks/1/abc?override=true",
+                ] {
+                    assert!(d.http(&source(bad), grant).is_err());
+                }
+            }
         }
     }
 

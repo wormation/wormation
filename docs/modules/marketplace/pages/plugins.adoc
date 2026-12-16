@@ -15,13 +15,17 @@ To roll back a package, restore a previous workflow revision. Keep compatible
 workers and package versions for queued and suspended runs. A host downgrade
 requires restoring the consistent pre-activation backup.
 
-== Review file transfers
+== Review file transfers and notifications
 
 Open the installed version's permissions and review *Node permissions*.
 `binary-download` lets the named node save responses as files in the current
 run. `binary-upload` lets it send files referenced by its input items to an
 approved destination. Check the destination and account before granting either
 permission. Each checkbox applies to one node in this installation.
+
+`approval` lets a node send buttons for an Approval in the same run.
+Check the notification destination and account separately from ordinary
+bot access. Only the linked approver can decide a pending request.
 
 Clear a checkbox and save to revoke access. The affected node will fail before
 execution, including in queued runs. Disabling the version clears its file

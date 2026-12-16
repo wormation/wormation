@@ -307,6 +307,42 @@ impl Manifest {
         );
         let mut ids = HashSet::new();
         for d in &self.credential_types {
+            if matches!(d.auth, wormation_credentials::plugin::Auth::Approval { .. }) {
+                ensure!(
+                    self.protocol.is_some()
+                        && self
+                            .credential_bindings
+                            .iter()
+                            .filter(|b| b.local_id == d.id)
+                            .all(|b| b.required
+                                && b.kinds.iter().all(|k| self
+                                    .execution
+                                    .get(k)
+                                    .is_some_and(|p| p.requires.contains("approval")))),
+                    "approval credentials require a dedicated approval binding"
+                );
+            }
+            if matches!(
+                d.auth,
+                wormation_credentials::plugin::Auth::SecretPath { .. }
+                    | wormation_credentials::plugin::Auth::Webhook { .. }
+            ) {
+                ensure!(
+                    self.protocol.is_some()
+                        && self
+                            .credential_bindings
+                            .iter()
+                            .filter(|b| b.local_id == d.id)
+                            .all(|b| b.required
+                                && b.kinds.iter().all(|k| self.execution.get(k).is_some_and(
+                                    |p| p.requires.contains("http")
+                                        && !p.requires.contains("binary-upload")
+                                        && !p.requires.contains("binary-download")
+                                        && !p.requires.contains("approval")
+                                ))),
+                    "secret URL authentication requires a dedicated protocol 0.3 HTTP binding"
+                );
+            }
             if d.requires_consent() {
                 ensure!(
                     self.credential_provider
@@ -338,6 +374,24 @@ impl Manifest {
         // can offer different connections, such as a token and an OAuth type.
         // `required` must agree for all bindings of a kind.
         let mut bound = HashSet::new();
+        for (kind, policy) in &self.execution {
+            if policy.requires.contains("approval") {
+                let mut bindings = self
+                    .credential_bindings
+                    .iter()
+                    .filter(|b| b.kinds.contains(kind));
+                ensure!(
+                    bindings.next().is_some_and(|b| b.required
+                        && self.credential_types.iter().any(|d| d.id == b.local_id
+                            && matches!(
+                                d.auth,
+                                wormation_credentials::plugin::Auth::Approval { .. }
+                            )))
+                        && bindings.next().is_none(),
+                    "approval requires exactly one notification-only credential"
+                );
+            }
+        }
         let mut required = std::collections::HashMap::new();
         for b in &self.credential_bindings {
             for kind in &b.kinds {

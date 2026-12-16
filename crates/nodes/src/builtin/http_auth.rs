@@ -62,6 +62,10 @@ pub fn apply(request: &mut Request, credential: &Resolved) -> Result<Zeroizing<S
 
     let invalid_header = |_| "credential has an invalid header value".to_owned();
     let (name, value, encoded) = match credential.kind.as_str() {
+        "pluginSecretPath" | "pluginWebhook" => {
+            wormation_credentials::plugin::apply_secret_path(credential, request)?;
+            return Ok(Zeroizing::new(String::new()));
+        }
         "httpBearer" | oauth::CLIENT_CREDENTIALS | oauth::AUTHORIZATION_CODE => {
             let field = if credential.kind == "httpBearer" {
                 "token"

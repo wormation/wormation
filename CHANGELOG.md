@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Opt-in plugin protocol 0.3 supports per-kind retry policy, execution time,
   field expressions and item outcomes. Installations must upgrade all workers
   and activate the protocol before installing these packages.
+- Administrators can grant file transfers and approval notifications per
+  installed node. Standalone providers support OAuth authorization code with
+  PKCE and scoped routes. Secret paths and stored webhook URLs stay on the host.
 
 ## [0.27.0] - 2026-12-16
 
