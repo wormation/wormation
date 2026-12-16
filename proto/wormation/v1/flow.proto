@@ -22,6 +22,7 @@ service FlowService {
   rpc UpdateFlowIcon(UpdateFlowIconRequest) returns (UpdateFlowIconResponse);
   rpc ListFlowSubflows(ListFlowSubflowsRequest) returns (ListFlowSubflowsResponse);
   rpc GetFlow(GetFlowRequest) returns (GetFlowResponse);
+  rpc WatchFlow(WatchFlowRequest) returns (stream WatchFlowResponse);
   // Creates an empty flow that already contains a Start node.
   rpc CreateFlow(CreateFlowRequest) returns (CreateFlowResponse);
   rpc SaveFlow(SaveFlowRequest) returns (SaveFlowResponse);
@@ -755,6 +756,22 @@ message ListFlowSubflowsRequest {
 message ListFlowSubflowsResponse {
   repeated FlowSubflow subflows = 1;
   optional uint32 next_offset = 2;
+}
+
+message WatchFlowRequest {
+  string id = 1;
+}
+
+message WatchFlowResponse {
+  string id = 1;
+  int64 draft_version = 2;
+  int64 published_version = 3;
+  bool active = 4;
+  string author = 5;
+  repeated string viewers = 6;
+  uint32 additional_viewers = 7;
+  bool archived = 8;
+  bool editable = 9;
 }
 
 message GetFlowRequest {

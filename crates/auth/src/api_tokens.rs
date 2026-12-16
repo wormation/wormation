@@ -155,7 +155,15 @@ pub async fn authenticate_for(
     if value.len() != 43 || !value.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
         return Ok(None);
     }
-    let Some(token) = api_tokens::authenticate(pool, &token_hash(token), resource).await? else {
+    authenticate_hash(pool, &token_hash(token), resource).await
+}
+
+pub(crate) async fn authenticate_hash(
+    pool: &PgPool,
+    hash: &[u8],
+    resource: Option<&str>,
+) -> Result<Option<Principal>> {
+    let Some(token) = api_tokens::authenticate(pool, hash, resource).await? else {
         return Ok(None);
     };
     Ok(Some(Principal {

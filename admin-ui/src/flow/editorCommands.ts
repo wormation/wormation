@@ -8,6 +8,11 @@ export class EditorHistory {
   private entries: string[] = []
   private cursor = -1
 
+  reset() {
+    this.entries = []
+    this.cursor = -1
+  }
+
   get canUndo() { return this.cursor > 0 }
   get canRedo() { return this.cursor + 1 < this.entries.length }
 

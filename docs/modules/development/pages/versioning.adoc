@@ -23,6 +23,26 @@ with its first publication. Updating an existing flow writes a draft; use
 production controls. In MCP, use `publish_flow` with the reviewed version numbers.
 `activate_flow` can publish and enable a newly created flow on first activation.
 
+== Shared drafts
+
+*Viewing* groups other users across tabs. Clean canvases follow saved drafts.
+When local edits conflict, use *Compare* to review structural differences.
+*Keep editing* preserves local changes but blocks overwrite and publication.
+*Copy local draft* copies the complete local definition, including pinned data.
+*Reload latest* requires confirmation. Reapply changes manually.
+
+*Autosave draft* is opt-in per browser, tenant and user. After three idle seconds
+it writes a normal `Autosave` revision, at most once every 30 seconds. It waits
+for editing panels to close. These revisions count toward the history limit
+(20 by default). Autosave does not publish, activate or run the draft.
+
+Deploy the database migration and server before the UI. Allow server streaming
+on `/wormation.v1.FlowService/WatchFlow` through every gRPC-Web proxy: disable
+response buffering and set read timeouts above the 15-second heartbeat.
+Each replica listens for transactional PostgreSQL notifications and reconciles
+metadata on each heartbeat. Presence leases expire after 45 seconds. With an
+older server, save manually; version checks still protect the draft.
+
 == Retention of saved versions
 
 *Version history* shows the effective revision limit. *Flow settings →

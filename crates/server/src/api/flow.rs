@@ -20,11 +20,13 @@ use crate::{AppState, auth};
 
 pub struct FlowApi {
     state: AppState,
+    watches: tokio::sync::broadcast::Sender<wormation_db::flow_watch::Wake>,
 }
 
 impl FlowApi {
     pub fn new(state: AppState) -> Self {
-        Self { state }
+        let watches = super::flow_watch::start(state.pool.clone());
+        Self { state, watches }
     }
 }
 
@@ -95,6 +97,16 @@ fn checked_list_state(state: Option<pb::FlowListState>) -> Result<pb::FlowListSt
 
 #[tonic::async_trait]
 impl FlowService for FlowApi {
+    type WatchFlowStream =
+        tokio_stream::wrappers::ReceiverStream<Result<pb::WatchFlowResponse, Status>>;
+
+    async fn watch_flow(
+        &self,
+        req: Request<pb::WatchFlowRequest>,
+    ) -> Result<Response<Self::WatchFlowStream>, Status> {
+        super::flow_watch::subscribe(self.state.pool.clone(), self.watches.subscribe(), req).await
+    }
+
     async fn list_published_fleet(
         &self,
         req: Request<pb::ListPublishedFleetRequest>,

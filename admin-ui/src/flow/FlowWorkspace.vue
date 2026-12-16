@@ -9,6 +9,8 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vu
 import { toast } from 'vue-sonner'
 
 import '@xyflow/vue/dist/style.css'
+import { useDraftSync } from './useDraftSync'
+import { draftDiff } from './draftDiff'
 
 import EnvironmentSelect from '@/components/EnvironmentSelect.vue'
 import IconPicker from '@/components/IconPicker.vue'
@@ -200,14 +202,14 @@ const showSearch = ref(false)
 const canvasSearch = ref('')
 const minimap = ref(true)
 const history = reactive(new EditorHistory())
-let applyingHistory = false
-let dragging = false
+const applyingHistory = ref(false)
+const dragging = ref(false)
 const resizing = shallowRef<ResizeParams>()
 const multi = computed(() => nodes.value.filter(n => n.selected).length > 1)
 let noteTimer: ReturnType<typeof setTimeout> | undefined
 onUnmounted(() => clearTimeout(noteTimer))
 /** Set while one edit spans several ticks (node, then its edge) so it records one history entry. */
-let batching = false
+const batching = ref(false)
 const AssistantPanel = defineAsyncComponent(() => import('./AssistantPanel.vue'))
 const assistantOpen = ref(false)
 const assistantEntry = ref<AssistantEntry>()
@@ -424,7 +426,7 @@ const unsaved = computed(() => stash.value
   ? auth.editor && !packageSnapshot.value && snapshot(stash.value) !== savedSnapshot.value
   : dirty.value)
 watch(snapshot, () => {
-  if (loaded.value && !readonly.value && !applyingHistory && !dragging && !resizing.value && !batching && !noteTimer) recordHistory()
+  if (loaded.value && !readonly.value && !applyingHistory.value && !dragging.value && !resizing.value && !batching.value && !noteTimer) recordHistory()
 }, { flush: 'post' })
 
 function recordHistory() {
@@ -476,8 +478,8 @@ async function finishResize(id: string, params: ResizeParams) {
 
 // Selection-box drags also emit the node drag events.
 function dragStop(event?: { node: Tile; nodes: Tile[] }) {
-  if (!dragging) return
-  dragging = false
+  if (!dragging.value) return
+  dragging.value = false
   if (!readonly.value && event?.nodes.length === 1) moveIntoFrame(event.node.id)
   canvas.value?.focus({ preventScroll: true })
   if (!readonly.value) recordHistory()
@@ -486,7 +488,7 @@ function dragStop(event?: { node: Tile; nodes: Tile[] }) {
 // D3 ends mouse drags on mouseup. A cancelled pointer or lost window can
 // otherwise leave its animation frame panning indefinitely at the last edge.
 function finishCancelledDrag() {
-  if (dragging || resizing.value) canvas.value?.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, view: window }))
+  if (dragging.value || resizing.value) canvas.value?.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, view: window }))
   void nextTick(() => { resizing.value = undefined })
 }
 useEventListener(window, 'blur', finishCancelledDrag)
@@ -495,12 +497,12 @@ useEventListener(window, 'pointercancel', finishCancelledDrag)
 async function restoreHistory(value: string | undefined) {
   if (!value || readonly.value) return
   invalidatePins()
-  applyingHistory = true
+  applyingHistory.value = true
   const flow = fromJsonString(FlowSchema, value)
   applyAssistantDraft(flow)
   flowSettings.value = flow.settings ?? create(FlowSettingsSchema)
   await nextTick()
-  applyingHistory = false
+  applyingHistory.value = false
 }
 
 // --- loading & saving -----------------------------------------------------
@@ -556,7 +558,7 @@ function onUnload(e: BeforeUnloadEvent) {
 
 function onKey(e: KeyboardEvent) {
   if (resizing.value) return
-  if (dragging && e.key === 'Escape') finishCancelledDrag()
+  if (dragging.value && e.key === 'Escape') finishCancelledDrag()
   if (e.defaultPrevented || auth.tenantContextStale || nodeMenu.value || canvasMenuPoint.value || quickAdd.value) return
   const inField = e.target instanceof Element && !!e.target.closest('input, textarea, select, [contenteditable], [role="dialog"], [role="menu"]')
   if (e.target instanceof Element && e.target.closest('[data-quick-menu]')) return
@@ -944,38 +946,35 @@ const canvasResults = computed(() => {
 })
 
 const scheduleFailure = ref<{ id: string; config: string; message: string }>()
-async function save() {
+function save() {
   flushNote()
-  if (readonly.value || saving.value || archivingFlow.value) return
+  if (!archivingFlow.value) return sync.save()
+}
+
+function validateDraft(automatic: boolean) {
+  scheduleFailure.value = undefined
   const missingTarget = nodes.value.find(({ data }) => data?.type === executeKind
     && !data.disabled && data.config.mode === 'batches' && !data.config.flowId)
   if (missingTarget) {
-    showDetails(missingTarget.id)
-    toast.error(`Loop over items (${missingTarget.id}): select a sub-flow before saving.`)
-    return
-  }
-  saving.value = true
-  scheduleFailure.value = undefined
-  try {
-    const savingSnapshot = snapshot()
-    const { flow, warnings } = await flowClient.saveFlow({ flow: draft(), expectedDraftVersion: draftVersion.value })
-    if (warnings.length) toast.warning(warnings[0] ?? 'Resolve the internal table mappings before publishing or running.')
-    if (flow) updateVersionState(flow)
-    savedSnapshot.value = savingSnapshot
-    toast.success('Saved')
-  } catch (err) {
-    const message = errorMessage(err)
-    const invalid = nodes.value.find(n => n.data?.type === 'trigger.cron' && message.includes(`trigger \`${n.id}\`:`))
-    if (invalid) {
-      scheduleFailure.value = { id: invalid.id, config: JSON.stringify(invalid.data?.config), message }
-      showDetails(invalid.id)
+    const message = `Loop over items (${missingTarget.id}): select a sub-flow before saving.`
+    if (!automatic) {
+      showDetails(missingTarget.id)
+      toast.error(message)
     }
-    notifyError('Could not save the flow', {
-      error: err, validationHint: 'Check the flow settings and the node configuration mentioned above.',
-    })
-  } finally {
-    saving.value = false
+    return message
   }
+}
+
+function saveFailure(err: unknown) {
+  const message = errorMessage(err)
+  const invalid = nodes.value.find(n => n.data?.type === 'trigger.cron' && message.includes(`trigger \`${n.id}\`:`))
+  if (invalid) {
+    scheduleFailure.value = { id: invalid.id, config: JSON.stringify(invalid.data?.config), message }
+    showDetails(invalid.id)
+  }
+  notifyError('Could not save the flow', {
+    error: err, validationHint: 'Check the flow settings and the node configuration mentioned above.',
+  })
 }
 
 function updateVersionState(flow: Flow) {
@@ -1054,7 +1053,7 @@ async function insertNode(type: string, position: XY, link?: QuickAddLink) {
     toast.error('Choose a step with a main input and output.')
     return
   }
-  batching = true
+  batching.value = true
   try {
     nodes.value = [...nodes.value, { id, type: NODE_COMPONENT, position, ...(type === 'core.note' ? noteSize(config) : {}), data: { type, behaviorVersion: nodeType?.behaviorVersion, config, disabled: false } }]
     showDetails(id)
@@ -1065,7 +1064,7 @@ async function insertNode(type: string, position: XY, link?: QuickAddLink) {
     }
     await nextTick()
   } finally {
-    batching = false
+    batching.value = false
   }
   recordHistory()
   rememberNodeType(type)
@@ -1369,7 +1368,7 @@ function onNodeDoubleClick({ node, event }: NodeMouseEvent<Node<NodeData>>) {
 function onCanvasKeyCapture(event: KeyboardEvent) {
   if (resizing.value) return
   if (event.defaultPrevented || event.isComposing || !loaded.value || auth.tenantContextStale ||
-    dragging || flowState.userSelectionActive || connection.value.inProgress ||
+    dragging.value || flowState.userSelectionActive || connection.value.inProgress ||
     quickAdd.value || nodeMenu.value || canvasMenuPoint.value || event.altKey || event.ctrlKey || event.metaKey) return
   const target = event.target
   if (!(target instanceof Element) || !(isCanvasFocus(target) ||
@@ -1429,7 +1428,7 @@ function onCanvasKey(event: KeyboardEvent) {
     return
   }
   if (!event.shiftKey && ['d', 'delete', 'backspace'].includes(event.key.toLowerCase())) {
-    if (dragging || event.isComposing || document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')) return
+    if (dragging.value || event.isComposing || document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')) return
     event.preventDefault()
     if (event.repeat) return
     const selection = nodes.value.filter(node => node.selected)
@@ -1663,7 +1662,7 @@ function openCanvasContextMenu(event: MouseEvent) {
 }
 
 function openCanvasMenu(point: XY) {
-  if (dragging || flowState.userSelectionActive || flowState.paneDragging || connection.value.inProgress) return
+  if (dragging.value || flowState.userSelectionActive || flowState.paneDragging || connection.value.inProgress) return
   nodeMenu.value = undefined
   clearConnectionActions()
   canvasMenuPoint.value = point
@@ -2523,6 +2522,72 @@ registerQuickActions('Flow editor actions', [
   },
   { id: 'test-flow', label: 'Test flow', available: () => !readonly.value && !!packageName.value && canTestMember.value, run: () => openMemberTest() },
 ])
+
+function clearEditor() {
+  loaded.value = false
+  nodes.value = []
+  edges.value = []
+  stash.value = undefined
+  name.value = ''
+  flowSettings.value = create(FlowSettingsSchema)
+  savedSnapshot.value = ''
+  history.reset()
+  loadError.value = 'Draft access ended. Reopen this flow to continue.'
+}
+watch(() => [auth.user?.id, auth.user?.tenantId, auth.tenantContextStale] as const, () => {
+  if (loaded.value) clearEditor()
+})
+
+const buffered = computed(() => detailsOpen.value || showSettings.value || assistantOpen.value
+  || showVersions.value || dragging.value || !!resizing.value || batching.value || applyingHistory.value
+  || connection.value.inProgress || archivingFlow.value || runBusy.value)
+const sync = useDraftSync({
+  context: () => loaded.value && props.id && auth.user?.tenantId && !auth.tenantContextStale
+    && !auth.switchingTenant && !stash.value && !archivedAt.value && !packageSnapshot.value
+    ? { id: props.id, tenant: auth.user.tenantId, user: auth.user.id } : undefined,
+  base: draftVersion, saved: savedSnapshot, saving, snapshot, draft,
+  persisted(flow) {
+    const graph = toGraph(flow)
+    return JSON.stringify({ name: flow.name, settings: flow.settings ?? create(FlowSettingsSchema), ...fromGraph(graph.nodes, graph.edges) })
+  },
+  readonly: () => readonly.value,
+  blocked: () => buffered.value,
+  validate: validateDraft,
+  acknowledge: updateVersionState,
+  badges(active, published) {
+    enabled.value = active
+    publishedVersion.value = published
+  },
+  replace(flow) {
+    const selected = selectedId.value
+    const selection = new Set(nodes.value.filter(node => node.selected).map(node => node.id))
+    invalidatePins()
+    history.reset()
+    applySavedFlow(flow)
+    for (const node of nodes.value) node.selected = selection.has(node.id)
+    if (nodes.value.some(node => node.id === selected)) selectedId.value = selected
+    recordHistory()
+  },
+  success: () => toast.success('Saved'),
+  failure: saveFailure,
+  clear: clearEditor,
+})
+const { autosave, notice, latest, stale, canWrite, paused: pauseReason, warning, stopped, comparing, fetching } = sync
+const changes = computed(() => comparing.value ? draftDiff(draft(), comparing.value) : [])
+watch(stale, value => { if (value) showVersions.value = false })
+async function reloadLatest() {
+  if (await confirm({ title: 'Reload latest draft?', message: 'Discard your local changes and load the saved draft?', confirmLabel: 'Discard and reload' })) {
+    await sync.refresh('discard')
+  }
+}
+async function copyLocal() {
+  try {
+    await navigator.clipboard.writeText(toJsonString(FlowSchema, draft()))
+    toast.success('Local draft copied')
+  } catch {
+    toast.error('Clipboard unavailable. Allow clipboard access and retry.')
+  }
+}
 </script>
 
 <template>
@@ -2723,16 +2788,25 @@ registerQuickActions('Flow editor actions', [
             title="Ctrl/⌘+S"
             variant="secondary"
             size="sm"
-            :disabled="!loaded || saving"
+            :disabled="!canWrite"
             @click="save"
           >
             <Save /> {{ dirty ? 'Save draft*' : 'Save draft' }}
           </Button>
+          <label
+            class="flex items-center gap-1 text-xs"
+            title="Autosaved drafts are shared with collaborators and consume version history. Publishing stays manual."
+          >
+            <input
+              v-model="autosave"
+              type="checkbox"
+            > Autosave draft
+          </label>
           <Button
             v-if="!packageName"
             variant="secondary"
             size="sm"
-            :disabled="!loaded || saving || dirty || draftVersion === publishedVersion"
+            :disabled="!canWrite || saving || dirty || draftVersion === publishedVersion"
             @click="openVersions('publish')"
           >
             Publish
@@ -2750,6 +2824,84 @@ registerQuickActions('Flow editor actions', [
     </div>
 
     <div class="col-span-full min-w-0">
+      <div
+        v-if="loaded && !stash && !archivedAt && !packageSnapshot"
+        class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b bg-muted/30 px-4 py-1 text-xs text-muted-foreground"
+      >
+        <span
+          v-if="!readonly || pauseReason"
+          role="status"
+        >{{ saving ? 'Saving…' : pauseReason ? `Paused · ${pauseReason}` : dirty ? 'Unsaved changes' : 'Saved' }}</span>
+        <span v-if="warning">{{ warning }}</span>
+        <span
+          v-if="notice?.viewers.length"
+          class="flex flex-wrap items-center gap-1"
+        >
+          Viewing:
+          <span
+            v-for="(viewer, i) of notice.viewers"
+            :key="i"
+            class="inline-flex max-w-48 items-center gap-1"
+          >
+            <b class="rounded-full bg-secondary px-1.5 py-0.5 text-secondary-foreground">{{ viewer.split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase() }}</b>
+            <span class="truncate">{{ viewer }}</span>
+          </span>
+          <span v-if="notice.additionalViewers">+{{ notice.additionalViewers }}</span>
+        </span>
+        <template v-if="stale && !stopped">
+          <strong class="text-foreground">Draft v{{ latest }} saved{{ notice?.draftVersion === latest && notice.author ? ` by ${notice.author}` : '' }}</strong>
+          <button
+            class="underline"
+            :disabled="fetching || saving"
+            @click="sync.refresh('compare')"
+          >
+            Compare
+          </button>
+          <button
+            class="underline disabled:opacity-50"
+            :disabled="fetching || saving || buffered"
+            @click="reloadLatest"
+          >
+            Reload latest
+          </button>
+          <span v-if="buffered">Finish editing or close the open panel before reloading.</span>
+        </template>
+        <button
+          v-if="stale || stopped"
+          class="underline"
+          title="Copies the entire local draft, including configuration and pinned data."
+          @click="copyLocal"
+        >
+          Copy local draft
+        </button>
+      </div>
+      <Dialog
+        :open="!!comparing"
+        @update:open="open => { if (!open) comparing = undefined }"
+      >
+        <DialogContent class="max-h-[80vh] overflow-auto">
+          <DialogHeader>
+            <DialogTitle>Local changes vs saved v{{ comparing?.draftVersion }}</DialogTitle>
+            <DialogDescription>Values are hidden. Keep editing retains your local draft without overwriting the saved version.</DialogDescription>
+          </DialogHeader>
+          <ul class="space-y-1 text-sm [overflow-wrap:anywhere]">
+            <li
+              v-for="change in changes"
+              :key="change"
+            >
+              {{ change }}
+            </li>
+            <li v-if="!changes.length">
+              No differences.
+            </li>
+          </ul>
+          <DialogFooter>
+            <Button @click="comparing = undefined">
+              Keep editing
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Alert
         v-if="archivedAt && !stash"
         class="mx-3 my-2 w-auto md:mx-5"
@@ -3214,7 +3366,7 @@ registerQuickActions('Flow editor actions', [
       :draft-version="draftVersion"
       :published-version="publishedVersion"
       :mode="versionMode"
-      :can-restore="auth.editor && !dirty"
+      :can-restore="auth.editor && !dirty && canWrite && !saving"
       @restored="applySavedFlow"
       @published="updateVersionState"
     />
@@ -3444,7 +3596,12 @@ registerQuickActions('Flow editor actions', [
           <DialogTitle>Flow settings</DialogTitle>
           <DialogDescription>{{ readonly ? 'View the current retention limits.' : 'Organize the flow and configure execution settings.' }}</DialogDescription>
         </DialogHeader>
-        <WorkflowVariables v-if="!packageName" :flow-id="id" :flow-name="name" :readonly="readonly" />
+        <WorkflowVariables
+          v-if="!packageName"
+          :flow-id="id"
+          :flow-name="name"
+          :readonly="readonly"
+        />
         <details
           v-if="!packageName"
           :open="readonly || route.query.retention === '1'"

@@ -344,6 +344,22 @@ pub async fn authenticate(pool: &PgPool, token: &str) -> Result<Option<Principal
         .and_then(|s| identity(s).active()))
 }
 
+/// Recheck an already authenticated stream without extending idle sessions.
+pub async fn recheck_stream(
+    pool: &PgPool,
+    hash: &[u8],
+    original: &Principal,
+) -> Result<Option<Principal>> {
+    let current = if original.api_token.is_some() {
+        api_tokens::authenticate_hash(pool, hash, None).await?
+    } else {
+        sessions::touch(pool, hash, Utc::now())
+            .await?
+            .and_then(|s| identity(s).active())
+    };
+    Ok(current.filter(|p| p.tenant_id == original.tenant_id && p.user_id == original.user_id))
+}
+
 pub async fn logout(pool: &PgPool, token: &str) -> Result<()> {
     sessions::delete(pool, &token_hash(token)).await?;
     Ok(())

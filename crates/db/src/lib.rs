@@ -17,6 +17,7 @@ pub mod environments;
 pub mod event_triggers;
 pub mod flow_directory;
 pub mod flow_list_views;
+pub mod flow_watch;
 pub mod flows;
 pub mod git_sync;
 pub mod graphql;

@@ -4,6 +4,13 @@ export default {
   intro: 'Build workflows by connecting nodes on the canvas. Test the current draft, inspect its data, and publish a version when it is ready for production.',
   sections: [
     {
+      title: 'Share a draft',
+      paragraphs: [
+        'Viewing lists other people with the saved flow open. A clean canvas follows new drafts. If your edits conflict, Compare shows which nodes, connections and settings differ without displaying values. Copy local draft includes configuration and pinned data. Keep editing preserves your work; Reload latest discards it after confirmation.',
+        'Autosave draft is off by default. Turn it on in this browser to share changes after three idle seconds, at most once every 30 seconds. Close open editing panels first. Each autosave uses a history entry. Save draft bypasses the delay. Publishing and activation remain manual.',
+      ],
+    },
+    {
       title: 'Test with pinned data',
       steps: [
         'In Output choose Pin output for the whole selected port, even on a filtered page. Pin all outputs captures every port together. In Input use Pin source output to capture the named upstream port.',

@@ -5,6 +5,7 @@ mod credential;
 mod expressions;
 mod flow;
 mod flow_package;
+mod flow_watch;
 mod plugin;
 mod published_fleet;
 mod run;

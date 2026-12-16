@@ -756,6 +756,9 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
             .is_err()
     );
 
+    let changes = wormation_db::flow_watch::listen(pool.clone());
+    let mut subscribed = changes.subscribe();
+    assert_eq!(subscribed.recv().await.unwrap(), None);
     assert!(writer_client.call_tool(tool("patch_flow", json!({"id":flow,"operations":[
         {"op":"rename","name":"Must roll back"}, {"op":"connect","from":"set","to":"start"}
     ]}))).await.is_err());
@@ -767,6 +770,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     assert_eq!(reply["structuredContent"]["flow"]["name"], "Test");
     assert_eq!(reply["structuredContent"]["edges"][0]["to"], "set");
 
+    assert!(subscribed.try_recv().is_err());
     writer_client
         .call_tool(tool(
             "patch_flow",
@@ -776,6 +780,13 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         ))
         .await
         .unwrap();
+    assert_eq!(
+        tokio::time::timeout(std::time::Duration::from_secs(3), subscribed.recv())
+            .await
+            .unwrap()
+            .unwrap(),
+        Some((owner.tenant_id, flow.parse().unwrap()))
+    );
     assert!(
         writer_client
             .call_tool(tool(
