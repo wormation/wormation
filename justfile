@@ -165,7 +165,19 @@ build:
     pnpm -C admin-ui typecheck
     node scripts/licenses/generate.mjs --check --out target/licenses --bundle
 
-# Free disk space used by local Cargo build artifacts
+# Show Cargo disk usage and compare with WORMATION_TARGET_BUDGET_GIB (default 20)
+target-size:
+    node scripts/cargo-target.mjs size
+
+# Clear native dev/test incremental caches only (stop builds first)
+clean-incremental:
+    node scripts/cargo-target.mjs clean-incremental
+
+# Remove workspace artifacts while keeping compiled external dependencies
+clean-workspace:
+    cargo clean --workspace
+
+# Clear the entire Cargo target directory, including dependencies
 clean-rust:
     cargo clean
 

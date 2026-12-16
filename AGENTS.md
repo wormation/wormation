@@ -88,6 +88,8 @@ All tasks go through `just` (run `just` to list recipes). Binaries and `just` re
 | Run server / worker / UI | `just server`, `just worker`, `just ui` (UI on :5173) |
 | Run the whole dev stack at once | `just dev` (Postgres + server + worker + UI, Ctrl+C stops all) |
 | Build everything / free Rust build space | `just build` / `just clean-rust` |
+| Inspect Cargo disk usage | `just target-size` (soft limit: `WORMATION_TARGET_BUDGET_GIB`, default 20) |
+| Clear native dev/test incremental cache / workspace artifacts | `just clean-incremental` / `just clean-workspace` |
 | Benchmark / compare results | `just bench all` / `just bench-compare <a> <b>` |
 | Create local credential keys | `just credentials-keygen` |
 | All tests | `just test` (DB tests are `#[ignore]`d); with Postgres: `just test-db` |
@@ -103,6 +105,8 @@ All tasks go through `just` (run `just` to list recipes). Binaries and `just` re
 | License check (free software only) | `just licenses` (needs `cargo install --locked cargo-deny`) |
 | Scan Git history for secrets | `just gitleaks` (needs Gitleaks) |
 | Create a user | `just server user create --email you@example.com` |
+
+Dev and test builds share a profile with line tables for workspace crates and no dependency debug info. Reuse the target directory across feature work. Check `just target-size` before cleanup; the budget is advisory. Stop builds first. Prefer `just clean-incremental` for large incremental caches or `just clean-workspace` for stale workspace artifacts. Reserve `just clean-rust` for a full reset: it also removes dependencies and other files under `target/`.
 
 ## Conventions
 

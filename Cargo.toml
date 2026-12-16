@@ -2,6 +2,15 @@
 resolver = "3"
 members = ["crates/*", "examples/plugins/hello", "examples/plugins/code"]
 
+# Tests inherit dev. Keep source locations and incremental builds for workspace
+# crates, but omit dependency debug info from local builds.
+[profile.dev]
+debug = "line-tables-only"
+incremental = true
+
+[profile.dev.package."*"]
+debug = false
+
 # JavaScript and Python components embed their runtimes. Keep cold Wasm
 # compilation practical in development without optimizing application code.
 [profile.dev.package.cranelift-codegen]
