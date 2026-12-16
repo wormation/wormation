@@ -5,7 +5,7 @@ name: wormation-prod
 
 services:
   admin-ui:
-    image: ghcr.io/wormation/wormation-admin-ui:v0.26.0
+    image: ghcr.io/wormation/wormation-admin-ui:v0.27.0
     depends_on:
       server:
         condition: service_healthy
@@ -32,7 +32,7 @@ services:
       retries: 12
 
   server:
-    image: ghcr.io/wormation/wormation-server:v0.26.0
+    image: ghcr.io/wormation/wormation-server:v0.27.0
     depends_on:
       postgres:
         condition: service_healthy
@@ -64,7 +64,7 @@ services:
       start_period: 30s
 
   worker:
-    image: ghcr.io/wormation/wormation-worker:v0.26.0
+    image: ghcr.io/wormation/wormation-worker:v0.27.0
     depends_on:
       server:
         condition: service_healthy
