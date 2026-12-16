@@ -10,6 +10,9 @@ publish.workspace = true
 [features]
 plugin-dev-links = ["dep:cap-std"]
 
+[build-dependencies]
+wormation-plugin-sdk.workspace = true
+
 [dependencies]
 wormation-observability.workspace = true
 cap-std = { workspace = true, optional = true }

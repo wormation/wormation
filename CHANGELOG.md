@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- The plugin host and examples now use the independent Wormation plugin SDK.
+  The `wormation:node@0.2.0` contract and legacy component support are unchanged.
+
 ## [0.26.0] - 2026-12-16
 
 ### Added

@@ -7,7 +7,8 @@ copyable build and release commands, and public and private distribution instruc
 This reference covers the component interface, language templates, and installation options.
 
 A plugin is a WebAssembly component implementing the `plugin` world in
-`crates/plugin-sdk/wit/node.wit` (`wormation:node@0.2.0`). A component can export
+https://github.com/wormation/plugin-sdk/blob/main/wit/node.wit[`wormation/plugin-sdk`]
+(`wormation:node@0.2.0`). A component can export
 several node types. A node declares its editor fields, input and output ports, and
 whether output ports depend on config. Execution receives JSON items by port and
 can return output items or suspend the run until an RFC 3339 timestamp.
@@ -128,13 +129,15 @@ trait from the `guest` feature of `wormation-plugin-sdk`; see <<write-a-componen
 |`just plugin-new javascript my-plugin` copies `examples/plugins/javascript`
 (`guest.js` + `manifest.toml`). Implement `descriptors()`, `outputPorts()` and
 `execute()` as plain functions and export them as `node`.
-|`jco componentize my-plugin/guest.js --wit crates/plugin-sdk/wit --world-name plugin --disable all -o plugin.wasm`.
+|Run `sh build.sh` in the JavaScript template. It bundles `@wormation/plugin-sdk`
+and passes the installed `witPath` to `jco componentize --disable all`.
 Requires Node.js and `@bytecodealliance/jco`.
 
 |Python
 |`just plugin-new python my-plugin` copies `examples/plugins/python`
 (`guest.py` + `manifest.toml`). Implement a class decorated with `@node.guest`.
-|`componentize-py -d crates/plugin-sdk/wit -w plugin componentize -p my-plugin --stub-wasi guest -o plugin.wasm`.
+|Run `sh build.sh` in the Python template. It resolves `wormation_plugin_sdk.wit_path()`
+and runs `componentize-py` with `--stub-wasi` in the locked environment.
 Requires `componentize-py`. The WASI stub also removes fresh system randomness, so use it
 for deterministic transforms, not for generating secrets.
 |===

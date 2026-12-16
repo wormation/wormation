@@ -97,7 +97,7 @@ Stop the test processes and discard the test databases afterwards.
 
 ## What the UI can do
 
-Trace: `crates/plugin-sdk/wit/node.wit` → `crates/plugin-host/src/lib.rs`
+Trace: [SDK contract](https://github.com/wormation/plugin-sdk/blob/main/wit/node.wit) → `crates/plugin-host/build.rs` → `crates/plugin-host/src/lib.rs`
 and `tenant.rs` → `FlowService.ListNodeTypes` → `admin-ui/src/flow/schema.ts`
 → `NodeConfigPanel.vue` → `fields/FieldInput.vue`. Schema size is limited to
 32 KiB. Imports are `log` and `http-fetch`; exports are `descriptors`,
