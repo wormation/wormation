@@ -173,7 +173,14 @@ def check_second_version(call, bundle, activation, flow_id):
 def native_resume(call, kind, config, items):
     """Resume a suspended native snapshot in a tenant without installed packages."""
     assert not call("PluginService/ListPlugins").get("plugins")
-    flow = call("FlowService/CreateFlow", name="Native resumption")["flow"]
+    result = resume_snapshot(call, kind, config, items)
+    assert result["status"] == "succeeded"
+    return json.loads(result["itemsJson"])
+
+
+def resume_snapshot(call, kind, config, items, before_resume=None):
+    """Run a pinned draft with an optional grant change after admission."""
+    flow = call("FlowService/CreateFlow", name="Snapshot resumption")["flow"]
     start, = flow["nodes"]
     flow.update(nodes=[start, dict(id="step", type=kind, configJson=json.dumps(config))],
                 edges=[{"from": start["id"], "to": "step"}])
@@ -185,11 +192,15 @@ def native_resume(call, kind, config, items):
         return "breakpoint" in state
     state = {}
     cutover.ready(paused)
+    if before_resume:
+        before_resume()
     call("RunService/ContinueRun", runId=run_id, pauseId=state["breakpoint"]["id"])
     call("RunService/WatchRun", runId=run_id)
-    result = call("RunService/GetNodeData", runId=run_id, nodeId="step", side="DATA_SIDE_OUTPUT")
-    assert result["status"] == "succeeded"
-    return json.loads(result["itemsJson"])
+    # A revoked grant can invalidate the snapshot before the step starts.
+    run = call("RunService/GetRun", runId=run_id)["state"]["run"]
+    if run["status"] != "succeeded":
+        return run
+    return call("RunService/GetNodeData", runId=run_id, nodeId="step", side="DATA_SIDE_OUTPUT")
 
 
 def migration(call, accounts, config, activation):
