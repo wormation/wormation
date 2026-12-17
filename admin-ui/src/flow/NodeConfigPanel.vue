@@ -566,7 +566,10 @@ function applyExpanded() {
                 @update:model-value="update"
               />
               <RemotePathField
-                v-else-if="nodeType?.type === 'integration.ssh' && ['workingDirectory', 'targetDirectory'].includes(field.name)"
+                v-else-if="(nodeType?.type === 'integration.ssh' && ['workingDirectory', 'targetDirectory', 'path'].includes(field.name))
+                  || (nodeType?.type === 'integration.sftp' && field.name === 'path')"
+                :file="field.name === 'path'"
+                :sftp="nodeType.type === 'integration.sftp'"
                 :label="field.label"
                 :input-id="`${nodeId}-${field.name}`"
                 :credential="stringValue('credential')"

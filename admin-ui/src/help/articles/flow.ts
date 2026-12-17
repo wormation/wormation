@@ -44,7 +44,10 @@ export default {
         'Choose Execute Command for a literal command and optional POSIX working directory. Each input runs it once. Check exitCode, stdout and stderr. A nonzero exit code is returned as data. After a timeout, check the remote result before running again.',
         'Choose Download File for a full remote path. File Property defaults to binary. To upload, select Upload File, set Input Binary Field to that property and enter a Target Directory. File Name overrides the original name and is required on upload if the file has no name.',
       ],
-      paragraphs: ['For operator-approved operations with an SFTP credential, use SSH Command instead.'],
+      paragraphs: [
+        'Use Browse… for SSH downloads or SFTP Remote path. Filter filenames, select a file and confirm its full path. For SFTP uploads you can enter a new filename. Choosing an existing destination may overwrite it when you run the flow. Selecting a delete path does not delete anything until execution.',
+        'For operator-approved operations with an SFTP credential, use SSH Command instead.',
+      ],
     },
     {
       title: 'Explore a GraphQL API',

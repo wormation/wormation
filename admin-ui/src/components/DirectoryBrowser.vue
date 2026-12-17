@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { Folder } from '@lucide/vue'
-import { onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import type { DirectoryProvider, FileEntry, Listing } from './directoryProvider'
 
 const props = defineProps<{ provider: DirectoryProvider, initial?: string, files?: boolean }>()
 const emit = defineEmits<{ navigate: [listing?: Listing], candidate: [entry?: FileEntry] }>()
 const listing = shallowRef<Listing>()
+const filter = ref('')
+const entries = computed(() => listing.value?.children.filter(entry =>
+  entry.kind === 'directory' || (props.files && entry.name.toLowerCase().includes(filter.value.toLowerCase())),
+))
 const failure = ref('')
 const pending = ref(false)
 let active: AbortController | undefined
@@ -16,6 +21,7 @@ async function open(key?: string) {
   active?.abort()
   const { signal } = active = new AbortController()
   last = key
+  filter.value = ''
   listing.value = undefined
   emit('candidate')
   emit('navigate')
@@ -88,9 +94,15 @@ onUnmounted(() => active?.abort())
       >
         {{ listing.current?.value ?? listing.current?.name ?? 'Available locations' }}
       </p>
+      <Input
+        v-if="files"
+        v-model="filter"
+        aria-label="Filter files"
+        placeholder="Filter files"
+      />
       <div class="max-h-52 overflow-y-auto rounded-md border p-1">
         <template
-          v-for="entry in listing.children"
+          v-for="entry in entries"
           :key="entry.key"
         >
           <Button
@@ -114,7 +126,7 @@ onUnmounted(() => active?.abort())
           </Button>
         </template>
         <p
-          v-if="!listing.children.some(e => files || e.kind === 'directory')"
+          v-if="!entries?.length"
           role="status"
           class="p-2 text-muted-foreground"
         >

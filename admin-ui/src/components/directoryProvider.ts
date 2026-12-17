@@ -9,3 +9,6 @@ export interface DirectoryProvider {
   start(value: string): string | undefined
   list(key: string | undefined, signal: AbortSignal): Promise<Listing>
 }
+export interface FileProvider extends DirectoryProvider {
+  destination(directory: Directory, basename: string): string | undefined
+}

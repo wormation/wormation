@@ -201,6 +201,7 @@ pub async fn browse_remote(
     target: &Resolved,
     jump: Option<&Resolved>,
     path: &str,
+    include_files: bool,
 ) -> Result<wormation_db::remote_directories::Listing, &'static str> {
     use russh_sftp::{
         client::{RawSftpSession, error::Error},
@@ -250,6 +251,7 @@ pub async fn browse_remote(
         .collect();
     let handle = session.opendir(current).await.map_err(|_| FAILED)?.handle;
     let mut directories = Vec::new();
+    let mut files = Vec::new();
     let mut count = 0;
     let mut bytes = 0;
     loop {
@@ -269,22 +271,33 @@ pub async fn browse_remote(
             if count > 1000 {
                 return Err("More than 1,000 entries. Enter the path manually.");
             }
-            if name.is_empty() || name.contains(['/', '\0']) || !file.attrs.file_type().is_dir() {
+            let kind = file.attrs.file_type();
+            if name.is_empty()
+                || name.contains(['/', '\0'])
+                || !(kind.is_dir() || include_files && kind.is_file())
+            {
                 continue;
             }
             bytes += current.len() + name.len() + 1;
             if bytes > 512 * 1024 {
                 return Err(LIMIT);
             }
-            directories.push(format!("{}/{name}", current.trim_end_matches('/')));
+            let entries = if kind.is_dir() {
+                &mut directories
+            } else {
+                &mut files
+            };
+            entries.push(format!("{}/{name}", current.trim_end_matches('/')));
         }
     }
     session.close(handle).await.map_err(|_| FAILED)?;
     directories.sort();
+    files.sort();
     Ok(Listing {
         path: current.into(),
         ancestors,
         directories,
+        files: include_files.then_some(files),
     })
 }
 

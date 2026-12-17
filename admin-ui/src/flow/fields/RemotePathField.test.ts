@@ -20,7 +20,7 @@ it('invalidates jump navigation and keeps a manual path on SSH-only servers', as
   expect(browse).not.toHaveBeenCalled()
   await view.get('button').trigger('click')
   await flushPromises()
-  expect(browse.mock.calls[0]?.[0]).toEqual({ credentialId: 'login', jumpId: 'jump', protocol: 'ssh', path: undefined })
+  expect(browse.mock.calls[0]?.[0]).toEqual({ credentialId: 'login', jumpId: 'jump', protocol: 'ssh', path: undefined, includeFiles: false })
   expect(view.text()).toContain('a b')
   await view.setProps({ jump: 'new' })
   expect(view.text()).not.toContain('a b')

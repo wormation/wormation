@@ -366,33 +366,43 @@ async fn ssh_commands_and_binary_round_trip(pool: PgPool) {
         } else {
             None
         };
-        let result = sftp::browse_remote(&target, jump.as_ref(), "")
+        let result = sftp::browse_remote(&target, jump.as_ref(), "", false)
             .await
             .unwrap();
         assert_eq!(result.ancestors, ["/", "/home"]);
+        assert!(result.files.is_none());
+        let all = sftp::browse_remote(&target, jump.as_ref(), "", true)
+            .await
+            .unwrap();
+        assert_eq!(all.files.unwrap(), ["/home/fixture/report"]);
+        assert_eq!(all.directories, result.directories);
         assert_eq!(
             result.directories,
             ["/home/fixture/in box", "/home/fixture/out"]
         );
         assert!(
-            sftp::browse_remote(&target, jump.as_ref(), "/denied")
+            sftp::browse_remote(&target, jump.as_ref(), "/denied", true)
                 .await
                 .is_err()
         );
         assert!(
-            sftp::browse_remote(&target, jump.as_ref(), "/large")
+            sftp::browse_remote(&target, jump.as_ref(), "/large", true)
                 .await
                 .is_err()
         );
         if via.is_some() {
             let wrong = login.resolve(BAD_JUMP).await.unwrap();
             assert!(
-                sftp::browse_remote(&target, Some(&wrong), "")
+                sftp::browse_remote(&target, Some(&wrong), "", true)
                     .await
                     .is_err()
             );
             let bad = login.resolve(BAD_TARGET).await.unwrap();
-            assert!(sftp::browse_remote(&bad, jump.as_ref(), "").await.is_err());
+            assert!(
+                sftp::browse_remote(&bad, jump.as_ref(), "", true)
+                    .await
+                    .is_err()
+            );
         }
     }
     let tenant = DEFAULT_TENANT_ID;
