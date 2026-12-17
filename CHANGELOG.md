@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- New Discord workflows use separate bot, webhook and approval plugin nodes.
+  Draft replacement preserves legacy send behavior and pending native waits.
 - New Forgejo, GitLab and GitHub actions use Marketplace packages. Replacement
   keeps the saved API or HTTP credential and leaves inbound triggers in place.
 - New Sheets and Gmail flows use Marketplace packages. Draft replacement

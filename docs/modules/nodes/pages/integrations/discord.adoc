@@ -3,7 +3,7 @@
 
 `integration.discord` — Manage channels, messages and members, or wait for a signed response.
 
-Availability:: Built-in
+Availability:: Legacy built-in. For new flows use the xref:nodes:integrations.adoc#discord-actions[Discord bot plugin].
 Credentials:: `credential` (required): httpHeader
 Inputs:: `main`
 Outputs:: `main`

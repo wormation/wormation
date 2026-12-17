@@ -18,6 +18,30 @@ pub struct Release {
 const WP_BEARER: &str = "plugin:69d0704c86752fea4492daa06aa48ba038b2fb2b0ec6fe52c98050efad00cc31";
 pub const RELEASES: &[Release] = &[
     Release {
+        native: "integration.discord",
+        target: "tenantpkg.discord.discord.bot@0.1.0:2c8f5d8a0bff9d914457acd99edae73256c3cf1d37e0a71b7c03e42c2f61fdd8",
+        recipe: "plugin:0edc35c68b4bcc359b65379bb3afb0fb6503cabf73e3128a26bdac1395fe3fa2",
+        manifest: DISCORD_MANIFEST,
+        base: "https://discord.com",
+        service_path: false,
+    },
+    Release {
+        native: "integration.discordWebhook",
+        target: "tenantpkg.discord.discord.webhook@0.1.0:2c8f5d8a0bff9d914457acd99edae73256c3cf1d37e0a71b7c03e42c2f61fdd8",
+        recipe: "plugin:3dc01ea0d98ecd959761ca5dbcfd9c72e6a7b41331b602712ba3ef9b94cac2b9",
+        manifest: DISCORD_MANIFEST,
+        base: "https://discord.com",
+        service_path: false,
+    },
+    Release {
+        native: "integration.discordApproval",
+        target: "tenantpkg.discord.discord.approval@0.1.0:2c8f5d8a0bff9d914457acd99edae73256c3cf1d37e0a71b7c03e42c2f61fdd8",
+        recipe: "plugin:7d3ad0686f5f0e6a32905918ae44d6d0b5238225054418cb6e0e78562a047697",
+        manifest: DISCORD_MANIFEST,
+        base: "https://discord.com",
+        service_path: false,
+    },
+    Release {
         native: "integration.forgejo",
         target: "tenantpkg.forgejo.forgejo.repository@0.1.0:b7380174f35374221638c2ae81cbfabebc33dd2b51317debd55cca34ff5bd30e",
         recipe: "http",
@@ -192,6 +216,8 @@ pub struct Preview {
     pub draft_version: i64,
 }
 
+const DISCORD_MANIFEST: &str = "0042c3bcf576166f5210c83917883bd595366c20e9f1d1d7863a5de99c35c7be";
+
 pub async fn review(
     pool: &PgPool,
     registry: &Registry,
@@ -228,9 +254,12 @@ pub async fn review(
         review: String::new(),
         draft_version: flow.draft_version,
     };
-    if preview.behavior_version != 1 || !node.config.is_object() {
+    let discord_bot = release.native == "integration.discord";
+    if !(preview.behavior_version == 1 || discord_bot && preview.behavior_version == 2)
+        || !node.config.is_object()
+    {
         return Err(Error::Invalid(
-            "only native v1 configurations can be replaced".into(),
+            "unsupported native behavior version or configuration".into(),
         ));
     }
     let wordpress = release.native == "integration.wordpress";
@@ -256,8 +285,32 @@ pub async fn review(
     {
         preview.blockers.push(error);
     }
+    let signed_wait = discord_bot
+        && preview.behavior_version == 2
+        && node.config["resource"].as_str().unwrap_or("message") == "message"
+        && node.config["operation"] == "wait";
+    if release.manifest == DISCORD_MANIFEST {
+        let native = registry
+            .lookup(release.native, node.behavior_version)
+            .ok_or(Error::NotFound("native Discord behavior"))?;
+        if let Err(message) = native.check_config(&node.config) {
+            preview.blockers.push(message);
+        }
+        if discord_bot && preview.behavior_version == 1 {
+            node.config["legacySend"] = true.into();
+            preview.notes.push("Enable legacy send to retain the channel, query pairs, JSON body and response envelope. Confirm the same bot.".into());
+        } else if discord_bot && node.config.get("legacySend").is_some() {
+            preview
+                .blockers
+                .push("Remove the conflicting legacySend field before replacing a v2 node.".into());
+        }
+    }
     let operation = node.config["operation"].as_str();
     match release.native {
+        "integration.discord" if signed_wait => preview.notes.push("Keep the responder, channel and timeout. Approve signed-response. Existing waits resume on the original implementation.".into()),
+        "integration.discord" => preview.notes.push("Confirm the bot and permissions. Keep batches above 16 inputs or HTTP bodies above 2 MiB native.".into()),
+        "integration.discordWebhook" => preview.notes.push("Select a webhook credential for the same channel. Mentions remain disabled. No bot access is needed.".into()),
+        "integration.discordApproval" => preview.notes.push("Confirm the approval bot and downstream Approval node. Existing decisions and pending runs stay on their saved revisions.".into()),
         "integration.sheets" => {
             if operation == Some("append") {
                 preview.required_type = "plugin:eb4c10bc12a3b731cc2c41691c3be92b7dbc5341cb2a5f98adbcb3c38a8cf550";
@@ -464,6 +517,7 @@ pub async fn review(
           AND (NOT (operation_requests ? $2) OR
                coalesce(operation_grants -> $2::text, '[]'::jsonb) @>
                CASE WHEN $6 THEN (operation_requests -> $2::text) - 'http-alternative'::text
+                    WHEN $9 THEN (operation_requests -> $2::text) - 'signed-response'::text
                     ELSE operation_requests -> $2::text END)
           AND CASE WHEN $8 THEN $7=ANY(approved_hosts)
                    WHEN $6 THEN
@@ -481,6 +535,7 @@ pub async fn review(
     .bind(google)
     .bind(release.base.trim_start_matches("https://"))
     .bind(keep_http)
+    .bind(discord_bot && !signed_wait)
     .fetch_optional(&mut *tx)
     .await?;
     if installation.is_none() || registry.get(release.target).is_none() {

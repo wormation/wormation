@@ -223,6 +223,10 @@ Confirm mutations before sending. Closing the playground cannot undo a request.
 [#discord-webhook]
 === Send a Discord message without a bot
 
+Install https://github.com/wormation/plugin-discord[the Discord package]
+from the Marketplace on Wormation v0.34.0 or later with protocol 0.3 active.
+Approve `discord.com` and the webhook type only. Bot access is unnecessary.
+
 . In the target channel, open *Edit Channel → Integrations → Webhooks*.
   Create or select an incoming webhook and copy its URL.
 . Add *Discord Webhook* after the trigger. Choose *Create credential*,
@@ -246,11 +250,13 @@ The node does not retry. Deploy updated workers before enabling this node.
 [#discord-actions]
 === Discord channels, messages and members
 
-Deploy v2 workers before enabling versioned creation and keep them available
-while runs can resume. Existing v1 and unversioned Send nodes retain their
-generic HTTP body and result. Add a new Discord node for v2. Select the
-Discord Bot HTTP Header preset (`Authorization: Bot …`) on the exact API
-origin, normally `https://discord.com`. Copy IDs as decimal strings, never
+Use the Discord package's *Discord Bot* credential with `Bot ` followed
+by the token. Approve `signed-response` for message waits. Select
+*Preview plugin replacement* to review a native action. Legacy Send enables
+`legacySend` to retain the HTTP body and result. Keep oversized batches
+(over 16 inputs) and bodies over 2 MiB native. Existing waits finish on
+their original workers. To roll back, restore and publish the native revision.
+Copy IDs as decimal strings, never
 as JavaScript numbers. Writes can have lasting effects: on an error, check
 earlier items and any uncertain delivery before running again. A 429 gives
 the retry delay when available. The node never sleeps or retries a write.
@@ -285,6 +291,9 @@ anchor:_review_approvals_in_discord[]
 
 [#discord-approvals]
 === Review approvals in Discord
+
+Approve the `approval` operation and use a separate *Discord Approval Bot*
+credential. Keep the downstream Approval node ID when replacing a draft.
 
 On the server, set `WORMATION_DISCORD_APPLICATION_ID` and
 `WORMATION_DISCORD_INTERACTION_PUBLIC_KEY` to the application ID and

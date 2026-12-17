@@ -3,7 +3,7 @@
 
 `integration.discordApproval` — Send Approve and Reject buttons for an Approval in this run.
 
-Availability:: Built-in
+Availability:: Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_review_approvals_in_discord[Discord approval plugin].
 Credentials:: `credential` (required): httpHeader
 Inputs:: `main`
 Outputs:: `main`

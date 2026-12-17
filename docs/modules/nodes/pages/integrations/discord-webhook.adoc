@@ -3,7 +3,7 @@
 
 `integration.discordWebhook` — Send text to a Discord channel without a bot.
 
-Availability:: Built-in
+Availability:: Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_send_a_discord_message_without_a_bot[Discord webhook plugin].
 Credentials:: `credential` (required): webhookUrl
 Inputs:: `main`
 Outputs:: `main`
