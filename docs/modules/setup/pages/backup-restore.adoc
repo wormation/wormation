@@ -35,6 +35,27 @@ open old backups. Never put keys in a workflow, a backup directory or an issue.
   release. Recovery accepts up to 8 GiB, five million records and 64 MiB per
   encoded record. Transfers use 512 KiB chunks. No compression is applied.
 
+== Delete one tenant
+
+Switch to a different tenant before choosing *Delete tenant…*. Check the UUID
+and slug. The default tenant, the last tenant and tenants referenced by the
+installation sign-in configuration are protected. Pause upstream event sources
+and finish pending work. Preparation freezes writes for up to 60 minutes.
+Incoming events can fail during the freeze. External side effects remain.
+
+The server checks all credentials and flows, including drafts and archived
+flows. If both counts are zero, deletion permanently loses remaining data,
+including internal tables. Make a manual backup beforehand if needed.
+Otherwise preparation creates and verifies a fresh recovery point. Save it
+now or download it from *Backups* within seven days, even after deletion.
+
+Review the receipt or skip warning. Type the exact slug and click
+*Permanently delete tenant*. Confirmation expires after ten minutes.
+Closing the browser does not confirm. Return with the same session to resume
+or cancel. If preparation fails, check storage, keys and outstanding work
+before starting again. Recovery creates a new tenant; it never reactivates
+old endpoints. Database-backed files are removed with their tenant.
+
 == Restore one tenant
 
 . Start with external ingress blocked. Configure the matching key and private

@@ -289,6 +289,7 @@ pub async fn backup(
         sqlx::query("INSERT INTO recovery_receipts(archive_id,source_id,file_size,digest,manifest) VALUES($1,$2,$3,$4,$5)")
             .bind(op).bind(tenant).bind(size).bind(digest.as_slice()).bind(Json(&manifest)).execute(&mut *tx).await?;
         if purpose=="backup" {recovery::release(&mut tx,tenant,op).await?;}
+        else {recovery::confirmation_window(&mut tx,op).await?;}
         let path=root.join(format!("{op}.wormation-backup"));
         temp.persist_noclobber(path).map_err(|e|e.error)?;
         File::open(root)?.sync_all()?;

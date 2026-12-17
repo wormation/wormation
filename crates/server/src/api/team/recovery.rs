@@ -7,6 +7,8 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use wormation_db::{PgPool, Uuid, recovery};
 use wormation_recovery::{MAX_BYTES, Manifest, snapshot};
 use zeroize::Zeroizing;
+mod deletion;
+pub(super) use deletion::{confirm_delete, prepare_delete, preview_delete};
 
 const CHUNK: u32 = 512 * 1024;
 struct Caller {
@@ -93,7 +95,33 @@ async fn operation(pool: &PgPool, c: &Caller, id: Uuid) -> Result<pb::RecoveryOp
         sqlx::query_as("SELECT CASE WHEN expires_at<=clock_timestamp() AND phase NOT IN ('completed','cancelled','failed') THEN 'expired' ELSE phase END,
             failure_code,received,expires_at,destination_id FROM recovery_operations WHERE id=$1 AND actor_id=$2 AND session_digest=$3")
         .bind(id).bind(c.actor).bind(c.session.as_slice()).fetch_optional(pool).await.map_err(database)?.ok_or_else(missing)?;
+    let target: Option<Uuid> = sqlx::query_scalar(
+        "SELECT source_id FROM recovery_operations WHERE id=$1 AND purpose='delete'",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map_err(database)?;
+    let receipt = if target.is_some() && phase == "ready" {
+        sqlx::query_as::<_,(Json<Manifest>,i64,Vec<u8>,DateTime<Utc>)>("SELECT manifest,file_size,digest,retain_until FROM recovery_receipts WHERE archive_id=$1")
+            .bind(id).fetch_optional(pool).await.map_err(database)?.map(|(m,size,digest,until)|summary(m.0,size,digest,until.to_rfc3339()))
+    } else {
+        None
+    };
+    let skip_backup = target.is_some()
+        && phase == "ready"
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT preview ? 'skip' FROM recovery_operations WHERE id=$1 AND digest IS NULL",
+        )
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map_err(database)?
+        .unwrap_or(false);
     Ok(pb::RecoveryOperation {
+        deletion_target: target.map(|t| t.to_string()).unwrap_or_default(),
+        receipt,
+        skip_backup,
         id: id.to_string(),
         phase,
         error: error.unwrap_or_default(),
@@ -205,7 +233,13 @@ pub(super) async fn list(
     pool: &PgPool,
     req: Request<pb::ListTenantBackupsRequest>,
 ) -> Result<pb::ListTenantBackupsResponse, Status> {
-    caller(&req)?;
+    let c = caller(&req)?;
+    let mut pending_deletions = Vec::new();
+    for id in sqlx::query_scalar("SELECT id FROM recovery_operations WHERE purpose='delete' AND actor_id=$1 AND session_digest=$2
+        AND expires_at>clock_timestamp() AND phase IN ('capturing','ready')")
+        .bind(c.actor).bind(c.session.as_slice()).fetch_all(pool).await.map_err(database)? {
+        pending_deletions.push(operation(pool,&c,id).await?);
+    }
     type Receipt = (Json<Manifest>, i64, Vec<u8>, DateTime<Utc>);
     let rows: Vec<Receipt> = sqlx::query_as(
         "SELECT manifest,file_size,digest,retain_until FROM recovery_receipts
@@ -222,6 +256,7 @@ pub(super) async fn list(
         FROM recovery_reviews v JOIN tenants t ON t.id=v.subject WHERE v.activated_at IS NULL ORDER BY t.slug")
         .fetch_all(pool).await.map_err(database)?;
     Ok(pb::ListTenantBackupsResponse {
+        pending_deletions,
         reviews: reviews
             .into_iter()
             .map(

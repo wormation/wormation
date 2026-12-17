@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Installation administrators can prepare tenant deletion, download its
+  recovery point and confirm by typing the tenant slug. Only tenants with
+  zero credentials and zero flows skip backup.
 - Installation administrators can download encrypted tenant backups and
   restore them into new, inactive tenants for review.
 

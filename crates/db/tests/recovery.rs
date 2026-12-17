@@ -2,6 +2,99 @@ use wormation_db::{DEFAULT_TENANT_ID as TENANT, PgPool, Uuid, recovery};
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn deleting_table_only_tenant_preserves_identities_and_fails_closed(pool: PgPool) {
+    use wormation_db::internal_tables::{SchemaEdit, update_schema};
+    let target: Uuid =
+        sqlx::query_scalar("INSERT INTO tenants(slug,name) VALUES ('trial','Trial') RETURNING id")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let user:Uuid=sqlx::query_scalar("INSERT INTO users(tenant_id,email,password_hash) VALUES($1,'shared@example.test','unused') RETURNING id")
+        .bind(target).fetch_one(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO memberships(tenant_id,user_id,role) VALUES($1,$2,'owner'),($3,$2,'owner')",
+    )
+    .bind(target)
+    .bind(user)
+    .bind(TENANT)
+    .execute(&pool)
+    .await
+    .unwrap();
+    update_schema(
+        &pool,
+        target,
+        None,
+        None,
+        None,
+        SchemaEdit::CreateTable {
+            name: "Data".into(),
+            folder_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    sqlx::query("CREATE VIEW tenant_trial.unexpected AS SELECT 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let id = recovery::freeze(&pool, target, user, &[1; 32], true)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE recovery_operations SET phase='ready',preview='{\"skip\":\"no_credentials_or_flows\"}' WHERE id=$1")
+        .bind(id).execute(&pool).await.unwrap();
+    let remove = "SELECT remove_recovery_tenant($1,$2)";
+    assert!(
+        sqlx::query(remove)
+            .bind(target)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM internal_tables WHERE tenant_id=$1")
+            .bind(target)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        1
+    );
+    sqlx::query("DROP VIEW tenant_trial.unexpected")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(remove)
+        .bind(target)
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, Uuid>("SELECT tenant_id FROM memberships WHERE user_id=$1")
+            .bind(user)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        TENANT
+    );
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT to_regnamespace('tenant_trial') IS NULL")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    );
+    assert!(
+        sqlx::query(remove)
+            .bind(target)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .is_err()
+    );
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn freeze_drains_writers_isolates_tenants_and_fences_old_tasks(pool: PgPool) {
     let actor = Uuid::new_v4();
     let other: Uuid = sqlx::query_scalar(

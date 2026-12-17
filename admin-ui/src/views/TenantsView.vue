@@ -288,6 +288,16 @@ onUnmounted(() => controller.abort())
                 >
                   Back up
                 </Button>
+                <Button
+                  class="ml-2 text-destructive"
+                  size="sm"
+                  variant="outline"
+                  :disabled="recovery?.busy"
+                  :aria-label="`Delete tenant ${tenant.name}`"
+                  @click="recovery?.reviewDeletion(tenant.id)"
+                >
+                  Delete tenant…
+                </Button>
               </TableCell>
             </TableRow>
             <TableEmpty

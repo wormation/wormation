@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import type { PreviewTenantDeletionResponse, RecoveryOperation } from '@/gen/wormation/v1/team_pb'
+import { useAuthStore } from '@/stores/auth'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { errorMessage, teamClient } from '@/api/client'
@@ -40,13 +42,81 @@ async function run(action: () => Promise<void>) {
   } finally { busy.value = false }
 }
 function select(tenant: InstallationTenant) {
-  if (busy.value || operation.value) return
+  if (busy.value || operation.value || deletion.value) return
   selected.value = tenant
   error.value = ''
   panel.value?.scrollIntoView({ block: 'center' })
   panel.value?.focus({ preventScroll: true })
 }
-defineExpose({ select, busy })
+const auth = useAuthStore()
+const deletion = shallowRef<{tenantId: string, info: PreviewTenantDeletionResponse, op?: RecoveryOperation}>()
+const typedSlug = ref('')
+const cancelButton = ref<HTMLButtonElement>()
+const confirming = ref(false)
+function reviewDeletion(tenantId: string, pending?: RecoveryOperation) {
+  if (operation.value || selected.value || deletion.value) return
+  void run(async () => {
+    const info = await teamClient.previewTenantDeletion({tenantId}, options)
+    typedSlug.value = ''
+    deletion.value = { tenantId, info }
+    panel.value?.scrollIntoView({block:'center'})
+    if (pending) await waitForDeletion(pending)
+    await nextTick()
+    cancelButton.value?.focus()
+  })
+}
+async function prepareDeletion() {
+  if (!deletion.value) return
+  const { operation: op } = await teamClient.prepareTenantDeletion({ tenantId: deletion.value.tenantId }, options)
+  if (!op) throw new Error('Deletion preparation failed.')
+  await waitForDeletion(op)
+}
+async function waitForDeletion(initial: RecoveryOperation) {
+  operation.value = initial.id
+  if (cancelled) return cancel()
+  let op = initial
+  while (op.phase === 'capturing') {
+    status.value = 'Writes paused. Saving and verifying a fresh recovery point…'
+    await new Promise(resolve => setTimeout(resolve, 1000))
+    if (cancelled) return
+    const result = await teamClient.getRecoveryOperation({ id: op.id }, options)
+    if (cancelled) return
+    if (!result.operation) throw new Error('Preparation status unavailable.')
+    op = result.operation
+  }
+  status.value = ''
+  if (op.phase !== 'ready' || (!op.skipBackup && !op.receipt)) {
+    await cancel()
+    error.value = 'Preparation failed or expired. Check storage and start again.'
+    return
+  }
+  const info = await teamClient.previewTenantDeletion({tenantId: op.deletionTarget}, options)
+  if (cancelled) return
+  deletion.value = { tenantId: op.deletionTarget, info, op }
+  typedSlug.value = ''
+  await nextTick()
+  cancelButton.value?.focus()
+}
+function downloadReceipt() {
+  const receipt = deletion.value?.op?.receipt
+  if (receipt) void run(() => download(receipt))
+}
+async function confirmDeletion() {
+  const current = deletion.value
+  if (!current?.op || typedSlug.value !== current.info.slug || current.info.blocker) return
+  confirming.value = true
+  try {
+    const { tenantId } = await teamClient.confirmTenantDeletion({ id: current.op.id, tenantId: current.tenantId, slug: typedSlug.value, sha256: current.op.receipt?.sha256 ?? '' }, { ...options, timeoutMs: 600_000 })
+    auth.tenants = auth.tenants.filter(t => t.id !== tenantId)
+    deletion.value = undefined
+    operation.value = ''
+    typedSlug.value = ''
+    status.value = 'Tenant permanently deleted.'
+    emit('restored')
+    await load()
+  } finally { confirming.value = false }
+}
+defineExpose({ select, reviewDeletion, busy })
 async function cancel() {
   cancelled = true
   const id = operation.value
@@ -55,6 +125,9 @@ async function cancel() {
     catch (e) { error.value = errorMessage(e) }
   }
   operation.value = ''
+  deletion.value = undefined
+  typedSlug.value = ''
+  if (id) await load().catch(e => { error.value = errorMessage(e) })
   preview.value = undefined
   selected.value = undefined
   status.value = ''
@@ -185,7 +258,7 @@ onUnmounted(() => controller.abort())
       <Button
         size="sm"
         variant="outline"
-        :disabled="busy || !!operation || !!selected || !catalog?.recoveryKeyId"
+        :disabled="busy || !!operation || !!selected || !!deletion || !catalog?.recoveryKeyId"
         @click="picker?.click()"
       >
         Restore from file
@@ -201,6 +274,92 @@ onUnmounted(() => controller.abort())
     <p v-else-if="catalog">
       Configure private backup storage and a recovery key on the server.
     </p>
+    <div
+      v-if="deletion"
+      class="space-y-3 border-l-2 border-destructive pl-3"
+    >
+      <strong>Delete {{ deletion.info.name }} ({{ deletion.info.slug }})?</strong>
+      <p class="break-all">
+        {{ deletion.tenantId }}
+      </p>
+      <p>{{ deletion.info.members }} members · {{ deletion.info.credentials }} credentials · {{ deletion.info.flows }} flows · {{ deletion.info.runs }} runs · {{ deletion.info.binaryBytes.toLocaleString() }} binary bytes</p>
+      <p>Preparation pauses writes and rejects incoming events. Deletion is permanent. External actions cannot be undone. Download a verified backup within seven days to restore as a new tenant.</p>
+      <p
+        v-if="deletion.info.blocker"
+        role="alert"
+      >
+        {{ deletion.info.blocker }}
+      </p>
+      <template v-if="deletion.op">
+        <p
+          v-if="deletion.op.skipBackup"
+          class="font-medium"
+        >
+          No backup: this tenant has no credentials or flows. All tables, settings and other data will be permanently lost.
+        </p>
+        <template v-else-if="deletion.op.receipt">
+          <p class="break-all">
+            Verified {{ deletion.op.receipt.archiveId }} · {{ new Date(deletion.op.receipt.createdAt).toLocaleString() }} · {{ deletion.op.receipt.size.toLocaleString() }} bytes · retained until {{ new Date(deletion.op.receipt.retainUntil).toLocaleString() }} · SHA-256: {{ deletion.op.receipt.sha256 }}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            :disabled="busy"
+            @click="downloadReceipt"
+          >
+            Download backup
+          </Button>
+        </template>
+        <p>Confirmation expires {{ new Date(deletion.op.expiresAt).toLocaleString() }}.</p>
+        <label>Type {{ deletion.info.slug }} to confirm<Input
+          v-model="typedSlug"
+          class="max-w-xs"
+          autocomplete="off"
+          @keydown.enter.prevent
+        /></label>
+      </template>
+      <div class="flex gap-2">
+        <button
+          ref="cancelButton"
+          type="button"
+          class="rounded-md border px-3 py-1"
+          :disabled="confirming"
+          @click="cancel"
+        >
+          Cancel
+        </button>
+        <Button
+          v-if="!deletion.op"
+          size="sm"
+          :disabled="busy || !!operation || !!deletion.info.blocker"
+          @click="run(prepareDeletion)"
+        >
+          Prepare deletion
+        </Button>
+        <Button
+          v-else
+          type="button"
+          size="sm"
+          variant="destructive"
+          :disabled="busy || !!deletion.info.blocker || typedSlug !== deletion.info.slug"
+          @click="run(confirmDeletion)"
+        >
+          Permanently delete tenant
+        </Button>
+      </div>
+    </div>
+    <template v-else>
+      <Button
+        v-for="op in catalog?.pendingDeletions"
+        :key="op.id"
+        variant="outline"
+        size="sm"
+        :disabled="busy || !!operation || !!selected"
+        @click="reviewDeletion(op.deletionTarget, op)"
+      >
+        Resume deletion · {{ op.deletionTarget }}
+      </Button>
+    </template>
     <div
       v-if="selected"
       class="space-y-2 border-l-2 border-primary pl-3"
@@ -285,7 +444,7 @@ onUnmounted(() => controller.abort())
       </Button>
     </div>
     <Button
-      v-if="operation || selected"
+      v-if="!deletion && (operation || selected)"
       size="sm"
       variant="outline"
       :disabled="busy && !!preview"

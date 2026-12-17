@@ -34,7 +34,32 @@ service TeamService {
   rpc ValidateTenantBackup(ValidateTenantBackupRequest) returns (ValidateTenantBackupResponse);
   rpc ConfirmTenantRestore(ConfirmTenantRestoreRequest) returns (ConfirmTenantRestoreResponse);
   rpc ActivateRestoredTenant(ActivateRestoredTenantRequest) returns (ActivateRestoredTenantResponse);
+  rpc PreviewTenantDeletion(PreviewTenantDeletionRequest) returns (PreviewTenantDeletionResponse);
+  rpc PrepareTenantDeletion(PrepareTenantDeletionRequest) returns (PrepareTenantDeletionResponse);
+  // GetRecoveryOperation and CancelRecoveryOperation also handle deletions.
+  rpc ConfirmTenantDeletion(ConfirmTenantDeletionRequest) returns (ConfirmTenantDeletionResponse);
 }
+
+message PreviewTenantDeletionRequest { string tenant_id = 1; }
+message PreviewTenantDeletionResponse {
+  string name = 1;
+  string slug = 2;
+  uint64 members = 3;
+  uint64 credentials = 4;
+  uint64 flows = 5;
+  uint64 runs = 6;
+  uint64 binary_bytes = 7;
+  string blocker = 8;
+}
+message PrepareTenantDeletionRequest { string tenant_id = 1; }
+message PrepareTenantDeletionResponse { RecoveryOperation operation = 1; }
+message ConfirmTenantDeletionRequest {
+  string id = 1;
+  string tenant_id = 2;
+  string slug = 3;
+  string sha256 = 4;
+}
+message ConfirmTenantDeletionResponse { string tenant_id = 1; }
 
 message RecoveryOperation {
   string id = 1;
@@ -43,6 +68,9 @@ message RecoveryOperation {
   uint64 received = 4;
   string expires_at = 5;
   string destination_id = 6;
+  string deletion_target = 7;
+  bool skip_backup = 8;
+  TenantBackup receipt = 9;
 }
 message TenantBackup {
   string archive_id = 1;
@@ -71,6 +99,7 @@ message ListTenantBackupsResponse {
   string recovery_key_id = 4;
   uint32 retention_days = 5;
   repeated TenantRecoveryReview reviews = 6;
+  repeated RecoveryOperation pending_deletions = 7;
 }
 message TenantRecoveryReview {
   string tenant_id = 1;

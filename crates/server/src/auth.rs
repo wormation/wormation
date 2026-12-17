@@ -40,6 +40,9 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.TeamService/AcceptInvitation" => session,
         "/wormation.v1.TeamService/CreateTenant"
         | "/wormation.v1.TeamService/StartTenantBackup"
+        | "/wormation.v1.TeamService/PreviewTenantDeletion"
+        | "/wormation.v1.TeamService/PrepareTenantDeletion"
+        | "/wormation.v1.TeamService/ConfirmTenantDeletion"
         | "/wormation.v1.TeamService/GetRecoveryOperation"
         | "/wormation.v1.TeamService/CancelRecoveryOperation"
         | "/wormation.v1.TeamService/ListTenantBackups"
@@ -649,6 +652,9 @@ mod tests {
         let paths = [
             "/wormation.v1.TeamService/CreateTenant",
             "/wormation.v1.TeamService/StartTenantBackup",
+            "/wormation.v1.TeamService/PreviewTenantDeletion",
+            "/wormation.v1.TeamService/PrepareTenantDeletion",
+            "/wormation.v1.TeamService/ConfirmTenantDeletion",
             "/wormation.v1.TeamService/GetRecoveryOperation",
             "/wormation.v1.TeamService/CancelRecoveryOperation",
             "/wormation.v1.TeamService/ListTenantBackups",

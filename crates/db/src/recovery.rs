@@ -27,7 +27,8 @@ pub async fn freeze(
     let op = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO recovery_operations(id,source_id,actor_id,session_digest,purpose,phase,expires_at)
-         VALUES($1,$2,$3,$4,$5,'capturing',clock_timestamp()+interval '15 minutes')",
+         VALUES($1,$2,$3,$4,$5,'capturing',clock_timestamp()+
+            CASE WHEN $5='delete' THEN interval '60 minutes' ELSE interval '15 minutes' END)",
     )
     .bind(op).bind(tenant).bind(actor).bind(session_digest.as_slice())
     .bind(if deletion { "delete" } else { "backup" })
@@ -41,7 +42,18 @@ pub async fn freeze(
         return Err(GateError::Busy);
     }
     // Take a fresh statement snapshot *after* draining pre-existing writers.
-    let pending: Option<String> = sqlx::query_scalar(
+    if let Some(reason) = pending(&mut tx, tenant).await? {
+        return Err(GateError::Pending(reason));
+    }
+    tx.commit().await?;
+    Ok(op)
+}
+
+pub async fn pending(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
         "SELECT CASE
          WHEN EXISTS (SELECT FROM recovery_reseal WHERE subject=$1) THEN 'credential recovery'
          WHEN EXISTS (SELECT FROM runs WHERE tenant_id=$1 AND status IN ('queued','running','waiting')) THEN 'runs'
@@ -54,12 +66,18 @@ pub async fn freeze(
               AND (expires_at>now() OR lease_until>now())) THEN 'plugin downloads'
          WHEN EXISTS (SELECT FROM trigger_registrations WHERE tenant_id=$1 AND poll_lease_until>now()) THEN 'trigger polling'
          END",
-    ).bind(tenant).fetch_one(&mut *tx).await?;
-    if let Some(reason) = pending {
-        return Err(GateError::Pending(reason));
-    }
-    tx.commit().await?;
-    Ok(op)
+    ).bind(tenant).fetch_one(&mut **tx).await
+}
+
+pub async fn confirmation_window(
+    tx: &mut Transaction<'_, Postgres>,
+    op: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("WITH ready AS (UPDATE recovery_operations SET expires_at=clock_timestamp()+interval '10 minutes'
+        WHERE id=$1 AND phase='ready' AND purpose='delete' AND expires_at>clock_timestamp() RETURNING expires_at)
+        UPDATE recovery_gates SET deadline=ready.expires_at FROM ready WHERE operation=$1 RETURNING subject")
+        .bind(op).fetch_one(&mut **tx).await?;
+    Ok(())
 }
 
 /// Require a live fence in the transaction publishing a receipt or deleting data.

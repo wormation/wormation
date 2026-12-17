@@ -277,6 +277,30 @@ impl TeamService for TeamApi {
             .map(Response::new)
     }
 
+    async fn preview_tenant_deletion(
+        &self,
+        req: Request<pb::PreviewTenantDeletionRequest>,
+    ) -> Result<Response<pb::PreviewTenantDeletionResponse>, Status> {
+        recovery::preview_delete(&self.0.pool, req)
+            .await
+            .map(Response::new)
+    }
+    async fn prepare_tenant_deletion(
+        &self,
+        req: Request<pb::PrepareTenantDeletionRequest>,
+    ) -> Result<Response<pb::PrepareTenantDeletionResponse>, Status> {
+        recovery::prepare_delete(&self.0.pool, req)
+            .await
+            .map(Response::new)
+    }
+    async fn confirm_tenant_deletion(
+        &self,
+        req: Request<pb::ConfirmTenantDeletionRequest>,
+    ) -> Result<Response<pb::ConfirmTenantDeletionResponse>, Status> {
+        recovery::confirm_delete(&self.0.pool, req)
+            .await
+            .map(Response::new)
+    }
     async fn start_tenant_backup(
         &self,
         req: Request<pb::StartTenantBackupRequest>,
