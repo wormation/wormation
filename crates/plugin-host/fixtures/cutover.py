@@ -93,6 +93,14 @@ def rehearse(tmp, cid, port, template):
             raise RuntimeError(f"{method}: {result.stderr[:400]}")
         return {} if method.endswith("WatchRun") else json.loads(result.stdout or "{}")
 
+    @contextmanager
+    def worker(db):
+        with process(WORKER, env, tmp) as child:
+            ready(lambda: sql("SELECT EXISTS (SELECT FROM worker_registrations "
+                              "WHERE NOT stopped AND last_seen_at > now() - interval '30 seconds')",
+                              db) == "t", child)
+            yield
+
     def login(server):
         nonlocal token
         token = ""
@@ -144,7 +152,7 @@ def rehearse(tmp, cid, port, template):
     sql("SELECT activate_plugin_protocol_v3()")
     with process(SERVER, env, tmp) as server:
         login(server)
-        with process(WORKER, env, tmp):
+        with worker("postgres"):
             new = install(clock)
             execute(old)
             execute(new, clock=True)
@@ -155,6 +163,15 @@ def rehearse(tmp, cid, port, template):
                 subprocess.run([sys.executable, ROOT.parent / "plugin-release-action/check_release.py",
                                 "wormation/" + repo, tag, "--wormation", ROOT, "--url", url],
                                env={**os.environ, "TEST_WORMATION_TOKEN": token}, check=True, timeout=360)
+            other = call("TeamService/CreateTenant", name="Second", slug="second")["tenantId"]
+            user = call("TeamService/SwitchTenant", tenantId=other)["user"]
+            assert user["tenantId"] == other
+            assert not call("PluginService/ListPlugins").get("plugins")
+            assert install(clock) == new
+            execute(new, clock=True)
+            installed, = call("PluginService/ListPlugins")["plugins"]
+            assert installed["kinds"] == [new]
+            print("Second tenant required its own installation of the same pin")
     sql("CREATE DATABASE restored")
     cmd("docker", "exec", "-i", cid, "pg_restore", "-U", "postgres",
         "--exit-on-error", "-d", "restored", input=backup)
@@ -163,7 +180,7 @@ def rehearse(tmp, cid, port, template):
     with process(SERVER, env, tmp) as server:
         login(server)
         install(clock, blocked=True)
-        with process(WORKER, env, tmp):
+        with worker("restored"):
             execute(old)
     print("Pre-activation backup restored; legacy pin executable, 0.3 admission closed")
 
