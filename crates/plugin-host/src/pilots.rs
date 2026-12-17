@@ -341,11 +341,29 @@ async fn installed_operations_use_the_claim_and_resume_once(pool: PgPool) {
         panic!()
     };
     assert_eq!(reply["main"], [json!({"status":200})]);
+    // The provider echoed the authorization value. Check the actual metrics
+    // exposition and the package metadata returned to administrators.
+    use http_body_util::BodyExt;
+    let metrics = wormation_observability::metrics::render(&pool, None, true)
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    let metrics = std::str::from_utf8(&metrics).unwrap();
+    assert!(metrics.contains("wormation_plugin_work_total{"));
+    let summary = package.summary().to_string();
+    for surface in [metrics, &summary] {
+        assert!(!surface.contains(TOKEN));
+        assert!(!surface.contains(&account.id.to_string()));
+    }
     let trace = std::mem::take(&mut *SCOPED.lock().unwrap());
     assert_eq!(trace.len(), 3);
     let (tenant, button, approve) =
         parse_button_id(trace[2]["actions"][0].as_str().unwrap()).unwrap();
     assert!(approve && tenant == TENANT);
+    assert!(!metrics.contains(&button.to_string()));
+    assert!(!summary.contains(&button.to_string()));
     assert_eq!(
         parse_button_id(trace[2]["actions"][1].as_str().unwrap()),
         Some((tenant, button, false))
