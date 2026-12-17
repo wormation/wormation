@@ -269,6 +269,23 @@ to a hex public key on the server. Authors can add `--signing-key <seed-file>` t
 `plugin pack`. The signature covers the manifest and component digest. The server
 rejects unsigned bundles when a trusted key is configured.
 
+== Review pinned nodes after enabling a release
+
+Enabling a release leaves existing flows pinned. Open the flow editor and choose
+*Review plugin upgrades*, or start from one plugin node's version switch.
+Check the source, version and digest. Select up to 100 nodes for one installed
+release. An older version can be selected explicitly. Missing exports cannot
+be mapped automatically.
+
+Choose *Review selection*. Correct required fields in the temporary JSON,
+or deselect nodes with incompatible connections. Ask an administrator to
+approve credential reuse in *Manage capabilities* if needed.
+*Apply to draft* rechecks the selection and updates it as one undoable edit.
+Cancel discards the temporary changes. Test sample inputs, downstream
+expressions and error paths before publishing. Retain the old installation
+and grants for paused runs and rollback. To roll back a publication, restore
+the previous revision, test it and publish it again.
+
 == Remove an unused version
 
 Choose the trash icon on the exact version to inspect drafts, publications,

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Review installed plugin upgrades for selected draft nodes in the editor or MCP, with optional Flow Assistant field mappings. Existing publications stay pinned.
+
 ### Changed
 
 - New Discord workflows use separate bot, webhook and approval plugin nodes.

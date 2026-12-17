@@ -165,6 +165,14 @@ confirm the connection.
 
 == Work with flows and runs
 
+To upgrade installed plugin nodes, call `review_plugin_upgrade` with `flow_id`
+and `draft_version` to list candidates. Repeat with a `selection` containing
+`node_id`, exact `source` and `target` types and optionally the complete
+target `config` per node. Check diagnostics with the author. Pass that same
+`request` and returned `review` digest to `apply_plugin_upgrade` with flow
+read/write and credential read scopes. A stale review requires another preview.
+The result is a saved draft; testing and publication are separate.
+
 The tools below are the common starting points; they are not the full catalog. Call
 `tools/list` to discover every tool the server exposes, and the
 `wormation://node-types/\{type}` resource for one node type's full schema.

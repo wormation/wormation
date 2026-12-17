@@ -279,6 +279,7 @@ impl AssistantService for AssistantApi {
             Ok(pb::AssistantPurpose::Explain) => Purpose::Explain,
             Ok(pb::AssistantPurpose::Expression) => Purpose::Expression,
             Ok(pb::AssistantPurpose::Configure) => Purpose::Configure,
+            Ok(pb::AssistantPurpose::PluginUpgrade) => Purpose::PluginUpgrade,
             _ => return Err(Status::invalid_argument("select an assistant purpose")),
         };
         let allow_patch = matches!(purpose, Purpose::Edit | Purpose::Configure);
@@ -322,22 +323,31 @@ impl AssistantService for AssistantApi {
             .collect();
         let draft_hash = snapshot_hash(&base.name, &draft);
         let registry = self.state.tenant_nodes(tenant, None).await?;
-        let prompt = plan::prompt(
-            &registry,
-            &plan::Request {
-                purpose,
-                prompt: input.prompt,
-                name: base.name.clone(),
-                draft: if explain && run.is_some() {
-                    FlowDefinition::default()
-                } else {
-                    draft.clone()
+        let prompt = if matches!(purpose, Purpose::PluginUpgrade) {
+            let pins = input
+                .upgrades
+                .iter()
+                .map(|s| (s.source.as_str(), s.target.as_str()))
+                .collect::<Vec<_>>();
+            plan::upgrade_prompt(&registry, &pins)
+        } else {
+            plan::prompt(
+                &registry,
+                &plan::Request {
+                    purpose,
+                    prompt: input.prompt,
+                    name: base.name.clone(),
+                    draft: if explain && run.is_some() {
+                        FlowDefinition::default()
+                    } else {
+                        draft.clone()
+                    },
+                    run,
+                    documentation: docs,
+                    history,
                 },
-                run,
-                documentation: docs,
-                history,
-            },
-        )
+            )
+        }
         .map_err(|error| Status::invalid_argument(error.to_string()))?;
         let submission = jobs::submit(
             pool,

@@ -27,6 +27,7 @@ service FlowService {
   rpc CreateFlow(CreateFlowRequest) returns (CreateFlowResponse);
   rpc SaveFlow(SaveFlowRequest) returns (SaveFlowResponse);
   rpc ReviewPluginReplacement(ReviewPluginReplacementRequest) returns (ReviewPluginReplacementResponse);
+  rpc ReviewPluginUpgrade(ReviewPluginUpgradeRequest) returns (ReviewPluginUpgradeResponse);
   // Compatibility alias for ArchiveFlow.
   rpc DeleteFlow(DeleteFlowRequest) returns (DeleteFlowResponse);
   rpc ArchiveFlow(ArchiveFlowRequest) returns (ArchiveFlowResponse);
@@ -809,6 +810,40 @@ message SaveFlowResponse {
   repeated string warnings = 2;
 }
 
+message ReviewPluginUpgradeRequest {
+  Flow flow = 1;
+  repeated PluginUpgradeSelection selection = 2;
+}
+message PluginUpgradeSelection {
+  string node_id = 1;
+  string source = 2;
+  string target = 3;
+  optional string config_json = 4;
+}
+message PluginUpgradeCandidate {
+  string node_id = 1;
+  string source = 2;
+  string package = 3;
+  string version = 4;
+  string target = 5;
+  string target_version = 6;
+  bool enabled = 7;
+  bool recommended = 8;
+  string origin = 9;
+  string target_origin = 10;
+}
+message PluginUpgradeDiagnostic {
+  string node_id = 1;
+  string status = 2;
+  repeated string reasons = 3;
+  repeated string changes = 4;
+}
+message ReviewPluginUpgradeResponse {
+  repeated PluginUpgradeCandidate candidates = 1;
+  repeated PluginUpgradeDiagnostic diagnostics = 2;
+  repeated PluginUpgradeSelection patch = 3;
+  string review = 4;
+}
 message ReviewPluginReplacementRequest {
   string flow_id = 1;
   string node_id = 2;
