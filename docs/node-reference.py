@@ -19,8 +19,8 @@ for file in sorted(fixtures.glob('*.json')):
 
 availability = {
     'integration.discord': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#discord-actions[Discord bot plugin].',
-    'integration.discordWebhook': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_send_a_discord_message_without_a_bot[Discord webhook plugin].',
-    'integration.discordApproval': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_review_approvals_in_discord[Discord approval plugin].',
+    'integration.discordWebhook': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#discord-webhook[Discord webhook plugin].',
+    'integration.discordApproval': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#discord-approvals[Discord approval plugin].',
     'integration.forgejo': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_forge_actions[Forgejo plugin].',
     'integration.github': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_forge_actions[GitHub plugin].',
     'integration.gitlab': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_forge_actions[GitLab plugin].',
