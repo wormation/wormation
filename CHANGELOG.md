@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- Newly issued API tokens use the `wmt_` prefix. Existing `rmt_` tokens
+  continue to work without rotation.
+
 ## [0.37.0] - 2026-12-17
 
 ### Added

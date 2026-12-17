@@ -41,7 +41,7 @@ pub async fn legacy(
 ) -> Result<Response, StatusCode> {
     let supplied =
         credential_header(request.headers(), "Bearer").ok_or(StatusCode::UNAUTHORIZED)?;
-    let (tenant, digest) = if supplied.starts_with(wormation_auth::api_tokens::PREFIX) {
+    let (tenant, digest) = if wormation_auth::api_tokens::has_api_token_prefix(supplied) {
         let principal = wormation_auth::api_tokens::authenticate(&state.pool, supplied)
             .await
             .map_err(|error| {

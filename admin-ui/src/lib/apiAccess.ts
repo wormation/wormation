@@ -237,7 +237,7 @@ console.log(await flows.listFlows({}))`,
           file: 'Terminal',
           hint: 'Install once with cargo install --locked --path crates/cli from a Wormation checkout.',
           code: `export WORMATION_URL=${origin}
-export WORMATION_API_TOKEN=rmt_…
+export WORMATION_API_TOKEN=wmt_…
 
 wormationctl whoami
 wormationctl flow find 'order intake'

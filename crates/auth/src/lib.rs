@@ -332,7 +332,7 @@ pub async fn authenticate_cookie(
 
 /// Resolves a bearer token to its user and extends the session.
 pub async fn authenticate(pool: &PgPool, token: &str) -> Result<Option<Principal>> {
-    if token.starts_with(api_tokens::PREFIX) {
+    if api_tokens::has_api_token_prefix(token) {
         return api_tokens::authenticate(pool, token).await;
     }
     if token.len() != 64 {

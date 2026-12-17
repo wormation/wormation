@@ -9,8 +9,9 @@ the editor.
 
 Sign in to the Admin UI and open *API tokens* from the account menu.
 Create a personal or service token, select its scopes, and set an expiry if appropriate.
-Copy the `rmt_…` value from the create dialog; the server stores only a hash and cannot
-display the value again. Revocation applies to new requests.
+Copy the `wmt_…` value from the create dialog; the server stores only a hash and cannot
+display the value again. Existing `rmt_…` tokens remain valid with their original
+prefix until expiry or revocation. Revocation applies to new requests.
 
 [cols="1,3",options="header"]
 |===

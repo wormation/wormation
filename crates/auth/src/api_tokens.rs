@@ -5,7 +5,18 @@ use wormation_db::{PgPool, Uuid, api_tokens};
 
 use crate::{AuthError, Principal, Result, token_hash};
 
-pub const PREFIX: &str = "rmt_";
+pub const PREFIX: &str = "wmt_";
+const LEGACY_PREFIX: &str = "rmt_";
+
+pub fn has_api_token_prefix(token: &str) -> bool {
+    token_payload(token).is_some()
+}
+
+fn token_payload(token: &str) -> Option<&str> {
+    token
+        .strip_prefix(PREFIX)
+        .or_else(|| token.strip_prefix(LEGACY_PREFIX))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Ord, PartialOrd)]
 pub enum Scope {
@@ -149,7 +160,7 @@ pub async fn authenticate_for(
     token: &str,
     resource: Option<&str>,
 ) -> Result<Option<Principal>> {
-    let Some(value) = token.strip_prefix(PREFIX) else {
+    let Some(value) = token_payload(token) else {
         return Ok(None);
     };
     if value.len() != 43 || !value.bytes().all(|byte| byte.is_ascii_alphanumeric()) {

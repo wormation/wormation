@@ -272,7 +272,8 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     )
     .await
     .unwrap();
-    let (reader, _) = api_tokens::issue(
+    assert!(writer.starts_with("wmt_"));
+    let (reader, reader_record) = api_tokens::issue(
         &pool,
         &other,
         "service reader",
@@ -282,6 +283,29 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     )
     .await
     .unwrap();
+    assert!(reader.starts_with("wmt_"));
+    // Simulate a service token stored before the prefix change. Exercise it
+    // through both bearer authentication and the MCP reader below.
+    let legacy = reader.replacen("wmt_", "rmt_", 1);
+    sqlx::query("UPDATE api_tokens SET token_hash=$1 WHERE tenant_id=$2 AND id=$3")
+        .bind(wormation_auth::token_hash(&legacy))
+        .bind(other.tenant_id)
+        .bind(reader_record.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        wormation_auth::authenticate(&pool, &reader)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        wormation_auth::authenticate(&pool, &legacy)
+            .await
+            .unwrap()
+            .is_some()
+    );
     let (admin, _) = api_tokens::issue(
         &pool,
         &owner,
@@ -311,7 +335,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         )
     };
     let writer_client = ().serve(transport(writer.clone())).await.unwrap();
-    let reader_client = ().serve(transport(reader)).await.unwrap();
+    let reader_client = ().serve(transport(legacy)).await.unwrap();
     let example: Value = serde_json::from_str(include_str!(
         "../../../examples/node-smoke-tests/fixtures/49-map-fields-v2.json"
     ))
