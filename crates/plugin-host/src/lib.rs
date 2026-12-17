@@ -26,6 +26,7 @@ mod bindings;
 pub mod cli;
 #[cfg(all(feature = "plugin-dev-links", debug_assertions))]
 pub mod dev;
+pub mod directories;
 mod extended;
 mod http;
 pub mod icon;

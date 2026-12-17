@@ -7,6 +7,19 @@ Use a trusted project checkout on the *server* and a development database.
 Only debug servers built with `plugin-dev-links` support links.
 `just dev` and `just server` enable the feature; release builds and the Docker stack do not.
 Set `WORMATION_PLUGIN_DEV_LINKS=true` in `.env` or the server environment and restart once.
+
+To browse projects, also set `WORMATION_PLUGIN_DEV_BROWSE_ROOTS` to an OS
+path list (`:` on Unix, `;` on Windows). For example, mount `./plugins:/projects:ro`
+on the server and set `WORMATION_PLUGIN_DEV_BROWSE_ROOTS=/projects`.
+Use absolute local directories without symlinks, never filesystem roots.
+Only administrators can list directories, including through the
+`browse_dev_plugin_directories` MCP tool. Omit `path` to list roots.
+Files and symlinks are hidden. Scans stop at 1,000 entries.
+
+In *Add plugin directory*, choose *Browse…*, open the project and choose
+*Use this directory*. Only *Save directory* validates and links the project.
+If browsing is unavailable or the project is outside those roots, enter its
+absolute server path manually. The roots restrict listing only.
 The switch defaults to off. Use the same setting and project paths on every server replica.
 An amber dot on the account avatar indicates *Dev Mode*. Administrators can select the dot or *Dev Mode* in the account menu to open *Linked directories*.
 

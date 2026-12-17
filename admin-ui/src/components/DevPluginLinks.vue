@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import type { DevPlugin } from '@/gen/wormation/v1/plugin_pb'
+import DirectoryPicker from './DirectoryPicker.vue'
+import { ServerDirectoryProvider } from './ServerDirectoryProvider'
 
 const props = defineProps<{ manage: boolean }>()
 const route = useRoute()
@@ -17,6 +19,8 @@ watch([section, () => props.manage, () => route.hash], ([element, manage, hash])
 const emit = defineEmits<{ present: [boolean] }>()
 const links = ref<DevPlugin[]>([])
 const path = ref('')
+const picker = ref<InstanceType<typeof DirectoryPicker>>()
+const browsing = ref(false)
 const componentPath = ref('')
 const hosts = ref('')
 const adding = ref(false)
@@ -34,6 +38,7 @@ watch([path, componentPath, hosts], () => { saveError.value = '' })
 function setAdding(open: boolean) {
   if (busy.value) return
   path.value = ''
+  browsing.value = false
   componentPath.value = ''
   hosts.value = ''
   saveError.value = ''
@@ -81,7 +86,7 @@ async function act(action: () => Promise<unknown>) {
   }
 }
 async function link() {
-  if (busy.value || !path.value || pathError.value) return
+  if (busy.value || browsing.value || !path.value || pathError.value) return
   busy.value = true
   saveError.value = ''
   try {
@@ -130,6 +135,7 @@ async function link() {
         <DialogContent
           class="max-h-[90dvh] overflow-y-auto"
           :show-close-button="!busy"
+          @escape-key-down="browsing && ($event.preventDefault(), picker?.cancel())"
         >
           <DialogHeader>
             <DialogTitle>Add plugin directory</DialogTitle>
@@ -139,16 +145,17 @@ async function link() {
             class="space-y-4 text-sm"
             @submit.prevent="link"
           >
-            <label class="block space-y-1.5">Project directory on the server
-              <Input
-                v-model.trim="path"
-                required
-                :disabled="busy"
-                :aria-invalid="!!pathError"
-                :aria-describedby="pathError ? 'plugin-path-error' : undefined"
-                placeholder="/absolute/path/to/plugin-adobe-commerce"
-              />
-            </label>
+            <DirectoryPicker
+              ref="picker"
+              v-model.trim="path"
+              v-model:browsing="browsing"
+              :provider="ServerDirectoryProvider"
+              label="Project directory on the server"
+              required
+              :disabled="busy"
+              :error-id="pathError ? 'plugin-path-error' : undefined"
+              placeholder="/absolute/path/to/plugin-adobe-commerce"
+            />
             <p
               v-if="pathError"
               id="plugin-path-error"
@@ -199,7 +206,7 @@ async function link() {
               </Button>
               <Button
                 type="submit"
-                :disabled="busy || !path || !!pathError"
+                :disabled="busy || browsing || !path || !!pathError"
               >
                 {{ busy ? 'Validating…' : 'Save directory' }}
               </Button>
