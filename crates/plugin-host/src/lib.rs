@@ -459,6 +459,7 @@ fn guests_see_connection_data_but_never_the_credential_selection() {
 }
 
 struct GrantedBinding {
+    http_origin: Option<String>,
     pool: wormation_db::PgPool,
     tenant: wormation_db::Uuid,
     /// Bound credential type IDs and whether each is currently approved.
@@ -482,6 +483,53 @@ struct ComponentNode {
 }
 
 impl ComponentNode {
+    /// Decide before resolving any OAuth or external secrets. Provider IDs
+    /// always take the version-specific link path, even after revocation.
+    async fn uses_http_alternative(&self, id: wormation_db::Uuid) -> Result<bool, NodeError> {
+        let Some(origin) = self.binding.as_ref().and_then(|b| b.http_origin.as_ref()) else {
+            return Ok(false);
+        };
+        let Some((pool, tenant, installation)) = &self.installation else {
+            return Err(NodeError::Config(
+                "HTTP alternatives require installation".into(),
+            ));
+        };
+        let address = wormation_credentials::Address {
+            tenant: *tenant,
+            credential: id,
+        };
+        let meta = wormation_db::credentials::get(pool, address)
+            .await
+            .map_err(|_| NodeError::Execution("could not check credential type".into()))?
+            .ok_or_else(|| NodeError::Config("missing credential".into()))?;
+        if meta.kind.starts_with("plugin:") {
+            return Ok(false);
+        }
+        let grant = wormation_db::plugin_network::for_request(
+            pool,
+            *tenant,
+            *installation,
+            Some(id),
+            None,
+            Some(&self.descriptor.kind),
+        )
+        .await
+        .map_err(|_| NodeError::Execution("could not validate HTTP alternative".into()))?;
+        if !wormation_nodes::HTTP_CREDENTIALS.contains(&meta.kind.as_str())
+            || meta.public_meta.get("origin") != Some(origin)
+            || grant.is_none_or(|(hosts, _)| {
+                !hosts
+                    .iter()
+                    .any(|h| origin.strip_prefix("https://") == Some(h.as_str()))
+            })
+        {
+            return Err(NodeError::Config(
+                "approve HTTP alternative and select a matching origin".into(),
+            ));
+        }
+        Ok(true)
+    }
+
     /// The node config as the guest sees it: the host-owned `credential`
     /// selection is replaced by the public connection data of an exposed
     /// credential type (plan 182), or removed.
@@ -593,6 +641,11 @@ impl Node for ComponentNode {
                 ));
             }
             for operation in policy.operations() {
+                // This optional grant is checked only when the selected ID
+                // is a native HTTP credential, never for a provider account.
+                if operation == "http-alternative" {
+                    continue;
+                }
                 if !wormation_db::plugin_network::active_invocation(
                     pool,
                     *tenant,
@@ -614,6 +667,7 @@ impl Node for ComponentNode {
         // the approved hosts for this execution only.
         let mut credential_host = None;
         let mut recipe_id = None;
+        let mut http_alternative = false;
         // Public connection data for exposed plugin credential types.
         let mut connection = None;
         let credential = if self.credential || self.binding.is_some() {
@@ -629,7 +683,8 @@ impl Node for ComponentNode {
                         .map_err(|_| NodeError::Config("select a valid HTTP credential".into()))?;
                     // Check the link and current grant before resolving: an
                     // OAuth type exchanges its client secret during resolve.
-                    let grant = match &self.binding {
+                    http_alternative = self.uses_http_alternative(id).await?;
+                    let grant = match self.binding.as_ref().filter(|_| !http_alternative) {
                         Some(binding) => {
                             // The selected credential decides which bound type applies.
                             let mut recipe = None;
@@ -713,6 +768,13 @@ impl Node for ComponentNode {
                             connection = Some(definition.projection(&resolved, &origin));
                         }
                         resolved = http;
+                    } else if http_alternative {
+                        if !wormation_nodes::HTTP_CREDENTIALS.contains(&resolved.kind.as_str())
+                            || resolved.public.get("origin")
+                                != self.binding.as_ref().and_then(|b| b.http_origin.as_ref())
+                        {
+                            return Err(NodeError::Config("incompatible HTTP credential".into()));
+                        }
                     } else if !descriptor.credentials.iter().any(|field| {
                         field.field == "credential" && field.types.contains(&resolved.kind.as_str())
                     }) {
@@ -758,6 +820,7 @@ impl Node for ComponentNode {
                         .as_ref()
                         .and_then(|_| ctx.config["credential"].as_str()?.parse().ok()),
                     recipe: recipe_id,
+                    http_alternative,
                     forge_operation: self
                         .policy
                         .as_ref()

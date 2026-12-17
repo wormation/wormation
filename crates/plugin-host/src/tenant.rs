@@ -386,6 +386,33 @@ impl Manifest {
         // `required` must agree for all bindings of a kind.
         let mut bound = HashSet::new();
         for (kind, policy) in &self.execution {
+            if policy.requires.contains("http-alternative") {
+                let mut origins = BTreeSet::new();
+                for b in self
+                    .credential_bindings
+                    .iter()
+                    .filter(|b| b.kinds.contains(kind))
+                {
+                    let def = self
+                        .credential_types
+                        .iter()
+                        .find(|d| d.id == b.local_id)
+                        .context("missing provider credential type")?;
+                    ensure!(
+                        b.required && def.requires_consent(),
+                        "HTTP alternatives require mandatory consent bindings"
+                    );
+                    origins.insert(
+                        def.origin
+                            .as_deref()
+                            .context("missing fixed provider origin")?,
+                    );
+                }
+                ensure!(
+                    self.requires_provider.is_some() && origins.len() == 1,
+                    "HTTP alternatives require one fixed provider origin"
+                );
+            }
             ensure!(
                 self.http_credential || !policy.requires.contains("required-http-credential"),
                 "required-http-credential needs http_credential"
@@ -574,6 +601,22 @@ fn provider_pin_covers_types_and_destinations_but_not_consumer_bindings() {
         m
     };
     let mut orders = consumer("orders");
+    let mut invalid_alternative = consumer("mixed");
+    invalid_alternative.protocol = Some("0.3.0".into());
+    invalid_alternative.execution.insert(
+        "mixed.list".into(),
+        super::extended::Policy {
+            automatic_retry: false,
+            requires: ["http".to_owned(), "http-alternative".to_owned()].into(),
+        },
+    );
+    assert!(
+        invalid_alternative
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("mandatory consent")
+    );
     let mut products = consumer("products");
     assert_eq!(provider().recipes(&[1; 32]).len(), 2);
     let recipes = orders.recipes(&[1; 32]);
@@ -1304,7 +1347,11 @@ fn bind_credential(
             )
         })
         .collect();
-    let approved = types.iter().any(|(_, approved)| *approved);
+    let alternative = version
+        .operation_grants
+        .get::<str>(descriptor.kind.as_ref())
+        .is_some_and(|grants| grants.contains("http-alternative"));
+    let approved = alternative || types.iter().any(|(_, approved)| *approved);
     descriptor.credentials = if required {
         &[CredentialField {
             field: "credential",
@@ -1321,7 +1368,8 @@ fn bind_credential(
     let credential_origin = bound.iter().any(|(_, d, _)| d.credential_origin());
     descriptor.config_schema["pluginCredential"] = json!({
         "type": first_id,
-        "types": types.iter().map(|(id, _)| id).collect::<Vec<_>>(),
+        "types": types.iter().map(|(id, _)| id.as_str())
+            .chain(HTTP_CREDENTIALS.iter().copied().filter(|_| alternative)).collect::<Vec<_>>(),
         "package": version.package, "version": version.version,
         "origin": first.origin.clone().unwrap_or_default(),
         "hosts": if credential_origin { version.approved_hosts.clone() } else { Vec::new() },
@@ -1339,6 +1387,7 @@ fn bind_credential(
         }));
     }
     Some(super::GrantedBinding {
+        http_origin: first.origin.clone().filter(|_| alternative),
         pool: pool.clone(),
         tenant,
         types,

@@ -2,5 +2,5 @@ apiVersion: v2
 name: wormation
 description: Wormation API, workers, and Admin UI using an existing PostgreSQL database
 type: application
-version: 0.32.0
-appVersion: "0.32.0"
+version: 0.33.0
+appVersion: "0.33.0"

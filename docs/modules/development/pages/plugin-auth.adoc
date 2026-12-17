@@ -228,6 +228,16 @@ policy requirement return `{status, headers, binary: {id, size}}` from
 `download` instead of `{id, size}`. The host rejects partial replies and
 redacts reflected credentials in the headers. The bytes stay in run storage.
 
+An HTTP node with required authorization-code bindings from one pinned
+provider at a single fixed origin can also declare `httpAlternative: true`
+and `http-alternative` in its execution requirements. Leave `http_credential`
+off. Approving this operation for the installed kind permits selection of
+an existing HTTP credential at that origin. The host checks its type and
+origin before resolution and verifies the grant again before sending.
+Leave the operation unchecked to require a linked provider account.
+The host always checks provider links and OAuth routes for provider accounts;
+the HTTP alternative cannot authorize a missing or revoked link.
+
 For batched HTTP, `httpBodyMiB: 10` and `http-body-10m` raise the installed
 guest request and response ceilings from 2 to 10 MiB. Set the request's
 response limit explicitly. Memory, input, output and deadline budgets still apply.

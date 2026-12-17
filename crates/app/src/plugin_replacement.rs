@@ -18,6 +18,46 @@ pub struct Release {
 const WP_BEARER: &str = "plugin:69d0704c86752fea4492daa06aa48ba038b2fb2b0ec6fe52c98050efad00cc31";
 pub const RELEASES: &[Release] = &[
     Release {
+        native: "integration.telegram",
+        target: "tenantpkg.telegram.telegram.messages@0.1.0:839025f1f69d63ebfe634d1d6bca744b6c6a8a63d66fa056588f2a2b28b91eaf",
+        recipe: "plugin:e1e18df73628299a17fe5b0ea1ffa10c7ef99238e0c2daf4e7dcabdcf6e771b8",
+        manifest: "6c2b98521475e592fbac95392e6867f53d610b275d5634862f80ab64707d56c0",
+        base: "https://api.telegram.org",
+        service_path: false,
+    },
+    Release {
+        native: "integration.googleDrive",
+        target: "tenantpkg.google-drive.drive.upload@0.1.0:17c689412dfdb6957ac136a5beed4358e826dda4df9bb8e9a4db0287e606b3cd",
+        recipe: "plugin:3d17b88ea1016f7020fcadd2408498acd24c8ab06071ce2250c726c3c19e6a1c",
+        manifest: "991975bf1fffe0cf62cf403d2e8516c71436684c18266432949c9e2a1788f681",
+        base: "https://www.googleapis.com",
+        service_path: false,
+    },
+    Release {
+        native: "integration.googleCalendar",
+        target: "tenantpkg.google-calendar.calendar.events@0.1.0:1caacd501b77da27c9d8745a96310522230dca83e9a78837200dc8d9a43746dd",
+        recipe: "plugin:0b15607863700596b27613cbf089834757a88b596c70d8d9db9b1021e6646c2e",
+        manifest: "a724ddac7d5aaa0481e9c3358f69a2921c59e85414f669ac50278ae2c894311a",
+        base: "https://www.googleapis.com",
+        service_path: false,
+    },
+    Release {
+        native: "integration.notion",
+        target: "tenantpkg.notion.notion.pages@0.1.0:b0f25d42fe0acc8fbe9d7db1a416452902c91df98974f935b7ec9d20e99e7c54",
+        recipe: "http",
+        manifest: "54912416f7d7b2a535ae967179e79da47d438afba95a54e5764fbd25abdaf14b",
+        base: "https://api.notion.com",
+        service_path: false,
+    },
+    Release {
+        native: "integration.slack",
+        target: "tenantpkg.slack.slack.messages@0.1.0:b600371825421a3ce7c0676eb479a09fa0db05fafbba600269b54f2ac810f6ee",
+        recipe: "http",
+        manifest: "2cd6882f8a76bd92aa69e4f811a44516c2f819825e00577ef2e0046fba997d64",
+        base: "https://slack.com",
+        service_path: false,
+    },
+    Release {
         native: "integration.youtube",
         target: "tenantpkg.youtube.youtube.liked@0.1.0:09e5b33ab8d4c56b00136b8b70b359f3c3d97ec07a522af78cf19cf6a6cf3665",
         recipe: "plugin:319900cd344178e7fa52819ec0c142f73884e045e3ace82f96b71f867f4956fa",
@@ -182,23 +222,31 @@ pub async fn review(
         }
         "integration.googleCalendar" => {
             let calendar = node.config["calendarId"].as_str().unwrap_or_default();
-            if matches!(operation, None | Some("list")) {
+            if node.config.get("operation").is_none() || operation == Some("list") {
                 let pages = node.config["maxPages"].as_u64().unwrap_or(5);
                 preview.notes.push(format!(
                     "Keep calendar {calendar}, window, starting token and maximum pages {pages}. Confirm the linked read-only Calendar account."
                 ));
-            } else {
+            } else if matches!(operation, Some("create" | "update")) {
+                preview.required_type = "plugin:02f8106ee42ed70a624d5cc1a6d59244adbf6d56734e43dca25faa4b436711ea";
                 preview.notes.push(format!(
                     "Keep calendar {calendar}, event ID and event expressions. Confirm the linked Calendar edit account. Preview does not write an event."
                 ));
+            } else {
+                preview.blockers.push("Select a supported Calendar operation.".into());
             }
         }
         "integration.googleDrive" => preview.notes.push(
-            "Keep the binary reference, filename and folder expressions. Confirm the linked Drive account and binary-upload grant. Only an authorized input file up to 5,000,000 bytes can be uploaded.".into(),
+            "Keep the binary reference, filename and folder expressions. Confirm the linked Drive account and binary-upload grant. Only authorized input files up to 5,000,000 bytes each can be uploaded. Keep batches over 16 items or uploads exceeding the plugin deadline native.".into(),
         ),
-        "integration.telegram" => preview.notes.push(
-            "Keep the chat ID and message JSON expressions. Confirm the same bot using a new plugin credential. Preview sends nothing.".into(),
-        ),
+        "integration.telegram" => {
+            if node.config["query"].as_array().is_some_and(|pairs| !pairs.is_empty()) {
+                preview.blockers.push("Keep Telegram requests with query parameters native. The plugin accepts message fields in the JSON body only.".into());
+            }
+            preview.notes.push(
+                "Keep the chat ID and message JSON expressions. Confirm the same bot using a new plugin credential. Preview sends nothing.".into(),
+            );
+        }
         "integration.notion" => {
             if operation == Some("page") && node.config["page"].as_str().is_none_or(str::is_empty) {
                 preview.blockers.push("Enter the Notion page ID.".into());
