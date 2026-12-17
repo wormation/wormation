@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- New Sheets and Gmail flows use Marketplace packages. Draft replacement
+  supports linked Google accounts or the original approved HTTP binding.
 - New Notion, Slack, Telegram, Google Drive and Calendar flows use Marketplace packages.
   Draft replacement keeps Notion and Slack HTTP bindings and prompts for
   an explicitly linked Calendar account with the appropriate permission.

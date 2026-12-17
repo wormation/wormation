@@ -57,8 +57,8 @@ their owners and are used only to show which service a node connects to.
 |Discord Approval Request |Send Approve and Reject buttons for a downstream Approval.
 |Notion |Create or get a page, search pages.
 |Airtable |List or create records.
-|Google Sheets |Read cells or append rows. Use an OAuth 2 Authorization Code credential.
-|Gmail |List, get, or send messages. Use an OAuth 2 Authorization Code credential.
+|Google Sheets |Read cells or append rows. See <<_google_sheets_and_gmail>>.
+|Gmail |List, get, or send messages. See <<_google_sheets_and_gmail>>.
 |GitHub, GitLab, Forgejo |List or create issues; list pull requests or merge requests. Forgejo also reads repository details, pull request details, and individual files. Selecting the matching xref:setup:credentials.adoc#_forge_api_credentials[API credential] fills the base URL. Existing HTTP and OAuth credentials remain supported.
 |Postiz |Schedule one text post on a connected account, optionally after an Approval.
 |Home Assistant |Read an entity's state, attributes, and timestamps.
@@ -74,6 +74,25 @@ Use the service's JSON request body for write operations. For example, the Slack
 path parameters and request fields. List operations return one page, including
 the upstream body and headers. Pass the next cursor or token using *Query parameters*
 (or the JSON body for Notion Search).
+
+=== Google Sheets and Gmail
+
+On v0.33.0 or later with protocol 0.3 active, install the pinned Google
+credential provider before https://github.com/wormation/plugin-google-sheets[Google Sheets]
+or https://github.com/wormation/plugin-gmail[Gmail]. Approve the API host
+(`sheets.googleapis.com` or `gmail.googleapis.com`) and, for consent,
+`accounts.google.com` and `oauth2.googleapis.com`. Link a read-only account
+for reads, a Sheets write account for append or a Gmail send account for send.
+
+To keep an existing HTTP credential, approve `http-alternative` for that
+node kind and confirm the original account in *Preview plugin replacement*.
+Check the mailbox or spreadsheet before publishing. The preview sends no
+mail and appends no rows. To undo a draft switch after publication, restore
+and publish the native revision. Verify any writes before retrying them.
+
+Use the spreadsheet ID and an A1 range such as `'Sales 2026'!A1:B5`.
+Append defaults to `valueInputOption=RAW` unless you supply another value.
+Gmail preserves query pairs, page tokens and the `raw` message you supply.
 
 === Telegram
 

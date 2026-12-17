@@ -3,7 +3,7 @@
 
 `integration.gmail` — Calls the service API using an origin-bound HTTP credential.
 
-Availability:: Built-in
+Availability:: Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_google_sheets_and_gmail[Gmail plugin].
 Credentials:: `credential` (required): httpBearer, httpBasic, httpHeader, httpQueryKey, oauth2ClientCredentials, oauth2AuthorizationCode
 Inputs:: `main`
 Outputs:: `main`
