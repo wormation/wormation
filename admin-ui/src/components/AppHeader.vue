@@ -245,6 +245,7 @@ async function logout() {
         <span v-else>{{ indicator.count }}<span class="hidden xl:inline"> {{ indicator.count === 1 ? 'update' : 'updates' }}</span></span>
       </RouterLink>
       <QuickMenu />
+      <slot />
       <GuideLink />
       <DropdownMenuRoot v-if="wide && auth.tenants.length > 1">
         <DropdownMenuTrigger as-child>

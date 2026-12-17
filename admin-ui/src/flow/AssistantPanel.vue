@@ -12,6 +12,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Textarea } from '@/components/ui/textarea'
 import { AssistantPurpose, type AssistantTraceNode } from '@/gen/wormation/v1/assistant_pb'
 import { type Flow, FlowSchema } from '@/gen/wormation/v1/flow_pb'
+import { topics, type GuideArticle, type GuideTopicId } from '@/help/topics'
 
 import { type AssistantEntry, draftChanges } from './assistant'
 
@@ -22,13 +23,23 @@ type Turn = {
 }
 type Proposal = { id: string; base: Flow; preview: Flow }
 
-const props = defineProps<{
+type Editor = {
   draft: () => Flow
   applyDraft: (draft: Flow) => boolean
   entry?: AssistantEntry
   readonly?: boolean
   runId?: string
-}>()
+}
+const props = defineProps<{ context: Editor | { topic: GuideTopicId } }>()
+const editor = computed(() => 'draft' in props.context ? props.context : undefined)
+const page = computed(() => 'topic' in props.context ? topics[props.context.topic] : undefined)
+async function guideText(topic: GuideTopicId) {
+  const { title, load } = topics[topic]
+  const article: GuideArticle = (await load()).default
+  return [title, article.intro, ...article.sections.flatMap(section => [
+    section.title, ...section.paragraphs ?? [], ...section.steps ?? [],
+  ])].join('\n').slice(0, 16000)
+}
 const emit = defineEmits<{ trace: [nodeId: string] }>()
 const open = defineModel<boolean>('open', { required: true })
 const modes = [
@@ -51,7 +62,7 @@ const applying = ref(false)
 const changed = computed(() => proposal.value && draftChanges(proposal.value.base, proposal.value.preview))
 let active: AbortController | undefined
 
-watch(() => props.entry, (entry) => {
+watch(() => editor.value?.entry, (entry) => {
   if (!entry || status.value) return
   purpose.value = entry.purpose
   prompt.value = entry.prompt ?? ''
@@ -67,9 +78,9 @@ function selectMode(value?: string) {
 async function ask() {
   const text = prompt.value.trim()
   if (!text || status.value || applying.value) return
-  const base = props.draft()
+  const base = editor.value?.draft()
   const history = turns.value.slice(-6).map(({ role, text }) => ({ role, text }))
-  const runId = props.runId
+  const runId = editor.value?.runId
   turns.value = [...turns.value.slice(-38), { role: 'user', text }]
   prompt.value = ''
   proposal.value = undefined
@@ -80,10 +91,14 @@ async function ask() {
   active = new AbortController()
   const { signal } = active
   try {
-    for await (const event of assistantClient.chat({
+    const request = 'topic' in props.context ? {
+      prompt: text, history, purpose: AssistantPurpose.GUIDE, guideText: await guideText(props.context.topic),
+    } : {
       draft: base, prompt: text, history, purpose: purpose.value,
-      runId, nodeId: props.entry?.nodeId, documentationUrl: docs.value.trim(),
-    }, { signal, timeoutMs: 90000 })) {
+      runId, nodeId: editor.value?.entry?.nodeId, documentationUrl: docs.value.trim(),
+    }
+    if (signal.aborted) return
+    for await (const event of assistantClient.chat(request, { signal, timeoutMs: 90000 })) {
       if (event.status === 'failed') {
         error.value = event.message || 'The assistant could not finish this request.'
       } else if (event.status === 'succeeded') {
@@ -92,8 +107,10 @@ async function ask() {
           text: event.message,
           evidence: runId && event.traceNodes.length ? { runId, nodes: event.traceNodes } : undefined,
         })
-        expression.value = event.expression
-        if (event.proposal) proposal.value = { id: event.jobId, base, preview: event.proposal }
+        if (base) {
+          expression.value = event.expression
+          if (event.proposal) proposal.value = { id: event.jobId, base, preview: event.proposal }
+        }
       } else {
         status.value = event.status === 'running' ? 'Waiting for the model…' : 'Queued…'
       }
@@ -107,17 +124,17 @@ async function ask() {
 
 async function apply() {
   const current = proposal.value
-  if (!current || props.readonly || status.value || applying.value) return
+  if (!current || !editor.value || editor.value.readonly || status.value || applying.value) return
   applying.value = true
   error.value = ''
   active = new AbortController()
   const { signal } = active
   try {
-    const base = props.draft()
+    const base = editor.value.draft()
     const { draft } = await assistantClient.applyProposal({ jobId: current.id, draft: base }, { signal })
     if (signal.aborted) return
     if (!draft) throw new Error('The assistant did not return a draft.')
-    if (!equals(FlowSchema, base, props.draft()) || !props.applyDraft(draft)) {
+    if (!equals(FlowSchema, base, editor.value.draft()) || !editor.value.applyDraft(draft)) {
       throw new Error('The draft is no longer available or has changed. Request a fresh proposal.')
     }
     proposal.value = undefined
@@ -133,9 +150,9 @@ async function apply() {
 
 async function previewExpression() {
   try {
-    const nodeId = props.entry?.nodeId
+    const nodeId = editor.value?.entry?.nodeId
     const result = await flowClient.previewExpression({
-      expression: expression.value, nodeId, runId: nodeId ? props.runId : undefined,
+      expression: expression.value, nodeId, runId: nodeId ? editor.value?.runId : undefined,
     })
     expressionSample.value = result.resultJson
   } catch (failure) {
@@ -154,15 +171,17 @@ async function copyExpression() {
 
 <template>
   <Sheet v-model:open="open">
-    <SheetContent class="flex flex-col gap-0 sm:max-w-lg">
+    <SheetContent class="flex w-full flex-col gap-0 sm:max-w-lg">
       <SheetHeader class="border-b">
         <SheetTitle class="flex items-center gap-2">
           <Sparkles class="size-4 text-primary-text" /> Flow assistant
         </SheetTitle>
-        <SheetDescription>Review a proposed change before adding it to your draft.</SheetDescription>
+        <SheetDescription>
+          {{ page ? `User Guide · ${page.title}` : 'Review a proposed change before adding it to your draft.' }}
+        </SheetDescription>
       </SheetHeader>
       <p class="border-b px-4 py-2 text-xs text-muted-foreground">
-        Run input sharing follows your tenant’s Flow assistant settings.
+        {{ page ? 'Only your messages and the guide text are shared with the model. It cannot see live data or make changes.' : 'Run input sharing follows your tenant’s Flow assistant settings.' }}
       </p>
       <p
         v-if="error"
@@ -180,7 +199,7 @@ async function copyExpression() {
             v-if="!turns.length"
             class="text-sm text-muted-foreground"
           >
-            Describe the automation you want, or select a run to ask what happened.
+            {{ page ? `What would you like to know about ${page.title}?` : 'Describe the automation you want, or select a run to ask what happened.' }}
           </p>
           <div
             v-for="(turn, index) in turns"
@@ -192,7 +211,7 @@ async function copyExpression() {
               {{ turn.text }}
             </p>
             <ul
-              v-if="turn.evidence?.runId === runId && turn.evidence"
+              v-if="turn.evidence?.runId === editor?.runId && turn.evidence"
               class="flex flex-wrap gap-1"
               aria-label="Trace evidence"
             >
@@ -254,7 +273,7 @@ async function copyExpression() {
             <div class="flex gap-2">
               <Button
                 size="sm"
-                :disabled="readonly || !!status || applying"
+                :disabled="editor?.readonly || !!status || applying"
                 @click="apply"
               >
                 Apply to draft
@@ -303,6 +322,7 @@ async function copyExpression() {
           @submit.prevent="ask"
         >
           <SimpleSelect
+            v-if="!page"
             :options="modeOptions"
             :model-value="String(purpose)"
             :disabled="!!status"
@@ -318,7 +338,7 @@ async function copyExpression() {
           <Textarea
             v-model="prompt"
             aria-label="Message to assistant"
-            placeholder="Describe what you want to do…"
+            :placeholder="page ? 'Ask how to use this page…' : 'Describe what you want to do…'"
             maxlength="8000"
             rows="3"
           />

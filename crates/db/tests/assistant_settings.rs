@@ -37,14 +37,18 @@ async fn palette_jobs_share_capacity_and_usage(pool: PgPool) {
         )
     };
     assert!(submit(JobKind::Flow).await.is_err());
-    for _ in 0..4 {
+    assert!(matches!(
+        submit(JobKind::Guide).await.unwrap(),
+        Submission::Queued(_)
+    ));
+    for _ in 0..3 {
         assert!(matches!(
             submit(JobKind::ColorScheme).await.unwrap(),
             Submission::Queued(_)
         ));
     }
     let job = assistant::claim(&pool).await.unwrap().unwrap();
-    assert_eq!(job.kind, JobKind::ColorScheme);
+    assert_eq!(job.kind, JobKind::Guide);
     assert!(matches!(
         submit(JobKind::ColorScheme).await.unwrap(),
         Submission::AtCapacity

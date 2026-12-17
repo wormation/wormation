@@ -4,6 +4,7 @@ import { computed, onMounted, onScopeDispose, ref } from 'vue'
 import { toast } from 'vue-sonner'
 
 import { assistantClient, errorMessage } from '@/api/client'
+import { useAppAssistant } from '@/composables/useAppAssistant'
 import CredentialPicker from '@/components/CredentialPicker.vue'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -15,6 +16,7 @@ import { ModelListPurpose } from '@/gen/wormation/v1/credential_pb'
 const lifetime = new AbortController()
 const { signal } = lifetime
 const settings = ref(create(AssistantSettingsSchema))
+const assistant = useAppAssistant()
 const credentialTypes = ref<string[]>([])
 const loading = ref(true)
 const saving = ref(false)
@@ -53,6 +55,7 @@ async function save() {
     const response = await assistantClient.saveAssistantSettings({ settings: settings.value }, { signal })
     if (signal.aborted) return
     if (response.settings) settings.value = response.settings
+    assistant.refresh()
     toast.success('Flow assistant settings saved')
   } catch (error) {
     if (!signal.aborted) saveError.value = errorMessage(error)

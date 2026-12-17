@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { clone, create, fromJsonString, toJsonString } from '@bufbuild/protobuf'
 import { Background, type Connection, ConnectionLineType, Controls, type Edge, type EdgeMouseEvent, type FinalConnectionState, type FitViewOptions, MiniMap, type Node, type NodeMouseEvent, type OnBeforeDelete, PanOnScrollMode, SelectionMode, VueFlow, useConnection, useVueFlow, useVueFlowStore } from '@xyflow/vue'
-import { Archive, ArrowDown, ArrowLeft, ArrowRight, Bug, ChevronDown, CircleHelp, FileClock, FileJson, History, Info, Play, Save, Search, Settings, Sparkles, Square, StickyNote, TriangleAlert } from '@lucide/vue'
+import { Archive, ArrowDown, ArrowLeft, ArrowRight, Bug, ChevronDown, CircleHelp, FileClock, FileJson, History, Info, Play, Save, Search, Settings, Square, StickyNote, TriangleAlert } from '@lucide/vue'
 import { useElementBounding, useEventListener, useWindowSize } from '@vueuse/core'
 import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger, ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuPortal, ContextMenuRoot, ContextMenuTrigger } from 'reka-ui'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, provide, reactive, ref, shallowRef, useId, watch, watchEffect } from 'vue'
@@ -16,8 +16,9 @@ import EnvironmentSelect from '@/components/EnvironmentSelect.vue'
 import IconPicker from '@/components/IconPicker.vue'
 import RetentionPolicy from '@/components/RetentionPolicy.vue'
 import JsonTextarea from '@/components/JsonTextarea.vue'
-import { assistantClient, errorMessage, flowClient, loadFlowIconChoices, packageClient, runClient, versionClient } from '@/api/client'
+import { errorMessage, flowClient, loadFlowIconChoices, packageClient, runClient, versionClient } from '@/api/client'
 import PluginUpgradeReview from './PluginUpgradeReview.vue'
+import { useAppAssistant } from '@/composables/useAppAssistant'
 import { notifyError } from '@/lib/errorNotifications'
 import SimpleSelect from '@/components/SimpleSelect.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
@@ -215,20 +216,14 @@ const batching = ref(false)
 const AssistantPanel = defineAsyncComponent(() => import('./AssistantPanel.vue'))
 const assistantOpen = ref(false)
 const assistantEntry = ref<AssistantEntry>()
-const assistantAvailable = ref(false)
-watch([() => auth.user?.tenantId, () => auth.editor], async ([tenant, editor], _, cleanup) => {
-  assistantAvailable.value = false
-  if (!tenant || !editor) return
-  const controller = new AbortController()
-  const { signal } = controller
-  cleanup(() => controller.abort())
-  try {
-    const { settings } = await assistantClient.getAssistantSettings({}, { signal })
-    if (!signal.aborted) assistantAvailable.value = settings?.enabled === true
-  } catch {
-    // Keep assistant actions hidden until the tenant's settings can be read.
-  }
-}, { immediate: true })
+const { available: assistantAvailable, openEditor } = useAppAssistant()
+onMounted(() => {
+  openEditor.value = () => openAssistant({
+    purpose: readonly.value ? AssistantPurpose.EXPLAIN : AssistantPurpose.EDIT,
+    nodeId: selectedId.value,
+  })
+})
+onUnmounted(() => { openEditor.value = undefined })
 const flowSettings = ref(create(FlowSettingsSchema))
 provide(editorEnvironment, computed(() => flowSettings.value.environment))
 const pendingSettings = ref(create(FlowSettingsSchema))
@@ -2711,16 +2706,6 @@ async function copyLocal() {
           <Square /> Stop
         </Button>
         <Button
-          v-if="assistantAvailable"
-          title="Flow assistant"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Flow assistant"
-          @click="openAssistant({ purpose: readonly ? AssistantPurpose.EXPLAIN : AssistantPurpose.EDIT, nodeId: selectedId })"
-        >
-          <Sparkles />
-        </Button>
-        <Button
           title="Search canvas (Ctrl/⌘+Shift+F)"
           aria-label="Search canvas"
           size="icon-sm"
@@ -3548,11 +3533,7 @@ async function copyLocal() {
     <AssistantPanel
       v-if="assistantAvailable && assistantEntry"
       v-model:open="assistantOpen"
-      :draft="draft"
-      :apply-draft="applyAssistantDraft"
-      :entry="assistantEntry"
-      :readonly="readonly"
-      :run-id="run.runId"
+      :context="{ draft, applyDraft: applyAssistantDraft, entry: assistantEntry, readonly, runId: run.runId }"
       @trace="showTraceEvidence"
     />
 

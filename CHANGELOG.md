@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Editors can open the Flow assistant from the app header. Outside the flow
+  editor it answers questions using the current page’s User Guide article,
+  even when no flow exists.
+
 - Installation administrators can prepare tenant deletion, download its
   recovery point and confirm by typing the tenant slug. Only tenants with
   zero credentials and zero flows skip backup.

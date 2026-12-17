@@ -47,6 +47,7 @@ pub async fn save_settings(pool: &PgPool, tenant: Uuid, settings: &Settings) -> 
 pub enum JobKind {
     Flow,
     ColorScheme,
+    Guide,
 }
 
 pub struct Submit<'a> {

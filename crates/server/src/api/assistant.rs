@@ -268,24 +268,7 @@ impl AssistantService for AssistantApi {
             ));
         }
         let input = request.into_inner();
-        let base = input
-            .draft
-            .as_ref()
-            .ok_or_else(|| Status::invalid_argument("draft is required"))?;
-        let flow = parse_id(&base.id)?;
-        let draft = definition_from_pb(base)?;
-        let purpose = match pb::AssistantPurpose::try_from(input.purpose) {
-            Ok(pb::AssistantPurpose::Edit) => Purpose::Edit,
-            Ok(pb::AssistantPurpose::Explain) => Purpose::Explain,
-            Ok(pb::AssistantPurpose::Expression) => Purpose::Expression,
-            Ok(pb::AssistantPurpose::Configure) => Purpose::Configure,
-            Ok(pb::AssistantPurpose::PluginUpgrade) => Purpose::PluginUpgrade,
-            _ => return Err(Status::invalid_argument("select an assistant purpose")),
-        };
-        let allow_patch = matches!(purpose, Purpose::Edit | Purpose::Configure);
         let pool = &self.state.pool;
-        // Verify the flow before fetching a documentation URL or queuing model work.
-        flows::get(pool, tenant, flow).await.map_err(app_err)?;
         let settings = jobs::settings(pool, tenant).await.map_err(db_err)?;
         let credential = settings.enabled_credential().ok_or_else(|| {
             Status::failed_precondition("the flow assistant is disabled for this tenant")
@@ -295,21 +278,6 @@ impl AssistantService for AssistantApi {
                 "encrypted credentials are unavailable",
             ));
         }
-        let explain = matches!(purpose, Purpose::Explain);
-        let (run, trace_evidence) = self
-            .run_context(tenant, flow, &input, settings.include_run_data, explain)
-            .await?;
-        let docs = if matches!(purpose, Purpose::Configure)
-            && !input.documentation_url.trim().is_empty()
-        {
-            Some(
-                plan::fetch_documentation(input.documentation_url.trim())
-                    .await
-                    .map_err(|error| Status::invalid_argument(error.to_string()))?,
-            )
-        } else {
-            None
-        };
         let history = input
             .history
             .iter()
@@ -321,47 +289,114 @@ impl AssistantService for AssistantApi {
             .filter(|turn| matches!(turn.role.as_str(), "user" | "assistant"))
             .map(|turn| json!({"role": turn.role, "text": clip(&turn.text, 2048)}))
             .collect();
-        let draft_hash = snapshot_hash(&base.name, &draft);
-        let registry = self.state.tenant_nodes(tenant, None).await?;
-        let prompt = if matches!(purpose, Purpose::PluginUpgrade) {
-            let pins = input
-                .upgrades
-                .iter()
-                .map(|s| (s.source.as_str(), s.target.as_str()))
-                .collect::<Vec<_>>();
-            plan::upgrade_prompt(&registry, &pins)
+        let (prompt, context) = if input.purpose == pb::AssistantPurpose::Guide as i32 {
+            if input.draft.is_some()
+                || !input.upgrades.is_empty()
+                || !input.run_id.is_empty()
+                || !input.node_id.is_empty()
+                || !input.documentation_url.is_empty()
+                || input.guide_text.trim().is_empty()
+            {
+                return Err(Status::invalid_argument(
+                    "guide questions require only page help and a message",
+                ));
+            }
+            let prompt = plan::guide_prompt(&input.prompt, &input.guide_text, history)
+                .map_err(|error| Status::invalid_argument(error.to_string()))?;
+            (prompt, None)
         } else {
-            plan::prompt(
-                &registry,
-                &plan::Request {
-                    purpose,
-                    prompt: input.prompt,
-                    name: base.name.clone(),
-                    draft: if explain && run.is_some() {
-                        FlowDefinition::default()
-                    } else {
-                        draft.clone()
+            if !input.guide_text.is_empty() {
+                return Err(Status::invalid_argument("page help requires guide mode"));
+            }
+            let purpose = match pb::AssistantPurpose::try_from(input.purpose) {
+                Ok(pb::AssistantPurpose::Edit) => Purpose::Edit,
+                Ok(pb::AssistantPurpose::Explain) => Purpose::Explain,
+                Ok(pb::AssistantPurpose::Expression) => Purpose::Expression,
+                Ok(pb::AssistantPurpose::Configure) => Purpose::Configure,
+                Ok(pb::AssistantPurpose::PluginUpgrade) => Purpose::PluginUpgrade,
+                _ => return Err(Status::invalid_argument("select an assistant purpose")),
+            };
+            let base = input
+                .draft
+                .as_ref()
+                .ok_or_else(|| Status::invalid_argument("draft is required"))?;
+            let flow = parse_id(&base.id)?;
+            let draft = definition_from_pb(base)?;
+            flows::get(pool, tenant, flow).await.map_err(app_err)?;
+            let explain = matches!(purpose, Purpose::Explain);
+            let (run, trace_evidence) = self
+                .run_context(tenant, flow, &input, settings.include_run_data, explain)
+                .await?;
+            let docs = if matches!(purpose, Purpose::Configure)
+                && !input.documentation_url.trim().is_empty()
+            {
+                Some(
+                    plan::fetch_documentation(input.documentation_url.trim())
+                        .await
+                        .map_err(|error| Status::invalid_argument(error.to_string()))?,
+                )
+            } else {
+                None
+            };
+            let registry = self.state.tenant_nodes(tenant, None).await?;
+            let prompt = if matches!(purpose, Purpose::PluginUpgrade) {
+                let pins = input
+                    .upgrades
+                    .iter()
+                    .map(|s| (s.source.as_str(), s.target.as_str()))
+                    .collect::<Vec<_>>();
+                plan::upgrade_prompt(&registry, &pins)
+            } else {
+                plan::prompt(
+                    &registry,
+                    &plan::Request {
+                        purpose,
+                        prompt: input.prompt,
+                        name: base.name.clone(),
+                        draft: if explain && run.is_some() {
+                            FlowDefinition::default()
+                        } else {
+                            draft.clone()
+                        },
+                        run,
+                        documentation: docs,
+                        history,
                     },
-                    run,
-                    documentation: docs,
-                    history,
-                },
+                )
+            }
+            .map_err(|error| Status::invalid_argument(error.to_string()))?;
+            (
+                prompt,
+                Some(FlowContext {
+                    flow,
+                    base: base.clone(),
+                    draft,
+                    registry,
+                    trace_evidence,
+                    allow_patch: matches!(purpose, Purpose::Edit | Purpose::Configure),
+                }),
             )
-        }
-        .map_err(|error| Status::invalid_argument(error.to_string()))?;
+        };
+        let draft_hash = context
+            .as_ref()
+            .map(|ctx| snapshot_hash(&ctx.base.name, &ctx.draft));
         let submission = jobs::submit(
             pool,
             jobs::Submit {
                 tenant,
                 user,
-                flow: Some(flow),
-                kind: jobs::JobKind::Flow,
+                flow: context.as_ref().map(|ctx| ctx.flow),
+                kind: if context.is_some() {
+                    jobs::JobKind::Flow
+                } else {
+                    jobs::JobKind::Guide
+                },
                 credential,
                 model: &settings.model,
                 include_run_data: settings.include_run_data,
-                draft_hash: draft_hash.as_slice(),
+                draft_hash: draft_hash.as_ref().map_or(&[], |hash| hash.as_slice()),
                 prompt: &prompt,
-                allow_patch,
+                allow_patch: context.as_ref().is_some_and(|ctx| ctx.allow_patch),
             },
         )
         .await
@@ -380,7 +415,6 @@ impl AssistantService for AssistantApi {
             }
         };
         let pool = pool.clone();
-        let base = base.clone();
         let (sender, receiver) = mpsc::channel(4);
         tokio::spawn(async move {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(85);
@@ -392,15 +426,7 @@ impl AssistantService for AssistantApi {
                             None
                         } else {
                             last.clone_from(&row.status);
-                            Some(event(
-                                &registry,
-                                job,
-                                row,
-                                &base,
-                                &draft,
-                                allow_patch,
-                                &trace_evidence,
-                            ))
+                            Some(event(job, row, context.as_ref()))
                         }
                     }
                     Ok(None) => Some(Err(Status::not_found("assistant request no longer exists"))),
@@ -470,14 +496,19 @@ impl AssistantService for AssistantApi {
     }
 }
 
+struct FlowContext {
+    flow: Uuid,
+    registry: wormation_nodes::Registry,
+    base: pb::Flow,
+    draft: FlowDefinition,
+    allow_patch: bool,
+    trace_evidence: Vec<pb::AssistantTraceNode>,
+}
+
 fn event(
-    registry: &wormation_nodes::Registry,
     id: Uuid,
     row: jobs::Status,
-    base: &pb::Flow,
-    draft: &FlowDefinition,
-    allow_patch: bool,
-    trace_evidence: &[pb::AssistantTraceNode],
+    context: Option<&FlowContext>,
 ) -> Result<pb::ChatResponse, Status> {
     let mut response = pb::ChatResponse {
         job_id: id.to_string(),
@@ -487,6 +518,18 @@ fn event(
     };
     if row.status == "succeeded" {
         let result = decode(row)?;
+        let Some(FlowContext {
+            registry,
+            base,
+            draft,
+            allow_patch,
+            trace_evidence,
+            ..
+        }) = context
+        else {
+            response.message = result.reply.answer;
+            return Ok(response);
+        };
         response.trace_nodes = trace_evidence
             .iter()
             .filter(|node| result.reply.trace_node_ids.contains(&node.node_id))
@@ -497,7 +540,7 @@ fn event(
             .expression
             .filter(|expression| expression.len() <= 16_384)
             .unwrap_or_default();
-        if !allow_patch {
+        if !*allow_patch {
             response.message = result.reply.answer;
         } else if result.reply.operations.is_empty() {
             response.message = "No draft changes were proposed. The canvas is unchanged.".into();
@@ -560,7 +603,15 @@ mod tests {
                 }))),
                 error: None,
             };
-            event(&registry, Uuid::nil(), row, &base, &draft, allow_patch, &[]).unwrap()
+            let ctx = FlowContext {
+                registry: registry.clone(),
+                flow: Uuid::nil(),
+                base: base.clone(),
+                draft: draft.clone(),
+                allow_patch,
+                trace_evidence: vec![],
+            };
+            event(Uuid::nil(), row, Some(&ctx)).unwrap()
         };
 
         for (operations, status) in [

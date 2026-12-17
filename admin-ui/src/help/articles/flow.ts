@@ -91,7 +91,7 @@ export default {
     {
       title: 'Use the Flow assistant',
       steps: [
-        'Select the Flow assistant sparkles button in the toolbar. If it is missing, ask a tenant administrator to enable the assistant in Admin settings → Flow assistant.',
+        'Select the Flow assistant sparkles button next to Help in the app header. If it is missing, ask a tenant administrator to enable the assistant in Admin settings → Flow assistant.',
         'Ask for a draft change, an execution explanation, or help with an expression. Review any proposed changes before applying them to the draft, then save the flow when ready.',
       ],
     },
