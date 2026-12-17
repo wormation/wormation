@@ -438,6 +438,27 @@ impl PluginService for PluginApi {
         Ok(Response::new(pb::ListDevPluginsResponse { links }))
     }
 
+    async fn browse_dev_plugin_directories(
+        &self,
+        req: Request<pb::BrowseDevPluginDirectoriesRequest>,
+    ) -> Result<Response<pb::BrowseDevPluginDirectoriesResponse>, Status> {
+        require_dev_links()?;
+        caller(&req)?;
+        use wormation_plugin_host::directories::{Directory, browse};
+        let listing = browse(req.into_inner().path)
+            .await
+            .map_err(Status::failed_precondition)?;
+        let convert = |d: Directory| pb::DevPluginDirectory {
+            name: d.name,
+            path: d.path,
+        };
+        Ok(Response::new(pb::BrowseDevPluginDirectoriesResponse {
+            current: listing.current.map(convert),
+            ancestors: listing.ancestors.into_iter().map(convert).collect(),
+            children: listing.children.into_iter().map(convert).collect(),
+        }))
+    }
+
     async fn link_dev_plugin(
         &self,
         req: Request<pb::LinkDevPluginRequest>,

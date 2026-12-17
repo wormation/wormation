@@ -238,6 +238,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         "/wormation.v1.PluginService/GetServerInfo" => session || scoped(Scope::FlowsRead),
         "/wormation.v1.PluginService/ListDevPlugins"
         | "/wormation.v1.PluginService/LinkDevPlugin"
+        | "/wormation.v1.PluginService/BrowseDevPluginDirectories"
         | "/wormation.v1.PluginService/UnlinkDevPlugin"
         | "/wormation.v1.PluginService/ReloadDevPlugin"
         | "/wormation.v1.PluginService/SearchPlugins"
@@ -699,6 +700,7 @@ mod tests {
     fn tenant_profile_and_credential_changes_require_admin_sessions() {
         let paths = [
             "/wormation.v1.PluginService/LinkDevPlugin",
+            "/wormation.v1.PluginService/BrowseDevPluginDirectories",
             "/wormation.v1.PluginService/ReloadDevPlugin",
             "/wormation.v1.PluginService/UnlinkDevPlugin",
             "/wormation.v1.PluginService/ListDevPlugins",

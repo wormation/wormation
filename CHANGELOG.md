@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Browse approved server directories when linking a development plugin. Set `WORMATION_PLUGIN_DEV_BROWSE_ROOTS=/projects` for a mounted project tree.
+
 ### Changed
 
 - New Discord workflows use separate bot, webhook and approval plugin nodes.

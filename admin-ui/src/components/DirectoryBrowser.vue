@@ -1,0 +1,126 @@
+<script setup lang="ts">
+import { Folder } from '@lucide/vue'
+import { onUnmounted, ref, shallowRef, watch } from 'vue'
+import { Button } from '@/components/ui/button'
+import type { DirectoryProvider, FileEntry, Listing } from './directoryProvider'
+
+const props = defineProps<{ provider: DirectoryProvider, initial?: string, files?: boolean }>()
+const emit = defineEmits<{ navigate: [listing?: Listing], candidate: [entry?: FileEntry] }>()
+const listing = shallowRef<Listing>()
+const failure = ref('')
+const pending = ref(false)
+let active: AbortController | undefined
+let last: string | undefined
+
+async function open(key?: string) {
+  active?.abort()
+  const { signal } = active = new AbortController()
+  last = key
+  listing.value = undefined
+  emit('candidate')
+  emit('navigate')
+  failure.value = ''
+  pending.value = true
+  try {
+    const result = await props.provider.list(key, signal)
+    if (signal.aborted) return
+    listing.value = result
+    emit('navigate', result)
+  } catch (e) {
+    if (!signal.aborted) failure.value = e instanceof Error ? e.message : 'Cannot open directory.'
+  } finally {
+    if (!signal.aborted) pending.value = false
+  }
+}
+watch(() => props.provider, () => void open(props.initial), { immediate: true })
+onUnmounted(() => active?.abort())
+</script>
+
+<template>
+  <div class="space-y-2">
+    <nav
+      class="flex flex-wrap gap-1"
+      aria-label="Directory navigation"
+    >
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        @click="open()"
+      >
+        Locations
+      </Button>
+      <Button
+        v-for="dir in listing?.ancestors"
+        :key="dir.key"
+        type="button"
+        size="sm"
+        variant="ghost"
+        @click="open(dir.key)"
+      >
+        {{ dir.name }}
+      </Button>
+    </nav>
+    <p
+      v-if="pending"
+      role="status"
+    >
+      Loading directories…
+    </p>
+    <div
+      v-else-if="failure"
+      role="alert"
+    >
+      {{ failure }}
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        @click="open(last)"
+      >
+        Retry
+      </Button>
+    </div>
+    <template v-else-if="listing">
+      <p
+        class="break-all font-mono text-xs"
+        role="status"
+      >
+        {{ listing.current?.value ?? listing.current?.name ?? 'Available locations' }}
+      </p>
+      <div class="max-h-52 overflow-y-auto rounded-md border p-1">
+        <template
+          v-for="entry in listing.children"
+          :key="entry.key"
+        >
+          <Button
+            v-if="entry.kind === 'directory'"
+            type="button"
+            variant="ghost"
+            class="w-full justify-start"
+            :title="entry.value"
+            @click="open(entry.key)"
+          >
+            <Folder /><span class="truncate">{{ entry.name }}</span>
+          </Button>
+          <Button
+            v-else-if="files"
+            type="button"
+            variant="ghost"
+            class="w-full justify-start"
+            @click="emit('candidate', entry)"
+          >
+            {{ entry.name }}
+          </Button>
+        </template>
+        <p
+          v-if="!listing.children.some(e => files || e.kind === 'directory')"
+          role="status"
+          class="p-2 text-muted-foreground"
+        >
+          No entries here.
+        </p>
+      </div>
+    </template>
+  </div>
+</template>

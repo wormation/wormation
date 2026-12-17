@@ -400,6 +400,12 @@ fn package_bindings(parts: &Parts, value: Value) -> Result<packages::Bindings, E
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct DevDirectory {
+    #[serde(default)]
+    path: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct DevPluginId {
     /// Local manifest package ID.
     id: String,
@@ -1423,6 +1429,22 @@ impl Mcp {
             "names": &names[offset..end],
             "next_offset": (end < names.len()).then_some(end),
         }))
+    }
+
+    #[tool(
+        description = "List permitted development plugin directories. Omit path for configured roots. Admin only.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn browse_dev_plugin_directories(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<DevDirectory>,
+    ) -> Tool {
+        tenant(&parts, Scope::Admin)?;
+        let listing = wormation_plugin_host::directories::browse(input.path)
+            .await
+            .map_err(|message| ErrorData::invalid_params(message, None))?;
+        output(json!(listing))
     }
 
     #[tool(

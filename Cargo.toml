@@ -115,6 +115,7 @@ scraper = { version = "0.29", default-features = false }
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 cssparser = { version = "0.38", default-features = false }
 cap-std = "3.4"
+cap-fs-ext = "3.4"
 bytes = "1"
 object_store = { version = "0.14", default-features = false, features = ["aws"] }
 russh = { version = "0.66", default-features = false, features = ["ring", "cipher-aes-gcm", "kex-ecdh", "key-rsa"] }
