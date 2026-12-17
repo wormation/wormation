@@ -23,6 +23,7 @@ pub(super) struct Access {
     pub recipe: Option<String>,
     pub credential_host: Option<String>,
     pub forge_operation: Option<&'static str>,
+    pub http_alternative: bool,
 }
 
 impl Access {
@@ -57,6 +58,7 @@ impl Access {
             self.installation,
             self.credential,
             self.recipe.as_deref(),
+            self.http_alternative.then_some(self.kind.as_str()),
         )
         .await
         .map_err(|_| "could not check plugin access")?
@@ -127,8 +129,10 @@ impl Policy {
 
     pub(super) fn operations(&self) -> impl Iterator<Item = &str> {
         self.requires.iter().map(String::as_str).filter(|op| {
-            matches!(*op, "binary-upload" | "binary-download" | "approval")
-                || FORGES.iter().any(|f| f.operation == *op)
+            matches!(
+                *op,
+                "binary-upload" | "binary-download" | "approval" | "http-alternative"
+            ) || FORGES.iter().any(|f| f.operation == *op)
         })
     }
 }
@@ -202,6 +206,15 @@ pub(super) fn descriptors(
             requires.insert("required-http-credential".into());
         }
         forge_requirement(&schema, &mut requires)?;
+        if schema["httpAlternative"] == true {
+            ensure!(
+                requires.contains("http")
+                    && !requires.contains("binary-upload")
+                    && !requires.contains("binary-download"),
+                "httpAlternative requires ordinary HTTP"
+            );
+            requires.insert("http-alternative".into());
+        }
         if schema["downloadEnvelope"] == true {
             ensure!(
                 requires.contains("binary-download"),

@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- A pinned OAuth consumer can offer an existing HTTP credential at the same
+  origin after separate administrator approval for the installed node kind.
 - Plugin administrators can approve a GitHub, GitLab or Forgejo API
   credential type for an installed node kind. Existing HTTP grants alone
   do not grant access to forge credentials.

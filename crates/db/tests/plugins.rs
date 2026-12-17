@@ -823,6 +823,7 @@ async fn plugin_versions_and_grants_are_tenant_scoped(pool: PgPool) {
             installation,
             credential,
             credential.map(|_| "plugin:account"),
+            None,
         )
     };
     assert_eq!(check(tenant, None).await.unwrap().unwrap().0, hosts);
