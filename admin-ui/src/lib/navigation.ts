@@ -61,5 +61,6 @@ export const navigation: readonly NavigationEntry[] = [
   { to: '/profile', label: 'My profile', icon: UserRound, visible: () => true, group: 'account' },
   { to: adminSettingsPath, label: 'Admin settings', icon: Settings, visible: (auth) => visibleAdminSettings(auth).length > 0, group: 'account' },
   { to: '/api-tokens', label: 'API tokens', icon: Ticket, visible: () => true, group: 'account' },
+  { to: '/mcp-connections', label: 'MCP connections', icon: Plug, visible: () => true, group: 'account' },
   { to: '/licenses', label: 'Open-source licenses', icon: Scale, visible: () => true, group: 'account' },
 ]

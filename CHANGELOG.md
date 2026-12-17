@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Open **Account → My profile** to check your account and tenant role,
   copy the MCP server URL and access Appearance and API tokens.
+- Connect a coding agent over OAuth at `/mcp`, select the tools it may use
+  and restrict or revoke access in **Account → MCP connections**. Agents can
+  check their management context and guard draft edits against stale versions.
 
 ### Changed
 

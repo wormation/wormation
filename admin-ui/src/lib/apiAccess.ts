@@ -107,11 +107,14 @@ function mcpSnippets(endpoint: string): Snippet[] {
       code: `{
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "wormation": {
-      "type": "remote",
-      "url": "${endpoint}",
-      "headers": {
-        "Authorization": "Bearer {env:WORMATION_API_TOKEN}"
+    "servers": {
+      "wormation": {
+        "type": "remote",
+        "url": "${endpoint}",
+        "oauth": false,
+        "headers": {
+          "Authorization": "Bearer {env:WORMATION_API_TOKEN}"
+        }
       }
     }
   }

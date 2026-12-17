@@ -152,21 +152,29 @@ pub async fn issue(
 }
 
 pub async fn authenticate(pool: &PgPool, token: &str) -> Result<Option<Principal>> {
-    authenticate_for(pool, token, None).await
+    Ok(authenticate_for(pool, token, None)
+        .await?
+        .map(|access| access.principal))
+}
+
+pub struct Access {
+    pub principal: Principal,
+    pub tools: Option<Vec<String>>,
+    pub tenant_name: String,
 }
 
 pub async fn authenticate_for(
     pool: &PgPool,
     token: &str,
     resource: Option<&str>,
-) -> Result<Option<Principal>> {
+) -> Result<Option<Access>> {
     let Some(value) = token_payload(token) else {
         return Ok(None);
     };
     if value.len() != 43 || !value.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
         return Ok(None);
     }
-    authenticate_hash(pool, &token_hash(token), resource).await
+    access(pool, &token_hash(token), resource).await
 }
 
 pub(crate) async fn authenticate_hash(
@@ -174,23 +182,33 @@ pub(crate) async fn authenticate_hash(
     hash: &[u8],
     resource: Option<&str>,
 ) -> Result<Option<Principal>> {
+    Ok(access(pool, hash, resource)
+        .await?
+        .map(|access| access.principal))
+}
+
+async fn access(pool: &PgPool, hash: &[u8], resource: Option<&str>) -> Result<Option<Access>> {
     let Some(token) = api_tokens::authenticate(pool, hash, resource).await? else {
         return Ok(None);
     };
-    Ok(Some(Principal {
-        user_id: token.user_id,
-        tenant_id: token.tenant_id,
-        email: token.email,
-        display_name: token.display_name,
-        role: token.role.parse().unwrap_or(crate::Role::Viewer),
-        super_admin: false,
-        api_token: Some(ApiToken {
-            id: token.id,
-            scopes: token
-                .scopes
-                .iter()
-                .map(|scope| scope.parse())
-                .collect::<Result<_>>()?,
-        }),
+    Ok(Some(Access {
+        tools: token.mcp_tools,
+        tenant_name: token.tenant_name,
+        principal: Principal {
+            user_id: token.user_id,
+            tenant_id: token.tenant_id,
+            email: token.email,
+            display_name: token.display_name,
+            role: token.role.parse().unwrap_or(crate::Role::Viewer),
+            super_admin: false,
+            api_token: Some(ApiToken {
+                id: token.id,
+                scopes: token
+                    .scopes
+                    .iter()
+                    .map(|scope| scope.parse())
+                    .collect::<Result<_>>()?,
+            }),
+        },
     }))
 }

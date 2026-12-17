@@ -164,7 +164,15 @@ dynamic registration for public clients, exact HTTPS or loopback redirect URIs,
 and S256 PKCE. The consent screen shows the active tenant and scopes requested by
 the client. OAuth access tokens expire after one hour and can be revoked in
 *API tokens* in the account menu. Clients can reauthorize when the token expires.
+Review the selected tools under *Account → MCP connections*. Remove tools
+to narrow a grant immediately. Adding tools requires another browser approval.
+See xref:ai:ai-agents.adoc[Connect a coding agent] for a draft editing example.
 Manually issued API tokens remain available.
+
+When upgrading, drain traffic from old replicas before admitting new OAuth
+authorizations. Older servers only understand scopes. Upgrade every replica
+before offering tool restrictions. Previously issued OAuth grants show as
+scope-only until expiration or revocation; reconnect to choose tools.
 
 == Search resources in the active tenant
 

@@ -49,6 +49,7 @@ export const router = createRouter({
     { path: '/environments', name: 'environments', component: () => import('./views/EnvironmentsView.vue'), meta: { title: 'Environments', editor: true, help: 'environments' } },
     { path: '/profile', name: 'profile', component: () => import('./views/ProfileView.vue'), meta: { title: 'My profile', help: 'profile' } },
     { path: '/api-tokens', name: 'api-tokens', component: () => import('./views/ApiTokensView.vue'), meta: { title: 'API tokens', help: 'api-tokens' } },
+    { path: '/mcp-connections', name: 'mcp-connections', component: () => import('./views/McpConnectionsView.vue'), meta: { title: 'MCP connections', help: 'mcp-connections' } },
     {
       path: adminSettingsPath,
       name: 'admin-settings',

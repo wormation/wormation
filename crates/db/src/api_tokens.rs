@@ -82,6 +82,8 @@ pub async fn revoke(
 
 #[derive(sqlx::FromRow)]
 pub struct Authenticated {
+    pub mcp_tools: Option<Vec<String>>,
+    pub tenant_name: String,
     pub id: Uuid,
     pub tenant_id: Uuid,
     pub user_id: Option<Uuid>,
@@ -98,10 +100,11 @@ pub async fn authenticate(
 ) -> Result<Option<Authenticated>> {
     Ok(sqlx::query_as(
         "WITH identified AS (
-             SELECT t.id, t.tenant_id, t.user_id, t.scopes,
+             SELECT t.id, t.tenant_id, t.user_id, t.scopes, t.mcp_tools, tenant.name AS tenant_name,
                      coalesce(u.display_name, t.name) AS display_name, coalesce(u.email, '') AS email,
                      coalesce(m.role, 'owner') AS role
-              FROM api_tokens t LEFT JOIN users u ON u.id = t.user_id
+              FROM api_tokens t JOIN tenants tenant ON tenant.id=t.tenant_id
+              LEFT JOIN users u ON u.id = t.user_id
               LEFT JOIN memberships m ON m.tenant_id = t.tenant_id AND m.user_id = t.user_id
               WHERE t.token_hash = $1 AND (t.expires_at IS NULL OR t.expires_at > now())
                 AND (t.resource IS NULL OR t.resource = $2)
@@ -111,7 +114,7 @@ pub async fn authenticate(
              WHERE t.id = i.id AND t.tenant_id = i.tenant_id
                AND (t.last_used_at IS NULL OR t.last_used_at < now() - interval '1 minute')
          )
-          SELECT id, tenant_id, user_id, scopes, display_name, email, role FROM identified",
+          SELECT * FROM identified",
     )
     .bind(hash)
     .bind(resource)

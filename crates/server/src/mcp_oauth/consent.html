@@ -14,6 +14,8 @@
       <p><strong><bdi>{client}</bdi></strong> is requesting access to Wormation.</p>
     </header>
     <dl>
+      <dt>Account</dt>
+      <dd><bdi>{email}</bdi></dd>
       <dt>Tenant</dt>
       <dd><bdi>{tenant}</bdi> <span>({slug})</span></dd>
       <dt>Redirect URL</dt>
@@ -21,13 +23,24 @@
     </dl>
     <h2>Requested permissions</h2>
     <ul>{permissions}</ul>
-    <p>Access expires in one hour. You can revoke it earlier in <strong>API tokens</strong>.</p>
+    <p>Access expires in one hour. Restrict or revoke it in <strong>Account → MCP connections</strong>.</p>
     <form method="post">
+      <input type="hidden" name="user" value="{user_id}">
       <input type="hidden" name="csrf" value="{csrf}">
       <input type="hidden" name="tenant" value="{tenant_id}">
+      <h2>Allowed tools</h2>
+      <p>Each selected tool includes all its actions within the requested permissions. Review tools that run flows or change production.</p>
+      <div class="actions">
+        <button type="button" id="inspect">Inspect flows</button>
+        <button type="button" id="edit" {edit}>Edit drafts</button>
+      </div>
+      <div class="tools">{tools}</div>
+      <div class="actions">
       <button name="decision" value="deny">Deny</button>
       <button name="decision" value="approve">Authorize</button>
+      </div>
     </form>
   </main>
+  <script nonce="{nonce}">{script}</script>
 </body>
 </html>

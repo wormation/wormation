@@ -401,12 +401,17 @@ pub async fn patch(
     pool: &PgPool,
     registry: &Registry,
     tenant: Uuid,
-    id: Uuid,
+    (id, expected_draft_version): (Uuid, Option<i64>),
     updates: Vec<Patch>,
     parallel_nodes: Option<bool>,
     authority: wormation_db::internal_tables::Authority,
 ) -> Result<store::FlowRow> {
     let mut original = get(pool, tenant, id).await?;
+    if expected_draft_version.is_some_and(|version| version != original.draft_version) {
+        return Err(Error::Conflict(
+            "draft changed; reload with get_flow and review before retrying",
+        ));
+    }
     apply_versioned(
         registry,
         &mut original.name,
@@ -432,6 +437,7 @@ pub async fn patch(
             actor: authority.actor,
             table_authority: authority,
             message: "MCP graph edit",
+            expected_version: expected_draft_version,
             ..Default::default()
         },
     )

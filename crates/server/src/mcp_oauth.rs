@@ -73,7 +73,7 @@ async fn protected_resource(State(state): State<AppState>) -> Result<Json<Value>
         "resource": base.join("/mcp").expect("public URL"),
         "authorization_servers": [base.origin().ascii_serialization()],
         "bearer_methods_supported": ["header"],
-        "scopes_supported": [READ]
+        "scopes_supported": SCOPES.map(|(scope, _)| scope.as_str())
     })))
 }
 
@@ -258,6 +258,49 @@ fn html(text: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+fn available_tools(scopes: &[String]) -> impl Iterator<Item = wormation_mcp::ManagementTool> {
+    wormation_mcp::management_tools()
+        .into_iter()
+        .filter(move |tool| {
+            tool.scopes
+                .iter()
+                .all(|s| scopes.iter().any(|name| name == s.as_str()))
+        })
+}
+
+fn picker(scopes: &[String], previous: Option<&[String]>) -> String {
+    let mut result = String::new();
+    let mut category = "";
+    for tool in available_tools(scopes) {
+        if tool.category != category {
+            category = tool.category;
+            result.push_str(&format!("<h3>{category}</h3>"));
+        }
+        let preset = match tool.name.as_str() {
+            "get_management_context"
+            | "list_flows"
+            | "get_flow"
+            | "list_node_types"
+            | "describe_node_type"
+            | "validate_flow" => "inspect",
+            "create_flow" | "patch_flow" => "edit",
+            _ => "custom",
+        };
+        let checked = if previous.map_or(preset == "inspect", |p| p.contains(&tool.name)) {
+            "checked"
+        } else {
+            ""
+        };
+        let name = html(&tool.name);
+        result.push_str(&format!(
+            "<label><input type=\"checkbox\" name=\"{name}\" data-preset=\"{preset}\" {checked}> \
+             <code>{name}</code><small>{}</small></label>",
+            html(&tool.description)
+        ));
+    }
+    result
+}
+
 async fn authorize(
     State(state): State<AppState>,
     OriginalUri(uri): OriginalUri,
@@ -299,6 +342,10 @@ async fn authorize(
             )
         })
         .collect();
+    let user = principal.user_id.ok_or(StatusCode::UNAUTHORIZED)?;
+    let previous = mcp_oauth::preferences(&state.pool, tenant.id, user, client.id)
+        .await
+        .map_err(internal)?;
     let nonce = new_token();
     let body = format!(
         include_str!("mcp_oauth/consent.html"),
@@ -311,11 +358,20 @@ async fn authorize(
         permissions = permissions,
         csrf = html(csrf),
         tenant_id = tenant.id,
+        user_id = user,
+        email = html(&principal.email),
+        tools = picker(&scopes, previous.as_deref()),
+        edit = if scopes.iter().any(|s| s == "flows:write") {
+            ""
+        } else {
+            "disabled"
+        },
+        script = include_str!("mcp_oauth/consent.js"),
     );
     // Chromium applies form-action to redirects after a form submission.
     let callback = Url::parse(&input.redirect_uri).map_err(|_| StatusCode::BAD_REQUEST)?;
     let policy = format!(
-        "default-src 'none'; style-src 'nonce-{nonce}'; img-src 'self'; \
+        "default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; img-src 'self'; \
          form-action 'self' {}; frame-ancestors 'none'; base-uri 'none'",
         callback.origin().ascii_serialization()
     );
@@ -341,6 +397,9 @@ enum Decision {
 struct Consent {
     csrf: String,
     tenant: Uuid,
+    user: Uuid,
+    #[serde(flatten)]
+    tools: std::collections::BTreeMap<String, String>,
     decision: Decision,
 }
 
@@ -355,12 +414,19 @@ async fn consent(
         .await?
         .and_then(AuthIdentity::active)
         .ok_or(StatusCode::FORBIDDEN)?;
-    if principal.tenant_id != form.tenant {
+    if principal.tenant_id != form.tenant || principal.user_id != Some(form.user) {
         return Err(StatusCode::CONFLICT);
     }
     let mut redirect = Url::parse(&input.redirect_uri).map_err(|_| StatusCode::BAD_REQUEST)?;
     if form.decision == Decision::Approve {
         let scopes = requested_scopes(&input, &principal)?;
+        let tools: Vec<_> = available_tools(&scopes)
+            .filter(|t| form.tools.contains_key(&t.name))
+            .map(|t| t.name)
+            .collect();
+        if tools.len() != form.tools.len() || tools.is_empty() {
+            return Err(StatusCode::BAD_REQUEST);
+        }
         let code = new_token();
         let resource = resource(issuer(&state)?).ok_or(StatusCode::NOT_FOUND)?;
         mcp_oauth::authorize(
@@ -375,6 +441,7 @@ async fn consent(
             principal.tenant_id,
             principal.user_id.ok_or(StatusCode::UNAUTHORIZED)?,
             &scopes,
+            &tools,
         )
         .await
         .map_err(internal)?;

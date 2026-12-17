@@ -74,6 +74,7 @@ export const topics = {
   appearance: { title: 'Platform appearance', slug: 'admin-settings/appearance', load: () => import('./articles/appearance') },
   profile: { title: 'My profile', slug: 'profile', load: () => import('./articles/profile') },
   'api-tokens': { title: 'API tokens', slug: 'api-tokens', load: () => import('./articles/api-tokens') },
+  'mcp-connections': { title: 'MCP connections', slug: 'mcp-connections', load: () => import('./articles/mcp-connections') },
   account: { title: 'Account controls', slug: 'account', load: () => import('./articles/account') },
   'open-source-licenses': { title: 'Open-source licenses', slug: 'open-source-licenses', public: true, load: () => import('./articles/open-source-licenses') },
   login: { title: 'Sign in', slug: 'sign-in', public: true, load: () => import('./articles/login') },

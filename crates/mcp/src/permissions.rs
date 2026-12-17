@@ -1,0 +1,171 @@
+//! Minimum scopes for discovery. Handlers still check argument-specific access.
+use axum::http::request::Parts;
+use rmcp::ErrorData;
+use wormation_auth::{Principal, Scope, publish_scope};
+
+pub struct ManagementTool {
+    pub name: String,
+    pub description: String,
+    pub scopes: Vec<Scope>,
+    pub category: &'static str,
+}
+
+pub(super) fn requirements(name: &str) -> Option<(&'static str, Vec<Scope>)> {
+    use Scope::*;
+    Some(match name {
+        "get_management_context" | "search_tenant" => ("Discovery", vec![]),
+        "list_node_types"
+        | "describe_node_type"
+        | "list_flows"
+        | "list_flow_folders"
+        | "list_flow_icon_choices"
+        | "list_flow_subflows"
+        | "get_flow"
+        | "validate_flow"
+        | "preview_mapping"
+        | "preview_document"
+        | "review_plugin_upgrade"
+        | "get_event_trigger_health"
+        | "preview_flow_purge"
+        | "get_retention"
+        | "agent_library"
+        | "list_workflow_variables"
+        | "get_workflow_variable" => ("Inspect flows", vec![FlowsRead]),
+        "create_flow"
+        | "patch_flow"
+        | "archive_flow"
+        | "restore_archived_flow"
+        | "move_flow"
+        | "move_flows"
+        | "save_flow_folder"
+        | "delete_flow_folder"
+        | "update_flow_tags"
+        | "update_flow_icon"
+        | "set_workflow_variable"
+        | "delete_workflow_variable"
+        | "list_environments"
+        | "list_environment_variables"
+        | "suggest_mapping"
+        | "update_retention" => ("Manage flows", vec![FlowsWrite]),
+        "activate_flow" | "deactivate_flow" => ("Production", vec![FlowsWrite]),
+        "publish_flow" => ("Production", vec![publish_scope()]),
+        "list_published_fleet" => ("Production", vec![FlowsRead, RunsRead]),
+        "get_run" | "list_run_trace" | "list_runs" | "list_executions" | "get_node_data" => {
+            ("Run data", vec![RunsRead])
+        }
+        "run_flow" | "retry_run" | "cancel_run" | "continue_run" => {
+            ("Run control", vec![RunsExecute])
+        }
+        "prepare_trigger_sample"
+        | "get_trigger_sample"
+        | "cancel_trigger_sample"
+        | "test_package_member" => ("Testing", vec![FlowsWrite, RunsExecute]),
+        "test_package_member_node" => ("Testing", vec![FlowsWrite, RunsExecute, CredentialsRead]),
+        "list_library_packages" | "list_package_releases" => ("Packages", vec![FlowsRead]),
+        "list_library_drafts"
+        | "manage_package_draft"
+        | "review_package"
+        | "review_package_member_test"
+        | "export_package"
+        | "import_package"
+        | "publish_package" => ("Packages", vec![FlowsWrite]),
+        "deprecate_package" | "delete_package_release" => ("Packages", vec![publish_scope()]),
+        "list_credentials" | "begin_graphql_schema" | "get_graphql_schema" => {
+            ("Credentials", vec![CredentialsRead])
+        }
+        "list_credential_flows" | "apply_plugin_upgrade" | "review_plugin_replacement" => {
+            ("Credentials", vec![CredentialsRead, FlowsRead, FlowsWrite])
+        }
+        "browse_remote_directory"
+        | "begin_database_catalog"
+        | "get_database_catalog"
+        | "discover_mcp_tools" => ("Credentials", vec![CredentialsRead, FlowsWrite]),
+        "list_internal_tables"
+        | "list_table_icon_choices"
+        | "get_internal_table"
+        | "list_internal_table_folders"
+        | "list_internal_rows"
+        | "list_internal_table_views"
+        | "get_internal_row" => ("Tables", vec![TablesRead]),
+        "create_internal_table_view" | "delete_internal_table_view" | "edit_internal_row" => {
+            ("Tables", vec![TablesWrite])
+        }
+        "edit_internal_table"
+        | "save_internal_table_folder"
+        | "delete_internal_table_folder"
+        | "move_internal_table" => ("Tables", vec![TablesManage]),
+        // Admin, purge and unclassified tools are outside the OAuth catalogue.
+        _ => return None,
+    })
+}
+
+pub fn management_tools() -> Vec<ManagementTool> {
+    static TOOLS: std::sync::LazyLock<Vec<(String, String)>> = std::sync::LazyLock::new(|| {
+        super::tools::registered_tools()
+            .into_iter()
+            .map(|t| {
+                (
+                    t.name.to_string(),
+                    t.description.unwrap_or_default().to_string(),
+                )
+            })
+            .collect()
+    });
+    let mut tools: Vec<_> = TOOLS
+        .iter()
+        .filter_map(|(name, description)| {
+            let (category, scopes) = requirements(name)?;
+            Some(ManagementTool {
+                name: name.clone(),
+                description: description.clone(),
+                scopes,
+                category,
+            })
+        })
+        .collect();
+    tools.sort_by(|a, b| (a.category, &a.name).cmp(&(b.category, &b.name)));
+    tools
+}
+
+#[derive(Clone)]
+pub(crate) struct Policy {
+    pub tools: Option<Vec<String>>,
+    pub tenant_name: String,
+}
+
+impl Policy {
+    pub fn permits(&self, principal: &Principal, name: &str) -> bool {
+        self.tools
+            .as_ref()
+            .is_none_or(|tools| tools.iter().any(|t| t == name))
+            && requirements(name)
+                .is_some_and(|(_, scopes)| scopes.iter().all(|s| principal.allows(*s)))
+    }
+}
+
+pub(crate) fn policy(parts: &Parts) -> Result<&Policy, ErrorData> {
+    parts
+        .extensions
+        .get()
+        .ok_or_else(|| ErrorData::invalid_request("missing MCP policy", None))
+}
+
+pub(crate) fn require_tool(parts: &Parts, name: &str) -> Result<(), ErrorData> {
+    let policy = policy(parts)?;
+    let principal = parts
+        .extensions
+        .get::<Principal>()
+        .ok_or_else(|| ErrorData::invalid_request("authentication required", None))?;
+    if policy.tools.is_none() || policy.permits(principal, name) {
+        return Ok(());
+    }
+    let scopes = requirements(name)
+        .map(|(_, s)| s.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" "))
+        .unwrap_or_default();
+    Err(ErrorData::invalid_request(
+        format!(
+            "Tool unavailable. Check your tenant role and authorize again with the tool enabled. Required scopes: {scopes}"
+        ),
+        None,
+    ))
+}

@@ -12,9 +12,9 @@ use rmcp::{
     service::{RequestContext, RoleServer},
     tool_handler,
 };
-use wormation_app::flows;
 use wormation_auth::Scope;
 
+use crate::permissions::{policy, require_tool};
 use crate::{Mcp, app_error, tenant, tools::id};
 
 const EXPRESSIONS: &str = "wormation://docs/expressions";
@@ -36,12 +36,49 @@ fn prompt_argument(name: &str) -> PromptArgument {
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for Mcp {
+    async fn list_tools(
+        &self,
+        request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ListToolsResult, ErrorData> {
+        reject_cursor(request.as_ref())?;
+        let parts = parts(&context)?;
+        let mut tools = self.tool_router.list_all();
+        let policy = policy(parts)?;
+        if policy.tools.is_some() {
+            let principal = parts
+                .extensions
+                .get::<wormation_auth::Principal>()
+                .ok_or_else(|| ErrorData::invalid_request("authentication required", None))?;
+            tools.retain(|t| policy.permits(principal, &t.name));
+        }
+        Ok(rmcp::model::ListToolsResult::with_all_items(tools))
+    }
     // rmcp dispatches tools in their own tasks, outside the HTTP middleware.
     async fn call_tool(
         &self,
         request: rmcp::model::CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, ErrorData> {
+        let parts = parts(&context)?;
+        require_tool(parts, &request.name)?;
+        if policy(parts)?.tools.is_some() {
+            let p = parts
+                .extensions
+                .get::<wormation_auth::Principal>()
+                .ok_or_else(|| ErrorData::invalid_request("authentication required", None))?;
+            wormation_db::team::AccessChannel::Mcp
+                .scope(wormation_db::team::audit(
+                    &self.pool,
+                    p.tenant_id,
+                    p.user_id,
+                    "mcp.tool_request",
+                    p.api_token.as_ref().map(|t| t.id),
+                    &serde_json::json!({"tool":request.name}),
+                ))
+                .await
+                .map_err(|e| app_error(e.into()))?;
+        }
         let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
         wormation_db::team::AccessChannel::Mcp
             .scope(self.tool_router.call(call))
@@ -78,12 +115,21 @@ impl ServerHandler for Mcp {
     ) -> Result<ListResourceTemplatesResult, ErrorData> {
         reject_cursor(request.as_ref())?;
         tenant(parts(&context)?, Scope::FlowsRead)?;
-        Ok(ListResourceTemplatesResult::with_all_items(vec![
-            ResourceTemplate::new(format!("{NODE_TYPE}{{type}}"), "Node type")
-                .with_mime_type("application/json"),
-            ResourceTemplate::new(format!("{FLOW}{{id}}"), "First page of a flow definition")
-                .with_mime_type("application/json"),
-        ]))
+        let parts = parts(&context)?;
+        let mut templates = vec![];
+        if require_tool(parts, "describe_node_type").is_ok() {
+            templates.push(
+                ResourceTemplate::new(format!("{NODE_TYPE}{{type}}"), "Node type")
+                    .with_mime_type("application/json"),
+            );
+        }
+        if require_tool(parts, "get_flow").is_ok() {
+            templates.push(
+                ResourceTemplate::new(format!("{FLOW}{{id}}"), "First page of a flow definition")
+                    .with_mime_type("application/json"),
+            );
+        }
+        Ok(ListResourceTemplatesResult::with_all_items(templates))
     }
 
     async fn read_resource(
@@ -113,14 +159,14 @@ impl ServerHandler for Mcp {
                 ),
             )
         } else if let Some(kind) = uri.strip_prefix(NODE_TYPE) {
+            require_tool(parts(&context)?, "describe_node_type")?;
             (
                 "application/json",
                 self.node_type(tenant, kind, None).await?.to_string(),
             )
         } else if let Some(flow) = uri.strip_prefix(FLOW) {
-            let flow = flows::get(&self.pool, tenant, id(flow)?)
-                .await
-                .map_err(app_error)?;
+            require_tool(parts(&context)?, "get_flow")?;
+            let flow = self.readable_flow(parts(&context)?, id(flow)?).await?;
             (
                 "application/json",
                 Self::flow_page(&flow, 0, 0, 20).to_string(),
@@ -143,21 +189,27 @@ impl ServerHandler for Mcp {
     async fn list_prompts(
         &self,
         request: Option<PaginatedRequestParams>,
-        _: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListPromptsResult, ErrorData> {
         reject_cursor(request.as_ref())?;
-        Ok(ListPromptsResult::with_all_items(vec![
-            Prompt::new(
+        let parts = parts(&context)?;
+        let mut prompts = vec![];
+        if require_tool(parts, "list_node_types").is_ok() && tenant(parts, Scope::FlowsRead).is_ok()
+        {
+            prompts.push(Prompt::new(
                 BUILD,
                 Some("Plan and build a flow"),
                 Some(vec![prompt_argument("goal")]),
-            ),
-            Prompt::new(
+            ));
+        }
+        if require_tool(parts, "get_run").is_ok() && tenant(parts, Scope::RunsRead).is_ok() {
+            prompts.push(Prompt::new(
                 DEBUG,
                 Some("Diagnose an execution"),
                 Some(vec![prompt_argument("run_id")]),
-            ),
-        ]))
+            ));
+        }
+        Ok(ListPromptsResult::with_all_items(prompts))
     }
 
     async fn get_prompt(
@@ -169,7 +221,7 @@ impl ServerHandler for Mcp {
             BUILD => (
                 Scope::FlowsRead,
                 "goal",
-                "Inspect the node catalogue and relevant schemas. Propose a graph and describe its external effects. After approval, create an inactive draft and validate it. Report the flow ID and validation result.",
+                "Inspect the node catalogue and relevant schemas. Propose a graph and describe its external effects. After approval, create an inactive draft and validate it. For edits pass draft_version from get_flow as expected_draft_version to patch_flow. Reload and review conflicts before retrying. Report the flow ID and validation result.",
             ),
             DEBUG => (
                 Scope::RunsRead,
@@ -179,6 +231,14 @@ impl ServerHandler for Mcp {
             _ => return Err(ErrorData::invalid_params("unknown prompt", None)),
         };
         tenant(parts(&context)?, scope)?;
+        require_tool(
+            parts(&context)?,
+            if scope == Scope::FlowsRead {
+                "list_node_types"
+            } else {
+                "get_run"
+            },
+        )?;
         let value = request
             .arguments
             .as_ref()

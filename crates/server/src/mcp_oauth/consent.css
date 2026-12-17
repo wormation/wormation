@@ -81,7 +81,13 @@ li code {
   white-space: nowrap;
   font-size: .75rem;
 }
-form { display: flex; gap: .75rem; margin-top: 1.5rem; }
+form { margin-top: 1.5rem; }
+.actions { display: flex; gap: .75rem; margin: 1rem 0; }
+.tools { max-height: 36vh; overflow: auto; padding: 0 .75rem; background: var(--page); }
+h3 { font-size: .875rem; }
+label { display: block; padding: .5rem 0; cursor: pointer; border-top: 1px solid var(--border); }
+small { display: block; color: var(--muted); margin-left: 1.6rem; }
+button:disabled { opacity: .6; cursor: default; }
 button {
   flex: 1;
   min-height: 2.75rem;

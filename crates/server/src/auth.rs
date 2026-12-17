@@ -32,6 +32,8 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         "/wormation.v1.SearchService/SearchTenant" => principal.search_kinds().next().is_some(),
         "/wormation.v1.AuthService/Logout"
         | "/wormation.v1.AuthService/ListApiTokens"
+        | "/wormation.v1.AuthService/ListMcpConnections"
+        | "/wormation.v1.AuthService/RestrictMcpConnection"
         | "/wormation.v1.AuthService/IssueApiToken"
         | "/wormation.v1.AuthService/RevokeApiToken"
         | "/wormation.v1.TeamService/ListTenants"
@@ -384,6 +386,16 @@ pub async fn require_auth(State(state): State<AppState>, mut req: Request, next:
         return next.run(req).await;
     }
     let bearer = bearer_token(req.headers());
+    if bearer.is_some()
+        && matches!(
+            path,
+            "/wormation.v1.AuthService/ListMcpConnections"
+                | "/wormation.v1.AuthService/RestrictMcpConnection"
+        )
+    {
+        return Status::permission_denied("manage MCP connections in a browser session")
+            .into_http();
+    }
     let channel = rpc_channel(req.headers(), bearer.is_none());
     let identity = if let Some(token) = bearer {
         wormation_auth::authenticate(&state.pool, token)

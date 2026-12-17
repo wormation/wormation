@@ -181,6 +181,76 @@ impl AuthService for AuthApi {
         }))
     }
 
+    async fn list_mcp_connections(
+        &self,
+        req: Request<pb::ListMcpConnectionsRequest>,
+    ) -> Result<Response<pb::ListMcpConnectionsResponse>, Status> {
+        let caller = auth::principal(&req)?;
+        let user = auth::session_user(&req)?;
+        let connections =
+            wormation_db::mcp_oauth::connections(&self.state.pool, caller.tenant_id, user)
+                .await
+                .map_err(super::db_err)?
+                .into_iter()
+                .map(|row| pb::McpConnection {
+                    id: row.id.to_string(),
+                    name: row.name.trim_start_matches("MCP OAuth: ").to_owned(),
+                    scopes: row.scopes,
+                    legacy: row.mcp_tools.is_none(),
+                    tools: row.mcp_tools.unwrap_or_default(),
+                    expires_at: row.expires_at.to_rfc3339(),
+                    last_used_at: super::convert::time(row.last_used_at),
+                })
+                .collect();
+        let tools = wormation_mcp::management_tools()
+            .into_iter()
+            .map(|tool| pb::McpTool {
+                name: tool.name,
+                description: tool.description,
+                category: tool.category.to_owned(),
+                permitted: tool.scopes.iter().all(|s| caller.allows(*s)),
+                required_scopes: tool.scopes.iter().map(|s| s.as_str().to_owned()).collect(),
+            })
+            .collect();
+        let url = self
+            .state
+            .public_url
+            .as_ref()
+            .and_then(crate::mcp_oauth::resource)
+            .map(String::from)
+            .unwrap_or_default();
+        Ok(Response::new(pb::ListMcpConnectionsResponse {
+            connections,
+            tools,
+            url,
+        }))
+    }
+
+    async fn restrict_mcp_connection(
+        &self,
+        req: Request<pb::RestrictMcpConnectionRequest>,
+    ) -> Result<Response<pb::RestrictMcpConnectionResponse>, Status> {
+        let caller = auth::principal(&req)?;
+        let user = auth::session_user(&req)?;
+        let input = req.get_ref();
+        if input.tools.len() > wormation_mcp::management_tools().len()
+            || !wormation_db::mcp_oauth::restrict(
+                &self.state.pool,
+                caller.tenant_id,
+                user,
+                super::parse_id(&input.id)?,
+                &input.tools,
+            )
+            .await
+            .map_err(super::db_err)?
+        {
+            return Err(Status::failed_precondition(
+                "Connection unavailable or changed. Reload; adding tools requires new consent.",
+            ));
+        }
+        Ok(Response::new(pb::RestrictMcpConnectionResponse {}))
+    }
+
     async fn list_api_tokens(
         &self,
         req: Request<pb::ListApiTokensRequest>,

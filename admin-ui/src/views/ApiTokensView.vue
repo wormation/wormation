@@ -140,6 +140,10 @@ onMounted(load)
         </h1>
         <p class="max-w-2xl text-sm text-muted-foreground">
           Connect AI agents, scripts, the CLI and other systems to this tenant with scoped bearer tokens.
+          <RouterLink
+            class="underline"
+            to="/mcp-connections"
+          >Manage OAuth MCP connections</RouterLink>
         </p>
       </div>
       <Button

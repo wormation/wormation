@@ -20,6 +20,9 @@ use wormation_db::{PgPool, Uuid};
 use wormation_nodes::Registry;
 
 mod catalogue;
+mod permissions;
+use permissions::Policy;
+pub use permissions::{ManagementTool, management_tools};
 mod tools;
 mod workflow_endpoints;
 
@@ -92,8 +95,44 @@ async fn authenticate(
             .await
         {
             Ok(Some(identity)) => {
+                // Newer MCP clients identify calls in the HTTP headers. These
+                // hints can only deny early; dispatch always checks the body.
+                if identity.tools.is_some()
+                    && req
+                        .headers()
+                        .get("Mcp-Method")
+                        .is_some_and(|m| m == "tools/call")
+                    && let Some(name) = req.headers().get("Mcp-Name").and_then(|v| v.to_str().ok())
+                    && let Some((_, required)) = permissions::requirements(name)
+                    && required.iter().any(|s| !identity.principal.allows(*s))
+                    && required
+                        .iter()
+                        .all(|s| identity.principal.role.allows(*s) && *s != Scope::Admin)
+                    && let Some(url) = resource
+                        .as_ref()
+                        .and_then(|url| url.join("/.well-known/oauth-protected-resource/mcp").ok())
+                {
+                    let scopes = required
+                        .iter()
+                        .map(|s| s.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let challenge = format!(
+                        "Bearer resource_metadata=\"{url}\", error=\"insufficient_scope\", scope=\"{scopes}\""
+                    );
+                    return (
+                        StatusCode::FORBIDDEN,
+                        [(header::WWW_AUTHENTICATE, challenge)],
+                        "Authorize again with the required scopes",
+                    )
+                        .into_response();
+                }
                 req.headers_mut().remove(header::AUTHORIZATION);
-                req.extensions_mut().insert(identity);
+                req.extensions_mut().insert(Policy {
+                    tools: identity.tools,
+                    tenant_name: identity.tenant_name,
+                });
+                req.extensions_mut().insert(identity.principal);
                 return next.run(req).await;
             }
             Ok(None) => {}
@@ -107,12 +146,12 @@ async fn authenticate(
         .and_then(|url| url.join("/.well-known/oauth-protected-resource/mcp").ok())
         .map_or_else(
             || "Bearer".to_owned(),
-            |url| format!("Bearer resource_metadata=\"{url}\", scope=\"flows:read\""),
+            |url| format!("Bearer resource_metadata=\"{url}\""),
         );
     (
         StatusCode::UNAUTHORIZED,
         [(header::WWW_AUTHENTICATE, challenge)],
-        "A valid Wormation API token is required",
+        "Authorize this MCP client with Wormation or supply a valid API token",
     )
         .into_response()
 }
@@ -125,7 +164,7 @@ pub(crate) fn tenant(parts: &Parts, scope: Scope) -> Result<Uuid, ErrorData> {
     if !principal.allows(scope) {
         return Err(ErrorData::invalid_request(
             format!(
-                "API token needs scope `{}` for this operation",
+                "API token needs scope `{}` for this operation; authorize again or check your tenant role",
                 scope.as_str()
             ),
             None,

@@ -8,9 +8,39 @@ service AuthService {
   rpc Logout(LogoutRequest) returns (LogoutResponse);
   rpc GetCurrentUser(GetCurrentUserRequest) returns (GetCurrentUserResponse);
   rpc ListApiTokens(ListApiTokensRequest) returns (ListApiTokensResponse);
+  rpc ListMcpConnections(ListMcpConnectionsRequest) returns (ListMcpConnectionsResponse);
+  rpc RestrictMcpConnection(RestrictMcpConnectionRequest) returns (RestrictMcpConnectionResponse);
   rpc IssueApiToken(IssueApiTokenRequest) returns (IssueApiTokenResponse);
   rpc RevokeApiToken(RevokeApiTokenRequest) returns (RevokeApiTokenResponse);
 }
+
+message ListMcpConnectionsRequest {}
+message ListMcpConnectionsResponse {
+  string url = 1;
+  repeated McpConnection connections = 2;
+  repeated McpTool tools = 3;
+}
+message McpTool {
+  string name = 1;
+  string description = 2;
+  repeated string required_scopes = 3;
+  bool permitted = 4;
+  string category = 5;
+}
+message McpConnection {
+  string id = 1;
+  string name = 2;
+  repeated string scopes = 3;
+  repeated string tools = 4;
+  bool legacy = 5;
+  string expires_at = 6;
+  string last_used_at = 7;
+}
+message RestrictMcpConnectionRequest {
+  string id = 1;
+  repeated string tools = 2;
+}
+message RestrictMcpConnectionResponse {}
 
 message ApiToken {
   string id = 1;

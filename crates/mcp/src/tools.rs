@@ -780,6 +780,8 @@ struct CreateFlow {
 #[derive(Deserialize, JsonSchema)]
 struct PatchFlow {
     id: String,
+    /// Pass draft_version from get_flow to reject edits based on an outdated draft.
+    expected_draft_version: Option<i64>,
     /// Ordered operations that must leave the graph valid; applied as a single save.
     operations: Vec<flows::Patch>,
     /// Opt in or out of overlapping independent nodes; omit to preserve the setting.
@@ -905,8 +907,42 @@ struct NodeData {
     limit: Option<u32>,
 }
 
+pub(super) fn registered_tools() -> Vec<rmcp::model::Tool> {
+    Mcp::tool_router().list_all()
+}
+
 #[tool_router]
 impl Mcp {
+    #[tool(
+        description = "Show the caller, tenant, effective scopes and permitted management tools.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_management_context(&self, Extension(parts): Extension<Parts>) -> Tool {
+        let principal = parts
+            .extensions
+            .get::<wormation_auth::Principal>()
+            .ok_or_else(|| ErrorData::invalid_request("authentication required", None))?;
+        let policy = crate::permissions::policy(&parts)?;
+        let scopes: Vec<_> = Scope::ALL
+            .into_iter()
+            .filter(|s| principal.allows(*s))
+            .map(|s| s.as_str())
+            .collect();
+        let tools: Vec<_> = crate::management_tools()
+            .into_iter()
+            .filter(|tool| policy.permits(principal, &tool.name))
+            .map(|t| t.name)
+            .collect();
+        output(json!({
+            "tenant_id": principal.tenant_id,
+            "tenant_name": policy.tenant_name,
+            "user_id": principal.user_id,
+            "service": principal.user_id.is_none(),
+            "name": principal.display_name,
+            "scopes": scopes,
+            "tools": tools,
+        }))
+    }
     #[tool(
         description = "Find resources in the token's tenant by name or full UUID. Results contain only authorized resource summaries; executions match only by full run ID.",
         annotations(read_only_hint = true, open_world_hint = false)
@@ -2437,14 +2473,27 @@ impl Mcp {
         Extension(parts): Extension<Parts>,
         Parameters(page): Parameters<FlowPage>,
     ) -> Tool {
-        let tenant = tenant(&parts, Scope::FlowsRead)?;
-        let flow_id = id(&page.id)?;
+        let flow = self.readable_flow(&parts, id(&page.id)?).await?;
+        output(Self::flow_page(
+            &flow,
+            page.node_offset.unwrap_or_default(),
+            page.edge_offset.unwrap_or_default(),
+            page.limit.unwrap_or(20).clamp(1, 50),
+        ))
+    }
+
+    pub(crate) async fn readable_flow(
+        &self,
+        parts: &Parts,
+        flow_id: Uuid,
+    ) -> Result<wormation_db::flows::FlowRow, ErrorData> {
+        let tenant = tenant(parts, Scope::FlowsRead)?;
         if wormation_db::packages::membership(&self.pool, tenant, flow_id)
             .await
             .map_err(|error| app_error(error.into()))?
             .is_some()
         {
-            crate::tenant(&parts, Scope::FlowsWrite)?;
+            crate::tenant(parts, Scope::FlowsWrite)?;
         }
         let mut flow = flows::get(&self.pool, tenant, flow_id)
             .await
@@ -2458,12 +2507,7 @@ impl Mcp {
                 node.pin_data = Default::default();
             }
         }
-        output(Self::flow_page(
-            &flow,
-            page.node_offset.unwrap_or_default(),
-            page.edge_offset.unwrap_or_default(),
-            page.limit.unwrap_or(20).clamp(1, 50),
-        ))
+        Ok(flow)
     }
 
     #[tool(
@@ -2568,7 +2612,7 @@ impl Mcp {
             &self.pool,
             &registry,
             tenant,
-            id(&input.id)?,
+            (id(&input.id)?, input.expected_draft_version),
             input.operations,
             input.parallel_nodes,
             table_authority(&parts),
@@ -3526,6 +3570,7 @@ impl Mcp {
             .await
             .map_err(app_error)?;
         if active && flow.published_version.is_none() {
+            crate::permissions::require_tool(parts, "publish_flow")?;
             super::tenant(parts, wormation_auth::publish_scope())?;
             flow = flows::publish(&self.pool, &registry, &flow, table_authority(parts))
                 .await

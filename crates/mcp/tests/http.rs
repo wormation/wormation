@@ -249,6 +249,274 @@ fn tool(name: &'static str, args: Value) -> CallToolRequestParams {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn oauth_management(pool: PgPool) {
+    use wormation_auth::token_hash;
+    use wormation_db::mcp_oauth::{self, Grant};
+    let owner = user(&pool, "default").await;
+    let tenant = owner.tenant_id;
+    let user = owner.user_id.unwrap();
+    let resource = "https://management.example/mcp";
+    let redirect = "http://127.0.0.1:8009/callback";
+    let mut servers = vec![];
+    let mut urls = vec![];
+    for _ in 0..2 {
+        let router = wormation_mcp::router_with_resource(
+            pool.clone(),
+            Registry::with_builtins(&BuiltinOptions::default()),
+            RunEvents::start(pool.clone()),
+            vec![],
+            Some(resource.parse().unwrap()),
+            false,
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        urls.push(format!("http://{}/mcp", listener.local_addr().unwrap()));
+        servers.push(tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap()
+        }));
+    }
+    let connect = |url: String, token: String| {
+        ().serve(StreamableHttpClientTransport::with_client(
+            reqwest::Client::new(),
+            StreamableHttpClientTransportConfig::with_uri(url).auth_header(token),
+        ))
+    };
+    let mut clients = vec![];
+    let tools: Vec<String> = [
+        "get_management_context",
+        "create_flow",
+        "patch_flow",
+        "get_flow",
+        "activate_flow",
+    ]
+    .map(String::from)
+    .into();
+    let scopes = ["flows:read".into(), "flows:write".into()];
+    for name in ["first", "second"] {
+        let client = mcp_oauth::register(&pool, name, &[redirect.into()])
+            .await
+            .unwrap();
+        let grant = || Grant {
+            client: client.id,
+            redirect_uri: redirect,
+            resource,
+            challenge: "challenge",
+        };
+        let code = token_hash(name);
+        let secret = api_tokens::generate();
+        let hash = token_hash(&secret);
+        mcp_oauth::authorize(&pool, grant(), &code, tenant, user, &scopes, &tools)
+            .await
+            .unwrap();
+        assert!(
+            mcp_oauth::exchange(
+                &pool,
+                Grant {
+                    challenge: "wrong",
+                    ..grant()
+                },
+                &code,
+                &hash
+            )
+            .await
+            .unwrap()
+            .is_none()
+        );
+        assert!(
+            mcp_oauth::exchange(&pool, grant(), &code, &hash)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            mcp_oauth::exchange(&pool, grant(), &code, &hash)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            api_tokens::authenticate(&pool, &secret)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            api_tokens::authenticate_for(&pool, &secret, Some("https://other/mcp"))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        clients.push((
+            client.id,
+            secret.clone(),
+            connect(urls[0].clone(), secret).await.unwrap(),
+        ));
+    }
+    let (client, secret, first) = &clients[0];
+    let replica = connect(urls[1].clone(), secret.clone()).await.unwrap();
+    let second = &clients[1].2;
+    let info = first
+        .call_tool(tool("get_management_context", json!({})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(info["user_id"], json!(user));
+    assert_eq!(info["tenant_id"], json!(tenant));
+    let created = first
+        .call_tool(tool("create_flow", json!({"name":"Original"})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let id = &created["id"];
+    let patch = || {
+        tool(
+            "patch_flow",
+            json!({"id":id,"operations":[{"op":"rename","name":"Edited"}]}),
+        )
+    };
+    assert!(
+        first
+            .call_tool(tool("activate_flow", json!({"id":id})))
+            .await
+            .is_err()
+    );
+    assert!(
+        first
+            .call_tool(tool(
+                "publish_flow",
+                json!({"id":id,"draft_version":created["draft_version"]})
+            ))
+            .await
+            .is_err()
+    );
+    first.call_tool(patch()).await.unwrap();
+    let guarded = |version: &Value, name: &str| {
+        tool(
+            "patch_flow",
+            json!({
+                "id":id,"expected_draft_version":version,"operations":[{"op":"rename","name":name}]
+            }),
+        )
+    };
+    assert!(
+        first
+            .call_tool(guarded(&created["draft_version"], "Stale"))
+            .await
+            .is_err()
+    );
+    let read = first
+        .call_tool(tool("get_flow", json!({"id":id})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(read["flow"]["name"], "Edited");
+    assert!(read["flow"]["published_version"].is_null());
+    let version = &read["flow"]["draft_version"];
+    let (a, b) = tokio::join!(
+        first.call_tool(guarded(version, "First edit")),
+        replica.call_tool(guarded(version, "Second edit"))
+    );
+    assert_ne!(a.is_ok(), b.is_ok(), "only one edit can advance the draft");
+    let history = wormation_db::versions::history(
+        &pool,
+        tenant,
+        id.as_str().unwrap().parse().unwrap(),
+        None,
+        10,
+    )
+    .await
+    .unwrap();
+    assert_eq!(history.len(), 3);
+    assert!(
+        history
+            .iter()
+            .all(|version| version.author_id == Some(user))
+    );
+    let grant = mcp_oauth::connections(&pool, tenant, user)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|c| c.name.ends_with("first"))
+        .unwrap();
+    let limited = vec!["get_flow".to_string()];
+    assert!(
+        !mcp_oauth::restrict(&pool, Uuid::nil(), user, grant.id, &limited)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !mcp_oauth::restrict(&pool, tenant, Uuid::nil(), grant.id, &limited)
+            .await
+            .unwrap()
+    );
+    assert!(
+        mcp_oauth::restrict(&pool, tenant, user, grant.id, &limited)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !mcp_oauth::restrict(&pool, tenant, user, grant.id, &tools)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        mcp_oauth::preferences(&pool, tenant, user, *client)
+            .await
+            .unwrap(),
+        Some(limited)
+    );
+    let listed = replica.list_all_tools().await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].name, "get_flow");
+    assert!(replica.call_tool(patch()).await.is_err());
+    second.call_tool(patch()).await.unwrap();
+    sqlx::query("UPDATE memberships SET role='viewer' WHERE tenant_id=$1 AND user_id=$2")
+        .bind(tenant)
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(second.call_tool(patch()).await.is_err());
+    assert!(
+        !second
+            .list_all_tools()
+            .await
+            .unwrap()
+            .iter()
+            .any(|t| t.name == "patch_flow")
+    );
+    assert!(
+        wormation_db::api_tokens::revoke(&pool, tenant, user, false, grant.id)
+            .await
+            .unwrap()
+    );
+    assert!(
+        replica
+            .call_tool(tool("get_flow", json!({"id":id})))
+            .await
+            .is_err()
+    );
+    sqlx::query("UPDATE api_tokens SET expires_at=now() WHERE tenant_id=$1 AND user_id=$2")
+        .bind(tenant)
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        second
+            .call_tool(tool("get_flow", json!({"id":id})))
+            .await
+            .is_err()
+    );
+    for server in servers {
+        server.abort()
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn scoped_mcp_roundtrip(pool: PgPool) {
     sqlx::query("INSERT INTO tenants (slug, name) VALUES ('other', 'Other')")
         .execute(&pool)

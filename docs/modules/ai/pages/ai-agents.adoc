@@ -5,6 +5,58 @@ Wormation serves Model Context Protocol over Streamable HTTP at `/mcp`. A client
 node types, build or validate a graph, enqueue a run, and inspect its execution without opening
 the editor.
 
+== Connect a coding agent with OAuth 2.0
+
+Open *Account → MCP connections* and copy the URL. The administrator must
+set `WORMATION_PUBLIC_BASE_URL` to the browser-facing origin that serves the
+login page, `/oauth/`, `/.well-known/` and `/mcp`. Add the public host to
+`WORMATION_MCP_ALLOWED_HOSTS`. Use HTTPS outside loopback.
+
+For OpenCode v2, merge this entry into `opencode.json` using your URL:
+
+[source,json]
+----
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "wormation": {
+        "type": "remote",
+        "url": "https://automation.example.com/mcp",
+        "oauth": { "scope": "flows:read flows:write" }
+      }
+    }
+  }
+}
+----
+
+. Open `/mcps`, select `wormation` and sign in. Check the client, callback
+  URL, account and tenant. An existing session can take you straight to consent.
+. Choose *Inspect flows* for discovery or *Edit drafts* for creation and
+  editing. Check the individual actions before authorizing. `flows:write`
+  can include publication and activation; the draft preset leaves both off.
+  Saving an edit to a published flow leaves its current publication in place.
+. Ask the agent: “Use get_management_context to confirm the tenant. Create
+  an inactive manual flow named Inventory check. Read it with get_flow,
+  rename it to Inventory review with patch_flow and report the ID.”
+  Check the draft in *Flows*. Pass `flow.draft_version` as
+  `expected_draft_version` when editing. If another editor saved changes,
+  reload and review them before retrying.
+. To test, explicitly request `runs:execute` and enable `run_flow`. Grant
+  `runs:read` and the relevant inspection tools to see results. Executions
+  can affect external systems. `credentials:read` exposes metadata; review
+  any additional tools that use credentials before enabling them.
+
+Choose a connection under *Account → MCP connections* to search tools,
+remove access or revoke the grant. Clients may cache tool lists; refresh
+the connection after a change. Access ends after one hour. Reauthorize
+to add tools, change tenants or renew access. In OpenCode, use
+`opencode mcp logout wormation` and sign in again via `/mcps`.
+An omitted scope defaults to `flows:read`; if editing is unavailable,
+check both requested scopes and consent. The current tenant role and
+publication policy apply to every call. Admin-only operations and
+permanent purge are unavailable through OAuth.
+
 == Create an API token
 
 Sign in to the Admin UI and open *API tokens* from the account menu.
@@ -72,16 +124,21 @@ Add a remote server to `claude_desktop_config.json` (macOS:
 
 === OpenCode
 
+For OpenCode v2 with a manual token:
+
 [source,json]
 ----
 {
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "wormation": {
-      "type": "remote",
-      "url": "http://localhost:8080/mcp",
-      "headers": {
-        "Authorization": "Bearer {env:WORMATION_API_TOKEN}"
+    "servers": {
+      "wormation": {
+        "type": "remote",
+        "url": "http://localhost:8080/mcp",
+        "oauth": false,
+        "headers": {
+          "Authorization": "Bearer {env:WORMATION_API_TOKEN}"
+        }
       }
     }
   }
