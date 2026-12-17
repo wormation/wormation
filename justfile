@@ -21,7 +21,7 @@ dev-down:
     {{compose}} down
 
 # Restart this checkout's server, workers and Admin UI, starting Postgres if needed
-dev:
+dev: target-check
     #!/usr/bin/env bash
     set -euo pipefail
     command -v curl >/dev/null || { echo "just dev requires curl" >&2; exit 1; }
@@ -104,11 +104,11 @@ dev-free-port port:
     exit 1
 
 # Run the server (applies migrations on start)
-server *args:
+server *args: target-check
     cargo run -p wormation-server --features plugin-dev-links -- {{args}}
 
 # Run a worker
-worker *args:
+worker *args: target-check
     cargo run -p wormation-worker -- {{args}}
 
 # Build the Rust example component for WORMATION_PLUGIN_DIR=target/plugins
@@ -159,7 +159,7 @@ dev-urls:
     echo "  file://{{justfile_directory()}}/docs/build/site/index.html"
 
 # Build Rust and the Admin UI
-build:
+build: target-check
     cargo build --workspace --locked
     cargo fetch --locked
     pnpm -C admin-ui typecheck
@@ -168,6 +168,10 @@ build:
 # Show Cargo disk usage and compare with WORMATION_TARGET_BUDGET_GIB (default 20)
 target-size:
     node scripts/cargo-target.mjs size
+
+# Stop before compiling if existing Cargo artifacts exceed the budget
+target-check:
+    node scripts/cargo-target.mjs check
 
 # Clear native dev/test incremental caches only (stop builds first)
 clean-incremental:
@@ -186,11 +190,11 @@ bench scenario="latency-small" *args:
     bash bench/run.sh {{scenario}} {{args}}
 
 # Compare two benchmark JSON files
-bench-compare a b:
+bench-compare a b: target-check
     cargo run --locked --release -p wormation-bench -- compare '{{a}}' '{{b}}'
 
 # Initialize a development credential key pair without overwriting existing keys
-credentials-keygen:
+credentials-keygen: target-check
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ -f .env ]] && grep -Eq '^[[:space:]]*(export[[:space:]]+)?(WORMATION|RUSTMATION)_CREDENTIALS_' .env; then
@@ -203,21 +207,21 @@ credentials-keygen:
     printf '\nWORMATION_CREDENTIALS_PUBLIC_KEY=%s\nWORMATION_CREDENTIALS_PRIVATE_KEY_FILE=.wormation/credentials.key\n' "$public_key" >> .env
 
 # Run all tests (Postgres-backed tests are skipped; see test-db)
-test:
+test: target-check
     cargo test --workspace
     pnpm -C admin-ui test
 
 # Run all tests including those that need Postgres (starts the dev database)
-test-db: dev-deps
+test-db: target-check dev-deps
     cargo test --workspace -- --include-ignored
     pnpm -C admin-ui test
 
 # Run the browser smoke test on an isolated local stack (install Playwright Chromium first)
-test-e2e *args:
+test-e2e *args: target-check
     bash admin-ui/e2e/run.sh {{args}}
 
 # Check formatting, lints and types
-lint:
+lint: target-check
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
     {{buf}} lint
@@ -251,7 +255,7 @@ fmt:
     pnpm -C admin-ui lint:fix
 
 # Regenerate node icon assets: brand glyph components and the node icon manifest
-icons:
+icons: target-check
     pnpm -C admin-ui icons:brands
     WORMATION_UPDATE_ICON_MANIFEST=1 cargo test -p wormation-integrations --test node_icons
 

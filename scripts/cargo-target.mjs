@@ -6,11 +6,12 @@ const metadata = JSON.parse(execFileSync('cargo', ['metadata', '--no-deps', '--f
 const target = metadata.target_directory
 const build = metadata.build_directory ?? target
 
-if (process.argv[2] === 'clean-incremental') {
+const action = process.argv[2]
+if (action === 'clean-incremental') {
   const cache = join(build, 'debug', 'incremental')
   console.log(`Removing ${cache}`)
   rmSync(cache, { recursive: true, force: true })
-} else if (process.argv[2] === 'size') {
+} else if (action === 'size' || action === 'check') {
   const budget = Number(process.env.WORMATION_TARGET_BUDGET_GIB ?? 20)
   if (!Number.isFinite(budget) || budget <= 0) {
     throw new Error('WORMATION_TARGET_BUDGET_GIB must be a positive number')
@@ -25,8 +26,14 @@ if (process.argv[2] === 'clean-incremental') {
       sizes.set(relative(target, path), Number(kib) / 1024 ** 2)
     }
   }
-  const total = sizes.get('') ?? 0
-  let other = total
+  const targetSize = sizes.get('') ?? 0
+  let separateBuild = 0
+  if (relative(target, build).startsWith('../') && existsSync(build)) {
+    separateBuild = parseInt(execFileSync('du', ['-sk', build], { encoding: 'utf8' }), 10) / 1024 ** 2
+  }
+  const total = targetSize + separateBuild
+  if (action === 'check' && total <= budget) process.exit(0)
+  let other = targetSize
   console.log(target)
   for (const dir of ['debug/deps', 'debug/incremental', 'debug/build', 'release']) {
     const size = sizes.get(dir) ?? 0
@@ -34,7 +41,10 @@ if (process.argv[2] === 'clean-incremental') {
     console.log(`${dir.padEnd(20)} ${size.toFixed(2)} GiB`)
   }
   console.log(`Other                ${other.toFixed(2)} GiB`)
+  if (separateBuild) console.log(`Separate build dir   ${separateBuild.toFixed(2)} GiB (${build})`)
   console.log(`Total                ${total.toFixed(2)} GiB / ${budget} GiB`)
-  if (build !== target) console.log(`Separate build directory excluded: ${build}`)
-  if (total > budget) console.warn('Over budget. Stop builds and consider just clean-workspace.')
+  if (total > budget) {
+    console.warn('Over budget. Stop builds before running just clean-incremental or just clean-workspace.')
+    if (action === 'check') process.exitCode = 1
+  }
 }
