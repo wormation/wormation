@@ -1,0 +1,538 @@
+//! Review exact installed artifacts without invoking guest execution or saving a draft.
+use crate::{Error, Result, flows};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use wormation_db::{
+    PgPool, Uuid, flows as store,
+    internal_tables::Authority,
+    plugins::{self, Version},
+    versions,
+};
+use wormation_engine::{FlowDefinition, NodeCatalog};
+use wormation_nodes::Registry;
+
+#[derive(Clone, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    pub node_id: String,
+    pub source: String,
+    pub target: String,
+    pub config: Option<Value>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct Request {
+    pub flow_id: String,
+    pub draft_version: i64,
+    #[serde(default)]
+    pub selection: Vec<Selection>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct Apply {
+    pub request: Request,
+    pub review: String,
+}
+
+#[derive(Serialize)]
+pub struct Candidate {
+    pub node_id: String,
+    pub source: String,
+    pub package: String,
+    pub version: String,
+    pub target: String,
+    pub target_version: String,
+    pub enabled: bool,
+    pub recommended: bool,
+    pub origin: String,
+    pub target_origin: String,
+}
+
+#[derive(Serialize)]
+pub struct Diagnostic {
+    pub node_id: String,
+    pub status: String,
+    pub reasons: Vec<String>,
+    pub changes: Vec<String>,
+}
+
+#[derive(Default, Serialize)]
+pub struct Preview {
+    pub candidates: Vec<Candidate>,
+    pub diagnostics: Vec<Diagnostic>,
+    pub patch: Vec<Selection>,
+    pub review: String,
+}
+
+fn invalid() -> Error {
+    Error::Invalid("select up to 100 distinct draft nodes and one exact package release".into())
+}
+
+fn guest<'a>(v: &Version, kind: &'a str) -> Option<&'a str> {
+    if !v.kinds.iter().any(|k| k == kind) || v.digest.len() != 32 {
+        return None;
+    }
+    kind.strip_prefix(&format!("tenantpkg.{}.", v.package))?
+        .strip_suffix(&format!("@{}:{}", v.version, hex::encode(&v.digest)))
+}
+
+fn origin(v: &Version) -> String {
+    v.provenance
+        .as_ref()
+        .and_then(|p| p["repository"].as_str())
+        .filter(|s| s.len() <= 256 && !s.contains(['?', '#', '@']))
+        .or(v.signer.as_deref())
+        .unwrap_or("Unknown")
+        .into()
+}
+
+fn fields(schema: &Value) -> BTreeMap<&str, &Value> {
+    schema["fields"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| Some((f["name"].as_str()?, f)))
+        .collect()
+}
+
+fn compare(old: &Value, new: &Value, config: &Value, d: &mut Diagnostic) {
+    let before = fields(old);
+    let after = fields(new);
+    let Some(values) = config.as_object() else {
+        d.reasons.push("Expected a configuration object".into());
+        return;
+    };
+    for key in values.keys() {
+        if !after.contains_key(key.as_str()) {
+            d.reasons.push(format!("Remove or map {key}"));
+        }
+    }
+    for key in before.keys().filter(|k| !after.contains_key(*k)) {
+        d.changes.push(format!("Removed: {key}"));
+    }
+    for (&name, &f) in &after {
+        match before.get(name) {
+            None => d.changes.push(format!("Added: {name}")),
+            Some(prior) if prior["default"] != f["default"] && !values.contains_key(name) => {
+                d.changes.push(format!("Default changed: {name}"))
+            }
+            Some(prior) if *prior != f => d.changes.push(format!("Changed: {name}")),
+            _ => {}
+        }
+        let Some(value) = values.get(name) else {
+            let visible = f["showIf"].as_object().is_none_or(|conditions| {
+                let matches = |key: &str, allowed: &Value| {
+                    let value = values
+                        .get(key)
+                        .or_else(|| after.get(key).and_then(|field| field.get("default")));
+                    allowed.as_array().is_none_or(|options| {
+                        value.is_some_and(|v| {
+                            options.contains(v) || v.as_str().is_some_and(|s| s.contains("{{"))
+                        })
+                    })
+                };
+                if let Some(key) = f["showIf"]["field"].as_str() {
+                    matches(key, &f["showIf"]["values"])
+                } else {
+                    conditions
+                        .iter()
+                        .all(|(key, allowed)| matches(key, allowed))
+                }
+            });
+            if visible && f["required"] == true && f["default"].is_null() {
+                d.reasons.push(format!("Supply {name}"));
+            }
+            continue;
+        };
+        let expression = value.as_str().is_some_and(|s| s.contains("{{"));
+        let valid = if expression {
+            f["expression"] == true && f["runtimeExpression"] != false && f["type"] != "credential"
+        } else {
+            match f["type"].as_str() {
+                Some("number") => value.is_number(),
+                Some("keyValue") => value.as_array().is_some_and(|pairs| {
+                    pairs.iter().all(|p| {
+                        p["name"].is_string()
+                            && p["value"].as_str().is_some_and(|text| {
+                                !text.contains("{{")
+                                    || (f["expression"] == true && f["templateKeyValues"] == true)
+                            })
+                    })
+                }),
+                Some("boolean" | "switch") => value.is_boolean(),
+                Some("select") => f["options"].as_array().is_some_and(|options| {
+                    options.iter().any(|o| o.get("value").unwrap_or(o) == value)
+                }),
+                Some("text" | "string" | "textarea" | "code" | "credential" | "password") => {
+                    value.is_string()
+                }
+                _ => {
+                    d.reasons.push(format!("Unsupported schema: {name}"));
+                    continue;
+                }
+            }
+        };
+        if !valid || (f["required"] == true && value == "") {
+            d.reasons.push(format!("Check value or expression: {name}"));
+        }
+    }
+}
+
+#[test]
+fn review_renames_hidden_fields_and_expression_compatibility_without_values() {
+    let old = json!({"fields":[{"name":"customerId","type":"string","expression":true},{"name":"mode","default":"manual"}]});
+    let target = json!({"fields":[
+        {"name":"accountId","type":"string","required":true,"expression":true},
+        {"name":"mode","type":"select","default":"auto","options":[{"value":"auto"},{"value":"manual"}]},
+        {"name":"manualValue","type":"string","required":true,"showIf":{"mode":["manual"]}}
+    ]});
+    let inspect = |config: Value| {
+        let mut d = Diagnostic {
+            node_id: "a".into(),
+            status: String::new(),
+            changes: vec![],
+            reasons: vec![],
+        };
+        compare(&old, &target, &config, &mut d);
+        assert!(!serde_json::to_string(&d).unwrap().contains("SENTINEL"));
+        d
+    };
+    let original = inspect(json!({"customerId":"{{ $json.SENTINEL }}"}));
+    assert_eq!(
+        original.reasons,
+        ["Remove or map customerId", "Supply accountId"]
+    );
+    assert!(
+        original
+            .changes
+            .contains(&"Default changed: mode".to_owned())
+    );
+    assert!(
+        inspect(json!({"accountId":"{{ $json.SENTINEL }}"}))
+            .reasons
+            .is_empty()
+    );
+    for mode in ["manual", "unknown", "{{ $json.SENTINEL }}"] {
+        assert!(
+            !inspect(json!({"accountId":"id","mode":mode}))
+                .reasons
+                .is_empty()
+        );
+    }
+}
+
+fn identify<'a>(catalog: &'a [Version], kind: &str) -> Option<&'a Version> {
+    let mut matched = catalog.iter().filter(|v| guest(v, kind).is_some());
+    let first = matched.next()?;
+    matched.next().is_none().then_some(first)
+}
+
+fn candidates(
+    registry: &Registry,
+    catalog: &[Version],
+    definition: &FlowDefinition,
+) -> Vec<Candidate> {
+    let mut out = Vec::new();
+    for node in &definition.nodes {
+        let Some(source) = identify(catalog, &node.kind) else {
+            continue;
+        };
+        let Ok(current) = semver::Version::parse(&source.version) else {
+            continue;
+        };
+        let mut choices = Vec::new();
+        for target in catalog
+            .iter()
+            .filter(|t| t.package == source.package && t.version != source.version)
+        {
+            let Ok(version) = semver::Version::parse(&target.version) else {
+                continue;
+            };
+            let Some(kind) = target
+                .kinds
+                .iter()
+                .find(|k| guest(target, k) == guest(source, &node.kind))
+            else {
+                continue;
+            };
+            let enabled = target.enabled
+                && source.enabled
+                && registry.get(kind).is_some()
+                && registry.get(&node.kind).is_some();
+            let recommended =
+                enabled && version.pre.is_empty() && version.cmp_precedence(&current).is_gt();
+            choices.push((
+                version,
+                Candidate {
+                    node_id: node.id.clone(),
+                    source: node.kind.clone(),
+                    package: source.package.clone(),
+                    version: source.version.clone(),
+                    target: kind.clone(),
+                    target_version: target.version.clone(),
+                    enabled,
+                    recommended,
+                    origin: origin(source),
+                    target_origin: origin(target),
+                },
+            ));
+        }
+        choices.sort_by(|a, b| b.0.cmp(&a.0));
+        out.extend(choices.into_iter().map(|(_, c)| c));
+    }
+    out
+}
+
+pub async fn review(
+    pool: &PgPool,
+    registry: &Registry,
+    tenant: Uuid,
+    input: Request,
+    local: Option<FlowDefinition>,
+    apply: Option<(Authority, String)>,
+) -> Result<Preview> {
+    let id = Uuid::parse_str(&input.flow_id).map_err(|_| invalid())?;
+    let row = flows::get(pool, tenant, id).await?;
+    if row.draft_version != input.draft_version || row.archived_at.is_some() {
+        return Err(Error::Conflict("reload the current draft"));
+    }
+    if input.selection.len() > 100
+        || (apply.is_some() && (local.is_some() || input.selection.is_empty()))
+    {
+        return Err(invalid());
+    }
+    let mut definition = local.unwrap_or(row.definition.0);
+    let mut tx = pool.begin().await?;
+    let catalog = plugins::review_catalog(&mut tx, tenant).await?;
+    let mut result = Preview {
+        candidates: candidates(registry, &catalog, &definition),
+        ..Default::default()
+    };
+    if input.selection.is_empty() {
+        return Ok(result);
+    }
+    let mut selected = BTreeSet::new();
+    let mut installation = None;
+    let mut pins = Vec::new();
+    let mut patch = Vec::new();
+    for choice in input.selection {
+        if choice.node_id.is_empty()
+            || choice.source.is_empty()
+            || choice.target.is_empty()
+            || !selected.insert(choice.node_id.clone())
+        {
+            return Err(invalid());
+        }
+        let node = definition
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == choice.node_id)
+            .ok_or_else(invalid)?;
+        let mut d = Diagnostic {
+            node_id: node.id.clone(),
+            status: "Blocked".into(),
+            changes: vec![],
+            reasons: vec![],
+        };
+        let Some((source, target)) = identify(&catalog, &choice.source)
+            .zip(identify(&catalog, &choice.target))
+            .filter(|_| {
+                node.kind == choice.source
+                    && result
+                        .candidates
+                        .iter()
+                        .any(|c| c.enabled && c.node_id == node.id && c.target == choice.target)
+            })
+        else {
+            d.reasons
+                .push("Check source pin, matching export and enabled target".into());
+            result.diagnostics.push(d);
+            continue;
+        };
+        if installation
+            .replace(target.installation)
+            .is_some_and(|i| i != target.installation)
+        {
+            return Err(invalid());
+        }
+        let old = registry
+            .get(&choice.source)
+            .ok_or_else(invalid)?
+            .descriptor();
+        let new = registry
+            .get(&choice.target)
+            .ok_or_else(invalid)?
+            .descriptor();
+        for v in [source, target] {
+            pins.push(json!([
+                v.installation,
+                v.signer,
+                v.provenance,
+                v.provider_pin,
+                v.operation_grants,
+                v.approved_hosts,
+                v.approved_types,
+                v.allow_credential
+            ]));
+        }
+        if source.approved_hosts != target.approved_hosts
+            || source.operation_grants != target.operation_grants
+            || source.approved_types != target.approved_types
+            || source.allow_credential != target.allow_credential
+        {
+            d.changes
+                .push("Permissions changed: check Manage capabilities".into());
+        }
+        if old
+            .credentials
+            .iter()
+            .map(|c| (c.field, c.types, c.required))
+            .ne(new
+                .credentials
+                .iter()
+                .map(|c| (c.field, c.types, c.required)))
+            || old.plugin_types() != new.plugin_types()
+        {
+            d.changes.push("Credential selectors changed".into());
+        }
+        let inputs = registry.input_ports(node);
+        let outputs = registry.output_ports(node);
+        node.kind = choice.target.clone();
+        if let Some(config) = choice.config {
+            node.config = config;
+        }
+        compare(&old.config_schema, &new.config_schema, &node.config, &mut d);
+        d.status = if d.reasons.is_empty() {
+            "Ready"
+        } else {
+            "Needs input"
+        }
+        .into();
+        if inputs != registry.input_ports(node) || outputs != registry.output_ports(node) {
+            d.changes.push("Input or output ports changed".into());
+        }
+        let grants = target.operation_grants.get(&node.kind);
+        if let Some(requested) = target.operation_requests.get(&node.kind) {
+            for operation in requested {
+                if operation != "http-alternative" && !grants.is_some_and(|g| g.contains(operation))
+                {
+                    d.status = "Blocked".into();
+                    d.reasons
+                        .push(format!("Approve {operation} in Manage capabilities"));
+                }
+            }
+        }
+        if let Ok(references) = registry.node_credentials(node) {
+            if let Err(error) = store::lock_credentials(&mut tx, tenant, &references).await {
+                if !matches!(error, wormation_db::DbError::InvalidCredentialReference) {
+                    return Err(error.into());
+                }
+                d.status = "Blocked".into();
+                d.reasons
+                    .push("Reselect credentials or approve reuse in Manage capabilities".into());
+            }
+        } else {
+            d.status = "Needs input".into();
+            d.reasons.push("Select a valid target credential".into());
+        }
+        for edge in &definition.edges {
+            if (edge.from == node.id && !registry.output_ports(node).contains(&edge.from_port))
+                || (edge.to == node.id && !registry.input_ports(node).contains(&edge.to_port))
+            {
+                d.status = "Blocked".into();
+                d.reasons.push(format!(
+                    "Disconnected edge {}:{} → {}:{}",
+                    edge.from, edge.from_port, edge.to, edge.to_port
+                ));
+            }
+        }
+        patch.push(Selection {
+            config: Some(node.config.clone()),
+            ..choice
+        });
+        result.diagnostics.push(d);
+    }
+    if result.diagnostics.iter().any(|d| d.status != "Ready") {
+        return if apply.is_some() {
+            Err(Error::Conflict("upgrade blocked; review again"))
+        } else {
+            Ok(result)
+        };
+    }
+    let prepared = match flows::prepare(registry, &row.name, &definition, Some(&row.settings)) {
+        Ok(prepared) => prepared,
+        Err(Error::Invalid(_)) if apply.is_none() => {
+            for d in &mut result.diagnostics {
+                d.status = "Blocked".into();
+                d.reasons.push(
+                    "Validate the complete draft and check required capabilities before applying"
+                        .into(),
+                );
+            }
+            return Ok(result);
+        }
+        Err(e) => return Err(e),
+    };
+    if let Err(e) = store::lock_credentials(&mut tx, tenant, &prepared.credentials).await {
+        if !matches!(e, wormation_db::DbError::InvalidCredentialReference) {
+            return Err(e.into());
+        }
+        if apply.is_some() {
+            return Err(Error::Conflict("credential approval changed"));
+        }
+        for d in &mut result.diagnostics {
+            d.status = "Blocked".into();
+            d.reasons
+                .push("Reselect credentials or approve reuse in Manage capabilities".into());
+        }
+        return Ok(result);
+    }
+    result.patch = patch;
+    result.review = hex::encode(Sha256::digest(
+        serde_json::to_vec(&(
+            tenant,
+            id,
+            row.draft_version,
+            &definition,
+            &result.patch,
+            pins,
+        ))
+        .map_err(|_| invalid())?,
+    ));
+    if let Some((mut authority, review)) = apply {
+        if review != result.review {
+            return Err(Error::Conflict("upgrade changed; review again"));
+        }
+        crate::internal_tables::require_author(&definition, authority.access)?;
+        authority.access = Default::default();
+        store::save_in(
+            &mut tx,
+            tenant,
+            store::Save {
+                id: Some(id),
+                name: &row.name,
+                definition: &definition,
+                enabled: row.enabled,
+                settings: None,
+                credentials: &prepared.credentials,
+                registrations: &prepared.registrations,
+            },
+            &versions::Edit {
+                actor: authority.actor,
+                table_authority: authority,
+                expected_version: Some(row.draft_version),
+                expected_updated_at: Some(row.updated_at),
+                message: "Apply reviewed plugin upgrade",
+                ..Default::default()
+            },
+            None,
+        )
+        .await?
+        .ok_or(Error::Conflict("draft changed; review again"))?;
+        tx.commit().await?;
+        result.review.clear();
+    }
+    Ok(result)
+}

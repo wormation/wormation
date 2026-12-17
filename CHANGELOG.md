@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   zero credentials and zero flows skip backup.
 - Installation administrators can download encrypted tenant backups and
   restore them into new, inactive tenants for review.
+- Review installed plugin upgrades for selected draft nodes in the editor or MCP, with optional Flow Assistant field mappings. Existing publications stay pinned.
 
 ### Changed
 

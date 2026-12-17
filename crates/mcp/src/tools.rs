@@ -2563,6 +2563,55 @@ impl Mcp {
     }
 
     #[tool(
+        description = "Review installed plugin upgrades for a saved draft. Empty selection lists candidates. Select exact source and target pins from one release. Test downstream behavior before publication.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn review_plugin_upgrade(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<wormation_app::plugin_upgrade::Request>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::FlowsRead)?;
+        let registry = self.tenant_nodes(tenant).await?;
+        output(json!(
+            wormation_app::plugin_upgrade::review(&self.pool, &registry, tenant, input, None, None)
+                .await
+                .map_err(app_error)?
+        ))
+    }
+
+    #[tool(
+        description = "Revalidate and save a previously reviewed plugin upgrade to the same draft revision. Supply the original request and review digest. Never publishes.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn apply_plugin_upgrade(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<wormation_app::plugin_upgrade::Apply>,
+    ) -> Tool {
+        tenant(&parts, Scope::FlowsRead)?;
+        tenant(&parts, Scope::CredentialsRead)?;
+        let tenant = tenant(&parts, Scope::FlowsWrite)?;
+        let registry = self.tenant_nodes(tenant).await?;
+        output(json!(
+            wormation_app::plugin_upgrade::review(
+                &self.pool,
+                &registry,
+                tenant,
+                input.request,
+                None,
+                Some((table_authority(&parts), input.review))
+            )
+            .await
+            .map_err(app_error)?
+        ))
+    }
+
+    #[tool(
         description = "Preview replacing one legacy integration with its exact official plugin. Only the kind, behavior pin and credential change. Pass an empty credential_id to discover the required type. Omit review for preview; repeat with the returned review hash to save the draft without publishing.",
         annotations(
             read_only_hint = false,

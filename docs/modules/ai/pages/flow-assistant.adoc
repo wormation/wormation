@@ -33,6 +33,15 @@ Choose *Apply to draft* or *Discard*. Applying checks that the original graph an
 still match the draft and validates the resulting graph again. Save explicitly to persist
 the edit. Applying a suggestion does not enqueue a run or register a trigger.
 
+== Ask about a plugin upgrade
+
+In *Review plugin upgrades*, select nodes and choose *Ask Flow Assistant*.
+This request uses field names and types rather than draft values, expressions
+or run data. Check that the fields have the same meaning before accepting a
+mapping. The editor moves the value locally and checks the selection again.
+You can edit the temporary configuration manually even when the assistant is
+disabled. Neither a suggestion nor a successful check guarantees equivalent output.
+
 == Model context and privacy
 
 The assistant sends your message, a small conversation history, the current draft and

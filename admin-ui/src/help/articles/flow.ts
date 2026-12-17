@@ -11,6 +11,13 @@ export default {
       ],
     },
     {
+      title: 'Review plugin upgrades',
+      paragraphs: [
+        'Select an installed release and the nodes to change. Check digest prefixes and origins. Review selection shows changed fields and disconnected ports. Edit the temporary JSON or ask the Flow Assistant for field mappings. Accept a mapping only if the fields mean the same thing.',
+        'Deselect blocked nodes or correct them, then review again. Apply to draft makes one undoable edit. Test downstream expressions before publishing. Keep the old installation and grants for rollback.',
+      ],
+    },
+    {
       title: 'Test with pinned data',
       steps: [
         'In Output choose Pin output for the whole selected port, even on a filtered page. Pin all outputs captures every port together. In Input use Pin source output to capture the named upstream port.',

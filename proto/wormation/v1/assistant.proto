@@ -39,6 +39,7 @@ enum AssistantPurpose {
   ASSISTANT_PURPOSE_EXPLAIN = 2;
   ASSISTANT_PURPOSE_EXPRESSION = 3;
   ASSISTANT_PURPOSE_CONFIGURE = 4;
+  ASSISTANT_PURPOSE_PLUGIN_UPGRADE = 6;
 }
 
 message AssistantTurn {
@@ -54,6 +55,7 @@ message ChatRequest {
   string node_id = 5;
   string documentation_url = 6;
   repeated AssistantTurn history = 7;
+  repeated PluginUpgradeSelection upgrades = 10;
 }
 
 message ChatResponse {

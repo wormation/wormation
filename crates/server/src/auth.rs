@@ -151,6 +151,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.FlowService/ListFlowSubflows"
         | "/wormation.v1.FlowService/ListFlowIconChoices"
         | "/wormation.v1.FlowService/GetFlow"
+        | "/wormation.v1.FlowService/ReviewPluginUpgrade"
         | "/wormation.v1.FlowService/WatchFlow"
         | "/wormation.v1.FlowService/GetFlowTriggers"
         | "/wormation.v1.FlowService/PreviewFlowPurge"

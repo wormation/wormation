@@ -19,6 +19,7 @@ pub mod node_diagnostics;
 pub mod packages;
 pub mod plugin_credentials;
 pub mod plugin_replacement;
+pub mod plugin_upgrade;
 pub mod published_fleet;
 pub mod run_trace;
 pub mod runs;

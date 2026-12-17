@@ -735,6 +735,88 @@ impl FlowService for FlowApi {
         }))
     }
 
+    async fn review_plugin_upgrade(
+        &self,
+        req: Request<pb::ReviewPluginUpgradeRequest>,
+    ) -> Result<Response<pb::ReviewPluginUpgradeResponse>, Status> {
+        use wormation_app::plugin_upgrade as upgrade;
+        super::require_behavior_client(&req, self.state.registry.versioned_writes)?;
+        let tenant = auth::require_scope(&req, Scope::FlowsRead)?.tenant_id;
+        let input = req.into_inner();
+        let flow = input
+            .flow
+            .ok_or_else(|| Status::invalid_argument("flow required"))?;
+        let definition = definition_from_pb(&flow)?;
+        let mut selection = Vec::new();
+        for item in input.selection {
+            let config = item
+                .config_json
+                .map(|s| serde_json::from_str(&s))
+                .transpose()
+                .map_err(|_| Status::invalid_argument("invalid target config"))?;
+            selection.push(upgrade::Selection {
+                node_id: item.node_id,
+                source: item.source,
+                target: item.target,
+                config,
+            });
+        }
+        let registry = self.state.tenant_nodes(tenant, None).await?;
+        let result = upgrade::review(
+            &self.state.pool,
+            &registry,
+            tenant,
+            upgrade::Request {
+                flow_id: flow.id,
+                draft_version: flow.draft_version,
+                selection,
+            },
+            Some(definition),
+            None,
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::ReviewPluginUpgradeResponse {
+            candidates: result
+                .candidates
+                .into_iter()
+                .map(|c| pb::PluginUpgradeCandidate {
+                    node_id: c.node_id,
+                    source: c.source,
+                    package: c.package,
+                    version: c.version,
+                    target: c.target,
+                    target_version: c.target_version,
+                    enabled: c.enabled,
+                    recommended: c.recommended,
+                    origin: c.origin,
+                    target_origin: c.target_origin,
+                })
+                .collect(),
+            diagnostics: result
+                .diagnostics
+                .into_iter()
+                .map(|d| pb::PluginUpgradeDiagnostic {
+                    node_id: d.node_id,
+                    status: d.status,
+                    reasons: d.reasons,
+                    changes: d.changes,
+                })
+                .collect(),
+            patch: result
+                .patch
+                .into_iter()
+                .map(|p| pb::PluginUpgradeSelection {
+                    node_id: p.node_id,
+                    source: p.source,
+                    target: p.target,
+                    config_json: p.config.map(|v| v.to_string()),
+                })
+                .collect(),
+            review: result.review,
+        }))
+    }
+
     async fn review_plugin_replacement(
         &self,
         req: Request<pb::ReviewPluginReplacementRequest>,
