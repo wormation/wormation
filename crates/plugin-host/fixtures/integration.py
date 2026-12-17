@@ -86,6 +86,7 @@ def tenant(respond, *, tls=None):
         url = f"http://{listen}"
         env["DATABASE_URL"] = f"postgres://postgres:{cutover.PASSWORD}@127.0.0.1:{port}/postgres"
         server_env = dict(env, WORMATION_LISTEN=listen, WORMATION_CREDENTIALS_PUBLIC_KEY=public,
+                          WORMATION_PUBLIC_BASE_URL=url,
                           WORMATION_BOOTSTRAP_ADMIN_EMAIL=cutover.EMAIL,
                           WORMATION_BOOTSTRAP_ADMIN_PASSWORD=cutover.PASSWORD)
         worker_env = dict(env, WORMATION_CREDENTIALS_PRIVATE_KEY_FILE=str(key),
@@ -155,7 +156,7 @@ def install(call, bundle, repository=None):
         assert plugin["origin"]["bundleDigest"] == origin["bundleDigest"]
     else:
         plugin = call("PluginService/UploadPlugin", manifestJson=json.dumps(data["manifest"]),
-                      component=data["component"])["plugin"]
+                      component=data.get("component", ""))["plugin"]
     assert not plugin.get("enabled")
     print(call.sql("SELECT package || '@' || version || ' manifest sha256:' || encode(manifest_hash, 'hex') FROM plugin_versions"))
     return plugin

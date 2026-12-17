@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Consumers can bind a subset of a pinned credential provider's types.
+  Only those types are available for approval and account linking.
+
 ### Changed
 
 - New Airtable flows use the Marketplace package. Draft replacement keeps

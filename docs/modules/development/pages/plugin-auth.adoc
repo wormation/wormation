@@ -255,6 +255,10 @@ and descendants, never a sibling service on the same origin. Link the account
 to the approved consumer separately. Neither tokens nor verifier enter guest
 configuration.
 
+On hosts newer than v0.31.0, bind only the provider types the consumer
+needs. The complete contract, including unused types, stays in the provider
+pin. Only bound types appear for consumer approval and account linking.
+
 *Several connection types per node.* Bind a kind to more than one type, with one
 `[[credential_bindings]]` entry per type and the same `required` flag, to offer
 for example a token connection and an OAuth connection on one node. The picker

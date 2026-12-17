@@ -157,6 +157,15 @@ impl Manifest {
     pub fn recipes(&self, digest: &Fingerprint) -> plugins::Recipes {
         self.credential_types
             .iter()
+            // Keep the entire provider contract in the pin and recipe hash.
+            // Only bound types may be offered, approved or linked by consumers.
+            .filter(|definition| {
+                self.requires_provider.is_none()
+                    || self
+                        .credential_bindings
+                        .iter()
+                        .any(|b| b.local_id == definition.id)
+            })
             .map(|definition| {
                 let bytes = serde_json::to_vec(&(
                     &self.id,
@@ -282,6 +291,7 @@ impl Manifest {
                     && version.len() <= 64
                     && semver::Version::parse(version).is_ok()
                     && !self.credential_types.is_empty()
+                    && !self.credential_bindings.is_empty()
                     && digest == hex::encode(self.contract_digest()),
                 "invalid provider identity or credential contract digest"
             );
@@ -358,6 +368,7 @@ impl Manifest {
             ensure!(
                 ids.insert(&d.id)
                     && (self.credential_provider
+                        || self.requires_provider.is_some()
                         || self.credential_bindings.iter().any(|b| b.local_id == d.id)),
                 "duplicate or unbound credential type"
             );
@@ -534,6 +545,11 @@ fn provider_pin_covers_types_and_destinations_but_not_consumer_bindings() {
         label = "Shop"
         fields = [{ name = "token", label = "Token", secret = true }]
         auth = { kind = "bearer", token = "token" }
+        [[credential_types]]
+        id = "unrelated"
+        label = "Unrelated"
+        fields = [{ name = "key", label = "Key", secret = true }]
+        auth = { kind = "bearer", token = "key" }
     "#,
         )
         .unwrap()
@@ -559,6 +575,16 @@ fn provider_pin_covers_types_and_destinations_but_not_consumer_bindings() {
     };
     let mut orders = consumer("orders");
     let mut products = consumer("products");
+    assert_eq!(provider().recipes(&[1; 32]).len(), 2);
+    let recipes = orders.recipes(&[1; 32]);
+    assert_eq!(recipes.len(), 1);
+    assert_eq!(recipes.values().next().unwrap().definition.id, "account");
+    let mut unbound = consumer("empty");
+    unbound.credential_bindings.clear();
+    assert!(unbound.validate().is_err());
+    unbound = consumer("changed");
+    unbound.credential_types[1].label.push('!');
+    assert!(unbound.validate().is_err());
     assert_eq!(orders.provider_pin(), provider().provider_pin());
     assert_eq!(products.provider_pin(), orders.provider_pin());
     assert_ne!(

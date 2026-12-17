@@ -49,6 +49,15 @@ def build():
         if text.count(MARKER) != 1:
             raise RuntimeError("Review the current HTTP transport before running fixtures")
         http.write_text(text.replace(MARKER, TRANSPORT))
+        oauth = work / "crates/credentials/src/oauth.rs"
+        text = oauth.read_text()
+        marker = "let mut response = request.send().await.map_err(|_| Error::Transport)?;"
+        if text.count(marker) != 1:
+            raise RuntimeError("Review the OAuth exchange transport")
+        oauth.write_text(text.replace(marker, """let mut request = request.build().map_err(|_| Error::Transport)?;
+        use reqwest::Client;
+""" + TRANSPORT + """
+        let mut response = response.map_err(|_| Error::Transport)?;"""))
         # Secret injection and literal IP authorization happen before this
         # send. Route only the plugin credential test through the same fixture.
         jobs = work / "crates/worker/src/credential_jobs.rs"
@@ -63,6 +72,7 @@ def build():
                         "--target-dir", TARGET], cwd=work, check=True,
                        env=dict(os.environ, CARGO_INCREMENTAL="0", CARGO_PROFILE_DEV_DEBUG="0"))
         (TARGET / "revision").write_text(revision + "\n")
+        (TARGET / "oauth-revision").write_text(revision + "\n")
         print("Fixture only:", TARGET / "debug/wormation-worker", revision)
 
 
