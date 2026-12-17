@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Plugin header credentials can declare a fixed authentication prefix such as
+  `Token ` so users paste only the secret.
+
 ## [0.35.0] - 2026-12-17
 
 ### Added

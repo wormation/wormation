@@ -66,6 +66,10 @@ also accepts the exact names `Authorization` and `xc-token` (case-insensitive).
 The latter requires a build newer than v0.28.0. Guests cannot override
 the selected header.
 Use `name = "Authorization"` for a raw value with no Bearer prefix.
+For a fixed scheme, use `auth = { kind = "header", name = "Authorization", prefix = "Token ", value = "api_key" }`.
+Enter only the key. The worker adds the prefix when testing and executing.
+Use 1–32 ASCII letters, digits or hyphens, starting with a letter, followed
+by exactly one space. Changing the prefix requires a new credential type.
 * `auth = { kind = "basic", username = "user", password = "password" }`
 uses a public `user` and secret `password`.
 * `auth = { kind = "oauth2_client_credentials", client_id = "client_id",
