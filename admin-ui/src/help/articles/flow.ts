@@ -441,10 +441,20 @@ export default {
       ],
     },
     {
+      title: 'Replace a saved integration with a plugin',
+      id: 'replace-saved-integration',
+      steps: [
+        'Install and enable the official Marketplace version in this tenant. Save your draft, select the existing node, then choose Preview plugin replacement.',
+        'For Notion and Slack, confirm the original HTTP credential. For Telegram, select the plugin bot credential. Keep Telegram nodes with query parameters on the built-in version.',
+        'For Calendar or Drive, authorize a Google provider account and link it to the installed version. Calendar lists need read-only access and writes need edit access. Drive also needs binary-upload. Keep batches over 16 uploads on the built-in node.',
+        'Check the destination, account, fields and connections. Apply the reviewed change to the draft, test it and publish separately. To roll back, restore and publish the previous revision. Check the destination before retrying an interrupted write.',
+      ],
+    },
+    {
       title: 'List liked YouTube videos',
       id: 'youtube-liked-videos',
       steps: [
-        'Authorize an OAuth 2 Authorization Code credential for https://youtube.googleapis.com with the https://www.googleapis.com/auth/youtube.readonly scope.',
+        'Install the Google credential provider and the YouTube plugin. Authorize a read-only YouTube account and link it to the installed plugin version.',
         'Choose List Liked Videos and select the credential. Set the page size and maximum pages to control how many videos are read.',
         'Check Output for the videos and nextPageToken. When a token is present, pass it to Starting page token to continue.',
       ],
