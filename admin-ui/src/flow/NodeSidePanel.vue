@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Activity, LogIn, LogOut, PinOff, Play, Settings, SlidersHorizontal, StepForward, Trash2, X } from '@lucide/vue'
+import { Activity, LogIn, LogOut, Maximize2, Minimize2, PinOff, Play, Settings, SlidersHorizontal, StepForward, Trash2, X } from '@lucide/vue'
 import { useStorage } from '@vueuse/core'
 import { computed, inject, nextTick, provide, ref, shallowRef, useId, useTemplateRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
@@ -16,6 +16,7 @@ import { AssistantPurpose } from '@/gen/wormation/v1/assistant_pb'
 import { notifyError } from '@/lib/errorNotifications'
 
 import NodeConfigPanel from './NodeConfigPanel.vue'
+import NodeDetailsLayout from './NodeDetailsLayout.vue'
 import { stickyNote } from './stickyNote'
 import NodeSettingsPanel from './NodeSettingsPanel.vue'
 import PanelResizeHandle from './PanelResizeHandle.vue'
@@ -82,6 +83,9 @@ const emit = defineEmits<{
 }>()
 
 const tab = ref('params')
+function focusToggle(event: PointerEvent) {
+  if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
+}
 const note = computed(() => props.nodeType?.type === 'core.note' ? stickyNote(props.config) : undefined)
 const errorPanel = useTemplateRef<InstanceType<typeof ExecutionError>>('errorPanel')
 const nodeError = computed(() => props.nodeState?.error.trim() ? props.nodeState.error : props.runError ?? '')
@@ -216,13 +220,15 @@ const usage = computed(() => {
 </script>
 
 <template>
-  <div
-    class="relative flex min-h-0 min-w-0"
-    :class="mappingWidth ? 'flex-row' : 'flex-col'"
-    :style="{ width: `${editorWidth + mappingWidth}px` }"
+  <NodeDetailsLayout
+    :key="nodeId"
+    v-slot="{ expanded, toggle }"
+    :title="name || nodeType?.displayName || nodeId"
+    :width="editorWidth + mappingWidth"
+    :horizontal="!!mappingWidth"
   >
     <PanelResizeHandle
-      v-if="mappingWidth"
+      v-if="mappingWidth && !expanded"
       side="left"
       aria-label="Resize input pane"
       :aria-controls="mappingPaneId"
@@ -237,8 +243,8 @@ const usage = computed(() => {
       :id="mappingPaneId"
       :aria-labelledby="`${mappingPaneId}-title`"
       class="min-w-0 shrink-0 overflow-auto overscroll-contain border-l bg-card px-4 py-3"
-      :class="{ 'max-h-[min(33%,15rem)] border-b': !mappingWidth }"
-      :style="{ width: mappingWidth ? `${mappingWidth}px` : undefined }"
+      :class="expanded ? 'max-h-[33%] border-b sm:max-h-none sm:w-[clamp(15rem,32%,36rem)] sm:border-b-0' : { 'max-h-[min(33%,15rem)] border-b': !mappingWidth }"
+      :style="{ width: !expanded && mappingWidth ? `${mappingWidth}px` : undefined }"
     >
       <h2
         :id="`${mappingPaneId}-title`"
@@ -320,6 +326,7 @@ const usage = computed(() => {
       />
     </section>
     <PanelResizeHandle
+      v-if="!expanded"
       side="left"
       aria-label="Resize node editor"
       :aria-controls="editorId"
@@ -334,7 +341,10 @@ const usage = computed(() => {
       :id="editorId"
       class="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto border-l bg-card"
     >
-      <header class="flex items-center gap-2 px-4 pt-3 pb-1">
+      <header
+        class="flex items-center gap-2 px-4 pt-3 pb-1 wrap-anywhere"
+        :class="{ 'sticky top-0 z-10 shrink-0 border-b bg-card pb-3': expanded }"
+      >
         <component
           :is="note.type.icon"
           v-if="note"
@@ -397,6 +407,19 @@ const usage = computed(() => {
           @click="emit('delete')"
         >
           <Trash2 />
+        </Button>
+        <Button
+          v-if="!note"
+          data-toggle-details
+          variant="ghost"
+          size="icon-sm"
+          :aria-label="expanded ? 'Restore sidebar' : 'Expand node details'"
+          :title="expanded ? 'Restore sidebar' : 'Expand node details'"
+          @pointerdown="focusToggle"
+          @click="toggle"
+        >
+          <Minimize2 v-if="expanded" />
+          <Maximize2 v-else />
         </Button>
         <Button
           variant="ghost"
@@ -702,5 +725,5 @@ const usage = computed(() => {
         </TabsContent>
       </Tabs>
     </aside>
-  </div>
+  </NodeDetailsLayout>
 </template>

@@ -226,7 +226,7 @@ function focusOpener(event: PointerEvent) {
   if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
 }
 function applyJson(event: FocusEvent) {
-  if (props.readonly || expanded.value || (event.relatedTarget instanceof Element && event.relatedTarget.closest('[data-expand-json]'))) return
+  if (props.readonly || expanded.value || (event.relatedTarget instanceof Element && event.relatedTarget.closest('[data-expand-json], [data-toggle-details]'))) return
   try {
     const parsed = parseJson(jsonText.value)
     jsonError.value = ''

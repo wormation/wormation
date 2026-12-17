@@ -106,6 +106,18 @@ With the line focused, press Enter to select it, then use Tab to reach the butto
 Escape closes the picker without changing the connection. Each edit is one step for
 Ctrl+Z or Cmd+Z. Click *Save draft* to keep the change.
 
+== Expand node details
+
+Double-click a node and choose *Expand node details* beside *Close*.
+You can edit parameters and settings, test the node and inspect its output
+in the same window. On narrow screens, Input appears above the form.
+Use *Hide input* to give the form more space.
+
+Choose *Restore sidebar* or press Escape to return to the same tab.
+Escape closes an open field editor first. *Close* dismisses node details
+entirely. Changing the layout keeps your edits in the current draft.
+Use *Save draft* to save them.
+
 == Map and inspect data
 
 Open a connected node's *Parameters*. The *Input* pane lists the connected source ports

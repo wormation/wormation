@@ -161,6 +161,8 @@ test('dragging a sitemap array into Split Out sets its plain path', async ({ pag
   await page.getByRole('button', { name: 'Back to form', exact: true }).click()
   await addAfter(page, 'Format Parser', 'Split Out')
 
+  await page.getByRole('button', { name: 'Expand node details' }).click()
+  await expect(page.getByRole('dialog', { name: 'Split Out' })).toBeVisible()
   await page.getByRole('button', { name: 'Load input', exact: true }).click()
   const input = page.getByRole('region', { name: 'Input', exact: true })
   const array = input.getByTitle('Insert, drag or copy $json.urlset.url', { exact: true })
@@ -184,6 +186,8 @@ test('dragging a sitemap array into Split Out sets its plain path', async ({ pag
   await expect(output.getByText('main (2 items)', { exact: true })).toBeVisible()
   await expect(output.getByRole('cell', { name: '{"loc":"/one"}', exact: true })).toBeVisible()
   await expect(output.getByRole('cell', { name: '{"loc":"/two"}', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Restore sidebar' }).click()
+  await expect(output).toBeVisible()
 })
 
 test('highlights large JSON output while scrolling', async ({ page, context }) => {

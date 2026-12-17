@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Expand node details to edit parameters alongside input data, test the node
+  and inspect output. Restore the sidebar without losing your edits.
+
 ## [0.38.0] - 2026-12-17
 
 ### Added

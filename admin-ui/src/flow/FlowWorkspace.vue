@@ -3386,7 +3386,7 @@ async function copyLocal() {
     />
     <NodeSidePanel
       v-if="detailsOpen && selected?.data"
-      :key="selected.id"
+      :key="JSON.stringify([id, selected.id, readonly])"
       ref="nodePanel"
       :node-id="selected.id"
       :warning="nodeWarnings.get(selected.id)"

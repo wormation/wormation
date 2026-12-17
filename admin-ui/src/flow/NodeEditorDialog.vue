@@ -4,7 +4,7 @@ import { watch } from 'vue'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 
-defineProps<{ title: string; description: string }>()
+defineProps<{ title: string; description: string; ownHeader?: boolean }>()
 const open = defineModel<boolean>('open', { required: true })
 let opener: HTMLElement | undefined
 watch(open, visible => {
@@ -38,7 +38,7 @@ function shortcuts(event: KeyboardEvent) {
       @keydown.esc.capture="escape"
       @keydown="shortcuts"
     >
-      <header class="flex max-h-[28dvh] shrink-0 flex-wrap items-center gap-2 overflow-auto border-b p-3">
+      <header :class="ownHeader ? 'sr-only' : 'flex max-h-[28dvh] shrink-0 flex-wrap items-center gap-2 overflow-auto border-b p-3'">
         <div class="min-w-0 flex-1">
           <DialogTitle>{{ title }}</DialogTitle>
           <DialogDescription class="wrap-anywhere">
@@ -47,6 +47,7 @@ function shortcuts(event: KeyboardEvent) {
         </div>
         <slot name="toolbar" />
         <Button
+          v-if="!ownHeader"
           type="button"
           variant="ghost"
           size="icon-sm"
@@ -59,7 +60,10 @@ function shortcuts(event: KeyboardEvent) {
       <div class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <slot />
       </div>
-      <footer class="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t p-3">
+      <footer
+        v-if="$slots.actions"
+        class="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t p-3"
+      >
         <slot name="actions" />
       </footer>
     </DialogContent>
