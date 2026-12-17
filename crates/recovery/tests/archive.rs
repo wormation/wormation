@@ -49,6 +49,15 @@ fn portable_file_binds_order_metadata_and_end_of_stream() {
 }
 
 #[test]
+fn disk_full_during_manifest_never_returns_a_receipt() {
+    let mut storage = [0; 256];
+    let mut writer = Archive::create(storage.as_mut_slice(), &[3; 32]).unwrap();
+    writer.row("flows", b"fixture").unwrap();
+    assert!(writer.finish(sample()).is_err());
+    assert!(verify(storage.as_slice(), &[3; 32], |_, _| Ok(())).is_err());
+}
+
+#[test]
 fn independent_keys_per_file_and_multi_rpc_payloads() {
     let mut first = Vec::new();
     let mut second = Vec::new();

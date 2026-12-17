@@ -10,6 +10,14 @@ use zeroize::Zeroizing;
 /// Lease expiry is enforced by the write trigger even if every server stops.
 /// This sweep also handles an interrupted upload or crash before receipt commit.
 pub async fn expire(pool: &PgPool) -> Result<()> {
+    expire_at(
+        pool,
+        std::env::var_os("WORMATION_BACKUP_DIR").map(PathBuf::from),
+    )
+    .await
+}
+
+async fn expire_at(pool: &PgPool, root: Option<PathBuf>) -> Result<()> {
     let mut tx = pool.begin().await?;
     sqlx::query(
         "UPDATE recovery_gates SET operation=NULL,deadline=NULL WHERE deadline<=clock_timestamp()",
@@ -23,7 +31,7 @@ pub async fn expire(pool: &PgPool) -> Result<()> {
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    let Some(root) = std::env::var_os("WORMATION_BACKUP_DIR").map(PathBuf::from) else {
+    let Some(root) = root else {
         return Ok(());
     };
     if !root.is_absolute() {
@@ -63,6 +71,44 @@ pub async fn expire(pool: &PgPool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn restart_expires_abandoned_capture_without_touching_new_work(pool: PgPool) {
+    use wormation_db::DEFAULT_TENANT_ID as tenant;
+    let root = tempfile::tempdir().unwrap();
+    let op = recovery::freeze(&pool, tenant, Uuid::new_v4(), &[5; 32], false)
+        .await
+        .unwrap();
+    let path = root.path().join(format!("{op}.partial"));
+    let file = File::create(&path).unwrap();
+    file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(7200))
+        .unwrap();
+    drop(file);
+    expire_at(&pool, Some(root.path().to_owned()))
+        .await
+        .unwrap();
+    assert!(path.exists());
+    sqlx::query("UPDATE recovery_gates SET deadline=now() WHERE operation=$1")
+        .bind(op)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE recovery_operations SET expires_at=now() WHERE id=$1")
+        .bind(op)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let next = recovery::freeze(&pool, tenant, Uuid::new_v4(), &[6; 32], false)
+        .await
+        .unwrap();
+    expire_at(&pool, Some(root.path().to_owned()))
+        .await
+        .unwrap();
+    assert!(!path.exists());
+    let mut tx = pool.begin().await.unwrap();
+    recovery::lock_gate(&mut tx, tenant, next).await.unwrap();
 }
 
 // Only these parent relations may be serialized. Sessions, authentication,
