@@ -45,7 +45,37 @@ export function check() {
   }
   for (const [file, html] of documents) {
     if (html.includes('<article') && file !== `${preview}/plugins.html`) assert(reachable.has(file), `Unreachable: ${relative(preview, file)}`)
+    assert(!html.includes('/js/vendor/highlight.js'), `${file}: still loads the client-side highlighter`)
   }
+  const expressions = documents.get(`${preview}/development/expressions.html`)
+  assert(expressions.includes('data-lang="expression"'), 'Expression examples lack a language label')
+  for (const token of ['hljs-meta', 'hljs-variable', 'hljs-property']) {
+    assert(expressions.includes(token), `Expression examples lack ${token} tokens`)
+  }
+  assert(expressions.includes('/js/site.js') && expressions.includes('/js/muench-dev.js'), 'Site scripts were removed with the highlighter')
+  const manifest = documents.get(`${preview}/development/manifest.html`)
+  assert(manifest.includes('data-lang="toml"'), 'TOML example lacks a language label')
+  for (const token of ['hljs-section', 'hljs-attr', 'hljs-string', 'hljs-comment']) {
+    assert(manifest.includes(token), `TOML example lacks ${token} tokens`)
+  }
+  const performance = documents.get(`${preview}/architecture/system/performance.html`)
+  assert(performance.includes('data-lang="shell"'), 'Shell example lacks a language label')
+  assert(performance.includes('<span class="hljs-attr">--clients</span>'), 'Shell example lacks option tokens')
+
+  const versionRoot = `${site}/wormation`
+  const published = readdirSync(versionRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name !== 'next' && entry.name !== 'latest')
+    .map((entry) => join(versionRoot, entry.name, 'tutorials/plugin-tutorial.html'))
+    .filter((file) => existsSync(file) && readFileSync(file, 'utf8').includes('data-lang="toml"'))
+  if (published.length) {
+    const html = readFileSync(published[0], 'utf8')
+    assert(html.includes('hljs-section') && html.includes('hljs-attr'), `${published[0]}: published TOML example was not highlighted`)
+    assert(!html.includes('/js/vendor/highlight.js'), `${published[0]}: published page still loads the client-side highlighter`)
+  }
+
+  const searchIndex = readFileSync(`${preview}/search-index.js`, 'utf8')
+  assert(searchIndex.includes('https://api.example.com/users/{{ $json.id }}'), 'Search index lost expression code text')
+
   let count = 0
   for (const [name, { page, fragments, routes }] of Object.entries(ledger)) {
     const old = documents.get(`${preview}/${name}.html`)

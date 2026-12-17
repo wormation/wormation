@@ -16,6 +16,35 @@
   display: block;
 }
 
+/* Example blocks reuse the theme's bordered callout surface in both modes. */
+.doc .exampleblock {
+  margin: 1.35rem 0;
+  border: 1px solid var(--quote-border);
+  border-inline-start: 4px solid var(--quote-accent);
+  border-radius: 0.75rem;
+  background: var(--quote-bg);
+  overflow: hidden;
+}
+
+.doc .exampleblock > .title {
+  margin: 0;
+  padding: 0.65rem 1.1rem 0.5rem;
+  border-bottom: 1px solid var(--panel-border);
+  color: var(--heading-color);
+  font-size: 0.9rem;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.doc .exampleblock > .content {
+  padding: 0.8rem 1.1rem 0.95rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--quote-text);
+}
+
 /* The docs theme uses a dark code surface in both site themes. */
 .doc .listingblock pre :is(.hljs-comment, .hljs-quote) {
   color: #b6cadb;
@@ -38,9 +67,13 @@
 
 .doc .listingblock pre :is(
   .hljs-title, .hljs-type, .hljs-built_in, .hljs-builtin-name,
-  .hljs-attr, .hljs-attribute, .hljs-name, .hljs-tag, .hljs-section, .hljs-selector-id
+  .hljs-attr, .hljs-attribute, .hljs-property, .hljs-name, .hljs-tag, .hljs-section, .hljs-selector-id
 ) {
   color: #a8ddff;
+}
+
+.doc .listingblock pre :is(.hljs-operator, .hljs-punctuation) {
+  color: #b6cadb;
 }
 
 .doc .listingblock pre .hljs-subst {

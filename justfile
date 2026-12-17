@@ -285,6 +285,7 @@ docs-ci:
     #!/usr/bin/env bash
     set -euo pipefail
     git show-ref --verify --quiet refs/heads/main || git branch --quiet --track main origin/main
+    pnpm -C docs test
     pnpm -C docs build
 
 # Build and start the full stack in Docker (UI on :8000)

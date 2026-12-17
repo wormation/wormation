@@ -30,8 +30,6 @@ ui:
       contents: ./supplemental-ui/supplemental-ui/js/muench-dev.js
     - path: partials/footer-content.hbs
       contents: ./supplemental-ui/supplemental-ui/partials/footer-content.hbs
-    - path: partials/footer-scripts.hbs
-      contents: ./supplemental-ui/supplemental-ui/partials/footer-scripts.hbs
     # Wormation branding, using the same artwork as the Admin UI
     - path: img/wormation-favicon.svg
       contents: ../admin-ui/public/favicon.svg
@@ -51,6 +49,8 @@ ui:
       contents: ./ui/partials/head-styles.hbs
     - path: partials/header-content.hbs
       contents: ./ui/partials/header-content.hbs
+    - path: partials/footer-scripts.hbs
+      contents: ./ui/partials/footer-scripts.hbs
     # Wormation-specific sidebar
     - path: css/sidebar-icons.css
       contents: ./ui/css/sidebar-icons.css
@@ -64,6 +64,7 @@ ui:
 antora:
   extensions:
     - ./release-tags.js
+    - ./extensions/code-highlight.js
     - ./supplemental-ui/extensions/mermaid-asset.js
 
 asciidoc:

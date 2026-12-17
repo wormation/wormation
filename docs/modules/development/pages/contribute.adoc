@@ -27,6 +27,16 @@ Add links from the module index and its navigation. Keep node lists inside
 category indexes. Use a page alias when moving a whole page; for split pages
 retain the original IDs in a routing page and update `docs/legacy-pages.json`.
 
+=== Code blocks
+
+Label source blocks with their language: use `[source,toml]` for TOML,
+`[source,shell]` or `[source,bash]` for shell commands and
+`[source,expression]` for templates containing `{{ ... }}` placeholders.
+Other supported labels are `json`, `dotenv`, `sql`, `rust`, `javascript`, `xml`,
+`asciidoc`, `graphql` and `nginx`. Leave `[source]` for untyped text that should
+stay plain. The docs build highlights each block before publishing and warns
+when a block uses an unknown label.
+
 === Diagrams
 
 Use a `[mermaid]` listing block with a `.Caption` that states what the reader

@@ -3,11 +3,13 @@
   "private": true,
   "license": "MIT",
   "scripts": {
-    "build": "node build.mjs"
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {
     "@antora/cli": "3.2.3",
     "@antora/site-generator": "3.2.3",
+    "highlight.js": "11.13.0",
     "mermaid": "12.4.1",
     "parse5": "8.1.1"
   }

@@ -3,7 +3,7 @@
 
 Text fields of node parameters may contain placeholders in double curly braces:
 
-[source]
+[source,expression]
 ----
 https://api.example.com/users/{{ $json.id }}
 Hello {{ $json.user.name }}, you are number {{ $itemIndex }}
@@ -33,7 +33,7 @@ Choose *Help* or press F1 in an expression. Search for `15 minutes ago` and inse
 Ctrl+Space suggests functions and units. In the expanded editor, use Ctrl+F (Command+F on macOS) to search.
 Preview shows the current sample and result type. *Go to error* selects a failing placeholder when its range is known.
 
-[source]
+[source,expression]
 ----
 {{ $now.sub(15, "minutes") }}
 {{ $now.minus(1, "day").startOf("day") }}
@@ -60,7 +60,7 @@ conversion to integers floors toward negative infinity. No unit guessing takes p
 Expressions support number, string, Boolean, null, array, and object literals. Use arithmetic (`+`, `-`, `*`, `/`, `%`), comparisons, `&&`, `||`, `!`, `??`, and the conditional operator `condition ? yes : no`.
 Use `+` to concatenate strings. `&&`, `||`, `??`, and the conditional operator evaluate only the operands they need.
 
-[source]
+[source,expression]
 ----
 {{ $json.quantity * $json.unitPrice }}
 {{ $json.name.trim().upper() }}
@@ -80,7 +80,7 @@ element and `$index` is its zero-based position. In a nested call they refer to 
 element; `$json` and `$itemIndex` still refer to the node's input item. Predicates must return
 booleans. Use a transformation node if the collection exceeds the expression work limit.
 
-[source]
+[source,expression]
 ----
 {{ sum($json.lines.filterBy($value.active == true).mapBy($value.qty * $value.price)) }}
 {{ $json.contacts.findBy($value.email == $json.owner).name }}
