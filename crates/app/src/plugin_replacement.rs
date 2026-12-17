@@ -155,18 +155,54 @@ pub async fn review(
     }
     let wordpress = release.native == "integration.wordpress";
     let reuse_http = release.recipe == "http";
-    let google = release.native == "integration.youtube";
-    if google {
-        let size = node.config["pageSize"].as_u64().unwrap_or(50);
-        let pages = node.config["maxPages"].as_u64().unwrap_or(1);
-        if let Some(native) = registry.get(release.native)
-            && let Err(error) = native.check_config(&node.config)
-        {
-            preview.blockers.push(error);
+    let google = matches!(
+        release.native,
+        "integration.youtube" | "integration.googleCalendar" | "integration.googleDrive"
+    );
+    if google
+        && let Some(native) = registry.get(release.native)
+        && let Err(error) = native.check_config(&node.config)
+    {
+        preview.blockers.push(error);
+    }
+    let operation = node.config["operation"].as_str();
+    match release.native {
+        "integration.youtube" => {
+            let size = node.config["pageSize"].as_u64().unwrap_or(50);
+            let pages = node.config["maxPages"].as_u64().unwrap_or(1);
+            preview.notes.push(format!(
+                "Keep page size {size}, maximum pages {pages} and the starting token. Confirm the linked read-only Google account and YouTube channel."
+            ));
         }
-        preview.notes.push(format!(
-            "Keep page size {size}, maximum pages {pages} and the starting token. Confirm the linked read-only Google account and YouTube channel."
-        ));
+        "integration.googleCalendar" => {
+            let calendar = node.config["calendarId"].as_str().unwrap_or_default();
+            if matches!(operation, None | Some("list")) {
+                let pages = node.config["maxPages"].as_u64().unwrap_or(5);
+                preview.notes.push(format!(
+                    "Keep calendar {calendar}, window, starting token and maximum pages {pages}. Confirm the linked read-only Calendar account."
+                ));
+            } else {
+                preview.notes.push(format!(
+                    "Keep calendar {calendar}, event ID and event expressions. Confirm the linked Calendar edit account. Preview does not write an event."
+                ));
+            }
+        }
+        "integration.googleDrive" => preview.notes.push(
+            "Keep the binary reference, filename and folder expressions. Confirm the linked Drive account and binary-upload grant. Only an authorized input file up to 5,000,000 bytes can be uploaded.".into(),
+        ),
+        "integration.telegram" => preview.notes.push(
+            "Keep the chat ID and message JSON expressions. Confirm the same bot using a new plugin credential. Preview sends nothing.".into(),
+        ),
+        "integration.notion" => {
+            if operation == Some("page") && node.config["page"].as_str().is_none_or(str::is_empty) {
+                preview.blockers.push("Enter the Notion page ID.".into());
+            }
+            preview.notes.push("Keep the page ID, query, JSON expressions and Notion-Version 2022-06-28. Confirm the same workspace credential.".into());
+        }
+        "integration.slack" => preview.notes.push(
+            "Keep the workspace credential, channel query and message JSON expressions. Preview sends nothing. Check body.ok after execution.".into(),
+        ),
+        _ => (),
     }
     let base = match node
         .config
@@ -271,6 +307,8 @@ pub async fn review(
     let installation: Option<(Uuid, Vec<String>)> = sqlx::query_as(
         "SELECT installation, approved_hosts FROM plugin_versions WHERE tenant_id=$1 AND enabled
          AND $2=ANY(kinds) AND manifest_hash=decode($3,'hex') AND digest=sha256(component)
+         AND (NOT (operation_requests ? $2) OR
+              coalesce(operation_grants -> $2::text, '[]'::jsonb) @> (operation_requests -> $2::text))
          AND CASE WHEN $6 THEN
            ARRAY['accounts.google.com','oauth2.googleapis.com',$7]::text[] <@ approved_hosts
            ELSE tenant_hosts OR requested_hosts <@ approved_hosts END
