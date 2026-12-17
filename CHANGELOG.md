@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-17
+
 ### Added
 
 - Consumers can bind a subset of a pinned credential provider's types.
@@ -633,7 +635,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.31.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.32.0...main
+[0.32.0]: https://github.com/wormation/wormation/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/wormation/wormation/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/wormation/wormation/compare/v0.29.0...v0.30.0
 [0.29.0]: https://github.com/wormation/wormation/compare/v0.28.0...v0.29.0
