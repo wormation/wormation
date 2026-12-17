@@ -1,6 +1,34 @@
 import { describe, expect, it } from 'vitest'
 
-import { apiSurfaces, highlight, scopeDescriptions } from './apiAccess'
+import { apiSurfaces, highlight, oauthSnippets, scopeDescriptions } from './apiAccess'
+
+describe('MCP authentication methods', () => {
+  const url = 'https://automation.example.com/mcp'
+  const examples = oauthSnippets(url)
+
+  it('uses the public URL and no bearer credential for all eight OAuth clients', () => {
+    expect(new Set(examples.map(entry => entry.id)).size).toBe(8)
+    for (const entry of examples) {
+      expect(entry.code).toContain(url)
+      expect(entry.code).not.toMatch(/Bearer|API_TOKEN|Authorization/)
+      if (entry.language === 'json') expect(() => JSON.parse(entry.code)).not.toThrow()
+    }
+  })
+
+  it('requests draft scopes in each client’s own format', () => {
+    const code = (id: string) => examples.find(entry => entry.id === id)?.code
+    expect(code('claude-code')).toContain('"scopes": "flows:read flows:write"')
+    expect(code('opencode')).toContain('"scope": "flows:read flows:write"')
+    expect(code('codex')).toContain(`oauth_resource = "${url}"`)
+    expect(code('vibe')).toContain('--scope flows:read --scope flows:write')
+  })
+
+  it('keeps bearer credentials on the manual token page', () => {
+    const mcp = apiSurfaces('https://automation.example.com').find(api => api.id === 'mcp')
+    expect(mcp?.scopes).toEqual(['flows:read'])
+    for (const entry of mcp?.snippets ?? []) expect(entry.code).toMatch(/Bearer|bearer_token_env_var/)
+  })
+})
 
 describe('apiSurfaces', () => {
   const apis = apiSurfaces('https://wormation.example')

@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- MCP clients can read authoring guides, tenant context and example flows,
+  search the same content with tools and generate integration node settings
+  from installed plugin descriptors.
+- Coding agents can search installed nodes, inspect configuration-dependent
+  ports and use `get_flow_authoring_guide` for working MCP request examples.
 - Open **Account → My profile** to check your account and tenant role,
   copy the MCP server URL and access Appearance and API tokens.
 - Connect a coding agent over OAuth at `/mcp`, select the tools it may use
@@ -16,6 +21,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- *API tokens* lists manual bearer tokens. *MCP connections* lists OAuth
+  grants and provides setup examples for eight clients.
 - Newly issued API tokens use the `wmt_` prefix. Existing `rmt_` tokens
   continue to work without rotation.
 

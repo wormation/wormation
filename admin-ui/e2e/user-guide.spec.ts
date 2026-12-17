@@ -140,7 +140,7 @@ test('guide contents follow the signed-in menu while standalone articles preserv
         ? ['Admin settings', 'Team', 'Tenant profile', 'Retention', 'Plugins', 'Environment variables', 'Git sync', 'MCP workflow endpoints', 'Flow assistant', 'OAuth apps', 'Secret managers']
         : []
       await expect(contents.getByRole('link')).toHaveText([
-        'Guide contents', ...primary, 'My profile', ...settings, 'API tokens', 'Open-source licenses', 'Account controls', 'Sign in', 'Invitation',
+        'Guide contents', ...primary, 'My profile', ...settings, 'API tokens', 'MCP connections', 'Open-source licenses', 'Account controls', 'Sign in', 'Invitation',
       ])
       await signedIn.goto('/admin/settings/workers')
       await expect(signedIn).toHaveURL(/\/flows$/)

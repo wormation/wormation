@@ -15,6 +15,10 @@ pub(super) fn requirements(name: &str) -> Option<(&'static str, Vec<Scope>)> {
     Some(match name {
         "get_management_context" | "search_tenant" => ("Discovery", vec![]),
         "list_node_types"
+        | "get_flow_authoring_guide"
+        | "search_documentation"
+        | "find_flow_examples"
+        | "get_flow_example"
         | "describe_node_type"
         | "list_flows"
         | "list_flow_folders"

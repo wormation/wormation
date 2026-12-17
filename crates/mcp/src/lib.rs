@@ -20,7 +20,10 @@ use wormation_db::{PgPool, Uuid};
 use wormation_nodes::Registry;
 
 mod catalogue;
+mod library;
 mod permissions;
+mod resources;
+mod starter;
 use permissions::Policy;
 pub use permissions::{ManagementTool, management_tools};
 mod tools;

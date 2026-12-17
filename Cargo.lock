@@ -9125,6 +9125,7 @@ dependencies = [
  "wormation-db",
  "wormation-engine",
  "wormation-expr",
+ "wormation-integrations",
  "wormation-nodes",
  "wormation-plugin-host",
  "wormation-triggers",

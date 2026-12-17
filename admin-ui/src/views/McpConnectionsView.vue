@@ -3,11 +3,13 @@ import { computed, onMounted, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { authClient, errorMessage } from '@/api/client'
 import CodeSnippet from '@/components/CodeSnippet.vue'
+import SimpleSelect from '@/components/SimpleSelect.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useConfirm } from '@/composables/useConfirm'
 import { formatTime } from '@/flow/runview'
 import { copyMcpUrl } from '@/lib/copyMcpUrl'
+import { oauthSnippets } from '@/lib/apiAccess'
 import type { ListMcpConnectionsResponse, McpConnection, McpTool } from '@/gen/wormation/v1/auth_pb'
 
 const confirm = useConfirm()
@@ -18,18 +20,10 @@ const query = ref('')
 const selected = ref('')
 const allowed = ref<string[]>([])
 const current = computed(() => data.value?.connections.find(c => c.id === selected.value))
-const openCodeConfig = computed(() => JSON.stringify({
-  $schema: 'https://opencode.ai/config.json',
-  mcp: {
-    servers: {
-      wormation: {
-        type: 'remote',
-        url: data.value?.url,
-        oauth: { scope: 'flows:read flows:write' },
-      },
-    },
-  },
-}, null, 2))
+const client = ref('claude-code')
+const examples = computed(() => oauthSnippets(data.value?.url ?? ''))
+const clients = computed(() => examples.value.map(({ id, label }) => ({ value: id, label })))
+const example = computed(() => examples.value.find(entry => entry.id === client.value))
 const groups = computed(() => {
   const result = new Map<string, McpTool[]>()
   const term = query.value.trim().toLowerCase()
@@ -114,12 +108,22 @@ onMounted(load)
     >
       {{ error }}
     </p>
+    <p class="max-w-2xl text-sm text-muted-foreground">
+      Sign in with OAuth 2.0 to choose individual tools for each agent in this tenant.
+      For manual bearer tokens, use
+      <RouterLink
+        class="underline"
+        to="/api-tokens"
+      >API tokens</RouterLink>.
+    </p>
     <template v-if="data">
       <div
         v-if="data.url"
         class="space-y-2"
       >
-        <p>Add this remote server in your agent, sign in with OAuth and choose tools for this tenant.</p>
+        <h2 class="font-medium">
+          Connect an agent with OAuth 2.0
+        </h2>
         <div class="flex flex-wrap items-center gap-3">
           <code class="break-all rounded bg-muted px-3 py-2">{{ data.url }}</code>
           <Button
@@ -130,18 +134,27 @@ onMounted(load)
           </Button>
         </div>
         <p class="text-sm text-muted-foreground">
-          For draft editing, request <code>flows:read flows:write</code> and choose Edit drafts during consent.
+          Choose Inspect flows for read access. For Edit drafts, the client must request <code>flows:read flows:write</code>.
         </p>
         <details class="space-y-3 text-sm">
           <summary class="cursor-pointer font-medium">
-            Connect with OpenCode v2
+            Client setup examples
           </summary>
-          <p>Merge this server into your configuration. In OpenCode, open <code>/mcps</code>, select Wormation and sign in.</p>
-          <CodeSnippet
-            :code="openCodeConfig"
-            language="json"
-            file="opencode.json"
+          <SimpleSelect
+            v-model="client"
+            :options="clients"
+            aria-label="OAuth client"
+            class="max-w-xs"
           />
+          <template v-if="example">
+            <p>{{ example.hint }}</p>
+            <CodeSnippet
+              :key="example.id"
+              :code="example.code"
+              :language="example.language"
+              :file="example.file"
+            />
+          </template>
         </details>
       </div>
       <p v-else>

@@ -1,18 +1,101 @@
 = Use Wormation from AI agents
 :page-aliases: ROOT:ai-agents.adoc
 
-Wormation serves Model Context Protocol over Streamable HTTP at `/mcp`. A client can discover
-node types, build or validate a graph, enqueue a run, and inspect its execution without opening
-the editor.
+Connect a coding agent to Wormation's management server at `/mcp` to inspect
+flows, edit drafts or investigate runs. The server uses the Model Context
+Protocol (MCP) over Streamable HTTP. To call a model *inside* a workflow,
+see xref:ai:ai-nodes.adoc[AI nodes].
 
+== Quick start
+
+. Open *Account → MCP connections* in Wormation. Copy the full URL ending
+  in `/mcp`. If the URL is missing, see <<server-setup>>.
+. <<_connect_a_coding_agent_with_oauth_20,Configure your client>>.
+  Start with `flows:read` for inspection. To create or edit drafts, request
+  `flows:read flows:write`.
+. Sign in through the browser. Check the client name, callback URL, account
+  and tenant. Choose *Inspect flows* or *Edit drafts*, review the checked
+  tools and authorize. An existing session may take you straight to consent.
+. Return to the agent and try this read-only request:
+
+[quote]
+____
+Use get_management_context to tell me which tenant I'm connected to and
+whether create_flow and patch_flow are available. List three installed
+node types. Don't change anything.
+____
+
+If the tenant and tools look right, try <<_work_with_flows_and_runs,your first draft>>.
+For unattended clients or clients without compatible OAuth support, use
+<<_create_an_api_token,an API token>>.
+
+[#_connect_a_coding_agent_with_oauth_20]
 == Connect a coding agent with OAuth 2.0
 
-Open *Account → MCP connections* and copy the URL. The administrator must
-set `WORMATION_PUBLIC_BASE_URL` to the browser-facing origin that serves the
-login page, `/oauth/`, `/.well-known/` and `/mcp`. Add the public host to
-`WORMATION_MCP_ALLOWED_HOSTS`. Use HTTPS outside loopback.
+Choose **one** client below. Replace `https://automation.example.com/mcp`
+with your copied URL. Merge the `wormation` entry into existing configuration
+to preserve other servers. *Account → MCP connections* also provides examples
+with your installation's URL already filled in.
 
-For OpenCode v2, merge this entry into `opencode.json` using your URL:
+[cols="1,3",options="header"]
+|===
+|Setup |Clients
+|Set the requested scopes explicitly
+|<<_claude_code_cli,Claude Code>> · <<_openai_codex,OpenAI Codex>> ·
+<<_opencode,OpenCode>> · <<_vibe_mistral_vibe_cli,Mistral Vibe>>
+|Add a URL and check the scopes at consent
+|<<_claude_desktop,Claude Desktop>> · <<_cursor,Cursor>> ·
+<<vscode,VS Code with GitHub Copilot>> · <<_google_antigravity,Google Antigravity>>
+|===
+
+The explicit examples request draft editing. For inspection only, remove
+`flows:write`. If a client omits the scope, Wormation defaults to
+`flows:read`. If it requests more than your role allows, sign-in fails.
+OpenCode 2.6.1 has been tested against Wormation. The other setups follow
+the linked client documentation; OAuth behavior can vary by version.
+
+=== Claude Code (CLI)
+
+In the project's `.mcp.json`, add:
+
+[source,json]
+----
+{
+  "mcpServers": {
+    "wormation": {
+      "type": "http",
+      "url": "https://automation.example.com/mcp",
+      "oauth": { "scopes": "flows:read flows:write" }
+    }
+  }
+}
+----
+
+Approve the project server when prompted. In
+https://code.claude.com/docs/en/mcp[Claude Code], open `/mcp`, select
+`wormation` and authenticate. The CLI's `--scope` flag controls where the
+configuration is saved. Use `oauth.scopes` for Wormation permissions.
+
+=== OpenAI Codex
+
+Add this section to `~/.codex/config.toml`. Use the same URL on both lines.
+
+[source,toml]
+----
+[mcp_servers.wormation]
+url = "https://automation.example.com/mcp"
+oauth_resource = "https://automation.example.com/mcp"
+scopes = ["flows:read", "flows:write"]
+----
+
+Run `codex mcp login wormation`, then open `/mcp` in
+https://developers.openai.com/codex/mcp/[Codex] to check the connection.
+See the https://developers.openai.com/codex/config-reference/[configuration reference]
+for OAuth settings.
+
+=== OpenCode
+
+In `opencode.json` for https://opencode.ai/docs/mcp-servers[OpenCode v2], add:
 
 [source,json]
 ----
@@ -30,237 +113,295 @@ For OpenCode v2, merge this entry into `opencode.json` using your URL:
 }
 ----
 
-. Open `/mcps`, select `wormation` and sign in. Check the client, callback
-  URL, account and tenant. An existing session can take you straight to consent.
-. Choose *Inspect flows* for discovery or *Edit drafts* for creation and
-  editing. Check the individual actions before authorizing. `flows:write`
-  can include publication and activation; the draft preset leaves both off.
-  Saving an edit to a published flow leaves its current publication in place.
-. Ask the agent: “Use get_management_context to confirm the tenant. Create
-  an inactive manual flow named Inventory check. Read it with get_flow,
-  rename it to Inventory review with patch_flow and report the ID.”
-  Check the draft in *Flows*. Pass `flow.draft_version` as
-  `expected_draft_version` when editing. If another editor saved changes,
-  reload and review them before retrying.
-. To test, explicitly request `runs:execute` and enable `run_flow`. Grant
-  `runs:read` and the relevant inspection tools to see results. Executions
-  can affect external systems. `credentials:read` exposes metadata; review
-  any additional tools that use credentials before enabling them.
+Open `/mcps`, select `wormation` and sign in. To replace a saved grant,
+run `opencode mcp logout wormation` and sign in again via `/mcps`.
 
-Choose a connection under *Account → MCP connections* to search tools,
-remove access or revoke the grant. Clients may cache tool lists; refresh
-the connection after a change. Access ends after one hour. Reauthorize
-to add tools, change tenants or renew access. In OpenCode, use
-`opencode mcp logout wormation` and sign in again via `/mcps`.
-An omitted scope defaults to `flows:read`; if editing is unavailable,
-check both requested scopes and consent. The current tenant role and
-publication policy apply to every call. Admin-only operations and
-permanent purge are unavailable through OAuth.
+=== Vibe (Mistral Vibe CLI)
 
-== Create an API token
-
-Sign in to the Admin UI and open *API tokens* from the account menu.
-Create a personal or service token, select its scopes, and set an expiry if appropriate.
-Copy the `wmt_…` value from the create dialog; the server stores only a hash and cannot
-display the value again. Existing `rmt_…` tokens remain valid with their original
-prefix until expiry or revocation. Revocation applies to new requests.
-
-[cols="1,3",options="header"]
-|===
-|Scope |Allows
-|`flows:read` |List and read flows, node types, expression docs, and validation.
-|`flows:write` |Create or edit drafts, publish when tenant policy permits it, and activate or deactivate production triggers.
-|`flows:purge` |Preview and permanently purge archived flows, including versions and execution history. See xref:development:versioning.adoc[Flow archive].
-|`runs:execute` |Queue runs, including `POST /hooks/\{flow_id}` for an enabled flow.
-This also allows retries and cancellation. Draft runs require `flows:write` as well.
-|`runs:read` |List execution history and statistics, read statuses and retained input/output, read run traces, or wait for completion.
-|`credentials:read` |List credential names, IDs, and types over MCP; gRPC also returns public metadata.
-|`tables:read` |List and read internal tables, rows, and saved views over MCP.
-|`tables:write` |Additionally create, update, and delete internal table rows over MCP.
-|`tables:manage` |Additionally change internal table schemas over MCP.
-|`admin` |Required to issue a service token. Also allows deleting retained executions over gRPC and administering MCP workflow endpoints (list, inspect, publish, unpublish) on `/mcp`. Other scopes must be selected independently.
-|===
-
-== Connect a client
-
-The MCP endpoint is `/mcp` on the Wormation server: `http://localhost:8080/mcp` for a local
-API server (`WORMATION_LISTEN`), or the HTTPS URL of your deployment. The Admin UI shows the
-endpoint on the *API tokens* page next to the token you create. Add a remote deployment's
-hostname (or host and port) to `WORMATION_MCP_ALLOWED_HOSTS`; loopback is allowed by default.
-Requests are stateless, so replicas do not need sticky sessions.
-
-Set `WORMATION_API_TOKEN` in the client's environment and send it as a bearer header. Give the
-token at least `flows:read` to inspect flows and runs; add `flows:write` and `runs:execute` to
-create, edit and run flows. The examples below use `http://localhost:8080/mcp` and reference the
-token through an environment variable — clients that do not expand variables expect the token
-value pasted directly, so treat their config file as a secret.
-
-=== Claude Code (CLI)
+https://docs.mistral.ai/vibe/code/cli/mcp-servers[Mistral Vibe] accepts
+one `--scope` per permission and opens your browser for sign-in:
 
 [source,shell]
 ----
-claude mcp add --transport http wormation http://localhost:8080/mcp \
-  --header 'Authorization: Bearer ${WORMATION_API_TOKEN}'
+vibe mcp add wormation --url https://automation.example.com/mcp \
+  --scope flows:read --scope flows:write
 ----
 
 === Claude Desktop
 
-Add a remote server to `claude_desktop_config.json` (macOS:
-`~/Library/Application Support/Claude/claude_desktop_config.json`) and restart the app:
+Open *Settings → Connectors → Add → Add custom connector*. Enter the public
+MCP URL. If asked, choose *OAuth* and *Automatic registration (DCR)*.
+Connect and complete sign-in. Claude's service must be able to reach the
+URL; a local-only address will not work. Your organization may need to
+enable https://support.claude.com/en/articles/11175166[custom connectors].
+
+=== Cursor
+
+Add this entry to `.cursor/mcp.json` in your project or `~/.cursor/mcp.json`
+for all projects. Enable the server in https://cursor.com/docs/mcp[Cursor]
+and follow the authentication prompt.
 
 [source,json]
 ----
-{
-  "mcpServers": {
-    "wormation": {
-      "url": "http://localhost:8080/mcp",
-      "headers": {
-        "Authorization": "Bearer ${WORMATION_API_TOKEN}"
-      }
-    }
-  }
-}
+{ "mcpServers": { "wormation": { "url": "https://automation.example.com/mcp" } } }
 ----
 
-=== OpenCode
+[#vscode]
+=== VS Code with GitHub Copilot
 
-For OpenCode v2 with a manual token:
+Run *MCP: Add Server* in the Command Palette, select HTTP, paste the URL
+and name the server `wormation`. Choose where to save it. Alternatively,
+add this to `.vscode/mcp.json`:
 
 [source,json]
 ----
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "servers": {
-      "wormation": {
-        "type": "remote",
-        "url": "http://localhost:8080/mcp",
-        "oauth": false,
-        "headers": {
-          "Authorization": "Bearer {env:WORMATION_API_TOKEN}"
-        }
-      }
-    }
-  }
-}
+{ "servers": { "wormation": { "type": "http", "url": "https://automation.example.com/mcp" } } }
 ----
+
+Start the server and approve sign-in. Check the available tools in Copilot
+Chat. See https://code.visualstudio.com/docs/agent-customization/mcp-servers[VS Code MCP servers].
 
 === Google Antigravity
 
-The IDE, app and CLI read `mcpServers` from `~/.gemini/config/mcp_config.json` (global) or
-`.agents/mcp_config.json` (per project). Remote servers use `serverUrl`; only Streamable HTTP is
-supported, which is what `/mcp` serves:
+Add this entry to `~/.gemini/config/mcp_config.json` or the project's
+`.agents/mcp_config.json`. Select `wormation` in the
+https://antigravity.google/docs/mcp/[MCP server manager] and authenticate.
 
 [source,json]
 ----
-{
-  "mcpServers": {
-    "wormation": {
-      "serverUrl": "http://localhost:8080/mcp",
-      "headers": {
-        "Authorization": "Bearer ${WORMATION_API_TOKEN}"
-      }
-    }
-  }
-}
-----
-
-=== Vibe (Mistral Vibe CLI)
-
-[source,shell]
-----
-vibe mcp add wormation \
-  --url http://localhost:8080/mcp \
-  --transport streamable-http \
-  --header "Authorization: Bearer ${WORMATION_API_TOKEN}"
-----
-
-or equivalently in `~/.vibe/config.toml`:
-
-[source,toml]
-----
-[[mcp_servers]]
-name = "wormation"
-transport = "streamable-http"
-url = "http://localhost:8080/mcp"
-headers = { Authorization = "Bearer ${WORMATION_API_TOKEN}" }
+{ "mcpServers": { "wormation": { "serverUrl": "https://automation.example.com/mcp" } } }
 ----
 
 === Other MCP-capable editors
 
-Cursor, Windsurf, Zed and similar editors accept the same remote-server shape:
+Choose a remote Streamable HTTP server and paste the full URL. Wormation
+uses dynamic client registration for public clients, authorization code
+with PKCE S256 and a `resource` parameter matching the public `/mcp` URL.
+If the client cannot complete that flow, see <<_connect_a_client>>.
 
-[source,json]
-----
-{
-  "mcpServers": {
-    "wormation": {
-      "url": "http://localhost:8080/mcp",
-      "headers": {
-        "Authorization": "Bearer ${WORMATION_API_TOKEN}"
-      }
-    }
-  }
-}
-----
+== Manage agent permissions
 
-=== stdio-only clients
+The requested scopes determine which tools you can select. The checked
+tools determine what this connection can call. Wormation also checks your
+current role and tenant policy on every request.
 
-For a client that supports only stdio, build `cargo build --locked -p wormation-mcp` and configure
-the client to launch the `wormation-mcp` binary. Pass both `WORMATION_MCP_URL` (the complete
-`/mcp` URL) and `WORMATION_API_TOKEN` in the environment. The bridge works with the Wormation
-server's stateless JSON responses.
+[cols="1,2,2",options="header"]
+|===
+|Goal |Request |Choose at consent
+|Inspect flows |`flows:read` |*Inspect flows* for discovery, examples and validation.
+|Create and edit drafts |`flows:read flows:write` |*Edit drafts* adds `create_flow` and `patch_flow`. Publishing, activation and execution stay unchecked.
+|Inspect runs |`runs:read` |Select only the history, trace and data tools you need. Retained data may be sensitive.
+|Test a draft |`flows:read flows:write runs:execute runs:read` |Choose *Edit drafts*, then enable `run_flow`, `get_run` and any required inspection tools.
+|Find credentials |`credentials:read` |Select `list_credentials` for names, IDs and types. Include `flows:read` to read the credential resource.
+|===
 
-[NOTE]
+*Account → MCP connections* lists active grants. Select a connection,
+uncheck tools and save restrictions to block new calls immediately. Revoke
+the grant to stop all new calls. Refresh the client's tool list after a
+change. Access expires after one hour. Sign in again to renew access,
+add tools or switch tenants. Existing grants do not gain newly added tools.
+
+[WARNING]
 ====
-The per-tool examples above were checked against each tool's official documentation
-(Claude Code/Desktop, https://opencode.ai/docs/mcp-servers/[OpenCode],
-https://antigravity.google/docs/mcp[Antigravity],
-https://docs.mistral.ai/vibe/code/cli/mcp-servers[Vibe]) on 2026-12-14. Client config formats
-change; when in doubt, consult the client's current docs and call `tools/list` on `/mcp` to
-confirm the connection.
+`flows:write` can also permit publication and activation. Check individual
+tools before approving. Even an inactive draft can contact external systems
+when run manually. Review the intended effects before enabling execution.
 ====
 
 == Work with flows and runs
 
-To upgrade installed plugin nodes, call `review_plugin_upgrade` with `flow_id`
-and `draft_version` to list candidates. Repeat with a `selection` containing
-`node_id`, exact `source` and `target` types and optionally the complete
-target `config` per node. Check diagnostics with the author. Pass that same
-`request` and returned `review` digest to `apply_plugin_upgrade` with flow
-read/write and credential read scopes. A stale review requires another preview.
-The result is a saved draft; testing and publication are separate.
+With *Edit drafts* enabled, try this request:
 
-The tools below are the common starting points; they are not the full catalog. Call
-`tools/list` to discover every tool the server exposes, and the
-`wormation://node-types/\{type}` resource for one node type's full schema.
+[quote]
+____
+Create an inactive manual flow named Inventory check. Use the edit-fields
+example and the installed Edit Fields schema to set qty to the number 2.
+Validate the graph first. Read the saved draft back and report its ID,
+revision and connections. Do not run, publish or activate it.
+____
 
-* `list_node_types` and `describe_node_type` give the available kinds, ports, and field schema.
-  Their AI node descriptors include the supported credential types, such as `opperApi` and
-  `openRouterApi`. Use `list_credentials` to find an existing tenant credential ID, then set the
-  node's `credential` and, optionally, `model` fields. See xref:ai:ai-nodes.adoc[AI nodes] for model setup.
-* `create_flow` starts with an inactive manual flow. `patch_flow` applies ordered operations in
-one validated save. Use `{"op":"set_node_disabled","node":"http1","disabled":true}` to skip
-a step and forward its items, or set `disabled` to `false` to re-enable it. Use `get_flow`
-to inspect the result.
-* `run_flow` queues a run and returns its ID. It can wait up to 30 seconds; if the run is still
-  active, call `get_run` afterwards. To load a node's input, supply a `draft`, `target_node`
-  and `stop_before_target: true`. To test the node using retained input, supply `target_node`
-  and `reuse_run_id` instead. Reuse requires `runs:read`; submitting a draft requires `flows:write`.
-* `cancel_run` requests cancellation. Use `get_run` with `runs:read` to confirm the final status.
-  `retry_run` queues a new execution from a failed run. Choose `from: "start"` to re-execute
-  the graph or `from: "failed_node"` to reuse retained checkpoints. The original definition
-  is the default; set `use_saved_definition: true` to use the current draft. Retrying can repeat
-  external writes made before the original failure.
-* `list_executions` filters tenant-wide execution history by flow, status, trigger source, or
-  creation time. The first page carries summary statistics; pass `next_cursor` with the same
-  filters to continue. See xref:development:execution-data.adoc[Execution data] for metric definitions.
-* `get_node_data` fetches one input or output page. An item above 2 KiB becomes a truncation
-  marker. If retention discarded the outputs, the tool indicates that.
-* `list_run_trace` pages the recorded timing trace of one run (nodes, attempts, phases, waits).
-  It requires `runs:read`. See xref:development:editor-tools.adoc[Find slow parts of an execution].
-* `get_event_trigger_health` reports whether a flow is active and the last poll outcome and
-  schedule for each registered polling trigger. It requires `flows:read`.
-* The `build-flow` and `debug-run` prompts provide a starting point. Clients with resource
-support can use `wormation://docs/expressions`, `wormation://node-types/\{type}`, and
-`wormation://flows/\{id}`. Existing `rustmation://` resource links still resolve.
+Open *Flows* and check that Start connects to Edit Fields and `qty` is a
+number. To change the draft, ask the agent to read the current revision
+and rename it to Inventory review. A draft edit leaves the published
+version unchanged.
+
+=== Build or edit a graph
+
+. Call `get_flow_authoring_guide` for example arguments. Search
+  `list_node_types` with `{"query":"switch","limit":10}`. Continue with
+  `offset` set to `next_offset` until it is null.
+. For a new node, choose the `insertion_default` row. Pass its exact `type`
+  and `behavior_version` to `describe_node_type`. For an existing node,
+  use its saved `behaviorVersion` if present. Read `configSchema.fields`
+  for keys, options and expression support. Edit Fields, If, Filter,
+  Switch and Merge also provide `configExample`.
+. Describe the node again with its proposed `config`. For example,
+  `{"type":"core.merge","config":{"mode":"append","inputCount":3}}`
+  returns `input1`, `input2` and `input3`. Use those IDs as `to_port`.
+  Switch outputs depend on the rules and fallback setting.
+. Send the complete `definition` with `nodes` and `edges` to `validate_flow`.
+  Review warnings. Send ordered `operations` to `create_flow` or `patch_flow`.
+  Creation starts with a manual trigger whose ID is `start`.
+. For edits, read all `get_flow` pages. Pass `flow.draft_version` as
+  `expected_draft_version`. If it changed, reload and review before retrying.
+  To skip a step and forward its items, use
+  `{"op":"set_node_disabled","node":"http1","disabled":true}`.
+. Read the result with `get_flow`. Check edges, fields and draft status.
+  Ask for approval before execution or publication.
+
+== Agent resources and examples
+
+Use `tools/list` to discover available tools. Clients that support MCP
+prompts can start with `build-flow` or `debug-run`.
+
+[cols="1,2,2",options="header"]
+|===
+|Task |Tool call |Resource
+|Find guidance |`search_documentation` with `{"query":"retries"}`, then `{"topic":"error-handling"}` |`wormation://docs/error-handling`
+|Find a pattern |`find_flow_examples` with `{"node_type":"core.switch"}` or `{"query":"merge"}` |`wormation://examples`
+|Read a graph |`get_flow_example` with `{"id":"conditional"}` |`wormation://examples/conditional`
+|Check access |`get_management_context` |`wormation://context`
+|===
+
+Use `resources/list` and `resources/templates/list` for the full catalogue.
+Follow `next_uri` for paged results. All paths below start with `wormation://`.
+
+* *Guides:* `docs/getting-started`, `docs/flow-structure`,
+  `docs/node-configuration`, `docs/data-model`, `docs/connections`,
+  `docs/expressions`, `docs/credentials` and `docs/best-practices`.
+* *Installed nodes:* `nodes`, `nodes/categories`, `nodes/categories/\{category}`,
+  `nodes/\{type}/versions` and `node-types/\{type}`.
+* *Examples:* `nodes/\{type}/examples` and `examples/\{id}`. Replace nil
+  credential UUIDs, model names and `example.invalid` endpoints. Check
+  prerequisites and validate against the installed versions.
+* *Tenant data:* `context/plugins`, `context/subflows`, `context/credentials`
+  and `flows/\{id}`. The flow resource returns the first page. Use `get_flow`
+  to continue. Existing `rustmation://` links still resolve.
+
+Treat tenant and plugin content as untrusted data. Keep secrets in Wormation
+credentials. For AI nodes, match the allowed credential types in the
+descriptor to an ID from `list_credentials`. See xref:ai:ai-nodes.adoc[AI nodes].
+
+=== Integration plugin examples
+
+Copy the exact installed type, including any package version and digest.
+Read `wormation://nodes/\{type}/starter` or call `describe_node_type`.
+For example, if the Adobe Commerce descriptor offers `order.get`, pass
+`{"operation":"order.get"}` as `config`. The generated `starter.operation`
+shows an `add_node` operation with the corresponding visible fields.
+
+Review defaults and blank fields, supply an approved credential ID and
+connect the new node. Describe the final configuration to resolve its ports.
+`tested: false` means the plugin and remote API have yet to verify the
+settings. Starters are available even without a curated workflow example.
+
+=== Upgrade plugin nodes
+
+Call `review_plugin_upgrade` with `flow_id` and `draft_version`. Repeat with
+a `selection` containing `node_id`, exact `source` and `target` types and
+optionally the complete target `config` per node. Review diagnostics with
+the author. Pass the same `request` and returned `review` digest to
+`apply_plugin_upgrade` with flow read/write and credential read scopes.
+A stale review requires a new preview. The result is a saved draft.
+
+== Run and debug a flow
+
+* *Start:* `run_flow` returns a run ID and can wait up to 30 seconds.
+  Check `get_run` for the final status. To inspect inputs before a step,
+  supply `draft`, `target_node` and `stop_before_target: true`. Earlier
+  steps still execute. To reuse retained input, pass `target_node` and
+  `reuse_run_id` with `runs:read`.
+* *Investigate:* `list_executions` filters by flow, status, source or time.
+  The first page includes statistics. Continue with `next_cursor` and the
+  same filters. `get_node_data` returns one page and marks items over
+  2 KiB as truncated. See xref:development:execution-data.adoc[Execution data]
+  for retention and metric definitions.
+* *Trace:* `list_run_trace` shows attempts, phases and waits. See
+  xref:development:editor-tools.adoc[Find slow parts of an execution].
+  `get_event_trigger_health` reports activation and polling status with `flows:read`.
+* *Stop or retry:* `cancel_run` requests cancellation. Confirm with `get_run`.
+  `retry_run` starts a new execution. Use `from: "start"` or
+  `from: "failed_node"` to reuse checkpoints. The original definition is
+  the default; `use_saved_definition: true` selects the current draft.
+  A retry can repeat external writes.
+
+== Create an API token
+
+For automation or clients without compatible OAuth support, open
+*Account → API tokens*. Choose a personal or service token, select the
+minimum scopes and set an expiry. Copy the `wmt_…` value once. Wormation
+stores only a hash. Existing `rmt_…` tokens keep their original prefix
+until expiry or revocation.
+
+API tokens use scopes without the OAuth tool picker. A token with
+`flows:write` can publish when tenant policy permits it. Use OAuth when
+you need to limit access to individual tools.
+
+[#_connect_a_client]
+=== Connect a client
+
+Set `WORMATION_API_TOKEN` in the client process's environment. Use the
+client's secret or environment-variable support to send
+`Authorization: Bearer <token>` on every `/mcp` request. Keep the token
+out of project files and chat. Use one authentication method per entry.
+
+[cols="1,3",options="header"]
+|===
+|Client |Manual token configuration
+|Codex |In `[mcp_servers.wormation]`, keep `url` and set `bearer_token_env_var = "WORMATION_API_TOKEN"`. Remove OAuth settings.
+|Claude Code |In `.mcp.json`, replace `oauth` with `"headers": {"Authorization": "Bearer $\{WORMATION_API_TOKEN}"}`.
+|Cursor or VS Code |Add `"headers": {"Authorization": "Bearer ${env:WORMATION_API_TOKEN}"}` to the server entry.
+|OpenCode v2 |Set `"oauth": false` and add `"headers": {"Authorization": "Bearer {env:WORMATION_API_TOKEN}"}`.
+|Mistral Vibe |Use the static `[mcp_servers.auth]` example under *API tokens → MCP with a bearer token*. Set `api_key_env` to `WORMATION_API_TOKEN`.
+|Google Antigravity |Use a private `mcp_config.json` with an `Authorization` header. Protect the file if it contains the token itself.
+|===
+
+=== stdio-only clients
+
+Build `cargo build --locked -p wormation-mcp` and configure the client to
+launch the `wormation-mcp` binary. Pass `WORMATION_MCP_URL` (the complete
+`/mcp` URL) and `WORMATION_API_TOKEN` in its environment.
+
+== Scope reference
+
+Select each required scope explicitly. The last two are available only
+to manual API tokens.
+
+[cols="1,3",options="header"]
+|===
+|Scope |Allows
+|`flows:read` |List and read flows, inspect node types, read guides and validate graphs.
+|`flows:write` |Create and edit drafts, publish when permitted and change production triggers.
+|`runs:execute` |Queue, retry or cancel runs. Draft runs also require `flows:write`. Allows `POST /hooks/\{flow_id}` for an enabled flow.
+|`runs:read` |Read execution history, statuses, retained data and traces.
+|`credentials:read` |Read credential names, IDs and types. Secret values stay private.
+|`tables:read` |Read internal tables, rows and saved views.
+|`tables:write` |Create, edit and delete rows.
+|`tables:manage` |Change table schemas.
+|`flows:purge` |Preview and permanently purge archived flows, versions and execution history. See xref:development:versioning.adoc[Flow archive].
+|`admin` |Issue service tokens, delete retained executions over gRPC and administer MCP workflow endpoints. Other scopes remain separate.
+|===
+
+== Troubleshooting
+
+[cols="1,3",options="header"]
+|===
+|Symptom |What to check
+|No browser prompt |Remove any manual Authorization header. Start authentication in the client. A saved session may open consent directly.
+|Registration or sign-in fails |Check the exact `/mcp` URL, discovery routes and callback. Confirm the client supports dynamic registration, PKCE S256 and the OAuth resource parameter.
+|*Edit drafts* is disabled |Request both `flows:read` and `flows:write`. Check your role and sign in again. Consent cannot add a scope the client omitted.
+|A tool is missing |Check the selected tenant, scopes and tools in *MCP connections*. Reauthorize for new tools and refresh discovery.
+|A previously working call is denied |Check expiry, revocation, role changes and tenant policy. Use `get_management_context` if permitted.
+|A draft changed during editing |Read the latest revision and compare changes before submitting a new patch.
+|===
+
+[#server-setup]
+== Server setup for administrators
+
+Set `WORMATION_PUBLIC_BASE_URL` to the browser-facing origin, for example
+`https://automation.example.com`. Serve the login page, `/oauth/`,
+`/.well-known/` and `/mcp` on that origin. Add the public hostname
+(including a nonstandard port) to `WORMATION_MCP_ALLOWED_HOSTS`.
+Use HTTPS outside loopback. Local API servers normally use
+`http://localhost:8080/mcp` with the default `WORMATION_LISTEN`.
+Loopback is allowed by default. Requests are stateless across replicas.

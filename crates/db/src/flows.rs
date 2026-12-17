@@ -49,6 +49,37 @@ pub async fn list_page(pool: &PgPool, tenant: Uuid, offset: i64, limit: i64) -> 
     .await?)
 }
 
+/// Only public contract fields from published, non-package child flows.
+#[derive(sqlx::FromRow)]
+pub struct ChildContract {
+    pub id: Uuid,
+    pub name: String,
+    pub version: i64,
+    pub config: Json<serde_json::Value>,
+}
+
+pub async fn child_contracts(
+    pool: &PgPool,
+    tenant: Uuid,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<ChildContract>> {
+    Ok(sqlx::query_as(
+        "SELECT f.id, v.name, v.version, coalesce(n->'config','null'::jsonb) AS config
+         FROM flows f JOIN flow_versions v ON v.tenant_id=f.tenant_id AND v.flow_id=f.id
+              AND v.version=f.published_version
+         CROSS JOIN LATERAL jsonb_array_elements(v.definition->'nodes') n
+         WHERE f.tenant_id=$1 AND f.package_name IS NULL AND f.archive_id IS NULL
+           AND n->>'type'='trigger.subflow' AND (n->>'disabled') IS DISTINCT FROM 'true'
+         ORDER BY lower(v.name),f.id,n->>'id' LIMIT $3 OFFSET $2",
+    )
+    .bind(tenant)
+    .bind(offset)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?)
+}
+
 pub async fn get(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> Result<Option<FlowRow>> {
     Ok(sqlx::query_as(
         "SELECT id, tenant_id, name, definition, enabled, settings, updated_at, draft_version, published_version, archived_at, icon

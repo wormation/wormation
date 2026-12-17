@@ -61,42 +61,85 @@ export const scopePresets: ScopePreset[] = [
   { id: 'trigger', label: 'Trigger only', description: 'Start runs from another system', scopes: ['runs:execute'] },
 ]
 
+export function oauthSnippets(url: string): Snippet[] {
+  const json = (config: object) => JSON.stringify(config, null, 2)
+  const scopes = 'flows:read flows:write'
+  const check = 'Check the requested scopes at sign-in. If the client omits scopes, access defaults to inspection.'
+  return [
+    {
+      id: 'claude-code', label: 'Claude Code', language: 'json', file: '.mcp.json',
+      hint: 'Merge into the project configuration. Open /mcp, select wormation and authenticate.',
+      code: json({ mcpServers: { wormation: { type: 'http', url, oauth: { scopes } } } }),
+    },
+    {
+      id: 'codex', label: 'OpenAI Codex', language: 'toml', file: '~/.codex/config.toml',
+      hint: 'Run codex mcp login wormation, then check /mcp.',
+      code: `[mcp_servers.wormation]\nurl = ${JSON.stringify(url)}\noauth_resource = ${JSON.stringify(url)}\nscopes = ["flows:read", "flows:write"]`,
+    },
+    {
+      id: 'opencode', label: 'OpenCode v2', language: 'json', file: 'opencode.json',
+      hint: 'Merge into your configuration. Open /mcps, select wormation and sign in.',
+      code: json({ $schema: 'https://opencode.ai/config.json', mcp: { servers: { wormation: { type: 'remote', url, oauth: { scope: scopes } } } } }),
+    },
+    {
+      id: 'vibe', label: 'Mistral Vibe', language: 'shell', file: 'Terminal',
+      hint: 'Run the command to open browser sign-in.',
+      code: `vibe mcp add wormation --url '${url.replaceAll("'", "'\\''")}' --scope flows:read --scope flows:write`,
+    },
+    {
+      id: 'claude-desktop', label: 'Claude Desktop', language: 'shell', file: 'Remote connector URL',
+      hint: `In Settings → Connectors, add a custom connector with this public URL. Choose OAuth and automatic registration (DCR). ${check}`,
+      code: url,
+    },
+    {
+      id: 'cursor', label: 'Cursor', language: 'json', file: '.cursor/mcp.json',
+      hint: `Enable the server and follow the sign-in prompt. ${check}`,
+      code: json({ mcpServers: { wormation: { url } } }),
+    },
+    {
+      id: 'vscode', label: 'VS Code / GitHub Copilot', language: 'json', file: '.vscode/mcp.json',
+      hint: `Start the server in VS Code and sign in. ${check}`,
+      code: json({ servers: { wormation: { type: 'http', url } } }),
+    },
+    {
+      id: 'antigravity', label: 'Google Antigravity', language: 'json', file: '.agents/mcp_config.json',
+      hint: `Select wormation in the MCP server manager and authenticate. ${check}`,
+      code: json({ mcpServers: { wormation: { serverUrl: url } } }),
+    },
+  ]
+}
+
 function mcpSnippets(endpoint: string): Snippet[] {
-  const remoteServers = `{
-  "mcpServers": {
-    "wormation": {
-      "url": "${endpoint}",
-      "headers": {
-        "Authorization": "Bearer ${TOKEN_ENV}"
-      }
-    }
-  }
-}`
+  const headers = { Authorization: 'Bearer ${env:WORMATION_API_TOKEN}' }
   return [
     {
       id: 'claude-code',
       label: 'Claude Code',
-      language: 'shell',
-      file: 'Terminal',
-      hint: 'Registers the server for the current project. Add --scope user to use it everywhere.',
-      code: `claude mcp add --transport http wormation ${endpoint} \\
-  --header "Authorization: Bearer ${TOKEN_ENV}"`,
+      language: 'json',
+      file: '.mcp.json',
+      hint: 'Set WORMATION_API_TOKEN in the environment before opening Claude Code.',
+      code: JSON.stringify({ mcpServers: { wormation: { type: 'http', url: endpoint, headers: { Authorization: `Bearer ${TOKEN_ENV}` } } } }, null, 2),
     },
     {
-      id: 'claude-desktop',
-      label: 'Claude Desktop',
-      language: 'json',
-      file: 'claude_desktop_config.json',
-      hint: 'Open Settings → Developer → Edit config, add the server and restart the app.',
-      code: remoteServers,
+      id: 'codex',
+      label: 'OpenAI Codex',
+      language: 'toml',
+      file: '~/.codex/config.toml',
+      hint: 'Set WORMATION_API_TOKEN before starting Codex.',
+      code: `[mcp_servers.wormation]\nurl = ${JSON.stringify(endpoint)}\nbearer_token_env_var = "WORMATION_API_TOKEN"`,
     },
     {
       id: 'cursor',
-      label: 'Cursor · Windsurf · Zed',
+      label: 'Cursor',
       language: 'json',
-      file: 'mcp.json',
-      hint: 'Most MCP-capable editors accept this remote server shape.',
-      code: remoteServers,
+      file: '.cursor/mcp.json',
+      hint: 'Cursor reads the token from the environment.',
+      code: JSON.stringify({ mcpServers: { wormation: { url: endpoint, headers } } }, null, 2),
+    },
+    {
+      id: 'vscode', label: 'VS Code', language: 'json', file: '.vscode/mcp.json',
+      hint: 'VS Code reads the token from the environment.',
+      code: JSON.stringify({ servers: { wormation: { type: 'http', url: endpoint, headers } } }, null, 2),
     },
     {
       id: 'opencode',
@@ -125,13 +168,13 @@ function mcpSnippets(endpoint: string): Snippet[] {
       label: 'Antigravity',
       language: 'json',
       file: '~/.gemini/config/mcp_config.json',
-      hint: 'Use .agents/mcp_config.json instead to scope the server to one project.',
+      hint: 'Replace YOUR_API_TOKEN locally and protect this file as a secret. For browser sign-in, use MCP connections.',
       code: `{
   "mcpServers": {
     "wormation": {
       "serverUrl": "${endpoint}",
       "headers": {
-        "Authorization": "Bearer ${TOKEN_ENV}"
+        "Authorization": "Bearer YOUR_API_TOKEN"
       }
     }
   }
@@ -140,13 +183,18 @@ function mcpSnippets(endpoint: string): Snippet[] {
     {
       id: 'vibe',
       label: 'Vibe',
-      language: 'shell',
-      file: 'Terminal',
-      hint: 'Adds the server to ~/.vibe/config.toml.',
-      code: `vibe mcp add wormation \\
-  --url ${endpoint} \\
-  --transport streamable-http \\
-  --header "Authorization: Bearer ${TOKEN_ENV}"`,
+      language: 'toml',
+      file: '~/.vibe/config.toml',
+      hint: 'Set WORMATION_API_TOKEN before starting Vibe.',
+      code: `[[mcp_servers]]
+name = "wormation"
+transport = "streamable-http"
+url = "${endpoint}"
+[mcp_servers.auth]
+type = "static"
+api_key_env = "WORMATION_API_TOKEN"
+api_key_header = "Authorization"
+api_key_format = "Bearer {token}"`,
     },
     {
       id: 'mcp-curl',
@@ -168,13 +216,13 @@ export function apiSurfaces(origin: string): ApiSurface[] {
   return [
     {
       id: 'mcp',
-      name: 'MCP server',
-      tagline: 'For AI agents and coding assistants',
-      description: 'Agents discover node types, build and validate flows, start runs and debug executions through Model Context Protocol tools.',
+      name: 'MCP with a bearer token',
+      tagline: 'For clients using an API token',
+      description: 'The token’s scopes govern access. Start with flows:read for inspection. Adding flows:write may allow publishing and activation. Individual tool restrictions require OAuth.',
       protocol: 'Streamable HTTP',
       endpoint: mcpEndpoint,
       audience: 'Claude, Cursor, OpenCode and other MCP clients',
-      scopes: ['flows:read', 'flows:write', 'runs:execute', 'runs:read'],
+      scopes: ['flows:read'],
       docs: docsUrl('ai-agents'),
       snippets: mcpSnippets(mcpEndpoint),
     },

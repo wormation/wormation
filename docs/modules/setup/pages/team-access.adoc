@@ -162,12 +162,11 @@ With `WORMATION_PUBLIC_BASE_URL` configured, OAuth-capable MCP clients can use
 the `/mcp` endpoint URL to discover the authorization server. The flow supports
 dynamic registration for public clients, exact HTTPS or loopback redirect URIs,
 and S256 PKCE. The consent screen shows the active tenant and scopes requested by
-the client. OAuth access tokens expire after one hour and can be revoked in
-*API tokens* in the account menu. Clients can reauthorize when the token expires.
-Review the selected tools under *Account → MCP connections*. Remove tools
+the client. OAuth access expires after one hour. Reauthorize from the client
+to renew it. Review tools or revoke access under *Account → MCP connections*. Remove tools
 to narrow a grant immediately. Adding tools requires another browser approval.
 See xref:ai:ai-agents.adoc[Connect a coding agent] for a draft editing example.
-Manually issued API tokens remain available.
+Manage manually issued bearer tokens separately under *Account → API tokens*.
 
 When upgrading, drain traffic from old replicas before admitting new OAuth
 authorizations. Older servers only understand scopes. Upgrade every replica

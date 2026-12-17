@@ -6,7 +6,7 @@ export default {
     {
       title: 'Connect an agent',
       steps: [
-        'Copy the MCP URL and add it as a remote OAuth server in the agent. Request flows:read to inspect flows or flows:read flows:write to edit drafts.',
+        'Open Client setup examples and choose your agent, or copy the MCP URL. Use OAuth without a bearer header. Request flows:read to inspect flows or flows:read flows:write to edit drafts.',
         'Sign in through the browser. Confirm the account, tenant and client. Choose Inspect flows or Edit drafts and review each selected tool.',
         'Authorize the connection. Return to MCP connections and select Refresh to see the new grant.',
       ],

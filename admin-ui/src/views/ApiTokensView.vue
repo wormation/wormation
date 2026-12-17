@@ -139,11 +139,12 @@ onMounted(load)
           API tokens
         </h1>
         <p class="max-w-2xl text-sm text-muted-foreground">
-          Connect AI agents, scripts, the CLI and other systems to this tenant with scoped bearer tokens.
+          Create and revoke bearer tokens for scripts, the CLI and clients that need a manual token.
+          For browser sign-in and individual tool permissions, use
           <RouterLink
             class="underline"
             to="/mcp-connections"
-          >Manage OAuth MCP connections</RouterLink>
+          >MCP connections (OAuth 2.0)</RouterLink>.
         </p>
       </div>
       <Button
@@ -382,7 +383,7 @@ onMounted(load)
               file="Terminal"
             />
             <p class="text-xs text-muted-foreground">
-              The connection snippets on this page read the token from WORMATION_API_TOKEN.
+              Most snippets read WORMATION_API_TOKEN. Check the client instructions before copying.
             </p>
           </div>
           <DialogFooter>

@@ -6,6 +6,10 @@ WORKDIR /src
 FROM chef AS workspace
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
+COPY examples/node-smoke-tests/*.json examples/node-smoke-tests/
+COPY docs/modules/development/pages docs/modules/development/pages
+COPY docs/modules/setup/pages docs/modules/setup/pages
+COPY docs/modules/ai/pages docs/modules/ai/pages
 COPY proto proto
 COPY examples/plugins/code examples/plugins/code
 COPY examples/plugins/hello examples/plugins/hello

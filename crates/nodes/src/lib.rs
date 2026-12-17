@@ -297,6 +297,11 @@ pub struct NodeDescriptor {
 }
 
 impl NodeDescriptor {
+    /// Include the same runtime parameter metadata as the editor catalogue.
+    pub fn with_parameters(self) -> Self {
+        parameters::describe(self)
+    }
+
     pub fn trigger_input(&self) -> Option<wormation_triggers::sample::Contract> {
         self.trigger
             .then(|| wormation_triggers::sample::contract(&self.kind))

@@ -281,6 +281,10 @@ fn picker(scopes: &[String], previous: Option<&[String]>) -> String {
             | "list_flows"
             | "get_flow"
             | "list_node_types"
+            | "get_flow_authoring_guide"
+            | "search_documentation"
+            | "find_flow_examples"
+            | "get_flow_example"
             | "describe_node_type"
             | "validate_flow" => "inspect",
             "create_flow" | "patch_flow" => "edit",

@@ -200,6 +200,19 @@ async fn credential_inventory_tools_keep_usage_scoped(pool: PgPool) {
             item["flow_count"] = json!(0);
         }
         assert_eq!(listed["credentials"], json!([item]));
+        let metadata = client
+            .read_resource(ReadResourceRequestParams::new(
+                "wormation://context/credentials",
+            ))
+            .await
+            .unwrap();
+        let ResourceContents::TextResourceContents { text, .. } = &metadata.contents[0] else {
+            panic!()
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(text).unwrap()["credentials"],
+            json!([{"id":credential,"name":"Orders","type":"httpBearer"}])
+        );
 
         let flows = client
             .call_tool(tool(
@@ -352,6 +365,19 @@ async fn oauth_management(pool: PgPool) {
         ));
     }
     let (client, secret, first) = &clients[0];
+    assert!(
+        wormation_db::api_tokens::list(&pool, tenant, user, true)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        mcp_oauth::connections(&pool, tenant, user)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
     let replica = connect(urls[1].clone(), secret.clone()).await.unwrap();
     let second = &clients[1].2;
     let info = first
@@ -362,6 +388,33 @@ async fn oauth_management(pool: PgPool) {
         .unwrap();
     assert_eq!(info["user_id"], json!(user));
     assert_eq!(info["tenant_id"], json!(tenant));
+    for uri in [
+        "wormation://examples",
+        "wormation://examples/merge",
+        "wormation://docs/connections",
+        "wormation://nodes",
+        "wormation://nodes/integration.postgres/starter",
+        "wormation://context/credentials",
+        "wormation://context/subflows",
+    ] {
+        assert!(
+            first
+                .read_resource(ReadResourceRequestParams::new(uri))
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("Tool unavailable"),
+            "{uri}"
+        );
+    }
+    assert!(
+        first
+            .call_tool(tool("get_flow_authoring_guide", json!({})))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Tool unavailable")
+    );
     let created = first
         .call_tool(tool("create_flow", json!({"name":"Original"})))
         .await
@@ -587,9 +640,29 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     wormation_app::environments::create(&pool, other.tenant_id, other.user_id, "other_only")
         .await
         .unwrap();
+    let mut registry = Registry::with_builtins(&BuiltinOptions::default());
+    wormation_integrations::register(
+        &mut registry,
+        pool.clone(),
+        Default::default(),
+        &Default::default(),
+    );
+    let commerce = std::env::var_os("WORMATION_TEST_COMMERCE_WASM");
+    if let Some(path) = &commerce {
+        let runtime =
+            wormation_plugin_host::Runtime::new(Default::default(), Default::default(), None)
+                .unwrap();
+        runtime
+            .register_component(
+                &mut registry,
+                &std::fs::read(path).unwrap(),
+                &Default::default(),
+            )
+            .unwrap();
+    }
     let router = wormation_mcp::router(
         pool.clone(),
-        Registry::with_builtins(&BuiltinOptions::default()),
+        registry,
         RunEvents::start(pool.clone()),
         vec![],
     );
@@ -812,6 +885,112 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     assert_eq!(catalog.structured_content.unwrap()["packages"], json!([]));
     let resources = writer_client.list_all_resources().await.unwrap();
     assert_eq!(resources[0].uri, "wormation://docs/expressions");
+    assert!(resources.iter().any(|r| r.uri == "wormation://examples"));
+    assert!(
+        !resources
+            .iter()
+            .any(|r| r.uri == "wormation://context/credentials")
+    );
+    let read = async |uri: String| {
+        let result = writer_client
+            .read_resource(ReadResourceRequestParams::new(uri))
+            .await
+            .unwrap();
+        let ResourceContents::TextResourceContents { text, .. } = &result.contents[0] else {
+            panic!()
+        };
+        serde_json::from_str::<Value>(text).unwrap()
+    };
+    let nodes = read("wormation://nodes".into()).await;
+    let more = read(nodes["next_uri"].as_str().unwrap().into()).await;
+    assert_ne!(more["node_types"], nodes["node_types"]);
+    assert_eq!(
+        read("wormation://nodes/core.set/versions".into()).await["node_types"][0]["type"],
+        "core.set"
+    );
+    assert_eq!(
+        read("wormation://context/subflows".into()).await["subflows"],
+        json!([])
+    );
+    assert!(
+        writer_client
+            .read_resource(ReadResourceRequestParams::new(
+                "wormation://context/credentials"
+            ))
+            .await
+            .is_err()
+    );
+    let starter = read("wormation://nodes/integration.postgres/starter".into()).await;
+    assert_eq!(starter["operation"]["type"], "integration.postgres");
+    assert_eq!(
+        starter["operation"]["config"]["credential"],
+        json!(Uuid::nil())
+    );
+    if commerce.is_some() {
+        let commerce = read("wormation://nodes/adobecommerce.api/starter".into()).await;
+        assert_eq!(commerce["operation"]["config"]["operation"], "product.list");
+        let details = writer_client
+            .call_tool(tool(
+                "describe_node_type",
+                json!({"type":"adobecommerce.api","config":{"operation":"order.get"}}),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(
+            details["starter"]["operation"]["config"]["operation"],
+            "order.get"
+        );
+        assert!(
+            details["starter"]["operation"]["config"]
+                .get("returnAll")
+                .is_none()
+        );
+    }
+    let docs = writer_client
+        .call_tool(tool("search_documentation", json!({"query":"retries"})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert!(
+        docs["articles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["topic"] == "error-handling")
+    );
+    let matches = writer_client
+        .call_tool(tool(
+            "find_flow_examples",
+            json!({"node_type":"core.switch"}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(
+        matches,
+        read("wormation://nodes/core.switch/examples".into()).await
+    );
+    let example = writer_client
+        .call_tool(tool("get_flow_example", json!({"id":"conditional"})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(
+        example,
+        read("wormation://examples/conditional".into()).await
+    );
+    writer_client
+        .call_tool(tool(
+            "validate_flow",
+            json!({"definition":example["definition"]}),
+        ))
+        .await
+        .unwrap();
     for uri in [resources[0].uri.as_str(), "rustmation://docs/expressions"] {
         let result = writer_client
             .read_resource(ReadResourceRequestParams::new(uri))
@@ -842,6 +1021,82 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         let error = writer_client.call_tool(tool(name, args)).await.unwrap_err();
         assert!(error.to_string().contains("credentials:read"), "{error}");
     }
+    let discover = async |name, args| {
+        writer_client
+            .call_tool(tool(name, args))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap()
+    };
+    let page = discover("list_node_types", json!({"query":"CORE.","limit":1})).await;
+    assert_eq!(page["next_offset"], 1);
+    let next = discover(
+        "list_node_types",
+        json!({"query":"core.","limit":1,"offset":page["next_offset"]}),
+    )
+    .await;
+    assert_ne!(page["node_types"], next["node_types"]);
+    let empty = discover("list_node_types", json!({"query":"no-such-kind-test"})).await;
+    assert_eq!(empty["node_types"], json!([]));
+    assert!(empty["next_offset"].is_null());
+    assert!(
+        writer_client
+            .call_tool(tool("describe_node_type", json!({"type":"core.missing"})))
+            .await
+            .is_err()
+    );
+    let switch = discover(
+        "describe_node_type",
+        json!({"type":"core.switch","config":{"rules":[{},{}],"fallback":true}}),
+    )
+    .await;
+    assert_eq!(switch["outputs"], json!(["0", "1", "fallback"]));
+    let merge = discover(
+        "describe_node_type",
+        json!({"type":"core.merge","config":{"mode":"append","inputCount":3}}),
+    )
+    .await;
+    assert_eq!(merge["inputs"], json!(["input1", "input2", "input3"]));
+    let child=discover("create_flow",json!({"name":"Callable child","operations":[
+        {"op":"remove_node","node":"start"},
+        {"op":"add_node","type":"trigger.subflow","id":"child","config":{"description":"Echo input","inputSchema":{"type":"object","properties":{"sku":{"type":"string"}},"required":["sku"]}}}
+    ]})).await;
+    discover(
+        "publish_flow",
+        json!({"id":child["id"],"draft_version":child["draft_version"]}),
+    )
+    .await;
+    let contracts = read("wormation://context/subflows".into()).await;
+    assert_eq!(contracts["subflows"][0]["id"], child["id"]);
+    assert_eq!(
+        contracts["subflows"][0]["inputSchema"]["required"],
+        json!(["sku"])
+    );
+    let guide = discover("get_flow_authoring_guide", json!({})).await;
+    let examples = &guide["examples"];
+    let found = discover("list_node_types", examples["list_node_types"].clone()).await;
+    assert!(
+        found["node_types"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["type"] == "core.set")
+    );
+    let schema = discover("describe_node_type", examples["describe_node_type"].clone()).await;
+    assert_eq!(schema["configSchema"]["fields"][0]["name"], "assignments");
+    discover("validate_flow", examples["validate_flow"].clone()).await;
+    let draft = discover("create_flow", examples["create_flow"].clone()).await;
+    let mut edit = examples["patch_flow"].clone();
+    edit["id"] = draft["id"].clone();
+    edit["expected_draft_version"] = draft["draft_version"].clone();
+    discover("patch_flow", edit).await;
+    let edited = discover("get_flow", json!({"id":draft["id"]})).await;
+    assert_eq!(
+        edited["nodes"][1]["config"]["assignments"][0]["value"],
+        "Welcome"
+    );
+    assert_eq!(edited["edges"][0]["to"], "greet");
     let catalog = writer_client
         .call_tool(tool("list_node_types", json!({})))
         .await

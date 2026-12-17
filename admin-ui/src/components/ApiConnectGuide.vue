@@ -12,7 +12,7 @@ import { notifyError } from '@/lib/errorNotifications'
 const apis = apiSurfaces(window.location.origin)
 const icons: Record<ApiId, Component> = { mcp: Bot, grpc: Braces, cli: SquareTerminal, webhook: Webhook }
 
-const selectedApi = ref<ApiId>('mcp')
+const selectedApi = ref<ApiId>('grpc')
 const api = computed(() => apis.find((entry) => entry.id === selectedApi.value) ?? apis[0]!)
 const selectedSnippet = ref(api.value.snippets[0]!.id)
 const snippet = computed(() => api.value.snippets.find((entry) => entry.id === selectedSnippet.value) ?? api.value.snippets[0]!)
@@ -46,7 +46,7 @@ async function copyEndpoint() {
         Available APIs
       </h2>
       <p class="text-sm text-muted-foreground">
-        One token works for every API below. Choose how you want to connect to get a ready-to-paste snippet.
+        Choose an API to see its bearer token setup. Access depends on the scopes you select.
       </p>
     </div>
 

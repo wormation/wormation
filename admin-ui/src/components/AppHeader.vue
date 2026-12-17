@@ -244,7 +244,10 @@ async function logout() {
           class="size-4 shrink-0"
           aria-hidden="true"
         />
-        <span v-if="indicator.warning">{{ indicator.warning }}</span>
+        <span
+          v-if="indicator.warning"
+          class="hidden sm:inline"
+        >{{ indicator.warning }}</span>
         <span v-else>{{ indicator.count }}<span class="hidden xl:inline"> {{ indicator.count === 1 ? 'update' : 'updates' }}</span></span>
       </RouterLink>
       <QuickMenu />

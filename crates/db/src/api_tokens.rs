@@ -50,7 +50,7 @@ pub async fn list(pool: &PgPool, tenant: Uuid, user: Uuid, service: bool) -> Res
     Ok(sqlx::query_as(concat!(
         "SELECT ",
         columns!(),
-        " FROM api_tokens WHERE tenant_id = $1
+        " FROM api_tokens WHERE tenant_id = $1 AND resource IS NULL
          AND (user_id = $2 OR (user_id IS NULL AND $3)) ORDER BY created_at DESC, id",
     ))
     .bind(tenant)

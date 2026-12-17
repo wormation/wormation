@@ -58,6 +58,74 @@ fn output(value: Value) -> Tool {
     Ok(CallToolResult::structured(value))
 }
 
+#[test]
+fn example_configs_match_builtin_nodes() {
+    let registry = wormation_nodes::Registry::with_builtins(&Default::default());
+    for kind in [
+        "core.set",
+        "core.if",
+        "core.filter",
+        "core.switch",
+        "core.merge",
+    ] {
+        let config = config_example(kind).unwrap();
+        let node = registry.lookup(kind, None).unwrap();
+        node.check_config(&config).unwrap();
+        if kind == "core.switch" {
+            assert_eq!(node.output_ports(&config), ["0", "fallback"]);
+        }
+    }
+}
+
+#[test]
+fn large_catalogue_has_a_continuation() {
+    let entries = (0..3).map(|_| json!({"name":"x".repeat(30000)}));
+    let page = node_page(entries, 0, 3)
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(page["next_offset"], 2);
+    assert!(page.to_string().len() <= RESPONSE_LIMIT);
+}
+
+// Compound editor widgets have nested values that the form field name alone
+// cannot convey. Only supply examples for known built-in shapes.
+fn config_example(kind: &str) -> Option<Value> {
+    let condition =
+        || json!({"conditions":[{"left":"{{ $json.age }}","operator":"gte","right":"18"}]});
+    Some(match kind {
+        "core.set" => {
+            json!({"assignments":[{"name":"message","value":"Hello"}],"keepOnlySet":true})
+        }
+        "core.if" | "core.filter" => json!({"conditions":condition()}),
+        "core.switch" => json!({"rules":[{"conditions":condition()}],"fallback":true}),
+        "core.merge" => json!({"mode":"append","inputCount":3}),
+        _ => return None,
+    })
+}
+
+fn node_page(entries: impl Iterator<Item = Value>, offset: usize, total: usize) -> Tool {
+    let mut page = Vec::new();
+    // Reserve room for the envelope, including two maximum-width usize values.
+    let mut remaining = RESPONSE_LIMIT - 128;
+    for entry in entries {
+        let size = entry.to_string().len() + 1;
+        if size > remaining {
+            if page.is_empty() {
+                return Err(ErrorData::invalid_params(
+                    "node entry exceeds 64 KiB; narrow the search or skip this offset",
+                    None,
+                ));
+            }
+            break;
+        }
+        remaining -= size;
+        page.push(entry);
+    }
+    let end = offset + page.len();
+    output(json!({"node_types":page,"total":total,"next_offset":(end < total).then_some(end)}))
+}
+
 pub(crate) fn id(value: &str) -> Result<Uuid, ErrorData> {
     value
         .parse()
@@ -751,11 +819,43 @@ impl DocumentPreview {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct Documentation {
+    /// Keywords. Omit for an index of all topics.
+    query: Option<String>,
+    /// Exact topic from an earlier result. Returns the full article.
+    topic: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct Examples {
+    query: Option<String>,
+    /// Exact node type such as core.switch.
+    node_type: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ExampleId {
+    /// Example ID from find_flow_examples.
+    id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct NodeSearch {
+    /// Case-insensitive substring of type ID, display name, category or description.
+    query: Option<String>,
+    /// Continue with next_offset from the previous response.
+    offset: Option<usize>,
+    /// Maximum entries. By default return as many as fit in 64 KiB.
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct NodeType {
+    /// Use the insertion_default row's behavior_version for new nodes. Omit for unversioned nodes.
     behavior_version: Option<u32>,
     /// The node type ID returned by list_node_types, for example core.set.
     r#type: String,
-    /// Optional draft configuration, used to describe Sub-flow input schema fields.
+    /// Proposed node config to resolve actual input/output ports and Sub-flow input fields.
     config: Option<Value>,
 }
 
@@ -918,30 +1018,52 @@ impl Mcp {
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_management_context(&self, Extension(parts): Extension<Parts>) -> Tool {
-        let principal = parts
-            .extensions
-            .get::<wormation_auth::Principal>()
-            .ok_or_else(|| ErrorData::invalid_request("authentication required", None))?;
-        let policy = crate::permissions::policy(&parts)?;
-        let scopes: Vec<_> = Scope::ALL
-            .into_iter()
-            .filter(|s| principal.allows(*s))
-            .map(|s| s.as_str())
-            .collect();
-        let tools: Vec<_> = crate::management_tools()
-            .into_iter()
-            .filter(|tool| policy.permits(principal, &tool.name))
-            .map(|t| t.name)
-            .collect();
-        output(json!({
-            "tenant_id": principal.tenant_id,
-            "tenant_name": policy.tenant_name,
-            "user_id": principal.user_id,
-            "service": principal.user_id.is_none(),
-            "name": principal.display_name,
-            "scopes": scopes,
-            "tools": tools,
-        }))
+        output(crate::resources::management_context(&parts)?)
+    }
+
+    #[tool(
+        description = "Search authoring documentation by keywords. Omit arguments for the index, then pass topic for the full article.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn search_documentation(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<Documentation>,
+    ) -> Tool {
+        tenant(&parts, Scope::FlowsRead)?;
+        output(crate::library::search(
+            input.query.as_deref().unwrap_or_default(),
+            input.topic.as_deref(),
+        ))
+    }
+
+    #[tool(
+        description = "Find curated workflow examples by use case or exact node_type before building a flow. Check setup requirements and tenant availability.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn find_flow_examples(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<Examples>,
+    ) -> Tool {
+        tenant(&parts, Scope::FlowsRead)?;
+        output(crate::library::examples(
+            input.query.as_deref().unwrap_or_default(),
+            input.node_type.as_deref(),
+        ))
+    }
+
+    #[tool(
+        description = "Read a complete example graph by ID. Replace placeholders, verify node versions and validate before translating to draft operations. Does not run the flow.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_flow_example(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<ExampleId>,
+    ) -> Tool {
+        tenant(&parts, Scope::FlowsRead)?;
+        output(crate::library::example(&input.id)?)
     }
     #[tool(
         description = "Find resources in the token's tenant by name or full UUID. Results contain only authorized resource summaries; executions match only by full run ID.",
@@ -1783,33 +1905,103 @@ impl Mcp {
     }
 
     #[tool(
-        description = "List enabled node types and their ports. Use describe_node_type for the full configuration schema.",
+        description = "Start here before building a flow. Get example arguments for validate_flow, create_flow and patch_flow and learn how to discover node schemas and wire ports.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
-    async fn list_node_types(&self, Extension(parts): Extension<Parts>) -> Tool {
+    async fn get_flow_authoring_guide(&self, Extension(parts): Extension<Parts>) -> Tool {
+        tenant(&parts, Scope::FlowsRead)?;
+        let config = config_example("core.set").expect("Edit Fields example");
+        output(json!({
+            "steps":[
+                "Search list_node_types with query. Follow next_offset until null. For new nodes use insertion_default entries and copy type exactly, including plugin versions.",
+                "Call describe_node_type with type and behavior_version. For existing nodes use the saved behaviorVersion (omit for legacy nodes). Read configSchema.fields: use name as the config key, not the label. Respect field visibility and option values. Use credential IDs, never secrets.",
+                "Describe again with config to resolve inputs and outputs. Nodes exchange lists of JSON objects. Use {{ $json.name }} for an incoming field where expressions are supported.",
+                "Validate a complete definition with nodes and edges. Node IDs must be unique. For branches use connect with exact from_port and to_port; omitted ports mean main. Check warnings for disconnected nodes.",
+                "create_flow starts with a manual trigger named start. Send operations, not a definition. after connects main to main. Creation saves an inactive draft.",
+                "For edits read all get_flow pages. Replace the example id and expected_draft_version with flow.id and flow.draft_version. set_config paths are arrays of keys or index strings. On conflict reload before retrying. Verify with get_flow. Publishing and running require separate approval."
+            ],
+            "examples":{
+                "list_node_types":{"query":"Edit Fields"},
+                "describe_node_type":{"type":"core.set","config":config},
+                "validate_flow":{"definition":{
+                    "nodes":[{"id":"start","type":wormation_triggers::MANUAL},{"id":"greet","type":"core.set","config":config}],
+                    "edges":[{"from":"start","to":"greet","from_port":"main","to_port":"main"}]
+                }},
+                "create_flow":{"name":"Greeting","operations":[
+                    {"op":"add_node","type":"core.set","id":"greet","config":config},
+                    {"op":"connect","from":"start","to":"greet","from_port":"main","to_port":"main"}
+                ]},
+                "patch_flow":{"id":"<flow.id>","expected_draft_version":1,"operations":[
+                    {"op":"set_config","node":"greet","path":["assignments","0","value"],"value":"Welcome"}
+                ]}
+            }
+        }))
+    }
+
+    #[tool(
+        description = "Search this tenant's enabled node types before editing. Follow next_offset. Use insertion_default for new nodes, then describe_node_type for fields and configured ports.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_node_types(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(search): Parameters<NodeSearch>,
+    ) -> Tool {
         let tenant = tenant(&parts, Scope::FlowsRead)?;
         let registry = self.tenant_nodes(tenant).await?;
-        output(
-            json!({"node_types": registry.versioned_descriptors().into_iter().map(|(node,version,default)| json!({
+        if search.limit == Some(0) {
+            return Err(ErrorData::invalid_params("limit must be positive", None));
+        }
+        let query = search
+            .query
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase();
+        let mut nodes = registry.versioned_descriptors();
+        nodes.retain(|(node, _, _)| {
+            query.is_empty()
+                || [
+                    &node.kind,
+                    &node.display_name,
+                    &node.category,
+                    &node.description,
+                ]
+                .iter()
+                .any(|field| field.to_lowercase().contains(&query))
+        });
+        // The registry already groups by trigger, category and display name.
+        nodes.sort_by(|(a, v, _), (b, w, _)| {
+            (!a.trigger, &a.category, &a.display_name, &a.kind, v).cmp(&(
+                !b.trigger,
+                &b.category,
+                &b.display_name,
+                &b.kind,
+                w,
+            ))
+        });
+        let total = nodes.len();
+        let offset = search.offset.unwrap_or_default().min(total);
+        let entries = nodes.into_iter().skip(offset).take(search.limit.unwrap_or(total)).map(|(node,version,default)| json!({
             "development":node.kind.starts_with("devlink."),
             "replacement": wormation_app::plugin_replacement::replacement(&node.kind).map(|r| json!({
                 "target":r.target, "instructions":"Install and enable this exact release from the Wormation Marketplace before using it. Keep existing nodes until reviewed."
             })),
             "behavior_version": version, "insertion_default": wormation_app::plugin_replacement::replacement(&node.kind).is_none() && if registry.versioned_writes { default } else { version.unwrap_or(1)==1 },
             "type": node.kind, "name": node.display_name, "category": node.category, "trigger": node.trigger,
-            "inputs": node.inputs, "outputs": node.outputs,
+            "inputs": node.inputs, "outputs": node.outputs, "dynamic_outputs":node.dynamic_outputs,
             "trigger_input": node.trigger_input(),
             "presets": match node.kind.as_ref() {
                 "core.loop" => json!([{"name":"Loop over items","aliases":["For each","Split in batches"],"config":{"batchSize":1,"execution":"sequential","output":"items"},"body":"Use from_port=body to start a private chain; main is Done. Nested loops own their own body."}]),
                 "core.http" => json!([{"name":"Sequential batches","config":{"batching":"sequential","batchSize":5,"batchPauseMs":1000}},{"name":"Parallel batches","config":{"batching":"parallel","batchSize":5,"batchConcurrency":5,"batchPauseMs":0}}]),
                 _ => json!([]),
             },
-        })).collect::<Vec<_>>()}),
-        )
+        }));
+        node_page(entries, offset, total)
     }
 
     #[tool(
-        description = "Describe one enabled node type, including field schema, ports, and allowed credential types.",
+        description = "Inspect each node before use. Read configSchema.fields, credentials and ports. Plugins and integrations include a generated starter add_node operation. Pass config with operation choices to adapt it and resolve dynamic ports. Validate the final graph separately.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn describe_node_type(
@@ -1819,7 +2011,12 @@ impl Mcp {
     ) -> Tool {
         let tenant = tenant(&parts, Scope::FlowsRead)?;
         let mut description = self
-            .node_type(tenant, &query.r#type, query.behavior_version)
+            .node_type(
+                tenant,
+                &query.r#type,
+                query.behavior_version,
+                query.config.as_ref(),
+            )
             .await?;
         if let Some(config) = query.config
             && let Some(contract) =
@@ -2540,7 +2737,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Create an inactive flow with a Start node. Optionally apply graph operations in the same save.",
+        description = "Create an inactive flow with manual trigger id start. Use get_flow_authoring_guide, list_node_types and describe_node_type first. Pass ordered operations, not a graph.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -2593,7 +2790,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Atomically edit a flow with add_node, remove_node, set_config, set_node_disabled, connect, disconnect, rename, and move operations. Optionally update parallel_nodes. A disabled node forwards items unchanged. Explain invalid operations without saving partial edits.",
+        description = "Read get_flow and describe_node_type first. Pass flow.draft_version as expected_draft_version. Atomically edit with add_node, remove_node, set_config, set_node_disabled, connect, disconnect, rename, move or parallel_nodes. A disabled node forwards items unchanged.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -3600,6 +3797,7 @@ impl Mcp {
         tenant: wormation_db::Uuid,
         kind: &str,
         version: Option<u32>,
+        config: Option<&Value>,
     ) -> Result<Value, ErrorData> {
         let only = [kind].into_iter().collect();
         let registry = self
@@ -3613,7 +3811,12 @@ impl Mcp {
         let node = registry.lookup(kind, version).ok_or_else(|| {
             ErrorData::invalid_params(format!("node type `{kind}` is unavailable"), None)
         })?;
-        let descriptor = node.descriptor();
+        let mut descriptor = node.descriptor().with_parameters();
+        if let Some(config) = config {
+            descriptor.inputs = node.input_ports(config);
+            descriptor.outputs = node.output_ports(config);
+            descriptor.credentials = node.credential_fields(config);
+        }
         let mut output = serde_json::to_value(&descriptor).map_err(|_| {
             ErrorData::internal_error("node descriptor could not be serialized", None)
         })?;
@@ -3623,6 +3826,17 @@ impl Mcp {
         }
         output["behaviorVersion"] = json!(version.or_else(|| registry.latest(kind).map(|_| 1)));
         output["insertionVersion"] = json!(registry.insertion_version(kind));
+        if node.runtime_kind() == "wasm" || kind.starts_with("integration.") {
+            let starter = crate::starter::build(node.as_ref(), config);
+            if output.to_string().len() + starter.to_string().len() + 16 < RESPONSE_LIMIT {
+                output["starter"] = starter;
+            }
+        }
+        if version.unwrap_or(1) == 1
+            && let Some(example) = config_example(kind)
+        {
+            output["configExample"] = example;
+        }
         if let Some(contract) = descriptor.trigger_input() {
             output["triggerInput"] = json!(contract);
         }
