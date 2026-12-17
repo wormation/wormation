@@ -6,6 +6,7 @@ import hashlib
 import os
 from pathlib import Path
 import socket
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -21,7 +22,7 @@ WORKER = ROOT / "target/mock-worker/debug/wormation-worker"
 
 
 @contextmanager
-def service(respond):
+def service(respond, tls=None):
     class Handler(BaseHTTPRequestHandler):
         def handle_request(self):
             body = self.rfile.read(int(self.headers.get("content-length", 0)))
@@ -50,6 +51,10 @@ def service(respond):
 
     errors = []
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as http:
+        if tls:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(*tls)
+            http.socket = context.wrap_socket(http.socket, server_side=True)
         thread = threading.Thread(target=http.serve_forever)
         thread.start()
         try:
@@ -62,11 +67,11 @@ def service(respond):
 
 
 @contextmanager
-def tenant(respond):
+def tenant(respond, *, tls=None):
     """Run only the isolated worker built by mock_worker.py, never the default worker."""
     revision = (WORKER.parents[1] / "revision").read_text().strip()
     print("Mock transport worker built from", revision)
-    with tempfile.TemporaryDirectory() as work, cutover.database() as (cid, port), service(respond) as mock:
+    with tempfile.TemporaryDirectory() as work, cutover.database() as (cid, port), service(respond, tls) as mock:
         tmp = Path(work)
         key = tmp / "key"
         env = dict(PATH=os.environ["PATH"], HOME=work)
@@ -82,6 +87,8 @@ def tenant(respond):
                           WORMATION_BOOTSTRAP_ADMIN_PASSWORD=cutover.PASSWORD)
         worker_env = dict(env, WORMATION_CREDENTIALS_PRIVATE_KEY_FILE=str(key),
                           FIXTURE_HTTP_PORT=str(mock))
+        if tls:
+            worker_env["FIXTURE_TLS_CERT"] = str(tls[0].resolve())
         token = ""
 
         def call(method, **request):

@@ -17,11 +17,18 @@ TRANSPORT = """        let endpoint = std::env::var("FIXTURE_HTTP_PORT").unwrap(
         let target = request.url_mut();
         assert_eq!(target.scheme(), "https");
         let origin = target.origin().ascii_serialization();
-        let fixture = format!("http://127.0.0.1:{endpoint}{}", target.as_str().strip_prefix(&origin).unwrap());
+        let cert = std::env::var_os("FIXTURE_TLS_CERT");
+        let scheme = if cert.is_some() { "https" } else { "http" };
+        let fixture = format!("{scheme}://127.0.0.1:{endpoint}{}", target.as_str().strip_prefix(&origin).unwrap());
         *target = fixture.parse().unwrap();
         request.headers_mut().insert("x-fixture-origin", origin.parse().unwrap());
         let _ = client;
-        let response = Client::builder()
+        let mut builder = Client::builder();
+        if let Some(cert) = cert {
+            let pem = std::fs::read(cert).unwrap();
+            builder = builder.tls_certs_only([reqwest::Certificate::from_pem(&pem).unwrap()]);
+        }
+        let response = builder
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
@@ -42,6 +49,16 @@ def build():
         if text.count(MARKER) != 1:
             raise RuntimeError("Review the current HTTP transport before running fixtures")
         http.write_text(text.replace(MARKER, TRANSPORT))
+        # Secret injection and literal IP authorization happen before this
+        # send. Route only the plugin credential test through the same fixture.
+        jobs = work / "crates/worker/src/credential_jobs.rs"
+        text = jobs.read_text()
+        marker = "let status = client\n            .execute(request)\n            .await\n            .map_err(HttpOptions::plugin_error)?"
+        if text.count(marker) != 1:
+            raise RuntimeError("Review the plugin credential test transport")
+        jobs.write_text(text.replace(marker, """let status = wormation_observability::http_client::execute(&client, request, true)
+            .await
+            .map_err(HttpOptions::plugin_error)?"""))
         subprocess.run(["cargo", "build", "--locked", "--quiet", "-p", "wormation-worker",
                         "--target-dir", TARGET], cwd=work, check=True,
                        env=dict(os.environ, CARGO_INCREMENTAL="0", CARGO_PROFILE_DEV_DEBUG="0"))
