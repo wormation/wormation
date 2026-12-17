@@ -223,7 +223,7 @@ def resume_snapshot(call, kind, config, items, before_resume=None):
     return call("RunService/GetNodeData", runId=run_id, nodeId="step", side="DATA_SIDE_OUTPUT")
 
 
-def migration(call, accounts, config, activation):
+def migration(call, accounts, config, activation, *, expected_note=None):
     """Exercise the same saved draft through editor RPCs and a scoped MCP token."""
     (native, old), (target, new) = accounts
     token = call("AuthService/IssueApiToken", name="Migration fixture",
@@ -268,7 +268,10 @@ def migration(call, accounts, config, activation):
     publish(original, saved.get("publishedVersion", "0"))
     assert editor(original, old if old != new else "unexpected")["blockers"]
     preview = editor(original)
-    assert preview["target"] == target and preview["review"] == mcp(original)["review"]
+    remote = mcp(original)
+    assert preview["target"] == target and preview["review"] == remote["review"]
+    if expected_note:
+        assert preview["notes"] == remote["notes"] and expected_note in preview["notes"][0]
     assert read()["draftVersion"] == original
     withdrawn = dict(approvedTypes=[]) if new else dict(hosts=["other.example.org"])
     if activation.get("allowCredential"):
