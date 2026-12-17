@@ -40,4 +40,6 @@ zeroize.workspace = true
 wormation-triggers.workspace = true
 
 [dev-dependencies]
+wormation-recovery.workspace = true
+tempfile.workspace = true
 base64.workspace = true

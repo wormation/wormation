@@ -43,7 +43,9 @@ WITH candidates AS (
             ORDER BY r.created_at,r.id LIMIT $1) prefix
     ) old WHERE scopes.excess>0 AND old.prior<scopes.excess
 ), batch AS MATERIALIZED (
-    SELECT DISTINCT tenant_id,flow_id,id,priority FROM candidates ORDER BY priority,id LIMIT $1
+    SELECT DISTINCT tenant_id,flow_id,id,priority FROM candidates
+    WHERE NOT EXISTS (SELECT FROM recovery_gates g WHERE g.subject=candidates.tenant_id AND g.deadline>statement_timestamp())
+    ORDER BY priority,id LIMIT $1
 ), owners AS MATERIALIZED (
     SELECT f.tenant_id,f.id FROM flows f
     JOIN (SELECT DISTINCT tenant_id,flow_id FROM batch) b ON f.tenant_id=b.tenant_id AND f.id=b.flow_id

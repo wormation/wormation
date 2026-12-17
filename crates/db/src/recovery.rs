@@ -43,6 +43,7 @@ pub async fn freeze(
     // Take a fresh statement snapshot *after* draining pre-existing writers.
     let pending: Option<String> = sqlx::query_scalar(
         "SELECT CASE
+         WHEN EXISTS (SELECT FROM recovery_reseal WHERE subject=$1) THEN 'credential recovery'
          WHEN EXISTS (SELECT FROM runs WHERE tenant_id=$1 AND status IN ('queued','running','waiting')) THEN 'runs'
          WHEN EXISTS (SELECT FROM credential_jobs WHERE tenant_id=$1 AND
               (status IN ('queued','running') OR (status='awaiting_callback' AND expires_at>now()))) THEN 'credentials'

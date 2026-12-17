@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Installation administrators can download encrypted tenant backups and
+  restore them into new, inactive tenants for review.
+
 ### Changed
 
 - New Forgejo, GitLab and GitHub actions use Marketplace packages. Replacement

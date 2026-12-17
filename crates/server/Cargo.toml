@@ -12,6 +12,7 @@ plugin-dev-links = ["wormation-plugin-host/plugin-dev-links"]
 [dependencies]
 wormation-auth.workspace = true
 wormation-db.workspace = true
+wormation-recovery.workspace = true
 wormation-queue.workspace = true
 wormation-credentials.workspace = true
 wormation-triggers.workspace = true

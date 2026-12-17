@@ -1,4 +1,6 @@
 //! Authenticated, sequential tenant archives. No compression, paths or SQL.
+pub mod restore;
+pub mod snapshot;
 use chrono::{DateTime, Utc};
 use ring::{
     aead, hkdf,
@@ -22,6 +24,10 @@ pub const MAX_ROWS: u64 = 5_000_000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("tenant recovery database operation failed")]
+    Database(#[from] sqlx::Error),
+    #[error(transparent)]
+    Gate(#[from] wormation_db::recovery::GateError),
     #[error("invalid or incompatible tenant archive")]
     Invalid,
     #[error("archive exceeds recovery limits")]

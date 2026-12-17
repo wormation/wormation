@@ -39,6 +39,15 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.TeamService/SwitchTenant"
         | "/wormation.v1.TeamService/AcceptInvitation" => session,
         "/wormation.v1.TeamService/CreateTenant"
+        | "/wormation.v1.TeamService/StartTenantBackup"
+        | "/wormation.v1.TeamService/GetRecoveryOperation"
+        | "/wormation.v1.TeamService/CancelRecoveryOperation"
+        | "/wormation.v1.TeamService/ListTenantBackups"
+        | "/wormation.v1.TeamService/DownloadTenantBackup"
+        | "/wormation.v1.TeamService/UploadTenantBackup"
+        | "/wormation.v1.TeamService/ValidateTenantBackup"
+        | "/wormation.v1.TeamService/ConfirmTenantRestore"
+        | "/wormation.v1.TeamService/ActivateRestoredTenant"
         | "/wormation.v1.TeamService/GetAuthentication"
         | "/wormation.v1.TeamService/ConfigureAuthentication"
         | "/wormation.v1.TeamService/ListInstallationTenants"
@@ -639,6 +648,15 @@ mod tests {
     fn installation_operations_require_an_installation_admin_session() {
         let paths = [
             "/wormation.v1.TeamService/CreateTenant",
+            "/wormation.v1.TeamService/StartTenantBackup",
+            "/wormation.v1.TeamService/GetRecoveryOperation",
+            "/wormation.v1.TeamService/CancelRecoveryOperation",
+            "/wormation.v1.TeamService/ListTenantBackups",
+            "/wormation.v1.TeamService/DownloadTenantBackup",
+            "/wormation.v1.TeamService/UploadTenantBackup",
+            "/wormation.v1.TeamService/ValidateTenantBackup",
+            "/wormation.v1.TeamService/ConfirmTenantRestore",
+            "/wormation.v1.TeamService/ActivateRestoredTenant",
             "/wormation.v1.TeamService/GetAuthentication",
             "/wormation.v1.TeamService/ConfigureAuthentication",
             "/wormation.v1.TeamService/ListInstallationTenants",

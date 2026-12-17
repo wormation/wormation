@@ -9283,13 +9283,18 @@ name = "wormation-recovery"
 version = "0.34.0"
 dependencies = [
  "chrono",
+ "futures-util",
  "hex",
  "ring",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "sqlx",
+ "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "uuid",
+ "wormation-db",
  "zeroize",
 ]
 
@@ -9340,6 +9345,7 @@ dependencies = [
  "wormation-observability",
  "wormation-plugin-host",
  "wormation-queue",
+ "wormation-recovery",
  "wormation-triggers",
  "wormation-worker",
  "zeroize",
@@ -9377,6 +9383,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "sqlx",
+ "tempfile",
  "tokio",
  "tokio-util",
  "tracing",
@@ -9393,6 +9400,7 @@ dependencies = [
  "wormation-observability",
  "wormation-plugin-host",
  "wormation-queue",
+ "wormation-recovery",
  "wormation-triggers",
  "zeroize",
 ]

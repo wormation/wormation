@@ -9,6 +9,7 @@ use wormation_integrations::ConnectionTest;
 use wormation_nodes::{HttpOptions, apply_http_credential};
 
 use crate::credential_resolver::{Resolver, Services};
+mod recovery;
 
 pub async fn run(pool: PgPool, key: Arc<OpenKey>, services: Arc<Services>, network: HttpOptions) {
     let http = network.authenticated_client();
@@ -36,7 +37,11 @@ pub async fn run(pool: PgPool, key: Arc<OpenKey>, services: Arc<Services>, netwo
                 }
                 continue;
             }
-            Ok(None) => {}
+            Ok(None) => match recovery::reseal(&pool, &key).await {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(_) => tracing::warn!("could not rebind restored credential"),
+            },
             Err(err) => tracing::warn!(%err, "could not claim credential operation"),
         }
         tokio::time::sleep(Duration::from_secs(1)).await;

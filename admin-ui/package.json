@@ -30,6 +30,7 @@
     "@connectrpc/connect-web": "^2.3.2",
     "@lezer/highlight": "^1.2.5",
     "@lucide/vue": "^1.89.0",
+    "@noble/hashes": "2.0.1",
     "@tailwindcss/vite": "^4.3.5",
     "@tiptap/extension-task-item": "3.35.2",
     "@tiptap/extension-task-list": "3.35.2",

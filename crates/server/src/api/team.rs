@@ -1,4 +1,5 @@
 mod authentication;
+mod recovery;
 use tonic::{Request, Response, Status};
 use wormation_auth::{Role, Scope, new_token, token_hash};
 use wormation_db::team::{self, Invitee};
@@ -267,6 +268,69 @@ impl TeamService for TeamApi {
         }))
     }
 
+    async fn activate_restored_tenant(
+        &self,
+        req: Request<pb::ActivateRestoredTenantRequest>,
+    ) -> Result<Response<pb::ActivateRestoredTenantResponse>, Status> {
+        recovery::activate(&self.0.pool, req)
+            .await
+            .map(Response::new)
+    }
+
+    async fn start_tenant_backup(
+        &self,
+        req: Request<pb::StartTenantBackupRequest>,
+    ) -> Result<Response<pb::StartTenantBackupResponse>, Status> {
+        recovery::start(&self.0.pool, req).await.map(Response::new)
+    }
+    async fn get_recovery_operation(
+        &self,
+        req: Request<pb::GetRecoveryOperationRequest>,
+    ) -> Result<Response<pb::GetRecoveryOperationResponse>, Status> {
+        recovery::status(&self.0.pool, req).await.map(Response::new)
+    }
+    async fn cancel_recovery_operation(
+        &self,
+        req: Request<pb::CancelRecoveryOperationRequest>,
+    ) -> Result<Response<pb::CancelRecoveryOperationResponse>, Status> {
+        recovery::cancel(&self.0.pool, req).await.map(Response::new)
+    }
+    async fn list_tenant_backups(
+        &self,
+        req: Request<pb::ListTenantBackupsRequest>,
+    ) -> Result<Response<pb::ListTenantBackupsResponse>, Status> {
+        recovery::list(&self.0.pool, req).await.map(Response::new)
+    }
+    async fn download_tenant_backup(
+        &self,
+        req: Request<pb::DownloadTenantBackupRequest>,
+    ) -> Result<Response<pb::DownloadTenantBackupResponse>, Status> {
+        recovery::download(&self.0.pool, req)
+            .await
+            .map(Response::new)
+    }
+    async fn upload_tenant_backup(
+        &self,
+        req: Request<pb::UploadTenantBackupRequest>,
+    ) -> Result<Response<pb::UploadTenantBackupResponse>, Status> {
+        recovery::upload(&self.0.pool, req).await.map(Response::new)
+    }
+    async fn validate_tenant_backup(
+        &self,
+        req: Request<pb::ValidateTenantBackupRequest>,
+    ) -> Result<Response<pb::ValidateTenantBackupResponse>, Status> {
+        recovery::validate(&self.0.pool, req)
+            .await
+            .map(Response::new)
+    }
+    async fn confirm_tenant_restore(
+        &self,
+        req: Request<pb::ConfirmTenantRestoreRequest>,
+    ) -> Result<Response<pb::ConfirmTenantRestoreResponse>, Status> {
+        recovery::confirm(&self.0.pool, req)
+            .await
+            .map(Response::new)
+    }
     async fn create_tenant(
         &self,
         req: Request<pb::CreateTenantRequest>,

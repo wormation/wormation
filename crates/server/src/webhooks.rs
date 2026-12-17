@@ -20,6 +20,10 @@ use zeroize::Zeroizing;
 use crate::AppState;
 
 pub(super) fn internal(err: DbError) -> StatusCode {
+    if matches!(&err, DbError::Sqlx(sqlx::Error::Database(e)) if e.code().as_deref()==Some("55P03"))
+    {
+        return StatusCode::SERVICE_UNAVAILABLE;
+    }
     tracing::error!(%err, "webhook request failed");
     StatusCode::INTERNAL_SERVER_ERROR
 }

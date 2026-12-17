@@ -267,6 +267,7 @@ pub async fn prune(tx: &mut Transaction<'_, Postgres>, limit: i64) -> Result<()>
     sqlx::query(
         "WITH expired AS (
              SELECT tenant_id, id FROM trigger_samples WHERE expires_at <= now()
+             AND NOT EXISTS (SELECT FROM recovery_gates g WHERE g.subject=trigger_samples.tenant_id AND g.deadline>statement_timestamp())
              ORDER BY expires_at LIMIT $1 FOR UPDATE SKIP LOCKED
          )
          DELETE FROM trigger_samples s USING expired e WHERE s.tenant_id = e.tenant_id AND s.id = e.id",
