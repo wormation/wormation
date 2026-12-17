@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-17
+
 ### Added
 
 - Discord bot plugins can request signed choices and text replies. The host
@@ -664,7 +666,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.33.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.34.0...main
+[0.34.0]: https://github.com/wormation/wormation/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/wormation/wormation/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/wormation/wormation/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/wormation/wormation/compare/v0.30.0...v0.31.0
