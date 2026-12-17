@@ -475,6 +475,13 @@ async fn create(
     .execute(&mut **tx)
     .await?;
     sqlx::query(AssertSqlSafe(format!(
+        "CREATE TRIGGER check_recovery_gate BEFORE INSERT OR UPDATE OR DELETE
+         ON {} FOR EACH ROW EXECUTE FUNCTION check_recovery_gate()",
+        schema.relation
+    )))
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(AssertSqlSafe(format!(
         "CREATE INDEX ON {} (tenant_id, row_position, id)",
         schema.relation
     )))
