@@ -171,8 +171,9 @@ def check_second_version(call, bundle, activation, flow_id):
     before = call("FlowService/GetFlow", id=flow_id)["flow"]
     second = call("PluginService/UploadPlugin", manifestJson=json.dumps(manifest),
                   component=data["component"])["plugin"]
-    types = [r["id"] for r in second["credentialRequests"]]
-    assert types and not set(types).intersection(activation["approvedTypes"])
+    types = [r["id"] for r in second.get("credentialRequests", [])]
+    assert types or second["requestsCredential"] and activation["allowCredential"]
+    assert not set(types).intersection(activation.get("approvedTypes", []))
     call("PluginService/SetPluginActivation", **dict(activation, version=second["version"],
          installation=second["installation"], approvedTypes=types))
     after = call("FlowService/GetFlow", id=flow_id)["flow"]
@@ -256,11 +257,13 @@ def migration(call, accounts, config, activation):
                     draftVersion=version, credentialId=credential, **options)
 
     publish(original, saved.get("publishedVersion", "0"))
-    assert editor(original, old or "unexpected")["blockers"]
+    assert editor(original, old if old != new else "unexpected")["blockers"]
     preview = editor(original)
     assert preview["target"] == target and preview["review"] == mcp(original)["review"]
     assert read()["draftVersion"] == original
     withdrawn = dict(approvedTypes=[]) if new else dict(hosts=["other.example.org"])
+    if activation.get("allowCredential"):
+        withdrawn = dict(allowCredential=False)
     call("PluginService/SetPluginActivation", **dict(activation, **withdrawn))
     try:
         editor(original, review=preview["review"])
