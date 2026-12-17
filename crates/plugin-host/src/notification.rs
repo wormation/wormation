@@ -55,8 +55,7 @@ impl Target {
             .map_err(|_| "could not reserve approval actions")?
             .ok_or("select an Approval node in this run")?;
         bind(&mut payload, access.tenant, button)?;
-        let (network, hosts) = access.refresh(hosts).await?;
-        access.authorize(Some("approval")).await?;
+        let (network, hosts) = access.refresh(hosts, Some("approval")).await?;
         let response = network
             .fetch_limited(
                 &hosts,

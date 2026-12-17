@@ -392,7 +392,7 @@ impl host::Host for Call {
         let remaining = self.deadline.saturating_duration_since(Instant::now());
         let fetch = async {
             if let Some(access) = access {
-                let (network, hosts) = access.refresh(hosts).await?;
+                let (network, hosts) = access.refresh(hosts, None).await?;
                 network
                     .fetch_limited(&hosts, request, credential.as_deref(), self.response_limit)
                     .await

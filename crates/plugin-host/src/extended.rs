@@ -46,6 +46,7 @@ impl Access {
     pub async fn refresh(
         &self,
         original: &std::collections::HashSet<String>,
+        operation: Option<&str>,
     ) -> Result<(super::http::Network, std::collections::HashSet<String>), String> {
         let (mut hosts, ranges) = wormation_db::plugin_network::for_request(
             &self.pool,
@@ -57,7 +58,9 @@ impl Access {
         .await
         .map_err(|_| "could not check plugin access")?
         .ok_or("plugin access revoked")?;
-        self.authorize(None).await?;
+        // Preparing a stream or reserving callbacks may have yielded since
+        // the first check. Revalidate the operation before transport.
+        self.authorize(operation).await?;
         hosts.extend(self.credential_host.clone());
         Ok((
             super::http::Network::scoped(ranges),
@@ -349,7 +352,7 @@ impl Call {
                 ),
                 None => None,
             };
-            let (network, hosts) = access.refresh(hosts).await?;
+            let (network, hosts) = access.refresh(hosts, Some(operation)).await?;
             let request = super::host::HttpRequest {
                 method: req.method,
                 url: req.url,
