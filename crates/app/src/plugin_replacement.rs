@@ -18,6 +18,14 @@ pub struct Release {
 const WP_BEARER: &str = "plugin:69d0704c86752fea4492daa06aa48ba038b2fb2b0ec6fe52c98050efad00cc31";
 pub const RELEASES: &[Release] = &[
     Release {
+        native: "integration.airtable",
+        target: "tenantpkg.airtable.airtable.records@0.1.0:b29b539760be0b5821845db31e1f8b671d8ff9f4759140112b9583ec48ddb9b9",
+        recipe: "http",
+        manifest: "0b8690347982d395e6ddd5b4bef9a86551ac9bca807a52f298cca01632424500",
+        base: "https://api.airtable.com",
+        service_path: false,
+    },
+    Release {
         native: "integration.wordpress",
         target: "tenantpkg.wordpress.wordpress.content@0.1.0:7305816c93866f83519edc92fe571ad36cf77e593adf24c9c14f574335679912",
         recipe: "plugin:91aa5272d91a5946f61ca18ccc1783ba942b724eb1d9341e027e3f46fb4dffbd",
@@ -136,6 +144,7 @@ pub async fn review(
         ));
     }
     let wordpress = release.native == "integration.wordpress";
+    let reuse_http = release.recipe == "http";
     let base = match node
         .config
         .get(if wordpress { "siteOrigin" } else { "baseUrl" })
@@ -197,7 +206,7 @@ pub async fn review(
     // Preserve the saved authentication strategy, even on the first preview
     // before a replacement credential has been selected.
     let mut previous = None;
-    if wordpress && !public {
+    if (wordpress && !public) || reuse_http {
         previous = sqlx::query_as::<_, (String, chrono::DateTime<chrono::Utc>)>(
             "SELECT type, updated_at FROM credentials WHERE tenant_id=$1 AND id=$2
              AND public_meta->>'origin'=$3 FOR SHARE",
@@ -207,24 +216,47 @@ pub async fn review(
         .bind(&base)
         .fetch_optional(&mut *tx)
         .await?;
-        match previous.as_ref().map(|(kind, _)| kind.as_str()) {
-            Some("httpBasic") => (),
-            Some("httpBearer") => preview.required_type = WP_BEARER,
-            _ => preview
-                .blockers
-                .push("Check the original credential type and site origin.".into()),
+        let source_type = previous.as_ref().map(|(kind, _)| kind.as_str());
+        if reuse_http {
+            if let Some(kind) = wormation_nodes::HTTP_CREDENTIALS
+                .iter()
+                .copied()
+                .find(|kind| Some(*kind) == source_type)
+            {
+                preview.required_type = kind;
+            } else {
+                preview
+                    .blockers
+                    .push("Check the original HTTP credential and its exact origin.".into());
+            }
+            if preview.credential.is_empty() || preview.credential != preview.previous_credential {
+                preview
+                    .blockers
+                    .push("Confirm the existing HTTP credential to preserve the binding.".into());
+            }
+        } else {
+            match source_type {
+                Some("httpBasic") => (),
+                Some("httpBearer") => preview.required_type = WP_BEARER,
+                _ => preview
+                    .blockers
+                    .push("Check the original credential type and site origin.".into()),
+            }
         }
     }
     // Lock activation and the explicitly selected credential through the revision-guarded save.
     let installation: Option<(Uuid, Vec<String>)> = sqlx::query_as(
         "SELECT installation, approved_hosts FROM plugin_versions WHERE tenant_id=$1 AND enabled
          AND $2=ANY(kinds) AND manifest_hash=decode($3,'hex') AND digest=sha256(component)
-         AND (tenant_hosts OR requested_hosts <@ approved_hosts) AND ($4='' OR $4=ANY(approved_types)) FOR SHARE",
+         AND (tenant_hosts OR requested_hosts <@ approved_hosts)
+         AND CASE WHEN $5 THEN requests_credential AND allow_credential
+                  ELSE ($4='' OR $4=ANY(approved_types)) END FOR SHARE",
     )
     .bind(tenant)
     .bind(release.target)
     .bind(release.manifest)
     .bind(preview.required_type)
+    .bind(reuse_http)
     .fetch_optional(&mut *tx)
     .await?;
     if installation.is_none() || registry.get(release.target).is_none() {
@@ -232,7 +264,10 @@ pub async fn review(
             "Install the exact official release and approve its host and credential type.".into(),
         );
     }
-    let binding: Option<(chrono::DateTime<chrono::Utc>, String)> = sqlx::query_as(
+    let binding: Option<(chrono::DateTime<chrono::Utc>, String)> = if public || reuse_http {
+        None
+    } else {
+        sqlx::query_as(
         "SELECT updated_at, coalesce(public_meta->>'origin','') || coalesce(public_meta->>'service_path','')
          FROM credentials c WHERE tenant_id=$1 AND id=$2 AND type=$3
          AND EXISTS (SELECT FROM active_plugin_credentials a
@@ -242,8 +277,9 @@ pub async fn review(
     .bind(credential)
     .bind(preview.required_type)
     .fetch_optional(&mut *tx)
-    .await?;
-    if !public && binding.is_none() {
+    .await?
+    };
+    if !public && !reuse_http && binding.is_none() {
         preview
             .blockers
             .push("Select a credential created for this release.".into());

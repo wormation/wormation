@@ -75,6 +75,25 @@ path parameters and request fields. List operations return one page, including
 the upstream body and headers. Pass the next cursor or token using *Query parameters*
 (or the JSON body for Notion Search).
 
+=== Airtable
+
+Install https://github.com/wormation/plugin-airtable[wormation/plugin-airtable]
+from the xref:marketplace:plugins.adoc[Marketplace] on Wormation v0.31.0
+or later with protocol 0.3 activated. Approve `api.airtable.com` and HTTP
+credential access. Store a personal access token in an *HTTP Bearer*
+credential with origin `https://api.airtable.com`. Import `smoke.json` from
+the repository, bind the credential and supply `base` and `table` as input.
+
+*List records* returns one page. Read `{{ $json.body.records[0].id }}` and
+use `{{ $json.body.offset }}` as the next `offset` query parameter if present.
+*Create records* sends one JSON payload per input. Check the table before
+repeating an uncertain write.
+
+Use *Preview plugin replacement* to confirm the existing credential on a
+saved native node. Keep alternate bases and batches over 1,024 inputs native.
+Test and publish separately. Restore and republish the native revision to
+roll back. This cannot remove records already created.
+
 [#graphql-playground]
 === Explore a GraphQL API
 

@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- New Airtable flows use the Marketplace package. Draft replacement keeps
+  the existing HTTP credential after explicit confirmation.
+
 ## [0.31.0] - 2026-12-17
 
 ### Added

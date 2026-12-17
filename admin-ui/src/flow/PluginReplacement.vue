@@ -46,7 +46,8 @@ async function review(hash?: string) {
     }
     const { credentials } = await credentialClient.listCredentials({})
     if (generation !== current) return
-    choices.value = credentials.filter(c => c.type === result.requiredType)
+    choices.value = credentials.filter(c => c.type === result.requiredType
+      && (result.requiredType.startsWith('plugin:') || c.id === result.previousCredential))
     preview.value = result
   } catch (cause) {
     if (generation === current) error.value = errorMessage(cause)
@@ -80,8 +81,11 @@ async function review(hash?: string) {
       <p class="break-all">
         {{ preview.source }} v{{ preview.behaviorVersion }} → {{ preview.target }}
       </p>
-      <p v-if="preview.requiredType">
+      <p v-if="preview.requiredType.startsWith('plugin:')">
         Replace credential {{ preview.previousCredential }}. Keep all other fields and connections.
+      </p>
+      <p v-else-if="preview.requiredType">
+        Confirm the existing HTTP credential. Keep all fields and connections.
       </p>
       <p v-else>
         Keep this public read anonymous. Keep all fields and connections.

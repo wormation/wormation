@@ -13,6 +13,24 @@ vi.mock('@/api/client', () => ({
 }))
 enableAutoUnmount(afterEach)
 
+test('HTTP grant review only offers the original binding even with multiple credentials of the same type', async () => {
+  vi.mocked(flowClient.reviewPluginReplacement).mockResolvedValue(create(ReviewPluginReplacementResponseSchema, {
+    source: 'integration.airtable', behaviorVersion: 1, target: 'tenantpkg.airtable',
+    requiredType: 'httpBearer', previousCredential: 'original',
+  }))
+  vi.mocked(credentialClient.listCredentials).mockResolvedValue(create(ListCredentialsResponseSchema, {
+    credentials: [{ id: 'other', name: 'Other', type: 'httpBearer' }, { id: 'original', name: 'Existing', type: 'httpBearer' }],
+  }))
+  const panel = mount(PluginReplacement, {
+    props: { flowId: 'flow', nodeId: 'read', draftVersion: 1n, disabled: false },
+  })
+  await panel.get('button').trigger('click')
+  await flushPromises()
+  expect(panel.findAll('option').map(o => o.text())).toEqual(['Select a plugin credential', 'Existing'])
+  expect(panel.text()).not.toContain('Replace in draft')
+  vi.clearAllMocks()
+})
+
 test('public reads stay anonymous without loading or selecting credentials', async () => {
   const rpc = vi.mocked(flowClient.reviewPluginReplacement)
   rpc.mockResolvedValue(create(ReviewPluginReplacementResponseSchema, {
