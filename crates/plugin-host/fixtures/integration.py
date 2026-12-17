@@ -265,15 +265,27 @@ def migration(call, accounts, config, activation):
         print(apply, "replacement, publication, export and native rollback passed")
 
 
-def run(call, kind, config, items, *, collect=False):
+def run(call, kind, config, items, *, collect=False, approval=None):
     flow = call("FlowService/CreateFlow", name="Plugin parity")["flow"]
     start, = flow["nodes"]
     step = dict(id="step", type=kind, configJson=json.dumps(config))
     if collect:
         step["settings"] = {"onError": "ON_ERROR_ERROR_OUTPUT"}
     flow.update(nodes=[start, step], edges=[{"from": start["id"], "to": "step"}])
+    if approval is not None:
+        flow["nodes"].insert(1, dict(id="approval", type="core.approval",
+            configJson=json.dumps(dict(approverEmail=cutover.EMAIL, prompt="Allow this write?", timeoutSeconds=60))))
+        flow["edges"] = [{"from": start["id"], "to": "approval"},
+                         {"from": "approval", "fromPort": "approved", "to": "step"}]
     run_id = call("RunService/StartRun", flowId=flow["id"], draft=flow,
                   inputJson=json.dumps(items))["runId"]
+    if approval is not None:
+        def pending():
+            return call("RunService/ListApprovals", runId=run_id).get("approvals")
+        cutover.ready(pending)
+        review, = pending()
+        call("RunService/DecideApproval", approvalId=review["id"],
+             decision="APPROVAL_DECISION_APPROVE" if approval else "APPROVAL_DECISION_REJECT")
     call("RunService/WatchRun", runId=run_id)
     def data(port):
         result = call("RunService/GetNodeData", runId=run_id, nodeId="step",
