@@ -25,8 +25,13 @@ module.exports.register = function () {
   })
 
   this.on('contentAggregated', ({ contentAggregate }) => {
-    // Historical tags contain the same prerelease descriptor as main.
+    // Keep distinct ref versions until aggregation so a new release tag
+    // doesn't merge its pages with the checked-out preview.
     for (const component of contentAggregate) {
+      if (!component.origins[0].tag) {
+        component.version = 'next'
+        continue
+      }
       const version = versions.get(component.origins[0].tag)
       if (!version) continue
       component.version = version

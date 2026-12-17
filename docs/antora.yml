@@ -1,7 +1,8 @@
 name: wormation
 title: Wormation
 # Branches are previews. release-tags.js promotes tagged snapshots to X.Y.
-version: next
+version:
+  main: next
 prerelease: true
 nav:
   - modules/ROOT/nav.adoc
