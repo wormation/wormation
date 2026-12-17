@@ -33,6 +33,7 @@ pub mod installer;
 mod notification;
 #[cfg(test)]
 mod pilots;
+mod response;
 mod telemetry;
 pub mod tenant;
 mod transfer;
@@ -643,7 +644,9 @@ impl Node for ComponentNode {
             for operation in policy.operations() {
                 // This optional grant is checked only when the selected ID
                 // is a native HTTP credential, never for a provider account.
-                if operation == "http-alternative" {
+                if operation == "http-alternative"
+                    || (operation == "signed-response" && !response::selected(ctx.config))
+                {
                     continue;
                 }
                 if !wormation_db::plugin_network::active_invocation(

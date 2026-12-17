@@ -238,6 +238,17 @@ Leave the operation unchecked to require a linked provider account.
 The host always checks provider links and OAuth routes for provider accounts;
 the HTTP alternative cannot authorize a missing or revoked link.
 
+For Discord message waits, declare `signedResponse: true` and
+`signed-response` on a non-batched, non-retryable bot with HTTP and
+expressions. Use a required Authorization header credential fixed to
+`https://discord.com`. The operation grant applies only to waits.
+Send a single message request for the configured channel with
+`{"$response":"yes"}` and `{"$response":"no"}` as button IDs, or
+`{"$response":"open"}` for text mode. The host binds the responder,
+deadline, run and node, supplies the nonce and keeps the receipt.
+Suspend until the RFC 3339 `until` value or emit the returned `item`.
+Resuming a wait reads its recorded result without posting again.
+
 For batched HTTP, `httpBodyMiB: 10` and `http-body-10m` raise the installed
 guest request and response ceilings from 2 to 10 MiB. Set the request's
 response limit explicitly. Memory, input, output and deadline budgets still apply.

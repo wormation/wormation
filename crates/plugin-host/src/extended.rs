@@ -131,7 +131,11 @@ impl Policy {
         self.requires.iter().map(String::as_str).filter(|op| {
             matches!(
                 *op,
-                "binary-upload" | "binary-download" | "approval" | "http-alternative"
+                "binary-upload"
+                    | "binary-download"
+                    | "approval"
+                    | "http-alternative"
+                    | "signed-response"
             ) || FORGES.iter().any(|f| f.operation == *op)
         })
     }
@@ -206,6 +210,19 @@ pub(super) fn descriptors(
             requires.insert("required-http-credential".into());
         }
         forge_requirement(&schema, &mut requires)?;
+        if schema["signedResponse"] == true {
+            ensure!(
+                !d.automatic_retry
+                    && d.inputs == ["main"]
+                    && requires.contains("http")
+                    && requires.contains("expressions")
+                    && requires
+                        .iter()
+                        .all(|op| matches!(op.as_str(), "http" | "expressions" | "clock")),
+                "signed responses require non-retryable HTTP and expressions"
+            );
+            requires.insert("signed-response".into());
+        }
         if schema["httpAlternative"] == true {
             ensure!(
                 requires.contains("http")
@@ -294,6 +311,7 @@ pub(super) struct Execution {
     files: BTreeMap<(String, u32), Uuid>,
     pending: super::transfer::Pending,
     notification: Option<super::notification::Target>,
+    prompt: Option<super::response::Prompt>,
 }
 
 #[derive(Default)]
@@ -399,7 +417,42 @@ impl host::Host for Call {
         result.blocking_recv().map_err(|_| "execution stopped")?
     }
     fn http_fetch(&mut self, req: host::HttpRequest) -> Result<host::HttpResponse, String> {
-        self.require("http")?;
+        if self.require("http")?.prompt.is_some() {
+            let CallMode::Execute {
+                runtime,
+                cancel,
+                access: Some(access),
+                credential: Some(credential),
+                hosts,
+                node_id,
+                ..
+            } = &self.mode
+            else {
+                return Err("signed responses require an installed credential".into());
+            };
+            if self.requests != 0 || self.request_limit == 0 || req.method != "POST" {
+                return Err("expected one response prompt".into());
+            }
+            self.requests += 1;
+            let prompt = self.extended.as_ref().unwrap().prompt.as_ref().unwrap();
+            let timeout = self
+                .deadline
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(req.timeout_ms.into()));
+            let body = runtime.block_on(async {
+                tokio::select! {
+                    biased;
+                    _=cancel.cancelled()=>Err("response prompt cancelled".to_owned()),
+                    result=tokio::time::timeout(timeout,prompt.send(access,node_id,hosts,credential,&req.url,req.body.as_deref().unwrap_or_default()))=>
+                        result.map_err(|_|"response prompt outcome unknown")?,
+                }
+            })?;
+            return Ok(host::HttpResponse {
+                status: 200,
+                headers: vec![],
+                body: body.to_string().into_bytes(),
+            });
+        }
         if let Some(budget) = &mut self.extended.as_mut().unwrap().paging {
             self.request_limit = budget.limit(req.method == "GET" && req.body.is_none())?;
         }
@@ -733,6 +786,13 @@ pub(super) async fn execute(
         }
     }
     let execution = Execution {
+        prompt: if policy.requires.contains("signed-response")
+            && super::response::selected(ctx.config)
+        {
+            Some(super::response::Prompt::new(&ctx, main).map_err(NodeError::Execution)?)
+        } else {
+            None
+        },
         #[cfg(test)]
         clock_ms: TEST_CLOCK_MS.try_with(|ms| *ms).ok(),
         notification: if policy.requires.contains("approval") {

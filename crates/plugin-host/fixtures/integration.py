@@ -70,7 +70,7 @@ def service(respond, tls=None):
 
 
 @contextmanager
-def tenant(respond, *, tls=None):
+def tenant(respond, *, tls=None, discord_application=None):
     """Run only the isolated worker built by mock_worker.py, never the default worker."""
     revision = (WORKER.parents[1] / "revision").read_text().strip()
     print("Mock transport worker built from", revision)
@@ -91,6 +91,25 @@ def tenant(respond, *, tls=None):
                           WORMATION_BOOTSTRAP_ADMIN_PASSWORD=cutover.PASSWORD)
         worker_env = dict(env, WORMATION_CREDENTIALS_PRIVATE_KEY_FILE=str(key),
                           FIXTURE_HTTP_PORT=str(mock))
+        if discord_application:
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+            from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+            signing_key = Ed25519PrivateKey.generate()
+            server_env["WORMATION_DISCORD_INTERACTION_PUBLIC_KEY"] = signing_key.public_key().public_bytes(
+                Encoding.Raw, PublicFormat.Raw).hex()
+            worker_env["WORMATION_DISCORD_APPLICATION_ID"] = discord_application
+            server_env["WORMATION_DISCORD_APPLICATION_ID"] = discord_application
+
+            def interact(payload):
+                import time
+                timestamp = str(int(time.time()))
+                body = json.dumps(payload).encode()
+                signature = signing_key.sign(timestamp.encode() + body)
+                request = urllib.request.Request(url + "/discord/interactions", body, {
+                    "X-Signature-Ed25519": signature.hex(), "X-Signature-Timestamp": timestamp,
+                    "Content-Type": "application/json"})
+                with urllib.request.urlopen(request, timeout=5) as response:
+                    return json.load(response)
         if tls:
             worker_env["FIXTURE_TLS_CERT"] = str(tls[0].resolve())
         token = ""
@@ -134,6 +153,8 @@ def tenant(respond, *, tls=None):
             token = call("AuthService/Login", email=cutover.EMAIL, password=cutover.PASSWORD)["token"]
             call.url = url
             call.sql = sql
+            if discord_application:
+                call.interact = interact
             yield call
 
 

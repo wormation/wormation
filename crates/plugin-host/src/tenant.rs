@@ -386,6 +386,16 @@ impl Manifest {
         // `required` must agree for all bindings of a kind.
         let mut bound = HashSet::new();
         for (kind, policy) in &self.execution {
+            if policy.requires.contains("signed-response") {
+                let mut bindings = self
+                    .credential_bindings
+                    .iter()
+                    .filter(|b| b.kinds.contains(kind));
+                ensure!(bindings.next().is_some_and(|b| b.required && self.credential_types.iter().any(|d|
+                    d.id == b.local_id && d.origin.as_deref() == Some("https://discord.com")
+                    && matches!(&d.auth, wormation_credentials::plugin::Auth::Header{name,..} if name.eq_ignore_ascii_case("authorization"))))
+                    && bindings.next().is_none(), "signed responses require a fixed Discord bot credential");
+            }
             if policy.requires.contains("http-alternative") {
                 let mut origins = BTreeSet::new();
                 for b in self
