@@ -1734,7 +1734,10 @@ impl Mcp {
         output(
             json!({"node_types": registry.versioned_descriptors().into_iter().map(|(node,version,default)| json!({
             "development":node.kind.starts_with("devlink."),
-            "behavior_version": version, "insertion_default": if registry.versioned_writes { default } else { version.unwrap_or(1)==1 },
+            "replacement": wormation_app::plugin_replacement::replacement(&node.kind).map(|r| json!({
+                "target":r.target, "instructions":"Install and enable this exact release from the Wormation Marketplace before using it. Keep existing nodes until reviewed."
+            })),
+            "behavior_version": version, "insertion_default": wormation_app::plugin_replacement::replacement(&node.kind).is_none() && if registry.versioned_writes { default } else { version.unwrap_or(1)==1 },
             "type": node.kind, "name": node.display_name, "category": node.category, "trigger": node.trigger,
             "inputs": node.inputs, "outputs": node.outputs,
             "trigger_input": node.trigger_input(),
@@ -2557,6 +2560,35 @@ impl Mcp {
                 .map_err(app_error)?
         );
         output(info)
+    }
+
+    #[tool(
+        description = "Preview replacing one legacy integration with its exact official plugin. Only the kind, behavior pin and credential change. Pass an empty credential_id to discover the required type. Omit review for preview; repeat with the returned review hash to save the draft without publishing.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn review_plugin_replacement(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<wormation_app::plugin_replacement::Selection>,
+    ) -> Tool {
+        tenant(&parts, Scope::FlowsRead)?;
+        tenant(&parts, Scope::CredentialsRead)?;
+        let tenant = tenant(&parts, Scope::FlowsWrite)?;
+        let registry = self.tenant_nodes(tenant).await?;
+        let result = wormation_app::plugin_replacement::review(
+            &self.pool,
+            &registry,
+            tenant,
+            table_authority(&parts),
+            input,
+        )
+        .await
+        .map_err(app_error)?;
+        output(json!(result))
     }
 
     #[tool(

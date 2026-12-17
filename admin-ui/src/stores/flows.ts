@@ -7,7 +7,7 @@ import type { Flow, NodeType } from '@/gen/wormation/v1/flow_pb'
 export const useFlowStore = defineStore('flows', () => {
   const flows = ref<Flow[]>([])
   const descriptors = ref<NodeType[]>([])
-  const nodeTypes = computed(() => descriptors.value.filter((t) => t.insertionDefault || t.behaviorVersion === undefined))
+  const nodeTypes = computed(() => descriptors.value.filter((t) => !t.replacement && (t.insertionDefault || t.behaviorVersion === undefined)))
   const versions = computed(() => new Map(descriptors.value.map((t) => [`${t.type}:${t.behaviorVersion ?? 1}`, t])))
   function resolve(data?: { type: string; behaviorVersion?: number }) {
     if (!data) return undefined

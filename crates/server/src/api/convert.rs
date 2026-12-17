@@ -266,6 +266,8 @@ pub fn node_type_to_pb(mut d: NodeDescriptor) -> pb::NodeType {
     });
     pb::NodeType {
         custom_icon,
+        replacement: wormation_app::plugin_replacement::replacement(&d.kind)
+            .map_or_else(String::new, |r| r.target.into()),
         behavior_version: None,
         insertion_default: false,
         deprecated: false,

@@ -735,6 +735,45 @@ impl FlowService for FlowApi {
         }))
     }
 
+    async fn review_plugin_replacement(
+        &self,
+        req: Request<pb::ReviewPluginReplacementRequest>,
+    ) -> Result<Response<pb::ReviewPluginReplacementResponse>, Status> {
+        use wormation_app::plugin_replacement::{Selection, review};
+        super::require_behavior_client(&req, self.state.registry.versioned_writes)?;
+        auth::require_scope(&req, Scope::FlowsRead)?;
+        auth::require_scope(&req, Scope::CredentialsRead)?;
+        let caller = auth::require_scope(&req, Scope::FlowsWrite)?;
+        let registry = self.state.tenant_nodes(caller.tenant_id, None).await?;
+        let input = req.get_ref();
+        let result = review(
+            &self.state.pool,
+            &registry,
+            caller.tenant_id,
+            caller.internal_table_authority(),
+            Selection {
+                flow_id: input.flow_id.clone(),
+                node_id: input.node_id.clone(),
+                draft_version: input.draft_version,
+                credential_id: input.credential_id.clone(),
+                review: input.review.clone(),
+            },
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::ReviewPluginReplacementResponse {
+            source: result.source,
+            behavior_version: result.behavior_version,
+            target: result.target.into(),
+            required_type: result.required_type.into(),
+            previous_credential: result.previous_credential,
+            credential: result.credential,
+            blockers: result.blockers,
+            review: result.review,
+            draft_version: result.draft_version,
+        }))
+    }
+
     async fn list_node_types(
         &self,
         req: Request<pb::ListNodeTypesRequest>,
@@ -757,8 +796,9 @@ impl FlowService for FlowApi {
                         };
                         let mut ty = node_type_to_pb(d);
                         ty.behavior_version = version;
-                        ty.insertion_default = default;
-                        ty.deprecated = !default && (ready || ty.r#type != "core.mapFields");
+                        ty.insertion_default = default && ty.replacement.is_empty();
+                        ty.deprecated = !ty.replacement.is_empty()
+                            || (!default && (ready || ty.r#type != "core.mapFields"));
                         ty
                     })
                     .collect()

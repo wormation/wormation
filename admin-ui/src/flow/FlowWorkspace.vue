@@ -59,6 +59,7 @@ import FrameNode from './FrameNode.vue'
 import { absolute, arrangeFrames, descendants, GROUP, LOOP, members, steps, type Tile } from './frames'
 import QuickAddPopup from './QuickAddPopup.vue'
 import NodeSidePanel from './NodeSidePanel.vue'
+import PluginReplacement from './PluginReplacement.vue'
 import PackageMemberTestDialog from './PackageMemberTestDialog.vue'
 import TagPicker from './TagPicker.vue'
 import TriggerInput from './TriggerInput.vue'
@@ -1724,6 +1725,12 @@ function closeDetails() {
   canvas.value?.focus({ preventScroll: true })
 }
 
+async function replacementSaved() {
+  closeDetails()
+  await nextTick()
+  if (!dirty.value) await sync.refresh('reconcile')
+}
+
 function openNodeDetails(id: string) {
   const node = nodes.value.find((node) => node.id === id)
   if (!node) return
@@ -3077,6 +3084,7 @@ async function copyLocal() {
       v-if="!readonly"
       ref="palette"
       :types="store.nodeTypes"
+      :legacy="store.descriptors.filter(t => t.replacement && !store.typeMap.has(t.replacement))"
       :has-trigger="triggerIds.length > 0"
       @add="addNode"
     />
@@ -3475,6 +3483,16 @@ async function copyLocal() {
           :published-version="publishedVersion"
           :build-draft="draft"
           @run="openRun($event, 'test')"
+        />
+      </template>
+      <template #replacement>
+        <PluginReplacement
+          v-if="store.resolve(selected.data)?.replacement && !readonly && !packageName"
+          :flow-id="props.id"
+          :node-id="selected.id"
+          :draft-version="draftVersion"
+          :disabled="!canWrite || dirty || saving || runBusy || fetching || !!paused"
+          @saved="replacementSaved"
         />
       </template>
     </NodeSidePanel>

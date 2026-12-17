@@ -28,7 +28,7 @@ import { type MatchRange, canProvide, groupByCategory, searchNodeTypes } from '.
 import { recentNodeTypes } from './recentNodes'
 import { DRAG_TYPE } from './schema'
 
-const props = defineProps<{ types: NodeType[]; hasTrigger: boolean }>()
+const props = defineProps<{ types: NodeType[]; hasTrigger: boolean; legacy?: NodeType[] }>()
 const emit = defineEmits<{ add: [type: string] }>()
 
 const collapsed = useStorage('rustmation.palette.collapsed', false)
@@ -284,6 +284,18 @@ defineExpose({ focusSearch, toggle })
         class="list"
       >
         <template v-if="query">
+          <p
+            v-for="match in searchNodeTypes(legacy ?? [], query)"
+            :key="match.type.type"
+            class="p-3 text-xs"
+          >
+            Install and enable wormation/plugin-{{ match.type.replacement.split('.')[1] }} in
+            <RouterLink
+              class="underline"
+              :to="{ name: 'plugins' }"
+            >Marketplace</RouterLink>
+            to add {{ match.type.displayName }}.
+          </p>
           <p
             v-if="!results.length"
             class="empty"

@@ -3,7 +3,7 @@
 
 `integration.capacities` — Append daily notes, create objects from Markdown, and save web links.
 
-Availability:: Built-in
+Availability:: Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_write_to_a_capacities_space[Capacities plugin].
 Credentials:: `credential` (required): httpBearer
 Inputs:: `main`
 Outputs:: `main`

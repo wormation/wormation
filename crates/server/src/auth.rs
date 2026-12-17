@@ -177,6 +177,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.FlowPackageService/DeprecatePackage"
         | "/wormation.v1.FlowPackageService/DeletePackageRelease"
         | "/wormation.v1.FlowService/SaveFlow"
+        | "/wormation.v1.FlowService/ReviewPluginReplacement"
         | "/wormation.v1.FlowService/SaveFlowFolder"
         | "/wormation.v1.FlowService/DeleteFlowFolder"
         | "/wormation.v1.FlowService/MoveFlow"

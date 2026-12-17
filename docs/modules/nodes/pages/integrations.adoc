@@ -381,9 +381,19 @@ have created the file before the connection failed.
 
 === Write to a Capacities space
 
+For new flows, install https://github.com/wormation/plugin-capacities[wormation/plugin-capacities]
+from the xref:marketplace:plugins.adoc[Marketplace]. Use server and workers
+v0.28.0 or later with protocol 0.3 activated. Verify the release digest,
+approve `api.capacities.io` and the Capacities credential type, and enable
+the package. Create a *Capacities* credential for this version. The
+https://github.com/wormation/plugin-capacities/blob/main/smoke.json[smoke draft]
+needs a test space, a credential and an input item with `markdown` and `key`.
+Running it writes to the selected space.
+
 In *Settings → Capacities API*, create a token for the desired space with
-`api:read` and `api:write`. Save it in an *HTTP Bearer* credential for
-`https://api.capacities.io`, then select it in the node and enter the fixed
+`api:read` and `api:write`. Existing native nodes use an *HTTP Bearer*
+credential for `https://api.capacities.io`. Select the appropriate
+credential in the node and enter the fixed
 *Space ID*. The token's space is checked before any write.
 
 * *Append to Daily Note* accepts Markdown and an optional `YYYY-MM-DD` date.
@@ -398,6 +408,16 @@ optional *Idempotency key* identifies one logical write. Give different items
 distinct keys and reuse the same key with the same input within 24 hours to
 recover a duplicate request through Capacities. Automatic node retries are
 disabled. Without a key, check the space before repeating an ambiguous write.
+
+To migrate a native v1 node, save the draft, open the node and choose
+*Preview plugin replacement*. Select the new credential, check the pinned
+version and digest, then choose *Replace in draft*. MCP users can call
+`review_plugin_replacement` first without `review` and then with the returned
+hash. The preview makes no requests to Capacities. Both paths preserve the
+other fields and wiring. Keep custom endpoints and batches above 1,024
+items native. Test before publishing. To roll back, restore and republish
+the native version. Keep both versions and credentials for pending runs.
+Restoring a workflow cannot undo a write.
 
 === Read Home Assistant entity state
 

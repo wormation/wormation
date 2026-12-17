@@ -173,7 +173,7 @@ def native_resume(call, kind, config, items):
     return json.loads(result["itemsJson"])
 
 
-def migration(call, accounts, config):
+def migration(call, accounts, config, activation):
     """Exercise the same saved draft through editor RPCs and a scoped MCP token."""
     (native, old), (target, new) = accounts
     token = call("AuthService/IssueApiToken", name="Migration fixture",
@@ -220,6 +220,15 @@ def migration(call, accounts, config):
     preview = editor(original)
     assert preview["target"] == target and preview["review"] == mcp(original)["review"]
     assert read()["draftVersion"] == original
+    call("PluginService/SetPluginActivation", **dict(activation, approvedTypes=[]))
+    try:
+        editor(original, review=preview["review"])
+    except RuntimeError as err:
+        assert "blocked" in str(err), err
+    else:
+        raise AssertionError("accepted revoked credential grant")
+    assert read()["draftVersion"] == original
+    call("PluginService/SetPluginActivation", **activation)
     saved = call("FlowService/SaveFlow", flow=read(), expectedDraftVersion=original)["flow"]
     try:
         editor(original, review=preview["review"])

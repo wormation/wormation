@@ -1,0 +1,192 @@
+//! One reviewed node at a time. Never resolve a package by its display name.
+use crate::{Error, Result, flows, internal_tables};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use wormation_db::{PgPool, Uuid, flows as store, internal_tables::Authority, versions};
+use wormation_nodes::Registry;
+
+pub struct Release {
+    pub native: &'static str,
+    pub target: &'static str,
+    pub recipe: &'static str,
+    pub manifest: &'static str,
+    pub base: &'static str,
+}
+
+pub const RELEASES: &[Release] = &[Release {
+    native: "integration.capacities",
+    target: "tenantpkg.capacities.capacities.write@0.1.0:30fe77fde82c0cb92cb6aff7f0fb41b936a7d1bcd8b94cc74656b58d43dcf659",
+    recipe: "plugin:65cfebca365a0cd356c13576e19d0e3fa030f9921437e8520d023c66d1ef7c1d",
+    manifest: "dbb314382f10af1275aa4b2b613d79eda21cc5cfb05c27f97f6e24dac43a0179",
+    base: "https://api.capacities.io",
+}];
+
+pub fn replacement(kind: &str) -> Option<&'static Release> {
+    RELEASES.iter().find(|r| r.native == kind)
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct Selection {
+    pub flow_id: String,
+    pub node_id: String,
+    pub draft_version: i64,
+    /// Explicit new binding. Never copy secrets from the old credential.
+    pub credential_id: String,
+    /// Omit for preview. Supply the returned review hash to save the draft.
+    pub review: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Preview {
+    pub source: String,
+    pub behavior_version: u32,
+    pub target: &'static str,
+    pub required_type: &'static str,
+    pub previous_credential: String,
+    pub credential: String,
+    pub blockers: Vec<String>,
+    pub review: String,
+    pub draft_version: i64,
+}
+
+pub async fn review(
+    pool: &PgPool,
+    registry: &Registry,
+    tenant: Uuid,
+    mut authority: Authority,
+    input: Selection,
+) -> Result<Preview> {
+    let id =
+        Uuid::parse_str(&input.flow_id).map_err(|_| Error::Invalid("invalid flow ID".into()))?;
+    let mut flow = flows::get(pool, tenant, id).await?;
+    if flow.draft_version != input.draft_version || flow.archived_at.is_some() {
+        return Err(Error::Conflict("reload the current draft before reviewing"));
+    }
+    let node = flow
+        .definition
+        .0
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == input.node_id)
+        .ok_or(Error::NotFound("node"))?;
+    let release = replacement(&node.kind).ok_or(Error::NotFound("verified replacement"))?;
+    let mut preview = Preview {
+        source: node.kind.clone(),
+        behavior_version: node.behavior_version.unwrap_or(1),
+        target: release.target,
+        required_type: release.recipe,
+        previous_credential: node.config["credential"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+        credential: input.credential_id.clone(),
+        blockers: vec![],
+        review: String::new(),
+        draft_version: flow.draft_version,
+    };
+    if preview.behavior_version != 1 || !node.config.is_object() {
+        return Err(Error::Invalid(
+            "only native v1 configurations can be replaced".into(),
+        ));
+    }
+    if node.config.get("baseUrl").is_some_and(|v| {
+        v.as_str()
+            .is_none_or(|s| s.trim_end_matches('/') != release.base)
+    }) {
+        preview.blockers.push(format!(
+            "Keep this endpoint native. Supported base: {}",
+            release.base
+        ));
+    }
+    let credential = Uuid::parse_str(&input.credential_id).ok();
+    node.kind = release.target.into();
+    node.behavior_version = None;
+    node.config["credential"] = input.credential_id.into();
+    internal_tables::require_author(&flow.definition, authority.access)?;
+    authority.access = Default::default();
+    if flow
+        .definition
+        .nodes
+        .iter()
+        .any(|n| n.kind == "core.mapFields" && n.behavior_version == Some(2))
+    {
+        flows::require_capabilities(pool, &flow.definition).await?;
+    }
+    let mut tx = pool.begin().await?;
+    // Lock activation and the explicitly selected credential through the revision-guarded save.
+    let installation: Option<(Uuid, Vec<String>)> = sqlx::query_as(
+        "SELECT installation, approved_hosts FROM plugin_versions WHERE tenant_id=$1 AND enabled
+         AND $2=ANY(kinds) AND manifest_hash=decode($3,'hex') AND digest=sha256(component)
+         AND requested_hosts <@ approved_hosts AND $4=ANY(approved_types) FOR SHARE",
+    )
+    .bind(tenant)
+    .bind(release.target)
+    .bind(release.manifest)
+    .bind(release.recipe)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if installation.is_none() || registry.get(release.target).is_none() {
+        preview.blockers.push(
+            "Install the exact official release and approve its host and credential type.".into(),
+        );
+    }
+    let revision: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
+        "SELECT updated_at FROM credentials c WHERE tenant_id=$1 AND id=$2 AND type=$3
+         AND EXISTS (SELECT FROM active_plugin_credentials a
+                     WHERE a.tenant_id=c.tenant_id AND a.id=c.id AND a.recipe=$3) FOR SHARE",
+    )
+    .bind(tenant)
+    .bind(credential)
+    .bind(release.recipe)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if revision.is_none() {
+        preview
+            .blockers
+            .push("Select a credential created for this release.".into());
+    }
+    if !preview.blockers.is_empty() {
+        return if input.review.is_some() {
+            Err(Error::Conflict("replacement blocked; preview again"))
+        } else {
+            Ok(preview)
+        };
+    }
+    let prepared = flows::prepare(registry, &flow.name, &flow.definition, None)?;
+    let bytes = serde_json::to_vec(&(tenant, id, input.node_id, installation, revision, &preview))
+        .map_err(|_| Error::Invalid("invalid review".into()))?;
+    preview.review = hex::encode(Sha256::digest(bytes));
+    if let Some(review) = input.review {
+        if review != preview.review {
+            return Err(Error::Conflict("replacement changed; preview again"));
+        }
+        let saved = store::save_in(
+            &mut tx,
+            tenant,
+            store::Save {
+                id: Some(id),
+                name: &flow.name,
+                definition: &flow.definition,
+                enabled: flow.enabled,
+                settings: None,
+                credentials: &prepared.credentials,
+                registrations: &prepared.registrations,
+            },
+            &versions::Edit {
+                actor: authority.actor,
+                table_authority: authority,
+                message: "Replace native node with reviewed plugin",
+                expected_version: Some(input.draft_version),
+                expected_updated_at: Some(flow.updated_at),
+                ..Default::default()
+            },
+            None,
+        )
+        .await?
+        .ok_or(Error::Conflict("draft changed; preview again"))?;
+        preview.draft_version = saved.draft_version;
+        preview.review.clear();
+        tx.commit().await?;
+    }
+    Ok(preview)
+}

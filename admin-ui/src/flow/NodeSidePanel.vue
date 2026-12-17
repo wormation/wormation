@@ -364,6 +364,7 @@ const usage = computed(() => {
           >
             Preview upgrade to v{{ latestVersion }}
           </Button>
+          <slot name="replacement" />
           <template v-if="!readonly">
             <Button
               v-for="target in pluginVersions"

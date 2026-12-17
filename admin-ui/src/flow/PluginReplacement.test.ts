@@ -1,0 +1,50 @@
+import { create } from '@bufbuild/protobuf'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, expect, test, vi } from 'vitest'
+import { credentialClient, flowClient } from '@/api/client'
+import { ListCredentialsResponseSchema } from '@/gen/wormation/v1/credential_pb'
+import { ReviewPluginReplacementResponseSchema } from '@/gen/wormation/v1/flow_pb'
+import PluginReplacement from './PluginReplacement.vue'
+
+vi.mock('@/api/client', () => ({
+  credentialClient: { listCredentials: vi.fn() },
+  flowClient: { reviewPluginReplacement: vi.fn() },
+  errorMessage: String,
+}))
+enableAutoUnmount(afterEach)
+
+test('only an explicitly reviewed binding can replace the current saved revision', async () => {
+  const rpc = vi.mocked(flowClient.reviewPluginReplacement)
+  rpc.mockImplementation(async request => create(ReviewPluginReplacementResponseSchema, {
+    source: 'integration.old', behaviorVersion: 1, target: 'tenantpkg.example@1:abc',
+    credential: request.credentialId, requiredType: 'plugin:verified',
+    review: request.credentialId ? 'reviewed' : '',
+  }))
+  vi.mocked(credentialClient.listCredentials).mockResolvedValue(create(ListCredentialsResponseSchema, {
+    credentials: [{ id: 'old', name: 'Old', type: 'httpBearer' }, { id: 'new', name: 'New', type: 'plugin:verified' }],
+  }))
+  const panel = mount(PluginReplacement, {
+    props: { flowId: 'flow', nodeId: 'step', draftVersion: 3n, disabled: false },
+  })
+  async function select() {
+    await panel.get('button').trigger('click')
+    await flushPromises()
+    expect(panel.findAll('option').map(o => o.text())).toEqual(['Select a plugin credential', 'New'])
+    await panel.get('select').setValue('new')
+    await flushPromises()
+    expect(panel.text()).toContain('Replace in draft')
+  }
+  await select()
+  await panel.get('button:last-child').trigger('click')
+  await select()
+  await panel.setProps({ draftVersion: 4n })
+  expect(panel.text()).not.toContain('Replace in draft')
+  expect(rpc.mock.calls.every(([request]) => !request.review)).toBe(true)
+  await select()
+  await panel.get('button').trigger('click')
+  await flushPromises()
+  expect(rpc).toHaveBeenLastCalledWith({
+    flowId: 'flow', nodeId: 'step', draftVersion: 4n, credentialId: 'new', review: 'reviewed',
+  })
+  expect(panel.emitted('saved')).toHaveLength(1)
+})

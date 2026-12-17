@@ -26,6 +26,7 @@ service FlowService {
   // Creates an empty flow that already contains a Start node.
   rpc CreateFlow(CreateFlowRequest) returns (CreateFlowResponse);
   rpc SaveFlow(SaveFlowRequest) returns (SaveFlowResponse);
+  rpc ReviewPluginReplacement(ReviewPluginReplacementRequest) returns (ReviewPluginReplacementResponse);
   // Compatibility alias for ArchiveFlow.
   rpc DeleteFlow(DeleteFlowRequest) returns (DeleteFlowResponse);
   rpc ArchiveFlow(ArchiveFlowRequest) returns (ArchiveFlowResponse);
@@ -490,6 +491,8 @@ message NodeType {
   bool deprecated = 15;
   // An icon shipped by the node's plugin package; takes precedence over icon.
   IconGlyph custom_icon = 16;
+  // Exact official release pin for a legacy native integration.
+  string replacement = 17;
 }
 
 // A validated SVG icon shipped by a plugin package (plan 179). Only
@@ -804,6 +807,27 @@ message SaveFlowRequest {
 message SaveFlowResponse {
   Flow flow = 1;
   repeated string warnings = 2;
+}
+
+message ReviewPluginReplacementRequest {
+  string flow_id = 1;
+  string node_id = 2;
+  int64 draft_version = 3;
+  string credential_id = 4;
+  // Absent for preview; send the reviewed hash to save a new draft.
+  optional string review = 5;
+}
+
+message ReviewPluginReplacementResponse {
+  string source = 1;
+  uint32 behavior_version = 2;
+  string target = 3;
+  string required_type = 4;
+  string previous_credential = 5;
+  string credential = 6;
+  repeated string blockers = 7;
+  string review = 8;
+  int64 draft_version = 9;
 }
 
 message DeleteFlowRequest {

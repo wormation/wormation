@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- New Capacities flows use the Marketplace package. Existing native nodes
+  remain executable. The editor and MCP can preview and save a replacement
+  in the draft with a separately selected plugin credential.
+
 ## [0.28.0] - 2026-12-17
 
 ### Added
