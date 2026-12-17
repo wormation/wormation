@@ -27,7 +27,7 @@ def service(respond, tls=None):
         def handle_request(self):
             body = self.rfile.read(int(self.headers.get("content-length", 0)))
             try:
-                status, payload = respond(self.command, self.path, self.headers, body)
+                status, payload, *extra = respond(self.command, self.path, self.headers, body)
             except Exception as error:
                 errors.append(error)
                 return
@@ -36,6 +36,9 @@ def service(respond, tls=None):
             if not isinstance(payload, bytes):
                 payload = json.dumps(payload).encode()
             self.send_response(status)
+            for headers in extra:
+                for name, value in headers.items():
+                    self.send_header(name, value)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()

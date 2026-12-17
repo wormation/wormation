@@ -127,12 +127,27 @@ pub(super) fn descriptors(
         );
         // The manifest must match this component opt-in exactly. Older
         // adapters derive no such requirement and reject the package.
-        if serde_json::from_str::<Value>(&d.config_schema)?["pagedReads"] == true {
+        let schema = serde_json::from_str::<Value>(&d.config_schema)?;
+        if schema["pagedReads"] == true {
             ensure!(
                 requires.contains("batch") && requires.contains("http"),
                 "paged reads require batched HTTP"
             );
             requires.insert("paged-reads".into());
+        }
+        if let Some(limit) = schema.get("pageLimit") {
+            ensure!(
+                requires.contains("paged-reads") && limit == 100,
+                "pageLimit requires paged reads and must be 100"
+            );
+            requires.insert("extended-pages".into());
+        }
+        if schema["randomHex"] == true {
+            ensure!(
+                requires.contains("batch") && requires.contains("expressions"),
+                "random hex requires batched expressions"
+            );
+            requires.insert("random-hex".into());
         }
         policies.insert(
             d.kind.clone(),
@@ -173,6 +188,7 @@ pub(super) struct Execution {
     policy: Policy,
     render: mpsc::Sender<Render>,
     window: Option<std::ops::Range<usize>>,
+    random_used: BTreeSet<u32>,
     paging: Option<PageBudget>,
     files: BTreeMap<(String, u32), Uuid>,
     pending: super::transfer::Pending,
@@ -181,6 +197,7 @@ pub(super) struct Execution {
 
 #[derive(Default)]
 struct PageBudget {
+    extended: bool,
     read_only: Option<bool>,
     start: u16,
     items: u16,
@@ -191,7 +208,11 @@ impl PageBudget {
         if *self.read_only.get_or_insert(read) != read {
             return Err("cannot mix paged reads and other requests".into());
         }
-        let per_item = if read { 10 } else { 1 };
+        let per_item = match (read, self.extended) {
+            (true, true) => 100,
+            (true, false) => 10,
+            (false, _) => 1,
+        };
         Ok((self.start + per_item * self.items).min(1024))
     }
 }
@@ -241,6 +262,23 @@ impl host::Host for Call {
             .is_some_and(|range| origin.port != "main" || !range.contains(&(origin.index as usize)))
         {
             return Err("render outside current batch".into());
+        }
+        if field == "$randomHex" && execution.policy.requires.contains("random-hex") {
+            if execution.window.is_none()
+                || !self
+                    .extended
+                    .as_mut()
+                    .unwrap()
+                    .random_used
+                    .insert(origin.index)
+            {
+                return Err("random value unavailable for this input".into());
+            }
+            return Ok(format!(
+                "\"{}{}\"",
+                Uuid::new_v4().simple(),
+                Uuid::new_v4().simple()
+            ));
         }
         let (reply, result) = oneshot::channel();
         execution
@@ -583,10 +621,11 @@ pub(super) async fn execute(
         policy: policy.clone(),
         render: sender,
         window: None,
-        paging: policy
-            .requires
-            .contains("paged-reads")
-            .then(PageBudget::default),
+        random_used: BTreeSet::new(),
+        paging: policy.requires.contains("paged-reads").then(|| PageBudget {
+            extended: policy.requires.contains("extended-pages"),
+            ..Default::default()
+        }),
     };
     let task = tokio::task::spawn_blocking(move || {
         let mut store = runtime.metadata_store().map_err(trap)?;
@@ -824,7 +863,17 @@ mod tests {
         budget.start = 980;
         assert_eq!(budget.limit(true), Ok(1024));
         assert!(budget.limit(false).is_err());
+        let mut extended = PageBudget {
+            extended: true,
+            items: 10,
+            ..Default::default()
+        };
+        assert_eq!(extended.limit(true), Ok(1000));
+        extended.start = 1000;
+        assert_eq!(extended.limit(true), Ok(1024));
+        assert!(extended.limit(false).is_err());
         let mut writes = PageBudget {
+            extended: true,
             items: 15,
             ..Default::default()
         };

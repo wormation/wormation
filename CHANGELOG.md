@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Protocol 0.3 batched plugins can opt into 100-page reads and fresh random
+  values per input. The aggregate request limit stays at 1,024.
+
 ### Changed
 
 - New NocoDB, Todoist and Home Assistant flows use Marketplace packages. Existing native nodes stay

@@ -197,6 +197,16 @@ per item. Mixing the modes is rejected. There is no extra preflight and the
 aggregate limit is 1,024 requests. Check the worst case against `batch.total`
 before the first request. The deadline and output budget span all windows.
 
+On hosts newer than v0.29.0, `pageLimit: 100` and the additional manifest
+requirement `extended-pages` raise the bodyless GET allowance to 100 per
+item. The aggregate and write limits stay the same.
+
+For fresh random values, a batched expression guest can also set
+`randomHex: true` and require `random-hex`. Call `render("$randomHex", source)`
+once per input in the active window. The JSON string contains two compact
+random v4 UUIDs (244 random bits). The host ignores saved values for this
+field. Keep generated passwords out of outputs, logs and errors.
+
 For an expression-enabled `code` field, `jsonTemplate: true` asks the host
 to parse a saved JSON string before evaluating nested expressions. A direct
 expression keeps its result type. A null value uses the restricted field default.
