@@ -135,6 +135,13 @@ pub(in crate::api::team) async fn confirm_delete(
     let id = parse_id(&input.id)?;
     let target = parse_id(&input.tenant_id)?;
     let mut tx = pool.begin().await.map_err(database)?;
+    // The gate row disappears on commit. Serialize duplicate submissions on
+    // a stable key before taking any snapshot of that row or the journal.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 245))")
+        .bind(id.to_string())
+        .execute(&mut *tx)
+        .await
+        .map_err(database)?;
     sqlx::query("SELECT subject FROM recovery_gates WHERE operation=$1 FOR UPDATE")
         .bind(id)
         .fetch_optional(&mut *tx)
