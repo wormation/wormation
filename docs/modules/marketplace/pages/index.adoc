@@ -2,6 +2,93 @@
 
 Find a trusted source and preview the exact version before enabling a tenant package. Built-ins ship with Wormation. Local links are for testing; the flow Library distributes workflows.
 
+[#why-integrations-are-plugins]
+== Why integrations are plugins
+
+A base Wormation installation does not include integrations with specific
+external services such as GitHub, Slack or Google Sheets. Install them from the
+Marketplace as plugins for each tenant that needs them.
+
+Keep the base system clean and lean::
+The server and worker contain what every flow needs: the execution engine,
+triggers, generic HTTP Request and GraphQL nodes, data and flow control nodes,
+AI nodes, credential storage, Approval state and file storage. Service-specific
+code is installed only in the tenants that use it. Without unused integrations,
+the platform has less code to review, patch and secure.
+
+Update integrations without redeploying the platform::
+External APIs change frequently. Endpoints move, fields are added, and
+authentication rules or rate limits change. A plugin has its own version and
+release cycle. When a service changes, its maintainer publishes a new plugin
+version. A tenant administrator installs the new version without upgrading the
+servers or workers. In the same way, you can upgrade Wormation without waiting
+for every integration to be updated.
+
+Control each change::
+Each tenant chooses which plugins and versions to install. A preview shows the
+source, signature, hashes, requested hosts and credential access before you
+install a version. Saved flows keep their pinned version until you replace the
+node in a draft and publish it. A rollback means publishing the previous
+version again.
+
+.What ships with Wormation and what comes from the Marketplace
+[mermaid]
+----
+flowchart LR
+  subgraph Market["Plugin Marketplace"]
+    direction TB
+    GH(["GitHub"])
+    SL(["Slack"])
+    More(["Google Sheets, Notion,<br/>your own plugins …"])
+  end
+  subgraph Tenant["Your tenant"]
+    direction TB
+    P1["GitHub v1.4.0"]
+    P2["Slack v2.0.1"]
+  end
+  subgraph Core["Base installation · server and workers"]
+    direction TB
+    Sandbox["WASM plugin host<br/>sandbox and limits"]
+    Engine["Flow engine, queue<br/>and triggers"]
+    Generic["HTTP Request,<br/>GraphQL and Code"]
+    AI["AI nodes and<br/>Flow assistant"]
+  end
+  GH -->|review and install| P1
+  SL -->|review and install| P2
+  P1 --> Sandbox
+  P2 --> Sandbox
+----
+
+Updates follow the service's release schedule, not the platform's:
+
+.An API change shipped as a plugin update
+[mermaid]
+----
+sequenceDiagram
+  autonumber
+  participant API as External service
+  participant Dev as Plugin maintainer
+  participant MP as Marketplace source
+  participant Admin as Tenant administrator
+  participant W as Wormation workers
+  API->>Dev: Announces an API change
+  Dev->>MP: Publishes plugin v1.5.0
+  MP-->>Admin: Outdated marks the installed version
+  Note over Admin: Preview the hashes, signature<br/>and permissions
+  Admin->>W: Install and enable v1.5.0
+  Note over W: Servers and workers keep running.<br/>No platform redeployment is needed.
+  Admin->>W: Replace the node in a draft, test and publish
+----
+
+Some services are still available as native nodes while they are moved to
+plugins. Existing flows that use them keep running. New flows use the
+Marketplace package when one exists. See xref:nodes:integrations.adoc[] for
+the current status.
+
+To connect a service without a plugin, use *HTTP Request* or *GraphQL* in a
+flow. To reuse a node, build your own plugin with the
+xref:development:sdk.adoc[plugin SDK].
+
 == Install and operate
 
 * xref:plugins.adoc[]

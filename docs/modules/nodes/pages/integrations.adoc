@@ -3,21 +3,28 @@
 
 == Choose how to connect
 
-Start with a built-in node if it covers the operation you need. For an operation
-exposed only through the service's API, use *HTTP Request* or *GraphQL* and map
-the response into the items your flow expects. Build a custom node when you want
-a reusable palette entry with its own fields and ports.
+Integrations with specific services such as GitHub, Slack or Google Sheets are
+not part of the base installation. Install them as plugins from the
+xref:marketplace:index.adoc#why-integrations-are-plugins[Plugin Marketplace].
+This keeps the platform small and lets each integration be updated when the
+service's API changes, without redeploying Wormation.
+
+Check the Marketplace first for a plugin that covers the operation you need. For
+an operation exposed only through the service's API, use *HTTP Request* or
+*GraphQL* and map the response into the items your flow expects. Build your own
+plugin when you want a reusable palette entry with its own fields and ports.
 
 .Integration options
 [mermaid]
 ----
 flowchart TD
-  Need{"What should Wormation do?"}
-  Need -->|React to an event| Trigger["Use a trigger: Webhook, RSS, MQTT, and others"]
-  Need -->|Call a service| BuiltIn{"Is there a built-in node for the operation?"}
-  BuiltIn -->|Yes| Node["Use the built-in node"]
-  BuiltIn -->|No| Request["Use HTTP Request or GraphQL"]
-  Need -->|Expose a reusable custom node| Plugin["Build a WASM plugin"]
+  Need{{"What should Wormation do?"}}
+  Need -->|React to an event| Trigger(["Use a trigger:<br/>Webhook, RSS, MQTT and others"])
+  Need -->|Call a service| Market{"Marketplace<br/>package<br/>available?"}
+  Market -->|Yes| Install(["Install the plugin<br/>for your tenant"])
+  Market -->|No| Request(["Use HTTP Request<br/>or GraphQL"])
+  Need -->|Reuse a custom node| Plugin(["Build your own<br/>WASM plugin"])
+  Request -.->|used in many flows| Plugin
 ----
 
 * *Call an API:* put *HTTP Request* after *Start*, configure a read-only request,
@@ -45,6 +52,10 @@ same line style as the other node icons. The logos and product names are tradema
 their owners and are used only to show which service a node connects to.
 
 == HTTP services
+
+NOTE: The service nodes in the following table are being moved to Marketplace
+plugins. If a service has an official package, new flows use it, and the
+sections below link to it. The native node continues to work in existing flows.
 
 [cols="1,2"]
 |===

@@ -9,7 +9,7 @@ Build flows in the Admin UI and run them on workers. New here? xref:ROOT:quick-s
 
 * xref:architecture:index.adoc[Architecture] Trace a run through the server, queue and workers.
 
-* xref:marketplace:index.adoc[Plugin Marketplace] Find, review and install plugins for your tenant.
+* xref:marketplace:index.adoc[Plugin Marketplace] Install integrations with services such as GitHub or Slack. They are not included in the base installation, so they can be updated without redeploying Wormation.
 
 * xref:nodes:index.adoc[Node Reference] Look up a node's options, inputs, outputs and examples.
 
