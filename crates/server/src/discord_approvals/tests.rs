@@ -446,13 +446,10 @@ async fn check_responses(pool: &PgPool, flow: Uuid, key: &SigningKey, endpoint: 
                 let mut submission = button("open");
                 submission["type"] = json!(5);
                 submission["data"] = json!({"custom_id":modal["data"]["custom_id"],"components":[{"type":1,"components":[{"type":4,"custom_id":"answer","value":"hello"}]}]});
-                assert!(
-                    send(submission)
-                        .await
-                        .text()
-                        .await
-                        .unwrap()
-                        .contains("recorded")
+                let (a, b) = tokio::join!(send(submission.clone()), send(submission));
+                assert_ne!(
+                    a.text().await.unwrap().contains("recorded"),
+                    b.text().await.unwrap().contains("recorded")
                 );
             }
             _ => {
@@ -470,6 +467,12 @@ async fn check_responses(pool: &PgPool, flow: Uuid, key: &SigningKey, endpoint: 
             .unwrap()
             .claim();
         assert_eq!(second.id, run);
+        assert!(
+            queue::claim_next(pool, "duplicate")
+                .await
+                .unwrap()
+                .is_none()
+        );
         let (loaded, created) = reserve(pool, TENANT, run, "review", request())
             .await
             .unwrap();
