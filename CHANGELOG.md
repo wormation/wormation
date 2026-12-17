@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- New Forgejo, GitLab and GitHub actions use Marketplace packages. Replacement
+  keeps the saved API or HTTP credential and leaves inbound triggers in place.
 - New Notion, Slack, Telegram, Google Drive and Calendar flows use Marketplace packages.
   Draft replacement keeps Notion and Slack HTTP bindings and prompts for
   an explicitly linked Calendar account with the appropriate permission.

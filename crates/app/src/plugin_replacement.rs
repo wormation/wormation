@@ -18,6 +18,30 @@ pub struct Release {
 const WP_BEARER: &str = "plugin:69d0704c86752fea4492daa06aa48ba038b2fb2b0ec6fe52c98050efad00cc31";
 pub const RELEASES: &[Release] = &[
     Release {
+        native: "integration.forgejo",
+        target: "tenantpkg.forgejo.forgejo.repository@0.1.0:b7380174f35374221638c2ae81cbfabebc33dd2b51317debd55cca34ff5bd30e",
+        recipe: "http",
+        manifest: "82446cc101a1587aa51cd7c37966deb4302d17dc83122c742149ff188d09bb26",
+        base: "",
+        service_path: true,
+    },
+    Release {
+        native: "integration.gitlab",
+        target: "tenantpkg.gitlab.gitlab.project@0.1.0:6db7c4841ea061021ba808aacdead621ce998eb421ff69203136fbcc06b82ffa",
+        recipe: "http",
+        manifest: "ea1515d05a044a77fb43320c7ea0494a2c85e4945290c93e18dd1a144d205123",
+        base: "https://gitlab.com",
+        service_path: true,
+    },
+    Release {
+        native: "integration.github",
+        target: "tenantpkg.github.github.repository@0.1.0:14ed3d79f54e2196bd03eb3caff548bf21dc5d4b3551d249c4ff4debf97cad03",
+        recipe: "http",
+        manifest: "25af6dcecd41d9af05824b8461423da9f656acd730c6cecf446013c50a8a6fdc",
+        base: "https://api.github.com",
+        service_path: true,
+    },
+    Release {
         native: "integration.telegram",
         target: "tenantpkg.telegram.telegram.messages@0.1.0:839025f1f69d63ebfe634d1d6bca744b6c6a8a63d66fa056588f2a2b28b91eaf",
         recipe: "plugin:e1e18df73628299a17fe5b0ea1ffa10c7ef99238e0c2daf4e7dcabdcf6e771b8",

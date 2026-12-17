@@ -75,6 +75,29 @@ path parameters and request fields. List operations return one page, including
 the upstream body and headers. Pass the next cursor or token using *Query parameters*
 (or the JSON body for Notion Search).
 
+=== Forge actions
+
+On Wormation v0.33.0 or later with protocol 0.3 active, install the action
+you need from the xref:marketplace:plugins.adoc[Marketplace]:
+https://github.com/wormation/plugin-github[GitHub],
+https://github.com/wormation/plugin-gitlab[GitLab] or
+https://github.com/wormation/plugin-forgejo[Forgejo].
+Approve the HTTPS authority, including any non-default port, HTTP credential
+access and the matching `github-api`, `gitlab-api` or `forgejo-api` operation
+for this version and node kind. For Forgejo also approve `binary-download`.
+Private instances require a tenant network allowlist entry.
+
+Enter the project path for GitLab, such as `group/subgroup/project`, without
+percent encoding. For GitHub and Forgejo, enter the owner and repository
+separately. For a Forgejo file, supply the path and optional `ref`. Use
+`binary.id` from the receipt to read the stored bytes downstream.
+
+Choose *Preview plugin replacement* on a saved action. Confirm the original
+credential, API base, project, query pairs and body before applying the
+draft. Test a read before publishing. Trigger subscriptions and Marketplace
+connections are independent. To roll back, restore and publish the previous
+revision. Check for an existing issue before retrying a create request.
+
 === Telegram
 
 Install https://github.com/wormation/plugin-telegram[wormation/plugin-telegram]
