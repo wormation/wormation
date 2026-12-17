@@ -56,6 +56,8 @@ pub async fn claim(pool: &PgPool) -> Result<Option<Claim>> {
         "WITH ready AS (
             SELECT tenant_id, flow_id, node_id FROM trigger_registrations
             WHERE kind = 'poll' AND next_fire_at <= now()
+              AND NOT EXISTS (SELECT FROM recovery_gates g WHERE g.subject=trigger_registrations.tenant_id
+                              AND g.deadline>statement_timestamp())
             ORDER BY next_fire_at LIMIT 1 FOR UPDATE SKIP LOCKED
          )
          UPDATE trigger_registrations r

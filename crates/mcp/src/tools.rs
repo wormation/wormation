@@ -400,6 +400,12 @@ fn package_bindings(parts: &Parts, value: Value) -> Result<packages::Bindings, E
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct DevDirectory {
+    #[serde(default)]
+    path: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct DevPluginId {
     /// Local manifest package ID.
     id: String,
@@ -1423,6 +1429,22 @@ impl Mcp {
             "names": &names[offset..end],
             "next_offset": (end < names.len()).then_some(end),
         }))
+    }
+
+    #[tool(
+        description = "List permitted development plugin directories. Omit path for configured roots. Admin only.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn browse_dev_plugin_directories(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<DevDirectory>,
+    ) -> Tool {
+        tenant(&parts, Scope::Admin)?;
+        let listing = wormation_plugin_host::directories::browse(input.path)
+            .await
+            .map_err(|message| ErrorData::invalid_params(message, None))?;
+        output(json!(listing))
     }
 
     #[tool(
@@ -2563,6 +2585,55 @@ impl Mcp {
     }
 
     #[tool(
+        description = "Review installed plugin upgrades for a saved draft. Empty selection lists candidates. Select exact source and target pins from one release. Test downstream behavior before publication.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn review_plugin_upgrade(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<wormation_app::plugin_upgrade::Request>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::FlowsRead)?;
+        let registry = self.tenant_nodes(tenant).await?;
+        output(json!(
+            wormation_app::plugin_upgrade::review(&self.pool, &registry, tenant, input, None, None)
+                .await
+                .map_err(app_error)?
+        ))
+    }
+
+    #[tool(
+        description = "Revalidate and save a previously reviewed plugin upgrade to the same draft revision. Supply the original request and review digest. Never publishes.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn apply_plugin_upgrade(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<wormation_app::plugin_upgrade::Apply>,
+    ) -> Tool {
+        tenant(&parts, Scope::FlowsRead)?;
+        tenant(&parts, Scope::CredentialsRead)?;
+        let tenant = tenant(&parts, Scope::FlowsWrite)?;
+        let registry = self.tenant_nodes(tenant).await?;
+        output(json!(
+            wormation_app::plugin_upgrade::review(
+                &self.pool,
+                &registry,
+                tenant,
+                input.request,
+                None,
+                Some((table_authority(&parts), input.review))
+            )
+            .await
+            .map_err(app_error)?
+        ))
+    }
+
+    #[tool(
         description = "Preview replacing one legacy integration with its exact official plugin. Only the kind, behavior pin and credential change. Pass an empty credential_id to discover the required type. Omit review for preview; repeat with the returned review hash to save the draft without publishing.",
         annotations(
             read_only_hint = false,
@@ -3366,6 +3437,24 @@ impl Mcp {
         output(
             json!({"schema":page.schema_json.and_then(|s| serde_json::from_str::<Value>(&s).ok()), "error":page.error}),
         )
+    }
+
+    #[tool(
+        description = "Browse a literal directory via a saved ssh or sftp credential. Omit path for login directory. Only ssh accepts jump_id. Set include_files for regular file paths without contents.",
+        annotations(read_only_hint = true, open_world_hint = true)
+    )]
+    async fn browse_remote_directory(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<wormation_app::remote_directories::Request>,
+    ) -> Tool {
+        tenant(&parts, Scope::CredentialsRead)?;
+        let tenant = tenant(&parts, Scope::FlowsWrite)?;
+        output(json!(
+            wormation_app::remote_directories::browse(&self.pool, tenant, input)
+                .await
+                .map_err(app_error)?
+        ))
     }
 
     #[tool(

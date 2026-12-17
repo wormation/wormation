@@ -11,8 +11,22 @@ Turning the assistant off keeps its configuration and stops new requests for the
 Requests that were already accepted can finish. These settings do not control workflow AI nodes
 or Workflow Chat.
 
-Once enabled, editors can select the *Flow assistant* (sparkles) button in the editor toolbar.
+Once enabled, editors can select the *Flow assistant* (sparkles) button next to Help in the app header.
 The worker opens the model credential; its secret is not part of the chat.
+
+== Ask about a page
+
+Outside the flow editor, the panel on the right shows the current User Guide topic.
+For example, open *Admin settings → Plugins* and ask how to enable a version.
+The worker receives the question, up to six recent conversation turns and an excerpt
+of the bundled article. The UI does not attach live records, form values or the page URL.
+Page help cannot apply edits. Closing the panel or navigating away clears the local
+conversation. Already queued requests can finish.
+
+When upgrading separate services, update workers before exposing the new UI.
+Page questions use the `guide` assistant job kind and require the server migration.
+
+== Work in the flow editor
 
 * *Build or edit a flow* proposes ordered changes to the draft. The review shows added,
   changed, and removed nodes, plus connection changes.
@@ -32,6 +46,15 @@ The worker opens the model credential; its secret is not part of the chat.
 Choose *Apply to draft* or *Discard*. Applying checks that the original graph and name
 still match the draft and validates the resulting graph again. Save explicitly to persist
 the edit. Applying a suggestion does not enqueue a run or register a trigger.
+
+== Ask about a plugin upgrade
+
+In *Review plugin upgrades*, select nodes and choose *Ask Flow Assistant*.
+This request uses field names and types rather than draft values, expressions
+or run data. Check that the fields have the same meaning before accepting a
+mapping. The editor moves the value locally and checks the selection again.
+You can edit the temporary configuration manually even when the assistant is
+disabled. Neither a suggestion nor a successful check guarantees equivalent output.
 
 == Model context and privacy
 

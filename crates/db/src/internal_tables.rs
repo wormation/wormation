@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, Transaction};
 
 pub use catalog::{
-    Column, ColumnSpec, IconEdit, Schema, SchemaEdit, TABLE_ICONS, Table, row_schema, schema,
-    tables, update_schema,
+    Column, ColumnSpec, IconEdit, Schema, SchemaEdit, TABLE_ICONS, Table, restore_relations,
+    row_schema, schema, tables, update_schema,
 };
 pub use folders::{
     Directory, Folder, delete_folder, directory, folder_page, move_table, save_folder,

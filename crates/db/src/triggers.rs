@@ -632,6 +632,8 @@ pub async fn fire_due(pool: &PgPool) -> Result<usize> {
         "SELECT r.tenant_id, r.flow_id, r.node_id, r.config, r.next_fire_at
          FROM flows f JOIN trigger_registrations r ON r.tenant_id = f.tenant_id AND r.flow_id = f.id
          WHERE r.kind = 'cron' AND r.next_fire_at <= $1 AND f.enabled
+           AND NOT EXISTS (SELECT FROM recovery_gates g WHERE g.subject=r.tenant_id
+                           AND g.deadline>statement_timestamp())
          ORDER BY r.next_fire_at LIMIT 100 FOR SHARE OF f SKIP LOCKED FOR UPDATE OF r SKIP LOCKED",
     )
     .bind(now)

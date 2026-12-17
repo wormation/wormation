@@ -5,6 +5,7 @@ WITH targets AS MATERIALIZED (
         SELECT version FROM flow_versions WHERE tenant_id=p.tenant_id AND flow_id=p.flow_id
         ORDER BY version DESC OFFSET (p.limits->>'revisions')::int LIMIT $1
     ) v WHERE NOT p.legacy AND p.limits->>'revisions' IS NOT NULL
+        AND NOT EXISTS (SELECT FROM recovery_gates g WHERE g.subject=p.tenant_id AND g.deadline>statement_timestamp())
         AND v.version<>f.draft_version AND v.version IS DISTINCT FROM f.published_version
         AND NOT EXISTS (
             SELECT FROM subflow_calls c JOIN runs r ON r.tenant_id=c.tenant_id AND r.id=c.parent_run_id

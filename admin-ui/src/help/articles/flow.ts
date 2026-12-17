@@ -11,6 +11,13 @@ export default {
       ],
     },
     {
+      title: 'Review plugin upgrades',
+      paragraphs: [
+        'Select an installed release and the nodes to change. Check digest prefixes and origins. Review selection shows changed fields and disconnected ports. Edit the temporary JSON or ask the Flow Assistant for field mappings. Accept a mapping only if the fields mean the same thing.',
+        'Deselect blocked nodes or correct them, then review again. Apply to draft makes one undoable edit. Test downstream expressions before publishing. Keep the old installation and grants for rollback.',
+      ],
+    },
+    {
       title: 'Test with pinned data',
       steps: [
         'In Output choose Pin output for the whole selected port, even on a filtered page. Pin all outputs captures every port together. In Input use Pin source output to capture the named upstream port.',
@@ -31,12 +38,16 @@ export default {
     {
       title: 'Run commands and transfer files with SSH',
       steps: [
+        'In Plain mode, select a saved credential and choose Browse… beside Working Directory or Target Directory. The worker uses SFTP through the selected jump host and checks both host keys. Use this directory confirms the selection. If browsing fails, enter the path manually or use Expression mode.',
         'Add SSH. Select or create SSH (Password) or SSH (Private Key). Enter the host, port (default 22), username and password or complete private key with optional passphrase. Test the credential and verify the host fingerprint with the administrator before approving it. Anyone who can use this credential can run remote commands as that account.',
         'For a private target, select a separate SSH credential under Jump host. The jump host must allow forwarding to the target host and port. Test connection in the credential dialog connects directly, so enter the independently verified target fingerprint manually if only the jump host can reach it. Run the node to test the complete route. Choose Direct connection to remove the jump host.',
         'Choose Execute Command for a literal command and optional POSIX working directory. Each input runs it once. Check exitCode, stdout and stderr. A nonzero exit code is returned as data. After a timeout, check the remote result before running again.',
         'Choose Download File for a full remote path. File Property defaults to binary. To upload, select Upload File, set Input Binary Field to that property and enter a Target Directory. File Name overrides the original name and is required on upload if the file has no name.',
       ],
-      paragraphs: ['For operator-approved operations with an SFTP credential, use SSH Command instead.'],
+      paragraphs: [
+        'Use Browse… for SSH downloads or SFTP Remote path. Filter filenames, select a file and confirm its full path. For SFTP uploads you can enter a new filename. Choosing an existing destination may overwrite it when you run the flow. Selecting a delete path does not delete anything until execution.',
+        'For operator-approved operations with an SFTP credential, use SSH Command instead.',
+      ],
     },
     {
       title: 'Explore a GraphQL API',
@@ -80,7 +91,7 @@ export default {
     {
       title: 'Use the Flow assistant',
       steps: [
-        'Select the Flow assistant sparkles button in the toolbar. If it is missing, ask a tenant administrator to enable the assistant in Admin settings → Flow assistant.',
+        'Select the Flow assistant sparkles button next to Help in the app header. If it is missing, ask a tenant administrator to enable the assistant in Admin settings → Flow assistant.',
         'Ask for a draft change, an execution explanation, or help with an expression. Review any proposed changes before applying them to the draft, then save the flow when ready.',
       ],
     },

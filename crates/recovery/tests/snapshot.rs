@@ -1,0 +1,293 @@
+use sqlx::PgPool;
+use uuid::Uuid;
+use wormation_db::{
+    DEFAULT_TENANT_ID as TENANT,
+    internal_tables::{SchemaEdit, update_schema},
+    recovery,
+};
+use wormation_recovery::{snapshot, verify};
+use zeroize::Zeroizing;
+
+async fn linked_table(
+    pool: &PgPool,
+    name: &str,
+    link: Option<(Uuid, Uuid, Uuid)>,
+) -> (Uuid, Uuid, Uuid) {
+    use wormation_db::internal_tables::{
+        CellPatch, ColumnSpec, Kind, RowEdit, edit_rows, row_schema,
+    };
+    let table = update_schema(
+        pool,
+        TENANT,
+        None,
+        None,
+        None,
+        SchemaEdit::CreateTable {
+            name: name.into(),
+            folder_id: None,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .table;
+    let schema = update_schema(
+        pool,
+        TENANT,
+        None,
+        Some(table.id),
+        Some(table.revision),
+        SchemaEdit::AddColumn {
+            column: ColumnSpec {
+                name: "Value".into(),
+                kind: if link.is_some() {
+                    Kind::Link
+                } else {
+                    Kind::Text
+                },
+                length: None,
+                target_table: link.map(|t| t.0),
+                label_column: link.map(|t| t.1),
+                settings: None,
+            },
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let col = schema.columns[0].id;
+    let mut tx = pool.begin().await.unwrap();
+    let schema = row_schema(&mut tx, TENANT, table.id, true).await.unwrap();
+    let value = link.map_or_else(|| serde_json::json!("customer"), |t| serde_json::json!(t.2));
+    let edits = [RowEdit::Create {
+        cells: CellPatch {
+            values: [(col, value)].into(),
+            ..Default::default()
+        },
+    }];
+    let row = edit_rows(&mut tx, TENANT, None, &schema, &edits)
+        .await
+        .unwrap()[0]
+        .id;
+    tx.commit().await.unwrap();
+    (table.id, col, row)
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: PgPool) {
+    let dir = tempfile::tempdir().unwrap();
+    let owner:Uuid=sqlx::query_scalar("INSERT INTO users(tenant_id,email,password_hash,super_admin) VALUES($1,'owner@example.test','unused',true) RETURNING id")
+        .bind(TENANT).fetch_one(&pool).await.unwrap();
+    sqlx::query("INSERT INTO memberships(tenant_id,user_id,role) VALUES($1,$2,'owner')")
+        .bind(TENANT)
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let customer = linked_table(&pool, "Customer", None).await;
+    let order = linked_table(&pool, "Order", Some(customer)).await;
+    let mut seed = pool.begin().await.unwrap();
+    let flow: Uuid = sqlx::query_scalar(
+        "INSERT INTO flows(tenant_id,name,definition,enabled,published_version)
+        VALUES($1,'Fixture','{\"nodes\":[],\"edges\":[]}',true,1) RETURNING id",
+    )
+    .bind(TENANT)
+    .fetch_one(&mut *seed)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO flow_versions(tenant_id,flow_id,version,name,definition,settings)
+        SELECT tenant_id,id,1,name,definition,settings FROM flows WHERE tenant_id=$1 AND id=$2",
+    )
+    .bind(TENANT)
+    .bind(flow)
+    .execute(&mut *seed)
+    .await
+    .unwrap();
+    seed.commit().await.unwrap();
+    sqlx::query("INSERT INTO plugin_versions(tenant_id,package,version,digest,kinds,requested_hosts,approved_hosts,enabled,component)
+        VALUES($1,'example','1.0.0',sha256('fixture'::bytea),'{example.test}','{example.test}','{example.test}',true,'fixture')")
+        .bind(TENANT).execute(&pool).await.unwrap();
+    sqlx::query("WITH release AS (INSERT INTO flow_package_releases
+        (tenant_id,name,version,digest,major,minor,patch,summary,artifact,environment,variables)
+        VALUES($1,'fixture','1.0.0','fixture',1,0,0,'{}','{}','dev','{}') RETURNING id)
+        INSERT INTO flow_package_entries SELECT $1,id,'main',$2,'start','end','out','{}' FROM release")
+        .bind(TENANT).bind(flow).execute(&pool).await.unwrap();
+    let run:Uuid=sqlx::query_scalar("INSERT INTO runs(tenant_id,flow_id,trigger,definition,status,started_at,finished_at)
+        SELECT tenant_id,id,'manual',definition,'succeeded',now(),now() FROM flows WHERE tenant_id=$1 AND id=$2 RETURNING id")
+        .bind(TENANT).bind(flow).fetch_one(&pool).await.unwrap();
+    update_schema(
+        &pool,
+        TENANT,
+        None,
+        None,
+        None,
+        SchemaEdit::CreateTable {
+            name: "Data".into(),
+            folder_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    let op = recovery::freeze(&pool, TENANT, owner, &[2; 32], false)
+        .await
+        .unwrap();
+    snapshot::backup(
+        pool.clone(),
+        TENANT,
+        op,
+        dir.path().to_owned(),
+        Zeroizing::new([3; 32]),
+    )
+    .await
+    .unwrap();
+    let path = dir.path().join(format!("{op}.wormation-backup"));
+    let (_, digest, _) =
+        wormation_recovery::restore::inspect(&path, &[3; 32], path.metadata().unwrap().len())
+            .unwrap();
+    sqlx::query("DELETE FROM recovery_receipts WHERE archive_id=$1")
+        .bind(op)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    let dest = wormation_recovery::restore::Destination {
+        owner,
+        slug: "restored",
+        name: "Restored",
+        expected: &digest,
+    };
+    let restored = wormation_recovery::restore::apply(&mut tx, &path, &[3; 32], dest)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_ne!(TENANT, restored);
+    let mut read = pool.begin().await.unwrap();
+    let schema = wormation_db::internal_tables::row_schema(&mut read, restored, order.0, false)
+        .await
+        .unwrap();
+    let row = wormation_db::internal_tables::get_row(&mut read, restored, &schema, order.2)
+        .await
+        .unwrap();
+    assert_eq!(row.values[&order.1], customer.2.to_string());
+    read.commit().await.unwrap();
+    let (id,enabled):(Uuid,bool)=sqlx::query_as("SELECT f.id,f.enabled FROM flows f JOIN flow_versions v
+        ON v.tenant_id=f.tenant_id AND v.flow_id=f.id AND v.version=f.published_version WHERE f.tenant_id=$1")
+        .bind(restored).fetch_one(&pool).await.unwrap();
+    assert_ne!(id, flow);
+    assert!(!enabled);
+    let copy:Uuid=sqlx::query_scalar("SELECT r.id FROM runs r JOIN flow_package_entries e
+        ON e.tenant_id=r.tenant_id AND e.member=r.flow_id WHERE r.tenant_id=$1 AND r.flow_id=$2 AND r.status='succeeded'")
+        .bind(restored).bind(id).fetch_one(&pool).await.unwrap();
+    assert_ne!(copy, run);
+    let disabled:bool=sqlx::query_scalar("SELECT NOT enabled AND cardinality(approved_hosts)=0
+        AND component='fixture'::bytea FROM plugin_versions WHERE tenant_id=$1 AND package='example'")
+        .bind(restored).fetch_one(&pool).await.unwrap();
+    assert!(disabled);
+    let err = sqlx::query(
+        "INSERT INTO trigger_registrations(tenant_id,flow_id,node_id,kind,key,config)
+        VALUES($1,$2,'start','webhook','new-key','{}')",
+    )
+    .bind(restored)
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap_err();
+    assert_eq!(
+        err.as_database_error().unwrap().code().as_deref(),
+        Some("55P03")
+    );
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn table_only_snapshot_is_verified_isolated_and_fenced(pool: PgPool) {
+    let dir = tempfile::tempdir().unwrap();
+    let actor = Uuid::new_v4();
+    let key = Zeroizing::new([42; 32]);
+    sqlx::query("INSERT INTO tenants(slug,name) VALUES ('another','foreign-sentinel')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let table = update_schema(
+        &pool,
+        TENANT,
+        None,
+        None,
+        None,
+        SchemaEdit::CreateTable {
+            name: "Table".into(),
+            folder_id: None,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .table
+    .id;
+    let op = recovery::freeze(&pool, TENANT, actor, &[1; 32], false)
+        .await
+        .unwrap();
+    let insert = format!(
+        "INSERT INTO tenant_default.it_{}(tenant_id) VALUES($1)",
+        table.simple()
+    );
+    let err = sqlx::query(sqlx::AssertSqlSafe(insert))
+        .bind(TENANT)
+        .execute(&pool)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.as_database_error().unwrap().code().as_deref(),
+        Some("55P03")
+    );
+    let manifest = snapshot::backup(pool.clone(), TENANT, op, dir.path().to_owned(), key.clone())
+        .await
+        .unwrap();
+    assert_eq!(manifest.entries["internal_tables"].count, 1);
+    assert!(!manifest.entries.contains_key("flows"));
+    let path = dir.path().join(format!("{op}.wormation-backup"));
+    let (observed, digest) = verify(std::fs::File::open(path).unwrap(), &key, |name, data| {
+        assert!(!String::from_utf8_lossy(data).contains("foreign-sentinel"));
+        let row: serde_json::Value = serde_json::from_slice(data).unwrap();
+        assert_eq!(
+            row[if name == "tenants" { "id" } else { "tenant_id" }],
+            TENANT.to_string()
+        );
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(observed, manifest);
+    let receipt: Vec<u8> =
+        sqlx::query_scalar("SELECT digest FROM recovery_receipts WHERE archive_id=$1")
+            .bind(op)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(receipt, digest);
+    let failed = recovery::freeze(&pool, TENANT, actor, &[1; 32], false)
+        .await
+        .unwrap();
+    assert!(
+        snapshot::backup(
+            pool.clone(),
+            TENANT,
+            failed,
+            dir.path().join("missing"),
+            key.clone()
+        )
+        .await
+        .is_err()
+    );
+    let deletion = recovery::freeze(&pool, TENANT, actor, &[1; 32], true)
+        .await
+        .unwrap();
+    snapshot::backup(pool.clone(), TENANT, deletion, dir.path().to_owned(), key)
+        .await
+        .unwrap();
+    assert!(matches!(
+        recovery::freeze(&pool, TENANT, actor, &[1; 32], false).await,
+        Err(recovery::GateError::Busy)
+    ));
+}

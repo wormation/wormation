@@ -8,7 +8,7 @@ use russh::{
     server,
 };
 use russh_sftp::protocol::{
-    Data, FileAttributes, Handle, OpenFlags, SftpHandle, SftpString, Status, StatusCode,
+    Data, File, FileAttributes, Handle, Name, OpenFlags, SftpHandle, SftpString, Status, StatusCode,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::net::TcpListener;
@@ -77,14 +77,14 @@ impl server::Handler for Fixture {
         session.channel_success(id)?;
         russh_sftp::server::run(
             self.channel.take().unwrap().into_stream(),
-            Files(self.renamed.clone()),
+            Files(self.renamed.clone(), false),
         )
         .await;
         Ok(())
     }
 }
 
-struct Files(Arc<AtomicBool>);
+struct Files(Arc<AtomicBool>, bool);
 fn ok(id: u32) -> Status {
     Status {
         id,
@@ -97,6 +97,52 @@ impl russh_sftp::server::Handler for Files {
     type Error = StatusCode;
     fn unimplemented(&self) -> StatusCode {
         StatusCode::OpUnsupported
+    }
+    async fn realpath(&mut self, id: u32, path: SftpString) -> Result<Name, StatusCode> {
+        let value = if path.as_bytes() == b"." {
+            "/home/fixture".into()
+        } else {
+            path
+        };
+        Ok(Name {
+            id,
+            files: vec![File::dummy(value)],
+        })
+    }
+    async fn opendir(&mut self, id: u32, path: SftpString) -> Result<Handle, StatusCode> {
+        if path.as_bytes() == b"/denied" {
+            return Err(StatusCode::PermissionDenied);
+        }
+        self.1 = false;
+        Ok(Handle {
+            id,
+            handle: path.into(),
+        })
+    }
+    async fn readdir(&mut self, id: u32, handle: SftpHandle) -> Result<Name, StatusCode> {
+        if std::mem::replace(&mut self.1, true) {
+            return Err(StatusCode::Eof);
+        }
+        let make = |name: &str, mode| {
+            File::new(
+                name,
+                FileAttributes {
+                    permissions: Some(mode),
+                    ..Default::default()
+                },
+            )
+        };
+        let files = if handle.as_bytes() == b"/large" {
+            (0..1001).map(|i| make(&i.to_string(), 0o100644)).collect()
+        } else {
+            vec![
+                make("out", 0o040755),
+                make("in box", 0o040755),
+                make("link", 0o120777),
+                make("report", 0o100644),
+            ]
+        };
+        Ok(Name { id, files })
     }
     async fn open(
         &mut self,
@@ -308,6 +354,57 @@ async fn ssh_commands_and_binary_round_trip(pool: PgPool) {
             }
         }
     });
+    for via in [None, Some(jump_port)] {
+        let login = Login {
+            port,
+            kind: "sshPassword",
+            jump_port: via,
+        };
+        let target = login.resolve(Uuid::new_v4()).await.unwrap();
+        let jump = if via.is_some() {
+            Some(login.resolve(JUMP).await.unwrap())
+        } else {
+            None
+        };
+        let result = sftp::browse_remote(&target, jump.as_ref(), "", false)
+            .await
+            .unwrap();
+        assert_eq!(result.ancestors, ["/", "/home"]);
+        assert!(result.files.is_none());
+        let all = sftp::browse_remote(&target, jump.as_ref(), "", true)
+            .await
+            .unwrap();
+        assert_eq!(all.files.unwrap(), ["/home/fixture/report"]);
+        assert_eq!(all.directories, result.directories);
+        assert_eq!(
+            result.directories,
+            ["/home/fixture/in box", "/home/fixture/out"]
+        );
+        assert!(
+            sftp::browse_remote(&target, jump.as_ref(), "/denied", true)
+                .await
+                .is_err()
+        );
+        assert!(
+            sftp::browse_remote(&target, jump.as_ref(), "/large", true)
+                .await
+                .is_err()
+        );
+        if via.is_some() {
+            let wrong = login.resolve(BAD_JUMP).await.unwrap();
+            assert!(
+                sftp::browse_remote(&target, Some(&wrong), "", true)
+                    .await
+                    .is_err()
+            );
+            let bad = login.resolve(BAD_TARGET).await.unwrap();
+            assert!(
+                sftp::browse_remote(&bad, jump.as_ref(), "", true)
+                    .await
+                    .is_err()
+            );
+        }
+    }
     let tenant = DEFAULT_TENANT_ID;
     let flow = flows::save(
         &pool,

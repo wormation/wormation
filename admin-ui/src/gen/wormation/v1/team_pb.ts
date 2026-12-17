@@ -14,7 +14,716 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file wormation/v1/team.proto.
  */
 export const file_wormation_v1_team: GenFile = /*@__PURE__*/
-  fileDesc("Chd3b3JtYXRpb24vdjEvdGVhbS5wcm90bxIMd29ybWF0aW9uLnYxIoACChBUZW5hbnRNZW1iZXJzaGlwEgoKAmlkGAEgASgJEgwKBHNsdWcYAiABKAkSDAoEbmFtZRgDIAEoCRIMCgRyb2xlGAQgASgJEhMKC2xvY2FsX2xvZ2luGAUgASgIEhMKC2Rlc2NyaXB0aW9uGAYgASgJEgwKBHRhZ3MYByADKAkSEQoEaWNvbhgIIAEoCUgAiAEBEhAKCGhhc19sb2dvGAkgASgIEhQKDGxvZ29fdmVyc2lvbhgKIAEoCRISCgpjYW5fc3dpdGNoGAsgASgIEhIKCmNyZWF0ZWRfYXQYDCABKAkSEgoKdXBkYXRlZF9hdBgNIAEoCUIHCgVfaWNvbiIeChxMaXN0VGVuYW50SWNvbkNob2ljZXNSZXF1ZXN0IjUKHUxpc3RUZW5hbnRJY29uQ2hvaWNlc1Jlc3BvbnNlEhQKDGljb25fY2hvaWNlcxgBIAMoCSI+CgpUZW5hbnRMb2dvEhEKCW1pbWVfdHlwZRgBIAEoCRIMCgRkYXRhGAIgASgMEg8KB3ZlcnNpb24YAyABKAkiKQoUR2V0VGVuYW50TG9nb1JlcXVlc3QSEQoJdGVuYW50X2lkGAEgASgJIj8KFUdldFRlbmFudExvZ29SZXNwb25zZRImCgRsb2dvGAEgASgLMhgud29ybWF0aW9uLnYxLlRlbmFudExvZ28ingEKGlVwZGF0ZVRlbmFudFByb2ZpbGVSZXF1ZXN0EgwKBG5hbWUYASABKAkSEwoLZGVzY3JpcHRpb24YAiABKAkSDAoEdGFncxgDIAMoCRISCghzZXRfaWNvbhgEIAEoCUgAEiwKCmNsZWFyX2ljb24YBSABKAsyFi5nb29nbGUucHJvdG9idWYuRW1wdHlIAEINCgtpY29uX2NoYW5nZSJNChtVcGRhdGVUZW5hbnRQcm9maWxlUmVzcG9uc2USLgoGdGVuYW50GAEgASgLMh4ud29ybWF0aW9uLnYxLlRlbmFudE1lbWJlcnNoaXAiWwoUU2V0VGVuYW50TG9nb1JlcXVlc3QSEAoGdXBsb2FkGAEgASgMSAASJwoFcmVzZXQYAiABKAsyFi5nb29nbGUucHJvdG9idWYuRW1wdHlIAEIICgZjaGFuZ2UiPwoVU2V0VGVuYW50TG9nb1Jlc3BvbnNlEiYKBGxvZ28YASABKAsyGC53b3JtYXRpb24udjEuVGVuYW50TG9nbyIUChJMaXN0VGVuYW50c1JlcXVlc3QiRgoTTGlzdFRlbmFudHNSZXNwb25zZRIvCgd0ZW5hbnRzGAEgAygLMh4ud29ybWF0aW9uLnYxLlRlbmFudE1lbWJlcnNoaXAiKAoTU3dpdGNoVGVuYW50UmVxdWVzdBIRCgl0ZW5hbnRfaWQYASABKAkiOAoUU3dpdGNoVGVuYW50UmVzcG9uc2USIAoEdXNlchgBIAEoCzISLndvcm1hdGlvbi52MS5Vc2VyInAKE0NyZWF0ZVRlbmFudFJlcXVlc3QSDAoEc2x1ZxgBIAEoCRIMCgRuYW1lGAIgASgJEhMKC2Rlc2NyaXB0aW9uGAMgASgJEgwKBHRhZ3MYBCADKAkSEQoEaWNvbhgFIAEoCUgAiAEBQgcKBV9pY29uIikKFENyZWF0ZVRlbmFudFJlc3BvbnNlEhEKCXRlbmFudF9pZBgBIAEoCSJLCgpUZWFtTWVtYmVyEgoKAmlkGAEgASgJEg0KBWVtYWlsGAIgASgJEhQKDGRpc3BsYXlfbmFtZRgDIAEoCRIMCgRyb2xlGAQgASgJIhQKEkxpc3RNZW1iZXJzUmVxdWVzdCJAChNMaXN0TWVtYmVyc1Jlc3BvbnNlEikKB21lbWJlcnMYASADKAsyGC53b3JtYXRpb24udjEuVGVhbU1lbWJlciIxChBTZXRNZW1iZXJSZXF1ZXN0Eg8KB3VzZXJfaWQYASABKAkSDAoEcm9sZRgCIAEoCSITChFTZXRNZW1iZXJSZXNwb25zZSIsCg1JbnZpdGVSZXF1ZXN0Eg0KBWVtYWlsGAEgASgJEgwKBHJvbGUYAiABKAkiHwoOSW52aXRlUmVzcG9uc2USDQoFdG9rZW4YASABKAkiKAoXQWNjZXB0SW52aXRhdGlvblJlcXVlc3QSDQoFdG9rZW4YASABKAkiLQoYQWNjZXB0SW52aXRhdGlvblJlc3BvbnNlEhEKCXRlbmFudF9pZBgBIAEoCSJQChdSZWRlZW1JbnZpdGF0aW9uUmVxdWVzdBINCgV0b2tlbhgBIAEoCRIUCgxkaXNwbGF5X25hbWUYAiABKAkSEAoIcGFzc3dvcmQYAyABKAkiPAoYUmVkZWVtSW52aXRhdGlvblJlc3BvbnNlEiAKBHVzZXIYASABKAsyEi53b3JtYXRpb24udjEuVXNlciInChRTZXRMb2NhbExvZ2luUmVxdWVzdBIPCgdlbmFibGVkGAEgASgIIhcKFVNldExvY2FsTG9naW5SZXNwb25zZSI3ChZMaXN0QXVkaXRFdmVudHNSZXF1ZXN0Eg4KBm9mZnNldBgBIAEoDRINCgVsaW1pdBgCIAEoDSJDChdMaXN0QXVkaXRFdmVudHNSZXNwb25zZRIoCgZldmVudHMYASADKAsyGC53b3JtYXRpb24udjEuQXVkaXRFdmVudCKPAQoKQXVkaXRFdmVudBIKCgJpZBgBIAEoCRIQCghhY3Rvcl9pZBgCIAEoCRIOCgZhY3Rpb24YAyABKAkSEQoJdGFyZ2V0X2lkGAQgASgJEhIKCmNyZWF0ZWRfYXQYBSABKAkSFAoMZGV0YWlsc19qc29uGAYgASgJEhYKDmFjY2Vzc19jaGFubmVsGAcgASgJIiAKHkxpc3RJbnN0YWxsYXRpb25UZW5hbnRzUmVxdWVzdCJUCh9MaXN0SW5zdGFsbGF0aW9uVGVuYW50c1Jlc3BvbnNlEjEKB3RlbmFudHMYASADKAsyIC53b3JtYXRpb24udjEuSW5zdGFsbGF0aW9uVGVuYW50IvsBChJJbnN0YWxsYXRpb25UZW5hbnQSCgoCaWQYASABKAkSDAoEc2x1ZxgCIAEoCRIMCgRuYW1lGAMgASgJEhEKBHJvbGUYBCABKAlIAIgBARISCgpjYW5fc3dpdGNoGAUgASgIEhMKC2Rlc2NyaXB0aW9uGAYgASgJEgwKBHRhZ3MYByADKAkSEQoEaWNvbhgIIAEoCUgBiAEBEhAKCGhhc19sb2dvGAkgASgIEhQKDGxvZ29fdmVyc2lvbhgKIAEoCRISCgpjcmVhdGVkX2F0GAsgASgJEhIKCnVwZGF0ZWRfYXQYDCABKAlCBwoFX3JvbGVCBwoFX2ljb24iJwoIT2lkY1J1bGUSDQoFZ3JvdXAYASABKAkSDAoEcm9sZRgCIAEoCSLQAQoMT2lkY1NldHRpbmdzEhEKCXRlbmFudF9pZBgBIAEoCRIOCgZpc3N1ZXIYAiABKAkSEQoJY2xpZW50X2lkGAMgASgJEhQKDGNvbmZpZGVudGlhbBgEIAEoCBIZChFzZWNyZXRfY29uZmlndXJlZBgFIAEoCBINCgVsYWJlbBgGIAEoCRIOCgZzY29wZXMYByABKAkSEwoLZ3JvdXBfY2xhaW0YCCABKAkSJQoFcnVsZXMYCSADKAsyFi53b3JtYXRpb24udjEuT2lkY1J1bGUiGgoYR2V0QXV0aGVudGljYXRpb25SZXF1ZXN0IvEBChlHZXRBdXRoZW50aWNhdGlvblJlc3BvbnNlEg8KB3ZlcnNpb24YASABKAkSDgoGc291cmNlGAIgASgJEhAKCGNhbGxiYWNrGAMgASgJEhUKDWtleV9hdmFpbGFibGUYBCABKAgSKgoGYWN0aXZlGAUgASgLMhoud29ybWF0aW9uLnYxLk9pZGNTZXR0aW5ncxIpCgVkcmFmdBgGIAEoCzIaLndvcm1hdGlvbi52MS5PaWRjU2V0dGluZ3MSDgoGdGVzdGVkGAcgASgIEg4KBnJlc3VsdBgIIAEoCRITCgtyZXF1aXJlX3NzbxgJIAEoCCKgAQoeQ29uZmlndXJlQXV0aGVudGljYXRpb25SZXF1ZXN0Eg8KB3ZlcnNpb24YASABKAkSMgoGYWN0aW9uGAIgASgOMiIud29ybWF0aW9uLnYxLkF1dGhlbnRpY2F0aW9uQWN0aW9uEikKBWRyYWZ0GAMgASgLMhoud29ybWF0aW9uLnYxLk9pZGNTZXR0aW5ncxIOCgZzZWNyZXQYBCABKAkiPAofQ29uZmlndXJlQXV0aGVudGljYXRpb25SZXNwb25zZRIZChFhdXRob3JpemF0aW9uX3VybBgBIAEoCSIXChVHZXRMb2dpblBvbGljeVJlcXVlc3QiaAoWR2V0TG9naW5Qb2xpY3lSZXNwb25zZRITCgtsb2NhbF9sb2dpbhgBIAEoCBISCgpjb25maWd1cmVkGAIgASgIEhAKCHZlcmlmaWVkGAMgASgIEhMKC3RlbmFudF9uYW1lGAQgASgJKucBChRBdXRoZW50aWNhdGlvbkFjdGlvbhIlCiFBVVRIRU5USUNBVElPTl9BQ1RJT05fVU5TUEVDSUZJRUQQABIeChpBVVRIRU5USUNBVElPTl9BQ1RJT05fU0FWRRABEiEKHUFVVEhFTlRJQ0FUSU9OX0FDVElPTl9ESVNDQVJEEAISHgoaQVVUSEVOVElDQVRJT05fQUNUSU9OX1RFU1QQAxIiCh5BVVRIRU5USUNBVElPTl9BQ1RJT05fQUNUSVZBVEUQBBIhCh1BVVRIRU5USUNBVElPTl9BQ1RJT05fRElTQUJMRRAFMrsNCgtUZWFtU2VydmljZRJkChFHZXRBdXRoZW50aWNhdGlvbhImLndvcm1hdGlvbi52MS5HZXRBdXRoZW50aWNhdGlvblJlcXVlc3QaJy53b3JtYXRpb24udjEuR2V0QXV0aGVudGljYXRpb25SZXNwb25zZRJ2ChdDb25maWd1cmVBdXRoZW50aWNhdGlvbhIsLndvcm1hdGlvbi52MS5Db25maWd1cmVBdXRoZW50aWNhdGlvblJlcXVlc3QaLS53b3JtYXRpb24udjEuQ29uZmlndXJlQXV0aGVudGljYXRpb25SZXNwb25zZRJbCg5HZXRMb2dpblBvbGljeRIjLndvcm1hdGlvbi52MS5HZXRMb2dpblBvbGljeVJlcXVlc3QaJC53b3JtYXRpb24udjEuR2V0TG9naW5Qb2xpY3lSZXNwb25zZRJSCgtMaXN0VGVuYW50cxIgLndvcm1hdGlvbi52MS5MaXN0VGVuYW50c1JlcXVlc3QaIS53b3JtYXRpb24udjEuTGlzdFRlbmFudHNSZXNwb25zZRJwChVMaXN0VGVuYW50SWNvbkNob2ljZXMSKi53b3JtYXRpb24udjEuTGlzdFRlbmFudEljb25DaG9pY2VzUmVxdWVzdBorLndvcm1hdGlvbi52MS5MaXN0VGVuYW50SWNvbkNob2ljZXNSZXNwb25zZRJYCg1HZXRUZW5hbnRMb2dvEiIud29ybWF0aW9uLnYxLkdldFRlbmFudExvZ29SZXF1ZXN0GiMud29ybWF0aW9uLnYxLkdldFRlbmFudExvZ29SZXNwb25zZRJqChNVcGRhdGVUZW5hbnRQcm9maWxlEigud29ybWF0aW9uLnYxLlVwZGF0ZVRlbmFudFByb2ZpbGVSZXF1ZXN0Gikud29ybWF0aW9uLnYxLlVwZGF0ZVRlbmFudFByb2ZpbGVSZXNwb25zZRJYCg1TZXRUZW5hbnRMb2dvEiIud29ybWF0aW9uLnYxLlNldFRlbmFudExvZ29SZXF1ZXN0GiMud29ybWF0aW9uLnYxLlNldFRlbmFudExvZ29SZXNwb25zZRJVCgxTd2l0Y2hUZW5hbnQSIS53b3JtYXRpb24udjEuU3dpdGNoVGVuYW50UmVxdWVzdBoiLndvcm1hdGlvbi52MS5Td2l0Y2hUZW5hbnRSZXNwb25zZRJVCgxDcmVhdGVUZW5hbnQSIS53b3JtYXRpb24udjEuQ3JlYXRlVGVuYW50UmVxdWVzdBoiLndvcm1hdGlvbi52MS5DcmVhdGVUZW5hbnRSZXNwb25zZRJSCgtMaXN0TWVtYmVycxIgLndvcm1hdGlvbi52MS5MaXN0TWVtYmVyc1JlcXVlc3QaIS53b3JtYXRpb24udjEuTGlzdE1lbWJlcnNSZXNwb25zZRJMCglTZXRNZW1iZXISHi53b3JtYXRpb24udjEuU2V0TWVtYmVyUmVxdWVzdBofLndvcm1hdGlvbi52MS5TZXRNZW1iZXJSZXNwb25zZRJDCgZJbnZpdGUSGy53b3JtYXRpb24udjEuSW52aXRlUmVxdWVzdBocLndvcm1hdGlvbi52MS5JbnZpdGVSZXNwb25zZRJhChBBY2NlcHRJbnZpdGF0aW9uEiUud29ybWF0aW9uLnYxLkFjY2VwdEludml0YXRpb25SZXF1ZXN0GiYud29ybWF0aW9uLnYxLkFjY2VwdEludml0YXRpb25SZXNwb25zZRJhChBSZWRlZW1JbnZpdGF0aW9uEiUud29ybWF0aW9uLnYxLlJlZGVlbUludml0YXRpb25SZXF1ZXN0GiYud29ybWF0aW9uLnYxLlJlZGVlbUludml0YXRpb25SZXNwb25zZRJYCg1TZXRMb2NhbExvZ2luEiIud29ybWF0aW9uLnYxLlNldExvY2FsTG9naW5SZXF1ZXN0GiMud29ybWF0aW9uLnYxLlNldExvY2FsTG9naW5SZXNwb25zZRJeCg9MaXN0QXVkaXRFdmVudHMSJC53b3JtYXRpb24udjEuTGlzdEF1ZGl0RXZlbnRzUmVxdWVzdBolLndvcm1hdGlvbi52MS5MaXN0QXVkaXRFdmVudHNSZXNwb25zZRJ2ChdMaXN0SW5zdGFsbGF0aW9uVGVuYW50cxIsLndvcm1hdGlvbi52MS5MaXN0SW5zdGFsbGF0aW9uVGVuYW50c1JlcXVlc3QaLS53b3JtYXRpb24udjEuTGlzdEluc3RhbGxhdGlvblRlbmFudHNSZXNwb25zZWIGcHJvdG8z", [file_google_protobuf_empty, file_wormation_v1_auth]);
+  fileDesc("Chd3b3JtYXRpb24vdjEvdGVhbS5wcm90bxIMd29ybWF0aW9uLnYxIjEKHFByZXZpZXdUZW5hbnREZWxldGlvblJlcXVlc3QSEQoJdGVuYW50X2lkGAEgASgJIqUBCh1QcmV2aWV3VGVuYW50RGVsZXRpb25SZXNwb25zZRIMCgRuYW1lGAEgASgJEgwKBHNsdWcYAiABKAkSDwoHbWVtYmVycxgDIAEoBBITCgtjcmVkZW50aWFscxgEIAEoBBINCgVmbG93cxgFIAEoBBIMCgRydW5zGAYgASgEEhQKDGJpbmFyeV9ieXRlcxgHIAEoBBIPCgdibG9ja2VyGAggASgJIjEKHFByZXBhcmVUZW5hbnREZWxldGlvblJlcXVlc3QSEQoJdGVuYW50X2lkGAEgASgJIlMKHVByZXBhcmVUZW5hbnREZWxldGlvblJlc3BvbnNlEjIKCW9wZXJhdGlvbhgBIAEoCzIfLndvcm1hdGlvbi52MS5SZWNvdmVyeU9wZXJhdGlvbiJbChxDb25maXJtVGVuYW50RGVsZXRpb25SZXF1ZXN0EgoKAmlkGAEgASgJEhEKCXRlbmFudF9pZBgCIAEoCRIMCgRzbHVnGAMgASgJEg4KBnNoYTI1NhgEIAEoCSIyCh1Db25maXJtVGVuYW50RGVsZXRpb25SZXNwb25zZRIRCgl0ZW5hbnRfaWQYASABKAki1gEKEVJlY292ZXJ5T3BlcmF0aW9uEgoKAmlkGAEgASgJEg0KBXBoYXNlGAIgASgJEg0KBWVycm9yGAMgASgJEhAKCHJlY2VpdmVkGAQgASgEEhIKCmV4cGlyZXNfYXQYBSABKAkSFgoOZGVzdGluYXRpb25faWQYBiABKAkSFwoPZGVsZXRpb25fdGFyZ2V0GAcgASgJEhMKC3NraXBfYmFja3VwGAggASgIEisKB3JlY2VpcHQYCSABKAsyGi53b3JtYXRpb24udjEuVGVuYW50QmFja3VwIrUCCgxUZW5hbnRCYWNrdXASEgoKYXJjaGl2ZV9pZBgBIAEoCRIRCglzb3VyY2VfaWQYAiABKAkSDAoEc2x1ZxgDIAEoCRISCgpjcmVhdGVkX2F0GAQgASgJEg8KB3JlbGVhc2UYBSABKAkSFwoPcmVjb3Zlcnlfa2V5X2lkGAYgASgJEhcKD2NyZWRlbnRpYWxfa2V5cxgHIAMoCRIMCgRzaXplGAggASgEEg4KBnNoYTI1NhgJIAEoCRIUCgxyZXRhaW5fdW50aWwYCiABKAkSNgoGY291bnRzGAsgAygLMiYud29ybWF0aW9uLnYxLlRlbmFudEJhY2t1cC5Db3VudHNFbnRyeRotCgtDb3VudHNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAQ6AjgBIi0KGFN0YXJ0VGVuYW50QmFja3VwUmVxdWVzdBIRCgl0ZW5hbnRfaWQYASABKAkiTwoZU3RhcnRUZW5hbnRCYWNrdXBSZXNwb25zZRIyCglvcGVyYXRpb24YASABKAsyHy53b3JtYXRpb24udjEuUmVjb3ZlcnlPcGVyYXRpb24iKQobR2V0UmVjb3ZlcnlPcGVyYXRpb25SZXF1ZXN0EgoKAmlkGAEgASgJIlIKHEdldFJlY292ZXJ5T3BlcmF0aW9uUmVzcG9uc2USMgoJb3BlcmF0aW9uGAEgASgLMh8ud29ybWF0aW9uLnYxLlJlY292ZXJ5T3BlcmF0aW9uIiwKHkNhbmNlbFJlY292ZXJ5T3BlcmF0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCSIhCh9DYW5jZWxSZWNvdmVyeU9wZXJhdGlvblJlc3BvbnNlIhoKGExpc3RUZW5hbnRCYWNrdXBzUmVxdWVzdCKSAgoZTGlzdFRlbmFudEJhY2t1cHNSZXNwb25zZRIrCgdiYWNrdXBzGAEgAygLMhoud29ybWF0aW9uLnYxLlRlbmFudEJhY2t1cBIRCgltYXhfYnl0ZXMYAiABKAQSEwoLY2h1bmtfYnl0ZXMYAyABKA0SFwoPcmVjb3Zlcnlfa2V5X2lkGAQgASgJEhYKDnJldGVudGlvbl9kYXlzGAUgASgNEjMKB3Jldmlld3MYBiADKAsyIi53b3JtYXRpb24udjEuVGVuYW50UmVjb3ZlcnlSZXZpZXcSOgoRcGVuZGluZ19kZWxldGlvbnMYByADKAsyHy53b3JtYXRpb24udjEuUmVjb3ZlcnlPcGVyYXRpb24idAoUVGVuYW50UmVjb3ZlcnlSZXZpZXcSEQoJdGVuYW50X2lkGAEgASgJEgwKBHNsdWcYAiABKAkSFAoMcGVuZGluZ19rZXlzGAMgAygJEhMKC21lbWJlcnNoaXBzGAQgASgEEhAKCHRyaWdnZXJzGAUgASgEIkkKHUFjdGl2YXRlUmVzdG9yZWRUZW5hbnRSZXF1ZXN0EhEKCXRlbmFudF9pZBgBIAEoCRIVCg1yZXZpZXdlZF9zbHVnGAIgASgJIiAKHkFjdGl2YXRlUmVzdG9yZWRUZW5hbnRSZXNwb25zZSJBChtEb3dubG9hZFRlbmFudEJhY2t1cFJlcXVlc3QSEgoKYXJjaGl2ZV9pZBgBIAEoCRIOCgZvZmZzZXQYAiABKAQiUwocRG93bmxvYWRUZW5hbnRCYWNrdXBSZXNwb25zZRIMCgRkYXRhGAEgASgMEhMKC25leHRfb2Zmc2V0GAIgASgEEhAKCGNvbXBsZXRlGAMgASgIIkUKGVVwbG9hZFRlbmFudEJhY2t1cFJlcXVlc3QSCgoCaWQYASABKAkSDgoGb2Zmc2V0GAIgASgEEgwKBGRhdGEYAyABKAwiUAoaVXBsb2FkVGVuYW50QmFja3VwUmVzcG9uc2USMgoJb3BlcmF0aW9uGAEgASgLMh8ud29ybWF0aW9uLnYxLlJlY292ZXJ5T3BlcmF0aW9uIkUKG1ZhbGlkYXRlVGVuYW50QmFja3VwUmVxdWVzdBIKCgJpZBgBIAEoCRIMCgRzbHVnGAIgASgJEgwKBG5hbWUYAyABKAkinQEKHFZhbGlkYXRlVGVuYW50QmFja3VwUmVzcG9uc2USKgoGYmFja3VwGAEgASgLMhoud29ybWF0aW9uLnYxLlRlbmFudEJhY2t1cBIMCgRzbHVnGAIgASgJEgwKBG5hbWUYAyABKAkSDQoFb3duZXIYBCABKAkSEAoId2FybmluZ3MYBSADKAkSFAoMY29uZmlybWF0aW9uGAYgASgJIj8KG0NvbmZpcm1UZW5hbnRSZXN0b3JlUmVxdWVzdBIKCgJpZBgBIAEoCRIUCgxjb25maXJtYXRpb24YAiABKAkiMQocQ29uZmlybVRlbmFudFJlc3RvcmVSZXNwb25zZRIRCgl0ZW5hbnRfaWQYASABKAkigAIKEFRlbmFudE1lbWJlcnNoaXASCgoCaWQYASABKAkSDAoEc2x1ZxgCIAEoCRIMCgRuYW1lGAMgASgJEgwKBHJvbGUYBCABKAkSEwoLbG9jYWxfbG9naW4YBSABKAgSEwoLZGVzY3JpcHRpb24YBiABKAkSDAoEdGFncxgHIAMoCRIRCgRpY29uGAggASgJSACIAQESEAoIaGFzX2xvZ28YCSABKAgSFAoMbG9nb192ZXJzaW9uGAogASgJEhIKCmNhbl9zd2l0Y2gYCyABKAgSEgoKY3JlYXRlZF9hdBgMIAEoCRISCgp1cGRhdGVkX2F0GA0gASgJQgcKBV9pY29uIh4KHExpc3RUZW5hbnRJY29uQ2hvaWNlc1JlcXVlc3QiNQodTGlzdFRlbmFudEljb25DaG9pY2VzUmVzcG9uc2USFAoMaWNvbl9jaG9pY2VzGAEgAygJIj4KClRlbmFudExvZ28SEQoJbWltZV90eXBlGAEgASgJEgwKBGRhdGEYAiABKAwSDwoHdmVyc2lvbhgDIAEoCSIpChRHZXRUZW5hbnRMb2dvUmVxdWVzdBIRCgl0ZW5hbnRfaWQYASABKAkiPwoVR2V0VGVuYW50TG9nb1Jlc3BvbnNlEiYKBGxvZ28YASABKAsyGC53b3JtYXRpb24udjEuVGVuYW50TG9nbyKeAQoaVXBkYXRlVGVuYW50UHJvZmlsZVJlcXVlc3QSDAoEbmFtZRgBIAEoCRITCgtkZXNjcmlwdGlvbhgCIAEoCRIMCgR0YWdzGAMgAygJEhIKCHNldF9pY29uGAQgASgJSAASLAoKY2xlYXJfaWNvbhgFIAEoCzIWLmdvb2dsZS5wcm90b2J1Zi5FbXB0eUgAQg0KC2ljb25fY2hhbmdlIk0KG1VwZGF0ZVRlbmFudFByb2ZpbGVSZXNwb25zZRIuCgZ0ZW5hbnQYASABKAsyHi53b3JtYXRpb24udjEuVGVuYW50TWVtYmVyc2hpcCJbChRTZXRUZW5hbnRMb2dvUmVxdWVzdBIQCgZ1cGxvYWQYASABKAxIABInCgVyZXNldBgCIAEoCzIWLmdvb2dsZS5wcm90b2J1Zi5FbXB0eUgAQggKBmNoYW5nZSI/ChVTZXRUZW5hbnRMb2dvUmVzcG9uc2USJgoEbG9nbxgBIAEoCzIYLndvcm1hdGlvbi52MS5UZW5hbnRMb2dvIhQKEkxpc3RUZW5hbnRzUmVxdWVzdCJGChNMaXN0VGVuYW50c1Jlc3BvbnNlEi8KB3RlbmFudHMYASADKAsyHi53b3JtYXRpb24udjEuVGVuYW50TWVtYmVyc2hpcCIoChNTd2l0Y2hUZW5hbnRSZXF1ZXN0EhEKCXRlbmFudF9pZBgBIAEoCSI4ChRTd2l0Y2hUZW5hbnRSZXNwb25zZRIgCgR1c2VyGAEgASgLMhIud29ybWF0aW9uLnYxLlVzZXIicAoTQ3JlYXRlVGVuYW50UmVxdWVzdBIMCgRzbHVnGAEgASgJEgwKBG5hbWUYAiABKAkSEwoLZGVzY3JpcHRpb24YAyABKAkSDAoEdGFncxgEIAMoCRIRCgRpY29uGAUgASgJSACIAQFCBwoFX2ljb24iKQoUQ3JlYXRlVGVuYW50UmVzcG9uc2USEQoJdGVuYW50X2lkGAEgASgJIksKClRlYW1NZW1iZXISCgoCaWQYASABKAkSDQoFZW1haWwYAiABKAkSFAoMZGlzcGxheV9uYW1lGAMgASgJEgwKBHJvbGUYBCABKAkiFAoSTGlzdE1lbWJlcnNSZXF1ZXN0IkAKE0xpc3RNZW1iZXJzUmVzcG9uc2USKQoHbWVtYmVycxgBIAMoCzIYLndvcm1hdGlvbi52MS5UZWFtTWVtYmVyIjEKEFNldE1lbWJlclJlcXVlc3QSDwoHdXNlcl9pZBgBIAEoCRIMCgRyb2xlGAIgASgJIhMKEVNldE1lbWJlclJlc3BvbnNlIiwKDUludml0ZVJlcXVlc3QSDQoFZW1haWwYASABKAkSDAoEcm9sZRgCIAEoCSIfCg5JbnZpdGVSZXNwb25zZRINCgV0b2tlbhgBIAEoCSIoChdBY2NlcHRJbnZpdGF0aW9uUmVxdWVzdBINCgV0b2tlbhgBIAEoCSItChhBY2NlcHRJbnZpdGF0aW9uUmVzcG9uc2USEQoJdGVuYW50X2lkGAEgASgJIlAKF1JlZGVlbUludml0YXRpb25SZXF1ZXN0Eg0KBXRva2VuGAEgASgJEhQKDGRpc3BsYXlfbmFtZRgCIAEoCRIQCghwYXNzd29yZBgDIAEoCSI8ChhSZWRlZW1JbnZpdGF0aW9uUmVzcG9uc2USIAoEdXNlchgBIAEoCzISLndvcm1hdGlvbi52MS5Vc2VyIicKFFNldExvY2FsTG9naW5SZXF1ZXN0Eg8KB2VuYWJsZWQYASABKAgiFwoVU2V0TG9jYWxMb2dpblJlc3BvbnNlIjcKFkxpc3RBdWRpdEV2ZW50c1JlcXVlc3QSDgoGb2Zmc2V0GAEgASgNEg0KBWxpbWl0GAIgASgNIkMKF0xpc3RBdWRpdEV2ZW50c1Jlc3BvbnNlEigKBmV2ZW50cxgBIAMoCzIYLndvcm1hdGlvbi52MS5BdWRpdEV2ZW50Io8BCgpBdWRpdEV2ZW50EgoKAmlkGAEgASgJEhAKCGFjdG9yX2lkGAIgASgJEg4KBmFjdGlvbhgDIAEoCRIRCgl0YXJnZXRfaWQYBCABKAkSEgoKY3JlYXRlZF9hdBgFIAEoCRIUCgxkZXRhaWxzX2pzb24YBiABKAkSFgoOYWNjZXNzX2NoYW5uZWwYByABKAkiIAoeTGlzdEluc3RhbGxhdGlvblRlbmFudHNSZXF1ZXN0IlQKH0xpc3RJbnN0YWxsYXRpb25UZW5hbnRzUmVzcG9uc2USMQoHdGVuYW50cxgBIAMoCzIgLndvcm1hdGlvbi52MS5JbnN0YWxsYXRpb25UZW5hbnQi+wEKEkluc3RhbGxhdGlvblRlbmFudBIKCgJpZBgBIAEoCRIMCgRzbHVnGAIgASgJEgwKBG5hbWUYAyABKAkSEQoEcm9sZRgEIAEoCUgAiAEBEhIKCmNhbl9zd2l0Y2gYBSABKAgSEwoLZGVzY3JpcHRpb24YBiABKAkSDAoEdGFncxgHIAMoCRIRCgRpY29uGAggASgJSAGIAQESEAoIaGFzX2xvZ28YCSABKAgSFAoMbG9nb192ZXJzaW9uGAogASgJEhIKCmNyZWF0ZWRfYXQYCyABKAkSEgoKdXBkYXRlZF9hdBgMIAEoCUIHCgVfcm9sZUIHCgVfaWNvbiInCghPaWRjUnVsZRINCgVncm91cBgBIAEoCRIMCgRyb2xlGAIgASgJItABCgxPaWRjU2V0dGluZ3MSEQoJdGVuYW50X2lkGAEgASgJEg4KBmlzc3VlchgCIAEoCRIRCgljbGllbnRfaWQYAyABKAkSFAoMY29uZmlkZW50aWFsGAQgASgIEhkKEXNlY3JldF9jb25maWd1cmVkGAUgASgIEg0KBWxhYmVsGAYgASgJEg4KBnNjb3BlcxgHIAEoCRITCgtncm91cF9jbGFpbRgIIAEoCRIlCgVydWxlcxgJIAMoCzIWLndvcm1hdGlvbi52MS5PaWRjUnVsZSIaChhHZXRBdXRoZW50aWNhdGlvblJlcXVlc3Qi8QEKGUdldEF1dGhlbnRpY2F0aW9uUmVzcG9uc2USDwoHdmVyc2lvbhgBIAEoCRIOCgZzb3VyY2UYAiABKAkSEAoIY2FsbGJhY2sYAyABKAkSFQoNa2V5X2F2YWlsYWJsZRgEIAEoCBIqCgZhY3RpdmUYBSABKAsyGi53b3JtYXRpb24udjEuT2lkY1NldHRpbmdzEikKBWRyYWZ0GAYgASgLMhoud29ybWF0aW9uLnYxLk9pZGNTZXR0aW5ncxIOCgZ0ZXN0ZWQYByABKAgSDgoGcmVzdWx0GAggASgJEhMKC3JlcXVpcmVfc3NvGAkgASgIIqABCh5Db25maWd1cmVBdXRoZW50aWNhdGlvblJlcXVlc3QSDwoHdmVyc2lvbhgBIAEoCRIyCgZhY3Rpb24YAiABKA4yIi53b3JtYXRpb24udjEuQXV0aGVudGljYXRpb25BY3Rpb24SKQoFZHJhZnQYAyABKAsyGi53b3JtYXRpb24udjEuT2lkY1NldHRpbmdzEg4KBnNlY3JldBgEIAEoCSI8Ch9Db25maWd1cmVBdXRoZW50aWNhdGlvblJlc3BvbnNlEhkKEWF1dGhvcml6YXRpb25fdXJsGAEgASgJIhcKFUdldExvZ2luUG9saWN5UmVxdWVzdCJoChZHZXRMb2dpblBvbGljeVJlc3BvbnNlEhMKC2xvY2FsX2xvZ2luGAEgASgIEhIKCmNvbmZpZ3VyZWQYAiABKAgSEAoIdmVyaWZpZWQYAyABKAgSEwoLdGVuYW50X25hbWUYBCABKAkq5wEKFEF1dGhlbnRpY2F0aW9uQWN0aW9uEiUKIUFVVEhFTlRJQ0FUSU9OX0FDVElPTl9VTlNQRUNJRklFRBAAEh4KGkFVVEhFTlRJQ0FUSU9OX0FDVElPTl9TQVZFEAESIQodQVVUSEVOVElDQVRJT05fQUNUSU9OX0RJU0NBUkQQAhIeChpBVVRIRU5USUNBVElPTl9BQ1RJT05fVEVTVBADEiIKHkFVVEhFTlRJQ0FUSU9OX0FDVElPTl9BQ1RJVkFURRAEEiEKHUFVVEhFTlRJQ0FUSU9OX0FDVElPTl9ESVNBQkxFEAUy7xcKC1RlYW1TZXJ2aWNlEmQKEUdldEF1dGhlbnRpY2F0aW9uEiYud29ybWF0aW9uLnYxLkdldEF1dGhlbnRpY2F0aW9uUmVxdWVzdBonLndvcm1hdGlvbi52MS5HZXRBdXRoZW50aWNhdGlvblJlc3BvbnNlEnYKF0NvbmZpZ3VyZUF1dGhlbnRpY2F0aW9uEiwud29ybWF0aW9uLnYxLkNvbmZpZ3VyZUF1dGhlbnRpY2F0aW9uUmVxdWVzdBotLndvcm1hdGlvbi52MS5Db25maWd1cmVBdXRoZW50aWNhdGlvblJlc3BvbnNlElsKDkdldExvZ2luUG9saWN5EiMud29ybWF0aW9uLnYxLkdldExvZ2luUG9saWN5UmVxdWVzdBokLndvcm1hdGlvbi52MS5HZXRMb2dpblBvbGljeVJlc3BvbnNlElIKC0xpc3RUZW5hbnRzEiAud29ybWF0aW9uLnYxLkxpc3RUZW5hbnRzUmVxdWVzdBohLndvcm1hdGlvbi52MS5MaXN0VGVuYW50c1Jlc3BvbnNlEnAKFUxpc3RUZW5hbnRJY29uQ2hvaWNlcxIqLndvcm1hdGlvbi52MS5MaXN0VGVuYW50SWNvbkNob2ljZXNSZXF1ZXN0Gisud29ybWF0aW9uLnYxLkxpc3RUZW5hbnRJY29uQ2hvaWNlc1Jlc3BvbnNlElgKDUdldFRlbmFudExvZ28SIi53b3JtYXRpb24udjEuR2V0VGVuYW50TG9nb1JlcXVlc3QaIy53b3JtYXRpb24udjEuR2V0VGVuYW50TG9nb1Jlc3BvbnNlEmoKE1VwZGF0ZVRlbmFudFByb2ZpbGUSKC53b3JtYXRpb24udjEuVXBkYXRlVGVuYW50UHJvZmlsZVJlcXVlc3QaKS53b3JtYXRpb24udjEuVXBkYXRlVGVuYW50UHJvZmlsZVJlc3BvbnNlElgKDVNldFRlbmFudExvZ28SIi53b3JtYXRpb24udjEuU2V0VGVuYW50TG9nb1JlcXVlc3QaIy53b3JtYXRpb24udjEuU2V0VGVuYW50TG9nb1Jlc3BvbnNlElUKDFN3aXRjaFRlbmFudBIhLndvcm1hdGlvbi52MS5Td2l0Y2hUZW5hbnRSZXF1ZXN0GiIud29ybWF0aW9uLnYxLlN3aXRjaFRlbmFudFJlc3BvbnNlElUKDENyZWF0ZVRlbmFudBIhLndvcm1hdGlvbi52MS5DcmVhdGVUZW5hbnRSZXF1ZXN0GiIud29ybWF0aW9uLnYxLkNyZWF0ZVRlbmFudFJlc3BvbnNlElIKC0xpc3RNZW1iZXJzEiAud29ybWF0aW9uLnYxLkxpc3RNZW1iZXJzUmVxdWVzdBohLndvcm1hdGlvbi52MS5MaXN0TWVtYmVyc1Jlc3BvbnNlEkwKCVNldE1lbWJlchIeLndvcm1hdGlvbi52MS5TZXRNZW1iZXJSZXF1ZXN0Gh8ud29ybWF0aW9uLnYxLlNldE1lbWJlclJlc3BvbnNlEkMKBkludml0ZRIbLndvcm1hdGlvbi52MS5JbnZpdGVSZXF1ZXN0Ghwud29ybWF0aW9uLnYxLkludml0ZVJlc3BvbnNlEmEKEEFjY2VwdEludml0YXRpb24SJS53b3JtYXRpb24udjEuQWNjZXB0SW52aXRhdGlvblJlcXVlc3QaJi53b3JtYXRpb24udjEuQWNjZXB0SW52aXRhdGlvblJlc3BvbnNlEmEKEFJlZGVlbUludml0YXRpb24SJS53b3JtYXRpb24udjEuUmVkZWVtSW52aXRhdGlvblJlcXVlc3QaJi53b3JtYXRpb24udjEuUmVkZWVtSW52aXRhdGlvblJlc3BvbnNlElgKDVNldExvY2FsTG9naW4SIi53b3JtYXRpb24udjEuU2V0TG9jYWxMb2dpblJlcXVlc3QaIy53b3JtYXRpb24udjEuU2V0TG9jYWxMb2dpblJlc3BvbnNlEl4KD0xpc3RBdWRpdEV2ZW50cxIkLndvcm1hdGlvbi52MS5MaXN0QXVkaXRFdmVudHNSZXF1ZXN0GiUud29ybWF0aW9uLnYxLkxpc3RBdWRpdEV2ZW50c1Jlc3BvbnNlEnYKF0xpc3RJbnN0YWxsYXRpb25UZW5hbnRzEiwud29ybWF0aW9uLnYxLkxpc3RJbnN0YWxsYXRpb25UZW5hbnRzUmVxdWVzdBotLndvcm1hdGlvbi52MS5MaXN0SW5zdGFsbGF0aW9uVGVuYW50c1Jlc3BvbnNlEmQKEVN0YXJ0VGVuYW50QmFja3VwEiYud29ybWF0aW9uLnYxLlN0YXJ0VGVuYW50QmFja3VwUmVxdWVzdBonLndvcm1hdGlvbi52MS5TdGFydFRlbmFudEJhY2t1cFJlc3BvbnNlEm0KFEdldFJlY292ZXJ5T3BlcmF0aW9uEikud29ybWF0aW9uLnYxLkdldFJlY292ZXJ5T3BlcmF0aW9uUmVxdWVzdBoqLndvcm1hdGlvbi52MS5HZXRSZWNvdmVyeU9wZXJhdGlvblJlc3BvbnNlEnYKF0NhbmNlbFJlY292ZXJ5T3BlcmF0aW9uEiwud29ybWF0aW9uLnYxLkNhbmNlbFJlY292ZXJ5T3BlcmF0aW9uUmVxdWVzdBotLndvcm1hdGlvbi52MS5DYW5jZWxSZWNvdmVyeU9wZXJhdGlvblJlc3BvbnNlEmQKEUxpc3RUZW5hbnRCYWNrdXBzEiYud29ybWF0aW9uLnYxLkxpc3RUZW5hbnRCYWNrdXBzUmVxdWVzdBonLndvcm1hdGlvbi52MS5MaXN0VGVuYW50QmFja3Vwc1Jlc3BvbnNlEm0KFERvd25sb2FkVGVuYW50QmFja3VwEikud29ybWF0aW9uLnYxLkRvd25sb2FkVGVuYW50QmFja3VwUmVxdWVzdBoqLndvcm1hdGlvbi52MS5Eb3dubG9hZFRlbmFudEJhY2t1cFJlc3BvbnNlEmcKElVwbG9hZFRlbmFudEJhY2t1cBInLndvcm1hdGlvbi52MS5VcGxvYWRUZW5hbnRCYWNrdXBSZXF1ZXN0Gigud29ybWF0aW9uLnYxLlVwbG9hZFRlbmFudEJhY2t1cFJlc3BvbnNlEm0KFFZhbGlkYXRlVGVuYW50QmFja3VwEikud29ybWF0aW9uLnYxLlZhbGlkYXRlVGVuYW50QmFja3VwUmVxdWVzdBoqLndvcm1hdGlvbi52MS5WYWxpZGF0ZVRlbmFudEJhY2t1cFJlc3BvbnNlEm0KFENvbmZpcm1UZW5hbnRSZXN0b3JlEikud29ybWF0aW9uLnYxLkNvbmZpcm1UZW5hbnRSZXN0b3JlUmVxdWVzdBoqLndvcm1hdGlvbi52MS5Db25maXJtVGVuYW50UmVzdG9yZVJlc3BvbnNlEnMKFkFjdGl2YXRlUmVzdG9yZWRUZW5hbnQSKy53b3JtYXRpb24udjEuQWN0aXZhdGVSZXN0b3JlZFRlbmFudFJlcXVlc3QaLC53b3JtYXRpb24udjEuQWN0aXZhdGVSZXN0b3JlZFRlbmFudFJlc3BvbnNlEnAKFVByZXZpZXdUZW5hbnREZWxldGlvbhIqLndvcm1hdGlvbi52MS5QcmV2aWV3VGVuYW50RGVsZXRpb25SZXF1ZXN0Gisud29ybWF0aW9uLnYxLlByZXZpZXdUZW5hbnREZWxldGlvblJlc3BvbnNlEnAKFVByZXBhcmVUZW5hbnREZWxldGlvbhIqLndvcm1hdGlvbi52MS5QcmVwYXJlVGVuYW50RGVsZXRpb25SZXF1ZXN0Gisud29ybWF0aW9uLnYxLlByZXBhcmVUZW5hbnREZWxldGlvblJlc3BvbnNlEnAKFUNvbmZpcm1UZW5hbnREZWxldGlvbhIqLndvcm1hdGlvbi52MS5Db25maXJtVGVuYW50RGVsZXRpb25SZXF1ZXN0Gisud29ybWF0aW9uLnYxLkNvbmZpcm1UZW5hbnREZWxldGlvblJlc3BvbnNlYgZwcm90bzM", [file_google_protobuf_empty, file_wormation_v1_auth]);
+
+/**
+ * @generated from message wormation.v1.PreviewTenantDeletionRequest
+ */
+export type PreviewTenantDeletionRequest = Message<"wormation.v1.PreviewTenantDeletionRequest"> & {
+  /**
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId: string;
+};
+
+/**
+ * Describes the message wormation.v1.PreviewTenantDeletionRequest.
+ * Use `create(PreviewTenantDeletionRequestSchema)` to create a new message.
+ */
+export const PreviewTenantDeletionRequestSchema: GenMessage<PreviewTenantDeletionRequest> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 0);
+
+/**
+ * @generated from message wormation.v1.PreviewTenantDeletionResponse
+ */
+export type PreviewTenantDeletionResponse = Message<"wormation.v1.PreviewTenantDeletionResponse"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string slug = 2;
+   */
+  slug: string;
+
+  /**
+   * @generated from field: uint64 members = 3;
+   */
+  members: bigint;
+
+  /**
+   * @generated from field: uint64 credentials = 4;
+   */
+  credentials: bigint;
+
+  /**
+   * @generated from field: uint64 flows = 5;
+   */
+  flows: bigint;
+
+  /**
+   * @generated from field: uint64 runs = 6;
+   */
+  runs: bigint;
+
+  /**
+   * @generated from field: uint64 binary_bytes = 7;
+   */
+  binaryBytes: bigint;
+
+  /**
+   * @generated from field: string blocker = 8;
+   */
+  blocker: string;
+};
+
+/**
+ * Describes the message wormation.v1.PreviewTenantDeletionResponse.
+ * Use `create(PreviewTenantDeletionResponseSchema)` to create a new message.
+ */
+export const PreviewTenantDeletionResponseSchema: GenMessage<PreviewTenantDeletionResponse> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 1);
+
+/**
+ * @generated from message wormation.v1.PrepareTenantDeletionRequest
+ */
+export type PrepareTenantDeletionRequest = Message<"wormation.v1.PrepareTenantDeletionRequest"> & {
+  /**
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId: string;
+};
+
+/**
+ * Describes the message wormation.v1.PrepareTenantDeletionRequest.
+ * Use `create(PrepareTenantDeletionRequestSchema)` to create a new message.
+ */
+export const PrepareTenantDeletionRequestSchema: GenMessage<PrepareTenantDeletionRequest> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 2);
+
+/**
+ * @generated from message wormation.v1.PrepareTenantDeletionResponse
+ */
+export type PrepareTenantDeletionResponse = Message<"wormation.v1.PrepareTenantDeletionResponse"> & {
+  /**
+   * @generated from field: wormation.v1.RecoveryOperation operation = 1;
+   */
+  operation?: RecoveryOperation | undefined;
+};
+
+/**
+ * Describes the message wormation.v1.PrepareTenantDeletionResponse.
+ * Use `create(PrepareTenantDeletionResponseSchema)` to create a new message.
+ */
+export const PrepareTenantDeletionResponseSchema: GenMessage<PrepareTenantDeletionResponse> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 3);
+
+/**
+ * @generated from message wormation.v1.ConfirmTenantDeletionRequest
+ */
+export type ConfirmTenantDeletionRequest = Message<"wormation.v1.ConfirmTenantDeletionRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string tenant_id = 2;
+   */
+  tenantId: string;
+
+  /**
+   * @generated from field: string slug = 3;
+   */
+  slug: string;
+
+  /**
+   * @generated from field: string sha256 = 4;
+   */
+  sha256: string;
+};
+
+/**
+ * Describes the message wormation.v1.ConfirmTenantDeletionRequest.
+ * Use `create(ConfirmTenantDeletionRequestSchema)` to create a new message.
+ */
+export const ConfirmTenantDeletionRequestSchema: GenMessage<ConfirmTenantDeletionRequest> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 4);
+
+/**
+ * @generated from message wormation.v1.ConfirmTenantDeletionResponse
+ */
+export type ConfirmTenantDeletionResponse = Message<"wormation.v1.ConfirmTenantDeletionResponse"> & {
+  /**
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId: string;
+};
+
+/**
+ * Describes the message wormation.v1.ConfirmTenantDeletionResponse.
+ * Use `create(ConfirmTenantDeletionResponseSchema)` to create a new message.
+ */
+export const ConfirmTenantDeletionResponseSchema: GenMessage<ConfirmTenantDeletionResponse> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 5);
+
+/**
+ * @generated from message wormation.v1.RecoveryOperation
+ */
+export type RecoveryOperation = Message<"wormation.v1.RecoveryOperation"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string phase = 2;
+   */
+  phase: string;
+
+  /**
+   * @generated from field: string error = 3;
+   */
+  error: string;
+
+  /**
+   * @generated from field: uint64 received = 4;
+   */
+  received: bigint;
+
+  /**
+   * @generated from field: string expires_at = 5;
+   */
+  expiresAt: string;
+
+  /**
+   * @generated from field: string destination_id = 6;
+   */
+  destinationId: string;
+
+  /**
+   * @generated from field: string deletion_target = 7;
+   */
+  deletionTarget: string;
+
+  /**
+   * @generated from field: bool skip_backup = 8;
+   */
+  skipBackup: boolean;
+
+  /**
+   * @generated from field: wormation.v1.TenantBackup receipt = 9;
+   */
+  receipt?: TenantBackup | undefined;
+};
+
+/**
+ * Describes the message wormation.v1.RecoveryOperation.
+ * Use `create(RecoveryOperationSchema)` to create a new message.
+ */
+export const RecoveryOperationSchema: GenMessage<RecoveryOperation> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 6);
+
+/**
+ * @generated from message wormation.v1.TenantBackup
+ */
+export type TenantBackup = Message<"wormation.v1.TenantBackup"> & {
+  /**
+   * @generated from field: string archive_id = 1;
+   */
+  archiveId: string;
+
+  /**
+   * @generated from field: string source_id = 2;
+   */
+  sourceId: string;
+
+  /**
+   * @generated from field: string slug = 3;
+   */
+  slug: string;
+
+  /**
+   * @generated from field: string created_at = 4;
+   */
+  createdAt: string;
+
+  /**
+   * @generated from field: string release = 5;
+   */
+  release: string;
+
+  /**
+   * @generated from field: string recovery_key_id = 6;
+   */
+  recoveryKeyId: string;
+
+  /**
+   * @generated from field: repeated string credential_keys = 7;
+   */
+  credentialKeys: string[];
+
+  /**
+   * @generated from field: uint64 size = 8;
+   */
+  size: bigint;
+
+  /**
+   * @generated from field: string sha256 = 9;
+   */
+  sha256: string;
+
+  /**
+   * @generated from field: string retain_until = 10;
+   */
+  retainUntil: string;
+
+  /**
+   * @generated from field: map<string, uint64> counts = 11;
+   */
+  counts: { [key: string]: bigint };
+};
+
+/**
+ * Describes the message wormation.v1.TenantBackup.
+ * Use `create(TenantBackupSchema)` to create a new message.
+ */
+export const TenantBackupSchema: GenMessage<TenantBackup> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 7);
+
+/**
+ * @generated from message wormation.v1.StartTenantBackupRequest
+ */
+export type StartTenantBackupRequest = Message<"wormation.v1.StartTenantBackupRequest"> & {
+  /**
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId: string;
+};
+
+/**
+ * Describes the message wormation.v1.StartTenantBackupRequest.
+ * Use `create(StartTenantBackupRequestSchema)` to create a new message.
+ */
+export const StartTenantBackupRequestSchema: GenMessage<StartTenantBackupRequest> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 8);
+
+/**
+ * @generated from message wormation.v1.StartTenantBackupResponse
+ */
+export type StartTenantBackupResponse = Message<"wormation.v1.StartTenantBackupResponse"> & {
+  /**
+   * @generated from field: wormation.v1.RecoveryOperation operation = 1;
+   */
+  operation?: RecoveryOperation | undefined;
+};
+
+/**
+ * Describes the message wormation.v1.StartTenantBackupResponse.
+ * Use `create(StartTenantBackupResponseSchema)` to create a new message.
+ */
+export const StartTenantBackupResponseSchema: GenMessage<StartTenantBackupResponse> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 9);
+
+/**
+ * @generated from message wormation.v1.GetRecoveryOperationRequest
+ */
+export type GetRecoveryOperationRequest = Message<"wormation.v1.GetRecoveryOperationRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message wormation.v1.GetRecoveryOperationRequest.
+ * Use `create(GetRecoveryOperationRequestSchema)` to create a new message.
+ */
+export const GetRecoveryOperationRequestSchema: GenMessage<GetRecoveryOperationRequest> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 10);
+
+/**
+ * @generated from message wormation.v1.GetRecoveryOperationResponse
+ */
+export type GetRecoveryOperationResponse = Message<"wormation.v1.GetRecoveryOperationResponse"> & {
+  /**
+   * @generated from field: wormation.v1.RecoveryOperation operation = 1;
+   */
+  operation?: RecoveryOperation | undefined;
+};
+
+/**
+ * Describes the message wormation.v1.GetRecoveryOperationResponse.
+ * Use `create(GetRecoveryOperationResponseSchema)` to create a new message.
+ */
+export const GetRecoveryOperationResponseSchema: GenMessage<GetRecoveryOperationResponse> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 11);
+
+/**
+ * @generated from message wormation.v1.CancelRecoveryOperationRequest
+ */
+export type CancelRecoveryOperationRequest = Message<"wormation.v1.CancelRecoveryOperationRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message wormation.v1.CancelRecoveryOperationRequest.
+ * Use `create(CancelRecoveryOperationRequestSchema)` to create a new message.
+ */
+export const CancelRecoveryOperationRequestSchema: GenMessage<CancelRecoveryOperationRequest> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 12);
+
+/**
+ * @generated from message wormation.v1.CancelRecoveryOperationResponse
+ */
+export type CancelRecoveryOperationResponse = Message<"wormation.v1.CancelRecoveryOperationResponse"> & {
+};
+
+/**
+ * Describes the message wormation.v1.CancelRecoveryOperationResponse.
+ * Use `create(CancelRecoveryOperationResponseSchema)` to create a new message.
+ */
+export const CancelRecoveryOperationResponseSchema: GenMessage<CancelRecoveryOperationResponse> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 13);
+
+/**
+ * @generated from message wormation.v1.ListTenantBackupsRequest
+ */
+export type ListTenantBackupsRequest = Message<"wormation.v1.ListTenantBackupsRequest"> & {
+};
+
+/**
+ * Describes the message wormation.v1.ListTenantBackupsRequest.
+ * Use `create(ListTenantBackupsRequestSchema)` to create a new message.
+ */
+export const ListTenantBackupsRequestSchema: GenMessage<ListTenantBackupsRequest> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 14);
+
+/**
+ * @generated from message wormation.v1.ListTenantBackupsResponse
+ */
+export type ListTenantBackupsResponse = Message<"wormation.v1.ListTenantBackupsResponse"> & {
+  /**
+   * @generated from field: repeated wormation.v1.TenantBackup backups = 1;
+   */
+  backups: TenantBackup[];
+
+  /**
+   * @generated from field: uint64 max_bytes = 2;
+   */
+  maxBytes: bigint;
+
+  /**
+   * @generated from field: uint32 chunk_bytes = 3;
+   */
+  chunkBytes: number;
+
+  /**
+   * @generated from field: string recovery_key_id = 4;
+   */
+  recoveryKeyId: string;
+
+  /**
+   * @generated from field: uint32 retention_days = 5;
+   */
+  retentionDays: number;
+
+  /**
+   * @generated from field: repeated wormation.v1.TenantRecoveryReview reviews = 6;
+   */
+  reviews: TenantRecoveryReview[];
+
+  /**
+   * @generated from field: repeated wormation.v1.RecoveryOperation pending_deletions = 7;
+   */
+  pendingDeletions: RecoveryOperation[];
+};
+
+/**
+ * Describes the message wormation.v1.ListTenantBackupsResponse.
+ * Use `create(ListTenantBackupsResponseSchema)` to create a new message.
+ */
+export const ListTenantBackupsResponseSchema: GenMessage<ListTenantBackupsResponse> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 15);
+
+/**
+ * @generated from message wormation.v1.TenantRecoveryReview
+ */
+export type TenantRecoveryReview = Message<"wormation.v1.TenantRecoveryReview"> & {
+  /**
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId: string;
+
+  /**
+   * @generated from field: string slug = 2;
+   */
+  slug: string;
+
+  /**
+   * @generated from field: repeated string pending_keys = 3;
+   */
+  pendingKeys: string[];
+
+  /**
+   * @generated from field: uint64 memberships = 4;
+   */
+  memberships: bigint;
+
+  /**
+   * @generated from field: uint64 triggers = 5;
+   */
+  triggers: bigint;
+};
+
+/**
+ * Describes the message wormation.v1.TenantRecoveryReview.
+ * Use `create(TenantRecoveryReviewSchema)` to create a new message.
+ */
+export const TenantRecoveryReviewSchema: GenMessage<TenantRecoveryReview> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 16);
+
+/**
+ * @generated from message wormation.v1.ActivateRestoredTenantRequest
+ */
+export type ActivateRestoredTenantRequest = Message<"wormation.v1.ActivateRestoredTenantRequest"> & {
+  /**
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId: string;
+
+  /**
+   * @generated from field: string reviewed_slug = 2;
+   */
+  reviewedSlug: string;
+};
+
+/**
+ * Describes the message wormation.v1.ActivateRestoredTenantRequest.
+ * Use `create(ActivateRestoredTenantRequestSchema)` to create a new message.
+ */
+export const ActivateRestoredTenantRequestSchema: GenMessage<ActivateRestoredTenantRequest> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 17);
+
+/**
+ * @generated from message wormation.v1.ActivateRestoredTenantResponse
+ */
+export type ActivateRestoredTenantResponse = Message<"wormation.v1.ActivateRestoredTenantResponse"> & {
+};
+
+/**
+ * Describes the message wormation.v1.ActivateRestoredTenantResponse.
+ * Use `create(ActivateRestoredTenantResponseSchema)` to create a new message.
+ */
+export const ActivateRestoredTenantResponseSchema: GenMessage<ActivateRestoredTenantResponse> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 18);
+
+/**
+ * @generated from message wormation.v1.DownloadTenantBackupRequest
+ */
+export type DownloadTenantBackupRequest = Message<"wormation.v1.DownloadTenantBackupRequest"> & {
+  /**
+   * @generated from field: string archive_id = 1;
+   */
+  archiveId: string;
+
+  /**
+   * @generated from field: uint64 offset = 2;
+   */
+  offset: bigint;
+};
+
+/**
+ * Describes the message wormation.v1.DownloadTenantBackupRequest.
+ * Use `create(DownloadTenantBackupRequestSchema)` to create a new message.
+ */
+export const DownloadTenantBackupRequestSchema: GenMessage<DownloadTenantBackupRequest> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 19);
+
+/**
+ * @generated from message wormation.v1.DownloadTenantBackupResponse
+ */
+export type DownloadTenantBackupResponse = Message<"wormation.v1.DownloadTenantBackupResponse"> & {
+  /**
+   * @generated from field: bytes data = 1;
+   */
+  data: Uint8Array;
+
+  /**
+   * @generated from field: uint64 next_offset = 2;
+   */
+  nextOffset: bigint;
+
+  /**
+   * @generated from field: bool complete = 3;
+   */
+  complete: boolean;
+};
+
+/**
+ * Describes the message wormation.v1.DownloadTenantBackupResponse.
+ * Use `create(DownloadTenantBackupResponseSchema)` to create a new message.
+ */
+export const DownloadTenantBackupResponseSchema: GenMessage<DownloadTenantBackupResponse> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 20);
+
+/**
+ * @generated from message wormation.v1.UploadTenantBackupRequest
+ */
+export type UploadTenantBackupRequest = Message<"wormation.v1.UploadTenantBackupRequest"> & {
+  /**
+   * Empty only on the first chunk.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: uint64 offset = 2;
+   */
+  offset: bigint;
+
+  /**
+   * @generated from field: bytes data = 3;
+   */
+  data: Uint8Array;
+};
+
+/**
+ * Describes the message wormation.v1.UploadTenantBackupRequest.
+ * Use `create(UploadTenantBackupRequestSchema)` to create a new message.
+ */
+export const UploadTenantBackupRequestSchema: GenMessage<UploadTenantBackupRequest> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 21);
+
+/**
+ * @generated from message wormation.v1.UploadTenantBackupResponse
+ */
+export type UploadTenantBackupResponse = Message<"wormation.v1.UploadTenantBackupResponse"> & {
+  /**
+   * @generated from field: wormation.v1.RecoveryOperation operation = 1;
+   */
+  operation?: RecoveryOperation | undefined;
+};
+
+/**
+ * Describes the message wormation.v1.UploadTenantBackupResponse.
+ * Use `create(UploadTenantBackupResponseSchema)` to create a new message.
+ */
+export const UploadTenantBackupResponseSchema: GenMessage<UploadTenantBackupResponse> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 22);
+
+/**
+ * @generated from message wormation.v1.ValidateTenantBackupRequest
+ */
+export type ValidateTenantBackupRequest = Message<"wormation.v1.ValidateTenantBackupRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string slug = 2;
+   */
+  slug: string;
+
+  /**
+   * @generated from field: string name = 3;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message wormation.v1.ValidateTenantBackupRequest.
+ * Use `create(ValidateTenantBackupRequestSchema)` to create a new message.
+ */
+export const ValidateTenantBackupRequestSchema: GenMessage<ValidateTenantBackupRequest> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 23);
+
+/**
+ * @generated from message wormation.v1.ValidateTenantBackupResponse
+ */
+export type ValidateTenantBackupResponse = Message<"wormation.v1.ValidateTenantBackupResponse"> & {
+  /**
+   * @generated from field: wormation.v1.TenantBackup backup = 1;
+   */
+  backup?: TenantBackup | undefined;
+
+  /**
+   * @generated from field: string slug = 2;
+   */
+  slug: string;
+
+  /**
+   * @generated from field: string name = 3;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string owner = 4;
+   */
+  owner: string;
+
+  /**
+   * @generated from field: repeated string warnings = 5;
+   */
+  warnings: string[];
+
+  /**
+   * @generated from field: string confirmation = 6;
+   */
+  confirmation: string;
+};
+
+/**
+ * Describes the message wormation.v1.ValidateTenantBackupResponse.
+ * Use `create(ValidateTenantBackupResponseSchema)` to create a new message.
+ */
+export const ValidateTenantBackupResponseSchema: GenMessage<ValidateTenantBackupResponse> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 24);
+
+/**
+ * @generated from message wormation.v1.ConfirmTenantRestoreRequest
+ */
+export type ConfirmTenantRestoreRequest = Message<"wormation.v1.ConfirmTenantRestoreRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string confirmation = 2;
+   */
+  confirmation: string;
+};
+
+/**
+ * Describes the message wormation.v1.ConfirmTenantRestoreRequest.
+ * Use `create(ConfirmTenantRestoreRequestSchema)` to create a new message.
+ */
+export const ConfirmTenantRestoreRequestSchema: GenMessage<ConfirmTenantRestoreRequest> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 25);
+
+/**
+ * @generated from message wormation.v1.ConfirmTenantRestoreResponse
+ */
+export type ConfirmTenantRestoreResponse = Message<"wormation.v1.ConfirmTenantRestoreResponse"> & {
+  /**
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId: string;
+};
+
+/**
+ * Describes the message wormation.v1.ConfirmTenantRestoreResponse.
+ * Use `create(ConfirmTenantRestoreResponseSchema)` to create a new message.
+ */
+export const ConfirmTenantRestoreResponseSchema: GenMessage<ConfirmTenantRestoreResponse> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_team, 26);
 
 /**
  * @generated from message wormation.v1.TenantMembership
@@ -91,7 +800,7 @@ export type TenantMembership = Message<"wormation.v1.TenantMembership"> & {
  * Use `create(TenantMembershipSchema)` to create a new message.
  */
 export const TenantMembershipSchema: GenMessage<TenantMembership> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 0);
+  messageDesc(file_wormation_v1_team, 27);
 
 /**
  * @generated from message wormation.v1.ListTenantIconChoicesRequest
@@ -104,7 +813,7 @@ export type ListTenantIconChoicesRequest = Message<"wormation.v1.ListTenantIconC
  * Use `create(ListTenantIconChoicesRequestSchema)` to create a new message.
  */
 export const ListTenantIconChoicesRequestSchema: GenMessage<ListTenantIconChoicesRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 1);
+  messageDesc(file_wormation_v1_team, 28);
 
 /**
  * @generated from message wormation.v1.ListTenantIconChoicesResponse
@@ -121,7 +830,7 @@ export type ListTenantIconChoicesResponse = Message<"wormation.v1.ListTenantIcon
  * Use `create(ListTenantIconChoicesResponseSchema)` to create a new message.
  */
 export const ListTenantIconChoicesResponseSchema: GenMessage<ListTenantIconChoicesResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 2);
+  messageDesc(file_wormation_v1_team, 29);
 
 /**
  * @generated from message wormation.v1.TenantLogo
@@ -148,7 +857,7 @@ export type TenantLogo = Message<"wormation.v1.TenantLogo"> & {
  * Use `create(TenantLogoSchema)` to create a new message.
  */
 export const TenantLogoSchema: GenMessage<TenantLogo> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 3);
+  messageDesc(file_wormation_v1_team, 30);
 
 /**
  * @generated from message wormation.v1.GetTenantLogoRequest
@@ -165,7 +874,7 @@ export type GetTenantLogoRequest = Message<"wormation.v1.GetTenantLogoRequest"> 
  * Use `create(GetTenantLogoRequestSchema)` to create a new message.
  */
 export const GetTenantLogoRequestSchema: GenMessage<GetTenantLogoRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 4);
+  messageDesc(file_wormation_v1_team, 31);
 
 /**
  * @generated from message wormation.v1.GetTenantLogoResponse
@@ -182,7 +891,7 @@ export type GetTenantLogoResponse = Message<"wormation.v1.GetTenantLogoResponse"
  * Use `create(GetTenantLogoResponseSchema)` to create a new message.
  */
 export const GetTenantLogoResponseSchema: GenMessage<GetTenantLogoResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 5);
+  messageDesc(file_wormation_v1_team, 32);
 
 /**
  * @generated from message wormation.v1.UpdateTenantProfileRequest
@@ -226,7 +935,7 @@ export type UpdateTenantProfileRequest = Message<"wormation.v1.UpdateTenantProfi
  * Use `create(UpdateTenantProfileRequestSchema)` to create a new message.
  */
 export const UpdateTenantProfileRequestSchema: GenMessage<UpdateTenantProfileRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 6);
+  messageDesc(file_wormation_v1_team, 33);
 
 /**
  * @generated from message wormation.v1.UpdateTenantProfileResponse
@@ -243,7 +952,7 @@ export type UpdateTenantProfileResponse = Message<"wormation.v1.UpdateTenantProf
  * Use `create(UpdateTenantProfileResponseSchema)` to create a new message.
  */
 export const UpdateTenantProfileResponseSchema: GenMessage<UpdateTenantProfileResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 7);
+  messageDesc(file_wormation_v1_team, 34);
 
 /**
  * @generated from message wormation.v1.SetTenantLogoRequest
@@ -272,7 +981,7 @@ export type SetTenantLogoRequest = Message<"wormation.v1.SetTenantLogoRequest"> 
  * Use `create(SetTenantLogoRequestSchema)` to create a new message.
  */
 export const SetTenantLogoRequestSchema: GenMessage<SetTenantLogoRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 8);
+  messageDesc(file_wormation_v1_team, 35);
 
 /**
  * @generated from message wormation.v1.SetTenantLogoResponse
@@ -289,7 +998,7 @@ export type SetTenantLogoResponse = Message<"wormation.v1.SetTenantLogoResponse"
  * Use `create(SetTenantLogoResponseSchema)` to create a new message.
  */
 export const SetTenantLogoResponseSchema: GenMessage<SetTenantLogoResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 9);
+  messageDesc(file_wormation_v1_team, 36);
 
 /**
  * @generated from message wormation.v1.ListTenantsRequest
@@ -302,7 +1011,7 @@ export type ListTenantsRequest = Message<"wormation.v1.ListTenantsRequest"> & {
  * Use `create(ListTenantsRequestSchema)` to create a new message.
  */
 export const ListTenantsRequestSchema: GenMessage<ListTenantsRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 10);
+  messageDesc(file_wormation_v1_team, 37);
 
 /**
  * @generated from message wormation.v1.ListTenantsResponse
@@ -319,7 +1028,7 @@ export type ListTenantsResponse = Message<"wormation.v1.ListTenantsResponse"> & 
  * Use `create(ListTenantsResponseSchema)` to create a new message.
  */
 export const ListTenantsResponseSchema: GenMessage<ListTenantsResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 11);
+  messageDesc(file_wormation_v1_team, 38);
 
 /**
  * @generated from message wormation.v1.SwitchTenantRequest
@@ -336,7 +1045,7 @@ export type SwitchTenantRequest = Message<"wormation.v1.SwitchTenantRequest"> & 
  * Use `create(SwitchTenantRequestSchema)` to create a new message.
  */
 export const SwitchTenantRequestSchema: GenMessage<SwitchTenantRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 12);
+  messageDesc(file_wormation_v1_team, 39);
 
 /**
  * @generated from message wormation.v1.SwitchTenantResponse
@@ -353,7 +1062,7 @@ export type SwitchTenantResponse = Message<"wormation.v1.SwitchTenantResponse"> 
  * Use `create(SwitchTenantResponseSchema)` to create a new message.
  */
 export const SwitchTenantResponseSchema: GenMessage<SwitchTenantResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 13);
+  messageDesc(file_wormation_v1_team, 40);
 
 /**
  * @generated from message wormation.v1.CreateTenantRequest
@@ -390,7 +1099,7 @@ export type CreateTenantRequest = Message<"wormation.v1.CreateTenantRequest"> & 
  * Use `create(CreateTenantRequestSchema)` to create a new message.
  */
 export const CreateTenantRequestSchema: GenMessage<CreateTenantRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 14);
+  messageDesc(file_wormation_v1_team, 41);
 
 /**
  * @generated from message wormation.v1.CreateTenantResponse
@@ -407,7 +1116,7 @@ export type CreateTenantResponse = Message<"wormation.v1.CreateTenantResponse"> 
  * Use `create(CreateTenantResponseSchema)` to create a new message.
  */
 export const CreateTenantResponseSchema: GenMessage<CreateTenantResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 15);
+  messageDesc(file_wormation_v1_team, 42);
 
 /**
  * @generated from message wormation.v1.TeamMember
@@ -439,7 +1148,7 @@ export type TeamMember = Message<"wormation.v1.TeamMember"> & {
  * Use `create(TeamMemberSchema)` to create a new message.
  */
 export const TeamMemberSchema: GenMessage<TeamMember> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 16);
+  messageDesc(file_wormation_v1_team, 43);
 
 /**
  * @generated from message wormation.v1.ListMembersRequest
@@ -452,7 +1161,7 @@ export type ListMembersRequest = Message<"wormation.v1.ListMembersRequest"> & {
  * Use `create(ListMembersRequestSchema)` to create a new message.
  */
 export const ListMembersRequestSchema: GenMessage<ListMembersRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 17);
+  messageDesc(file_wormation_v1_team, 44);
 
 /**
  * @generated from message wormation.v1.ListMembersResponse
@@ -469,7 +1178,7 @@ export type ListMembersResponse = Message<"wormation.v1.ListMembersResponse"> & 
  * Use `create(ListMembersResponseSchema)` to create a new message.
  */
 export const ListMembersResponseSchema: GenMessage<ListMembersResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 18);
+  messageDesc(file_wormation_v1_team, 45);
 
 /**
  * @generated from message wormation.v1.SetMemberRequest
@@ -493,7 +1202,7 @@ export type SetMemberRequest = Message<"wormation.v1.SetMemberRequest"> & {
  * Use `create(SetMemberRequestSchema)` to create a new message.
  */
 export const SetMemberRequestSchema: GenMessage<SetMemberRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 19);
+  messageDesc(file_wormation_v1_team, 46);
 
 /**
  * @generated from message wormation.v1.SetMemberResponse
@@ -506,7 +1215,7 @@ export type SetMemberResponse = Message<"wormation.v1.SetMemberResponse"> & {
  * Use `create(SetMemberResponseSchema)` to create a new message.
  */
 export const SetMemberResponseSchema: GenMessage<SetMemberResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 20);
+  messageDesc(file_wormation_v1_team, 47);
 
 /**
  * @generated from message wormation.v1.InviteRequest
@@ -528,7 +1237,7 @@ export type InviteRequest = Message<"wormation.v1.InviteRequest"> & {
  * Use `create(InviteRequestSchema)` to create a new message.
  */
 export const InviteRequestSchema: GenMessage<InviteRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 21);
+  messageDesc(file_wormation_v1_team, 48);
 
 /**
  * @generated from message wormation.v1.InviteResponse
@@ -545,7 +1254,7 @@ export type InviteResponse = Message<"wormation.v1.InviteResponse"> & {
  * Use `create(InviteResponseSchema)` to create a new message.
  */
 export const InviteResponseSchema: GenMessage<InviteResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 22);
+  messageDesc(file_wormation_v1_team, 49);
 
 /**
  * @generated from message wormation.v1.AcceptInvitationRequest
@@ -562,7 +1271,7 @@ export type AcceptInvitationRequest = Message<"wormation.v1.AcceptInvitationRequ
  * Use `create(AcceptInvitationRequestSchema)` to create a new message.
  */
 export const AcceptInvitationRequestSchema: GenMessage<AcceptInvitationRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 23);
+  messageDesc(file_wormation_v1_team, 50);
 
 /**
  * @generated from message wormation.v1.AcceptInvitationResponse
@@ -579,7 +1288,7 @@ export type AcceptInvitationResponse = Message<"wormation.v1.AcceptInvitationRes
  * Use `create(AcceptInvitationResponseSchema)` to create a new message.
  */
 export const AcceptInvitationResponseSchema: GenMessage<AcceptInvitationResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 24);
+  messageDesc(file_wormation_v1_team, 51);
 
 /**
  * @generated from message wormation.v1.RedeemInvitationRequest
@@ -606,7 +1315,7 @@ export type RedeemInvitationRequest = Message<"wormation.v1.RedeemInvitationRequ
  * Use `create(RedeemInvitationRequestSchema)` to create a new message.
  */
 export const RedeemInvitationRequestSchema: GenMessage<RedeemInvitationRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 25);
+  messageDesc(file_wormation_v1_team, 52);
 
 /**
  * @generated from message wormation.v1.RedeemInvitationResponse
@@ -623,7 +1332,7 @@ export type RedeemInvitationResponse = Message<"wormation.v1.RedeemInvitationRes
  * Use `create(RedeemInvitationResponseSchema)` to create a new message.
  */
 export const RedeemInvitationResponseSchema: GenMessage<RedeemInvitationResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 26);
+  messageDesc(file_wormation_v1_team, 53);
 
 /**
  * @generated from message wormation.v1.SetLocalLoginRequest
@@ -640,7 +1349,7 @@ export type SetLocalLoginRequest = Message<"wormation.v1.SetLocalLoginRequest"> 
  * Use `create(SetLocalLoginRequestSchema)` to create a new message.
  */
 export const SetLocalLoginRequestSchema: GenMessage<SetLocalLoginRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 27);
+  messageDesc(file_wormation_v1_team, 54);
 
 /**
  * @generated from message wormation.v1.SetLocalLoginResponse
@@ -653,7 +1362,7 @@ export type SetLocalLoginResponse = Message<"wormation.v1.SetLocalLoginResponse"
  * Use `create(SetLocalLoginResponseSchema)` to create a new message.
  */
 export const SetLocalLoginResponseSchema: GenMessage<SetLocalLoginResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 28);
+  messageDesc(file_wormation_v1_team, 55);
 
 /**
  * @generated from message wormation.v1.ListAuditEventsRequest
@@ -675,7 +1384,7 @@ export type ListAuditEventsRequest = Message<"wormation.v1.ListAuditEventsReques
  * Use `create(ListAuditEventsRequestSchema)` to create a new message.
  */
 export const ListAuditEventsRequestSchema: GenMessage<ListAuditEventsRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 29);
+  messageDesc(file_wormation_v1_team, 56);
 
 /**
  * @generated from message wormation.v1.ListAuditEventsResponse
@@ -692,7 +1401,7 @@ export type ListAuditEventsResponse = Message<"wormation.v1.ListAuditEventsRespo
  * Use `create(ListAuditEventsResponseSchema)` to create a new message.
  */
 export const ListAuditEventsResponseSchema: GenMessage<ListAuditEventsResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 30);
+  messageDesc(file_wormation_v1_team, 57);
 
 /**
  * @generated from message wormation.v1.AuditEvent
@@ -739,7 +1448,7 @@ export type AuditEvent = Message<"wormation.v1.AuditEvent"> & {
  * Use `create(AuditEventSchema)` to create a new message.
  */
 export const AuditEventSchema: GenMessage<AuditEvent> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 31);
+  messageDesc(file_wormation_v1_team, 58);
 
 /**
  * @generated from message wormation.v1.ListInstallationTenantsRequest
@@ -752,7 +1461,7 @@ export type ListInstallationTenantsRequest = Message<"wormation.v1.ListInstallat
  * Use `create(ListInstallationTenantsRequestSchema)` to create a new message.
  */
 export const ListInstallationTenantsRequestSchema: GenMessage<ListInstallationTenantsRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 32);
+  messageDesc(file_wormation_v1_team, 59);
 
 /**
  * @generated from message wormation.v1.ListInstallationTenantsResponse
@@ -769,7 +1478,7 @@ export type ListInstallationTenantsResponse = Message<"wormation.v1.ListInstalla
  * Use `create(ListInstallationTenantsResponseSchema)` to create a new message.
  */
 export const ListInstallationTenantsResponseSchema: GenMessage<ListInstallationTenantsResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 33);
+  messageDesc(file_wormation_v1_team, 60);
 
 /**
  * @generated from message wormation.v1.InstallationTenant
@@ -845,7 +1554,7 @@ export type InstallationTenant = Message<"wormation.v1.InstallationTenant"> & {
  * Use `create(InstallationTenantSchema)` to create a new message.
  */
 export const InstallationTenantSchema: GenMessage<InstallationTenant> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 34);
+  messageDesc(file_wormation_v1_team, 61);
 
 /**
  * @generated from message wormation.v1.OidcRule
@@ -867,7 +1576,7 @@ export type OidcRule = Message<"wormation.v1.OidcRule"> & {
  * Use `create(OidcRuleSchema)` to create a new message.
  */
 export const OidcRuleSchema: GenMessage<OidcRule> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 35);
+  messageDesc(file_wormation_v1_team, 62);
 
 /**
  * @generated from message wormation.v1.OidcSettings
@@ -924,7 +1633,7 @@ export type OidcSettings = Message<"wormation.v1.OidcSettings"> & {
  * Use `create(OidcSettingsSchema)` to create a new message.
  */
 export const OidcSettingsSchema: GenMessage<OidcSettings> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 36);
+  messageDesc(file_wormation_v1_team, 63);
 
 /**
  * @generated from message wormation.v1.GetAuthenticationRequest
@@ -937,7 +1646,7 @@ export type GetAuthenticationRequest = Message<"wormation.v1.GetAuthenticationRe
  * Use `create(GetAuthenticationRequestSchema)` to create a new message.
  */
 export const GetAuthenticationRequestSchema: GenMessage<GetAuthenticationRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 37);
+  messageDesc(file_wormation_v1_team, 64);
 
 /**
  * @generated from message wormation.v1.GetAuthenticationResponse
@@ -994,7 +1703,7 @@ export type GetAuthenticationResponse = Message<"wormation.v1.GetAuthenticationR
  * Use `create(GetAuthenticationResponseSchema)` to create a new message.
  */
 export const GetAuthenticationResponseSchema: GenMessage<GetAuthenticationResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 38);
+  messageDesc(file_wormation_v1_team, 65);
 
 /**
  * @generated from message wormation.v1.ConfigureAuthenticationRequest
@@ -1026,7 +1735,7 @@ export type ConfigureAuthenticationRequest = Message<"wormation.v1.ConfigureAuth
  * Use `create(ConfigureAuthenticationRequestSchema)` to create a new message.
  */
 export const ConfigureAuthenticationRequestSchema: GenMessage<ConfigureAuthenticationRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 39);
+  messageDesc(file_wormation_v1_team, 66);
 
 /**
  * @generated from message wormation.v1.ConfigureAuthenticationResponse
@@ -1043,7 +1752,7 @@ export type ConfigureAuthenticationResponse = Message<"wormation.v1.ConfigureAut
  * Use `create(ConfigureAuthenticationResponseSchema)` to create a new message.
  */
 export const ConfigureAuthenticationResponseSchema: GenMessage<ConfigureAuthenticationResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 40);
+  messageDesc(file_wormation_v1_team, 67);
 
 /**
  * @generated from message wormation.v1.GetLoginPolicyRequest
@@ -1056,7 +1765,7 @@ export type GetLoginPolicyRequest = Message<"wormation.v1.GetLoginPolicyRequest"
  * Use `create(GetLoginPolicyRequestSchema)` to create a new message.
  */
 export const GetLoginPolicyRequestSchema: GenMessage<GetLoginPolicyRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 41);
+  messageDesc(file_wormation_v1_team, 68);
 
 /**
  * @generated from message wormation.v1.GetLoginPolicyResponse
@@ -1088,7 +1797,7 @@ export type GetLoginPolicyResponse = Message<"wormation.v1.GetLoginPolicyRespons
  * Use `create(GetLoginPolicyResponseSchema)` to create a new message.
  */
 export const GetLoginPolicyResponseSchema: GenMessage<GetLoginPolicyResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_team, 42);
+  messageDesc(file_wormation_v1_team, 69);
 
 /**
  * @generated from enum wormation.v1.AuthenticationAction
@@ -1280,6 +1989,104 @@ export const TeamService: GenService<{
     methodKind: "unary";
     input: typeof ListInstallationTenantsRequestSchema;
     output: typeof ListInstallationTenantsResponseSchema;
+  },
+  /**
+   * @generated from rpc wormation.v1.TeamService.StartTenantBackup
+   */
+  startTenantBackup: {
+    methodKind: "unary";
+    input: typeof StartTenantBackupRequestSchema;
+    output: typeof StartTenantBackupResponseSchema;
+  },
+  /**
+   * @generated from rpc wormation.v1.TeamService.GetRecoveryOperation
+   */
+  getRecoveryOperation: {
+    methodKind: "unary";
+    input: typeof GetRecoveryOperationRequestSchema;
+    output: typeof GetRecoveryOperationResponseSchema;
+  },
+  /**
+   * @generated from rpc wormation.v1.TeamService.CancelRecoveryOperation
+   */
+  cancelRecoveryOperation: {
+    methodKind: "unary";
+    input: typeof CancelRecoveryOperationRequestSchema;
+    output: typeof CancelRecoveryOperationResponseSchema;
+  },
+  /**
+   * @generated from rpc wormation.v1.TeamService.ListTenantBackups
+   */
+  listTenantBackups: {
+    methodKind: "unary";
+    input: typeof ListTenantBackupsRequestSchema;
+    output: typeof ListTenantBackupsResponseSchema;
+  },
+  /**
+   * @generated from rpc wormation.v1.TeamService.DownloadTenantBackup
+   */
+  downloadTenantBackup: {
+    methodKind: "unary";
+    input: typeof DownloadTenantBackupRequestSchema;
+    output: typeof DownloadTenantBackupResponseSchema;
+  },
+  /**
+   * @generated from rpc wormation.v1.TeamService.UploadTenantBackup
+   */
+  uploadTenantBackup: {
+    methodKind: "unary";
+    input: typeof UploadTenantBackupRequestSchema;
+    output: typeof UploadTenantBackupResponseSchema;
+  },
+  /**
+   * @generated from rpc wormation.v1.TeamService.ValidateTenantBackup
+   */
+  validateTenantBackup: {
+    methodKind: "unary";
+    input: typeof ValidateTenantBackupRequestSchema;
+    output: typeof ValidateTenantBackupResponseSchema;
+  },
+  /**
+   * @generated from rpc wormation.v1.TeamService.ConfirmTenantRestore
+   */
+  confirmTenantRestore: {
+    methodKind: "unary";
+    input: typeof ConfirmTenantRestoreRequestSchema;
+    output: typeof ConfirmTenantRestoreResponseSchema;
+  },
+  /**
+   * @generated from rpc wormation.v1.TeamService.ActivateRestoredTenant
+   */
+  activateRestoredTenant: {
+    methodKind: "unary";
+    input: typeof ActivateRestoredTenantRequestSchema;
+    output: typeof ActivateRestoredTenantResponseSchema;
+  },
+  /**
+   * @generated from rpc wormation.v1.TeamService.PreviewTenantDeletion
+   */
+  previewTenantDeletion: {
+    methodKind: "unary";
+    input: typeof PreviewTenantDeletionRequestSchema;
+    output: typeof PreviewTenantDeletionResponseSchema;
+  },
+  /**
+   * @generated from rpc wormation.v1.TeamService.PrepareTenantDeletion
+   */
+  prepareTenantDeletion: {
+    methodKind: "unary";
+    input: typeof PrepareTenantDeletionRequestSchema;
+    output: typeof PrepareTenantDeletionResponseSchema;
+  },
+  /**
+   * GetRecoveryOperation and CancelRecoveryOperation also handle deletions.
+   *
+   * @generated from rpc wormation.v1.TeamService.ConfirmTenantDeletion
+   */
+  confirmTenantDeletion: {
+    methodKind: "unary";
+    input: typeof ConfirmTenantDeletionRequestSchema;
+    output: typeof ConfirmTenantDeletionResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_wormation_v1_team, 0);

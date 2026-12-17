@@ -85,6 +85,20 @@ pub async fn list(pool: &PgPool, tenant: Uuid) -> Result<Vec<Version>> {
     .await?)
 }
 
+pub async fn review_catalog(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tenant: Uuid,
+) -> Result<Vec<Version>> {
+    Ok(sqlx::query_as(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM plugin_versions WHERE tenant_id=$1 ORDER BY installation FOR SHARE"
+    ))
+    .bind(tenant)
+    .fetch_all(&mut **tx)
+    .await?)
+}
+
 /// Count a placement once when the same node is in the draft and publication.
 /// A draft switching versions still counts for its new and old pins separately.
 pub async fn usage(

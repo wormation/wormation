@@ -9,6 +9,7 @@ mod keys;
 mod managed;
 mod marketplace;
 mod registration;
+mod remote_directories;
 
 use std::{net::SocketAddr, path::PathBuf, time::Duration};
 
@@ -297,6 +298,13 @@ async fn run(config: Config, shutdown: CancellationToken) -> anyhow::Result<()> 
         services.clone(),
         network.clone(),
     ));
+    let remote_directories = credential_key.as_ref().map(|key| {
+        tokio::spawn(remote_directories::run(
+            pool.clone(),
+            key.clone(),
+            services.clone(),
+        ))
+    });
     let credential_jobs = credential_key.as_ref().map(|key| {
         tokio::spawn(credential_jobs::run(
             pool.clone(),
@@ -477,6 +485,9 @@ async fn run(config: Config, shutdown: CancellationToken) -> anyhow::Result<()> 
     trigger_samples.abort();
     git_jobs.abort();
     for task in fetchers {
+        task.abort();
+    }
+    if let Some(task) = remote_directories {
         task.abort();
     }
     if let Some(task) = credential_jobs {

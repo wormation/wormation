@@ -1073,6 +1073,35 @@ impl CredentialService for CredentialApi {
         }))
     }
 
+    async fn browse_remote_directory(
+        &self,
+        req: Request<pb::BrowseRemoteDirectoryRequest>,
+    ) -> Result<Response<pb::BrowseRemoteDirectoryResponse>, Status> {
+        use wormation_app::remote_directories;
+        let tenant = auth::tenant(&req)?;
+        let input = req.into_inner();
+        let list = remote_directories::browse(
+            &self.state.pool,
+            tenant,
+            remote_directories::Request {
+                protocol: input.protocol,
+                credential_id: input.credential_id,
+                jump_id: input.jump_id,
+                include_files: input.include_files,
+                path: input.path,
+            },
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::BrowseRemoteDirectoryResponse {
+            path: list.path,
+            ancestors: list.ancestors,
+            directories: list.directories,
+            files_included: list.files.is_some(),
+            files: list.files.unwrap_or_default(),
+        }))
+    }
+
     async fn begin_database_catalog(
         &self,
         req: Request<pb::BeginDatabaseCatalogRequest>,

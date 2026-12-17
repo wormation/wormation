@@ -7,6 +7,7 @@ import "wormation/v1/flow.proto";
 service PluginService {
   rpc GetServerInfo(GetServerInfoRequest) returns (GetServerInfoResponse);
   rpc LinkDevPlugin(LinkDevPluginRequest) returns (LinkDevPluginResponse);
+  rpc BrowseDevPluginDirectories(BrowseDevPluginDirectoriesRequest) returns (BrowseDevPluginDirectoriesResponse);
   rpc UnlinkDevPlugin(UnlinkDevPluginRequest) returns (UnlinkDevPluginResponse);
   rpc ReloadDevPlugin(ReloadDevPluginRequest) returns (ReloadDevPluginResponse);
   rpc ListDevPlugins(ListDevPluginsRequest) returns (ListDevPluginsResponse);
@@ -33,6 +34,18 @@ message GetServerInfoResponse {
   bool plugin_dev_links_enabled = 1;
   // Tenant catalog revisions, without filesystem or diagnostic information.
   map<string, string> builds = 2;
+}
+message BrowseDevPluginDirectoriesRequest {
+  string path = 1;
+}
+message DevPluginDirectory {
+  string name = 1;
+  string path = 2;
+}
+message BrowseDevPluginDirectoriesResponse {
+  DevPluginDirectory current = 1;
+  repeated DevPluginDirectory ancestors = 2;
+  repeated DevPluginDirectory children = 3;
 }
 message LinkDevPluginRequest {
   string path = 1;

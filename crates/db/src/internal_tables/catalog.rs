@@ -462,24 +462,7 @@ async fn create(
     .fetch_one(&mut **tx)
     .await?;
     let schema = load(tx, tenant, id, Lock::Read).await?;
-    sqlx::query(AssertSqlSafe(format!(
-        "CREATE TABLE {} (
-             tenant_id uuid NOT NULL CHECK (tenant_id = '{tenant}'),
-              id uuid NOT NULL DEFAULT gen_random_uuid(),
-              revision integer NOT NULL DEFAULT 1,
-              row_position bigint GENERATED ALWAYS AS IDENTITY,
-              PRIMARY KEY (tenant_id, id)
-         )",
-        schema.relation
-    )))
-    .execute(&mut **tx)
-    .await?;
-    sqlx::query(AssertSqlSafe(format!(
-        "CREATE INDEX ON {} (tenant_id, row_position, id)",
-        schema.relation
-    )))
-    .execute(&mut **tx)
-    .await?;
+    create_relation(tx, tenant, &schema.relation).await?;
     team::audit(
         &mut **tx,
         tenant,
@@ -490,6 +473,105 @@ async fn create(
     )
     .await?;
     Ok(schema)
+}
+
+async fn create_relation(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Uuid,
+    relation: &str,
+) -> Result<()> {
+    sqlx::query(AssertSqlSafe(format!(
+        "CREATE TABLE {} (
+             tenant_id uuid NOT NULL CHECK (tenant_id = '{tenant}'),
+              id uuid NOT NULL DEFAULT gen_random_uuid(),
+              revision integer NOT NULL DEFAULT 1,
+              row_position bigint GENERATED ALWAYS AS IDENTITY,
+              PRIMARY KEY (tenant_id, id)
+         )",
+        relation
+    )))
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(AssertSqlSafe(format!(
+        "CREATE TRIGGER check_recovery_gate BEFORE INSERT OR UPDATE OR DELETE
+         ON {} FOR EACH ROW EXECUTE FUNCTION check_recovery_gate()",
+        relation
+    )))
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query(AssertSqlSafe(format!(
+        "CREATE INDEX ON {} (tenant_id, row_position, id)",
+        relation
+    )))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Rebuild physical tables from the destination catalog. Identifiers come
+/// exclusively from the provisioned schema and typed UUIDs, never file paths.
+pub async fn restore_relations(tx: &mut Transaction<'_, Postgres>, tenant: Uuid) -> Result<()> {
+    let ids: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM internal_tables WHERE tenant_id=$1")
+        .bind(tenant)
+        .fetch_all(&mut **tx)
+        .await?;
+    if ids.len() > TABLE_LIMIT as usize {
+        return Err(Error::Limit("too many tables"));
+    }
+    let mut schemas = Vec::new();
+    for id in ids {
+        let schema = load(tx, tenant, id, Lock::Schema).await?;
+        if schema.columns.len() > COLUMN_LIMIT {
+            return Err(Error::Limit("too many columns"));
+        }
+        create_relation(tx, tenant, &schema.relation).await?;
+        for col in &schema.columns {
+            sqlx::query(AssertSqlSafe(format!(
+                "ALTER TABLE {} ADD COLUMN {} {}",
+                schema.relation,
+                column_sql(col.id),
+                col.kind.sql_type(col.length)
+            )))
+            .execute(&mut **tx)
+            .await?;
+        }
+        let sql=format!("INSERT INTO {0} OVERRIDING SYSTEM VALUE SELECT (jsonb_populate_record(NULL::{0},body)).*
+            FROM pg_temp.recovery_rows WHERE category=$1 ORDER BY (body->>'row_position')::bigint",schema.relation);
+        let count = sqlx::query(AssertSqlSafe(sql))
+            .bind(format!("it_{}", id.simple()))
+            .execute(&mut **tx)
+            .await?
+            .rows_affected();
+        if count != schema.table.row_count as u64 {
+            return Err(Error::Invalid("table count mismatch".into()));
+        }
+        sqlx::query(AssertSqlSafe(format!("SELECT setval(pg_get_serial_sequence($1,'row_position'),coalesce(max(row_position),0)+1,false) FROM {}",schema.relation)))
+            .bind(&schema.relation).execute(&mut **tx).await?;
+        schemas.push(schema);
+    }
+    // Add foreign keys only after all referenced records exist.
+    for schema in &schemas {
+        for col in &schema.columns {
+            if let Some(target) = col.target_table {
+                let target = schemas
+                    .iter()
+                    .find(|s| s.table.id == target)
+                    .ok_or(Error::Missing("link target"))?;
+                let column = column_sql(col.id);
+                let constraint = format!("it_link_{}", col.id.simple());
+                sqlx::query(AssertSqlSafe(format!(
+                    "ALTER TABLE {} ADD CONSTRAINT {constraint} FOREIGN KEY (tenant_id,{column})
+                    REFERENCES {} (tenant_id,id) ON DELETE RESTRICT",
+                    schema.relation, target.relation
+                )))
+                .execute(&mut **tx)
+                .await?;
+                sqlx::query(AssertSqlSafe(format!("CREATE INDEX {constraint} ON {} (tenant_id,{column},row_position,id) WHERE {column} IS NOT NULL",schema.relation)))
+                    .execute(&mut **tx).await?;
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn add_column(

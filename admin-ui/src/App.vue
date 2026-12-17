@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { defineAsyncComponent, ref, watch } from 'vue'
+import { Sparkles } from '@lucide/vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 import AppHeader from '@/components/AppHeader.vue'
 import ConfirmHost from '@/components/ConfirmHost.vue'
 import NotificationHost from '@/components/NotificationHost.vue'
 import { Button } from '@/components/ui/button'
+import { provideAppAssistant } from '@/composables/useAppAssistant'
+import { guideDestination } from '@/help/topics'
 import { provideQuickActions } from '@/composables/useQuickActions'
 import { provideGuide } from '@/help/useGuide'
 import { useAuthStore } from '@/stores/auth'
@@ -13,6 +16,11 @@ import { useAuthStore } from '@/stores/auth'
 const GuideDialog = defineAsyncComponent(() => import('@/help/GuideDialog.vue'))
 const route = useRoute()
 const auth = useAuthStore()
+const { available, openEditor } = provideAppAssistant()
+const AssistantPanel = defineAsyncComponent(() => import('@/flow/AssistantPanel.vue'))
+const asking = ref(false)
+const topic = computed(() => route.meta.help ?? guideDestination(route.params.topic, route.hash)?.topic ?? 'home')
+watch([() => route.path, available, topic], () => { asking.value = false })
 provideQuickActions()
 const { current, close } = provideGuide()
 const guideUsed = ref(false)
@@ -30,6 +38,23 @@ watch(() => auth.tenantContextStale, (stale) => {
     <AppHeader
       v-if="!auth.needsTenantSelection"
       :inert="auth.tenantContextStale"
+    >
+      <Button
+        v-if="available && (route.name !== 'flow' || openEditor)"
+        variant="ghost"
+        size="icon-sm"
+        title="Flow assistant"
+        aria-label="Flow assistant"
+        aria-haspopup="dialog"
+        @click="openEditor ? openEditor() : asking = true"
+      >
+        <Sparkles />
+      </Button>
+    </AppHeader>
+    <AssistantPanel
+      v-if="available && asking && route.name !== 'flow'"
+      v-model:open="asking"
+      :context="{ topic }"
     />
     <div
       v-if="auth.tenantContextStale"

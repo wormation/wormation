@@ -160,6 +160,7 @@ pub async fn prune(pool: &PgPool) -> Result<Option<u64>> {
     sqlx::query(
         "DELETE FROM webhook_listeners WHERE id IN (
         SELECT id FROM webhook_listeners WHERE expires_at < now()
+        AND NOT EXISTS (SELECT FROM recovery_gates g WHERE g.subject=webhook_listeners.tenant_id AND g.deadline>statement_timestamp())
         ORDER BY expires_at LIMIT $1 FOR UPDATE SKIP LOCKED
     )",
     )
@@ -169,6 +170,7 @@ pub async fn prune(pool: &PgPool) -> Result<Option<u64>> {
     sqlx::query(
         "UPDATE runs SET response = NULL WHERE id IN (
         SELECT id FROM runs WHERE response IS NOT NULL AND response_until < now()
+        AND NOT EXISTS (SELECT FROM recovery_gates g WHERE g.subject=runs.tenant_id AND g.deadline>statement_timestamp())
         ORDER BY response_until LIMIT $1 FOR UPDATE SKIP LOCKED
     )",
     )
@@ -179,7 +181,9 @@ pub async fn prune(pool: &PgPool) -> Result<Option<u64>> {
     sqlx::query(
         "WITH expired AS (
             SELECT tenant_id, id FROM workflow_conversations
-            WHERE expires_at <= now() ORDER BY expires_at LIMIT $1 FOR UPDATE SKIP LOCKED
+            WHERE expires_at <= now()
+              AND NOT EXISTS (SELECT FROM recovery_gates g WHERE g.subject=workflow_conversations.tenant_id AND g.deadline>statement_timestamp())
+            ORDER BY expires_at LIMIT $1 FOR UPDATE SKIP LOCKED
          )
          DELETE FROM workflow_conversations c USING expired e
          WHERE c.tenant_id = e.tenant_id AND c.id = e.id",
@@ -194,6 +198,7 @@ pub async fn prune(pool: &PgPool) -> Result<Option<u64>> {
             sqlx::query(
                 "WITH pending AS (
                 SELECT tenant_id,id FROM runs WHERE status IN ('succeeded','failed','cancelled')
+                AND NOT EXISTS (SELECT FROM recovery_gates g WHERE g.subject=runs.tenant_id AND g.deadline>statement_timestamp())
                 AND snapshot_bytes IS NULL ORDER BY tenant_id,id LIMIT $1 FOR UPDATE SKIP LOCKED
             ) UPDATE runs r SET snapshot_bytes=snapshot_size(r)
               FROM pending p WHERE r.tenant_id=p.tenant_id AND r.id=p.id",

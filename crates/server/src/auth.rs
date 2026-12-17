@@ -39,6 +39,18 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.TeamService/SwitchTenant"
         | "/wormation.v1.TeamService/AcceptInvitation" => session,
         "/wormation.v1.TeamService/CreateTenant"
+        | "/wormation.v1.TeamService/StartTenantBackup"
+        | "/wormation.v1.TeamService/PreviewTenantDeletion"
+        | "/wormation.v1.TeamService/PrepareTenantDeletion"
+        | "/wormation.v1.TeamService/ConfirmTenantDeletion"
+        | "/wormation.v1.TeamService/GetRecoveryOperation"
+        | "/wormation.v1.TeamService/CancelRecoveryOperation"
+        | "/wormation.v1.TeamService/ListTenantBackups"
+        | "/wormation.v1.TeamService/DownloadTenantBackup"
+        | "/wormation.v1.TeamService/UploadTenantBackup"
+        | "/wormation.v1.TeamService/ValidateTenantBackup"
+        | "/wormation.v1.TeamService/ConfirmTenantRestore"
+        | "/wormation.v1.TeamService/ActivateRestoredTenant"
         | "/wormation.v1.TeamService/GetAuthentication"
         | "/wormation.v1.TeamService/ConfigureAuthentication"
         | "/wormation.v1.TeamService/ListInstallationTenants"
@@ -129,6 +141,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
                 && scoped(Scope::RunsExecute)
         }
         "/wormation.v1.CredentialService/BeginDatabaseCatalog"
+        | "/wormation.v1.CredentialService/BrowseRemoteDirectory"
         | "/wormation.v1.CredentialService/GetDatabaseCatalog" => {
             session && scoped(Scope::CredentialsRead) && scoped(Scope::FlowsWrite)
         }
@@ -139,6 +152,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.FlowService/ListFlowSubflows"
         | "/wormation.v1.FlowService/ListFlowIconChoices"
         | "/wormation.v1.FlowService/GetFlow"
+        | "/wormation.v1.FlowService/ReviewPluginUpgrade"
         | "/wormation.v1.FlowService/WatchFlow"
         | "/wormation.v1.FlowService/GetFlowTriggers"
         | "/wormation.v1.FlowService/PreviewFlowPurge"
@@ -238,6 +252,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         "/wormation.v1.PluginService/GetServerInfo" => session || scoped(Scope::FlowsRead),
         "/wormation.v1.PluginService/ListDevPlugins"
         | "/wormation.v1.PluginService/LinkDevPlugin"
+        | "/wormation.v1.PluginService/BrowseDevPluginDirectories"
         | "/wormation.v1.PluginService/UnlinkDevPlugin"
         | "/wormation.v1.PluginService/ReloadDevPlugin"
         | "/wormation.v1.PluginService/SearchPlugins"
@@ -587,6 +602,7 @@ mod tests {
     fn database_catalog_requires_an_editor_session() {
         let paths = [
             "/wormation.v1.CredentialService/BeginDatabaseCatalog",
+            "/wormation.v1.CredentialService/BrowseRemoteDirectory",
             "/wormation.v1.CredentialService/GetDatabaseCatalog",
         ];
         let mut principal = Principal {
@@ -639,6 +655,18 @@ mod tests {
     fn installation_operations_require_an_installation_admin_session() {
         let paths = [
             "/wormation.v1.TeamService/CreateTenant",
+            "/wormation.v1.TeamService/StartTenantBackup",
+            "/wormation.v1.TeamService/PreviewTenantDeletion",
+            "/wormation.v1.TeamService/PrepareTenantDeletion",
+            "/wormation.v1.TeamService/ConfirmTenantDeletion",
+            "/wormation.v1.TeamService/GetRecoveryOperation",
+            "/wormation.v1.TeamService/CancelRecoveryOperation",
+            "/wormation.v1.TeamService/ListTenantBackups",
+            "/wormation.v1.TeamService/DownloadTenantBackup",
+            "/wormation.v1.TeamService/UploadTenantBackup",
+            "/wormation.v1.TeamService/ValidateTenantBackup",
+            "/wormation.v1.TeamService/ConfirmTenantRestore",
+            "/wormation.v1.TeamService/ActivateRestoredTenant",
             "/wormation.v1.TeamService/GetAuthentication",
             "/wormation.v1.TeamService/ConfigureAuthentication",
             "/wormation.v1.TeamService/ListInstallationTenants",
@@ -699,6 +727,7 @@ mod tests {
     fn tenant_profile_and_credential_changes_require_admin_sessions() {
         let paths = [
             "/wormation.v1.PluginService/LinkDevPlugin",
+            "/wormation.v1.PluginService/BrowseDevPluginDirectories",
             "/wormation.v1.PluginService/ReloadDevPlugin",
             "/wormation.v1.PluginService/UnlinkDevPlugin",
             "/wormation.v1.PluginService/ListDevPlugins",

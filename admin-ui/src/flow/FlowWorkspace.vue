@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { clone, create, fromJsonString, toJsonString } from '@bufbuild/protobuf'
 import { Background, type Connection, ConnectionLineType, Controls, type Edge, type EdgeMouseEvent, type FinalConnectionState, type FitViewOptions, MiniMap, type Node, type NodeMouseEvent, type OnBeforeDelete, PanOnScrollMode, SelectionMode, VueFlow, useConnection, useVueFlow, useVueFlowStore } from '@xyflow/vue'
-import { Archive, ArrowDown, ArrowLeft, ArrowRight, Bug, ChevronDown, CircleHelp, FileClock, FileJson, History, Info, Play, Save, Search, Settings, Sparkles, Square, StickyNote, TriangleAlert } from '@lucide/vue'
+import { Archive, ArrowDown, ArrowLeft, ArrowRight, Bug, ChevronDown, CircleHelp, FileClock, FileJson, History, Info, Play, Save, Search, Settings, Square, StickyNote, TriangleAlert } from '@lucide/vue'
 import { useElementBounding, useEventListener, useWindowSize } from '@vueuse/core'
 import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger, ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuPortal, ContextMenuRoot, ContextMenuTrigger } from 'reka-ui'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, provide, reactive, ref, shallowRef, useId, watch, watchEffect } from 'vue'
@@ -16,7 +16,9 @@ import EnvironmentSelect from '@/components/EnvironmentSelect.vue'
 import IconPicker from '@/components/IconPicker.vue'
 import RetentionPolicy from '@/components/RetentionPolicy.vue'
 import JsonTextarea from '@/components/JsonTextarea.vue'
-import { assistantClient, credentialClient, errorMessage, flowClient, loadFlowIconChoices, packageClient, runClient, versionClient } from '@/api/client'
+import { errorMessage, flowClient, loadFlowIconChoices, packageClient, runClient, versionClient } from '@/api/client'
+import PluginUpgradeReview from './PluginUpgradeReview.vue'
+import { useAppAssistant } from '@/composables/useAppAssistant'
 import { notifyError } from '@/lib/errorNotifications'
 import SimpleSelect from '@/components/SimpleSelect.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
@@ -214,20 +216,14 @@ const batching = ref(false)
 const AssistantPanel = defineAsyncComponent(() => import('./AssistantPanel.vue'))
 const assistantOpen = ref(false)
 const assistantEntry = ref<AssistantEntry>()
-const assistantAvailable = ref(false)
-watch([() => auth.user?.tenantId, () => auth.editor], async ([tenant, editor], _, cleanup) => {
-  assistantAvailable.value = false
-  if (!tenant || !editor) return
-  const controller = new AbortController()
-  const { signal } = controller
-  cleanup(() => controller.abort())
-  try {
-    const { settings } = await assistantClient.getAssistantSettings({}, { signal })
-    if (!signal.aborted) assistantAvailable.value = settings?.enabled === true
-  } catch {
-    // Keep assistant actions hidden until the tenant's settings can be read.
-  }
-}, { immediate: true })
+const { available: assistantAvailable, openEditor } = useAppAssistant()
+onMounted(() => {
+  openEditor.value = () => openAssistant({
+    purpose: readonly.value ? AssistantPurpose.EXPLAIN : AssistantPurpose.EDIT,
+    nodeId: selectedId.value,
+  })
+})
+onUnmounted(() => { openEditor.value = undefined })
 const flowSettings = ref(create(FlowSettingsSchema))
 provide(editorEnvironment, computed(() => flowSettings.value.environment))
 const pendingSettings = ref(create(FlowSettingsSchema))
@@ -1583,14 +1579,23 @@ const pluginVersions = computed(() => {
   })
 })
 
+const upgradeSelection = ref<{ id?: string, target?: string }>()
+function upgradeDraft() {
+  const flow = draft()
+  flow.draftVersion = draftVersion.value
+  return flow
+}
 async function upgradeBehavior(pluginType?: string, samples: unknown[] = []) {
   const node = selected.value
   const data = node?.data
   if (!node || !data || readonly.value || paused.value || runBusy.value) return
-  const release = pluginVersions.value.find(v => v.type === pluginType)
-  const target = store.typeMap.get(release?.type ?? data.type)
+  if (pluginType) {
+    upgradeSelection.value = { id: node.id, target: pluginType }
+    return
+  }
+  const target = store.typeMap.get(data.type)
   const version = target?.behaviorVersion
-  if (!target || (!release && (!version || !store.resolve(data)?.deprecated))) return
+  if (!target || !version || !store.resolve(data)?.deprecated) return
   const migrateLog = data.type === 'core.log' && version === 2
   const mapping = data.type === 'core.mapFields' && version === 2
   const config = migrateLog ? { ...data.config, includeItems: true } : mapping ? { ...data.config, version: 2 } : data.config
@@ -1607,22 +1612,13 @@ async function upgradeBehavior(pluginType?: string, samples: unknown[] = []) {
     }
   }
   const accepted = await confirm({
-    title: release ? `Switch ${target.displayName} to v${release.version}?` : `Upgrade ${target.displayName} to v${version}?`,
+    title: `Upgrade ${target.displayName} to v${version}?`,
     message: (migrateLog ? 'Set Include item contents to on to preserve debug logging.' : preview || 'Keep the current configuration.')
       + ' This changes only the draft. Test it before publishing or use Undo to revert.',
     confirmLabel: 'Upgrade draft',
   })
   if (!accepted || selected.value?.data !== data || readonly.value || runBusy.value) return
   try {
-    if (release && config.credential) {
-      const { credentials } = await credentialClient.listCredentials({})
-      const credential = credentials.find(c => c.id === config.credential)
-      const types = target.credentials.find(c => c.field === 'credential')?.types
-      if (!credential?.linkedPluginTypes.some(t => types?.includes(t))) {
-        notifyError('Approve reuse in Manage capabilities or select a compatible credential before switching')
-        return
-      }
-    }
     const ports = await flowClient.inspectNodePorts({ type: target.type, behaviorVersion: version, configJson: JSON.stringify(config) })
     if (selected.value?.data !== data || readonly.value || runBusy.value) return
     const outputs = outputPorts(target, config, data.settings, ports.outputs)
@@ -2710,16 +2706,6 @@ async function copyLocal() {
           <Square /> Stop
         </Button>
         <Button
-          v-if="assistantAvailable"
-          title="Flow assistant"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Flow assistant"
-          @click="openAssistant({ purpose: readonly ? AssistantPurpose.EXPLAIN : AssistantPurpose.EDIT, nodeId: selectedId })"
-        >
-          <Sparkles />
-        </Button>
-        <Button
           title="Search canvas (Ctrl/⌘+Shift+F)"
           aria-label="Search canvas"
           size="icon-sm"
@@ -2737,6 +2723,15 @@ async function copyLocal() {
           @click="showExecutions = true"
         >
           <History />
+        </Button>
+        <Button
+          v-if="!readonly && !packageName && nodes.some(n => n.data?.type.startsWith('tenantpkg.'))"
+          variant="outline"
+          size="sm"
+          :disabled="!!paused || runBusy || saving || !canWrite"
+          @click="upgradeSelection = {}"
+        >
+          Review plugin upgrades
         </Button>
         <Button
           v-if="readonly && !packageName"
@@ -3538,11 +3533,7 @@ async function copyLocal() {
     <AssistantPanel
       v-if="assistantAvailable && assistantEntry"
       v-model:open="assistantOpen"
-      :draft="draft"
-      :apply-draft="applyAssistantDraft"
-      :entry="assistantEntry"
-      :readonly="readonly"
-      :run-id="run.runId"
+      :context="{ draft, applyDraft: applyAssistantDraft, entry: assistantEntry, readonly, runId: run.runId }"
       @trace="showTraceEvidence"
     />
 
@@ -3573,6 +3564,15 @@ async function copyLocal() {
       @deleted="onRunDeleted"
     />
 
+    <PluginUpgradeReview
+      v-if="upgradeSelection"
+      :initial="upgradeSelection"
+      :draft="upgradeDraft"
+      :blocked="readonly || !!paused || runBusy || saving || !canWrite"
+      :assistant="assistantAvailable"
+      :apply="applyAssistantDraft"
+      @close="upgradeSelection = undefined"
+    />
     <Dialog v-model:open="showSearch">
       <DialogContent>
         <DialogHeader>

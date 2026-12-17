@@ -239,7 +239,7 @@ async function activate(enabled: boolean) {
     })
     editOpen.value = false
     if (plugin.credentialProvider) toast.success('Provider approvals saved.')
-    else if (justInstalled.value) toast.success(`${plugin.package} enabled. Its nodes are available in the palette.`)
+    else if (enabled) toast.success(`${plugin.package} enabled. Existing nodes stay pinned. Choose Review plugin upgrades in the flow editor.`)
   })
 }
 

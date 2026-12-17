@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import { errorMessage, teamClient } from '@/api/client'
 import TenantAvatar from '@/components/TenantAvatar.vue'
+import TenantRecovery from './TenantRecovery.vue'
 import TenantMetadataFields from '@/components/TenantMetadataFields.vue'
 import { tenantSearchText } from '@/lib/tenantLogos'
 import { notifyError } from '@/lib/errorNotifications'
@@ -15,6 +16,7 @@ import type { InstallationTenant } from '@/gen/wormation/v1/team_pb'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
+const recovery = ref<InstanceType<typeof TenantRecovery>>()
 const controller = new AbortController()
 const tenants = ref<InstallationTenant[]>([])
 const filter = ref('')
@@ -155,6 +157,10 @@ onUnmounted(() => controller.abort())
       </p>
     </section>
 
+    <TenantRecovery
+      ref="recovery"
+      @restored="load"
+    />
     <p
       v-if="loading"
       role="status"
@@ -272,6 +278,26 @@ onUnmounted(() => controller.abort())
                   v-else
                   class="text-sm text-muted-foreground"
                 >Unavailable</span>
+                <Button
+                  class="ml-2"
+                  size="sm"
+                  variant="outline"
+                  :disabled="recovery?.busy"
+                  :aria-label="`Back up ${tenant.name}`"
+                  @click="recovery?.select(tenant)"
+                >
+                  Back up
+                </Button>
+                <Button
+                  class="ml-2 text-destructive"
+                  size="sm"
+                  variant="outline"
+                  :disabled="recovery?.busy"
+                  :aria-label="`Delete tenant ${tenant.name}`"
+                  @click="recovery?.reviewDeletion(tenant.id)"
+                >
+                  Delete tenant…
+                </Button>
               </TableCell>
             </TableRow>
             <TableEmpty

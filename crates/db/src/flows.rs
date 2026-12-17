@@ -211,7 +211,7 @@ pub async fn save_in(
     Ok(Some(saved))
 }
 
-pub(crate) async fn lock_credentials(
+pub async fn lock_credentials(
     tx: &mut Transaction<'_, Postgres>,
     tenant: Uuid,
     references: &[Reference],

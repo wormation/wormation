@@ -17,6 +17,7 @@ releaseTestTenants('assistant-settings')
 test('configure the tenant assistant, use the chosen model, and disable it', async ({ page, browser, baseURL }) => {
   test.setTimeout(60000)
   if (!baseURL) throw new Error('Missing test base URL')
+  let guideRequest = ''
   const provider = createServer(async (request, response) => {
     if (request.method === 'GET' && request.url === '/v1/models') {
       response.writeHead(200, { 'Content-Type': 'application/json' })
@@ -41,7 +42,9 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
         success: '#005511', info: '#223355', warning: '#663300', destructive: '#cc0011',
       },
     }
-    const content = raw.includes('broken palette') ? '{"tokens":{}}'
+    if (raw.includes('How do I test a connection?')) guideRequest = raw
+    const content = raw.includes('How do I test a connection?') ? 'Check the tenant allowlist.'
+      : raw.includes('broken palette') ? '{"tokens":{}}'
       : raw.includes('Forest palette') ? JSON.stringify(palette) : '{"answer":"Budget model reply"}'
     response.end(JSON.stringify({ choices: [{ message: { content } }], usage: { prompt_tokens: 8, completion_tokens: 4 } }))
   })
@@ -106,11 +109,33 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
       headers: { Authorization: `Bearer ${originalTenant.token}` },
     })).settings?.enabled).toBe(false)
 
+    const assistantButton = page.getByRole('button', { name: 'Flow assistant', exact: true })
+    await expect(assistantButton).toBeVisible()
+    const mixed = assistant.chat({ draft: flow, purpose: AssistantPurpose.GUIDE, prompt: 'Test', guideText: 'Help' }, caller)
+    await expect(mixed[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: Code.InvalidArgument })
+    const mixedUpgrade = assistant.chat({
+      purpose: AssistantPurpose.GUIDE, prompt: 'Test', guideText: 'Help',
+      upgrades: [{ nodeId: 'private-node', source: 'old', target: 'new' }],
+    }, caller)
+    await expect(mixedUpgrade[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: Code.InvalidArgument })
+    await page.goto('/credentials?filter=private-query-sentinel')
+    await assistantButton.click()
+    const panel = page.getByRole('dialog', { name: 'Flow assistant' })
+    await expect(panel.getByText('User Guide · Credentials')).toBeVisible()
+    await panel.getByRole('textbox').fill('How do I test a connection?')
+    await panel.getByRole('button', { name: 'Ask assistant' }).click()
+    await expect(panel.getByText('Check the tenant allowlist.')).toBeVisible()
+    expect(guideRequest).toContain('Test a private plugin connection')
+    expect(guideRequest).not.toContain('private-query-sentinel')
+    expect(guideRequest).not.toContain('Assistant test provider')
+    await expect(panel.getByRole('button', { name: 'Apply to draft' })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(panel).toBeHidden()
     const flowUrl = `/flows/${flow.id}`
     await page.goto(flowUrl)
-    const assistantButton = page.getByRole('button', { name: 'Flow assistant', exact: true })
     await expect(assistantButton).toHaveText('')
     await assistantButton.click()
+    await expect(panel.getByText('Check the tenant allowlist.')).toHaveCount(0)
     await page.getByRole('dialog', { name: 'Flow assistant' }).getByRole('combobox').click()
     await page.getByRole('option', { name: 'Write an expression' }).click()
     await page.getByRole('textbox', { name: 'Message to assistant' }).fill('Help me write an expression')

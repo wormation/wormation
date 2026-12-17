@@ -5,6 +5,74 @@ A PostgreSQL backup restores workflow definitions, published versions,
 credentials, trigger state, internal tables, and execution history together. A flow bundle is
 for moving flows between environments; it cannot recover an installation.
 
+== Back up one tenant
+
+Upgrade every server and worker before configuring tenant recovery. Drain old
+writers and pause external event sources. Use a private, persistent shared
+filesystem for all servers. Keep recovery keys outside this filesystem.
+
+[source,shell]
+----
+umask 077
+mkdir -m 700 /srv/wormation-backups
+openssl rand -hex 32 > /secure/tenant-recovery.key
+export WORMATION_BACKUP_DIR=/srv/wormation-backups
+export WORMATION_BACKUP_KEY_FILE=/secure/tenant-recovery.key
+----
+
+Generate the key once. Escrow it and the matching worker credential keys
+separately. Mount the recovery key read-only on each server. A new key will not
+open old backups. Never put keys in a workflow, a backup directory or an issue.
+
+. Sign in as an installation administrator. In *Admin settings → Tenants*,
+  choose *Back up* next to the source. Finish queued runs and outstanding jobs
+  first. The write freeze expires after 15 minutes; a cancelled or expired
+  operation cannot publish a receipt.
+. Select *Download backup* after verification. Save the SHA-256 separately.
+  The server retains its copy for seven days. Downloads over 128 MiB require
+  a browser with the File System Access save picker on a secure origin.
+. Keep the file and test recovery on an isolated installation of the same
+  release. Recovery accepts up to 8 GiB, five million records and 64 MiB per
+  encoded record. Transfers use 512 KiB chunks. No compression is applied.
+
+== Delete one tenant
+
+Switch to a different tenant before choosing *Delete tenant…*. Check the UUID
+and slug. The default tenant, the last tenant and tenants referenced by the
+installation sign-in configuration are protected. Pause upstream event sources
+and finish pending work. Preparation freezes writes for up to 60 minutes.
+Incoming events can fail during the freeze. External side effects remain.
+
+The server checks all credentials and flows, including drafts and archived
+flows. If both counts are zero, deletion permanently loses remaining data,
+including internal tables. Make a manual backup beforehand if needed.
+Otherwise preparation creates and verifies a fresh recovery point. Save it
+now or download it from *Backups* within seven days, even after deletion.
+
+Review the receipt or skip warning. Type the exact slug and click
+*Permanently delete tenant*. Confirmation expires after ten minutes.
+Closing the browser does not confirm. Return with the same session to resume
+or cancel. If preparation fails, check storage, keys and outstanding work
+before starting again. Recovery creates a new tenant; it never reactivates
+old endpoints. Database-backed files are removed with their tenant.
+
+== Restore one tenant
+
+. Start with external ingress blocked. Configure the matching key and private
+  staging directory. Select *Restore from file*. Uploads expire after one hour.
+  Review the source, record counts, credential key IDs and proposed owner.
+. Enter an unused slug and name, validate, then choose *Restore as new tenant*.
+  The current administrator becomes owner. No accounts, sessions, invitations,
+  pending work or API tokens are restored. Memberships and endpoint bindings
+  are retained for review; they grant no access.
+. Start workers with the matching credential keys so they can rebind encrypted
+  fields to the new tenant. Refresh the backup list to check outstanding keys.
+  Review the source membership list before reinviting users. Review secret
+  managers, provider links, network policies and plugin approvals separately.
+. Type the new slug and select *Enable execution*. Run a controlled test
+  against a disposable destination before republishing flows. Issue new
+  endpoints and reconnect external event sources only after verification.
+
 == Take a backup
 
 . Record the application release or image digest, PostgreSQL major version,

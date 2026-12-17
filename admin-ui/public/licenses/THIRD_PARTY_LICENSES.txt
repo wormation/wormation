@@ -21,13 +21,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-Wormation 0.34.0 — third-party notices
+Wormation 0.35.0 — third-party notices
 Retain notices and license terms when redistributing. See component source links for MPL-2.0 files.
 Third-party product names and marks belong to their respective owners. Use does not imply endorsement.
 
 Component | License | Shipped in | Text ID
 Lucide Icons & Feather Icons 1.89.0 | ISC AND MIT | admin-ui | text-b495047bd93a9b06
-Wormation brand icons and emoji catalog 0.34.0 | MIT | admin-ui | text-2ae5d2f567cbeafa
+Wormation brand icons and emoji catalog 0.35.0 | MIT | admin-ui | text-2ae5d2f567cbeafa
 shadcn-vue vendored | MIT | admin-ui | text-69f84f4ad77be299
 @bufbuild/protobuf 2.17.0 | (Apache-2.0 AND BSD-3-Clause) | admin-ui | text-0acf7c4af2e05265
 @codemirror/autocomplete 6.20.4 | MIT | admin-ui | text-05c6130cda97e760
@@ -53,6 +53,7 @@ shadcn-vue vendored | MIT | admin-ui | text-69f84f4ad77be299
 @lezer/lr 1.4.13 | MIT | admin-ui | text-568902fb66eaf1f1
 @lucide/vue 1.89.0 | ISC | admin-ui | text-b495047bd93a9b06
 @marijn/find-cluster-break 1.0.4 | MIT | admin-ui | text-9360b00fdd091f05
+@noble/hashes 2.0.1 | MIT | admin-ui | text-4f221aee6e072336
 @tiptap/core 3.35.2 | MIT | admin-ui | text-c96e5ecb55ac5931
 @tiptap/extension-blockquote 3.35.2 | MIT | admin-ui | text-c96e5ecb55ac5931
 @tiptap/extension-bold 3.35.2 | MIT | admin-ui | text-c96e5ecb55ac5931
@@ -720,7 +721,7 @@ asset:Lucide Icons & Feather Icons@1.89.0
 Copyright (c) 2026 Lucide Icons and Contributors
 https://github.com/lucide-icons/lucide
 
-asset:Wormation brand icons and emoji catalog@0.34.0
+asset:Wormation brand icons and emoji catalog@0.35.0
 Copyright (c) 2026 Christian Münch
 Third-party product names and marks belong to their respective owners. Use does not imply endorsement. airtable.svg, discord.svg, forgejo.svg, github.svg, gitlab.svg, gmail.svg, google-sheets.svg, graphql.svg, kafka.svg, mqtt.svg, mysql.svg, notion.svg, postgresql.svg, redis.svg, s3.svg, slack.svg, telegram.svg
 
@@ -823,6 +824,10 @@ https://github.com/lucide-icons/lucide
 npm:@marijn/find-cluster-break@1.0.4
 Copyright (C) 2024 by Marijn Haverbeke <marijn@haverbeke.berlin>
 https://code.haverbeke.berlin/marijn/find-cluster-break
+
+npm:@noble/hashes@2.0.1
+Copyright (c) 2022 Paul Miller (https://paulmillr.com)
+https://github.com/paulmillr/noble-hashes
 
 npm:@tiptap/core@3.35.2
 Copyright (c) 2025, Tiptap GmbH
@@ -23481,6 +23486,29 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
+
+text-4f221aee6e072336
+The MIT License (MIT)
+
+Copyright (c) 2022 Paul Miller (https://paulmillr.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the “Software”), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 text-500d6bc35e93b68e
 Copyright (c) 2022 by redis-rs contributors

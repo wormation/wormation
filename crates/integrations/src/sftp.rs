@@ -177,7 +177,7 @@ async fn connect(credential: &Resolved) -> Result<(client::Handle<HostKey>, Sftp
     .map_err(|_| "SFTP connection timed out")?
 }
 
-pub(super) async fn subsystem(ssh: &client::Handle<HostKey>) -> Result<SftpSession, String> {
+async fn channel(ssh: &client::Handle<HostKey>) -> Result<russh::Channel<client::Msg>, String> {
     let channel = ssh
         .channel_open_session()
         .await
@@ -186,9 +186,119 @@ pub(super) async fn subsystem(ssh: &client::Handle<HostKey>) -> Result<SftpSessi
         .request_subsystem(true, "sftp")
         .await
         .map_err(|error| error.to_string())?;
-    SftpSession::new(channel.into_stream())
+    Ok(channel)
+}
+
+pub(super) async fn subsystem(ssh: &client::Handle<HostKey>) -> Result<SftpSession, String> {
+    SftpSession::new(channel(ssh).await?.into_stream())
         .await
         .map_err(|error| error.to_string())
+}
+
+/// Bound the scan at the protocol level: SftpSession::read_dir collects the
+/// entire remote directory before returning an iterator.
+pub async fn browse_remote(
+    target: &Resolved,
+    jump: Option<&Resolved>,
+    path: &str,
+    include_files: bool,
+) -> Result<wormation_db::remote_directories::Listing, &'static str> {
+    use russh_sftp::{
+        client::{RawSftpSession, error::Error},
+        protocol::StatusCode,
+    };
+    use wormation_db::remote_directories::Listing;
+    const FAILED: &str =
+        "Cannot list directory. Check SFTP support and access, or enter a path manually.";
+    const LIMIT: &str = "Directory too large. Enter a path manually.";
+    let via = match jump {
+        Some(login) => Some(
+            authenticate_pinned(login)
+                .await
+                .map_err(|_| "Check jump host login and pinned key.")?,
+        ),
+        None => None,
+    };
+    let ssh = authenticate_via(target, via.as_ref())
+        .await
+        .map_err(|_| "Check target login and pinned key.")?;
+    let session = RawSftpSession::new(channel(&ssh).await.map_err(|_| FAILED)?.into_stream());
+    session.init().await.map_err(|_| FAILED)?;
+    let canonical = session
+        .realpath(if path.is_empty() { "." } else { path })
+        .await
+        .map_err(|_| FAILED)?;
+    let current = std::str::from_utf8(canonical.files.first().ok_or(FAILED)?.filename.as_bytes())
+        .map_err(|_| FAILED)?;
+    if !current.starts_with('/')
+        || current.len() > 4096
+        || current.contains('\0')
+        || current.split('/').any(|p| matches!(p, "." | ".."))
+    {
+        return Err(FAILED);
+    }
+    let current = current.trim_end_matches('/');
+    let current = if current.is_empty() { "/" } else { current };
+    let ancestors = current
+        .match_indices('/')
+        .filter_map(|(i, _)| {
+            if current == "/" {
+                None
+            } else {
+                Some(current[..i.max(1)].to_owned())
+            }
+        })
+        .collect();
+    let handle = session.opendir(current).await.map_err(|_| FAILED)?.handle;
+    let mut directories = Vec::new();
+    let mut files = Vec::new();
+    let mut count = 0;
+    let mut bytes = 0;
+    loop {
+        let batch = match session.readdir(handle.clone()).await {
+            Ok(page) if !page.files.is_empty() => page.files,
+            Err(Error::Status(status)) if status.status_code == StatusCode::Eof => break,
+            _ => return Err(FAILED),
+        };
+        for file in batch {
+            let Ok(name) = std::str::from_utf8(file.filename.as_bytes()) else {
+                return Err(FAILED);
+            };
+            if matches!(name, "." | "..") {
+                continue;
+            }
+            count += 1;
+            if count > 1000 {
+                return Err("More than 1,000 entries. Enter the path manually.");
+            }
+            let kind = file.attrs.file_type();
+            if name.is_empty()
+                || name.contains(['/', '\0'])
+                || !(kind.is_dir() || include_files && kind.is_file())
+            {
+                continue;
+            }
+            bytes += current.len() + name.len() + 1;
+            if bytes > 512 * 1024 {
+                return Err(LIMIT);
+            }
+            let entries = if kind.is_dir() {
+                &mut directories
+            } else {
+                &mut files
+            };
+            entries.push(format!("{}/{name}", current.trim_end_matches('/')));
+        }
+    }
+    session.close(handle).await.map_err(|_| FAILED)?;
+    directories.sort();
+    files.sort();
+    Ok(Listing {
+        path: current.into(),
+        ancestors,
+        directories,
+        files: include_files.then_some(files),
+    })
 }
 
 pub async fn test(credential: &Resolved) -> Result<super::ConnectionTest, String> {

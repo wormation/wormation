@@ -849,6 +849,9 @@ async fn prune_execution_history(pool: PgPool) {
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
+        if let Err(err) = wormation_recovery::snapshot::expire(&pool).await {
+            tracing::warn!(%err,"tenant recovery cleanup failed");
+        }
         if let Err(err) =
             wormation_db::workflow_state::prune_expired(&pool, retention::BATCH_SIZE).await
         {
