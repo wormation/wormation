@@ -3,7 +3,7 @@
 
 `integration.gitlab` — Calls the service API using an origin-bound HTTP credential.
 
-Availability:: Built-in
+Availability:: Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_forge_actions[GitLab plugin].
 Credentials:: `credential` (required): gitlabApi, httpBearer, httpBasic, httpHeader, httpQueryKey, oauth2ClientCredentials, oauth2AuthorizationCode
 Inputs:: `main`
 Outputs:: `main`

@@ -18,6 +18,11 @@ for file in sorted(fixtures.glob('*.json')):
                 examples.setdefault(node['type'], (file.name, node.get('config', {})))
 
 availability = {
+    'integration.forgejo': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_forge_actions[Forgejo plugin].',
+    'integration.github': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_forge_actions[GitHub plugin].',
+    'integration.gitlab': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_forge_actions[GitLab plugin].',
+    'integration.sheets': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_google_sheets_and_gmail[Google Sheets plugin].',
+    'integration.gmail': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_google_sheets_and_gmail[Gmail plugin].',
     'integration.googleDrive': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_upload_files_to_google_drive[Google Drive plugin].',
     'integration.telegram': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_telegram[Telegram plugin].',
     'integration.notion': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_notion[Notion plugin].',

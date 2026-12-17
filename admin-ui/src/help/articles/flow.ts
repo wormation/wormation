@@ -446,6 +446,8 @@ export default {
       steps: [
         'Install and enable the official Marketplace version in this tenant. Save your draft, select the existing node, then choose Preview plugin replacement.',
         'For Notion and Slack, confirm the original HTTP credential. For Telegram, select the plugin bot credential. Keep Telegram nodes with query parameters on the built-in version.',
+        'For GitHub, GitLab and Forgejo, confirm the existing API or HTTP credential and check the exact instance and project. The switch leaves inbound triggers in place. Forgejo file downloads also need binary-download.',
+        'For Sheets and Gmail, select a linked Google account for the operation or confirm the original HTTP credential with the http-alternative grant. Check the spreadsheet or mailbox before testing a write.',
         'For Calendar or Drive, authorize a Google provider account and link it to the installed version. Calendar lists need read-only access and writes need edit access. Drive also needs binary-upload. Keep batches over 16 uploads on the built-in node.',
         'Check the destination, account, fields and connections. Apply the reviewed change to the draft, test it and publish separately. To roll back, restore and publish the previous revision. Check the destination before retrying an interrupted write.',
       ],

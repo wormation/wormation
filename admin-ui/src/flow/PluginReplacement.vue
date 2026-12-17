@@ -46,8 +46,10 @@ async function review(hash?: string) {
     }
     const { credentials } = await credentialClient.listCredentials({})
     if (generation !== current) return
+    const alternative = result.source === 'integration.sheets' || result.source === 'integration.gmail'
     choices.value = credentials.filter(c => result.requiredType.startsWith('plugin:')
       ? c.type === result.requiredType || c.linkedPluginTypes.includes(result.requiredType)
+        || (alternative && c.id === result.previousCredential)
       : c.type === result.requiredType && c.id === result.previousCredential)
     preview.value = result
   } catch (cause) {
@@ -82,7 +84,10 @@ async function review(hash?: string) {
       <p class="break-all">
         {{ preview.source }} v{{ preview.behaviorVersion }} → {{ preview.target }}
       </p>
-      <p v-if="preview.requiredType.startsWith('plugin:')">
+      <p v-if="preview.source === 'integration.sheets' || preview.source === 'integration.gmail'">
+        Confirm the original HTTP credential or choose a linked Google account. Check the account before publishing.
+      </p>
+      <p v-else-if="preview.requiredType.startsWith('plugin:')">
         Replace credential {{ preview.previousCredential }}. Keep all other fields and connections.
       </p>
       <p v-else-if="preview.requiredType">

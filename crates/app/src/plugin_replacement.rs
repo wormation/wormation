@@ -18,6 +18,46 @@ pub struct Release {
 const WP_BEARER: &str = "plugin:69d0704c86752fea4492daa06aa48ba038b2fb2b0ec6fe52c98050efad00cc31";
 pub const RELEASES: &[Release] = &[
     Release {
+        native: "integration.forgejo",
+        target: "tenantpkg.forgejo.forgejo.repository@0.1.0:b7380174f35374221638c2ae81cbfabebc33dd2b51317debd55cca34ff5bd30e",
+        recipe: "http",
+        manifest: "82446cc101a1587aa51cd7c37966deb4302d17dc83122c742149ff188d09bb26",
+        base: "",
+        service_path: true,
+    },
+    Release {
+        native: "integration.gitlab",
+        target: "tenantpkg.gitlab.gitlab.project@0.1.0:6db7c4841ea061021ba808aacdead621ce998eb421ff69203136fbcc06b82ffa",
+        recipe: "http",
+        manifest: "ea1515d05a044a77fb43320c7ea0494a2c85e4945290c93e18dd1a144d205123",
+        base: "https://gitlab.com",
+        service_path: true,
+    },
+    Release {
+        native: "integration.github",
+        target: "tenantpkg.github.github.repository@0.1.0:14ed3d79f54e2196bd03eb3caff548bf21dc5d4b3551d249c4ff4debf97cad03",
+        recipe: "http",
+        manifest: "25af6dcecd41d9af05824b8461423da9f656acd730c6cecf446013c50a8a6fdc",
+        base: "https://api.github.com",
+        service_path: true,
+    },
+    Release {
+        native: "integration.gmail",
+        target: "tenantpkg.gmail.gmail.messages@0.1.0:58c0038d9c889cb03e856f5cf4334394a30a8d2ce068399adad8667d97c34bed",
+        recipe: "plugin:fd6f6ea20b50a2744bac5d54f031e8ed9ca17e5dec7d3490a5b4a1c0e87cdf24",
+        manifest: "1b669c6c044494c259b3da54e8f914890500539bb8c6f6f4cbc0d9ff99fb4472",
+        base: "https://gmail.googleapis.com",
+        service_path: false,
+    },
+    Release {
+        native: "integration.sheets",
+        target: "tenantpkg.google-sheets.sheets.values@0.1.0:bd82874445b8cf51d21da098c1aac3f19d05f106649c74118a014481927e96bf",
+        recipe: "plugin:ead26eb5b0070a27b4133fbd74e453d3712455b5532a9927137da5a506531c03",
+        manifest: "3bdf95e6de8554ae000cf245d7ba1e1041cb049096a22d7fa20a7df16e991acf",
+        base: "https://sheets.googleapis.com",
+        service_path: false,
+    },
+    Release {
         native: "integration.telegram",
         target: "tenantpkg.telegram.telegram.messages@0.1.0:839025f1f69d63ebfe634d1d6bca744b6c6a8a63d66fa056588f2a2b28b91eaf",
         recipe: "plugin:e1e18df73628299a17fe5b0ea1ffa10c7ef99238e0c2daf4e7dcabdcf6e771b8",
@@ -194,11 +234,22 @@ pub async fn review(
         ));
     }
     let wordpress = release.native == "integration.wordpress";
-    let reuse_http = release.recipe == "http";
-    let google = matches!(
-        release.native,
-        "integration.youtube" | "integration.googleCalendar" | "integration.googleDrive"
-    );
+    let forge = match release.native {
+        "integration.gitlab" => Some("gitlabApi"),
+        "integration.github" => Some("githubApi"),
+        "integration.forgejo" => Some("forgejoApi"),
+        _ => None,
+    };
+    let alternative = matches!(release.native, "integration.sheets" | "integration.gmail");
+    let keep_http = alternative
+        && !preview.credential.is_empty()
+        && preview.credential == preview.previous_credential;
+    let reuse_http = release.recipe == "http" || keep_http;
+    let google = (alternative && !keep_http)
+        || matches!(
+            release.native,
+            "integration.youtube" | "integration.googleCalendar" | "integration.googleDrive"
+        );
     if google
         && let Some(native) = registry.get(release.native)
         && let Err(error) = native.check_config(&node.config)
@@ -207,6 +258,26 @@ pub async fn review(
     }
     let operation = node.config["operation"].as_str();
     match release.native {
+        "integration.sheets" => {
+            if operation == Some("append") {
+                preview.required_type = "plugin:eb4c10bc12a3b731cc2c41691c3be92b7dbc5341cb2a5f98adbcb3c38a8cf550";
+            }
+            preview.notes.push("Confirm the spreadsheet, range, query pairs and body expressions. Append defaults to RAW unless valueInputOption is supplied. Preview does not append rows.".into());
+            for key in ["spreadsheet", "range"] {
+                if node.config[key].as_str().is_none_or(|s| s.trim().is_empty()) {
+                    preview.blockers.push(format!("Enter the {key} before switching."));
+                }
+            }
+        }
+        "integration.gmail" => {
+            if operation == Some("send") {
+                preview.required_type = "plugin:d87350f8247d0269a04f271478d0d88cca54dcda10a6ec7c962bd8849dca89e2";
+            }
+            preview.notes.push("Confirm the mailbox, query pairs, message ID and raw message body. Preview does not send mail.".into());
+            if operation == Some("message") && node.config["message"].as_str().is_none_or(|s| s.trim().is_empty()) {
+                preview.blockers.push("Enter the message ID before switching.".into());
+            }
+        }
         "integration.youtube" => {
             let size = node.config["pageSize"].as_u64().unwrap_or(50);
             let pages = node.config["maxPages"].as_u64().unwrap_or(1);
@@ -266,6 +337,31 @@ pub async fn review(
         ));
     }
     let base = base.to_owned();
+    if let Some(api) = forge {
+        if wormation_credentials::forge::root(&base).as_deref() != Some(base.as_str()) {
+            preview
+                .blockers
+                .push("Confirm the exact HTTPS forge base URL.".into());
+        } else {
+            let fields: &[&str] = if api == "gitlabApi" {
+                &["project"]
+            } else {
+                &["owner", "repository"]
+            };
+            if fields
+                .iter()
+                .any(|key| node.config[*key].as_str().is_none_or(str::is_empty))
+            {
+                preview
+                    .blockers
+                    .push("Complete the project or repository fields.".into());
+            }
+            preview.notes.push(format!(
+                "Keep {} at {base}, query pairs, JSON expressions and the existing credential. No trigger or Marketplace settings change.",
+                fields.join(" and ")
+            ));
+        }
+    }
     let public = wordpress && preview.previous_credential.is_empty();
     if public {
         preview.required_type = "";
@@ -316,11 +412,20 @@ pub async fn review(
     if (wordpress && !public) || reuse_http {
         previous = sqlx::query_as::<_, (String, chrono::DateTime<chrono::Utc>)>(
             "SELECT type, updated_at FROM credentials WHERE tenant_id=$1 AND id=$2
-             AND public_meta->>'origin'=$3 FOR SHARE",
+             AND CASE WHEN type=$4 THEN public_meta->>'baseUrl'=$3
+                      ELSE public_meta->>'origin'=$5 END FOR SHARE",
         )
         .bind(tenant)
         .bind(Uuid::parse_str(&preview.previous_credential).ok())
         .bind(&base)
+        .bind(forge)
+        .bind(if forge.is_some() {
+            url::Url::parse(&base)
+                .ok()
+                .map(|url| url.origin().ascii_serialization())
+        } else {
+            Some(base.clone())
+        })
         .fetch_optional(&mut *tx)
         .await?;
         let source_type = previous.as_ref().map(|(kind, _)| kind.as_str());
@@ -328,6 +433,7 @@ pub async fn review(
             if let Some(kind) = wormation_nodes::HTTP_CREDENTIALS
                 .iter()
                 .copied()
+                .chain(forge)
                 .find(|kind| Some(*kind) == source_type)
             {
                 preview.required_type = kind;
@@ -355,12 +461,16 @@ pub async fn review(
     let installation: Option<(Uuid, Vec<String>)> = sqlx::query_as(
         "SELECT installation, approved_hosts FROM plugin_versions WHERE tenant_id=$1 AND enabled
          AND $2=ANY(kinds) AND manifest_hash=decode($3,'hex') AND digest=sha256(component)
-         AND (NOT (operation_requests ? $2) OR
-              coalesce(operation_grants -> $2::text, '[]'::jsonb) @> (operation_requests -> $2::text))
-         AND CASE WHEN $6 THEN
-           ARRAY['accounts.google.com','oauth2.googleapis.com',$7]::text[] <@ approved_hosts
-           ELSE tenant_hosts OR requested_hosts <@ approved_hosts END
-         AND CASE WHEN $5 THEN requests_credential AND allow_credential
+          AND (NOT (operation_requests ? $2) OR
+               coalesce(operation_grants -> $2::text, '[]'::jsonb) @>
+               CASE WHEN $6 THEN (operation_requests -> $2::text) - 'http-alternative'::text
+                    ELSE operation_requests -> $2::text END)
+          AND CASE WHEN $8 THEN $7=ANY(approved_hosts)
+                   WHEN $6 THEN
+            ARRAY['accounts.google.com','oauth2.googleapis.com',$7]::text[] <@ approved_hosts
+            ELSE tenant_hosts OR requested_hosts <@ approved_hosts END
+          AND CASE WHEN $8 THEN (operation_grants -> $2::text) ? 'http-alternative'
+                   WHEN $5 THEN requests_credential AND allow_credential
                   ELSE ($4='' OR $4=ANY(approved_types)) END FOR SHARE",
     )
     .bind(tenant)
@@ -370,11 +480,12 @@ pub async fn review(
     .bind(reuse_http)
     .bind(google)
     .bind(release.base.trim_start_matches("https://"))
+    .bind(keep_http)
     .fetch_optional(&mut *tx)
     .await?;
     if installation.is_none() || registry.get(release.target).is_none() {
         preview.blockers.push(
-            "Install the exact official release and approve its host and credential type.".into(),
+            "Install the exact official release and approve its hosts, credential and required operations.".into(),
         );
     }
     // Lock both approvals and the exact account link. A provider account's
@@ -422,6 +533,14 @@ pub async fn review(
         } else {
             "Select a credential created for this release.".into()
         });
+    }
+    if forge.is_some()
+        && let Some((_, hosts)) = &installation
+        && service_url(&base, Destinations::hosts(hosts), true).is_none()
+    {
+        preview
+            .blockers
+            .push("Approve the exact forge authority and check the API base path.".into());
     }
     if wordpress
         && let Some((_, hosts)) = &installation
