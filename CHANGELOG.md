@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Discord bot plugins can request signed choices and text replies. The host
+  verifies the responder and resumes the waiting run.
+
 ### Changed
 
 - New Notion, Slack, Telegram, Google Drive and Calendar flows use Marketplace packages.
@@ -16,8 +21,6 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
-- Discord bot plugins can request signed choices and text replies. The host
-  verifies the responder and resumes the waiting run.
 - A pinned OAuth consumer can offer an existing HTTP credential at the same
   origin after separate administrator approval for the installed node kind.
 - Plugin administrators can approve a GitHub, GitLab or Forgejo API
