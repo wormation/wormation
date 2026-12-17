@@ -3,7 +3,7 @@
 
 `integration.wordpress` — Read, create and update WordPress posts, pages and users. Find categories and tags.
 
-Availability:: Built-in
+Availability:: Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_wordpress[WordPress plugin].
 Credentials:: `credential` (optional): httpBasic, httpBearer
 Inputs:: `main`
 Outputs:: `main`

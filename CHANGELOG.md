@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- New WordPress flows use the Marketplace package. Draft replacement keeps
+  public reads anonymous and preserves Basic or bearer authentication.
+
 ## [0.30.0] - 2026-12-17
 
 ### Added

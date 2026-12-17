@@ -18,6 +18,7 @@ for file in sorted(fixtures.glob('*.json')):
                 examples.setdefault(node['type'], (file.name, node.get('config', {})))
 
 availability = {
+    'integration.wordpress': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_wordpress[WordPress plugin].',
     'integration.homeAssistant': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_read_home_assistant_entity_state[Home Assistant plugin].',
     'integration.todoist': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_create_and_read_todoist_tasks[Todoist plugin].',
     'integration.nocoDb': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_read_and_write_nocodb_records[NocoDB plugin].',

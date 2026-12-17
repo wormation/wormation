@@ -208,12 +208,27 @@ shows the same decision and actor regardless of where it was recorded.
 
 === WordPress
 
-The *WordPress* node uses a fixed *Site origin*, such as
+For new flows install https://github.com/wormation/plugin-wordpress[wormation/plugin-wordpress]
+from the xref:marketplace:plugins.adoc[Marketplace] on Wormation v0.30.0 or
+later with protocol 0.3 activated. Approve the exact HTTPS authority including
+non-default ports. Import `smoke.json` from the plugin repository, set the site
+URL (including a subdirectory if needed) and send one empty item to list public
+posts. For authenticated requests approve the *WordPress application password*
+or *WordPress bearer token* type and save the exact same URL in the credential.
+Use at most ten inputs with *All pages* or 1,024 with other operations.
+
+The existing native *WordPress* node uses a fixed *Site origin*, such as
 `https://blog.example.com`, with the site's standard REST API at `/wp-json/wp/v2`.
 Enter the origin without a path. Public posts need no credential. For authenticated
 reads, use an *HTTP Basic* credential with the WordPress username and application
 password, or an *HTTP Bearer* credential if the site supports it. The credential
 must use the exact site origin. Redirects are rejected.
+
+*Preview plugin replacement* keeps public reads anonymous. For other nodes,
+select a matching credential of the original authentication type. The preview
+preserves legacy lookups, status and field mappings without contacting the site.
+Keep HTTP sites native. Test and publish separately. Restore and republish
+the native revision to roll back; this cannot undo writes already sent.
 
 *Get all posts* (formerly *Find posts*) optionally filters by *Search* and returns one page per input as
 `{posts, nextPage}`. *Page* starts at 1 and *Page size* defaults to 10 (maximum

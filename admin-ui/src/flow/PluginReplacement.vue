@@ -40,6 +40,10 @@ async function review(hash?: string) {
       emit('saved')
       return
     }
+    if (!result.requiredType) {
+      preview.value = result
+      return
+    }
     const { credentials } = await credentialClient.listCredentials({})
     if (generation !== current) return
     choices.value = credentials.filter(c => c.type === result.requiredType)
@@ -76,8 +80,14 @@ async function review(hash?: string) {
       <p class="break-all">
         {{ preview.source }} v{{ preview.behaviorVersion }} → {{ preview.target }}
       </p>
-      <p>Replace credential {{ preview.previousCredential }}. Keep all other fields and connections.</p>
+      <p v-if="preview.requiredType">
+        Replace credential {{ preview.previousCredential }}. Keep all other fields and connections.
+      </p>
+      <p v-else>
+        Keep this public read anonymous. Keep all fields and connections.
+      </p>
       <select
+        v-if="preview.requiredType"
         v-model="credentialId"
         class="w-full rounded border p-1"
         aria-label="Plugin credential"

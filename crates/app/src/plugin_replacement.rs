@@ -15,7 +15,16 @@ pub struct Release {
     pub service_path: bool,
 }
 
+const WP_BEARER: &str = "plugin:69d0704c86752fea4492daa06aa48ba038b2fb2b0ec6fe52c98050efad00cc31";
 pub const RELEASES: &[Release] = &[
+    Release {
+        native: "integration.wordpress",
+        target: "tenantpkg.wordpress.wordpress.content@0.1.0:7305816c93866f83519edc92fe571ad36cf77e593adf24c9c14f574335679912",
+        recipe: "plugin:91aa5272d91a5946f61ca18ccc1783ba942b724eb1d9341e027e3f46fb4dffbd",
+        manifest: "abf17b0202d35a18248ba8f9f4b62c46acd60962d13c162b4df2a3230bc99cfa",
+        base: "",
+        service_path: true,
+    },
     Release {
         native: "integration.capacities",
         target: "tenantpkg.capacities.capacities.write@0.1.0:30fe77fde82c0cb92cb6aff7f0fb41b936a7d1bcd8b94cc74656b58d43dcf659",
@@ -126,7 +135,11 @@ pub async fn review(
             "only native v1 configurations can be replaced".into(),
         ));
     }
-    let base = match node.config.get("baseUrl") {
+    let wordpress = release.native == "integration.wordpress";
+    let base = match node
+        .config
+        .get(if wordpress { "siteOrigin" } else { "baseUrl" })
+    {
         None => release.base,
         Some(value) => value.as_str().unwrap_or_default().trim_end_matches('/'),
     };
@@ -137,10 +150,39 @@ pub async fn review(
         ));
     }
     let base = base.to_owned();
+    let public = wordpress && preview.previous_credential.is_empty();
+    if public {
+        preview.required_type = "";
+        let operation = node
+            .config
+            .get("operation")
+            .map_or(Some("find"), |v| v.as_str());
+        if !input.credential_id.is_empty()
+            || !matches!(
+                operation,
+                Some(
+                    "get"
+                        | "find"
+                        | "getPage"
+                        | "findPages"
+                        | "getUser"
+                        | "findUsers"
+                        | "findCategories"
+                        | "findTags"
+                )
+            )
+        {
+            preview
+                .blockers
+                .push("Public reads must remain anonymous.".into());
+        }
+    }
     let credential = Uuid::parse_str(&input.credential_id).ok();
     node.kind = release.target.into();
     node.behavior_version = None;
-    node.config["credential"] = input.credential_id.into();
+    if !public {
+        node.config["credential"] = input.credential_id.into();
+    }
     internal_tables::require_author(&flow.definition, authority.access)?;
     authority.access = Default::default();
     if flow
@@ -152,16 +194,37 @@ pub async fn review(
         flows::require_capabilities(pool, &flow.definition).await?;
     }
     let mut tx = pool.begin().await?;
+    // Preserve the saved authentication strategy, even on the first preview
+    // before a replacement credential has been selected.
+    let mut previous = None;
+    if wordpress && !public {
+        previous = sqlx::query_as::<_, (String, chrono::DateTime<chrono::Utc>)>(
+            "SELECT type, updated_at FROM credentials WHERE tenant_id=$1 AND id=$2
+             AND public_meta->>'origin'=$3 FOR SHARE",
+        )
+        .bind(tenant)
+        .bind(Uuid::parse_str(&preview.previous_credential).ok())
+        .bind(&base)
+        .fetch_optional(&mut *tx)
+        .await?;
+        match previous.as_ref().map(|(kind, _)| kind.as_str()) {
+            Some("httpBasic") => (),
+            Some("httpBearer") => preview.required_type = WP_BEARER,
+            _ => preview
+                .blockers
+                .push("Check the original credential type and site origin.".into()),
+        }
+    }
     // Lock activation and the explicitly selected credential through the revision-guarded save.
     let installation: Option<(Uuid, Vec<String>)> = sqlx::query_as(
         "SELECT installation, approved_hosts FROM plugin_versions WHERE tenant_id=$1 AND enabled
          AND $2=ANY(kinds) AND manifest_hash=decode($3,'hex') AND digest=sha256(component)
-         AND (tenant_hosts OR requested_hosts <@ approved_hosts) AND $4=ANY(approved_types) FOR SHARE",
+         AND (tenant_hosts OR requested_hosts <@ approved_hosts) AND ($4='' OR $4=ANY(approved_types)) FOR SHARE",
     )
     .bind(tenant)
     .bind(release.target)
     .bind(release.manifest)
-    .bind(release.recipe)
+    .bind(preview.required_type)
     .fetch_optional(&mut *tx)
     .await?;
     if installation.is_none() || registry.get(release.target).is_none() {
@@ -177,13 +240,22 @@ pub async fn review(
     )
     .bind(tenant)
     .bind(credential)
-    .bind(release.recipe)
+    .bind(preview.required_type)
     .fetch_optional(&mut *tx)
     .await?;
-    if binding.is_none() {
+    if !public && binding.is_none() {
         preview
             .blockers
             .push("Select a credential created for this release.".into());
+    }
+    if wordpress
+        && let Some((_, hosts)) = &installation
+        && service_url(&base, Destinations::hosts(hosts), false)
+            .is_none_or(|(origin, _)| origin != base)
+    {
+        preview
+            .blockers
+            .push("Use the approved HTTPS site origin without a path.".into());
     }
     if release.service_path
         && let (Some((_, hosts)), Some((_, endpoint))) = (&installation, &binding)
@@ -201,8 +273,16 @@ pub async fn review(
         };
     }
     let prepared = flows::prepare(registry, &flow.name, &flow.definition, None)?;
-    let bytes = serde_json::to_vec(&(tenant, id, input.node_id, installation, binding, &preview))
-        .map_err(|_| Error::Invalid("invalid review".into()))?;
+    let bytes = serde_json::to_vec(&(
+        tenant,
+        id,
+        input.node_id,
+        installation,
+        previous,
+        binding,
+        &preview,
+    ))
+    .map_err(|_| Error::Invalid("invalid review".into()))?;
     preview.review = hex::encode(Sha256::digest(bytes));
     if let Some(review) = input.review {
         if review != preview.review {

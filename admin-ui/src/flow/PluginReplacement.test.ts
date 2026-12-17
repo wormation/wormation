@@ -13,6 +13,27 @@ vi.mock('@/api/client', () => ({
 }))
 enableAutoUnmount(afterEach)
 
+test('public reads stay anonymous without loading or selecting credentials', async () => {
+  const rpc = vi.mocked(flowClient.reviewPluginReplacement)
+  rpc.mockResolvedValue(create(ReviewPluginReplacementResponseSchema, {
+    source: 'integration.wordpress', behaviorVersion: 1, target: 'tenantpkg.wordpress', review: 'public',
+  }))
+  const panel = mount(PluginReplacement, {
+    props: { flowId: 'flow', nodeId: 'read', draftVersion: 1n, disabled: false },
+  })
+  await panel.get('button').trigger('click')
+  await flushPromises()
+  expect(panel.text()).toContain('anonymous')
+  expect(panel.find('select').exists()).toBe(false)
+  expect(credentialClient.listCredentials).not.toHaveBeenCalled()
+  await panel.get('button').trigger('click')
+  await flushPromises()
+  expect(rpc).toHaveBeenLastCalledWith({
+    flowId: 'flow', nodeId: 'read', draftVersion: 1n, credentialId: '', review: 'public',
+  })
+  vi.clearAllMocks()
+})
+
 test('only an explicitly reviewed binding can replace the current saved revision', async () => {
   const rpc = vi.mocked(flowClient.reviewPluginReplacement)
   rpc.mockImplementation(async request => create(ReviewPluginReplacementResponseSchema, {
