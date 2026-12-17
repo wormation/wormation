@@ -183,8 +183,11 @@ def check_second_version(call, bundle, activation, flow_id):
     types = [r["id"] for r in second.get("credentialRequests", [])]
     assert types or second["requestsCredential"] and activation["allowCredential"]
     assert not set(types).intersection(activation.get("approvedTypes", []))
-    call("PluginService/SetPluginActivation", **dict(activation, version=second["version"],
-         installation=second["installation"], approvedTypes=types))
+    # Operation grants include the qualified kind. Never reuse an earlier
+    # version's grant when enabling a second fixture installation.
+    enabled = call("PluginService/SetPluginActivation", **dict(activation, version=second["version"],
+                   installation=second["installation"], approvedTypes=types, operations=[]))["plugin"]
+    assert not any(op.get("approved") for op in enabled.get("operations", []))
     after = call("FlowService/GetFlow", id=flow_id)["flow"]
     assert before["nodes"] == after["nodes"] and before["draftVersion"] == after["draftVersion"]
     assert all(n["type"] not in second["kinds"] for n in after["nodes"])
@@ -273,6 +276,11 @@ def migration(call, accounts, config, activation, *, expected_note=None):
     if expected_note:
         assert preview["notes"] == remote["notes"] and expected_note in preview["notes"][0]
     assert read()["draftVersion"] == original
+    if activation.get("operations"):
+        call("PluginService/SetPluginActivation", **dict(activation, operations=[]))
+        assert editor(original)["blockers"] and mcp(original)["blockers"]
+        assert read()["draftVersion"] == original
+        call("PluginService/SetPluginActivation", **activation)
     withdrawn = dict(approvedTypes=[]) if new else dict(hosts=["other.example.org"])
     if activation.get("allowCredential"):
         withdrawn = dict(allowCredential=False)
