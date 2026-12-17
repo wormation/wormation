@@ -4,6 +4,8 @@ use crate::{PgPool, Result, Uuid, team};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 
+pub mod github;
+
 #[derive(sqlx::FromRow, serde::Serialize, serde::Deserialize)]
 pub struct Instance {
     pub id: Uuid,
@@ -202,7 +204,10 @@ pub async fn enqueue(
         .execute(&mut *tx)
         .await?;
     let id=sqlx::query_scalar("INSERT INTO plugin_fetches(tenant_id,actor_id,source_id,source_revision,request,instance_id,instance_revision)
-        SELECT $1,$2,$3,$4,$5,$6,$7 WHERE ($3::uuid IS NULL OR EXISTS(
+        SELECT $1,$2,$3,$4,$5,$6,$7 WHERE (NOT ($5::jsonb ? 'PublicGithub') OR EXISTS(
+            SELECT FROM github_search_settings WHERE tenant_id=$1 AND credential_id IS NOT NULL
+            AND revision=($5#>>'{PublicGithub,revision}')::bigint FOR SHARE))
+        AND ($3::uuid IS NULL OR EXISTS(
             SELECT FROM plugin_sources WHERE tenant_id=$1 AND id=$3 AND revision=$4 FOR SHARE))
         AND ($6::uuid IS NULL OR EXISTS(SELECT FROM plugin_marketplace_instances
             WHERE tenant_id=$1 AND id=$6 AND revision=$7 AND enabled FOR SHARE))
@@ -297,6 +302,7 @@ pub async fn finish(
 
 #[derive(sqlx::FromRow)]
 pub struct Job {
+    pub github_revision: Option<i64>,
     pub instance_id: Option<Uuid>,
     pub instance_revision: Option<i64>,
     pub validation_log: Vec<String>,
@@ -311,7 +317,8 @@ pub struct Job {
 
 pub async fn job(pool: &PgPool, tenant: Uuid, actor: Uuid, id: Uuid) -> Result<Option<Job>> {
     Ok(sqlx::query_as(
-        "SELECT result,error,expires_at,source_id,source_revision,instance_id,instance_revision,validation_log,
+        "SELECT (request#>>'{PublicGithub,revision}')::bigint AS github_revision,
+                result,error,expires_at,source_id,source_revision,instance_id,instance_revision,validation_log,
                 coalesce(lease_until>now(),false) AS running,validating FROM plugin_fetches
         WHERE tenant_id=$1 AND actor_id=$2 AND id=$3 AND expires_at>now()",
     )

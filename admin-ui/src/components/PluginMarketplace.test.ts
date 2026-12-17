@@ -1,4 +1,5 @@
 import { create } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import { credentialClient, pluginClient } from '@/api/client'
@@ -17,6 +18,79 @@ vi.mock('@/api/client', () => ({
   pluginClient: { listPluginSources: vi.fn(), searchPlugins: vi.fn(), fetchPlugin: vi.fn(), getPluginFetch: vi.fn(), saveMarketplaceInstance: vi.fn() },
   errorMessage: (error: Error) => error.message,
 }))
+
+it('retains the submitted page, distinguishes stale data from quota and never polls or retries on expiry', async () => {
+  vi.useFakeTimers()
+  vi.mocked(pluginClient.listPluginSources).mockResolvedValue(create(ListPluginSourcesResponseSchema, {
+    discoveryEnabled: true, instances: [{ id: 'alternate', provider: 'github', enabled: true }],
+  }))
+  const search = vi.mocked(pluginClient.searchPlugins).mockClear()
+    .mockResolvedValueOnce(create(SearchPluginsResponseSchema, {
+      more: true, staleAgeSeconds: 700, retrySeconds: 1,
+      repositories: [{ name: 'org/old' }],
+      quota: { remaining: 0, limit: 10, resetEpoch: BigInt(Math.floor(Date.now() / 1000) + 10) },
+    }))
+    .mockRejectedValueOnce(new ConnectError('Limited', Code.ResourceExhausted, { 'retry-after': '5' }))
+    .mockRejectedValueOnce(new Error('Legacy server error'))
+  const view = mount(PluginMarketplace, { props: { installed: [], modelValue: 'Marketplace' } })
+  try {
+    await flushPromises()
+    expect(view.text()).toContain('Anonymous')
+    await view.get('input').setValue('original')
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    expect(view.text()).toContain('0 remaining')
+    expect(view.text()).toContain('resets')
+    expect(view.text()).toContain('Cached results, 11 minutes old')
+    await view.get('input').setValue('edited')
+    const next = view.findAll('button').find(b => b.text() === 'Next results')
+    await next?.trigger('click')
+    await flushPromises()
+    expect(search.mock.lastCall?.[0]).toEqual({ query: 'original', page: 1 })
+    expect(view.text()).toContain('“original” · page 1')
+    expect(next?.attributes('disabled')).toBeDefined()
+    await vi.advanceTimersByTimeAsync(11000)
+    expect(search).toHaveBeenCalledTimes(2)
+    expect(next?.attributes('disabled')).toBeUndefined()
+    expect(view.text()).not.toContain('remaining')
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    expect(view.text()).toContain('Legacy server error')
+    await view.get('select').setValue('alternate')
+    expect(view.text()).not.toContain('Cached results')
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})
+
+it('uses the bound public job on open and never falls back to anonymous search', async () => {
+  vi.useFakeTimers()
+  vi.mocked(pluginClient.listPluginSources).mockResolvedValue(create(ListPluginSourcesResponseSchema, {
+    discoveryEnabled: true, githubCredentialId: 'ref', githubRevision: 7n,
+  }))
+  vi.mocked(pluginClient.searchPlugins).mockClear()
+  const fetch = vi.mocked(pluginClient.fetchPlugin).mockClear().mockResolvedValue(create(FetchPluginResponseSchema, { id: 'job' }))
+  vi.mocked(pluginClient.getPluginFetch).mockResolvedValue(create(GetPluginFetchResponseSchema, {
+    ready: true, error: 'Access denied',
+  }))
+  const view = mount(PluginMarketplace, { props: { installed: [], modelValue: 'Marketplace' } })
+  try {
+    await flushPromises()
+    expect(view.text()).toContain('Authenticated · public only')
+    expect(fetch).not.toHaveBeenCalled()
+    await view.get('form').trigger('submit')
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(fetch.mock.lastCall?.[0].target).toMatchObject({ case: 'publicGithub', value: { expectedRevision: 7n } })
+    expect(view.text()).toContain('Access denied')
+    expect(view.text()).not.toContain('remaining')
+    expect(pluginClient.searchPlugins).not.toHaveBeenCalled()
+  } finally {
+    fetch.mockClear()
+    view.unmount()
+    vi.useRealTimers()
+  }
+})
 
 it('keeps private registrations out of public search and fetches no bundles on search', async () => {
   vi.mocked(pluginClient.listPluginSources).mockResolvedValue(create(ListPluginSourcesResponseSchema, {

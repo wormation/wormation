@@ -15,6 +15,7 @@ service PluginService {
   rpc SaveMarketplaceInstance(SaveMarketplaceInstanceRequest) returns (SaveMarketplaceInstanceResponse);
   rpc RemoveMarketplaceInstance(RemoveMarketplaceInstanceRequest) returns (RemoveMarketplaceInstanceResponse);
   rpc SearchPlugins(SearchPluginsRequest) returns (SearchPluginsResponse);
+  rpc SetGithubSearch(SetGithubSearchRequest) returns (SetGithubSearchResponse);
   rpc ListPluginSources(ListPluginSourcesRequest) returns (ListPluginSourcesResponse);
   rpc SavePluginSource(SavePluginSourceRequest) returns (SavePluginSourceResponse);
   rpc RemovePluginSource(RemovePluginSourceRequest) returns (RemovePluginSourceResponse);
@@ -190,6 +191,23 @@ message SearchPluginsResponse {
   repeated PluginRepository repositories = 1;
   bool partial = 2;
   bool more = 3;
+  optional uint32 stale_age_seconds = 4;
+  optional uint32 retry_seconds = 5;
+  SearchQuota quota = 6;
+}
+message SearchQuota {
+  optional uint32 limit = 1;
+  optional uint32 remaining = 2;
+  optional int64 reset_epoch = 3;
+}
+message SetGithubSearchRequest {
+  string credential_id = 1; // Empty clears the binding.
+  int64 expected_revision = 2;
+}
+message SetGithubSearchResponse { int64 revision = 1; }
+message PublicGithubSearch {
+  string query = 1;
+  int64 expected_revision = 2;
 }
 message PluginSource {
   string id = 1;
@@ -204,6 +222,8 @@ message ListPluginSourcesResponse {
   repeated PluginSource sources = 1;
   bool discovery_enabled = 2;
   repeated MarketplaceInstance instances = 3;
+  string github_credential_id = 4;
+  int64 github_revision = 5;
 }
 message SavePluginSourceRequest { PluginSource source = 1; }
 message SavePluginSourceResponse { string id = 1; }
@@ -218,6 +238,7 @@ message FetchPluginRequest {
     PluginSelection preview = 4;
     MarketplaceInstance test_instance = 7;
     MarketplaceQuery marketplace = 8;
+    PublicGithubSearch public_github = 9;
   }
   bool prerelease = 5;
   uint32 page = 6;
@@ -250,6 +271,8 @@ message GetPluginFetchResponse {
   // Host-generated milestones for the current attempt, relative to validation start.
   repeated string validation_log = 10;
   SearchPluginsResponse search = 11;
+  optional uint32 retry_seconds = 12;
+  SearchQuota quota = 13;
 }
 message InstallPluginRequest {
   string preview_id = 1;

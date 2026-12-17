@@ -445,6 +445,16 @@ pub async fn delete(pool: &PgPool, address: Address, force: bool) -> Result<Dele
     if exists.is_none() {
         return Ok(Delete::NotFound);
     }
+    if sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT FROM github_search_settings WHERE tenant_id=$1 AND credential_id=$2)",
+    )
+    .bind(address.tenant)
+    .bind(address.credential)
+    .fetch_one(&mut *tx)
+    .await?
+    {
+        return Ok(Delete::Referenced);
+    }
     if force {
         sqlx::query("DELETE FROM flow_credentials WHERE tenant_id = $1 AND credential_id = $2")
             .bind(address.tenant)

@@ -8845,6 +8845,7 @@ dependencies = [
  "chrono",
  "hex",
  "jsonschema",
+ "prometheus",
  "regex",
  "reqwest",
  "schemars 1.2.3",

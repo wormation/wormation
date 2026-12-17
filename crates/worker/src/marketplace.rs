@@ -36,12 +36,22 @@ pub async fn run(
         let result = execute(&pool, &catalog, key.as_deref(), &services, &claim).await;
         let (data, bytes, failure) = match result {
             Ok((result, bytes)) => (Some(result), bytes, None),
+            Err(err) if err.is::<marketplace::discovery::Limit>() => {
+                let limit = err.downcast_ref::<marketplace::discovery::Limit>().unwrap();
+                (
+                    Some(
+                        json!({"retry_at":chrono::Utc::now().timestamp()+i64::from(limit.seconds),"quota":limit.quota}),
+                    ),
+                    None,
+                    None,
+                )
+            }
             Err(err) => {
                 // Never reflect URLs, remote error bodies or credential failures.
-                let retry = err.chain().map(|cause| cause.to_string()).find(|message| {
-                    message.starts_with("GitHub rate limit. Retry in ")
-                        || message.starts_with("Forge rate limit. Retry in ")
-                });
+                let retry = err
+                    .chain()
+                    .map(|cause| cause.to_string())
+                    .find(|message| message.starts_with("Forge rate limit. Retry in "));
                 let message = if claim.source_id.is_none()
                     && let Some(message) = retry
                 {
@@ -75,6 +85,7 @@ pub async fn run(
 
 fn forge_error(error: &anyhow::Error) -> Option<&'static str> {
     error.chain().find_map(|e| match e.to_string().as_str() {
+        "forge permission" => Some("GitHub denied access. Check token permissions."),
         "forge auth" | "credential binding" | "forge credential" => {
             Some("Check the marketplace token, instance binding and read permissions.")
         }
@@ -185,7 +196,19 @@ async fn fetch(
     c: &Claim,
 ) -> Result<Fetched> {
     let task: Task = serde_json::from_value(c.request.clone())?;
-    let instance = if let Some((id, revision)) = c.instance_id.zip(c.instance_revision) {
+    let instance = if let Task::PublicGithub { revision, .. } = &task {
+        let (credential_id, current) = jobs::github::binding(pool, c.tenant_id).await?;
+        ensure!(current == *revision && credential_id.is_some(), "selection");
+        Some(jobs::Instance {
+            id: wormation_db::Uuid::nil(),
+            name: "GitHub".into(),
+            provider: "github".into(),
+            base_url: "https://api.github.com".into(),
+            credential_id,
+            enabled: true,
+            revision: current,
+        })
+    } else if let Some((id, revision)) = c.instance_id.zip(c.instance_revision) {
         Some(
             jobs::instance(pool, c.tenant_id, id, revision)
                 .await?
@@ -258,18 +281,29 @@ async fn fetch(
     };
     let mut listing: Listing = match task {
         Task::TestInstance(_) => {
-            forge
+            let result = forge
                 .as_mut()
                 .context("missing instance")?
-                .search("", 0)
+                .search(pool, c.tenant_id, "", 0, false)
                 .await?;
-            return Ok(Fetched::Metadata(json!({"tested":true})));
+            return Ok(Fetched::Metadata(
+                json!({"tested":true,"quota":result.quota}),
+            ));
         }
-        Task::Search { ref query, page } => {
+        Task::Search { ref query, page }
+        | Task::PublicGithub {
+            ref query, page, ..
+        } => {
             let search = forge
                 .as_mut()
                 .context("missing instance")?
-                .search(query, page)
+                .search(
+                    pool,
+                    c.tenant_id,
+                    query,
+                    page,
+                    matches!(task, Task::PublicGithub { .. }),
+                )
                 .await?;
             return Ok(Fetched::Metadata(json!({"search":search})));
         }

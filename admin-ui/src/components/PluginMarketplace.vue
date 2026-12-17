@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { create } from '@bufbuild/protobuf'
+import { ConnectError } from '@connectrpc/connect'
 import { ChevronRight, LoaderCircle, Search, Terminal } from '@lucide/vue'
 import MarketplaceRepository from './MarketplaceRepository.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
@@ -20,6 +21,9 @@ import { originTarget, pollPlugin, repositoryTarget, type Remote, type Target } 
 import {
   PluginSourceSchema,
   MarketplaceQuerySchema,
+  PublicGithubSearchSchema,
+  SearchQuotaSchema,
+  type SearchQuota,
   type MarketplaceInstance,
   type ListPluginSourcesResponse,
   PluginFetchPhase,
@@ -46,6 +50,62 @@ const form = ref<PluginSource>()
 const query = ref('')
 const results = ref<SearchPluginsResponse>()
 const searchPage = ref(0)
+const githubCredential = ref('')
+const githubRevision = ref(0n)
+const editing = ref(false)
+const draftCredential = ref('')
+const submitted = ref('')
+const quota = ref<SearchQuota>()
+const now = ref(Date.now())
+const blocked = ref<{ key: string; until: number }>()
+const tested = ref<{ credential: string; until: number; info?: SearchQuota }>()
+const testDelay = computed(() => Math.max(0, Math.ceil(((tested.value?.until ?? 0) - now.value) / 1000)))
+const testReset = computed(() => Number(tested.value?.info?.resetEpoch ?? 0n) * 1000)
+const remaining = computed(() => Math.max(0, Math.ceil(((blocked.value?.until ?? 0) - now.value) / 1000)))
+const resetTime = computed(() => Number(quota.value?.resetEpoch ?? 0n) * 1000)
+let clock: ReturnType<typeof setInterval> | undefined
+function tick() {
+  now.value = Date.now()
+  if (resetTime.value && resetTime.value <= now.value) quota.value = undefined
+  if (testReset.value && testReset.value <= now.value && tested.value) tested.value.info = undefined
+  if (!remaining.value && !resetTime.value && !testDelay.value && !testReset.value) {
+    clearInterval(clock)
+    clock = undefined
+  }
+}
+function clearSearch() {
+  clearInterval(clock)
+  clock = undefined
+  blocked.value = quota.value = results.value = undefined
+  tested.value = undefined
+  editing.value = false
+}
+function actionKey(text: string, index: number) {
+  return `${index}:${text.trim().replace(/ +/g, ' ')}`
+}
+function disabled(text: string, index: number) {
+  return remaining.value > 0 && blocked.value?.key === actionKey(text, index)
+}
+function observe(key: string, info?: SearchQuota, delay?: number) {
+  if (info) quota.value = info
+  if (delay) blocked.value = { key, until: Date.now() + delay * 1000 }
+  tick()
+  if ((remaining.value || resetTime.value || testDelay.value || testReset.value) && !clock) clock = setInterval(tick, 1000)
+}
+function saveBinding() {
+  return run(async () => {
+    const current = generation
+    const credentialId = draftCredential.value
+    const { revision } = await pluginClient.setGithubSearch({ credentialId, expectedRevision: githubRevision.value }, { signal })
+    if (signal.aborted) return
+    githubRevision.value = revision
+    githubCredential.value = credentialId
+    if (current === generation) {
+      reset()
+      clearSearch()
+    }
+  })
+}
 const remote = ref<Remote>()
 const prerelease = ref(false)
 const page = ref(0)
@@ -72,7 +132,11 @@ const preview = computed(() => review.value?.data.preview)
 const previous = computed(() => props.installed.filter((v) => v.package === preview.value?.package))
 const controller = new AbortController()
 const signal = controller.signal
-onUnmounted(() => controller.abort())
+onUnmounted(() => {
+  generation++
+  clearSearch()
+  controller.abort()
+})
 
 function reset() {
   validationLog.value = []
@@ -86,6 +150,7 @@ watch(tab, reset, { flush: 'sync' })
 let generation = 0
 watch(instanceId, () => {
   generation++
+  clearSearch()
   reset()
   query.value = ''
   results.value = undefined
@@ -118,6 +183,9 @@ async function load() {
   emit('catalog', data)
   const previousInstance = selected.value
   discovery.value = data.discoveryEnabled
+  clearSearch()
+  githubCredential.value = data.githubCredentialId
+  githubRevision.value = data.githubRevision
   sources.value = data.sources
   instances.value = data.instances
   if (previousInstance && !selected.value) {
@@ -129,21 +197,54 @@ async function load() {
 onMounted(() => run(load))
 function testInstance(item: MarketplaceInstance) {
   return run(async () => {
-    await fetchJob({ case: 'testInstance', value: item })
+    const current = generation
+    await pollPlugin({ case: 'testInstance', value: item }, 0, false, signal, () => current === generation, job => {
+      if (item.provider !== 'github' || !job.ready) return
+      tested.value = { credential: item.credentialId, until: Date.now() + (job.retrySeconds ?? 0) * 1000, info: job.quota }
+      observe('')
+    })
     toast.success('Connection verified')
   })
 }
-function search(index: number) {
+function search(index: number, text = query.value) {
+  if (disabled(text, index)) return
   return run(async () => {
     reset()
-    results.value = undefined
     const current = generation
-    const data = selected.value
-      ? (await fetchJob({ case: 'marketplace', value: create(MarketplaceQuerySchema, {
-        instanceId: selected.value.id, revision: selected.value.revision, operation: { case: 'search', value: query.value },
-      }) }, index)).data.search
-      : await pluginClient.searchPlugins({ query: query.value, page: index }, { signal })
+    const key = actionKey(text, index)
+    let data: SearchPluginsResponse | undefined
+    try {
+      if (selected.value || githubCredential.value) {
+        const target: Target = selected.value
+          ? { case: 'marketplace', value: create(MarketplaceQuerySchema, {
+            instanceId: selected.value.id, revision: selected.value.revision, operation: { case: 'search', value: text },
+          }) }
+          : { case: 'publicGithub', value: create(PublicGithubSearchSchema, { query: text, expectedRevision: githubRevision.value }) }
+        data = (await pollPlugin(target, index, false, signal, () => current === generation, job => {
+          if (job.error) observe(key, job.quota, job.retrySeconds)
+        })).data.search
+      } else {
+        data = await pluginClient.searchPlugins({ query: text, page: index }, { signal })
+      }
+    } catch (e) {
+      if (current === generation && e instanceof ConnectError) {
+        const header = (name: string) => {
+          const value = e.metadata.get(name)
+          return value && /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : undefined
+        }
+        const limit = header('x-ratelimit-limit')
+        const left = header('x-ratelimit-remaining')
+        const reset = header('x-ratelimit-reset')
+        const info = limit !== undefined || left !== undefined || reset !== undefined
+          ? create(SearchQuotaSchema, { limit, remaining: left, resetEpoch: reset ? BigInt(reset) : undefined }) : undefined
+        observe(key, info, header('retry-after'))
+      }
+      throw e
+    }
     if (current !== generation) return
+    if (!data) throw new Error('Search unavailable. Refresh Marketplace.')
+    observe(key, data.quota, data.retrySeconds)
+    submitted.value = text
     results.value = data
     searchPage.value = index
   })
@@ -275,6 +376,8 @@ function install(previewId: string) {
         :run="run"
         :reload="load"
         :test="testInstance"
+        :tested="tested"
+        :test-delay="testDelay"
       />
       <PluginDevelopment v-if="tab === 'Development'" />
       <template v-if="tab === 'Marketplace'">
@@ -282,6 +385,46 @@ function install(previewId: string) {
           Marketplace discovery is disabled by the operator.
         </p>
         <template v-else>
+          <div
+            v-if="!selected"
+            class="space-y-2"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <span>{{ githubCredential ? 'Authenticated · public only (up to 30 searches/minute)' : 'Anonymous (up to 10 searches/minute)' }}</span>
+              <Button
+                variant="outline"
+                @click="draftCredential = githubCredential; editing = !editing"
+              >
+                {{ editing ? 'Cancel' : 'Configure GitHub search' }}
+              </Button>
+            </div>
+            <template v-if="editing">
+              <label for="github-search">GitHub API credential for public search only</label>
+              <CredentialPicker
+                v-model="draftCredential"
+                input-id="github-search"
+                anonymous
+                :types="['githubApi']"
+                base-url="https://api.github.com"
+                fixed-base-url="https://api.github.com"
+              />
+              <Button
+                :disabled="draftCredential === githubCredential"
+                @click="saveBinding"
+              >
+                {{ draftCredential ? 'Save search credential' : 'Restore anonymous search' }}
+              </Button>
+            </template>
+          </div>
+          <p v-if="quota">
+            GitHub search:
+            <span v-if="quota.remaining !== undefined">{{ quota.remaining }} remaining </span>
+            <span v-if="quota.limit !== undefined">· limit {{ quota.limit }} </span>
+            <span v-if="resetTime">· resets {{ new Date(resetTime).toLocaleTimeString() }}</span>
+          </p>
+          <p v-if="remaining">
+            Retry the limited search in {{ remaining }}s.
+          </p>
           <p>
             Authors apply the wormation-plugin topic themselves. Review each publisher and release before
             installing.
@@ -296,9 +439,15 @@ function install(previewId: string) {
               placeholder="Search plugins"
               maxlength="100"
             />
-            <Button><Search /> {{ selected ? 'Search' : 'Search GitHub' }}</Button>
+            <Button :disabled="disabled(query, 0)">
+              <Search /> {{ selected ? 'Search' : 'Search GitHub' }}
+            </Button>
           </form>
           <template v-if="results && !remote">
+            <p>
+              Showing {{ submitted.trim() ? `“${submitted}”` : 'all plugins' }} · page {{ searchPage + 1 }}
+              <span v-if="results.staleAgeSeconds !== undefined"> · Cached results, {{ Math.floor(results.staleAgeSeconds / 60) }} minutes old</span>
+            </p>
             <p v-if="results.partial">
               The instance returned partial results. Narrow your search.
             </p>
@@ -332,14 +481,16 @@ function install(previewId: string) {
             <Button
               v-if="searchPage"
               variant="outline"
-              @click="search(searchPage - 1)"
+              :disabled="disabled(submitted, searchPage - 1)"
+              @click="search(searchPage - 1, submitted)"
             >
               Previous results
             </Button>
             <Button
               v-if="results.more"
               variant="outline"
-              @click="search(searchPage + 1)"
+              :disabled="disabled(submitted, searchPage + 1)"
+              @click="search(searchPage + 1, submitted)"
             >
               Next results
             </Button>

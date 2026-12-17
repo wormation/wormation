@@ -116,7 +116,7 @@ async fn pagination_and_download_failures_are_bounded() {
         budget: BUDGET,
         auth: None,
     };
-    assert!(forge.search("", 0).await.unwrap().more);
+    assert!(forge.search_projects("", 0).await.unwrap().more);
     for (limit, error) in [
         (BUNDLE, "Forge rate limit. Retry in 42 seconds."),
         (BUNDLE, "forge redirect"),
@@ -231,7 +231,7 @@ async fn discovery_through_asset_recheck_on_both_forges() {
             budget: BUDGET,
             auth: Some(auth),
         };
-        let search = forge.search("example", 0).await.unwrap();
+        let search = forge.search_projects("example", 0).await.unwrap();
         assert_eq!(search.repos, vec![(42, name.into(), String::new())]);
         let listing = forge.releases(name, 42, false, 0).await.unwrap();
         let selected = &listing.releases[0];

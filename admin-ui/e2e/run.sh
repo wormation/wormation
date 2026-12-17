@@ -50,5 +50,5 @@ if [[ ${E2E_VERSIONED:-} == 1 ]]; then
 fi
 
 E2E_DATABASE_URL="postgres://wormation:wormation@$address/wormation" \
-  E2E_RUNTIME="$runtime" E2E_SERVER="$server" \
+  E2E_RUNTIME="$runtime" E2E_SERVER="$server" E2E_POSTGRES="$postgres" \
   pnpm -C admin-ui exec playwright test "$@"

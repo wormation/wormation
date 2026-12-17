@@ -135,15 +135,32 @@ impl<'a> Forge<'a> {
         ))
     }
 
-    pub async fn search(&mut self, query: &str, index: u32) -> Result<Search> {
+    pub async fn search(
+        &mut self,
+        pool: &wormation_db::PgPool,
+        tenant: wormation_db::Uuid,
+        query: &str,
+        index: u32,
+        public_only: bool,
+    ) -> Result<Search> {
         if self.instance.provider == "github" {
-            return super::github_search(
-                query,
+            return super::discovery::github_search(
+                pool,
+                &super::terms(query, index)?,
                 index,
-                Some(&self.auth.as_ref().context("credential binding")?.1),
+                Some((
+                    tenant,
+                    self.instance.credential_id.context("credential binding")?,
+                    &self.auth.as_ref().context("credential binding")?.1,
+                )),
+                !public_only,
             )
             .await;
         }
+        self.search_projects(query, index).await
+    }
+
+    async fn search_projects(&mut self, query: &str, index: u32) -> Result<Search> {
         let mut url = Url::parse(&self.instance.base_url)?;
         {
             let mut q = url.query_pairs_mut();
@@ -192,6 +209,7 @@ impl<'a> Forge<'a> {
             repos,
             partial: rows.len() > 20,
             more: more || rows.len() == 20,
+            ..Default::default()
         })
     }
 

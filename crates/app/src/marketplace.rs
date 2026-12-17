@@ -1,4 +1,4 @@
-//! Anonymous GitHub discovery and immutable release selections. The only
+//! GitHub discovery and immutable release selections. The only
 //! process-wide cache contains public search results, never tenant data.
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{Client, Response, Url};
@@ -7,12 +7,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
     net::IpAddr,
-    sync::{LazyLock, Mutex},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+pub mod discovery;
 pub mod forge;
 
 pub const BUNDLE: usize = 33 * 1024 * 1024;
@@ -66,6 +65,11 @@ pub struct Release {
 
 #[derive(Serialize, Deserialize)]
 pub enum Task {
+    PublicGithub {
+        query: String,
+        page: u32,
+        revision: i64,
+    },
     TestInstance(wormation_db::marketplace::Instance),
     Search {
         query: String,
@@ -192,17 +196,18 @@ pub async fn limited(mut response: Response, limit: usize, budget: &mut usize) -
     Ok(bytes)
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Search {
+    #[serde(default)]
+    pub quota: Option<wormation_db::marketplace::github::Quota>,
+    #[serde(default)]
+    pub stale_age_seconds: Option<u32>,
+    #[serde(default)]
+    pub retry_seconds: Option<u32>,
     pub repos: Vec<(u64, String, String)>,
     pub partial: bool,
     pub more: bool,
 }
-
-type Cache = HashMap<String, (Instant, Search)>;
-static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);
-static RETRY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-use std::sync::atomic::Ordering::Relaxed;
 
 fn now() -> u64 {
     SystemTime::now()
@@ -223,12 +228,6 @@ fn retry(headers: &reqwest::header::HeaderMap, time: u64) -> u64 {
 type GithubAuth<'a> = Option<&'a reqwest::header::HeaderValue>;
 async fn request(url: Url, asset: bool, auth: GithubAuth<'_>) -> Result<Response> {
     ensure!(public_enabled(), "Public plugin discovery is disabled");
-    let until = RETRY.load(Relaxed);
-    ensure!(
-        auth.is_some() || until <= now(),
-        "GitHub rate limit. Retry in {} seconds",
-        until.saturating_sub(now())
-    );
     let mut request = client(&url, false).await?.get(url).header(
         "Accept",
         if asset {
@@ -241,24 +240,26 @@ async fn request(url: Url, asset: bool, auth: GithubAuth<'_>) -> Result<Response
         request = request.header(reqwest::header::AUTHORIZATION, header.clone());
     }
     let response = request.send().await?;
-    if auth.is_some()
-        && (response.status().as_u16() == 401
-            || (response.status().as_u16() == 403
-                && !response.headers().contains_key("retry-after")
-                && response
-                    .headers()
-                    .get("x-ratelimit-remaining")
-                    .is_none_or(|v| v != "0")))
-    {
+    if response.status().as_u16() == 401 {
         bail!("forge auth")
     }
     if matches!(response.status().as_u16(), 403 | 429) {
+        if response.status().as_u16() == 403
+            && !response.headers().contains_key("retry-after")
+            && response
+                .headers()
+                .get("x-ratelimit-remaining")
+                .is_none_or(|v| v != "0")
+        {
+            bail!("forge permission")
+        }
         let time = now();
         let until = retry(response.headers(), time);
-        if auth.is_none() {
-            RETRY.fetch_max(until, Relaxed);
+        return Err(discovery::Limit {
+            seconds: (until - time).min(u64::from(u32::MAX)) as u32,
+            quota: None,
         }
-        bail!("GitHub rate limit. Retry in {} seconds", until - time);
+        .into());
     }
     Ok(response)
 }
@@ -274,8 +275,8 @@ async fn metadata(path: &str, budget: &mut usize, auth: GithubAuth<'_>) -> Resul
     Ok((serde_json::from_slice(&bytes)?, more))
 }
 
-fn eligible(repo: &Value, authenticated: bool) -> bool {
-    (authenticated || (repo["private"] == false && repo["visibility"] == "public"))
+fn eligible(repo: &Value, allow_private: bool) -> bool {
+    (allow_private || (repo["private"] == false && repo["visibility"] == "public"))
         && repo["archived"] == false
         && repo["fork"] == false
         && repo["topics"]
@@ -284,10 +285,7 @@ fn eligible(repo: &Value, authenticated: bool) -> bool {
         && repo["full_name"].as_str().is_some_and(repo_name)
 }
 
-pub async fn search(query: &str, page: u32) -> Result<Search> {
-    github_search(query, page, None).await
-}
-async fn github_search(query: &str, page: u32, auth: GithubAuth<'_>) -> Result<Search> {
+pub fn terms(query: &str, page: u32) -> Result<String> {
     ensure!(public_enabled(), "Public plugin discovery is disabled");
     ensure!(
         page < 50
@@ -300,35 +298,15 @@ async fn github_search(query: &str, page: u32, auth: GithubAuth<'_>) -> Result<S
                 .all(|t| !t.starts_with('-') && !matches!(t, "AND" | "OR" | "NOT")),
         "Use literal search terms and pages 1–50"
     );
-    let key = format!("{page}:{query}");
-    if auth.is_none()
-        && let Some((time, results)) = CACHE.lock().unwrap().get(&key)
-        && time.elapsed() < Duration::from_secs(600)
-    {
-        return Ok(results.clone());
-    }
-    let terms = query.split_whitespace().collect::<Vec<_>>().join("+");
-    let mut budget = BUDGET;
-    let visibility = if auth.is_some() { "" } else { "is:public+" };
-    let (body,more)=metadata(&format!("search/repositories?q=topic:wormation-plugin+{visibility}archived:false+fork:false+{terms}&per_page=20&page={}",page+1),&mut budget,auth).await?;
-    let result = search_results(&body, more, page, auth.is_some())?;
-    if auth.is_some() {
-        return Ok(result);
-    }
-    let mut cache = CACHE.lock().unwrap();
-    if cache.len() >= 128 {
-        cache.clear();
-    }
-    cache.insert(key, (Instant::now(), result.clone()));
-    Ok(result)
+    Ok(query.split_whitespace().collect::<Vec<_>>().join("+"))
 }
 
-fn search_results(body: &Value, more: bool, page: u32, authenticated: bool) -> Result<Search> {
+fn search_results(body: &Value, more: bool, page: u32, allow_private: bool) -> Result<Search> {
     let repos = body["items"]
         .as_array()
         .context("Unavailable search results")?
         .iter()
-        .filter(|v| eligible(v, authenticated))
+        .filter(|v| eligible(v, allow_private))
         .take(20)
         .filter_map(|v| {
             Some((
@@ -348,6 +326,7 @@ fn search_results(body: &Value, more: bool, page: u32, authenticated: bool) -> R
         partial: body["incomplete_results"] == true
             || body["total_count"].as_u64().unwrap_or_default() > 1000,
         more: more && page < 49,
+        ..Default::default()
     };
     Ok(result)
 }

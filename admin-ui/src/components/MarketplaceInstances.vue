@@ -6,7 +6,7 @@ import { pluginClient } from '@/api/client'
 import CredentialPicker from '@/components/CredentialPicker.vue'
 import { forgeProviders as providers } from '@/lib/forgeCredentials'
 import type { Credential } from '@/gen/wormation/v1/credential_pb'
-import { MarketplaceInstanceSchema, type MarketplaceInstance } from '@/gen/wormation/v1/plugin_pb'
+import { MarketplaceInstanceSchema, type MarketplaceInstance, type SearchQuota } from '@/gen/wormation/v1/plugin_pb'
 import { useConfirm } from '@/composables/useConfirm'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -17,6 +17,8 @@ const props = defineProps<{
   run: (action: () => Promise<void>) => Promise<void>
   reload: () => Promise<void>
   test: (item: MarketplaceInstance) => Promise<void>
+  tested?: { credential: string; info?: SearchQuota }
+  testDelay: number
 }>()
 const confirm = useConfirm()
 const form = ref<MarketplaceInstance>()
@@ -116,11 +118,16 @@ async function remove(item: MarketplaceInstance) {
       <Button
         type="button"
         variant="outline"
-        :disabled="!discovery || (form.provider === 'github' && !form.credentialId)"
+        :disabled="!discovery || (form.provider === 'github' && (!form.credentialId || (tested?.credential === form.credentialId && testDelay > 0)))"
         @click="test(form)"
       >
         Test connection
       </Button>
+      <span v-if="form.provider === 'github' && tested && tested.credential === form.credentialId">
+        <span v-if="testDelay">Retry in {{ testDelay }}s. </span>
+        <span v-if="tested.info?.remaining !== undefined">{{ tested.info.remaining }} searches remaining. </span>
+        <span v-if="tested.info?.resetEpoch">Resets {{ new Date(Number(tested.info.resetEpoch) * 1000).toLocaleTimeString() }}.</span>
+      </span>
       <Button
         type="submit"
         :disabled="form.provider === 'github' && !form.credentialId"

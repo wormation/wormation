@@ -64,13 +64,36 @@ It does not verify a release signature. Check the repository, tag and signature 
 In *Admin settings → Plugins → Marketplace*, select GitHub (the default) or a configured instance and search using literal words.
 Discovery uses the self-applied `wormation-plugin` repository topic.
 Check the publisher: the topic is not an endorsement and a tag does not prove which sources produced a binary.
-Search pages contain up to 20 results. Only public GitHub searches are cached (ten minutes).
+Search pages contain up to 20 results. Anonymous GitHub search shares up to ten
+requests per rolling minute across the deployment. Identical concurrent searches
+on one server share a request. Each server caches anonymous pages for ten minutes.
+During throttling you can see an exact cached page up to an hour old, marked with
+its age. Wait for the countdown and retry manually. Versions, preview and install
+use live release checks and a separate quota.
+
+Before your first search, choose *Configure GitHub search*. Select a *GitHub API*
+credential or use *+* to create one for `https://api.github.com`. Prefer a
+fine-grained token with only public repository read access and no write permissions.
+Choose *Save search credential*. Built-in search stays public only. A worker
+uses the token for search, never for release or asset requests. If the worker
+or token is unavailable, fix it or explicitly select *Anonymous* and choose
+*Restore anonymous search*. Clear or replace the binding before deleting a credential.
+
+Authenticated searches are uncached. Named instances, built-in searches and
+connection tests using the same tenant credential share up to 30 searches per
+rolling minute. Other clients can consume the same GitHub account or IP quota.
+Remaining searches and local reset time come from GitHub when available;
+secondary limits can still require a longer wait.
+
+Operators: deploy the schema and servers, then workers, then the UI. Enable
+credentials only after every replica supports the new search job. Older
+replicas bypass reservations. Clear bindings and drain jobs before downgrading.
 
 In *Marketplace instances → Add instance*, enter a unique name, provider and HTTPS installation root,
 such as `https://git.example.org/tools` (omit the API suffix). Repeat for each Forgejo or GitLab installation.
 Anonymous searches show public projects. For private projects, select a *Forgejo API* or *GitLab API* credential.
-For authenticated GitHub.com searches, add a named *GitHub.com* instance using a *GitHub API* credential
-for `https://api.github.com`. The built-in GitHub option remains anonymous.
+For private GitHub.com repositories, add a named *GitHub.com* instance using a *GitHub API* credential
+for `https://api.github.com` with read access to those repositories.
 Use *+* to create a credential or the pencil to edit it in place.
 The instance inherits the credential URL. Prefer a separate xref:setup:credentials.adoc#_forge_api_credentials[read-only credential].
 Choose *Test connection*, then *Save instance*. Tests run on workers and can succeed with zero matches.
