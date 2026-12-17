@@ -14,6 +14,19 @@ clears the browser's selection. Until a tenant is selected, tenant resources,
 installation administration and OAuth approval are unavailable.
 CLI password sessions still select an eligible tenant automatically.
 
+== Check your profile
+
+Open *Account → My profile* (`/profile`) to check your display name, email,
+active tenant and role. Installation administrator access appears separately.
+These details are read-only. *Appearance* saves preferences in this browser.
+*API tokens* opens token management for the active tenant.
+
+Under *MCP server URL*, select *Copy URL* and paste the address into your
+xref:ai:ai-agents.adoc[coding agent]. Review the tenant and tools before
+authorizing access in the browser. Use *MCP connections* to review grants.
+If the address is missing, ask the administrator to configure
+`WORMATION_PUBLIC_BASE_URL` with the public address of the installation.
+
 A user can belong to more than one tenant. Use the tenant selector in the header
 to change the active tenant. On narrow screens, choose *Switch tenant* in the
 account menu instead. Open *Admin settings* from the account menu and select

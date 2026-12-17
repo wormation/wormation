@@ -106,6 +106,7 @@ function restoreAccountFocus(event: Event) {
 
 watch(() => auth.user, async (user, _, invalidate) => {
   auth.tenants = []
+  auth.loadingTenants = !!user && !auth.needsTenantSelection
   if (!user || auth.needsTenantSelection) return
   const controller = new AbortController()
   invalidate(() => controller.abort())
@@ -114,6 +115,8 @@ watch(() => auth.user, async (user, _, invalidate) => {
     if (!controller.signal.aborted) auth.tenants = result.tenants
   } catch (error) {
     if (!controller.signal.aborted) notifyError('Could not load tenants', { error })
+  } finally {
+    if (!controller.signal.aborted) auth.loadingTenants = false
   }
 }, { immediate: true })
 

@@ -3,6 +3,7 @@ import type { GuideArticle } from '../topics'
 export default {
   intro: 'Use the header and account menu to change your working context and personal appearance.',
   sections: [
+    { title: 'Check your account', paragraphs: ['Open My profile from the account menu to check your email, active tenant and role, or copy the MCP server URL for a coding agent.'] },
     { title: 'Compare workspaces', paragraphs: ['Choose All tenants in the tenant switcher to compare logos, roles and tags. Tenants marked SSO required need a new sign-in through your organization.'] },
     {
       title: 'Open the Quick menu',

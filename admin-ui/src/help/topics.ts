@@ -72,6 +72,7 @@ export const topics = {
   'select-tenant': { title: 'Select tenant', slug: 'select-tenant', load: () => import('./articles/selectTenant') },
   'deployment-environment': { title: 'Deployment environment', slug: 'admin-settings/deployment-environment', load: () => import('./articles/deployment-environment') },
   appearance: { title: 'Platform appearance', slug: 'admin-settings/appearance', load: () => import('./articles/appearance') },
+  profile: { title: 'My profile', slug: 'profile', load: () => import('./articles/profile') },
   'api-tokens': { title: 'API tokens', slug: 'api-tokens', load: () => import('./articles/api-tokens') },
   account: { title: 'Account controls', slug: 'account', load: () => import('./articles/account') },
   'open-source-licenses': { title: 'Open-source licenses', slug: 'open-source-licenses', public: true, load: () => import('./articles/open-source-licenses') },

@@ -1,5 +1,5 @@
 import { Activity, Braces, Building2, ClipboardCheck, GitBranch, History, KeyRound, MessageSquare, Package, Palette, Plug, Server, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Table2, Terminal, Ticket, Users, Vault, Workflow, type LucideIcon } from '@lucide/vue'
-import { Network, Scale, ScrollText } from '@lucide/vue'
+import { Network, Scale, ScrollText, UserRound } from '@lucide/vue'
 import type { RouteComponent } from 'vue-router'
 
 import type { useAuthStore } from '@/stores/auth'
@@ -58,6 +58,7 @@ export const navigation: readonly NavigationEntry[] = [
   { to: '/approvals', label: 'Approvals', icon: ClipboardCheck, visible: (auth) => auth.operator, group: 'primary' },
   { to: '/credentials', label: 'Credentials', icon: KeyRound, visible: (auth) => auth.editor, group: 'primary' },
   { to: '/environments', label: 'Environments', icon: SlidersHorizontal, visible: (auth) => auth.editor, group: 'primary' },
+  { to: '/profile', label: 'My profile', icon: UserRound, visible: () => true, group: 'account' },
   { to: adminSettingsPath, label: 'Admin settings', icon: Settings, visible: (auth) => visibleAdminSettings(auth).length > 0, group: 'account' },
   { to: '/api-tokens', label: 'API tokens', icon: Ticket, visible: () => true, group: 'account' },
   { to: '/licenses', label: 'Open-source licenses', icon: Scale, visible: () => true, group: 'account' },

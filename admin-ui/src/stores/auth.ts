@@ -9,6 +9,7 @@ import type { TenantMembership } from '@/gen/wormation/v1/team_pb'
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<User>()
   const tenants = ref<TenantMembership[]>([])
+  const loadingTenants = ref(false)
   const switchingTenant = ref<string>()
   const tenantContextStale = ref(false)
   const tenantNavigationApproved = ref(false)
@@ -105,7 +106,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   return {
-    user, tenants, activeTenant, loggedIn, needsTenantSelection, installationAdmin, administrator, editor, operator,
+    user, tenants, loadingTenants, activeTenant, loggedIn, needsTenantSelection, installationAdmin, administrator, editor, operator,
     switchingTenant, switchTenant, login, restore, logout, clear,
     tenantContextStale, tenantNavigationApproved, registerTenantLeave, hasTenantEdits, reloadTenant,
   }

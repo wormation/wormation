@@ -47,6 +47,7 @@ export const router = createRouter({
     { path: '/approvals', name: 'approvals', component: () => import('./views/ApprovalsView.vue'), meta: { title: 'Approvals', operator: true, help: 'approvals' } },
     { path: '/credentials', name: 'credentials', component: () => import('./views/CredentialsView.vue'), meta: { title: 'Credentials', editor: true, help: 'credentials' } },
     { path: '/environments', name: 'environments', component: () => import('./views/EnvironmentsView.vue'), meta: { title: 'Environments', editor: true, help: 'environments' } },
+    { path: '/profile', name: 'profile', component: () => import('./views/ProfileView.vue'), meta: { title: 'My profile', help: 'profile' } },
     { path: '/api-tokens', name: 'api-tokens', component: () => import('./views/ApiTokensView.vue'), meta: { title: 'API tokens', help: 'api-tokens' } },
     {
       path: adminSettingsPath,

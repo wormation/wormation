@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Open **Account → My profile** to check your account and tenant role,
+  copy the MCP server URL and access Appearance and API tokens.
+
 ### Changed
 
 - Newly issued API tokens use the `wmt_` prefix. Existing `rmt_` tokens

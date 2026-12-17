@@ -31,7 +31,7 @@ describe('role-aware navigation', () => {
 
     expect(visible.filter((entry) => entry.group === 'primary').map((entry) => entry.to)).toEqual(primary)
     expect(visible.filter((entry) => entry.group === 'account').map((entry) => entry.to))
-      .toEqual([...(sections.length ? [adminSettingsPath] : []), '/api-tokens', '/licenses'])
+      .toEqual(['/profile', ...(sections.length ? [adminSettingsPath] : []), '/api-tokens', '/licenses'])
     expect(visibleAdminSettings(auth).map((section) => section.path)).toEqual(sections)
 
     for (const entry of navigation) {
