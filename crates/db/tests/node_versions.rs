@@ -1,6 +1,98 @@
 use serde_json::json;
 use wormation_db::{DEFAULT_TENANT_ID as TENANT, PgPool, flows, queue};
+use wormation_db::{MigrationMode::*, migrate, plugin_protocol_v3, versioned_writes};
 use wormation_engine::FlowDefinition;
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs Postgres (just test-db)"]
+async fn concurrent_bootstrap_activates_both_protocols(pool: PgPool) {
+    tokio::try_join!(migrate(&pool, Bootstrap), migrate(&pool, Bootstrap)).unwrap();
+    assert!(versioned_writes(&pool).await.unwrap());
+    assert!(plugin_protocol_v3(&pool).await.unwrap());
+    migrate(&pool, ActivatePluginProtocol).await.unwrap();
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs Postgres (just test-db)"]
+async fn existing_install_requires_drained_explicit_upgrade(pool: PgPool) {
+    migrate(&pool, SchemaOnly).await.unwrap();
+    migrate(&pool, Bootstrap).await.unwrap();
+    assert!(!versioned_writes(&pool).await.unwrap());
+    assert!(!plugin_protocol_v3(&pool).await.unwrap());
+    sqlx::query(
+        "INSERT INTO worker_registrations(instance_id,worker_id,version,last_seen_at)
+                 VALUES(gen_random_uuid(),'test','old',now())",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(
+        migrate(&pool, ActivatePluginProtocol)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("drain workers")
+    );
+    sqlx::query("UPDATE worker_registrations SET stopped=true")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("WITH f AS (INSERT INTO flows(tenant_id,name,definition) VALUES($1,'test','{}') RETURNING id),
+                 draft AS (INSERT INTO flow_versions(tenant_id,flow_id,version,name,definition,settings)
+                           SELECT $1,id,1,'test','{}','{}' FROM f)
+                 INSERT INTO runs(tenant_id,flow_id,trigger,mode,input,definition,status)
+                 SELECT $1,id,'manual','manual','{}','{}','running' FROM f")
+        .bind(TENANT).execute(&pool).await.unwrap();
+    assert!(
+        migrate(&pool, ActivatePluginProtocol)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("drain workers")
+    );
+    assert!(!versioned_writes(&pool).await.unwrap());
+    sqlx::query("UPDATE runs SET status='failed' WHERE tenant_id=$1")
+        .bind(TENANT)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("SELECT activate_node_behavior_versions()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    migrate(&pool, Bootstrap).await.unwrap();
+    assert!(!plugin_protocol_v3(&pool).await.unwrap());
+    migrate(&pool, ActivatePluginProtocol).await.unwrap();
+    assert!(plugin_protocol_v3(&pool).await.unwrap());
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn failed_protocol_activation_rolls_back_behavior_cutover(pool: PgPool) {
+    sqlx::query(
+        "CREATE FUNCTION fail_activation() RETURNS trigger LANGUAGE plpgsql AS $$
+                 BEGIN RAISE EXCEPTION 'injected failure'; END $$",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER fail_activation BEFORE INSERT ON plugin_protocol_epoch
+                 FOR EACH ROW EXECUTE FUNCTION fail_activation()",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(
+        migrate(&pool, ActivatePluginProtocol)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("injected failure")
+    );
+    assert!(!versioned_writes(&pool).await.unwrap());
+    assert!(!plugin_protocol_v3(&pool).await.unwrap());
+}
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]

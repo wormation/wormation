@@ -197,8 +197,42 @@ pub async fn versioned_writes(pool: &PgPool) -> Result<bool> {
     )
 }
 
-pub async fn migrate(pool: &PgPool) -> Result<()> {
-    MIGRATOR.run(pool).await?;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MigrationMode {
+    Bootstrap,
+    SchemaOnly,
+    ActivatePluginProtocol,
+}
+
+pub async fn migrate(pool: &PgPool, mode: MigrationMode) -> Result<()> {
+    use sqlx::{Connection, migrate::Migrate};
+
+    // Keep SQLx's reentrant session lock across detection, schema migration
+    // and activation. Close even on cancellation so no lock returns to the pool.
+    let mut conn = pool.acquire().await?;
+    conn.close_on_drop();
+    conn.lock().await?;
+    let fresh: bool = sqlx::query_scalar(
+        "SELECT to_regclass('_sqlx_migrations') IS NULL AND to_regclass('tenants') IS NULL",
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    MIGRATOR.run_direct(None, &mut *conn, false).await?;
+    if mode == MigrationMode::ActivatePluginProtocol || (fresh && mode == MigrationMode::Bootstrap)
+    {
+        let mut tx = conn.begin().await?;
+        sqlx::query("SET LOCAL lock_timeout = '5s'")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("SELECT activate_node_behavior_versions()")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("SELECT activate_plugin_protocol_v3()")
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+    }
+    conn.unlock().await?;
     Ok(())
 }
 

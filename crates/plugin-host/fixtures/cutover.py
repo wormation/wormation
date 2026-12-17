@@ -143,13 +143,13 @@ def rehearse(tmp, cid, port, template):
     cmd(SERVER, "plugin", "pack", "--manifest", manifest, "--component",
         template / "plugin.wasm", "--output", legacy, cwd=tmp)
     clock = template / "clock.wormation-plugin"
+    cmd(SERVER, "migrate", "--schema-only", env=env, cwd=tmp)
     with process(SERVER, env, tmp) as server:
         login(server)
         install(clock, blocked=True)
         old = install(legacy)
-    sql("SELECT activate_node_behavior_versions()")
     backup = cmd("docker", "exec", cid, "pg_dump", "-U", "postgres", "-Fc", "postgres")
-    sql("SELECT activate_plugin_protocol_v3()")
+    cmd(SERVER, "migrate", "--activate-plugin-protocol", env=env, cwd=tmp)
     with process(SERVER, env, tmp) as server:
         login(server)
         with worker("postgres"):

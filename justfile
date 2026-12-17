@@ -273,8 +273,8 @@ migration name:
     sqlx migrate add --source crates/db/migrations {{name}}
 
 # Apply migrations without starting the server
-migrate:
-    sqlx migrate run --source crates/db/migrations
+migrate *args:
+    just server migrate {{args}}
 
 # Build all docs versions into docs/build/site, previewing the unreleased docs by default
 docs start_page="next@wormation::index.adoc":

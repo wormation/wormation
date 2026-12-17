@@ -29,14 +29,32 @@ release, and an upgrade installs that release as a new version through
 
 == Enable the 0.3 plugin protocol
 
-Existing 0.2 packages continue to work without activation. Before installing
-a 0.3 package, take a consistent database and artifact backup, upgrade every
-server and worker, apply migrations and complete the node behavior cutover.
-Stop admissions, drain running jobs and shut down all replicas. As the
-database owner run `SELECT activate_plugin_protocol_v3();`. This installs a
-one-way worker compatibility check. Active workers or running jobs block
-activation. Restart only upgraded replicas. An older worker cannot register
-or claim jobs, including jobs delivered by a broker.
+The server enables versioned nodes and plugin protocol 0.3.0 together when
+it initializes a new database. `wormation-server migrate` does the same
+without starting the server and prints the protocol status. Use `--schema-only`
+only for staged deployments that must start in legacy mode.
+
+Existing and restored databases keep their current settings on restart.
+Existing 0.2 packages continue to work. If Preview reports that the protocol
+is inactive, schedule this one-time upgrade for the whole installation:
+
+. Prepare compatible servers, workers and clients. Review the node inventory
+  with `wormation-server node-versions --tenant <slug>` for each tenant.
+. Pause incoming requests and scheduling, drain running jobs and stop all
+  replicas. Keep PostgreSQL available. Take a consistent database and artifact
+  backup. Rotate deployment credentials so only upgraded replicas have access.
+. With the upgraded binary and `DATABASE_URL` set for the database owner, run
+  `wormation-server migrate --activate-plugin-protocol`. From a checkout use
+  `just migrate --activate-plugin-protocol`. With the repository Compose stack use
+  `docker compose -f docker/compose.yml run --rm --no-deps server migrate --activate-plugin-protocol`.
+. Check for `Plugin protocol 0.3.0 active: true`. Restart only upgraded
+  replicas, verify the worker inventory and retry Preview.
+
+The command enables both prerequisites in one transaction. If a running job,
+active worker or conflicting lock blocks activation, finish draining, allow
+up to two minutes for stale worker heartbeats to expire and rerun the command.
+Repeated activation is safe. The compatibility check is one-way: an older
+worker cannot register or claim jobs, including jobs delivered by a broker.
 
 To roll back a package, restore a previous workflow revision. Keep compatible
 workers and package versions for queued and suspended runs. A host downgrade

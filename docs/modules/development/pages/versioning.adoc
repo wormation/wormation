@@ -81,7 +81,9 @@ its previous behavior. Turn this off to omit payloads.
 . Pause ingress and scheduling, drain running work, stop all replicas, and
   take a consistent recovery backup. Revoke the old deployment's database
   credentials and supply fresh ones only to compatible replicas. As database
-  owner run `SELECT activate_node_behavior_versions();` once. The transaction
+  owner run `wormation-server migrate --activate-plugin-protocol` once with
+  the upgraded binary. This also enables plugin protocol 0.3.0. New databases
+  initialized by the server already have both features enabled. The transaction
   rejects live workers and running work. Do not mix builds or use transaction
   pooling that discards session settings.
 . Start upgraded workers and servers. Check the inventory again. All live

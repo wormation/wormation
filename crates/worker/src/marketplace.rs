@@ -63,7 +63,11 @@ pub async fn run(
                 } else if err.to_string() == "validation timeout" {
                     "Component validation exceeded 10 minutes. Check worker load and retry.".into()
                 } else if err.to_string() == "plugin protocol" {
-                    "Ask the installation administrator to upgrade all workers and activate plugin protocol 0.3.0.".into()
+                    if err.is::<wormation_db::DbError>() {
+                        "Could not check the plugin protocol. Check database availability and retry Preview.".into()
+                    } else {
+                        wormation_plugin_host::installer::PROTOCOL_REQUIRED.into()
+                    }
                 } else if err.to_string() == "validation" {
                     "Check tag, package ID, manifest, trusted signature and component exports. Publish a real bundle, not Git LFS.".into()
                 } else if err.to_string() == "selection" {

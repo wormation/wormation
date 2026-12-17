@@ -54,6 +54,16 @@ enum Command {
     Serve,
     /// Run the API server and worker together.
     All,
+    /// Apply database migrations without starting a server.
+    Migrate {
+        /// Apply only schema changes, keeping even a new database in legacy mode.
+        #[arg(long, conflicts_with = "activate_plugin_protocol")]
+        schema_only: bool,
+        /// One-way upgrade to versioned nodes and plugin protocol 0.3.0.
+        /// Back up, drain jobs and stop all servers and workers first.
+        #[arg(long)]
+        activate_plugin_protocol: bool,
+    },
     /// Inventory pinned and legacy node references before retiring implementations.
     NodeVersions {
         #[arg(long, default_value = "default")]
@@ -266,11 +276,34 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
     let pool = wormation_db::connect(&database_url, cli.serve.db_max_connections)
         .await
         .context("connecting to Postgres")?;
-    wormation_db::migrate(&pool)
+    use wormation_db::MigrationMode;
+    let mode = match &cli.command {
+        Some(Command::Migrate {
+            schema_only: true, ..
+        }) => MigrationMode::SchemaOnly,
+        Some(Command::Migrate {
+            activate_plugin_protocol: true,
+            ..
+        }) => MigrationMode::ActivatePluginProtocol,
+        _ => MigrationMode::Bootstrap,
+    };
+    wormation_db::migrate(&pool, mode)
         .await
-        .context("running migrations")?;
+        .context(match mode {
+            MigrationMode::ActivatePluginProtocol => "Upgrade failed. Use the database owner, drain running jobs and stop all replicas. Worker heartbeats can take two minutes to expire.",
+            _ => "running migrations",
+        })?;
+
+    let protocol_active = wormation_db::plugin_protocol_v3(&pool).await?;
+    if !protocol_active && mode != MigrationMode::SchemaOnly {
+        tracing::warn!("{}", wormation_plugin_host::installer::PROTOCOL_REQUIRED);
+    }
 
     match cli.command {
+        Some(Command::Migrate { .. }) => {
+            println!("Migrations complete. Plugin protocol 0.3.0 active: {protocol_active}");
+            Ok(())
+        }
         #[cfg(all(feature = "plugin-dev-links", debug_assertions))]
         Some(Command::Plugin {
             action:

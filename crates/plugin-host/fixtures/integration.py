@@ -145,8 +145,7 @@ def tenant(respond, *, tls=None, discord_application=None):
 
         with cutover.process(SERVER, server_env, tmp) as server:
             wait(server)
-        sql("SELECT activate_node_behavior_versions()")
-        sql("SELECT activate_plugin_protocol_v3()")
+        assert sql("SELECT EXISTS (SELECT FROM plugin_protocol_epoch)") == "t"
         with cutover.process(SERVER, server_env, tmp) as server, cutover.process(WORKER, worker_env, tmp) as worker:
             wait(server)
             cutover.ready(lambda: sql("SELECT EXISTS (SELECT FROM worker_registrations WHERE NOT stopped)") == "t", worker)
