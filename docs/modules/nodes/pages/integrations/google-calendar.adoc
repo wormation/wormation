@@ -3,7 +3,7 @@
 
 `integration.googleCalendar` — List, create, or update events on one Google Calendar.
 
-Availability:: Built-in
+Availability:: Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_list_create_and_update_google_calendar_events[Google Calendar plugin].
 Credentials:: `credential` (required): oauth2AuthorizationCode
 Inputs:: `main`
 Outputs:: `main`

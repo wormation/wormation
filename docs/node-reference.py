@@ -18,6 +18,11 @@ for file in sorted(fixtures.glob('*.json')):
                 examples.setdefault(node['type'], (file.name, node.get('config', {})))
 
 availability = {
+    'integration.googleDrive': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_upload_files_to_google_drive[Google Drive plugin].',
+    'integration.telegram': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_telegram[Telegram plugin].',
+    'integration.notion': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_notion[Notion plugin].',
+    'integration.slack': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_slack[Slack plugin].',
+    'integration.googleCalendar': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_list_create_and_update_google_calendar_events[Google Calendar plugin].',
     'integration.youtube': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_list_liked_youtube_videos[YouTube plugin].',
     'integration.airtable': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_airtable[Airtable plugin].',
     'integration.wordpress': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_wordpress[WordPress plugin].',

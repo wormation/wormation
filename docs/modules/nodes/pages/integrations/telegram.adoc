@@ -3,7 +3,7 @@
 
 `integration.telegram` — Calls the service API using an origin-bound HTTP credential.
 
-Availability:: Built-in
+Availability:: Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_telegram[Telegram plugin].
 Credentials:: `credential` (required): telegramBot
 Inputs:: `main`
 Outputs:: `main`

@@ -3,7 +3,7 @@
 
 `integration.googleDrive` — Upload a workflow file to Google Drive.
 
-Availability:: Built-in
+Availability:: Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_upload_files_to_google_drive[Google Drive plugin].
 Credentials:: `credential` (required): oauth2AuthorizationCode
 Inputs:: `main`
 Outputs:: `main`
