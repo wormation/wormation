@@ -171,10 +171,10 @@ def check_second_version(call, bundle, activation, flow_id):
     before = call("FlowService/GetFlow", id=flow_id)["flow"]
     second = call("PluginService/UploadPlugin", manifestJson=json.dumps(manifest),
                   component=data["component"])["plugin"]
-    request, = second["credentialRequests"]
-    assert request["id"] not in activation["approvedTypes"]
+    types = [r["id"] for r in second["credentialRequests"]]
+    assert types and not set(types).intersection(activation["approvedTypes"])
     call("PluginService/SetPluginActivation", **dict(activation, version=second["version"],
-         installation=second["installation"], approvedTypes=[request["id"]]))
+         installation=second["installation"], approvedTypes=types))
     after = call("FlowService/GetFlow", id=flow_id)["flow"]
     assert before["nodes"] == after["nodes"] and before["draftVersion"] == after["draftVersion"]
     assert all(n["type"] not in second["kinds"] for n in after["nodes"])
@@ -256,11 +256,12 @@ def migration(call, accounts, config, activation):
                     draftVersion=version, credentialId=credential, **options)
 
     publish(original, saved.get("publishedVersion", "0"))
-    assert editor(original, old)["blockers"]
+    assert editor(original, old or "unexpected")["blockers"]
     preview = editor(original)
     assert preview["target"] == target and preview["review"] == mcp(original)["review"]
     assert read()["draftVersion"] == original
-    call("PluginService/SetPluginActivation", **dict(activation, approvedTypes=[]))
+    withdrawn = dict(approvedTypes=[]) if new else dict(hosts=["other.example.org"])
+    call("PluginService/SetPluginActivation", **dict(activation, **withdrawn))
     try:
         editor(original, review=preview["review"])
     except RuntimeError as err:
@@ -289,14 +290,14 @@ def migration(call, accounts, config, activation):
         assert json.loads(step["configJson"]) == dict(config, credential=new)
         publish(updated["draftVersion"], original)
         exported = call("VersionService/ExportBundle", flowIds=[flow_id])["bundleJson"]
-        assert target in exported and new not in exported
+        assert target in exported and (not new or new not in exported)
         portable = json.loads(exported)
         copy, = portable["flows"]
         copy["key"] = str(uuid.uuid4())
         imported, = call("VersionService/ImportBundle", bundleJson=json.dumps(portable))["flowIds"]
         rebound = call("FlowService/GetFlow", id=imported)["flow"]
         rebound_step = next(n for n in rebound["nodes"] if n["id"] == "step")
-        assert rebound_step["type"] == target and json.loads(rebound_step["configJson"])["credential"] == new
+        assert rebound_step["type"] == target and json.loads(rebound_step["configJson"]).get("credential","") == new
         restored = call("VersionService/RestoreVersion", flowId=flow_id, version=original,
                         expectedDraftVersion=updated["draftVersion"])["flow"]
         assert restored["nodes"] == saved["nodes"]
