@@ -155,6 +155,12 @@ pub async fn review(
     }
     let wordpress = release.native == "integration.wordpress";
     let reuse_http = release.recipe == "http";
+    let forge = match release.native {
+        "integration.gitlab" => Some("gitlabApi"),
+        "integration.github" => Some("githubApi"),
+        "integration.forgejo" => Some("forgejoApi"),
+        _ => None,
+    };
     let google = matches!(
         release.native,
         "integration.youtube" | "integration.googleCalendar" | "integration.googleDrive"
@@ -218,6 +224,31 @@ pub async fn review(
         ));
     }
     let base = base.to_owned();
+    if let Some(api) = forge {
+        if wormation_credentials::forge::root(&base).as_deref() != Some(base.as_str()) {
+            preview
+                .blockers
+                .push("Confirm the exact HTTPS forge base URL.".into());
+        } else {
+            let fields: &[&str] = if api == "gitlabApi" {
+                &["project"]
+            } else {
+                &["owner", "repository"]
+            };
+            if fields
+                .iter()
+                .any(|key| node.config[*key].as_str().is_none_or(str::is_empty))
+            {
+                preview
+                    .blockers
+                    .push("Complete the project or repository fields.".into());
+            }
+            preview.notes.push(format!(
+                "Keep {} at {base}, query pairs, JSON expressions and the existing credential. No trigger or Marketplace settings change.",
+                fields.join(" and ")
+            ));
+        }
+    }
     let public = wordpress && preview.previous_credential.is_empty();
     if public {
         preview.required_type = "";
@@ -268,11 +299,20 @@ pub async fn review(
     if (wordpress && !public) || reuse_http {
         previous = sqlx::query_as::<_, (String, chrono::DateTime<chrono::Utc>)>(
             "SELECT type, updated_at FROM credentials WHERE tenant_id=$1 AND id=$2
-             AND public_meta->>'origin'=$3 FOR SHARE",
+             AND CASE WHEN type=$4 THEN public_meta->>'baseUrl'=$3
+                      ELSE public_meta->>'origin'=$5 END FOR SHARE",
         )
         .bind(tenant)
         .bind(Uuid::parse_str(&preview.previous_credential).ok())
         .bind(&base)
+        .bind(forge)
+        .bind(if forge.is_some() {
+            url::Url::parse(&base)
+                .ok()
+                .map(|url| url.origin().ascii_serialization())
+        } else {
+            Some(base.clone())
+        })
         .fetch_optional(&mut *tx)
         .await?;
         let source_type = previous.as_ref().map(|(kind, _)| kind.as_str());
@@ -280,6 +320,7 @@ pub async fn review(
             if let Some(kind) = wormation_nodes::HTTP_CREDENTIALS
                 .iter()
                 .copied()
+                .chain(forge)
                 .find(|kind| Some(*kind) == source_type)
             {
                 preview.required_type = kind;
@@ -326,7 +367,7 @@ pub async fn review(
     .await?;
     if installation.is_none() || registry.get(release.target).is_none() {
         preview.blockers.push(
-            "Install the exact official release and approve its host and credential type.".into(),
+            "Install the exact official release and approve its hosts, credential and required operations.".into(),
         );
     }
     // Lock both approvals and the exact account link. A provider account's
@@ -374,6 +415,14 @@ pub async fn review(
         } else {
             "Select a credential created for this release.".into()
         });
+    }
+    if forge.is_some()
+        && let Some((_, hosts)) = &installation
+        && service_url(&base, Destinations::hosts(hosts), true).is_none()
+    {
+        preview
+            .blockers
+            .push("Approve the exact forge authority and check the API base path.".into());
     }
     if wordpress
         && let Some((_, hosts)) = &installation
