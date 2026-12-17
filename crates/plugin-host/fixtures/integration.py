@@ -106,6 +106,14 @@ def tenant(respond, *, tls=None):
                                     text=True, input=body, capture_output=True, timeout=90)
             if result.returncode:
                 raise RuntimeError(f"{method}: {result.stderr[:400]}")
+            if method.endswith("WatchCredentialJob"):
+                events = []
+                rest = result.stdout.strip()
+                while rest:
+                    event, end = json.JSONDecoder().raw_decode(rest)
+                    events.append(event)
+                    rest = rest[end:].lstrip()
+                return events
             return {} if method.endswith("WatchRun") else json.loads(result.stdout or "{}")
 
         def sql(statement):
