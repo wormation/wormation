@@ -14,6 +14,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Expand node details to edit parameters alongside input data, test the node
   and inspect output. Restore the sidebar without losing your edits.
 
+### Fixed
+
+- Executions now offers Debug only for finished runs with retained trigger
+  output, avoiding a failed replay when successful runs discard their data.
+- The HTTP credential editor accepts a full test URL on the allowed origin
+  or a path, and shows the field directly for service presets.
+
 ## [0.38.0] - 2026-12-17
 
 ### Added

@@ -121,7 +121,7 @@ function openLabel(row: Execution, action: 'Open' | 'Debug' = 'Open') {
 
 function canDebug(row: Execution) {
   // The flow directory lists standalone flows; package executions can only be inspected.
-  return auth.editor && ['succeeded', 'failed', 'cancelled'].includes(row.status)
+  return auth.editor && row.hasTriggerOutput && ['succeeded', 'failed', 'cancelled'].includes(row.status)
     && flows.value.some((flow) => flow.id === row.flowId)
 }
 

@@ -12,6 +12,14 @@ export default {
       'Choose New credential. Under Credential providers, select the type with the provider name and version. Enter the connection details and save. You can do this before installing any consuming plugins.',
       'Grant access separately for each consumer in Plugins → Manage capabilities → Reuse existing credentials. Editing an account changes it for every linked plugin. Removing a plugin leaves the provider account available.',
     ] },
+    {
+      title: 'Test an HTTP Request credential',
+      steps: [
+        'Set Allowed origin to the scheme, host and optional port, for example https://api.example.com. Create a new credential to change a saved origin.',
+        'In Test URL or path, enter https://api.example.com/me or /me. Choose a GET endpoint that requires authentication. Omit query strings and fragments. Only the path is saved.',
+        'Select Test connection. For OAuth 2 Authorization Code, authorize the account first.',
+      ],
+    },
     { title: 'Create a plugin credential', steps: ['Choose the service marked with its plugin package and version. Check the HTTPS destination before entering the requested fields. A public field such as a username is visible to users who can read the credential.', 'Choose Test connection if the plugin offers a test endpoint. Save the credential and select it on a matching node. To rotate a secret, edit the credential; blank secrets keep their current values.', 'If the type is unavailable, ask an administrator to enable that version and approve its host and credential type. Compatible versions can use the same account through Plugins → Manage capabilities → Reuse existing credentials. Rotation affects every linked version.'] },
     {
       title: 'Connect GitHub, GitLab or Forgejo',

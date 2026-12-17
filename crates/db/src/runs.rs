@@ -172,6 +172,7 @@ pub struct ExecutionRow {
     pub trigger_node_id: Option<String>,
     pub trigger_node_name: Option<String>,
     pub trigger_node_type: Option<String>,
+    pub has_trigger_output: bool,
     pub retry: bool,
 }
 
@@ -278,7 +279,7 @@ async fn execution_rows<'e>(
     Ok(sqlx::query_as(concat!(
         "WITH page AS MATERIALIZED (
              SELECT r.id, r.flow_id, r.created_at, r.status, r.trigger,
-                    r.trigger_node, r.retry_of, r.started_at, r.finished_at
+                    r.trigger_node, r.retry_of, r.started_at, r.finished_at, r.data_policy
                FROM runs r WHERE ",
         execution_predicate!(),
         "       AND ($7::timestamptz IS NULL OR (r.created_at, r.id) < ($7, $8::uuid))
@@ -288,6 +289,14 @@ async fn execution_rows<'e>(
          SELECT p.id, p.flow_id, p.created_at, f.name AS flow_name, p.status::text AS status,
                 p.trigger AS source, (p.retry_of IS NOT NULL) AS retry, p.trigger_node AS trigger_node_id,
                 selected.name AS trigger_node_name, selected.kind AS trigger_node_type,
+                (p.finished_at IS NOT NULL AND p.data_policy <> 'none'
+                 AND NOT (p.data_policy = 'on_error' AND p.status = 'succeeded')
+                 AND EXISTS (
+                     SELECT 1 FROM node_runs n
+                     JOIN node_run_outputs o USING (tenant_id, run_id, node_id)
+                     WHERE n.tenant_id = $1 AND n.run_id = p.id AND n.node_id = p.trigger_node
+                       AND n.status = 'succeeded' AND o.item_count > 0
+                 )) AS has_trigger_output,
                 CASE WHEN p.status IN ('succeeded', 'failed', 'cancelled')
                      THEN extract(epoch FROM p.finished_at - p.started_at)::float8 END AS elapsed_seconds
            FROM page p

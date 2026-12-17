@@ -16,6 +16,13 @@ export default {
       ],
     },
     {
+      title: 'Debug with recorded trigger data',
+      paragraphs: [
+        'If you can edit a standalone flow, choose Debug on a finished run to load its recorded trigger output into the editor. Choose Execute when you are ready to replay it.',
+        'Debug is hidden when the trigger output is unavailable. Keep data on error discards output after successful runs. To debug future successes, choose Keep all data in the flow settings before they run. This cannot restore discarded output.',
+      ],
+    },
+    {
       title: 'Investigate a failure',
       id: 'failure',
       steps: [

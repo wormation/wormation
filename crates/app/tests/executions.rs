@@ -277,7 +277,7 @@ async fn execution_overview_filters_pages_and_summarizes_retained_runs(pool: PgP
     let from = to - TimeDelta::minutes(10);
     sqlx::query(
         "INSERT INTO runs (id, tenant_id, flow_id, trigger, trigger_node, definition, status,
-                           created_at, started_at, finished_at, retry_of)
+                           created_at, started_at, finished_at, retry_of, data_policy)
          SELECT lpad(n::text, 32, '0')::uuid, CASE WHEN n = 10 THEN $4 ELSE $1 END,
                 CASE WHEN n = 7 THEN $3 WHEN n = 10 THEN $5 ELSE $2 END,
                 CASE WHEN n = 7 THEN 'cron' ELSE 'webhook' END, trigger_node, $7,
@@ -285,7 +285,7 @@ async fn execution_overview_filters_pages_and_summarizes_retained_runs(pool: PgP
                 CASE WHEN duration IS NOT NULL THEN $6::timestamptz + make_interval(secs => sec) END,
                 CASE WHEN status IN ('succeeded','failed','cancelled')
                      THEN $6::timestamptz + make_interval(secs => sec + coalesce(duration, 0)) END,
-                CASE WHEN n = 2 THEN lpad('1', 32, '0')::uuid END
+                CASE WHEN n = 2 THEN lpad('1', 32, '0')::uuid END, 'on_error'
            FROM (VALUES
                 (1, 0, 'succeeded', 'received', 2),
                 (2, 200, 'failed', 'cancelled', 6),
@@ -312,6 +312,22 @@ async fn execution_overview_filters_pages_and_summarizes_retained_runs(pool: PgP
         ],
         "edges": []
     }))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "WITH triggers AS (
+             INSERT INTO node_runs (tenant_id, run_id, node_id, status)
+             SELECT tenant_id, id, trigger_node, 'succeeded' FROM runs
+              WHERE tenant_id = $1 AND flow_id = $2 AND trigger_node IS NOT NULL
+             RETURNING tenant_id, run_id, node_id
+         )
+         INSERT INTO node_run_outputs (tenant_id, run_id, node_id, port, items, item_count, size_bytes)
+         SELECT tenant_id, run_id, node_id, 'main', '[{}]', 1, 4 FROM triggers",
+    )
+    .bind(TENANT)
+    .bind(orders)
     .execute(&pool)
     .await
     .unwrap();
@@ -344,6 +360,9 @@ async fn execution_overview_filters_pages_and_summarizes_retained_runs(pool: PgP
     assert_eq!(rows[0].trigger_node_id, None);
     assert_eq!(rows[0].elapsed_seconds, None);
     assert!(rows[1].retry);
+    // Only the failed run can replay under the on-error policy.
+    assert!(rows[1].has_trigger_output);
+    assert_eq!(rows.iter().filter(|row| row.has_trigger_output).count(), 1);
     assert_eq!(
         rows[1].trigger_node_name.as_deref(),
         Some("Order cancelled")

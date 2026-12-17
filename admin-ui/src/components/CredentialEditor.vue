@@ -17,6 +17,7 @@ import { CredentialOAuthStatus, type Credential, type CredentialPreset, type Cre
 import { nodeIcon } from '@/lib/icons'
 import { forgeDefaults, forgeIcon, forgeProviders } from '@/lib/forgeCredentials'
 import { statusStyle } from '@/lib/status'
+import { httpTestPath } from '@/lib/httpTestPath'
 
 import SimpleSelect from './SimpleSelect.vue'
 
@@ -139,7 +140,6 @@ const primaryFields = computed(() => {
   return base.filter((field) => {
     if (presetFixedFieldNames.value.has(field.name)) return false
     if (field.name === 'tokenAuthMethod') return false
-    if (field.name === 'testPath') return false
     if (field.name === 'scope' && hasPresetScopeOptions.value && scopeChoice.value !== CUSTOM_SCOPE) return false
     return true
   })
@@ -414,6 +414,9 @@ function buildDraftPayload() {
     if (credential && fixedFields.has(field.name) && !(field.name === 'tls' && postgresTlsChanged.value)) return []
     if (sources.value[field.name] === 'external' || sources.value[field.name] === 'managed') return []
     const value = values.value[field.name]
+    if (field.name === 'testPath' && !selected.value?.pluginPackage && value !== undefined) {
+      return [[field.name, httpTestPath(value, credential?.publicMeta.origin ?? values.value.origin)]]
+    }
     if (credential && field.name === 'protocolVersion'
       && (value ?? '3.1.1') === (credential.publicMeta[field.name] ?? '3.1.1')) return []
     return value === undefined ? [] : [[field.name, value]]
@@ -924,7 +927,7 @@ async function submit() {
           :key="field.name"
           class="grid min-w-0 gap-1 text-sm font-medium"
         >
-          <label :for="`credential-${field.name}`">{{ field.label }}</label>
+          <label :for="`credential-${field.name}`">{{ field.name === 'testPath' && !selected?.pluginPackage ? 'Test URL or path (optional)' : field.label }}</label>
           <SimpleSelect
             v-if="field.secret && selected?.supportsExternalFields && !replacingSecrets"
             :aria-label="`${field.label} source`"
@@ -1029,10 +1032,11 @@ async function submit() {
             {{ activeCredential ? 'Run Test connection to verify and trust the server key.' : 'Leave blank to verify and trust the server key during a connection test.' }}
           </span>
           <span
-            v-else-if="field.name === 'testPath'"
+            v-else-if="field.name === 'testPath' && !selected?.pluginPackage"
             class="text-xs font-normal text-muted-foreground"
           >
-            Use a read-only endpoint that requires authentication, such as /api/v1/me. Leave blank to test /.
+            Use a GET endpoint that requires authentication, such as {{ values.origin?.replace(/\/$/, '') || 'https://api.example.com' }}/me or /me.
+            Only the path is saved. Leave blank to use {{ selectedPreset ? 'the service default' : '/' }}.
           </span>
           <span
             v-else-if="field.name === 'tls' && typeId === 'mqtt'"
@@ -1074,12 +1078,6 @@ async function submit() {
                 :disabled="(!!activeCredential && fixedFields.has(field.name)) || (lockBaseUrl && field.name === 'baseUrl')"
                 @update:model-value="setFieldValue(field.name, String($event))"
               />
-              <span
-                v-if="field.name === 'testPath'"
-                class="text-xs font-normal text-muted-foreground"
-              >
-                Leave blank to use this service's default read-only test endpoint.
-              </span>
             </div>
           </div>
         </details>

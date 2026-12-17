@@ -671,6 +671,7 @@ impl RunService for RunApi {
                     trigger_node_id: row.trigger_node_id.unwrap_or_default(),
                     trigger_node_name: row.trigger_node_name.unwrap_or_default(),
                     trigger_node_type: row.trigger_node_type.unwrap_or_default(),
+                    has_trigger_output: row.has_trigger_output,
                     retry: row.retry,
                 })
                 .collect(),

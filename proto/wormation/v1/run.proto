@@ -349,6 +349,8 @@ message Execution {
   string trigger_node_name = 9;
   string trigger_node_type = 10;
   bool retry = 11;
+  // A finished run with retained output from its successful trigger.
+  bool has_trigger_output = 12;
 }
 
 message ExecutionSummary {
