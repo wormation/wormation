@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-17
+
 ### Added
 
 - Marketplace admins can use a GitHub API credential for public-only search.
@@ -18,6 +20,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   items flowing over ports, trigger sources and tenant storage. The crate,
   system, plugin and tutorial diagrams are regrouped for readability, and
   `contribute.adoc` describes the diagram conventions.
+- Code blocks in the documentation now get syntax highlighting at build time.
 
 ## [0.36.0] - 2026-12-17
 
@@ -712,7 +715,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.36.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.37.0...main
+[0.37.0]: https://github.com/wormation/wormation/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/wormation/wormation/compare/v0.35.0...v0.36.0
 [0.35.0]: https://github.com/wormation/wormation/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/wormation/wormation/compare/v0.33.0...v0.34.0
