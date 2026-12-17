@@ -13,6 +13,7 @@ import type { NodeType } from '@/gen/wormation/v1/flow_pb'
 import InternalTableNodeConfig from '@/tables/InternalTableNodeConfig.vue'
 
 import FieldInput from './fields/FieldInput.vue'
+import RemotePathField from './fields/RemotePathField.vue'
 import ScheduleField from './fields/ScheduleField.vue'
 import MergeFields from './fields/MergeFields.vue'
 import PackageEntryField from './fields/PackageEntryField.vue'
@@ -561,6 +562,17 @@ function applyExpanded() {
                 :credential="stringValue('credential')"
                 :purpose="nodeType?.type === 'ai.embed' ? ModelListPurpose.EMBEDDING : ModelListPurpose.CHAT"
                 :model-value="typeof plainValue === 'string' ? plainValue : undefined"
+                :readonly="readonly"
+                @update:model-value="update"
+              />
+              <RemotePathField
+                v-else-if="nodeType?.type === 'integration.ssh' && ['workingDirectory', 'targetDirectory'].includes(field.name)"
+                :label="field.label"
+                :input-id="`${nodeId}-${field.name}`"
+                :credential="stringValue('credential')"
+                :jump="stringValue('jumpCredential')"
+                :operation="stringValue('operation')"
+                :model-value="typeof plainValue === 'string' ? plainValue : ''"
                 :readonly="readonly"
                 @update:model-value="update"
               />

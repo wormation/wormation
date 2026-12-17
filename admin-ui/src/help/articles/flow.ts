@@ -31,6 +31,7 @@ export default {
     {
       title: 'Run commands and transfer files with SSH',
       steps: [
+        'In Plain mode, select a saved credential and choose Browse… beside Working Directory or Target Directory. The worker uses SFTP through the selected jump host and checks both host keys. Use this directory confirms the selection. If browsing fails, enter the path manually or use Expression mode.',
         'Add SSH. Select or create SSH (Password) or SSH (Private Key). Enter the host, port (default 22), username and password or complete private key with optional passphrase. Test the credential and verify the host fingerprint with the administrator before approving it. Anyone who can use this credential can run remote commands as that account.',
         'For a private target, select a separate SSH credential under Jump host. The jump host must allow forwarding to the target host and port. Test connection in the credential dialog connects directly, so enter the independently verified target fingerprint manually if only the jump host can reach it. Run the node to test the complete route. Choose Direct connection to remove the jump host.',
         'Choose Execute Command for a literal command and optional POSIX working directory. Each input runs it once. Check exitCode, stdout and stderr. A nonzero exit code is returned as data. After a timeout, check the remote result before running again.',

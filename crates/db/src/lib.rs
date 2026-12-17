@@ -37,6 +37,7 @@ pub mod plugins;
 pub mod plugins_dev;
 pub mod published_fleet;
 pub mod queue;
+pub mod remote_directories;
 pub mod resource_icons;
 pub mod retention;
 pub mod runs;

@@ -20,6 +20,7 @@ pub mod packages;
 pub mod plugin_credentials;
 pub mod plugin_replacement;
 pub mod published_fleet;
+pub mod remote_directories;
 pub mod run_trace;
 pub mod runs;
 pub mod search;

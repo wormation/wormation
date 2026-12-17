@@ -7,7 +7,7 @@ import type { DirectoryProvider } from './directoryProvider'
 
 const props = defineProps<{
   provider: DirectoryProvider, label: string, disabled?: boolean, required?: boolean,
-  placeholder?: string, errorId?: string, browseDisabled?: boolean
+  placeholder?: string, errorId?: string, browseDisabled?: boolean, inputId?: string
 }>()
 const value = defineModel<string>({ required: true })
 const browsing = defineModel<boolean>('browsing', { default: false })
@@ -31,8 +31,9 @@ defineExpose({ cancel: () => close() })
     @keydown.esc="browsing && ($event.stopPropagation(), close())"
   >
     <div class="flex items-end gap-2">
-      <label class="min-w-0 flex-1 space-y-1.5">{{ label }}
+      <label class="min-w-0 flex-1 space-y-1.5"><span :class="{ 'sr-only': inputId }">{{ label }}</span>
         <Input
+          :id="inputId"
           v-model="value"
           :disabled="disabled || browsing"
           :required="required"
