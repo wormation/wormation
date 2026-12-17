@@ -51,7 +51,8 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   await page.goto(`/flows/${flow.id}`)
   await expect(page.getByRole('textbox', { name: 'Flow name' })).toHaveValue('Agent edit')
   await page.goto('/api-tokens')
-  await expect(page.getByText('No API tokens yet')).toBeVisible()
+  // Other smoke tests can leave manual tokens on the shared account.
+  await expect(page.getByText('No API tokens yet').or(page.locator('tbody tr').first())).toBeVisible()
   await expect(page.getByText('MCP OAuth: Coding agent')).toHaveCount(0)
   await page.getByRole('link', { name: 'MCP connections (OAuth 2.0)' }).click()
   await page.getByText('Client setup examples').click()
