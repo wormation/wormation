@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- New Notion, Slack, Telegram, Google Drive and Calendar flows use Marketplace packages.
+  Draft replacement keeps Notion and Slack HTTP bindings and prompts for
+  an explicitly linked Calendar account with the appropriate permission.
+
 ## [0.33.0] - 2026-12-17
 
 ### Added
@@ -20,9 +26,6 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
-- New Notion, Slack, Telegram, Google Drive and Calendar flows use Marketplace packages.
-  Draft replacement keeps Notion and Slack HTTP bindings and prompts for
-  an explicitly linked Calendar account with the appropriate permission.
 - New YouTube flows use the Marketplace package and a linked read-only
   Google account. Editor and MCP replacement previews show the saved page
   limits and require explicit account selection.
