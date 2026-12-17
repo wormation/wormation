@@ -18,6 +18,7 @@ for file in sorted(fixtures.glob('*.json')):
                 examples.setdefault(node['type'], (file.name, node.get('config', {})))
 
 availability = {
+    'integration.nocoDb': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_read_and_write_nocodb_records[NocoDB plugin].',
     'integration.postiz': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_schedule_a_text_post_with_postiz[Postiz plugin].',
     'integration.capacities': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_write_to_a_capacities_space[Capacities plugin].',
     'core.shell': 'Requires `WORMATION_ENABLE_SHELL_NODE=true` on server and workers. Commands run directly on the worker host.',

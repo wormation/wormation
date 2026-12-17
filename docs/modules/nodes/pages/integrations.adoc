@@ -466,7 +466,15 @@ does not cancel a scheduled post.
 
 === Read and write NocoDB records
 
-Save a NocoDB token in an *HTTP Header* credential with name `xc-token` and
+For new flows install https://github.com/wormation/plugin-nocodb[wormation/plugin-nocodb]
+from the xref:marketplace:plugins.adoc[Marketplace] on Wormation v0.29.0 or
+later with protocol 0.3 activated. Approve the exact HTTPS authority and
+the *NocoDB* credential type. Save your API token in that credential and
+use the same base URL on the node. Private destinations also require the
+tenant network allowlist. To test, import `smoke.json` from the plugin
+repository, bind a test credential and replace both IDs.
+
+Existing native nodes use an *HTTP Header* credential with name `xc-token` and
 the exact API origin, such as `https://app.nocodb.com`. Select a fixed *Base ID*
 and *Table ID* from NocoDB. The node only calls that table's v3 data API.
 
@@ -481,6 +489,12 @@ and *Table ID* from NocoDB. The node only calls that table's v3 data API.
   List the allowed columns in *Writable fields*. Extra fields are rejected
   before the call. Update also needs a record ID. Output contains the record,
   `warnings`, and `ignoredFields`. Automatic retries are disabled.
+
+Before using *Preview plugin replacement*, check the input size. Keep HTTP
+endpoints and batches above 1,024 requests native. For lists, multiply input
+count by maximum pages. Replacement requires a new credential. Review the
+saved draft, test it and publish separately. Restore and republish the native
+revision to roll back. After an interrupted write, check the table first.
 
 To expose NocoDB as a workflow tool, publish separate read and write flows
 with fixed node configurations and independently scoped credentials. For

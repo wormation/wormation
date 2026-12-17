@@ -32,6 +32,14 @@ pub const RELEASES: &[Release] = &[
         base: "https://api.postiz.com/public/v1",
         service_path: true,
     },
+    Release {
+        native: "integration.nocoDb",
+        target: "tenantpkg.nocodb.nocodb.records@0.1.0:b380ee9e8f69f3928bef0a435c32e09e91983f4907ac5d3c2d7f16c785533a9e",
+        recipe: "plugin:e2f1d80ca9d6c6e4121618a94375eaae15a48471c9ed9b15c80d85dbd7ea9367",
+        manifest: "35badef95c9a94776d8b3208691fb3a219c518d198f7ae2959802652e7bc33fe",
+        base: "https://app.nocodb.com",
+        service_path: true,
+    },
 ];
 
 pub fn replacement(kind: &str) -> Option<&'static Release> {
