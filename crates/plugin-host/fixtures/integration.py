@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import hashlib
 import os
 from pathlib import Path
 import socket
@@ -9,6 +10,7 @@ import subprocess
 import tempfile
 import threading
 import urllib.request
+import uuid
 
 import cutover
 
@@ -111,15 +113,147 @@ def tenant(respond):
             wait(server)
             cutover.ready(lambda: sql("SELECT EXISTS (SELECT FROM worker_registrations WHERE NOT stopped)") == "t", worker)
             token = call("AuthService/Login", email=cutover.EMAIL, password=cutover.PASSWORD)["token"]
+            call.url = url
+            call.sql = sql
             yield call
 
 
-def install(call, bundle):
+def install(call, bundle, repository=None):
     data = json.loads(bundle.read_bytes())
-    plugin = call("PluginService/UploadPlugin", manifestJson=json.dumps(data["manifest"]),
-                  component=data["component"])["plugin"]
+    if repository:
+        def fetch(**target):
+            job = call("PluginService/FetchPlugin", **target)["id"]
+            def done():
+                nonlocal result
+                result = call("PluginService/GetPluginFetch", id=job)
+                return result.get("ready") or result.get("error")
+            result = {}
+            cutover.ready(done)
+            assert not result.get("error"), result.get("error")
+            return job, result
+        repo = json.loads(cutover.cmd("gh", "api", f"repos/{repository}"))
+        assert repo["full_name"] == repository and "wormation-plugin" in repo["topics"]
+        listing, results = fetch(github=dict(id=str(repo["id"]), name=repository))
+        tag = "v" + data["manifest"]["version"]
+        index = next(i for i, release in enumerate(results["releases"]) if release["tag"] == tag)
+        job, result = fetch(preview=dict(listingId=listing, index=index))
+        origin = result["preview"]["origin"]
+        assert origin["repository"] == repository and origin["tag"] == tag
+        assert origin["bundleDigest"] == hashlib.sha256(bundle.read_bytes()).hexdigest()
+        assert bool(origin.get("signed")) == bool(data["manifest"].get("signature"))
+        plugin = call("PluginService/InstallPlugin", previewId=job)["plugin"]
+        assert plugin["origin"]["bundleDigest"] == origin["bundleDigest"]
+    else:
+        plugin = call("PluginService/UploadPlugin", manifestJson=json.dumps(data["manifest"]),
+                      component=data["component"])["plugin"]
     assert not plugin.get("enabled")
+    print(call.sql("SELECT package || '@' || version || ' manifest sha256:' || encode(manifest_hash, 'hex') FROM plugin_versions"))
     return plugin
+
+
+def native_resume(call, kind, config, items):
+    """Resume a suspended native snapshot in a tenant without installed packages."""
+    assert not call("PluginService/ListPlugins").get("plugins")
+    flow = call("FlowService/CreateFlow", name="Native resumption")["flow"]
+    start, = flow["nodes"]
+    flow.update(nodes=[start, dict(id="step", type=kind, configJson=json.dumps(config))],
+                edges=[{"from": start["id"], "to": "step"}])
+    run_id = call("RunService/StartRun", flowId=flow["id"], draft=flow,
+                  inputJson=json.dumps(items), breakpointNodeIds=["step"])["runId"]
+    def paused():
+        nonlocal state
+        state = call("RunService/GetRun", runId=run_id)["state"]["run"]
+        return "breakpoint" in state
+    state = {}
+    cutover.ready(paused)
+    call("RunService/ContinueRun", runId=run_id, pauseId=state["breakpoint"]["id"])
+    call("RunService/WatchRun", runId=run_id)
+    result = call("RunService/GetNodeData", runId=run_id, nodeId="step", side="DATA_SIDE_OUTPUT")
+    assert result["status"] == "succeeded"
+    return json.loads(result["itemsJson"])
+
+
+def migration(call, accounts, config):
+    """Exercise the same saved draft through editor RPCs and a scoped MCP token."""
+    (native, old), (target, new) = accounts
+    token = call("AuthService/IssueApiToken", name="Migration fixture",
+                 scopes=["flows:read", "flows:write", "credentials:read"])["token"]
+
+    def mcp(version, **options):
+        args = dict(flow_id=flow_id, node_id="step", credential_id=new,
+                    draft_version=int(version), **options)
+        body = dict(jsonrpc="2.0", id=1, method="tools/call",
+                    params=dict(name="review_plugin_replacement", arguments=args))
+        req = urllib.request.Request(call.url + "/mcp", json.dumps(body).encode(), {
+            "Authorization": "Bearer " + token, "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18"})
+        with urllib.request.urlopen(req, timeout=15) as response:
+            data = response.read().decode()
+        if not data.startswith("{"):
+            data = next(line[5:] for line in data.splitlines() if line.startswith("data:") and "result" in line)
+        result = json.loads(data)
+        assert "result" in result, result.get("error")
+        return result["result"]["structuredContent"]
+
+    flow = call("FlowService/CreateFlow", name="Replacement fixture")["flow"]
+    flow_id = flow["id"]
+    start, = flow["nodes"]
+    flow.update(nodes=[start, dict(id="step", type=native, name="Keep this",
+                                   configJson=json.dumps(dict(config, credential=old)))],
+                edges=[{"from": start["id"], "to": "step"}])
+    saved = call("FlowService/SaveFlow", flow=flow, expectedDraftVersion=flow["draftVersion"])["flow"]
+    original = saved["draftVersion"]
+
+    def publish(version, previous):
+        return call("VersionService/PublishFlow", flowId=flow_id, expectedDraftVersion=version,
+                    expectedPublishedVersion=previous)["flow"]
+
+    def read():
+        return call("FlowService/GetFlow", id=flow_id)["flow"]
+
+    def editor(version, credential=new, **options):
+        return call("FlowService/ReviewPluginReplacement", flowId=flow_id, nodeId="step",
+                    draftVersion=version, credentialId=credential, **options)
+
+    publish(original, saved.get("publishedVersion", "0"))
+    assert editor(original, old)["blockers"]
+    preview = editor(original)
+    assert preview["target"] == target and preview["review"] == mcp(original)["review"]
+    assert read()["draftVersion"] == original
+    saved = call("FlowService/SaveFlow", flow=read(), expectedDraftVersion=original)["flow"]
+    try:
+        editor(original, review=preview["review"])
+    except RuntimeError as err:
+        assert "reload" in str(err), err
+    else:
+        raise AssertionError("accepted stale review")
+    for apply in ("editor", "mcp"):
+        version = read()["draftVersion"]
+        if apply == "editor":
+            editor(version, review=editor(version)["review"])
+        else:
+            mcp(version, review=mcp(version)["review"])
+        updated = read()
+        assert updated["publishedVersion"] == original and updated["edges"] == saved["edges"]
+        step = next(n for n in updated["nodes"] if n["id"] == "step")
+        assert step["type"] == target and step["name"] == "Keep this"
+        assert json.loads(step["configJson"]) == dict(config, credential=new)
+        publish(updated["draftVersion"], original)
+        exported = call("VersionService/ExportBundle", flowIds=[flow_id])["bundleJson"]
+        assert target in exported and new not in exported
+        portable = json.loads(exported)
+        copy, = portable["flows"]
+        copy["key"] = str(uuid.uuid4())
+        imported, = call("VersionService/ImportBundle", bundleJson=json.dumps(portable))["flowIds"]
+        rebound = call("FlowService/GetFlow", id=imported)["flow"]
+        rebound_step = next(n for n in rebound["nodes"] if n["id"] == "step")
+        assert rebound_step["type"] == target and json.loads(rebound_step["configJson"])["credential"] == new
+        restored = call("VersionService/RestoreVersion", flowId=flow_id, version=original,
+                        expectedDraftVersion=updated["draftVersion"])["flow"]
+        assert restored["nodes"] == saved["nodes"]
+        rollback = publish(restored["draftVersion"], updated["draftVersion"])
+        original = rollback["publishedVersion"]
+        print(apply, "replacement, publication, export and native rollback passed")
 
 
 def run(call, kind, config, items, *, collect=False):
