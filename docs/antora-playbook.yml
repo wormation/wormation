@@ -1,4 +1,4 @@
-# Build main (next) and the checked-out worktree. release-tags.js adds the
+# Validate the checked-out worktree as next. release-tags.js adds the
 # newest stable patch tag for each Wormation minor version.
 site:
   title: Wormation
@@ -15,7 +15,7 @@ urls:
 content:
   sources:
     - url: ..
-      branches: [HEAD, main]
+      branches: [HEAD]
       start_path: docs
 
 ui:
