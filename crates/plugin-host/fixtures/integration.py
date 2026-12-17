@@ -151,6 +151,25 @@ def install(call, bundle, repository=None):
     return plugin
 
 
+def check_second_version(call, bundle, activation, flow_id):
+    """Install a fixture-only next version; existing nodes must retain the first pin."""
+    data = json.loads(bundle.read_bytes())
+    manifest = data["manifest"]
+    assert manifest["version"] == "0.1.0"
+    manifest["version"] = "0.1.1"
+    manifest.pop("signature", None)
+    before = call("FlowService/GetFlow", id=flow_id)["flow"]
+    second = call("PluginService/UploadPlugin", manifestJson=json.dumps(manifest),
+                  component=data["component"])["plugin"]
+    request, = second["credentialRequests"]
+    assert request["id"] not in activation["approvedTypes"]
+    call("PluginService/SetPluginActivation", **dict(activation, version=second["version"],
+         installation=second["installation"], approvedTypes=[request["id"]]))
+    after = call("FlowService/GetFlow", id=flow_id)["flow"]
+    assert before["nodes"] == after["nodes"] and before["draftVersion"] == after["draftVersion"]
+    assert all(n["type"] not in second["kinds"] for n in after["nodes"])
+
+
 def native_resume(call, kind, config, items):
     """Resume a suspended native snapshot in a tenant without installed packages."""
     assert not call("PluginService/ListPlugins").get("plugins")
