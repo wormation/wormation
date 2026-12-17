@@ -40,6 +40,14 @@ pub const RELEASES: &[Release] = &[
         base: "https://app.nocodb.com",
         service_path: true,
     },
+    Release {
+        native: "integration.todoist",
+        target: "tenantpkg.todoist.todoist.tasks@0.1.0:37f633bcfe3fe7e05aaf798855417549d02a2756a3beebe8f5565a7deddf4bc3",
+        recipe: "plugin:345a2875185d81edd87031e50a520df67747f30e88f06dddc947daa12a8608ec",
+        manifest: "b232490e83ec5010e61695ca791251ce4bc38f2a24581a45c693db354337cbd8",
+        base: "https://api.todoist.com/api/v1",
+        service_path: false,
+    },
 ];
 
 pub fn replacement(kind: &str) -> Option<&'static Release> {

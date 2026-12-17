@@ -506,7 +506,14 @@ xref:ai:ai-agents.adoc[agent tool or MCP workflow endpoint].
 
 === Create and read Todoist tasks
 
-Save a Todoist API token in an *HTTP Bearer* credential with origin
+For new flows install https://github.com/wormation/plugin-todoist[wormation/plugin-todoist]
+from the xref:marketplace:plugins.adoc[Marketplace] on Wormation v0.29.0 or
+later with protocol 0.3 activated. Approve `api.todoist.com` and the *Todoist*
+credential type, then create a credential with your API token. Import
+`smoke.json` from the plugin repository, bind a test credential and provide
+one item with `project` set to a project ID to list its active tasks.
+
+Existing native nodes use an *HTTP Bearer* credential with origin
 `https://api.todoist.com`. In the *Todoist* node, select the credential and
 choose an operation:
 
@@ -525,6 +532,12 @@ write and use it with the same input. Todoist's Sync API remembers successful
 command UUIDs for at least 14 days. If you omit the UUID, the node generates
 one for that attempt. Automatic retries are disabled; after an ambiguous
 response without a known UUID, check the project before creating the task again.
+
+Use *Preview plugin replacement* on a saved native node to review the new
+credential before changing the draft. Keep custom endpoints and workloads
+above 1,024 possible requests native. For lists, multiply input count by
+maximum pages. Test and publish separately. To roll back, restore and
+republish the native revision. This does not undo task creation.
 
 === List liked YouTube videos
 

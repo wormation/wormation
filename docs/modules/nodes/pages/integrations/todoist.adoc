@@ -3,7 +3,7 @@
 
 `integration.todoist` — Create tasks, get a task, or list active tasks in a project.
 
-Availability:: Built-in
+Availability:: Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_create_and_read_todoist_tasks[Todoist plugin].
 Credentials:: `credential` (required): httpBearer
 Inputs:: `main`
 Outputs:: `main`
