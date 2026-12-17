@@ -27,6 +27,7 @@ pub struct Network {
     client: Client,
     ranges: Vec<String>,
     tenant_scoped: bool,
+    body_limit: usize,
 }
 
 impl Network {
@@ -37,7 +38,12 @@ impl Network {
             client,
             ranges: Vec::new(),
             tenant_scoped: false,
+            body_limit: MAX_BODY_BYTES,
         }
+    }
+
+    pub(super) fn allow_large_bodies(&mut self) {
+        self.body_limit = 10 * 1024 * 1024;
     }
 
     pub fn scoped(ranges: Vec<String>) -> Self {
@@ -67,7 +73,8 @@ impl Network {
         limit: Option<usize>,
     ) -> Result<HttpResponse, String> {
         let (response, encoded) = self.send(hosts, request, credential, None).await?;
-        Self::read_response(response, credential, encoded, limit).await
+        let limit = limit.unwrap_or(MAX_BODY_BYTES).min(self.body_limit);
+        Self::read_response(response, credential, encoded, Some(limit)).await
     }
 
     pub(super) async fn send(
@@ -104,7 +111,7 @@ impl Network {
             || request
                 .body
                 .as_ref()
-                .is_some_and(|body| body.len() > MAX_BODY_BYTES)
+                .is_some_and(|body| body.len() > self.body_limit)
         {
             return Err("plugin HTTP request exceeds its size limit".into());
         }
@@ -190,7 +197,7 @@ impl Network {
         encoded: Option<zeroize::Zeroizing<String>>,
         limit: Option<usize>,
     ) -> Result<HttpResponse, String> {
-        let limit = limit.unwrap_or(MAX_BODY_BYTES).min(MAX_BODY_BYTES);
+        let limit = limit.unwrap_or(MAX_BODY_BYTES).min(10 * 1024 * 1024);
         let status = response.status().as_u16();
         if limit == 0 {
             return Ok(HttpResponse {
@@ -228,7 +235,7 @@ impl Network {
                 .map_err(|_| "authenticated plugin responses must be UTF-8")?;
             body = redactor.redact(text).into_bytes();
             if body.len() > limit {
-                return Err("redacted plugin HTTP response exceeds 2 MiB".into());
+                return Err("redacted plugin HTTP response exceeds the byte limit".into());
             }
             for (name, value) in &mut headers {
                 *name = redactor.redact(name);
@@ -601,6 +608,56 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.contains("requested limit"));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn larger_response_budget_requires_host_opt_in() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut client, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    assert!(request.len() < 4096);
+                    request.push(client.read_u8().await.unwrap());
+                }
+                let size = MAX_BODY_BYTES + 1;
+                client
+                    .write_all(
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n"
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+                client.write_all(&vec![0; size]).await.unwrap();
+            }
+        });
+        let hosts = HashSet::from(["127.0.0.1".into()]);
+        let mut network = Network::new(HttpOptions::default());
+        for enabled in [false, true] {
+            if enabled {
+                network.allow_large_bodies();
+            }
+            let request = HttpRequest {
+                method: "GET".into(),
+                url: format!("http://{addr}/"),
+                headers: vec![],
+                body: None,
+            };
+            let result = network
+                .fetch_limited(&hosts, request, None, Some(usize::MAX))
+                .await;
+            if enabled {
+                assert_eq!(result.unwrap().body.len(), MAX_BODY_BYTES + 1);
+            } else {
+                assert!(result.unwrap_err().contains("2 MiB"));
+            }
+        }
         server.await.unwrap();
     }
 

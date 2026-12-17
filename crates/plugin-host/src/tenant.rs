@@ -375,6 +375,10 @@ impl Manifest {
         // `required` must agree for all bindings of a kind.
         let mut bound = HashSet::new();
         for (kind, policy) in &self.execution {
+            ensure!(
+                self.http_credential || !policy.requires.contains("required-http-credential"),
+                "required-http-credential needs http_credential"
+            );
             if policy.requires.contains("approval") {
                 let mut bindings = self
                     .credential_bindings
@@ -1199,10 +1203,13 @@ impl Catalog {
                 let binding = bind_credential(pool,tenant,&version,&guest_kind,&mut descriptor);
                 attach_icon(&version.icons, &mut descriptor);
                 if version.allow_credential {
-                    descriptor.credentials = CREDENTIAL_FIELDS;
+                    let required = compiled.policies.get(&guest_kind).is_some_and(|p|p.requires.contains("required-http-credential"));
+                    descriptor.credentials = if required {
+                        &[CredentialField {field:"credential", types:HTTP_CREDENTIALS, required:true}]
+                    } else { CREDENTIAL_FIELDS };
                     if let Some(fields) = descriptor.config_schema["fields"].as_array_mut() {
                         fields.retain(|field| field["name"] != "credential");
-                        fields.push(json!({"name":"credential","label":"HTTP credential","type":"credential"}));
+                        fields.push(json!({"name":"credential","label":"HTTP credential","type":"credential","required":required}));
                     }
                 }
                 Arc::new(ComponentNode {

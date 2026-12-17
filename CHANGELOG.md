@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Protocol 0.3 plugins can require a generic HTTP credential and opt into
+  10 MiB request and response bodies for batched requests.
+
 ### Changed
 
 - New WordPress flows use the Marketplace package. Draft replacement keeps

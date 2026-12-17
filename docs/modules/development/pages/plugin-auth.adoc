@@ -207,6 +207,15 @@ once per input in the active window. The JSON string contains two compact
 random v4 UUIDs (244 random bits). The host ignores saved values for this
 field. Keep generated passwords out of outputs, logs and errors.
 
+On hosts newer than v0.30.0, `requiredHttpCredential: true` with the manifest
+requirement `required-http-credential` makes the generic `http_credential`
+grant and selection mandatory. Missing approval blocks execution even if
+the saved configuration still contains a credential ID.
+
+For batched HTTP, `httpBodyMiB: 10` and `http-body-10m` raise the installed
+guest request and response ceilings from 2 to 10 MiB. Set the request's
+response limit explicitly. Memory, input, output and deadline budgets still apply.
+
 For an expression-enabled `code` field, `jsonTemplate: true` asks the host
 to parse a saved JSON string before evaluating nested expressions. A direct
 expression keeps its result type. A null value uses the restricted field default.

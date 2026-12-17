@@ -392,7 +392,10 @@ impl host::Host for Call {
         let remaining = self.deadline.saturating_duration_since(Instant::now());
         let fetch = async {
             if let Some(access) = access {
-                let (network, hosts) = access.refresh(hosts, None).await?;
+                let (mut network, hosts) = access.refresh(hosts, None).await?;
+                if self.large_http() {
+                    network.allow_large_bodies();
+                }
                 network
                     .fetch_limited(&hosts, request, credential.as_deref(), self.response_limit)
                     .await
@@ -507,6 +510,17 @@ impl Node for ComponentNode {
         self.check_config(config)
     }
     fn check_config(&self, config: &Value) -> Result<(), String> {
+        if self
+            .policy
+            .as_ref()
+            .is_some_and(|p| p.requires.contains("required-http-credential"))
+            && (!self.credential
+                || !config["credential"]
+                    .as_str()
+                    .is_some_and(|s| s.parse::<wormation_db::Uuid>().is_ok()))
+        {
+            return Err("approve HTTP credential access and select a valid HTTP credential".into());
+        }
         if let Some(binding) = &self.binding {
             let value = &config["credential"];
             let selected = !value.is_null() && value != "";

@@ -128,6 +128,20 @@ pub(super) fn descriptors(
         // The manifest must match this component opt-in exactly. Older
         // adapters derive no such requirement and reject the package.
         let schema = serde_json::from_str::<Value>(&d.config_schema)?;
+        if schema["requiredHttpCredential"] == true {
+            ensure!(
+                requires.contains("http"),
+                "required HTTP credential needs HTTP"
+            );
+            requires.insert("required-http-credential".into());
+        }
+        if let Some(size) = schema.get("httpBodyMiB") {
+            ensure!(
+                size == 10 && requires.contains("batch") && requires.contains("http"),
+                "httpBodyMiB must be 10 and requires batched HTTP"
+            );
+            requires.insert("http-body-10m".into());
+        }
         if schema["pagedReads"] == true {
             ensure!(
                 requires.contains("batch") && requires.contains("http"),
@@ -218,6 +232,12 @@ impl PageBudget {
 }
 
 impl Call {
+    pub(super) fn large_http(&self) -> bool {
+        self.extended
+            .as_ref()
+            .is_some_and(|e| e.policy.requires.contains("http-body-10m"))
+    }
+
     fn require(&self, name: &str) -> Result<&Execution, String> {
         let CallMode::Execute { cancel, .. } = &self.mode else {
             return Err("unavailable during metadata inspection".into());
