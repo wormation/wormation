@@ -555,7 +555,10 @@ async fn installed_pilot_requests(pool: PgPool) {
             (1, "revoked"),
         ];
         if capacities {
-            cases.splice(1..1, [(16, "input-limit"), (1025, "batch-limit")]);
+            cases.splice(
+                1..1,
+                [(16, "input-limit"), (1024, "ok"), (1025, "batch-limit")],
+            );
         } else {
             cases.splice(1..1, [(1, "equal"), (1, "past")]);
         }
