@@ -48,6 +48,14 @@ pub const RELEASES: &[Release] = &[
         base: "https://api.todoist.com/api/v1",
         service_path: false,
     },
+    Release {
+        native: "integration.homeAssistant",
+        target: "tenantpkg.home-assistant.homeassistant.state@0.1.0:567516fb03ff411e430b606565eab6ce8d93a2734b46cf184e413ceb984d11ed",
+        recipe: "plugin:1dd678c273280b3d6508a034ffbdb0e74f7d914eeb4b4d4a3a27b06c52ea52f5",
+        manifest: "9cb98d34bab6d55d16fdb145b6b159f3f5f7777704bceb65832913c60897ad88",
+        base: "",
+        service_path: true,
+    },
 ];
 
 pub fn replacement(kind: &str) -> Option<&'static Release> {

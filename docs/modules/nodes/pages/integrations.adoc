@@ -421,8 +421,18 @@ Restoring a workflow cannot undo a write.
 
 === Read Home Assistant entity state
 
-Create a long-lived access token under *Security* in your Home Assistant
-profile. Save it as an *HTTP Bearer* credential with the exact Home Assistant
+For new flows install https://github.com/wormation/plugin-home-assistant[wormation/plugin-home-assistant]
+from the xref:marketplace:plugins.adoc[Marketplace] on a protocol 0.3 host.
+Approve the exact authority, including the port, and the *Home Assistant*
+credential type. Create a long-lived access token under *Security* in your
+Home Assistant profile. Save it in a *Home Assistant* credential with the
+HTTPS origin, for example `https://ha.example.org:8123`. For private addresses
+ask the installation administrator to allow the address for this tenant in
+*Admin settings → Network access*. Both the connection test (`GET /api/`)
+and state reads require this grant. Import `smoke.json` from the plugin
+repository and replace its example origin with the one in your credential.
+
+Existing native nodes use an *HTTP Bearer* credential with the exact Home Assistant
 origin, including the port if it is non-default. Set the same origin in the
 *Home Assistant* node. Use the final HTTP(S) origin without a path; redirects
 are rejected. The worker's HTTP network policy applies to this request.
@@ -432,6 +442,11 @@ or map it from an incoming item. Each result contains `entity_id`, `state`,
 `attributes`, `last_changed`, `last_updated`, and `last_reported` if supplied.
 The states `unknown` and `unavailable` are returned as-is, so you can branch
 on them. If the entity does not exist or cannot be read, the request fails.
+
+Use *Preview plugin replacement* to review the new binding before changing
+a saved draft. Keep plain HTTP origins and batches over 1,024 items native.
+Test and publish separately. Restore and republish the native revision to
+roll back.
 
 === Schedule a text post with Postiz
 

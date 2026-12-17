@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
-- New NocoDB and Todoist flows use Marketplace packages. Existing native nodes stay
+- New NocoDB, Todoist and Home Assistant flows use Marketplace packages. Existing native nodes stay
   available, with optional draft replacement in the editor and MCP.
 
 ## [0.29.0] - 2026-12-17

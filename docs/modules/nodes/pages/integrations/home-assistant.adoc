@@ -3,7 +3,7 @@
 
 `integration.homeAssistant` — Read a Home Assistant entity's state, attributes, and timestamps.
 
-Availability:: Built-in
+Availability:: Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_read_home_assistant_entity_state[Home Assistant plugin].
 Credentials:: `credential` (required): httpBearer
 Inputs:: `main`
 Outputs:: `main`
