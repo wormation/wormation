@@ -59,6 +59,8 @@ pub async fn pending(
          WHEN EXISTS (SELECT FROM runs WHERE tenant_id=$1 AND status IN ('queued','running','waiting')) THEN 'runs'
          WHEN EXISTS (SELECT FROM credential_jobs WHERE tenant_id=$1 AND
               (status IN ('queued','running') OR (status='awaiting_callback' AND expires_at>now()))) THEN 'credentials'
+         WHEN EXISTS (SELECT FROM remote_directory_jobs WHERE tenant_id=$1 AND result IS NULL
+              AND error IS NULL AND expires_at>clock_timestamp()) THEN 'remote browsing'
          WHEN EXISTS (SELECT FROM assistant_jobs WHERE tenant_id=$1 AND status IN ('queued','running')) THEN 'assistant'
          WHEN EXISTS (SELECT FROM git_sync_jobs WHERE tenant_id=$1 AND status IN ('queued','running')) THEN 'Git sync'
          WHEN EXISTS (SELECT FROM graphql_schema_jobs WHERE tenant_id=$1 AND schema_json IS NULL AND error IS NULL) THEN 'GraphQL'

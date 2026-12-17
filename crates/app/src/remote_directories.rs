@@ -86,6 +86,15 @@ async fn remote_listing_checks_tenant_version_and_cancellation(pool: PgPool) {
     .await
     .unwrap();
     assert!(active(&pool, tenant, job.id).await.unwrap());
+    let mut tx = pool.begin().await.unwrap();
+    assert_eq!(
+        wormation_db::recovery::pending(&mut tx, tenant)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("remote browsing")
+    );
+    tx.rollback().await.unwrap();
     sqlx::query("UPDATE credentials SET updated_at=clock_timestamp() WHERE id=$1")
         .bind(credential)
         .execute(&pool)
