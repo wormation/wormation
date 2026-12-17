@@ -330,8 +330,7 @@ A stale review requires a new preview. The result is a saved draft.
 For automation or clients without compatible OAuth support, open
 *Account → API tokens*. Choose a personal or service token, select the
 minimum scopes and set an expiry. Copy the `wmt_…` value once. Wormation
-stores only a hash. Existing `rmt_…` tokens keep their original prefix
-until expiry or revocation.
+stores only a hash and cannot display the token again.
 
 API tokens use scopes without the OAuth tool picker. A token with
 `flows:write` can publish when tenant policy permits it. Use OAuth when

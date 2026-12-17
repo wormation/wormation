@@ -25,8 +25,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - *API tokens* lists manual bearer tokens. *MCP connections* lists OAuth
   grants and provides setup examples for eight clients.
-- Newly issued API tokens use the `wmt_` prefix. Existing `rmt_` tokens
-  continue to work without rotation.
+- Newly issued API tokens use the `wmt_` prefix.
 
 ## [0.37.0] - 2026-12-17
 
