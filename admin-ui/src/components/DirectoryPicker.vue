@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, ref, useId, watch } from 'vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import DirectoryBrowser from './DirectoryBrowser.vue'
@@ -9,6 +9,7 @@ const props = defineProps<{
   provider: DirectoryProvider, label: string, disabled?: boolean, required?: boolean,
   placeholder?: string, errorId?: string, browseDisabled?: boolean, inputId?: string
 }>()
+const standaloneId = useId()
 const value = defineModel<string>({ required: true })
 const browsing = defineModel<boolean>('browsing', { default: false })
 const container = ref<HTMLElement>()
@@ -31,9 +32,13 @@ defineExpose({ cancel: () => close() })
     @keydown.esc="browsing && ($event.stopPropagation(), close())"
   >
     <div class="flex items-end gap-2">
-      <label class="min-w-0 flex-1 space-y-1.5"><span :class="{ 'sr-only': inputId }">{{ label }}</span>
+      <div class="min-w-0 flex-1 space-y-1.5">
+        <label
+          v-if="!inputId"
+          :for="standaloneId"
+        >{{ label }}</label>
         <Input
-          :id="inputId"
+          :id="inputId ?? standaloneId"
           v-model="value"
           :disabled="disabled || browsing"
           :required="required"
@@ -41,7 +46,7 @@ defineExpose({ cancel: () => close() })
           :aria-invalid="!!errorId"
           :aria-describedby="errorId"
         />
-      </label>
+      </div>
       <Button
         type="button"
         variant="outline"
