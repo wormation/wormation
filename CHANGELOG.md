@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Plugin credentials can inject the fixed `xc-token` authentication header.
+
 ### Changed
 
 - New Capacities and Postiz flows use Marketplace packages. Existing native nodes

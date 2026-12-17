@@ -387,6 +387,11 @@ mod tests {
                 "secret",
             ),
             (
+                json!({"kind":"header","name":"xc-token","value":"key"}),
+                "Xc-Token",
+                "secret",
+            ),
+            (
                 json!({"kind":"basic","username":"user","password":"key"}),
                 "Authorization",
                 "Basic YWxpY2U6c2VjcmV0",

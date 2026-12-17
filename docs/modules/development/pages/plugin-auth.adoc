@@ -61,7 +61,10 @@ public fields:
 
 * `auth = { kind = "bearer", token = "api_key" }` uses a secret `api_key`.
 * `auth = { kind = "header", name = "X-Api-Key", value = "api_key" }`
-uses a secret `api_key` and a fixed non-routing `X-` header.
+uses a secret `api_key` and a fixed non-routing `X-` header. The host
+also accepts the exact names `Authorization` and `xc-token` (case-insensitive).
+The latter requires a build newer than v0.28.0. Guests cannot override
+the selected header.
 Use `name = "Authorization"` for a raw value with no Bearer prefix.
 * `auth = { kind = "basic", username = "user", password = "password" }`
 uses a public `user` and secret `password`.

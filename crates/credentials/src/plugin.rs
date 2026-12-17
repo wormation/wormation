@@ -291,11 +291,18 @@ fn reject_ambiguous_destinations_and_untrusted_fields() {
     d.fields[0].secret = false;
     assert!(d.validate(&allowed, false).is_err());
     d.fields[0].secret = true;
-    d.auth = Auth::Header {
-        name: "X-Forwarded-Host".into(),
-        value: "key".into(),
-    };
-    assert!(d.validate(&allowed, false).is_err());
+    for (name, valid) in [
+        ("Xc-Token", true),
+        ("XC-Token-Extra", false),
+        ("X-Forwarded-Host", false),
+        ("Host", false),
+    ] {
+        d.auth = Auth::Header {
+            name: name.into(),
+            value: "key".into(),
+        };
+        assert_eq!(d.validate(&allowed, false).is_ok(), valid, "{name}");
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -621,7 +628,7 @@ impl Definition {
         if let Auth::Header { name, .. } = &self.auth {
             let key = name.to_ascii_lowercase();
             if key.len() > 80
-                || !(key.starts_with("x-") || key == "authorization")
+                || !(key.starts_with("x-") || matches!(key.as_str(), "authorization" | "xc-token"))
                 || key.len() == 2
                 || !key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
                 || [
