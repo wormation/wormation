@@ -1,0 +1,53 @@
+"""Build a test-only worker that routes authenticated HTTP calls to loopback.
+
+Run from the core root. Only a disposable source tree and a separate Cargo
+target are used. The production worker has no transport override.
+"""
+import os
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+
+
+ROOT = Path.cwd()
+TARGET = ROOT / "target/mock-worker"
+MARKER = "        let response = client.execute(request).await;"
+TRANSPORT = """        let endpoint = std::env::var("FIXTURE_HTTP_PORT").unwrap().parse::<u16>().unwrap();
+        let target = request.url_mut();
+        assert_eq!(target.scheme(), "https");
+        let origin = target.origin().ascii_serialization();
+        let fixture = format!("http://127.0.0.1:{endpoint}{}", target.as_str().strip_prefix(&origin).unwrap());
+        *target = fixture.parse().unwrap();
+        request.headers_mut().insert("x-fixture-origin", origin.parse().unwrap());
+        let _ = client;
+        let response = Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .build().unwrap().execute(request).await;"""
+
+
+def build():
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    TARGET.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=TARGET) as folder:
+        work = Path(folder)
+        archive = work / "source.tar"
+        subprocess.run(["git", "archive", revision, "-o", archive], check=True)
+        with tarfile.open(archive) as source:
+            source.extractall(work, filter="data")
+        http = work / "crates/observability/src/http_client.rs"
+        text = http.read_text()
+        if text.count(MARKER) != 1:
+            raise RuntimeError("Review the current HTTP transport before running fixtures")
+        http.write_text(text.replace(MARKER, TRANSPORT))
+        subprocess.run(["cargo", "build", "--locked", "--quiet", "-p", "wormation-worker",
+                        "--target-dir", TARGET], cwd=work, check=True,
+                       env=dict(os.environ, CARGO_INCREMENTAL="0", CARGO_PROFILE_DEV_DEBUG="0"))
+        (TARGET / "revision").write_text(revision + "\n")
+        print("Fixture only:", TARGET / "debug/wormation-worker", revision)
+
+
+if __name__ == "__main__":
+    build()
