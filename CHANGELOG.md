@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- New Notion, Slack, Telegram, Google Drive and Calendar flows use Marketplace packages.
+  Draft replacement keeps Notion and Slack HTTP bindings and prompts for
+  an explicitly linked Calendar account with the appropriate permission.
+
+## [0.33.0] - 2026-12-17
+
 ### Added
 
 - Discord bot plugins can request signed choices and text replies. The host
@@ -15,6 +23,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Plugin administrators can approve a GitHub, GitLab or Forgejo API
   credential type for an installed node kind. Existing HTTP grants alone
   do not grant access to forge credentials.
+- File downloads can preserve the HTTP status and redacted response headers
+  alongside a reference to the stored file.
 
 ### Changed
 
@@ -651,7 +661,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.32.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.33.0...main
+[0.33.0]: https://github.com/wormation/wormation/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/wormation/wormation/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/wormation/wormation/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/wormation/wormation/compare/v0.29.0...v0.30.0

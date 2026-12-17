@@ -51,7 +51,7 @@ their owners and are used only to show which service a node connects to.
 |Node |Operations
 
 |Slack |Send message, list channels.
-|Telegram |Send message using a Telegram Bot credential with origin `https://api.telegram.org`.
+|Telegram |Send a message with the <<_telegram,Telegram plugin>>.
 |Discord |Manage channels, messages and members with a Discord Bot credential.
 |Discord Webhook |Send text to one channel using a secret webhook URL.
 |Discord Approval Request |Send Approve and Reject buttons for a downstream Approval.
@@ -74,6 +74,58 @@ Use the service's JSON request body for write operations. For example, the Slack
 path parameters and request fields. List operations return one page, including
 the upstream body and headers. Pass the next cursor or token using *Query parameters*
 (or the JSON body for Notion Search).
+
+=== Telegram
+
+Install https://github.com/wormation/plugin-telegram[wormation/plugin-telegram]
+from the xref:marketplace:plugins.adoc[Marketplace] with protocol 0.3 activated.
+Approve `api.telegram.org` and the plugin's bot credential. Create the
+credential with the intended bot token. The host adds the token to the
+request path. Never put it in a workflow field or URL.
+
+Set `chat_id` and `text` in the JSON body. A group can have a negative chat
+ID. Keep requests with query parameters native. Use *Preview plugin replacement*
+to confirm the same bot and retain the
+message expressions. Test with a private chat before publishing. To roll back,
+restore and publish the native revision. Check the chat before resending.
+
+=== Notion
+
+Install https://github.com/wormation/plugin-notion[wormation/plugin-notion]
+from the xref:marketplace:plugins.adoc[Marketplace] on Wormation v0.31.0
+or later with protocol 0.3 activated. Approve `api.notion.com` and HTTP
+credential access. Store your integration token in an HTTP Bearer credential
+with origin `https://api.notion.com`. Share the relevant pages with the integration.
+
+*Get page* uses the page ID. *Create page* accepts Notion's JSON parent and
+properties. *Search pages* sends a POST: pass `{{ $json.body.next_cursor }}`
+as `start_cursor` in the next JSON payload when `body.has_more` is true.
+All three operations send `Notion-Version: 2022-06-28` and return `status`,
+`headers` and `body`. Import `smoke.json` from the plugin repository and
+bind the credential before testing.
+
+Use *Preview plugin replacement* to confirm the same HTTP credential.
+Keep custom bases native. Review and publish separately. Restoring a native
+revision cannot undo a page creation. Check Notion before retrying a write.
+
+=== Slack
+
+Install https://github.com/wormation/plugin-slack[wormation/plugin-slack]
+from the xref:marketplace:plugins.adoc[Marketplace] on Wormation v0.31.0
+or later with protocol 0.3 activated. Approve `slack.com` and HTTP credential
+access. Use an HTTP Bearer credential for `https://slack.com` with the
+intended workspace's bot token. Grant conversation read access for the
+channel types you list and `chat:write` for messages.
+
+Import `smoke.json` from the repository and bind your account. *List channels*
+returns the next `cursor` under `body.response_metadata.next_cursor`.
+After *Send message*, check `{{ $json.body.ok }}` even on HTTP 200.
+Slack can report an error in `{{ $json.body.error }}` with that status.
+
+*Preview plugin replacement* keeps the workspace credential, queries and
+message expressions. Preview sends nothing. Test and publish separately.
+Keep custom bases native. To roll back, restore and publish the previous
+revision. Check for an existing message before resending.
 
 === Airtable
 
@@ -384,15 +436,16 @@ resets its health and delivery history.
 
 === Upload files to Google Drive
 
-Enable the Drive API for your OAuth client, register Wormation's callback,
-and create an xref:setup:credentials.adoc#_oauth_2[OAuth 2 Authorization Code] credential:
-
-* *API origin*: `https://www.googleapis.com`
-* *Authorization URL*: `https://accounts.google.com/o/oauth2/v2/auth?access_type=offline`
-* *Token URL*: `https://oauth2.googleapis.com/token`
-* *Scopes*: `https://www.googleapis.com/auth/drive.file`
-
-Authorize the credential. The `drive.file` scope grants access to files and folders
+On Wormation v0.32.0 or later with protocol 0.3 activated, install
+https://github.com/wormation/credential-provider-google[Google credentials v0.1.0]
+before https://github.com/wormation/plugin-google-drive[Google Drive].
+Enable the Drive API for your OAuth client and register Wormation's callback.
+Approve the Drive file upload type and `accounts.google.com`,
+`oauth2.googleapis.com` and `www.googleapis.com` on both installations.
+Approve `binary-upload` for the installed upload node. Authorize the provider
+account and link it to this plugin version under *Manage capabilities →
+Reuse existing credentials*. The `https://www.googleapis.com/auth/drive.file`
+scope grants access to files and folders
 the app can already access; it does not grant access to every folder in the account.
 
 Connect a file-producing node such as *HTTP Request* with *Binary reference*
@@ -401,6 +454,11 @@ selected as its response format. In *Google Drive*, select the credential, set t
 comes from the preceding item. Optionally enter the source *Media type*
 (default `application/octet-stream`) and a *Parent folder ID* the credential
 can write to. With no parent, Drive uses the account's root.
+
+For native flows, use *Preview plugin replacement* to confirm the account
+and check that the binary ID comes from the current input. Keep flows that
+retrieve unrelated stored files native. Test and publish separately. Restore
+and publish the previous revision to roll back.
 
 The node streams files of up to 5 MB (5,000,000 bytes) to Drive using a
 multipart upload with a 120-second request timeout. It returns `id` and
@@ -628,16 +686,24 @@ When creating or updating an event, search the optional time zone by region,
 city or IANA identifier. Clear it to leave it blank or switch to Expression
 for an identifier supplied by a previous step.
 
-Enable the Calendar API for your OAuth client, register Wormation's callback,
-and set up an xref:setup:credentials.adoc#_oauth_2[OAuth 2 Authorization Code] credential:
+On Wormation v0.32.0 or later with protocol 0.3 activated, install
+https://github.com/wormation/credential-provider-google[Google credentials v0.1.0]
+before https://github.com/wormation/plugin-google-calendar[Google Calendar].
+Enable the Calendar API for your OAuth client and register Wormation's callback.
+Approve `accounts.google.com`, `oauth2.googleapis.com`, `www.googleapis.com`
+and the required Calendar type on both packages. Create the account on the
+provider. The two consent options are:
 
-* *API origin*: `https://www.googleapis.com`
-* *Authorization URL*: `https://accounts.google.com/o/oauth2/v2/auth?access_type=offline`
-* *Token URL*: `https://oauth2.googleapis.com/token`
-* *Scopes*: `https://www.googleapis.com/auth/calendar.events.readonly` for a credential
-  that only lists events, or `https://www.googleapis.com/auth/calendar.events` for writes.
+* *Calendar events (read)*: `https://www.googleapis.com/auth/calendar.events.readonly` for lists.
+* *Calendar events (edit)*: `https://www.googleapis.com/auth/calendar.events` for writes.
 
-Authorize the credential. In *Google Calendar*, choose it and set *Calendar ID*
+Authorize the credential and link it to the installed consumer version under
+*Manage capabilities → Reuse existing credentials*. Use the repository's
+`smoke.json` for a read test. For a saved native node, choose *Preview plugin
+replacement*, confirm the calendar and account, and publish the draft separately.
+Restore and publish the native revision to roll back.
+
+In *Google Calendar*, choose the linked account and set *Calendar ID*
 to `primary` or the literal ID from Google Calendar's settings. The credential
 still needs permission on the selected calendar.
 
