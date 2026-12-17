@@ -23,12 +23,12 @@ pub mod binary;
 
 pub use builtin::agent::discover_mcp_tools;
 pub use builtin::http_auth::{
-    HTTP_CREDENTIALS, apply as apply_http_credential, redact_json as redact_http_json,
+    HTTP_CREDENTIALS, apply as apply_http_credential, forge_types, redact_json as redact_http_json,
 };
 pub use builtin::mapping::preview_mapping;
 pub use builtin::network::NetworkPolicy;
 pub use builtin::parsers::preview_document;
-pub use builtin::{HttpOptions, SHELL_KIND, is_public};
+pub use builtin::{HttpOptions, SHELL_KIND, download_metadata, is_public};
 pub use parameters::{execute_with_parameters, has_parameter_expressions, parameter_input_port};
 pub use wormation_engine::MAIN_PORT as MAIN;
 

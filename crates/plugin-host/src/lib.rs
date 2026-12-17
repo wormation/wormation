@@ -592,18 +592,17 @@ impl Node for ComponentNode {
                     "plugin invocation no longer active".into(),
                 ));
             }
-            for operation in ["binary-download", "binary-upload", "approval"] {
-                if policy.requires.contains(operation)
-                    && !wormation_db::plugin_network::active_invocation(
-                        pool,
-                        *tenant,
-                        *installation,
-                        claim,
-                        &descriptor.kind,
-                        Some(operation),
-                    )
-                    .await
-                    .map_err(|_| NodeError::Execution("could not check transfer approval".into()))?
+            for operation in policy.operations() {
+                if !wormation_db::plugin_network::active_invocation(
+                    pool,
+                    *tenant,
+                    *installation,
+                    claim,
+                    &descriptor.kind,
+                    Some(operation),
+                )
+                .await
+                .map_err(|_| NodeError::Execution("could not check transfer approval".into()))?
                 {
                     return Err(NodeError::Config(format!(
                         "missing {operation} approval for this installation and kind"
@@ -714,7 +713,9 @@ impl Node for ComponentNode {
                             connection = Some(definition.projection(&resolved, &origin));
                         }
                         resolved = http;
-                    } else if !wormation_nodes::HTTP_CREDENTIALS.contains(&resolved.kind.as_str()) {
+                    } else if !descriptor.credentials.iter().any(|field| {
+                        field.field == "credential" && field.types.contains(&resolved.kind.as_str())
+                    }) {
                         return Err(NodeError::Config("incompatible HTTP credential".into()));
                     }
                     Some(Box::new(resolved))
@@ -757,6 +758,11 @@ impl Node for ComponentNode {
                         .as_ref()
                         .and_then(|_| ctx.config["credential"].as_str()?.parse().ok()),
                     recipe: recipe_id,
+                    forge_operation: self
+                        .policy
+                        .as_ref()
+                        .and_then(extended::Policy::forge)
+                        .map(|f| f.operation),
                     credential_host: credential_host.clone(),
                 })
             });

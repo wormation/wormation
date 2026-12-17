@@ -13,6 +13,16 @@ pub const HTTP_CREDENTIALS: &[&str] = &[
     oauth::AUTHORIZATION_CODE,
 ];
 
+pub const fn forge_types(kind: &'static str) -> [&'static str; HTTP_CREDENTIALS.len() + 1] {
+    let mut types = [kind; HTTP_CREDENTIALS.len() + 1];
+    let mut i = 0;
+    while i < HTTP_CREDENTIALS.len() {
+        types[i + 1] = HTTP_CREDENTIALS[i];
+        i += 1;
+    }
+    types
+}
+
 pub fn apply(request: &mut Request, credential: &Resolved) -> Result<Zeroizing<String>, String> {
     if !wormation_credentials::plugin::permits_request(credential, request) {
         return Err("request outside approved OAuth routes".into());

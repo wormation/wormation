@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 use wormation_db::{PgPool, Uuid};
-use wormation_nodes::{NodeContext, NodeError, NodeResult, PortItems};
+use wormation_nodes::{
+    CredentialField, NodeContext, NodeError, NodeResult, PortItems, forge_types,
+};
 
 pub(super) struct Access {
     pub pool: PgPool,
@@ -20,6 +22,7 @@ pub(super) struct Access {
     pub credential: Option<Uuid>,
     pub recipe: Option<String>,
     pub credential_host: Option<String>,
+    pub forge_operation: Option<&'static str>,
 }
 
 impl Access {
@@ -60,6 +63,9 @@ impl Access {
         .ok_or("plugin access revoked")?;
         // Preparing a stream or reserving callbacks may have yielded since
         // the first check. Revalidate the operation before transport.
+        if let Some(forge) = self.forge_operation {
+            self.authorize(Some(forge)).await?;
+        }
         self.authorize(operation).await?;
         hosts.extend(self.credential_host.clone());
         Ok((
@@ -80,6 +86,66 @@ use wormation::node::{host, types};
 pub struct Policy {
     pub automatic_retry: bool,
     pub requires: BTreeSet<String>,
+}
+
+pub(super) struct Forge {
+    pub operation: &'static str,
+    pub fields: &'static [CredentialField],
+}
+
+const FORGES: &[Forge] = &[
+    Forge {
+        operation: "forgejo-api",
+        fields: &[CredentialField {
+            field: "credential",
+            types: &forge_types("forgejoApi"),
+            required: true,
+        }],
+    },
+    Forge {
+        operation: "gitlab-api",
+        fields: &[CredentialField {
+            field: "credential",
+            types: &forge_types("gitlabApi"),
+            required: true,
+        }],
+    },
+    Forge {
+        operation: "github-api",
+        fields: &[CredentialField {
+            field: "credential",
+            types: &forge_types("githubApi"),
+            required: true,
+        }],
+    },
+];
+
+impl Policy {
+    pub(super) fn forge(&self) -> Option<&'static Forge> {
+        FORGES.iter().find(|f| self.requires.contains(f.operation))
+    }
+
+    pub(super) fn operations(&self) -> impl Iterator<Item = &str> {
+        self.requires.iter().map(String::as_str).filter(|op| {
+            matches!(*op, "binary-upload" | "binary-download" | "approval")
+                || FORGES.iter().any(|f| f.operation == *op)
+        })
+    }
+}
+
+fn forge_requirement(schema: &Value, requires: &mut BTreeSet<String>) -> anyhow::Result<()> {
+    if let Some(kind) = schema.get("forgeCredential") {
+        ensure!(
+            requires.contains("required-http-credential"),
+            "forgeCredential requires mandatory HTTP authentication"
+        );
+        let forge = FORGES
+            .iter()
+            .find(|f| kind == f.fields[0].types[0])
+            .ok_or_else(|| anyhow::anyhow!("unknown forge credential type"))?;
+        requires.insert(forge.operation.into());
+    }
+    Ok(())
 }
 
 pub(super) fn descriptors(
@@ -134,6 +200,14 @@ pub(super) fn descriptors(
                 "required HTTP credential needs HTTP"
             );
             requires.insert("required-http-credential".into());
+        }
+        forge_requirement(&schema, &mut requires)?;
+        if schema["downloadEnvelope"] == true {
+            ensure!(
+                requires.contains("binary-download"),
+                "downloadEnvelope requires binary-download"
+            );
+            requires.insert("download-envelope".into());
         }
         if let Some(size) = schema.get("httpBodyMiB") {
             ensure!(
@@ -402,7 +476,8 @@ impl Call {
         } else {
             "binary-download"
         };
-        self.require(operation)?;
+        let policy = &self.require(operation)?.policy;
+        let envelope = upload.is_none() && policy.requires.contains("download-envelope");
         let CallMode::Execute {
             runtime,
             cancel,
@@ -463,6 +538,15 @@ impl Call {
                     body: reply.body,
                 });
             }
+            let metadata = if envelope {
+                Some(wormation_nodes::download_metadata(
+                    &response,
+                    credential,
+                    encoded.as_deref().map_or("", String::as_str),
+                )?)
+            } else {
+                None
+            };
             let mut secrets = Vec::new();
             if let Some(c) = credential {
                 secrets.extend(c.secrets.keys().filter_map(|k| c.secrets.get(k)));
@@ -480,6 +564,13 @@ impl Call {
                     secrets,
                 )
                 .await?;
+            let reference = if let Some(mut item) = metadata {
+                item["binary"] =
+                    serde_json::from_str(&reference).map_err(|_| "invalid binary reference")?;
+                item.to_string()
+            } else {
+                reference
+            };
             Ok(host::HttpResponse {
                 status: 200,
                 headers: vec![],
@@ -873,6 +964,43 @@ fn output(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn forge_grants_are_explicit_and_never_union_providers() {
+        let mut policy = Policy {
+            automatic_retry: false,
+            requires: BTreeSet::from(["http".into()]),
+        };
+        let github = json!({"forgeCredential":"githubApi"});
+        assert!(forge_requirement(&github, &mut policy.requires).is_err());
+        policy.requires.insert("required-http-credential".into());
+        assert!(
+            forge_requirement(
+                &json!({"forgeCredential":"telegramBot"}),
+                &mut policy.requires
+            )
+            .is_err()
+        );
+        forge_requirement(&json!({}), &mut policy.requires).unwrap();
+        assert!(policy.forge().is_none() && policy.operations().next().is_none());
+        for (kind, operation) in [
+            ("githubApi", "github-api"),
+            ("gitlabApi", "gitlab-api"),
+            ("forgejoApi", "forgejo-api"),
+        ] {
+            let mut selected = policy.clone();
+            selected.requires.insert("binary-download".into());
+            forge_requirement(&json!({"forgeCredential":kind}), &mut selected.requires).unwrap();
+            assert_eq!(
+                selected.operations().collect::<Vec<_>>(),
+                ["binary-download", operation]
+            );
+            let field = selected.forge().unwrap().fields[0];
+            assert!(field.required);
+            assert_eq!(field.types[0], kind);
+            assert_eq!(&field.types[1..], wormation_nodes::HTTP_CREDENTIALS);
+        }
+    }
 
     #[test]
     fn paging_never_funds_writes_or_resets_the_aggregate_limit() {

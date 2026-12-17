@@ -8,8 +8,7 @@ use wormation_credentials::Resolved;
 use wormation_expr::{Scope, render_string};
 
 use super::{
-    BodyType, Config, HttpRequest, MAX_RESPONSE_BYTES, ResponseFormat, describe, http_auth,
-    response_headers,
+    BodyType, Config, HttpRequest, MAX_RESPONSE_BYTES, ResponseFormat, describe, download_metadata,
 };
 use crate::{NodeError, RunInfo, binary::BinaryStore};
 
@@ -62,18 +61,11 @@ impl<'a> Transfer<'a> {
         }
 
         let (response, encoded) = node.send(cfg, request, credential).await?;
-        let status = response.status();
-        if !status.is_success() || status == reqwest::StatusCode::PARTIAL_CONTENT {
-            return Err(format!("file download failed with status {status}"));
-        }
-        let mut metadata =
-            json!({"status": status.as_u16(), "headers": response_headers(&response)});
-        if let Some(auth) = credential {
-            let redactor = auth
-                .secrets
-                .redactor(&[encoded.as_deref().map_or("", String::as_str)]);
-            metadata = http_auth::redact_json(&redactor, metadata);
-        }
+        let mut metadata = download_metadata(
+            &response,
+            credential,
+            encoded.as_deref().map_or("", String::as_str),
+        )?;
         let length = response.content_length();
         let source = response
             .bytes_stream()

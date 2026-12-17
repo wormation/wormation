@@ -1230,7 +1230,9 @@ impl Catalog {
                 attach_icon(&version.icons, &mut descriptor);
                 if version.allow_credential {
                     let required = compiled.policies.get(&guest_kind).is_some_and(|p|p.requires.contains("required-http-credential"));
-                    descriptor.credentials = if required {
+                    descriptor.credentials = if let Some(forge) = compiled.policies.get(&guest_kind).and_then(super::extended::Policy::forge).filter(|_| !dev) {
+                        forge.fields
+                    } else if required {
                         &[CredentialField {field:"credential", types:HTTP_CREDENTIALS, required:true}]
                     } else { CREDENTIAL_FIELDS };
                     if let Some(fields) = descriptor.config_schema["fields"].as_array_mut() {

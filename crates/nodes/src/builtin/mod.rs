@@ -14,6 +14,7 @@ mod document_transform;
 mod faker;
 mod file_conversion;
 mod http;
+pub use http::download_metadata;
 pub(crate) mod http_auth;
 mod internal_table;
 mod lorem_ipsum;

@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use serde_json::json;
 use wormation_nodes::{
     CredentialField, HTTP_CREDENTIALS, Node, NodeContext, NodeDescriptor, NodeError, NodeResult,
+    forge_types,
 };
 
 #[cfg(test)]
@@ -15,15 +16,6 @@ const AUTH: &[CredentialField] = &[CredentialField {
     required: true,
 }];
 
-const fn forge_types(kind: &'static str) -> [&'static str; HTTP_CREDENTIALS.len() + 1] {
-    let mut types = [kind; HTTP_CREDENTIALS.len() + 1];
-    let mut i = 0;
-    while i < HTTP_CREDENTIALS.len() {
-        types[i + 1] = HTTP_CREDENTIALS[i];
-        i += 1;
-    }
-    types
-}
 const GITHUB_AUTH: &[CredentialField] = &[CredentialField {
     types: &forge_types("githubApi"),
     ..AUTH[0]

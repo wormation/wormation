@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Plugin administrators can approve a GitHub, GitLab or Forgejo API
+  credential type for an installed node kind. Existing HTTP grants alone
+  do not grant access to forge credentials.
+
 ### Changed
 
 - New YouTube flows use the Marketplace package and a linked read-only

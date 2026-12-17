@@ -212,6 +212,22 @@ requirement `required-http-credential` makes the generic `http_credential`
 grant and selection mandatory. Missing approval blocks execution even if
 the saved configuration still contains a credential ID.
 
+On hosts supporting forge grants, set `requiredHttpCredential: true` and
+`forgeCredential` to one of `githubApi`, `gitlabApi` or `forgejoApi`. Add
+the corresponding `github-api`, `gitlab-api` or `forgejo-api` requirement
+to that kind's execution policy alongside `required-http-credential`.
+Versions through v0.32.0 reject this policy. Upgrade servers and workers
+before installation. Approve HTTP credentials, the exact HTTPS authority
+and the forge operation for this installed kind, even when selecting a
+generic HTTP credential. File reads also require `binary-download`.
+The host sets the forge authentication header within the credential's API
+root. No forge token is passed to the guest or shared with Marketplace.
+
+For `binary-download`, `downloadEnvelope: true` and the `download-envelope`
+policy requirement return `{status, headers, binary: {id, size}}` from
+`download` instead of `{id, size}`. The host rejects partial replies and
+redacts reflected credentials in the headers. The bytes stay in run storage.
+
 For batched HTTP, `httpBodyMiB: 10` and `http-body-10m` raise the installed
 guest request and response ceilings from 2 to 10 MiB. Set the request's
 response limit explicitly. Memory, input, output and deadline budgets still apply.

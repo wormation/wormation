@@ -817,6 +817,22 @@ impl HttpRequest {
     }
 }
 
+pub fn download_metadata(
+    response: &reqwest::Response,
+    credential: Option<&Resolved>,
+    encoded: &str,
+) -> Result<Value, String> {
+    let status = response.status();
+    if !status.is_success() || status == reqwest::StatusCode::PARTIAL_CONTENT {
+        return Err(format!("file download failed with status {status}"));
+    }
+    let metadata = json!({"status": status.as_u16(), "headers": response_headers(response)});
+    Ok(match credential {
+        Some(auth) => http_auth::redact_json(&auth.secrets.redactor(&[encoded]), metadata),
+        None => metadata,
+    })
+}
+
 fn response_headers(response: &reqwest::Response) -> Map<String, Value> {
     let mut headers = Map::<String, Value>::new();
     for (name, value) in response.headers() {

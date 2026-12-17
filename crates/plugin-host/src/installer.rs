@@ -97,15 +97,8 @@ impl Package {
             .filter_map(|(qualified, kind)| {
                 let policy = self.prepared.manifest.execution.get(kind)?;
                 let operations = policy
-                    .requires
-                    .iter()
-                    .filter(|op| {
-                        matches!(
-                            op.as_str(),
-                            "binary-upload" | "binary-download" | "approval"
-                        )
-                    })
-                    .cloned()
+                    .operations()
+                    .map(str::to_owned)
                     .collect::<std::collections::BTreeSet<_>>();
                 (!operations.is_empty()).then(|| (qualified.clone(), operations))
             })

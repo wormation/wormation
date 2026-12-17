@@ -140,6 +140,7 @@ impl Network {
             }
             if credential.is_some_and(|c| {
                 name == header::AUTHORIZATION
+                    || (c.kind == "gitlabApi" && name == "private-token")
                     || c.public
                         .get("header")
                         .is_some_and(|h| h.eq_ignore_ascii_case(name.as_str()))
@@ -372,6 +373,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn forge_credentials_reject_header_override_and_wrong_api_root() {
+        let credential = Resolved {
+            kind: "gitlabApi".into(),
+            public: [("baseUrl".into(), "https://git.example.org/team".into())].into(),
+            secrets: SecretFields::from_strings([("token".into(), "fixture-secret".into())].into()),
+        };
+        let network = Network::new(HttpOptions::default());
+        let hosts = ["git.example.org".into()].into();
+        let request = |path: &str, headers| HttpRequest {
+            method: "GET".into(),
+            url: format!("https://git.example.org/{path}"),
+            headers,
+            body: None,
+        };
+        let forged = request(
+            "team/api/v4/projects",
+            vec![("Private-Token".into(), "other".into())],
+        );
+        assert_eq!(
+            network
+                .fetch(&hosts, forged, Some(&credential))
+                .await
+                .unwrap_err(),
+            "plugin cannot override an authentication header"
+        );
+        let wrong = request("other/api/v4/projects", vec![]);
+        assert_eq!(
+            network
+                .fetch(&hosts, wrong, Some(&credential))
+                .await
+                .unwrap_err(),
+            "use the API base URL configured in this credential"
+        );
     }
 
     #[tokio::test]
