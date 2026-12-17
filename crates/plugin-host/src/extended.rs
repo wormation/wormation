@@ -125,6 +125,15 @@ pub(super) fn descriptors(
                     ))),
             "approval requires an isolated, non-retryable kind"
         );
+        // The manifest must match this component opt-in exactly. Older
+        // adapters derive no such requirement and reject the package.
+        if serde_json::from_str::<Value>(&d.config_schema)?["pagedReads"] == true {
+            ensure!(
+                requires.contains("batch") && requires.contains("http"),
+                "paged reads require batched HTTP"
+            );
+            requires.insert("paged-reads".into());
+        }
         policies.insert(
             d.kind.clone(),
             Policy {
@@ -164,9 +173,27 @@ pub(super) struct Execution {
     policy: Policy,
     render: mpsc::Sender<Render>,
     window: Option<std::ops::Range<usize>>,
+    paging: Option<PageBudget>,
     files: BTreeMap<(String, u32), Uuid>,
     pending: super::transfer::Pending,
     notification: Option<super::notification::Target>,
+}
+
+#[derive(Default)]
+struct PageBudget {
+    read_only: Option<bool>,
+    start: u16,
+    items: u16,
+}
+
+impl PageBudget {
+    fn limit(&mut self, read: bool) -> Result<u16, String> {
+        if *self.read_only.get_or_insert(read) != read {
+            return Err("cannot mix paged reads and other requests".into());
+        }
+        let per_item = if read { 10 } else { 1 };
+        Ok((self.start + per_item * self.items).min(1024))
+    }
 }
 
 impl Call {
@@ -228,6 +255,9 @@ impl host::Host for Call {
     }
     fn http_fetch(&mut self, req: host::HttpRequest) -> Result<host::HttpResponse, String> {
         self.require("http")?;
+        if let Some(budget) = &mut self.extended.as_mut().unwrap().paging {
+            self.request_limit = budget.limit(req.method == "GET" && req.body.is_none())?;
+        }
         let deadline = self.deadline;
         self.deadline = deadline.min(Instant::now() + Duration::from_millis(req.timeout_ms.into()));
         self.response_limit = Some(req.max_response_bytes as usize);
@@ -420,8 +450,22 @@ fn render(node: &ComponentNode, ctx: &NodeContext<'_>, request: &Render) -> Resu
         })
         .filter(|_| request.field != "credential")
         .ok_or("not a declared expression field")?;
-    let template = if let Some(value) = ctx.config.get(&request.field) {
-        value
+    let parsed;
+    let template = if let Some(value) = ctx
+        .config
+        .get(&request.field)
+        .filter(|v| !(v.is_null() && field["jsonTemplate"] == true))
+    {
+        if field["jsonTemplate"] == true
+            && field["type"] == "code"
+            && let Some(text) = value.as_str()
+            && !text.trim_start().starts_with("{{")
+        {
+            parsed = serde_json::from_str(text).map_err(|_| "invalid JSON template")?;
+            &parsed
+        } else {
+            value
+        }
     } else {
         // A guest-authored default must not grant access to arbitrary
         // variables or upstream nodes absent from the saved flow.
@@ -539,6 +583,10 @@ pub(super) async fn execute(
         policy: policy.clone(),
         render: sender,
         window: None,
+        paging: policy
+            .requires
+            .contains("paged-reads")
+            .then(PageBudget::default),
     };
     let task = tokio::task::spawn_blocking(move || {
         let mut store = runtime.metadata_store().map_err(trap)?;
@@ -565,9 +613,16 @@ pub(super) async fn execute(
             context.inputs = inputs;
             if batch {
                 let state = store.data_mut();
-                state.extended.as_mut().unwrap().window = Some(range.clone());
-                state.request_limit =
-                    state.requests + range.len() as u16 + u16::from(range.start == 0);
+                let execution = state.extended.as_mut().unwrap();
+                execution.window = Some(range.clone());
+                if let Some(budget) = &mut execution.paging {
+                    budget.start = state.requests;
+                    budget.items = range.len() as u16;
+                    state.request_limit = state.requests;
+                } else {
+                    state.request_limit =
+                        state.requests + range.len() as u16 + u16::from(range.start == 0);
+                }
                 context.batch = Some(types::BatchWindow {
                     offset: range.start as u32,
                     total: total as u32,
@@ -759,6 +814,23 @@ fn output(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn paging_never_funds_writes_or_resets_the_aggregate_limit() {
+        let mut budget = PageBudget::default();
+        assert_eq!(budget.limit(true), Ok(0));
+        budget.items = 15;
+        assert_eq!(budget.limit(true), Ok(150));
+        budget.start = 980;
+        assert_eq!(budget.limit(true), Ok(1024));
+        assert!(budget.limit(false).is_err());
+        let mut writes = PageBudget {
+            items: 15,
+            ..Default::default()
+        };
+        assert_eq!(writes.limit(false), Ok(15));
+        assert!(writes.limit(true).is_err());
+    }
     use wormation_nodes::{ItemParents, LineageContext, RunInfo};
 
     #[test]

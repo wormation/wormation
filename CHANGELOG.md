@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 ### Added
 
 - Plugin credentials can inject the fixed `xc-token` authentication header.
+- Batched plugins can opt into bounded GET pagination and render expressions
+  inside JSON code fields.
 
 ### Changed
 

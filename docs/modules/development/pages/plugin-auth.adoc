@@ -184,6 +184,23 @@ credential it needs. Review the paths in the activation dialog.
 For secret paths and webhooks, send only `Content-Type` and `Accept`
 headers. Never put a token in the request URL or guest configuration.
 
+=== Batched reads with pagination
+
+On hosts newer than v0.28.0, a protocol 0.3 guest can declare `batch` and
+`http` and set `pagedReads: true` at the root of its configuration schema.
+Include `paged-reads` alongside `batch` and `http` in the manifest's `requires`
+list. Hosts compare the component and the manifest before installation.
+
+The first request selects the mode for the whole invocation. Bodyless GETs
+allow ten requests per item in the current window. Other requests allow one
+per item. Mixing the modes is rejected. There is no extra preflight and the
+aggregate limit is 1,024 requests. Check the worst case against `batch.total`
+before the first request. The deadline and output budget span all windows.
+
+For an expression-enabled `code` field, `jsonTemplate: true` asks the host
+to parse a saved JSON string before evaluating nested expressions. A direct
+expression keeps its result type. A null value uses the restricted field default.
+
 === Authorization code with a standalone provider
 
 Use one credential type per service and scope. Consumers must use protocol
