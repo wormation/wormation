@@ -269,14 +269,15 @@ def migration(call, accounts, config, activation, *, expected_note=None):
                     draftVersion=version, credentialId=credential, **options)
 
     publish(original, saved.get("publishedVersion", "0"))
-    assert editor(original, old if old != new else "unexpected")["blockers"]
+    alternative = native in ("integration.sheets", "integration.gmail")
+    assert editor(original, old if old != new and not alternative else "unexpected")["blockers"]
     preview = editor(original)
     remote = mcp(original)
     assert preview["target"] == target and preview["review"] == remote["review"]
     if expected_note:
         assert preview["notes"] == remote["notes"] and expected_note in preview["notes"][0]
     assert read()["draftVersion"] == original
-    if activation.get("operations"):
+    if activation.get("operations") and not (alternative and old != new):
         call("PluginService/SetPluginActivation", **dict(activation, operations=[]))
         assert editor(original)["blockers"] and mcp(original)["blockers"]
         assert read()["draftVersion"] == original
@@ -284,6 +285,8 @@ def migration(call, accounts, config, activation, *, expected_note=None):
     withdrawn = dict(approvedTypes=[]) if new else dict(hosts=["other.example.org"])
     if activation.get("allowCredential"):
         withdrawn = dict(allowCredential=False)
+    if alternative and old == new:
+        withdrawn = dict(operations=[])
     call("PluginService/SetPluginActivation", **dict(activation, **withdrawn))
     try:
         editor(original, review=preview["review"])

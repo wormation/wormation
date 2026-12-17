@@ -42,6 +42,22 @@ pub const RELEASES: &[Release] = &[
         service_path: true,
     },
     Release {
+        native: "integration.gmail",
+        target: "tenantpkg.gmail.gmail.messages@0.1.0:58c0038d9c889cb03e856f5cf4334394a30a8d2ce068399adad8667d97c34bed",
+        recipe: "plugin:fd6f6ea20b50a2744bac5d54f031e8ed9ca17e5dec7d3490a5b4a1c0e87cdf24",
+        manifest: "1b669c6c044494c259b3da54e8f914890500539bb8c6f6f4cbc0d9ff99fb4472",
+        base: "https://gmail.googleapis.com",
+        service_path: false,
+    },
+    Release {
+        native: "integration.sheets",
+        target: "tenantpkg.google-sheets.sheets.values@0.1.0:bd82874445b8cf51d21da098c1aac3f19d05f106649c74118a014481927e96bf",
+        recipe: "plugin:ead26eb5b0070a27b4133fbd74e453d3712455b5532a9927137da5a506531c03",
+        manifest: "3bdf95e6de8554ae000cf245d7ba1e1041cb049096a22d7fa20a7df16e991acf",
+        base: "https://sheets.googleapis.com",
+        service_path: false,
+    },
+    Release {
         native: "integration.telegram",
         target: "tenantpkg.telegram.telegram.messages@0.1.0:839025f1f69d63ebfe634d1d6bca744b6c6a8a63d66fa056588f2a2b28b91eaf",
         recipe: "plugin:e1e18df73628299a17fe5b0ea1ffa10c7ef99238e0c2daf4e7dcabdcf6e771b8",
@@ -218,17 +234,22 @@ pub async fn review(
         ));
     }
     let wordpress = release.native == "integration.wordpress";
-    let reuse_http = release.recipe == "http";
     let forge = match release.native {
         "integration.gitlab" => Some("gitlabApi"),
         "integration.github" => Some("githubApi"),
         "integration.forgejo" => Some("forgejoApi"),
         _ => None,
     };
-    let google = matches!(
-        release.native,
-        "integration.youtube" | "integration.googleCalendar" | "integration.googleDrive"
-    );
+    let alternative = matches!(release.native, "integration.sheets" | "integration.gmail");
+    let keep_http = alternative
+        && !preview.credential.is_empty()
+        && preview.credential == preview.previous_credential;
+    let reuse_http = release.recipe == "http" || keep_http;
+    let google = (alternative && !keep_http)
+        || matches!(
+            release.native,
+            "integration.youtube" | "integration.googleCalendar" | "integration.googleDrive"
+        );
     if google
         && let Some(native) = registry.get(release.native)
         && let Err(error) = native.check_config(&node.config)
@@ -237,6 +258,26 @@ pub async fn review(
     }
     let operation = node.config["operation"].as_str();
     match release.native {
+        "integration.sheets" => {
+            if operation == Some("append") {
+                preview.required_type = "plugin:eb4c10bc12a3b731cc2c41691c3be92b7dbc5341cb2a5f98adbcb3c38a8cf550";
+            }
+            preview.notes.push("Confirm the spreadsheet, range, query pairs and body expressions. Append defaults to RAW unless valueInputOption is supplied. Preview does not append rows.".into());
+            for key in ["spreadsheet", "range"] {
+                if node.config[key].as_str().is_none_or(|s| s.trim().is_empty()) {
+                    preview.blockers.push(format!("Enter the {key} before switching."));
+                }
+            }
+        }
+        "integration.gmail" => {
+            if operation == Some("send") {
+                preview.required_type = "plugin:d87350f8247d0269a04f271478d0d88cca54dcda10a6ec7c962bd8849dca89e2";
+            }
+            preview.notes.push("Confirm the mailbox, query pairs, message ID and raw message body. Preview does not send mail.".into());
+            if operation == Some("message") && node.config["message"].as_str().is_none_or(|s| s.trim().is_empty()) {
+                preview.blockers.push("Enter the message ID before switching.".into());
+            }
+        }
         "integration.youtube" => {
             let size = node.config["pageSize"].as_u64().unwrap_or(50);
             let pages = node.config["maxPages"].as_u64().unwrap_or(1);
@@ -420,12 +461,16 @@ pub async fn review(
     let installation: Option<(Uuid, Vec<String>)> = sqlx::query_as(
         "SELECT installation, approved_hosts FROM plugin_versions WHERE tenant_id=$1 AND enabled
          AND $2=ANY(kinds) AND manifest_hash=decode($3,'hex') AND digest=sha256(component)
-         AND (NOT (operation_requests ? $2) OR
-              coalesce(operation_grants -> $2::text, '[]'::jsonb) @> (operation_requests -> $2::text))
-         AND CASE WHEN $6 THEN
-           ARRAY['accounts.google.com','oauth2.googleapis.com',$7]::text[] <@ approved_hosts
-           ELSE tenant_hosts OR requested_hosts <@ approved_hosts END
-         AND CASE WHEN $5 THEN requests_credential AND allow_credential
+          AND (NOT (operation_requests ? $2) OR
+               coalesce(operation_grants -> $2::text, '[]'::jsonb) @>
+               CASE WHEN $6 THEN (operation_requests -> $2::text) - 'http-alternative'::text
+                    ELSE operation_requests -> $2::text END)
+          AND CASE WHEN $8 THEN $7=ANY(approved_hosts)
+                   WHEN $6 THEN
+            ARRAY['accounts.google.com','oauth2.googleapis.com',$7]::text[] <@ approved_hosts
+            ELSE tenant_hosts OR requested_hosts <@ approved_hosts END
+          AND CASE WHEN $8 THEN (operation_grants -> $2::text) ? 'http-alternative'
+                   WHEN $5 THEN requests_credential AND allow_credential
                   ELSE ($4='' OR $4=ANY(approved_types)) END FOR SHARE",
     )
     .bind(tenant)
@@ -435,6 +480,7 @@ pub async fn review(
     .bind(reuse_http)
     .bind(google)
     .bind(release.base.trim_start_matches("https://"))
+    .bind(keep_http)
     .fetch_optional(&mut *tx)
     .await?;
     if installation.is_none() || registry.get(release.target).is_none() {

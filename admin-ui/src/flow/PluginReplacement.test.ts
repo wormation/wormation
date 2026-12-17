@@ -52,6 +52,27 @@ test('HTTP grant review only offers the original binding even with multiple cred
   vi.clearAllMocks()
 })
 
+test('Gmail offers the existing HTTP binding and only linked accounts with the requested scope', async () => {
+  vi.mocked(flowClient.reviewPluginReplacement).mockResolvedValue(create(ReviewPluginReplacementResponseSchema, {
+    source: 'integration.gmail', requiredType: 'plugin:send', previousCredential: 'old',
+  }))
+  vi.mocked(credentialClient.listCredentials).mockResolvedValue(create(ListCredentialsResponseSchema, {
+    credentials: [
+      { id: 'old', name: 'Existing', type: 'httpBearer' },
+      { id: 'other', name: 'Other', type: 'httpBearer' },
+      { id: 'read', name: 'Reader', type: 'plugin:google', linkedPluginTypes: ['plugin:read'] },
+      { id: 'send', name: 'Sender', type: 'plugin:google', linkedPluginTypes: ['plugin:send'] },
+    ],
+  }))
+  const panel = mount(PluginReplacement, {
+    props: { flowId: 'flow', nodeId: 'send', draftVersion: 1n, disabled: false },
+  })
+  await panel.get('button').trigger('click')
+  await flushPromises()
+  expect(panel.findAll('option').map(o => o.text())).toEqual(['Select a plugin credential', 'Existing', 'Sender'])
+  vi.clearAllMocks()
+})
+
 test('public reads stay anonymous without loading or selecting credentials', async () => {
   const rpc = vi.mocked(flowClient.reviewPluginReplacement)
   rpc.mockResolvedValue(create(ReviewPluginReplacementResponseSchema, {
