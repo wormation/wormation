@@ -13,6 +13,8 @@ pub struct Request {
     pub jump_id: Option<String>,
     pub path: Option<String>,
     pub protocol: String,
+    #[serde(default)]
+    pub include_files: bool,
 }
 
 struct Pending(PgPool, Uuid, Uuid);
@@ -33,6 +35,7 @@ async fn remote_listing_checks_tenant_version_and_cancellation(pool: PgPool) {
         credential_id: credential.to_string(),
         protocol: "ssh".into(),
         path: None,
+        include_files: false,
         jump_id: None,
     };
     assert!(browse(&pool, Uuid::new_v4(), request()).await.is_err());
@@ -133,12 +136,12 @@ pub async fn browse(pool: &PgPool, tenant: Uuid, input: Request) -> Result<Listi
         return Err(Error::Invalid("Enter a literal directory path".into()));
     }
     let id = Uuid::new_v4();
-    let inserted=sqlx::query("INSERT INTO remote_directory_jobs(id,tenant_id,credential_id,credential_version,jump_id,jump_version,path)
-        SELECT $1,c.tenant_id,c.id,c.updated_at,h.id,h.updated_at,$5 FROM credentials c
+    let inserted=sqlx::query("INSERT INTO remote_directory_jobs(id,tenant_id,credential_id,credential_version,jump_id,jump_version,path,include_files)
+        SELECT $1,c.tenant_id,c.id,c.updated_at,h.id,h.updated_at,$5,$7 FROM credentials c
         LEFT JOIN credentials h ON h.tenant_id=c.tenant_id AND h.id=$4 AND h.type IN ('sshPassword','sshPrivateKey')
         WHERE c.tenant_id=$2 AND c.id=$3 AND ($4 IS NULL OR h.id IS NOT NULL)
         AND CASE WHEN $6 THEN c.type IN ('sshPassword','sshPrivateKey') ELSE c.type='sftp' END")
-        .bind(id).bind(tenant).bind(credential).bind(jump).bind(path).bind(ssh).execute(pool).await?;
+        .bind(id).bind(tenant).bind(credential).bind(jump).bind(path).bind(ssh).bind(input.include_files).execute(pool).await?;
     if inserted.rows_affected() != 1 {
         return Err(Error::NotFound("remote credential"));
     }
@@ -150,7 +153,14 @@ pub async fn browse(pool: &PgPool, tenant: Uuid, input: Request) -> Result<Listi
             "SELECT result,error FROM remote_directory_jobs WHERE tenant_id=$1 AND id=$2 AND expires_at>clock_timestamp()")
             .bind(tenant).bind(id).fetch_optional(pool).await?;
         match row {
-            Some((Some(list), _)) if active(pool, tenant, id).await? => return Ok(list.0),
+            Some((Some(list), _)) if active(pool, tenant, id).await? => {
+                if input.include_files && list.files.is_none() {
+                    return Err(Error::Conflict(
+                        "Worker does not support file browsing. Enter the path manually.",
+                    ));
+                }
+                return Ok(list.0);
+            }
             Some((_, Some(reason))) => return Err(Error::Invalid(reason)),
             Some((None, None)) => continue,
             _ => break,

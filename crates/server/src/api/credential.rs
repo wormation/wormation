@@ -1087,6 +1087,7 @@ impl CredentialService for CredentialApi {
                 protocol: input.protocol,
                 credential_id: input.credential_id,
                 jump_id: input.jump_id,
+                include_files: input.include_files,
                 path: input.path,
             },
         )
@@ -1096,6 +1097,8 @@ impl CredentialService for CredentialApi {
             path: list.path,
             ancestors: list.ancestors,
             directories: list.directories,
+            files_included: list.files.is_some(),
+            files: list.files.unwrap_or_default(),
         }))
     }
 

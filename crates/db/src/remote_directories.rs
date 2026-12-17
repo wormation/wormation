@@ -7,6 +7,8 @@ pub struct Listing {
     pub path: String,
     pub ancestors: Vec<String>,
     pub directories: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<String>>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -17,6 +19,7 @@ pub struct Job {
     pub credential_version: DateTime<Utc>,
     pub jump_id: Option<Uuid>,
     pub jump_version: Option<DateTime<Utc>>,
+    pub include_files: bool,
     pub path: String,
 }
 
@@ -24,7 +27,7 @@ pub async fn claim(pool: &PgPool) -> Result<Option<Job>> {
     Ok(sqlx::query_as("UPDATE remote_directory_jobs SET claimed=true
       WHERE id=(SELECT id FROM remote_directory_jobs WHERE NOT claimed AND expires_at>clock_timestamp()
         ORDER BY expires_at LIMIT 1 FOR UPDATE SKIP LOCKED)
-      RETURNING id,tenant_id,credential_id,credential_version,jump_id,jump_version,path")
+      RETURNING id,tenant_id,credential_id,credential_version,jump_id,jump_version,path,include_files")
         .fetch_optional(pool).await?)
 }
 

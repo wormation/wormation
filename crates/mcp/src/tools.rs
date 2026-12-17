@@ -3391,7 +3391,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Browse a literal directory via a saved ssh or sftp credential. Omit path for login directory. Only ssh accepts jump_id.",
+        description = "Browse a literal directory via a saved ssh or sftp credential. Omit path for login directory. Only ssh accepts jump_id. Set include_files for regular file paths without contents.",
         annotations(read_only_hint = true, open_world_hint = true)
     )]
     async fn browse_remote_directory(

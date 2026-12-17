@@ -83,5 +83,6 @@ async fn execute(resolver: &Resolver<'_>, job: &Job) -> Result<Listing, &'static
     {
         return Err(CHANGED);
     }
-    wormation_integrations::browse_remote(&target, jump.as_ref(), &job.path).await
+    wormation_integrations::browse_remote(&target, jump.as_ref(), &job.path, job.include_files)
+        .await
 }

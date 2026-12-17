@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Choose existing SSH and SFTP files or an SFTP upload destination without running the node.
+
 - Browse remote directories over pinned SSH or SFTP connections through a worker. Deploy workers first.
 
 - Browse approved server directories when linking a development plugin. Set `WORMATION_PLUGIN_DEV_BROWSE_ROOTS=/projects` for a mounted project tree.
