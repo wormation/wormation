@@ -18,6 +18,7 @@ for file in sorted(fixtures.glob('*.json')):
                 examples.setdefault(node['type'], (file.name, node.get('config', {})))
 
 availability = {
+    'integration.postiz': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_schedule_a_text_post_with_postiz[Postiz plugin].',
     'integration.capacities': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_write_to_a_capacities_space[Capacities plugin].',
     'core.shell': 'Requires `WORMATION_ENABLE_SHELL_NODE=true` on server and workers. Commands run directly on the worker host.',
     'ai.vectorStore': 'Requires pgvector and `WORMATION_ENABLE_VECTOR_STORE=true`.',

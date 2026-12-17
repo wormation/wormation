@@ -435,7 +435,15 @@ on them. If the entity does not exist or cannot be read, the request fails.
 
 === Schedule a text post with Postiz
 
-Create an *HTTP Header* credential for the Postiz origin. Enter `Authorization`
+For new flows install https://github.com/wormation/plugin-postiz[wormation/plugin-postiz]
+from the xref:marketplace:plugins.adoc[Marketplace] on a protocol 0.3 host.
+Approve the exact HTTPS authority including any non-default port. For private
+instances the tenant also needs network access. Create a *Postiz* credential
+with the raw API key and the full API base including its path. Use that same
+base on the node. Import the package's `smoke.json` to try the Approval flow
+with a test account and a reviewer in your tenant.
+
+Existing native nodes use an *HTTP Header* credential for the Postiz origin. Enter `Authorization`
 as the header name and the raw Postiz API key as its value. Use
 `https://api.postiz.com/public/v1` for Postiz Cloud or your instance's
 `/api/public/v1` base for self-hosted Postiz.
@@ -449,6 +457,12 @@ node uses one input item and returns `postId`, `integrationId`, `status`, and
 For review, connect the *approved* port of *Approval* to Postiz. If the
 scheduling result is unknown, check the Postiz calendar before running it
 again. The node does not automatically retry scheduling requests.
+
+Use *Preview plugin replacement* on a saved native node to review its
+version and new credential before changing the draft. Keep the Approval
+connection. HTTP endpoints must stay native. Publish separately after
+testing; restore and republish the native revision to roll back. This
+does not cancel a scheduled post.
 
 === Read and write NocoDB records
 

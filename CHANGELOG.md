@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
-- New Capacities flows use the Marketplace package. Existing native nodes
+- New Capacities and Postiz flows use Marketplace packages. Existing native nodes
   remain executable. The editor and MCP can preview and save a replacement
   in the draft with a separately selected plugin credential.
 
