@@ -6,6 +6,16 @@ document.querySelectorAll('.nav-menu .nav-item').forEach((section, index) => {
   const list = section.querySelector(':scope > .nav-list')
   if (!toggle || !label || !list) return
 
+  // Resolve the module from its overview even when Antora emits just "index.html".
+  if (section.dataset.depth === '1') {
+    const overview = list.querySelector(':scope > .nav-item:first-child > a.nav-link')
+    const module = overview?.pathname.match(/\/([^/]+)\/index\.html$/)?.[1]
+    if (module) {
+      label.dataset.section = module
+      overview.dataset.section = module
+    }
+  }
+
   list.id ||= `docs-nav-section-${index + 1}`
   toggle.setAttribute('aria-label', label.textContent.trim())
   toggle.setAttribute('aria-controls', list.id)

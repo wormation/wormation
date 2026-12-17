@@ -51,8 +51,21 @@
     background: var(--surface-base);
   }
 
-  .docs-sections a { display: block; font-weight: 700; margin-bottom: .1rem; }
-  .docs-sections a::before { content: "→"; float: right; }
+  .docs-sections a {
+    display: flex;
+    align-items: center;
+    gap: .45rem;
+    font-weight: 700;
+    margin-bottom: .1rem;
+  }
+  .docs-sections a::before {
+    content: "";
+    flex: none;
+    width: 1.2em;
+    height: 1.2em;
+    background: currentColor;
+    mask: none center / contain no-repeat;
+  }
   .docs-sections a::after { content: ""; position: absolute; inset: 0; }
   .doc .docs-sections > ul > li:is(:hover, :focus-within) {
     background: var(--nav-hover-bg);

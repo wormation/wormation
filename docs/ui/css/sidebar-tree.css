@@ -35,10 +35,6 @@
   text-transform: none;
 }
 
-.nav-menu .nav-item[data-depth="1"] > .nav-item-toggle + .nav-text::before {
-  content: none;
-}
-
 .nav-menu .nav-item[data-depth] > .nav-item-toggle[aria-expanded] {
   display: grid;
   place-items: center;
@@ -106,6 +102,9 @@
 }
 
 .nav-menu .nav-item[data-depth="1"] .nav-item > .nav-item-toggle + .nav-text {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
   margin: 0;
   font-size: .86rem;
   line-height: 1.35;

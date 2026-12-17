@@ -1,3 +1,34 @@
+/* Nested groups have a disclosure toggle but no page link for the theme to decorate. */
+.nav-menu .nav-item .nav-item > .nav-text::before {
+  content: "";
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  background-color: var(--nav-icon-color);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M2 6a2 2 0 0 1 2-2h6l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* Share each section mask between the overview, sidebar heading and nested overview link. */
+.docs-sections a[href="setup/index.html"]::before,
+.nav-menu .nav-item[data-depth] [data-section="setup"]::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5'/%3E%3C/svg%3E");
+}
+
+.docs-sections a[href="development/index.html"]::before,
+.nav-menu .nav-item[data-depth] [data-section="development"]::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16'/%3E%3C/svg%3E");
+}
+
+.docs-sections a[href="use-cases/index.html"]::before,
+.nav-menu .nav-item[data-depth] [data-section="use-cases"]::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'%3E%3Crect x='2' y='7' width='20' height='14' rx='2'/%3E%3Cpath d='M8 7V4h8v3M2 12q10 4 20 0M12 12v4'/%3E%3C/svg%3E");
+}
+
+.docs-sections a[href="tutorials/index.html"]::before,
+.nav-menu .nav-item[data-depth] [data-section="tutorials"]::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2 9 10-5 10 5-10 5ZM6 11v6q6 5 12 0v-6m4-2v8'/%3E%3C/svg%3E");
+}
+
 /* The muench.dev theme supplies the icon layout, colors, and masks for Overview and Quick Start.
    Match whole filenames so icons work across versions and unrelated pages stay distinct. */
 .nav-menu a.nav-link:is([href="interactive-execution.html"], [href$="/interactive-execution.html"])::before {
@@ -40,6 +71,8 @@
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 10a8 8 0 1 1 2 8M4 5v5h5m3-2v4m0 4h.01'/%3E%3C/svg%3E");
 }
 
+.docs-sections a[href="nodes/index.html"]::before,
+.nav-menu .nav-item[data-depth] [data-section="nodes"]::before,
 .nav-menu a.nav-link:is([href="nodes.html"], [href$="/nodes.html"], [href="catalog.html"], [href$="/catalog.html"])::before {
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Crect x='8' y='7' width='8' height='10' rx='2'/%3E%3Ccircle cx='3' cy='12' r='2'/%3E%3Ccircle cx='21' cy='12' r='2'/%3E%3Cpath d='M5 12h3m8 0h3'/%3E%3C/svg%3E");
 }
@@ -48,6 +81,8 @@
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 3v5m6-5v5M5 8h14M7 8v4a5 5 0 0 0 10 0V8m-5 9v4'/%3E%3C/svg%3E");
 }
 
+.docs-sections a[href="marketplace/index.html"]::before,
+.nav-menu .nav-item[data-depth] [data-section="marketplace"]::before,
 .nav-menu a.nav-link:is([href="plugins.html"], [href$="/plugins.html"])::before {
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M4 9h5a3 3 0 1 1 6 0h5v4a3 3 0 0 0 0 6v2H4v-5a3 3 0 0 0 0-6Z'/%3E%3C/svg%3E");
 }
@@ -60,6 +95,8 @@
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Crect x='4' y='8' width='16' height='11' rx='3'/%3E%3Cpath d='M12 8V4M2 12v3m20-3v3M9 13h.01m5.99 0h.01'/%3E%3C/svg%3E");
 }
 
+.docs-sections a[href="ai/index.html"]::before,
+.nav-menu .nav-item[data-depth] [data-section="ai"]::before,
 .nav-menu a.nav-link:is([href="ai-nodes.html"], [href$="/ai-nodes.html"])::before {
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m10 3 2.2 5.8L18 11l-5.8 2.2L10 19l-2.2-5.8L2 11l5.8-2.2L10 3Zm9 11v6m-3-3h6'/%3E%3C/svg%3E");
 }
@@ -72,6 +109,8 @@
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3c3 2 5 3 8 3v6c0 5-4 8-8 10-4-2-8-5-8-10V6c3 0 5-1 8-3Zm-3 9 2 2 4-4'/%3E%3C/svg%3E");
 }
 
+.docs-sections a[href="architecture/index.html"]::before,
+.nav-menu .nav-item[data-depth] [data-section="architecture"]::before,
 .nav-menu a.nav-link:is([href="architecture.html"], [href$="/architecture.html"])::before {
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='3' width='6' height='5' rx='1'/%3E%3Crect x='3' y='16' width='6' height='5' rx='1'/%3E%3Crect x='15' y='16' width='6' height='5' rx='1'/%3E%3Cpath d='M12 8v4m-6 4v-4h12v4'/%3E%3C/svg%3E");
 }
