@@ -111,6 +111,8 @@ pub enum Auth {
     Header {
         name: String,
         value: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        prefix: Option<String>,
     },
     Basic {
         username: String,
@@ -300,6 +302,7 @@ fn reject_ambiguous_destinations_and_untrusted_fields() {
         d.auth = Auth::Header {
             name: name.into(),
             value: "key".into(),
+            prefix: None,
         };
         assert_eq!(d.validate(&allowed, false).is_ok(), valid, "{name}");
     }
@@ -625,7 +628,10 @@ impl Definition {
         {
             return Err("approval requires a fixed origin and one {channelId} path segment");
         }
-        if let Auth::Header { name, .. } = &self.auth {
+        if let Auth::Header { name, prefix, .. } = &self.auth {
+            if let Some(prefix) = prefix {
+                header_scheme(prefix)?;
+            }
             let key = name.to_ascii_lowercase();
             if key.len() > 80
                 || !(key.starts_with("x-") || matches!(key.as_str(), "authorization" | "xc-token"))
@@ -973,7 +979,7 @@ impl Definition {
                 public.insert("header".into(), "Authorization".into());
                 ("httpHeader", "value", value)
             }
-            Auth::Header { name, value } => {
+            Auth::Header { name, value, .. } => {
                 public.insert("header".into(), name.clone());
                 ("httpHeader", "value", value)
             }
@@ -998,7 +1004,22 @@ impl Definition {
             .get(source_key)
             .filter(|v| !v.is_empty())
             .ok_or("missing plugin secret")?;
-        secrets.insert(key.into(), value);
+        if let Auth::Header {
+            prefix: Some(prefix),
+            ..
+        } = &self.auth
+        {
+            header_scheme(prefix)?;
+            if value.contains(char::is_whitespace) {
+                return Err("enter the raw token without its authentication scheme".into());
+            }
+            let header = zeroize::Zeroizing::new(format!("{prefix}{value}"));
+            secrets.insert(key.into(), &header);
+            // A service may echo the token without the scheme.
+            secrets.insert("rawToken".into(), value);
+        } else {
+            secrets.insert(key.into(), value);
+        }
         if kind == "pluginWebhook" {
             // Providers may echo just the trailing token, not the whole URL.
             secrets.insert("token".into(), value.rsplit('/').next().unwrap_or_default());
@@ -1009,6 +1030,83 @@ impl Definition {
             secrets,
         })
     }
+}
+
+fn header_scheme(prefix: &str) -> Result<(), &'static str> {
+    let scheme = prefix.strip_suffix(' ').unwrap_or_default();
+    if scheme.len() > 32
+        || !scheme
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphabetic)
+        || !scheme
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    {
+        return Err("expected a short authentication scheme followed by one space");
+    }
+    Ok(())
+}
+
+#[test]
+fn header_prefix_is_bound_validated_and_redacted() {
+    let mut definition: Definition = serde_json::from_value(serde_json::json!({
+        "id":"api","label":"API","origin":"https://example.org",
+        "fields":[{"name":"key","label":"Key","secret":true}],
+        "auth":{"kind":"header","name":"Authorization","value":"key"}
+    }))
+    .unwrap();
+    let hosts = ["example.org".to_owned()];
+    let allowed = hosts.iter().cloned().collect();
+    let source = Resolved {
+        kind: "plugin:api".into(),
+        public: PublicMeta::new(),
+        secrets: SecretFields::from_strings([("key".into(), "fixture-secret".into())].into()),
+    };
+    let resolve = |d: &Definition| d.http(&source, Destinations::hosts(&hosts)).unwrap();
+    let legacy = serde_json::to_value(&definition.auth).unwrap();
+    assert!(legacy.get("prefix").is_none());
+    assert_eq!(
+        resolve(&definition).secrets.get("value"),
+        Some("fixture-secret")
+    );
+    for scheme in [
+        "",
+        "Token",
+        " Token ",
+        "Token  ",
+        "bad\r\nX: ",
+        "1 ",
+        "abcdefghijklmnopqrstuvwxyz1234567 ",
+        "Token ",
+    ] {
+        let Auth::Header { prefix, .. } = &mut definition.auth else {
+            unreachable!()
+        };
+        *prefix = Some(scheme.into());
+        assert_eq!(
+            definition.validate(&allowed, false).is_ok(),
+            scheme == "Token "
+        );
+    }
+    assert_ne!(serde_json::to_value(&definition.auth).unwrap(), legacy);
+    let http = resolve(&definition);
+    assert_eq!(http.secrets.get("value"), Some("Token fixture-secret"));
+    assert!(
+        !http
+            .secrets
+            .redact("Token fixture-secret / fixture-secret")
+            .contains("fixture-secret")
+    );
+    let mut prefixed = source;
+    prefixed
+        .secrets
+        .insert("key".into(), "Token fixture-secret");
+    assert!(
+        definition
+            .http(&prefixed, Destinations::hosts(&hosts))
+            .is_err()
+    );
 }
 
 /// Called only after checking the public origin and before transport.
