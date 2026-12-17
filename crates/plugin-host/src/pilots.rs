@@ -554,7 +554,9 @@ async fn installed_pilot_requests(pool: PgPool) {
             (1, "cancelled"),
             (1, "revoked"),
         ];
-        if !capacities {
+        if capacities {
+            cases.splice(1..1, [(16, "input-limit"), (1025, "batch-limit")]);
+        } else {
             cases.splice(1..1, [(1, "equal"), (1, "past")]);
         }
         if tls.is_some() {
@@ -622,10 +624,17 @@ async fn installed_pilot_requests(pool: PgPool) {
             } else {
                 json!({"credential":account.id,"accountId":"channel-a"})
             };
-            let items=(0..n).map(|i|json!({
+            let mut items: Vec<Value>=(0..n).map(|i|json!({
                 "note":if matches!(mode,"mixed"|"stop") && i==1{String::new()}else{format!("note {i}")},
                 "text":"Scheduled","scheduledAt":"2099-12-13T11:00:00+01:00"
             })).collect();
+            if mode == "input-limit" {
+                // Each window fits, but the second puts the entire invocation
+                // over budget. Even the first preflight must not escape.
+                for item in &mut items {
+                    item["padding"] = Value::String("x".repeat(2 * 1024 * 1024));
+                }
+            }
             *TRACE.lock().unwrap() = Some(Trace {
                 mode,
                 ..Default::default()
@@ -669,7 +678,10 @@ async fn installed_pilot_requests(pool: PgPool) {
             let trace = TRACE.lock().unwrap().take().unwrap();
             // The independent TLS server asserts its own request counts.
             let expected = if tls.is_some()
-                || matches!(mode, "revoked" | "cancelled" | "equal" | "past")
+                || matches!(
+                    mode,
+                    "revoked" | "cancelled" | "equal" | "past" | "input-limit" | "batch-limit"
+                )
                 || (!capacities && n != 1)
             {
                 (0, 0)
@@ -681,6 +693,11 @@ async fn installed_pilot_requests(pool: PgPool) {
                 (1, n - usize::from(mode == "mixed"))
             };
             let error = result.as_ref().err().map(ToString::to_string);
+            if mode == "input-limit" {
+                assert!(error.as_deref().unwrap().contains("32 MiB"));
+            } else if mode == "batch-limit" {
+                assert!(error.as_deref().unwrap().contains("1024"));
+            }
             assert_eq!(
                 (trace.reads, trace.writes.len()),
                 expected,
