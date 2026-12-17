@@ -14,6 +14,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - The Plugin Marketplace documentation and User Guide explain why service
   integrations such as GitHub are installed as plugins instead of shipping
   with the base installation, with diagrams of the split and the update path.
+- New documentation diagrams show the plugin version lifecycle, run statuses,
+  items flowing over ports, trigger sources and tenant storage. The crate,
+  system, plugin and tutorial diagrams are regrouped for readability, and
+  `contribute.adoc` describes the diagram conventions.
 
 ## [0.36.0] - 2026-12-17
 

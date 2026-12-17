@@ -108,6 +108,7 @@ and rerun the `up` command from step 3 so the server restarts without them.
 
 == What runs where
 
+.Containers and ports in the Docker installation
 [mermaid]
 ----
 flowchart LR

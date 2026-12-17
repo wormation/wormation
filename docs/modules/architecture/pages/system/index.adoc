@@ -6,15 +6,19 @@ data, leases and trigger registrations. Only expose the UI and API at the
 network edge. Workers need access to approved destinations and credential keys;
 see xref:setup:security.adoc[].
 
+.Replicas share PostgreSQL; a broker is optional
 [mermaid]
 ----
 flowchart LR
-  Edge[Ingress] --> S[Server replicas]
-  S -->|enqueue| P[(PostgreSQL)]
-  W[Worker replicas] -->|default claim and heartbeat| P
-  P -. transactional outbox .-> R[Relay]
-  R -. optional .-> B[Valkey Redis or Kafka]
-  B -. dispatch ID .-> W
+  Edge(["Ingress"]) --> S["Server replicas"]
+  S -->|enqueue| P[("PostgreSQL")]
+  W["Worker replicas"] -->|"claim, fence<br/>and heartbeat"| P
+  subgraph Optional["Optional broker dispatch"]
+    direction LR
+    R["Relay"] -.-> B[("Valkey, Redis<br/>or Kafka")]
+  end
+  P -. transactional outbox .-> R
+  B -. run ID .-> W
 ----
 
 == Investigate a stalled run

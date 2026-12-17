@@ -23,12 +23,13 @@ If you work with a coding agent, see xref:development:sdk.adoc#use-the-agent-ski
 .From source to a node in your flow
 [mermaid]
 ----
-flowchart TD
-  Source["Rust source<br/>Declare the node and transform items"] --> Component["greeting.wasm<br/>Build a WebAssembly component"]
-  Component --> Test["Local test<br/>Check the output against sample items"]
-  Test --> Package["greeting-1.0.0.wormation-plugin<br/>Bundle the component with a manifest"]
-  Package --> Editor["Plugins page<br/>Upload and enable for your tenant"]
-  Editor --> Run["Flow editor<br/>Connect Start to Greet a person and execute"]
+flowchart LR
+  Source["1 · Write<br/>Rust source"] --> Component[["2 · Build<br/>greeting.wasm"]]
+  Component --> Test["3 · Test with<br/>sample items"]
+  Test -.->|fix| Source
+  Test -->|passes| Package[["4 · Pack<br/>.wormation-plugin"]]
+  Package --> Editor["5 · Upload and<br/>enable for the tenant"]
+  Editor --> Run(["6 · Use the node<br/>in a flow"])
 ----
 
 == 1. Set up the guest crate

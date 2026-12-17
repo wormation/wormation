@@ -1,15 +1,26 @@
 = Architecture
 :page-aliases: ROOT:architecture.adoc
 
-.Runtime topology
+.Runtime topology: every trigger ends in the same queue
 [mermaid]
 ----
 flowchart LR
-  UI[Admin UI<br/>Vue 3] -- gRPC-Web --> S[Server<br/>tonic + axum]
-  H[Webhooks / events / cron] --> S
-  S -- enqueue runs --> PG[(PostgreSQL)]
-  W1[Worker] -- claim SKIP LOCKED --> PG
-  W2[Worker] -- claim SKIP LOCKED --> PG
+  subgraph Triggers["Ways to start a run"]
+    direction TB
+    Manual(["Editor, API<br/>or MCP client"])
+    Hook(["Webhook"])
+    Cron(["Cron schedule"])
+    Events(["RSS, MQTT, Kafka,<br/>IMAP and files"])
+  end
+  Triggers --> S["Server<br/>tonic + axum"]
+  UI["Admin UI<br/>Vue 3"] -- gRPC-Web --> S
+  S -- "enqueue a queued run" --> PG[("PostgreSQL<br/>system of record<br/>and job queue")]
+  subgraph Workers["Workers · scale out"]
+    direction TB
+    W1["Worker"]
+    W2["Worker"]
+  end
+  Workers -- "claim with<br/>SKIP LOCKED" --> PG
 ----
 
 Server:: Hosts the gRPC-Web API for the Admin UI, receives webhooks and owns cron and event triggers.
@@ -20,6 +31,35 @@ reclaimed run can reuse completed work across branches.
 Workers requeue runs whose worker stopped sending heartbeats.
 PostgreSQL:: System of record and job queue. All tenant-owned rows carry `tenant_id`.
 
+[#run-lifecycle]
+== Run lifecycle
+
+A run is stored as one row in `runs`. Its status shows where it is in the
+lifecycle. A run that waits for a deadline or an answer does not hold a worker:
+it returns to the database and any worker can continue it later.
+
+.Statuses of a run
+[mermaid]
+----
+stateDiagram-v2
+  [*] --> queued: Trigger fires
+  queued --> running: A worker claims it
+  running --> waiting: Wait, backoff,<br/>Approval or breakpoint
+  waiting --> running: Deadline reached or<br/>answer received
+  running --> queued: Worker lost
+  running --> succeeded
+  running --> failed: Node error or<br/>too many attempts
+  queued --> cancelled: Stop
+  waiting --> cancelled: Stop
+  running --> cancelled: Stop before<br/>the next node
+  succeeded --> [*]
+  failed --> [*]
+  cancelled --> [*]
+----
+
+When a worker reclaims a run, it skips nodes that have already completed and
+continues with the rest. Retrying a finished run creates a new run.
+
 == Flows
 
 A flow is a directed acyclic graph with one or more trigger roots. A run selects one trigger.
@@ -29,6 +69,23 @@ independent nodes when a worker has capacity. Once its predecessors have resolve
 non-trigger node runs if at least one incoming edge carries items; otherwise it is skipped.
 A run executes a snapshot of the definition stored in `runs.definition`.
 See xref:nodes:nodes.adoc[] for the port semantics of each node.
+
+.Items flow over named ports
+[mermaid]
+----
+flowchart LR
+  Start(["Webhook<br/>3 items"]) -->|main| If{"If<br/>amount > 100"}
+  If -->|"true · 1 item"| Approve["Approval"]
+  If -->|"false · 2 items"| Auto["Mark approved"]
+  Approve -->|"approved → input1"| Merge["Merge"]
+  Auto -->|input2| Merge
+  Merge -->|"main · 3 items"| Notify(["Notify team"])
+----
+
+Each edge connects an output port to an input port and carries a list of items.
+*If* splits items between `true` and `false`. *Approval* routes items to
+`approved`, `rejected` or `timeout`. *Merge* reads one edge each on
+`input1` and `input2`. Most other nodes use `main`.
 See xref:architecture:software/execution-order.adoc[] for examples of scheduling and join behavior.
 
 .Execution of one node

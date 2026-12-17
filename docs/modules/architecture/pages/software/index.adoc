@@ -3,19 +3,46 @@
 Trace a run from the editor to the worker in xref:software/architecture.adoc[].
 Use xref:software/execution-order.adoc[] to predict branch ordering.
 
+.Crates by layer: binaries stay thin, domain logic lives in libraries
 [mermaid]
 ----
-flowchart TD
-  Vue[Vue editor] -->|generated gRPC-Web client| Server
-  Agent -->|MCP| Server
-  Server --> MCP[crates/mcp]
-  MCP --> App[crates/app]
+flowchart TB
+  subgraph Clients["Clients"]
+    direction LR
+    Vue(["Admin UI<br/>gRPC-Web"])
+    Agent(["AI agent<br/>MCP"])
+  end
+  subgraph Bins["Binaries"]
+    direction LR
+    Server["wormation-server<br/>crates/server"]
+    Worker["wormation-worker<br/>crates/worker"]
+  end
+  subgraph Services["Application services"]
+    direction LR
+    MCP["crates/mcp"]
+    App["crates/app<br/>shared use cases"]
+  end
+  subgraph Exec["Execution"]
+    direction LR
+    Nodes["crates/nodes<br/>built-in nodes"]
+    Plugins["crates/<br/>plugin-host<br/>WASM sandbox"]
+    Integrations["crates/<br/>integrations"]
+    Expr["crates/expr"]
+  end
+  subgraph Core["Storage and model"]
+    direction LR
+    DB[("crates/db<br/>repositories and queue")]
+    Engine["crates/engine<br/>DAG and validation"]
+  end
+  Vue --> Server
+  Agent --> Server
+  Server --> MCP --> App
   Server --> App
-  App --> DB[crates/db]
-  Worker --> DB
-  Worker --> Registry[crates/nodes]
-  Registry --> Expressions[crates/expr]
-  App --> Engine[crates/engine]
+  Worker --> App
+  Worker --> Exec
+  App --> DB
+  Exec --> DB
+  Nodes --> Expr
   DB --> Engine
 ----
 
@@ -25,6 +52,7 @@ a snapshot. The worker claims it, resolves each node's input from its parents'
 persisted outputs and evaluates expressions in item scope. It writes status
 and output per port. The editor watches status and pages the selected node's data.
 
+.A run from the editor to the worker and back
 [mermaid]
 ----
 sequenceDiagram

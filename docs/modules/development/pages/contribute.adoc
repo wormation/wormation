@@ -27,6 +27,30 @@ Add links from the module index and its navigation. Keep node lists inside
 category indexes. Use a page alias when moving a whole page; for split pages
 retain the original IDs in a routing page and update `docs/legacy-pages.json`.
 
+=== Diagrams
+
+Use a `[mermaid]` listing block with a `.Caption` that states what the reader
+should take away. The docs theme colors diagrams for light and dark mode, so do
+not set colors with `style` or `classDef`. Use shapes and lines to carry meaning:
+
+[cols="1,2",options="header"]
+|===
+|Element |Use for
+
+|`+{{"…"}}+` hexagon |The starting question of a decision chart
+|`+{"…"}+` diamond |A decision
+|`(["…"])` stadium |An outcome, an entry point or something a user does
+|`[("…")]` cylinder |A database, queue or broker
+|`[["…"]]` subroutine |A built artifact such as a component or bundle
+|`subgraph` |A layer, a process boundary or something that can be scaled
+|`-.->` dotted arrow |An optional, deferred or fallback path
+|===
+
+Use `stateDiagram-v2` for lifecycles and `sequenceDiagram` with `autonumber`
+for interactions between components. Prefer `LR` for pipelines. Keep labels
+under about 25 characters per line and split them with `<br/>`. Run `just docs`
+and check each changed diagram in light and dark mode.
+
 [source,asciidoc]
 ----
 = Verb and object

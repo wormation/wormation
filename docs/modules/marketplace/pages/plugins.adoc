@@ -1,5 +1,32 @@
 = Install and manage plugins
 
+[#plugin-lifecycle]
+== Plugin lifecycle
+
+A tenant package goes through the same steps whether it comes from the
+Marketplace, a private Git source or an upload. Each version moves through
+these states on its own, so you can test a new version while flows still use
+the old one.
+
+.Lifecycle of one plugin version in a tenant
+[mermaid]
+----
+stateDiagram-v2
+  [*] --> Preview: Find in Marketplace,<br/>Git source or upload
+  Preview --> Installed: Review hashes, signature<br/>and permissions
+  Preview --> [*]: Discard or let the<br/>15-minute review expire
+  Installed --> Enabled: Approve hosts and<br/>credentials, Enable
+  Enabled --> Installed: Disable
+  Enabled --> Pinned: Add the node to a flow<br/>and publish
+  Pinned --> Enabled: Replace the node<br/>in every flow
+  Installed --> [*]: Remove when no flows,<br/>runs or credentials use it
+----
+
+Saved flows keep the pinned version and digest. *Outdated* marks a newer
+release, and an upgrade installs that release as a new version through
+*Preview*. See <<install-a-plugin-for-one-tenant>> for each step and
+<<_remove_an_unused_version>> for what can block removal.
+
 == Enable the 0.3 plugin protocol
 
 Existing 0.2 packages continue to work without activation. Before installing
@@ -190,13 +217,19 @@ A component is written in Rust, JavaScript, or Python; see xref:development:sdk.
 .How the editor and worker use an enabled plugin
 [mermaid]
 ----
-flowchart TD
-  Component["WASM component<br/>Exports descriptors, output-ports, and execute"]
-  Component --> Server["Server reads descriptors and resolves port names"]
-  Server --> Editor["Flow editor displays fields and ports"]
-  Component --> Worker["Worker calls execute in a fresh instance"]
-  Input["Input items by port and node config"] --> Worker
-  Worker --> Output["Output items by port, a wait deadline, or a node error"]
+flowchart LR
+  Component[["WASM<br/>component"]]
+  subgraph Edit["While you edit a flow"]
+    direction TB
+    Server["Server reads<br/>descriptors and<br/>port names"] --> Editor(["Editor shows<br/>fields and ports"])
+  end
+  subgraph Run["While a run executes"]
+    direction TB
+    Input["Input items<br/>and config"] --> Worker["Worker runs<br/>execute in a fresh<br/>sandbox"]
+    Worker --> Output(["Items by port,<br/>a wait deadline<br/>or an error"])
+  end
+  Component --> Server
+  Component --> Worker
 ----
 
 == Observe a plugin

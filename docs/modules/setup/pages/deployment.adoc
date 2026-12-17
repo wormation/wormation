@@ -165,6 +165,34 @@ queues (including the run snapshots used by workers) stay in the application sch
 Access is still enforced through tenant membership and tenant-scoped queries; the
 shared application database role can access the partitions.
 
+.Shared application schema and one schema per tenant
+[mermaid]
+----
+flowchart LR
+  API(["Server and<br/>workers query<br/>by tenant_id"])
+  subgraph AppSchema["Application schema · shared"]
+    direction TB
+    Dir["Tenants, users,<br/>sessions"]
+    Routes["Trigger routing<br/>registrations"]
+    Queue[("Worker queue and<br/>run snapshots")]
+  end
+  subgraph Parents["Parent tables"]
+    direction TB
+    Flows["Flows,<br/>credentials,<br/>settings, audit,<br/>AI data"]
+    Exec["Detailed<br/>execution data"]
+  end
+  subgraph T1["tenant_default"]
+    P1[("Partitions")]
+  end
+  subgraph T2["tenant_customer_portal"]
+    P2[("Partitions")]
+  end
+  API --> AppSchema
+  API --> Parents
+  Parents -->|"partition pruning"| P1
+  Parents -->|"partition pruning"| P2
+----
+
 The database role used by the server needs permission to create schemas in the
 database, as well as its usual migration privileges. Creating a tenant provisions
 its schema in the same transaction. Include the tenant schemas in database backups.
