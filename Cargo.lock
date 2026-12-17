@@ -9279,6 +9279,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "wormation-recovery"
+version = "0.34.0"
+dependencies = [
+ "chrono",
+ "hex",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "wormation-server"
 version = "0.34.0"
 dependencies = [

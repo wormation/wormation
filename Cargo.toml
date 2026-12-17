@@ -33,6 +33,7 @@ publish = false
 [workspace.dependencies]
 # internal
 wormation-db = { path = "crates/db" }
+wormation-recovery = { path = "crates/recovery" }
 wormation-queue = { path = "crates/queue" }
 wormation-engine = { path = "crates/engine" }
 wormation-nodes = { path = "crates/nodes" }
