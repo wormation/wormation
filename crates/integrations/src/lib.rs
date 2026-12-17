@@ -21,6 +21,7 @@ mod postiz;
 mod rss;
 mod s3;
 mod sftp;
+pub use sftp::browse_remote;
 mod smtp;
 mod ssh;
 mod ssh_command;

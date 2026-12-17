@@ -446,6 +446,15 @@ resets its health and delivery history.
 * *PostgreSQL*, *MySQL*, and *MariaDB*: run SQL, select rows, insert, or upsert.
   MariaDB uses the MySQL credential type. See <<database-nodes>>.
 * *Redis / Valkey*: get, set, or delete string keys. Set can apply a TTL.
+* *SSH directory browsing*: select a saved login, then use *Browse…* in
+  plain mode for *Working Directory* or *Target Directory*. The worker
+  opens SFTP using the configured route and verified keys. *Locations*
+  opens the login directory. Browsing skips symlinks and stops at 1,000
+  entries. Keep typing paths or expressions if SFTP is disabled.
+  Upgrade workers before the server and UI. MCP `browse_remote_directory`
+  requires `flows:write` and `credentials:read`. Supply `credential_id`,
+  `protocol` (`ssh` or `sftp`), optional literal `path` and, for SSH only,
+  optional `jump_id`.
 * *SSH* (`integration.ssh`): choose *SSH (Password)* or *SSH (Private Key)*,
   enter host, port (default 22), username and password or the complete private
   key with optional passphrase. Test and independently verify the SHA256 host

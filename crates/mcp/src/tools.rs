@@ -3440,6 +3440,24 @@ impl Mcp {
     }
 
     #[tool(
+        description = "Browse a literal directory via a saved ssh or sftp credential. Omit path for login directory. Only ssh accepts jump_id.",
+        annotations(read_only_hint = true, open_world_hint = true)
+    )]
+    async fn browse_remote_directory(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<wormation_app::remote_directories::Request>,
+    ) -> Tool {
+        tenant(&parts, Scope::CredentialsRead)?;
+        let tenant = tenant(&parts, Scope::FlowsWrite)?;
+        output(json!(
+            wormation_app::remote_directories::browse(&self.pool, tenant, input)
+                .await
+                .map_err(app_error)?
+        ))
+    }
+
+    #[tool(
         description = "Queue a read-only database catalog lookup for a saved credential. Poll get_database_catalog with the returned job ID.",
         annotations(read_only_hint = true, open_world_hint = true)
     )]
