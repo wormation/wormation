@@ -46,8 +46,9 @@ async function review(hash?: string) {
     }
     const { credentials } = await credentialClient.listCredentials({})
     if (generation !== current) return
-    choices.value = credentials.filter(c => c.type === result.requiredType
-      && (result.requiredType.startsWith('plugin:') || c.id === result.previousCredential))
+    choices.value = credentials.filter(c => result.requiredType.startsWith('plugin:')
+      ? c.type === result.requiredType || c.linkedPluginTypes.includes(result.requiredType)
+      : c.type === result.requiredType && c.id === result.previousCredential)
     preview.value = result
   } catch (cause) {
     if (generation === current) error.value = errorMessage(cause)
@@ -89,6 +90,12 @@ async function review(hash?: string) {
       </p>
       <p v-else>
         Keep this public read anonymous. Keep all fields and connections.
+      </p>
+      <p
+        v-for="note in preview.notes"
+        :key="note"
+      >
+        {{ note }}
       </p>
       <select
         v-if="preview.requiredType"

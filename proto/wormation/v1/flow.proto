@@ -828,6 +828,7 @@ message ReviewPluginReplacementResponse {
   repeated string blockers = 7;
   string review = 8;
   int64 draft_version = 9;
+  repeated string notes = 10;
 }
 
 message DeleteFlowRequest {

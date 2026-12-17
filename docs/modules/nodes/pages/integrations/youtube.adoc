@@ -3,7 +3,7 @@
 
 `integration.youtube` — List videos liked by the authorized YouTube user.
 
-Availability:: Built-in
+Availability:: Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_list_liked_youtube_videos[YouTube plugin].
 Credentials:: `credential` (required): oauth2AuthorizationCode
 Inputs:: `main`
 Outputs:: `main`

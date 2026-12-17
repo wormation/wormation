@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- New YouTube flows use the Marketplace package and a linked read-only
+  Google account. Editor and MCP replacement previews show the saved page
+  limits and require explicit account selection.
+
 ## [0.32.0] - 2026-12-17
 
 ### Added

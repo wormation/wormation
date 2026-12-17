@@ -590,13 +590,22 @@ republish the native revision. This does not undo task creation.
 
 === List liked YouTube videos
 
-Enable the YouTube Data API for your Google Cloud OAuth client and register
-Wormation's callback. Create an xref:setup:credentials.adoc#_oauth_2[OAuth 2 Authorization Code] credential with origin
-`https://youtube.googleapis.com`, authorization URL
-`https://accounts.google.com/o/oauth2/v2/auth?access_type=offline`, token URL
-`https://oauth2.googleapis.com/token`, and scope
-`https://www.googleapis.com/auth/youtube.readonly`. Authorize the Google
-account and YouTube channel whose liked videos you want to read.
+On Wormation v0.32.0 or later with protocol 0.3 activated, install
+https://github.com/wormation/credential-provider-google[Google credentials v0.1.0]
+from the xref:marketplace:plugins.adoc[Marketplace]. Enable the YouTube Data
+API for your Google Cloud OAuth client and register Wormation's callback.
+Approve *YouTube liked videos* and the hosts `accounts.google.com`,
+`oauth2.googleapis.com` and `youtube.googleapis.com`. Create the provider
+credential and authorize the intended Google account and channel with only
+`https://www.googleapis.com/auth/youtube.readonly`.
+
+Install https://github.com/wormation/plugin-youtube[wormation/plugin-youtube],
+approve the same type and hosts, and link the account under *Manage
+capabilities → Reuse existing credentials*. Import `smoke.json` from the
+repository and select the linked account. Existing native nodes keep their
+OAuth credentials. Use *Preview plugin replacement* to review the page limits
+and choose the account explicitly. Test the draft before publishing. To
+roll back, restore and publish the native revision.
 
 Select *List Liked Videos* and the credential in the *YouTube* node. It reads
 one page by default, with up to 50 videos per page. You can set the page size
@@ -609,6 +618,9 @@ of `title`, `description`, `channelId`, `channelTitle`, `publishedAt`, and
 `duration` YouTube returned. Duration uses ISO 8601 (for example `PT4M`).
 Quota errors name the quota or rate limit so you can distinguish them from
 credential failures.
+Replies are limited to 512 KiB per page and projected video data to 2 MiB
+per input. Keep flows exceeding the guest's 1,024-request or aggregate
+output budget native.
 
 === List, create, and update Google Calendar events
 

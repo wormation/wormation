@@ -771,6 +771,7 @@ impl FlowService for FlowApi {
             blockers: result.blockers,
             review: result.review,
             draft_version: result.draft_version,
+            notes: result.notes,
         }))
     }
 

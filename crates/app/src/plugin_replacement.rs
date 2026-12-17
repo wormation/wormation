@@ -18,6 +18,14 @@ pub struct Release {
 const WP_BEARER: &str = "plugin:69d0704c86752fea4492daa06aa48ba038b2fb2b0ec6fe52c98050efad00cc31";
 pub const RELEASES: &[Release] = &[
     Release {
+        native: "integration.youtube",
+        target: "tenantpkg.youtube.youtube.liked@0.1.0:09e5b33ab8d4c56b00136b8b70b359f3c3d97ec07a522af78cf19cf6a6cf3665",
+        recipe: "plugin:319900cd344178e7fa52819ec0c142f73884e045e3ace82f96b71f867f4956fa",
+        manifest: "dbd9ca7b9bad6f14807b85a26760519d6544583c7b6bbe63d5b1471e547aa2d1",
+        base: "https://youtube.googleapis.com",
+        service_path: false,
+    },
+    Release {
         native: "integration.airtable",
         target: "tenantpkg.airtable.airtable.records@0.1.0:b29b539760be0b5821845db31e1f8b671d8ff9f4759140112b9583ec48ddb9b9",
         recipe: "http",
@@ -99,6 +107,7 @@ pub struct Preview {
     pub previous_credential: String,
     pub credential: String,
     pub blockers: Vec<String>,
+    pub notes: Vec<String>,
     pub review: String,
     pub draft_version: i64,
 }
@@ -135,6 +144,7 @@ pub async fn review(
             .into(),
         credential: input.credential_id.clone(),
         blockers: vec![],
+        notes: vec![],
         review: String::new(),
         draft_version: flow.draft_version,
     };
@@ -145,6 +155,19 @@ pub async fn review(
     }
     let wordpress = release.native == "integration.wordpress";
     let reuse_http = release.recipe == "http";
+    let google = release.native == "integration.youtube";
+    if google {
+        let size = node.config["pageSize"].as_u64().unwrap_or(50);
+        let pages = node.config["maxPages"].as_u64().unwrap_or(1);
+        if let Some(native) = registry.get(release.native)
+            && let Err(error) = native.check_config(&node.config)
+        {
+            preview.blockers.push(error);
+        }
+        preview.notes.push(format!(
+            "Keep page size {size}, maximum pages {pages} and the starting token. Confirm the linked read-only Google account and YouTube channel."
+        ));
+    }
     let base = match node
         .config
         .get(if wordpress { "siteOrigin" } else { "baseUrl" })
@@ -248,7 +271,9 @@ pub async fn review(
     let installation: Option<(Uuid, Vec<String>)> = sqlx::query_as(
         "SELECT installation, approved_hosts FROM plugin_versions WHERE tenant_id=$1 AND enabled
          AND $2=ANY(kinds) AND manifest_hash=decode($3,'hex') AND digest=sha256(component)
-         AND (tenant_hosts OR requested_hosts <@ approved_hosts)
+         AND CASE WHEN $6 THEN
+           ARRAY['accounts.google.com','oauth2.googleapis.com',$7]::text[] <@ approved_hosts
+           ELSE tenant_hosts OR requested_hosts <@ approved_hosts END
          AND CASE WHEN $5 THEN requests_credential AND allow_credential
                   ELSE ($4='' OR $4=ANY(approved_types)) END FOR SHARE",
     )
@@ -257,6 +282,8 @@ pub async fn review(
     .bind(release.manifest)
     .bind(preview.required_type)
     .bind(reuse_http)
+    .bind(google)
+    .bind(release.base.trim_start_matches("https://"))
     .fetch_optional(&mut *tx)
     .await?;
     if installation.is_none() || registry.get(release.target).is_none() {
@@ -264,7 +291,31 @@ pub async fn review(
             "Install the exact official release and approve its host and credential type.".into(),
         );
     }
-    let binding: Option<(chrono::DateTime<chrono::Utc>, String)> = if public || reuse_http {
+    // Lock both approvals and the exact account link. A provider account's
+    // type is distinct from the version-specific consumer recipe.
+    let binding: Option<(chrono::DateTime<chrono::Utc>, String)> = if google {
+        sqlx::query_as(
+            "SELECT c.updated_at, concat(c.oauth_authorized_at, ':', l.granted_at)
+             FROM credentials c
+             JOIN plugin_credential_links l ON l.tenant_id=c.tenant_id AND l.credential_id=c.id
+             JOIN plugin_versions p ON p.tenant_id=c.tenant_id AND p.installation=c.provider_installation
+             WHERE c.tenant_id=$1 AND c.id=$2 AND l.recipe=$3 AND l.installation=$4
+               AND l.revoked_at IS NULL AND c.oauth_authorized_at IS NOT NULL
+               AND c.sealed_fields ? 'grantedScope' AND c.sealed_fields ? 'accessToken'
+               AND ARRAY['accounts.google.com','oauth2.googleapis.com',$5]::text[] <@ p.approved_hosts
+               AND EXISTS (SELECT FROM approved_provider_accounts a WHERE a.tenant_id=c.tenant_id AND a.id=c.id)
+               AND EXISTS (SELECT FROM active_plugin_credentials a WHERE a.tenant_id=c.tenant_id
+                           AND a.id=c.id AND a.installation=l.installation AND a.recipe=l.recipe)
+             FOR SHARE OF c,l,p",
+        )
+        .bind(tenant)
+        .bind(credential)
+        .bind(preview.required_type)
+        .bind(installation.as_ref().map(|(id,_)| *id))
+        .bind(release.base.trim_start_matches("https://"))
+        .fetch_optional(&mut *tx)
+        .await?
+    } else if public || reuse_http {
         None
     } else {
         sqlx::query_as(
@@ -280,9 +331,11 @@ pub async fn review(
     .await?
     };
     if !public && !reuse_http && binding.is_none() {
-        preview
-            .blockers
-            .push("Select a credential created for this release.".into());
+        preview.blockers.push(if google {
+            "Authorize a Google account and link it to this plugin version.".into()
+        } else {
+            "Select a credential created for this release.".into()
+        });
     }
     if wordpress
         && let Some((_, hosts)) = &installation

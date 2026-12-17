@@ -13,6 +13,27 @@ vi.mock('@/api/client', () => ({
 }))
 enableAutoUnmount(afterEach)
 
+test('provider accounts require a link to this consumer version', async () => {
+  vi.mocked(flowClient.reviewPluginReplacement).mockResolvedValue(create(ReviewPluginReplacementResponseSchema, {
+    source: 'integration.youtube', behaviorVersion: 1, target: 'tenantpkg.youtube',
+    requiredType: 'plugin:liked', notes: ['Keep page size 10, maximum pages 3.'],
+  }))
+  vi.mocked(credentialClient.listCredentials).mockResolvedValue(create(ListCredentialsResponseSchema, {
+    credentials: [
+      { id: 'one', name: 'Channel', type: 'plugin:google', linkedPluginTypes: ['plugin:liked'] },
+      { id: 'two', name: 'Other', type: 'plugin:google', linkedPluginTypes: ['plugin:older'] },
+    ],
+  }))
+  const panel = mount(PluginReplacement, {
+    props: { flowId: 'flow', nodeId: 'step', draftVersion: 1n, disabled: false },
+  })
+  await panel.get('button').trigger('click')
+  await flushPromises()
+  expect(panel.findAll('option').map(o => o.text())).toEqual(['Select a plugin credential', 'Channel'])
+  expect(panel.text()).toContain('Keep page size 10, maximum pages 3.')
+  vi.clearAllMocks()
+})
+
 test('HTTP grant review only offers the original binding even with multiple credentials of the same type', async () => {
   vi.mocked(flowClient.reviewPluginReplacement).mockResolvedValue(create(ReviewPluginReplacementResponseSchema, {
     source: 'integration.airtable', behaviorVersion: 1, target: 'tenantpkg.airtable',

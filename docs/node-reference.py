@@ -18,6 +18,7 @@ for file in sorted(fixtures.glob('*.json')):
                 examples.setdefault(node['type'], (file.name, node.get('config', {})))
 
 availability = {
+    'integration.youtube': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_list_liked_youtube_videos[YouTube plugin].',
     'integration.airtable': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_airtable[Airtable plugin].',
     'integration.wordpress': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_wordpress[WordPress plugin].',
     'integration.homeAssistant': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_read_home_assistant_entity_state[Home Assistant plugin].',
