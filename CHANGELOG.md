@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-18
+
 ### Added
 
 - Loop over items v2 can process successive pages or poll until a condition
@@ -16,6 +18,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - The flow editor shows **Review plugin upgrades** only when a newer stable
   release is enabled and counts each eligible node once.
+- The Workers page refreshes node types after plugin protocol activation
+  and lets you retry if the refresh fails.
 - Internal Table v2 **Select Rows** returns the first batch on `main` by default.
   Enable **Paginate results** for a cursor and `page` output. Upgrading a v1
   read keeps pagination on. The editor asks before removing connections or pins
@@ -820,7 +824,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.44.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.45.0...main
+[0.45.0]: https://github.com/wormation/wormation/compare/v0.44.0...v0.45.0
 [0.44.0]: https://github.com/wormation/wormation/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/wormation/wormation/compare/v0.42.0...v0.43.0
 [0.42.0]: https://github.com/wormation/wormation/compare/v0.41.0...v0.42.0
