@@ -1,6 +1,6 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import {
@@ -14,7 +14,7 @@ import { DataSide, RunService } from '../src/gen/wormation/v1/run_pb'
 for (const [kind, name] of [['postgres', 'PostgreSQL'], ['mysql', 'MySQL'], ['mariadb', 'MariaDB']] as const) {
   test(`write and bind SQL in ${name}`, async ({ page, baseURL }) => {
     if (!baseURL) throw new Error('Missing fixture URL')
-    const transport = createGrpcWebTransport({ baseUrl: baseURL })
+    const transport = createTestTransport(baseURL)
     const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
     const { token } = await createClient(AuthService, transport).login(account)
     const caller = { headers: { Authorization: `Bearer ${token}` } }

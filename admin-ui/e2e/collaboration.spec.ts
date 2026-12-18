@@ -2,7 +2,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { copyFileSync, mkdirSync } from 'node:fs'
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test, type Page } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { FlowService } from '../src/gen/wormation/v1/flow_pb'
@@ -18,9 +18,9 @@ test('shared drafts through nginx across replicas', async ({ browser, baseURL })
   execFileSync(E2E_SERVER, ['user', 'create', '--email', 'peer@example.test', '--name', 'Sarah'], {
     cwd: E2E_RUNTIME, env: { DATABASE_URL: E2E_DATABASE_URL, WORMATION_USER_PASSWORD: password },
   })
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const { token } = await createClient(AuthService, transport).login({ email, password })
-  const caller = { headers: { Authorization: `Bearer ${token}`, 'x-wormation-node-versions': '1' } }
+  const caller = { headers: { Authorization: `Bearer ${token}` } }
   const flows = createClient(FlowService, transport)
   const versions = createClient(VersionService, transport)
   const { flow } = await flows.createFlow({ name: 'Shared' }, caller)

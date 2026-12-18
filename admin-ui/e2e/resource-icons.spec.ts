@@ -1,5 +1,5 @@
 import { Code, createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
@@ -9,7 +9,7 @@ import { VersionService } from '../src/gen/wormation/v1/version_pb'
 
 test('browse the lazy topic catalog and change a standalone flow icon', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('Expected the browser smoke stack')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const api = createClient(FlowService, transport)
   const tables = createClient(TableService, transport)
   const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }

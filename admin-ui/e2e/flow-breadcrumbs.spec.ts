@@ -1,5 +1,5 @@
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
@@ -8,7 +8,7 @@ import { FlowService } from '../src/gen/wormation/v1/flow_pb'
 test('follow sub-flow breadcrumbs and protect unsaved changes', async ({ baseURL, page }) => {
   if (!baseURL) throw new Error('The browser smoke test needs a base URL')
   const credentials = { email: 'smoke@example.test', password: 'browser-smoke-password' }
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const { token } = await createClient(AuthService, transport).login(credentials)
   const client = createClient(FlowService, transport)
 
@@ -138,7 +138,7 @@ test('follow sub-flow breadcrumbs and protect unsaved changes', async ({ baseURL
 test('browse folders and switch flows directly from the breadcrumb', async ({ baseURL, page }) => {
   if (!baseURL) throw new Error('The browser smoke test needs a base URL')
   const credentials = { email: 'smoke@example.test', password: 'browser-smoke-password' }
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const { token } = await createClient(AuthService, transport).login(credentials)
   const client = createClient(FlowService, transport)
   const options = { headers: { authorization: `Bearer ${token}` } }

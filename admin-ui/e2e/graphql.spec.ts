@@ -1,5 +1,5 @@
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
@@ -8,7 +8,7 @@ import { RunService, DataSide } from '../src/gen/wormation/v1/run_pb'
 test('browse an authenticated schema, test one operation and apply the document', async ({ page, baseURL, request }) => {
   if (!baseURL) throw new Error('Expected the browser smoke stack')
   const origin = 'http://127.0.0.1:18382'
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
   const { token } = await createClient(AuthService, transport).login(account)
   const { credential } = await createClient(CredentialService, transport).createCredential({

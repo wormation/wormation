@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { create } from '@bufbuild/protobuf'
 import { Code, createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
@@ -16,7 +16,7 @@ import { ChatTurnStatus, WorkflowChatService } from '../src/gen/wormation/v1/wor
 test('published workflow chat persists replies and isolates participants and errors', async ({ page, baseURL }) => {
   test.setTimeout(75_000)
   if (!baseURL) throw new Error('Workflow Chat requires a Playwright base URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const auth = createClient(AuthService, transport)
   const flows = createClient(FlowService, transport)
   const versions = createClient(VersionService, transport)
@@ -231,7 +231,7 @@ test('published workflow chat persists replies and isolates participants and err
 
 test('map Workflow Chat input and enable per-conversation memory from the editor', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('Workflow Chat requires a Playwright base URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const auth = createClient(AuthService, transport)
   const flows = createClient(FlowService, transport)
   const runs = createClient(RunService, transport)

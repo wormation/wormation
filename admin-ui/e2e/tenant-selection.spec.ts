@@ -1,6 +1,6 @@
 import { create, toBinary } from '@bufbuild/protobuf'
 import { Code, ConnectError, createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test, type Page } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
@@ -19,7 +19,7 @@ releaseTestTenants('london-branch')
 
 test('select a workspace, edit its branding and enforce selection on every login', async ({ page, baseURL }) => {
   if (!baseURL) throw Error('Missing test URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const team = createClient(TeamService, transport)
   const auth = createClient(AuthService, transport)
   await page.goto('/admin/settings/tenants')
@@ -100,7 +100,7 @@ test('select a workspace, edit its branding and enforce selection on every login
 
 test('a removed member retains a session but cannot enter a workspace', async ({ page, baseURL }) => {
   if (!baseURL) throw Error('Missing test URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const team = createClient(TeamService, transport)
   const auth = createClient(AuthService, transport)
   const { token } = await auth.login(admin)

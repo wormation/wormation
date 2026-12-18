@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
@@ -42,9 +42,9 @@ test('create a masked Discord Webhook inline and round-trip the smoke flow', asy
   await dialog.getByRole('button', { name: 'Save credential' }).click()
   await expect(dialog).toBeHidden()
   await expect(page.getByTitle(`Edit credential: ${name}`)).toBeVisible()
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const { token } = await createClient(AuthService, transport).login(account)
-  const caller = { headers: { Authorization: `Bearer ${token}`, 'x-wormation-node-versions': '1' } }
+  const caller = { headers: { Authorization: `Bearer ${token}` } }
   const api = createClient(CredentialService, transport)
   const { credentials } = await api.listCredentials({}, caller)
   const saved = credentials.find(c => c.name === name)
@@ -74,9 +74,9 @@ test('legacy HTTP and Discord approval smoke bundles still run', async ({ baseUR
     env: { DATABASE_URL: E2E_DATABASE_URL, WORMATION_USER_PASSWORD: 'reviewer-test-password', WORMATION_DISCORD_APPLICATION_ID: '111' } })
   cli('user', 'create', '--email', 'reviewer@example.test')
   cli('discord-approval', '--tenant', 'default', 'link', '--email', 'reviewer@example.test', '--discord-user-id', '222')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const { token } = await createClient(AuthService, transport).login({ email: 'smoke@example.test', password: 'browser-smoke-password' })
-  const caller = { headers: { Authorization: `Bearer ${token}`, 'x-wormation-node-versions': '1' } }
+  const caller = { headers: { Authorization: `Bearer ${token}` } }
   const runs = createClient(RunService, transport)
   const credentials = createClient(CredentialService, transport)
   for (const type of ['telegramBot', 'httpBearer']) {
@@ -147,10 +147,10 @@ test('Discord v2 project assigns a role only on Yes', async ({ page, baseURL }) 
   mock.listen(18473, '127.0.0.1')
   await once(mock, 'listening')
   try {
-    const transport = createGrpcWebTransport({ baseUrl: baseURL })
+    const transport = createTestTransport(baseURL)
     const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
     const { token } = await createClient(AuthService, transport).login(account)
-    const caller = { headers: { Authorization: `Bearer ${token}`, 'x-wormation-node-versions': '1' } }
+    const caller = { headers: { Authorization: `Bearer ${token}` } }
     const runs = createClient(RunService, transport)
     await createClient(CredentialService, transport).createCredential({
       name: 'Node Smoke Tests · Discord response fixture', type: 'httpHeader',

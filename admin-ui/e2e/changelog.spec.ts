@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test } from '@playwright/test'
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
 
@@ -31,7 +31,7 @@ for (const width of [1440, 390]) {
 
   test(`tenant editor has no update indicator at ${width}px`, async ({ page, baseURL }) => {
     if (!baseURL) throw Error('Missing baseURL')
-    const transport = createGrpcWebTransport({ baseUrl: baseURL })
+    const transport = createTestTransport(baseURL)
     const auth = createClient(AuthService, transport)
     const team = createClient(TeamService, transport)
     const { token } = await auth.login({ email: 'smoke@example.test', password: 'browser-smoke-password' })

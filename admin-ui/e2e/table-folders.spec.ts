@@ -1,5 +1,5 @@
 import { Code, createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
@@ -7,7 +7,7 @@ import { TableService } from '../src/gen/wormation/v1/table_pb'
 
 test('organize tables by drag and by menu, and preserve the directory view', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The table fixture requires a Playwright base URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const accounts = createClient(AuthService, transport)
   const tables = createClient(TableService, transport)
   const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
@@ -119,7 +119,7 @@ test('organize tables by drag and by menu, and preserve the directory view', asy
 
 test('gRPC table directory permissions distinguish reading, row editing, and organizing', async ({ baseURL }) => {
   if (!baseURL) throw new Error('The table fixture requires a Playwright base URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const accounts = createClient(AuthService, transport)
   const tables = createClient(TableService, transport)
   const { token } = await accounts.login({ email: 'smoke@example.test', password: 'browser-smoke-password' })

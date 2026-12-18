@@ -1,6 +1,6 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test, type Page, type Route } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
@@ -44,7 +44,7 @@ function catalogResponse(route: Route, message: Uint8Array) {
 
 test('choose typed operations and preserve selection and conversion across reload', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('Expected the browser stack URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const { token } = await createClient(AuthService, transport).login(account)
   const config = { conditions: { combinator: 'and', conditions: [
     { left: '{{ $json.line_count }}', operator: 'stringEquals', right: '4' },
@@ -88,7 +88,7 @@ test('choose typed operations and preserve selection and conversion across reloa
 
 test('build and run a grouped Filter, and inspect If and Switch conditions', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('Expected the browser stack URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const { token } = await createClient(AuthService, transport).login(account)
   const auth = { headers: { Authorization: `Bearer ${token}` } }
   const flows = createClient(FlowService, transport)
@@ -156,7 +156,7 @@ for (const [kind, name, credentialType] of [
 ]) {
   test(`save and reopen nested Select Rows filters in ${name}`, async ({ page, baseURL }) => {
     if (!baseURL) throw new Error('Expected the browser stack URL')
-    const transport = createGrpcWebTransport({ baseUrl: baseURL })
+    const transport = createTestTransport(baseURL)
     const { token } = await createClient(AuthService, transport).login(account)
     const auth = { headers: { Authorization: `Bearer ${token}` } }
     const credentials = createClient(CredentialService, transport)

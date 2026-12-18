@@ -1,5 +1,5 @@
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
@@ -9,10 +9,10 @@ import { DataSide, RunService } from '../src/gen/wormation/v1/run_pb'
 test('upgrade a v1 read, clear destructive predicates and save a routine without calling it', async ({ page, baseURL }) => {
   test.skip(process.env.E2E_VERSIONED !== '1', 'Needs E2E_VERSIONED=1')
   if (!baseURL) throw new Error('Missing fixture URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
   const { token } = await createClient(AuthService, transport).login(account)
-  const caller = { headers: { Authorization: `Bearer ${token}`, 'x-wormation-node-versions': '1' } }
+  const caller = { headers: { Authorization: `Bearer ${token}` } }
   const flows = createClient(FlowService, transport)
   const { credential } = await createClient(CredentialService, transport).createCredential({
     name: 'Offline routine', type: 'postgres',
@@ -60,9 +60,9 @@ for (const kind of ['postgres', 'mysql', 'mariadb']) {
   test(`persist both Record Exists branches on ${kind}`, async ({ baseURL }) => {
     test.skip(!port || process.env.E2E_VERSIONED !== '1', 'Needs disposable orders.sample_rows and E2E_VERSIONED=1')
     if (!baseURL || !port) throw new Error('Missing fixture URL')
-    const transport = createGrpcWebTransport({ baseUrl: baseURL })
+    const transport = createTestTransport(baseURL)
     const { token } = await createClient(AuthService, transport).login({ email: 'smoke@example.test', password: 'browser-smoke-password' })
-    const caller = { headers: { Authorization: `Bearer ${token}`, 'x-wormation-node-versions': '1' } }
+    const caller = { headers: { Authorization: `Bearer ${token}` } }
     const flows = createClient(FlowService, transport)
     const runs = createClient(RunService, transport)
     const { credential } = await createClient(CredentialService, transport).createCredential({

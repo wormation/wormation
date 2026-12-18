@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { Code, createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { PluginService } from '../src/gen/wormation/v1/plugin_pb'
@@ -8,9 +8,9 @@ import { PluginService } from '../src/gen/wormation/v1/plugin_pb'
 test('gRPC-Web carries the server retry delay without a GitHub request', async ({ page, baseURL }) => {
   const container = process.env.E2E_POSTGRES
   if (!container || !baseURL) throw new Error('Run with just test-e2e')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const { token } = await createClient(AuthService, transport).login({ email: 'smoke@example.test', password: 'browser-smoke-password' })
-  const caller = { headers: { Authorization: `Bearer ${token}`, 'x-wormation-node-versions': '1' } }
+  const caller = { headers: { Authorization: `Bearer ${token}` } }
   const plugins = createClient(PluginService, transport)
   const sql = (statement: string) => execFileSync('docker', [
     'exec', container, 'psql', '-v', 'ON_ERROR_STOP=1', '-U', 'wormation', '-c', statement,

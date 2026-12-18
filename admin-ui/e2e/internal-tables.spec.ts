@@ -1,5 +1,5 @@
 import { Code, createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
@@ -10,7 +10,7 @@ import { TeamService } from '../src/gen/wormation/v1/team_pb'
 test('configure table icons, typed cell editors and archived options', async ({ page, baseURL }) => {
   test.setTimeout(75_000)
   if (!baseURL) throw new Error('The table fixture requires a Playwright base URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const api = createClient(TableService, transport)
   const flows = createClient(FlowService, transport)
   const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
@@ -213,7 +213,7 @@ test('configure table icons, typed cell editors and archived options', async ({ 
 test('create, link, filter and conditionally edit internal table rows', async ({ page, baseURL }) => {
   test.setTimeout(75_000)
   if (!baseURL) throw new Error('The table fixture requires a Playwright base URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const api = createClient(TableService, transport)
   const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
   const { token } = await createClient(AuthService, transport).login(account)

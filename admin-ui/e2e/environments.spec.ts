@@ -1,5 +1,5 @@
 import { Code, createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
@@ -10,7 +10,7 @@ import { VersionService } from '../src/gen/wormation/v1/version_pb'
 test('browse, create and select environments and manage their variables', async ({ page, browser, baseURL }) => {
   test.setTimeout(60_000)
   if (!baseURL) throw new Error('The environment test requires the Playwright base URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const auth = createClient(AuthService, transport)
   const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
   const admin = await auth.login(account)

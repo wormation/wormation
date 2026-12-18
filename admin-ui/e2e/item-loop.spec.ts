@@ -1,7 +1,7 @@
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { FlowService } from '../src/gen/wormation/v1/flow_pb'
@@ -9,7 +9,7 @@ import { DataSide, RunService } from '../src/gen/wormation/v1/run_pb'
 
 test('editor and MCP runs send four bulk bodies and deliver one ordered summary', async ({ baseURL, request }) => {
   if (!baseURL) throw new Error('Missing base URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const auth = createClient(AuthService, transport)
   const { token } = await auth.login({ email: 'smoke@example.test', password: 'browser-smoke-password' })
   const caller = { headers: { authorization: `Bearer ${token}` } }

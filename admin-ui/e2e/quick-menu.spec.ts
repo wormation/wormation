@@ -1,5 +1,5 @@
 import { Code, createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test, type Page } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
@@ -27,7 +27,7 @@ async function signIn(page: Page, path: string, account = admin) {
 }
 
 async function clients(baseUrl: string) {
-  const transport = createGrpcWebTransport({ baseUrl })
+  const transport = createTestTransport(baseUrl)
   const auth = createClient(AuthService, transport)
   const { token, user } = await auth.login(admin)
   if (!user || !token) throw new Error('Missing test session')

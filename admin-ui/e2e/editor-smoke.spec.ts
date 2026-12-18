@@ -898,7 +898,7 @@ test('open Flow health from Flows, inspect a version, and export published flows
   if (!path) throw new Error('The published flow bundle is missing')
   const json = await readFile(path, 'utf8')
   const bundle: unknown = JSON.parse(json)
-  expect(bundle).toMatchObject({ format: 2, batches: [expect.arrayContaining([expect.objectContaining({ name })])] })
+  expect(bundle).toMatchObject({ format: 4, batches: [expect.arrayContaining([expect.objectContaining({ name })])] })
   expect(json).not.toContain(draft)
 
   await page.goto('/published-fleet')

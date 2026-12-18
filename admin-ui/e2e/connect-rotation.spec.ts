@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { createServer } from 'node:https'
 import { dirname, join } from 'node:path'
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
@@ -46,9 +46,9 @@ test('Connect rotation across two workers with reflected HTTP authorization', as
       res.end(JSON.stringify({ reflected: req.headers.authorization }))
     } else res.writeHead(403).end()
   })
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const { token } = await createClient(AuthService, transport).login({ email: 'smoke@example.test', password: 'browser-smoke-password' })
-  const caller = { headers: { Authorization: `Bearer ${token}`, 'x-wormation-node-versions': '1' } }
+  const caller = { headers: { Authorization: `Bearer ${token}` } }
   const api = createClient(CredentialService, transport)
   const runs = createClient(RunService, transport)
   const worker = (id: string) => spawn(join(dirname(E2E_SERVER), 'wormation-worker'), [], {

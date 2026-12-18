@@ -1,5 +1,5 @@
 import { Code, createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
@@ -10,7 +10,7 @@ import { InternalColumnKind, InternalFilterCombinator, TableService } from '../s
 test('build, save and execute nested filters in the Internal Table node', async ({ page, baseURL }) => {
   test.setTimeout(75_000)
   if (!baseURL) throw new Error('The table filter fixture requires a Playwright base URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
   const { token } = await createClient(AuthService, transport).login(account)
   const auth = { headers: { Authorization: `Bearer ${token}` } }
@@ -146,7 +146,7 @@ test('build, save and execute nested filters in the Internal Table node', async 
 
 test('apply and save grouped grid filters without changing rows on cancel or error', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('Expected the browser stack URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
   const accounts = createClient(AuthService, transport)
   const { token } = await accounts.login(account)

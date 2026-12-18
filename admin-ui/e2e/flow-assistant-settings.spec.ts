@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { Code, createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 
 import { AssistantPurpose, AssistantService } from '../src/gen/wormation/v1/assistant_pb'
@@ -52,7 +52,7 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
   try {
     const address = provider.address()
     if (typeof address !== 'object' || !address) throw new Error('Missing provider address')
-    const transport = createGrpcWebTransport({ baseUrl: baseURL })
+    const transport = createTestTransport(baseURL)
     const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
     const auth = createClient(AuthService, transport)
     const login = await auth.login(account)

@@ -1,5 +1,5 @@
 import { Code, createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
@@ -13,7 +13,7 @@ releaseTestTenants('package-smoke')
 test('publish, export and call a package release from the editor', async ({ page, browser, baseURL }, testInfo) => {
   test.setTimeout(60_000)
   if (!baseURL) throw new Error('The Library test requires the Playwright base URL')
-  const publicTransport = createGrpcWebTransport({ baseUrl: baseURL })
+  const publicTransport = createTestTransport(baseURL)
   const auth = createClient(AuthService, publicTransport)
   const admin = await auth.login({ email: 'smoke@example.test', password: 'browser-smoke-password' })
   const headers = { Authorization: `Bearer ${admin.token}` }

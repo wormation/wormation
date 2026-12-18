@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Code, createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
@@ -16,7 +16,7 @@ test('Commerce and order sync require independent credential grants', async ({ b
   test.skip(!bundles, 'Set E2E_PROVIDER_BUNDLES to the shared Commerce fixture directory')
   if (!baseURL || !bundles) throw new Error('Missing fixture configuration')
   test.setTimeout(90000)
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const auth = createClient(AuthService, transport)
   const plugins = createClient(PluginService, transport)
   const credentials = createClient(CredentialService, transport)

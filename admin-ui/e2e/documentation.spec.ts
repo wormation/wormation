@@ -1,7 +1,7 @@
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
@@ -15,7 +15,7 @@ import echo from '../../docs/modules/tutorials/attachments/11-webhook-and-respon
 test('run the downloadable tutorials and validate structured output', async ({ baseURL, request }) => {
   test.setTimeout(75000)
   if (!baseURL) throw new Error('Missing fixture URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const email = 'smoke@example.test'
   const { token } = await createClient(AuthService, transport).login({ email, password: 'browser-smoke-password' })
   const caller = { headers: { Authorization: `Bearer ${token}` } }

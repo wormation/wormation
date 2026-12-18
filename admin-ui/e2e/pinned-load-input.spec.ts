@@ -1,5 +1,5 @@
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { FlowService } from '../src/gen/wormation/v1/flow_pb'
@@ -14,7 +14,7 @@ for (const length of benchmark ? [1, 100] : [1]) {
   for (const mode of benchmark ? ['direct', 'indirect', 'control'] : ['direct', 'indirect']) {
     test(`pinned-load-input ${mode} prefix=${length}`, async ({ page, baseURL }) => {
       test.setTimeout(benchmark ? 600_000 : 60_000)
-      const transport = createGrpcWebTransport({ baseUrl: baseURL ?? '' })
+      const transport = createTestTransport(baseURL ?? '')
       const auth = createClient(AuthService, transport)
       const flows = createClient(FlowService, transport)
       const runs = createClient(RunService, transport)

@@ -1,5 +1,5 @@
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { FlowService } from '../src/gen/wormation/v1/flow_pb'
@@ -25,7 +25,7 @@ async function box(element: Locator) {
 
 async function open(page: Page, baseUrl: string | undefined, role?: 'editor' | 'viewer') {
   if (!baseUrl) throw new Error('Missing base URL')
-  const transport = createGrpcWebTransport({ baseUrl })
+  const transport = createTestTransport(baseUrl)
   const password = 'browser-smoke-password'
   let email = 'smoke@example.test'
   const { token } = await createClient(AuthService, transport).login({ email, password })
@@ -252,16 +252,16 @@ test('selection and inspection are separate canvas actions', async ({ page, base
   await expect(node(page, 'a')).toHaveClass(/selected/)
   await expect(details).toHaveCount(0)
   await page.keyboard.press('Enter')
-  await expect(details).toHaveText('a')
+  await expect(details).toHaveText('a · Behavior v1')
   await node(page, 'start').click()
-  await expect(details).toHaveText('start')
+  await expect(details).toHaveText('start · Behavior v1')
   await page.keyboard.press('Escape')
   await expect(details).toHaveCount(0)
   await expect(node(page, 'start')).toHaveClass(/selected/)
   await page.keyboard.press('Escape')
   await expect(selected(page)).toHaveCount(0)
   await node(page, 'a').dblclick()
-  await expect(details).toHaveText('a')
+  await expect(details).toHaveText('a · Behavior v1')
   await canvas(page).click({ position: { x: 120, y: 130 } })
   await expect(details).toHaveCount(0)
   await expect(selected(page)).toHaveCount(0)
@@ -435,7 +435,7 @@ test('viewer can inspect but cannot mutate selected nodes', async ({ page, baseU
   await open(page, baseURL, 'viewer')
   await expect(page.getByRole('button', { name: 'Align nodes' })).toHaveCount(0)
   await node(page, 'a').dblclick()
-  await expect(page.locator('aside header small')).toHaveText('a')
+  await expect(page.locator('aside header small')).toHaveText('a · Behavior v1')
   await expect(selected(page)).toHaveCount(1)
   for (const key of ['d', 'Backspace', 'Delete']) await page.keyboard.press(key)
   await expect(node(page, 'a')).toBeVisible()

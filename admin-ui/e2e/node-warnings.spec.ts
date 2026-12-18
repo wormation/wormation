@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url'
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
@@ -9,7 +9,7 @@ import { VersionService } from '../src/gen/wormation/v1/version_pb'
 
 test('repair imported credentials and inspect other node configuration errors', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('Expected the browser smoke stack')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
   const login = await createClient(AuthService, transport).login(account)
   const caller = { headers: { Authorization: `Bearer ${login.token}` } }

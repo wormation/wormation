@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { hostname, networkInterfaces } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
@@ -28,10 +28,10 @@ test('private credential tests and installed WASM calls follow the current rule'
   expect(Object.values(networkInterfaces()).flat().some(i => i?.address === address)).toBe(true)
   const origin = `https://${host}`
   execFileSync('mkcert', ['-cert-file', 'fixture.crt', '-key-file', 'fixture.key', host], { cwd })
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const login = { email: 'smoke@example.test', password: 'browser-smoke-password' }
   const { token } = await createClient(AuthService, transport).login(login)
-  const caller = { headers: { Authorization: `Bearer ${token}`, 'x-wormation-node-versions': '1' } }
+  const caller = { headers: { Authorization: `Bearer ${token}` } }
   const plugins = createClient(PluginService, transport)
   const credentials = createClient(CredentialService, transport)
   const runs = createClient(RunService, transport)

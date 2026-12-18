@@ -1,5 +1,5 @@
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { test } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
@@ -10,7 +10,7 @@ import { TeamService } from '../src/gen/wormation/v1/team_pb'
 export function releaseTestTenants(slug: string) {
   test.afterEach(async ({ baseURL }) => {
     if (!baseURL) throw Error('Missing test URL')
-    const transport = createGrpcWebTransport({ baseUrl: baseURL })
+    const transport = createTestTransport(baseURL)
     const auth = createClient(AuthService, transport)
     const team = createClient(TeamService, transport)
     const { user, token } = await auth.login({ email: 'smoke@example.test', password: 'browser-smoke-password' })

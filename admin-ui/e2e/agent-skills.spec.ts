@@ -1,5 +1,5 @@
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
@@ -8,7 +8,7 @@ import { DataSide, RunService } from '../src/gen/wormation/v1/run_pb'
 
 test('discover an MCP tool, pin a skill and execute the agent', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('Expected the browser smoke stack')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
   const login = await createClient(AuthService, transport).login(account)
   const caller = { headers: { Authorization: `Bearer ${login.token}` } }

@@ -1,5 +1,5 @@
 import { createClient, Code } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { AuthenticationAction, TeamService } from '../src/gen/wormation/v1/team_pb'
@@ -17,7 +17,7 @@ test('test a signed identity without provisioning, activate and require fresh ow
 }) => {
   test.setTimeout(90000)
   if (!baseURL) throw new Error('Missing URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const auth = createClient(AuthService, transport)
   const team = createClient(TeamService, transport)
   const { token } = await auth.login(admin)

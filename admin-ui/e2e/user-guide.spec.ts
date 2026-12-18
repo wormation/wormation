@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
@@ -86,7 +86,7 @@ test('public help preserves an invitation and direct URLs resume after sign-in',
 
 test('guide contents follow the signed-in menu while standalone articles preserve permissions', async ({ page, browser, baseURL }) => {
   if (!baseURL) throw new Error('The guide fixture requires a Playwright base URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const account = createClient(AuthService, transport)
   const team = createClient(TeamService, transport)
   const { token } = await account.login(admin)

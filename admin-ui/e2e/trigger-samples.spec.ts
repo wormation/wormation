@@ -1,5 +1,5 @@
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
@@ -9,7 +9,7 @@ import { DataSide, RunService } from '../src/gen/wormation/v1/run_pb'
 
 test('capture and map one webhook request before explicitly loading the selected route', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('Expected the editor URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const auth = createClient(AuthService, transport)
   const flows = createClient(FlowService, transport)
   const runs = createClient(RunService, transport)

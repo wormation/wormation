@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test, type Page } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
@@ -13,14 +13,14 @@ const account = { email: 'smoke@example.test', password: 'browser-smoke-password
 
 async function open(page: Page, baseUrl: string | undefined, type: string, name: string, config: object) {
   if (!baseUrl) throw new Error('Missing fixture URL')
-  const transport = createGrpcWebTransport({ baseUrl })
+  const transport = createTestTransport(baseUrl)
   const { token } = await createClient(AuthService, transport).login(account)
   const { flow } = await createClient(FlowService, transport).saveFlow({ flow: {
     name: `Expanded ${name}`, nodes: [
       { id: 'start', type: 'trigger.start', configJson: '{}' },
       { id: 'edit', type, x: 300, configJson: JSON.stringify(config) },
     ], edges: [{ from: 'start', to: 'edit' }],
-  } }, { headers: { Authorization: `Bearer ${token}`, 'x-wormation-node-versions': '1' } })
+  } }, { headers: { Authorization: `Bearer ${token}` } })
   if (!flow) throw new Error('Missing flow')
   await page.goto(`/flows/${flow.id}`)
   await page.getByLabel('Email', { exact: true }).fill(account.email)
@@ -79,7 +79,7 @@ test('expand node details, edit nested JSON and restore the sidebar', async ({ p
 test('a viewer can expand a node without gaining edit controls', async ({ page, browser, baseURL }) => {
   if (!baseURL) throw new Error('Missing fixture URL')
   await open(page, baseURL, 'core.splitOut', 'Split Out', { field: 'products' })
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const { token } = await createClient(AuthService, transport).login(account)
   const team = createClient(TeamService, transport)
   const email = 'details-viewer@example.test'
@@ -108,7 +108,7 @@ test('expanded plugin credential picker keeps its selection', async ({ page, bas
   test.skip(process.env.E2E_PLUGIN_DETAILS !== '1', 'Set E2E_PLUGIN_DETAILS=1 to build the WASM credential fixture')
   const runtime = process.env.E2E_RUNTIME
   if (!baseURL || !runtime) throw new Error('Missing fixture')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const { token } = await createClient(AuthService, transport).login(account)
   const caller = { headers: { Authorization: `Bearer ${token}` } }
   const plugins = createClient(PluginService, transport)

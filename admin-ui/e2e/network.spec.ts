@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:https'
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { FlowService } from '../src/gen/wormation/v1/flow_pb'
@@ -33,10 +33,10 @@ test('save, reopen and run approved Network Diagnostics v1 checks', async ({ pag
   https.listen(18475, '::')
   await once(https, 'listening')
   try {
-    const transport = createGrpcWebTransport({ baseUrl: baseURL })
+    const transport = createTestTransport(baseURL)
     const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
     const { token } = await createClient(AuthService, transport).login(account)
-    const caller = { headers: { Authorization: `Bearer ${token}`, 'x-wormation-node-versions': '1' } }
+    const caller = { headers: { Authorization: `Bearer ${token}` } }
     const runs = createClient(RunService, transport)
     const flows = createClient(FlowService, transport)
     const bundleJson = await readFile('../examples/node-smoke-tests/57-network-health.json', 'utf8')

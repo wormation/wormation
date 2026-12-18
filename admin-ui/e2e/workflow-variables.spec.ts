@@ -1,5 +1,5 @@
 import { createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { FlowService } from '../src/gen/wormation/v1/flow_pb'
@@ -8,7 +8,7 @@ import { VersionService } from '../src/gen/wormation/v1/version_pb'
 
 test('create false by keyboard, use it in a node and recover a concurrent edit', async ({page,baseURL}) => {
   if (!baseURL) throw new Error('Missing fixture URL')
-  const transport = createGrpcWebTransport({baseUrl:baseURL})
+  const transport = createTestTransport(baseURL)
   const account = { email:'smoke@example.test',password:'browser-smoke-password' }
   const login = async () => ({headers:{ Authorization:`Bearer ${(await createClient(AuthService,transport).login(account)).token}` }})
   const caller=await login()

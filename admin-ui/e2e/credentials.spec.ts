@@ -1,6 +1,6 @@
 import { create } from '@bufbuild/protobuf'
 import { Code, createClient } from '@connectrpc/connect'
-import { createGrpcWebTransport } from '@connectrpc/connect-web'
+import { createTestTransport } from './transport'
 import { expect, test, type Page } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
@@ -22,7 +22,7 @@ async function signIn(page: Page, account = admin) {
 
 test('browse credential folders, follow saved flow references, and read Credentials Help', async ({ page, browser, baseURL }) => {
   if (!baseURL) throw new Error('Expected the Playwright base URL')
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const auth = createClient(AuthService, transport)
   const { token } = await auth.login(admin)
   const options = { headers: { Authorization: `Bearer ${token}` } }
@@ -401,7 +401,7 @@ test('configure Connect inline without exposing values or approving a cancelled 
   await expect(dialog.getByLabel('Vault ID')).toBeVisible()
   await dialog.getByLabel('Item ID').fill('c'.repeat(26))
   await dialog.getByRole('button', { name: 'Cancel' }).click()
-  const transport = createGrpcWebTransport({ baseUrl: baseURL })
+  const transport = createTestTransport(baseURL)
   const { token } = await createClient(AuthService, transport).login(admin)
   const api = createClient(CredentialService, transport)
   const options = { headers: { Authorization: `Bearer ${token}` } }
@@ -454,7 +454,7 @@ test('connect a manager inline, preserve the draft and reject a private origin',
   await expect(page.getByRole('button',{name:'Remove reference'})).toBeDisabled()
 
   if (!baseURL) throw new Error('Missing base URL')
-  const transport = createGrpcWebTransport({baseUrl:baseURL})
+  const transport = createTestTransport(baseURL)
   const {token:session} = await createClient(AuthService,transport).login(admin)
   const options = {headers:{Authorization:`Bearer ${session}`}}
   const credentials = createClient(CredentialService,transport)
