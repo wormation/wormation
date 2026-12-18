@@ -12,44 +12,9 @@ regexes = ['''^curve25519-dalek$''']
 description = "Workflow UUIDs in the node smoke-test bundles"
 targetRules = ["generic-api-key"]
 condition = "AND"
-commits = [
-  "09841db6fd996273e97591e04c2ff5e8b2283a16",
-  "45e59b49c9a3617f5cb83a6573257e95a8fa933e",
-  "4801627fa2446a42c3eb66a7ec92f3857c555050",
-  "9334f803d005074fcbbd4c150fb4183eea356a8e",
-  "03d9bccb8e99de685f7eb563f5e85ac33ed6eb5b",
-  "117bc9ad6aa5cce609f60847e708016037061515",
-  "3e04ef0089cbe3830ec4256f777718a83af02f1d",
-  "5e4508a33601dad2ce9044a20c22b8bd81b4f843",
-  "6aa39c64e16da18f03da5a24b7e10b1f589a6f0d",
-  "84938339cd29dc98b1675ba63cee2892e8e2b55e",
-  "8b9e90df5130a5b5120a7d331d36bf3ca5f910a6",
-  "a1c73db9efc3466f402b5b9cd5bbadb5ed3e0279",
-  "a2be7ec2dfbfe18fc30fdd9d95454ff5493f6828",
-  "b13cf4faa1c91d0e6009a2d8d86c3141b0e658c4",
-  "cf778c6145407cfb50d0bf0177eb27a80e0a62ee",
-  "b81ff0ec616635ffbc4458fcc479e73474e4d75b",
-  "c1060dbe04ed857ba42dbe9c2e2b08de16cf40ed",
-  "c36e33b12009a6db9b9a89258b08c3ef3b08ff93",
-  "c52eee80a1ae92065720559524da64aa2054e08c",
-  "eaf8b95130362326dfb0a0705382ad30ef64194b",
-  "efbe0ef5963252066d3e0bfa22f47997d957ddb5",
-  "f448932574cc925b71498a8eed80165849e4ddea",
-  "f6215945531cec5d6eea6f7ec0cd204d8fa5125b",
-  "f6f9492b129f4c09b94aeecfe4e19817941c5812",
-  "81f53d6ae9815841f9d5bcdf4332e774fd3c2b8d",
-  "c5bc2b5b43dbc8e113126728641433bdfa505606",
-  "19e786850c199893a0a02ff8ea57c90a50caa710",
-  "256f52e71eed45ec2f618f40a0691a6094501ae5",
-  "53e007aadf60d3692c65f8e914da36519ec18bb9",
-  "d112f1dbca1962894a3a46ea05c99814dea2df2a",
-  "435224db1ad2792afad2ad748a265c2b8810aca5",
-  "f6f192b9d03ffd347f673f65dc47a5bc73e59a6d",
-  "80ffa0f740e1adb2839fa6a68f6378055e38d2e6",
-]
-paths = ['''^examples/node-smoke-tests/(fixtures/)?[0-9][0-9]-[^/]+\.json$''']
+paths = ['''^examples/node-smoke-tests/(fixtures/)?[0-9]{2,}-[^/]+\.json$''']
 regexTarget = "line"
-regexes = ['''^\s*"key":\s*"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}",?\s*$''']
+regexes = ['''^\s*"key"\s*:\s*"(?i:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})",?\s*$''']
 
 [[allowlists]]
 description = "Workflow UUIDs in the imported tutorial bundles"
