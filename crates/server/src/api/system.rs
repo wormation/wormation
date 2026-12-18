@@ -213,7 +213,7 @@ impl SystemService for SystemApi {
                 Err(error) => {
                     tracing::warn!(%error, "plugin protocol activation failed");
                     Err(Status::failed_precondition(
-                        "Drain jobs and stop all workers. Allow two minutes for heartbeats to expire. If this persists, check server logs or use the offline migration as database owner.",
+                        "Wait for running jobs to finish and compatible workers to report Paused. Disconnected workers can take two minutes to expire. Refresh and retry. If this persists, check server logs and database privileges.",
                     ))
                 }
             }

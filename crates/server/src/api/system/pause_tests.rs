@@ -28,7 +28,7 @@ fn server(pool: &PgPool) -> SystemApi {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
-async fn protocol_requires_pause_and_stopped_workers(pool: PgPool) {
+async fn protocol_requires_pause_and_ready_workers(pool: PgPool) {
     let api = server(&pool);
     let update = |target: &str| {
         api.activate_plugin_protocol(admin(pb::ActivatePluginProtocolRequest {
@@ -68,15 +68,56 @@ async fn protocol_requires_pause_and_stopped_workers(pool: PgPool) {
         Code::FailedPrecondition
     );
     assert!(!wormation_db::versioned_writes(&pool).await.unwrap());
-    workers::stop(&pool, id).await.unwrap();
+    let replica = wormation_nodes::Registry::default();
+    let service = replica.clone();
+    crate::refresh_write_policy(&pool, &replica).await.unwrap();
+    assert!(!service.versioned_writes());
+    for (claims, stale) in [(1, false), (0, true), (0, false)] {
+        sqlx::query(
+            "UPDATE worker_registrations SET pause_supported=true, outstanding_claims=$1,
+             last_seen_at=CASE WHEN $2 THEN (SELECT changed_at FROM workflow_dispatch_control)
+             - interval '1 second' ELSE now() END WHERE instance_id=$3",
+        )
+        .bind(claims)
+        .bind(stale)
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        if claims > 0 || stale {
+            assert_eq!(
+                update("0.3.0").await.unwrap_err().code(),
+                Code::FailedPrecondition
+            );
+        }
+    }
     assert_eq!(
         update("0.4.0").await.unwrap_err().code(),
         Code::FailedPrecondition
     );
+    for unsupported in [
+        "UPDATE worker_registrations SET node_capabilities=NULL",
+        "UPDATE worker_registrations SET node_capabilities=ARRAY['host:plugin-protocol:0.2.0']",
+    ] {
+        sqlx::query(unsupported).execute(&pool).await.unwrap();
+        assert_eq!(
+            update("0.3.0").await.unwrap_err().code(),
+            Code::FailedPrecondition
+        );
+    }
+    sqlx::query(
+        "UPDATE worker_registrations SET node_capabilities=ARRAY['host:plugin-protocol:0.3.0']",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     update(&before.supported_plugin_protocol).await.unwrap();
     update("0.3.0").await.unwrap();
     let after = list().await.unwrap().into_inner();
     assert!(after.globally_paused);
+    assert!(after.workers[0].online);
+    crate::refresh_write_policy(&pool, &replica).await.unwrap();
+    assert!(service.versioned_writes());
     assert_eq!(after.active_plugin_protocol, "0.3.0");
 }
 

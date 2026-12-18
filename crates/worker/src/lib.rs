@@ -248,7 +248,9 @@ async fn run(config: Config, shutdown: CancellationToken) -> anyhow::Result<()> 
         wormation_integrations::SshCommands::from_file(config.ssh_commands_file.as_deref())
             .map_err(anyhow::Error::msg)
             .context("loading SSH command approvals")?;
-    registry.versioned_writes = wormation_db::versioned_writes(&pool).await?;
+    if wormation_db::versioned_writes(&pool).await? {
+        registry.enable_versioned_writes();
+    }
     wormation_integrations::register(&mut registry, pool.clone(), ssh_commands, &network);
     wormation_plugin_host::load_directory(&mut registry, network.clone())
         .context("loading worker plugin directory")?;

@@ -69,8 +69,8 @@ async fn configured_table_fields_execute_literal_and_expression_writes_and_group
     )
     .unwrap();
     let id = table.table.id;
-    let mut registry = Registry::with_builtins(&BuiltinOptions::default());
-    registry.versioned_writes = true;
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    registry.enable_versioned_writes();
     let instance = Uuid::new_v4();
     wormation_db::workers::heartbeat(
         &pool,

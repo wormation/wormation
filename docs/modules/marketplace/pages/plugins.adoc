@@ -42,15 +42,16 @@ In *Workers*, compare the active protocol with the highest version the
 server supports. Each worker lists its supported protocols under *Version*.
 Older workers may show *Not reported*. To update from this page:
 
-. Prepare compatible builds. Pause incoming traffic and scheduling, choose
-  *Pause all* and drain running jobs.
-. Stop every worker and all but one upgraded API server. Run that server
-  without an embedded worker. Back up the database and plugin artifacts
-  consistently and rotate deployment credentials to exclude older builds.
+. Complete the rollout of compatible servers, workers and clients. Rotate
+  deployment credentials to exclude older builds. Pause incoming traffic
+  and scheduling, choose *Pause all* and drain running jobs.
+. Wait for each online worker to report *Paused* and support for the target.
+  Compatible Kubernetes pods can stay running. Back up the database and plugin
+  artifacts consistently. A disconnected worker can block activation for up
+  to two minutes, even after it appears offline.
 . Choose *Update protocol* and confirm the target. The server activates
   versioned nodes and the protocol together. The global pause stays on.
-. Verify *Active*, restart only upgraded replicas, check worker support,
-  end the global pause and retry Preview.
+. Verify *Active*, end the global pause and retry Preview.
 
 For an offline upgrade, or if the API server lacks database privileges:
 

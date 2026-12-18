@@ -19,20 +19,22 @@ pub(super) async fn versioned_pool(pool: PgPool) -> PgPool {
 async fn mapping_bundles_round_trip_and_execute(pool: PgPool) {
     use wormation_app::bundles;
     let pool = versioned_pool(pool).await;
-    let mut registry = Registry::with_builtins(&BuiltinOptions::default());
-    wormation_integrations::register(
-        &mut registry,
-        pool.clone(),
-        Default::default(),
-        &Default::default(),
-    );
     for file in [
         include_str!("../../../../../examples/node-smoke-tests/fixtures/49-map-fields-v2.json"),
         include_str!("../../../../../examples/node-smoke-tests/49-map-fields.json"),
         include_str!("../../../../../examples/node-smoke-tests/fixtures/49-mysql-to-postgres.json"),
     ] {
         let bundle = bundles::decode(file).unwrap();
-        registry.versioned_writes = bundle.format == 3;
+        let mut registry = Registry::with_builtins(&BuiltinOptions::default());
+        wormation_integrations::register(
+            &mut registry,
+            pool.clone(),
+            Default::default(),
+            &Default::default(),
+        );
+        if bundle.format == 3 {
+            registry.enable_versioned_writes();
+        }
         let copy = bundles::decode(&bundles::canonical_json(&bundle).unwrap()).unwrap();
         assert_eq!(copy.flows, bundle.flows);
         bundles::prepare_draft_import(copy.flows, None, &[], &registry).unwrap();
@@ -45,7 +47,7 @@ async fn mapping_bundles_round_trip_and_execute(pool: PgPool) {
                 queue::port_items(&pool, DEFAULT_TENANT_ID, id, "contact", MAIN)
                     .await
                     .unwrap(),
-                if registry.versioned_writes {
+                if registry.versioned_writes() {
                     vec![
                         json!({"contact":{"email":"ada@example.org"},"tags":["red","blue"],"customerId":"007"}),
                     ]

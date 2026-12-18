@@ -395,7 +395,7 @@ impl Artifact {
     }
 
     pub fn validate(&self, registry: &Registry) -> Result<()> {
-        if !registry.versioned_writes && bundles::pinned(&self.members) {
+        if !registry.versioned_writes() && bundles::pinned(&self.members) {
             return Err(Error::Invalid(
                 "versioned packages require a coordinated cutover".into(),
             ));

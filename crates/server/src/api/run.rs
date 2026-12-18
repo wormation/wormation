@@ -304,7 +304,7 @@ impl RunService for RunApi {
         req: Request<pb::StartRunRequest>,
     ) -> Result<Response<pb::StartRunResponse>, Status> {
         if req.get_ref().draft.is_some() {
-            super::require_behavior_client(&req, self.state.registry.versioned_writes)?;
+            super::require_behavior_client(&req, self.state.registry.versioned_writes())?;
         }
         let principal = auth::principal(&req)?;
         let tenant = principal.tenant_id;

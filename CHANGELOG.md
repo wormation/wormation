@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- Installation administrators can activate plugin protocol 0.3.0 from
+  **Workers** while compatible, drained workers stay online. The page shows
+  which worker checks are pending. Upgraded servers pick up the change without
+  restarting. Global pause stays on until an administrator resumes processing.
+
 ## [0.40.0] - 2026-12-18
 
 ### Added

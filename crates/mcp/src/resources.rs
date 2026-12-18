@@ -303,7 +303,7 @@ impl Mcp {
                     for (n, v, latest) in matching.skip(offset).take(PAGE + 1) {
                         let insertable = wormation_app::plugin_replacement::replacement(&n.kind)
                             .is_none()
-                            && if registry.versioned_writes {
+                            && if registry.versioned_writes() {
                                 latest
                             } else {
                                 v.unwrap_or(1) == 1

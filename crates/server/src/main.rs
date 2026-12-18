@@ -436,7 +436,7 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             }
             println!(
                 "tenant={tenant} versioned_writes={}",
-                registry.versioned_writes
+                registry.versioned_writes()
             );
             let rows: Vec<(String,String,Option<i64>,i64)> = sqlx::query_as(
                 "SELECT source,kind,behavior,uses FROM node_behavior_references($1) ORDER BY kind,behavior,source"
@@ -631,7 +631,7 @@ async fn server_registry(pool: &PgPool, config: &ServeArgs) -> anyhow::Result<Re
         ))),
         ..Default::default()
     });
-    registry.versioned_writes = wormation_db::versioned_writes(pool).await?;
+    refresh_write_policy(pool, &registry).await?;
     let ssh_commands =
         wormation_integrations::SshCommands::from_file(config.ssh_commands_file.as_deref())
             .map_err(anyhow::Error::msg)
@@ -650,6 +650,15 @@ async fn server_registry(pool: &PgPool, config: &ServeArgs) -> anyhow::Result<Re
     )
     .context("loading server plugin directory")?;
     Ok(registry)
+}
+
+// Activation may commit on a different replica. Check before serving authoring
+// requests until the irreversible transition, then skip the database entirely.
+async fn refresh_write_policy(pool: &PgPool, registry: &Registry) -> anyhow::Result<()> {
+    if !registry.versioned_writes() && wormation_db::versioned_writes(pool).await? {
+        registry.enable_versioned_writes();
+    }
+    Ok(())
 }
 
 async fn serve_with_registry(
@@ -818,6 +827,18 @@ async fn serve_with_registry(
         state.public_url.as_ref().and_then(mcp_oauth::resource),
         state.editor_trace_detail,
     );
+    let authoring = grpc.merge(mcp).layer(middleware::from_fn_with_state(
+        Arc::new((state.pool.clone(), state.registry.clone())),
+        |State(policy): State<Arc<(PgPool, Registry)>>,
+         request: axum::extract::Request,
+         next: middleware::Next| async move {
+            if let Err(error) = refresh_write_policy(&policy.0, &policy.1).await {
+                tracing::warn!(%error, "cannot verify node write policy");
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+            next.run(request).await
+        },
+    ));
     let app = Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
@@ -834,8 +855,7 @@ async fn serve_with_registry(
             any(webhooks::test),
         )
         .with_state(state)
-        .merge(grpc)
-        .merge(mcp)
+        .merge(authoring)
         .merge(discord)
         .merge(strava)
         .layer(middleware::from_fn(observability::trace_request));

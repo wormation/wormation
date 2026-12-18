@@ -231,8 +231,8 @@ pub async fn migrate(pool: &PgPool, mode: MigrationMode) -> Result<()> {
     Ok(())
 }
 
-/// Keep resume serialized with activation. The database functions additionally
-/// reject live workers (including paused workers) and running jobs.
+/// Keep resume serialized with activation. Recheck worker readiness under
+/// the same locks that protect the cutover, independent of the UI snapshot.
 pub async fn activate_paused_protocol(pool: &PgPool) -> Result<bool> {
     let mut tx = pool.begin().await?;
     sqlx::query("LOCK TABLE workflow_dispatch_control IN SHARE MODE NOWAIT")
@@ -244,7 +244,13 @@ pub async fn activate_paused_protocol(pool: &PgPool) -> Result<bool> {
     {
         return Ok(false);
     }
-    activate_protocol(tx).await?;
+    sqlx::query("SET LOCAL lock_timeout = '5s'")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("SELECT activate_paused_plugin_protocol_v3()")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     Ok(true)
 }
 

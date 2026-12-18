@@ -51,6 +51,11 @@ async fn existing_install_requires_drained_explicit_upgrade(pool: PgPool) {
             .contains("drain workers")
     );
     assert!(!versioned_writes(&pool).await.unwrap());
+    sqlx::query("UPDATE workflow_dispatch_control SET paused=true")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(wormation_db::activate_paused_protocol(&pool).await.is_err());
     sqlx::query("UPDATE runs SET status='failed' WHERE tenant_id=$1")
         .bind(TENANT)
         .execute(&pool)
@@ -90,6 +95,17 @@ async fn failed_protocol_activation_rolls_back_behavior_cutover(pool: PgPool) {
             .to_string()
             .contains("injected failure")
     );
+    sqlx::query("UPDATE workflow_dispatch_control SET paused=true")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        wormation_db::activate_paused_protocol(&pool)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("injected failure")
+    );
     assert!(!versioned_writes(&pool).await.unwrap());
     assert!(!plugin_protocol_v3(&pool).await.unwrap());
 }
@@ -97,6 +113,16 @@ async fn failed_protocol_activation_rolls_back_behavior_cutover(pool: PgPool) {
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
 async fn plugin_cutover_rejects_behavior_aware_but_protocol_stale_workers(pool: PgPool) {
+    check_protocol_fences(pool, false).await;
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn online_protocol_fences_stale_workers_on_both_transports(pool: PgPool) {
+    check_protocol_fences(pool, true).await;
+}
+
+async fn check_protocol_fences(pool: PgPool, online: bool) {
     let activate = "SELECT activate_plugin_protocol_v3()";
     assert!(!wormation_db::plugin_protocol_v3(&pool).await.unwrap());
     assert!(
@@ -154,7 +180,19 @@ async fn plugin_cutover_rejects_behavior_aware_but_protocol_stale_workers(pool: 
             .contains("drain workers")
     );
     tx.rollback().await.unwrap();
-    sqlx::query(activate).execute(&pool).await.unwrap();
+    if online {
+        sqlx::query("UPDATE workflow_dispatch_control SET paused=true")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(wormation_db::activate_paused_protocol(&pool).await.unwrap());
+        sqlx::query("UPDATE workflow_dispatch_control SET paused=false")
+            .execute(&pool)
+            .await
+            .unwrap();
+    } else {
+        sqlx::query(activate).execute(&pool).await.unwrap();
+    }
     assert!(wormation_db::plugin_protocol_v3(&pool).await.unwrap());
     let mut tx = pool.begin().await.unwrap();
     sqlx::query(legacy).execute(&mut *tx).await.unwrap();

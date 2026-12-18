@@ -38,7 +38,7 @@ pub async fn list_page(
 }
 
 pub fn validate(registry: &Registry, definition: &FlowDefinition) -> Result<()> {
-    if !registry.versioned_writes
+    if !registry.versioned_writes()
         && definition
             .nodes
             .iter()

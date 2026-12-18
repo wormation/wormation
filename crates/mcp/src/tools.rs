@@ -1987,7 +1987,7 @@ impl Mcp {
             "replacement": wormation_app::plugin_replacement::replacement(&node.kind).map(|r| json!({
                 "target":r.target, "instructions":"Install and enable this exact release from the Wormation Marketplace before using it. Keep existing nodes until reviewed."
             })),
-            "behavior_version": version, "insertion_default": wormation_app::plugin_replacement::replacement(&node.kind).is_none() && if registry.versioned_writes { default } else { version.unwrap_or(1)==1 },
+            "behavior_version": version, "insertion_default": wormation_app::plugin_replacement::replacement(&node.kind).is_none() && if registry.versioned_writes() { default } else { version.unwrap_or(1)==1 },
             "type": node.kind, "name": node.display_name, "category": node.category, "trigger": node.trigger,
             "inputs": node.inputs, "outputs": node.outputs, "dynamic_outputs":node.dynamic_outputs,
             "trigger_input": node.trigger_input(),
@@ -3046,7 +3046,7 @@ impl Mcp {
         let tenant = tenant(&parts, Scope::RunsExecute)?;
         if input.draft.is_some() {
             crate::tenant(&parts, Scope::FlowsWrite)?;
-            if self.registry.versioned_writes && input.preserves_behavior_versions != Some(true) {
+            if self.registry.versioned_writes() && input.preserves_behavior_versions != Some(true) {
                 return Err(ErrorData::invalid_params(
                     "preserve behaviorVersion and set preserves_behavior_versions for draft execution",
                     None,

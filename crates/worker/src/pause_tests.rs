@@ -164,6 +164,33 @@ async fn two_workers_drain_and_resume_with_the_same_label(pool: PgPool) {
         .await
         .unwrap();
     wait_for(&pool, done, pending).await;
+    // Both workers keep their connections and identities through activation.
+    let app = wormation_db::pool_options(3)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        workers::set_pause(&app, None, true, false).await.unwrap(),
+        workers::ControlResult::Applied
+    );
+    let queued = submit(&app, flow).await;
+    wait_for(
+        &app,
+        "SELECT count(*)=2 FROM worker_registrations CROSS JOIN workflow_dispatch_control
+         WHERE instance_id <> $1 AND last_seen_at >= changed_at AND outstanding_claims=0",
+        Uuid::nil(),
+    )
+    .await;
+    assert!(wormation_db::activate_paused_protocol(&app).await.unwrap());
+    let (paused, individual, live) = workers::directory(&app).await.unwrap();
+    assert!(paused);
+    assert_eq!(individual, 1);
+    assert!(live.iter().all(|worker| worker.online));
+    assert_eq!(
+        workers::set_pause(&app, None, false, false).await.unwrap(),
+        workers::ControlResult::Applied
+    );
+    wait_for(&app, done, queued).await;
     shutdown.cancel();
     for task in [first, peer] {
         task.await.unwrap().unwrap();

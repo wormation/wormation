@@ -493,7 +493,7 @@ impl FlowService for FlowApi {
         &self,
         req: Request<pb::CreateFlowRequest>,
     ) -> Result<Response<pb::CreateFlowResponse>, Status> {
-        super::require_behavior_client(&req, self.state.registry.versioned_writes)?;
+        super::require_behavior_client(&req, self.state.registry.versioned_writes())?;
         let mut definition = application::default_definition();
         definition.nodes[0].behavior_version = self
             .state
@@ -537,7 +537,7 @@ impl FlowService for FlowApi {
         &self,
         req: Request<pb::SaveFlowRequest>,
     ) -> Result<Response<pb::SaveFlowResponse>, Status> {
-        super::require_behavior_client(&req, self.state.registry.versioned_writes)?;
+        super::require_behavior_client(&req, self.state.registry.versioned_writes())?;
         let principal = auth::principal(&req)?.clone();
         let tenant = principal.tenant_id;
         let input = req.into_inner();
@@ -740,7 +740,7 @@ impl FlowService for FlowApi {
         req: Request<pb::ReviewPluginUpgradeRequest>,
     ) -> Result<Response<pb::ReviewPluginUpgradeResponse>, Status> {
         use wormation_app::plugin_upgrade as upgrade;
-        super::require_behavior_client(&req, self.state.registry.versioned_writes)?;
+        super::require_behavior_client(&req, self.state.registry.versioned_writes())?;
         let tenant = auth::require_scope(&req, Scope::FlowsRead)?.tenant_id;
         let input = req.into_inner();
         let flow = input
@@ -822,7 +822,7 @@ impl FlowService for FlowApi {
         req: Request<pb::ReviewPluginReplacementRequest>,
     ) -> Result<Response<pb::ReviewPluginReplacementResponse>, Status> {
         use wormation_app::plugin_replacement::{Selection, review};
-        super::require_behavior_client(&req, self.state.registry.versioned_writes)?;
+        super::require_behavior_client(&req, self.state.registry.versioned_writes())?;
         auth::require_scope(&req, Scope::FlowsRead)?;
         auth::require_scope(&req, Scope::CredentialsRead)?;
         let caller = auth::require_scope(&req, Scope::FlowsWrite)?;
@@ -864,7 +864,7 @@ impl FlowService for FlowApi {
         let tenant = auth::tenant(&req)?;
         let registry = self.state.tenant_nodes(tenant, None).await?;
         Ok(Response::new(pb::ListNodeTypesResponse {
-            types: if req.get_ref().include_behavior_versions && registry.versioned_writes {
+            types: if req.get_ref().include_behavior_versions && registry.versioned_writes() {
                 let ready = wormation_db::workers::supports(&self.state.pool, "core.mapFields@2")
                     .await
                     .map_err(db_err)?;
@@ -1078,7 +1078,7 @@ impl FlowService for FlowApi {
         &self,
         req: Request<pb::ListenForWebhookRequest>,
     ) -> Result<Response<pb::ListenForWebhookResponse>, Status> {
-        super::require_behavior_client(&req, self.state.registry.versioned_writes)?;
+        super::require_behavior_client(&req, self.state.registry.versioned_writes())?;
         let caller = auth::principal(&req)?;
         let (tenant, user) = (caller.tenant_id, auth::session_user(&req)?);
         let table_authority = caller.internal_table_authority();
@@ -1186,7 +1186,7 @@ impl FlowService for FlowApi {
         &self,
         req: Request<pb::PrepareTriggerSampleRequest>,
     ) -> Result<Response<pb::PrepareTriggerSampleResponse>, Status> {
-        super::require_behavior_client(&req, self.state.registry.versioned_writes)?;
+        super::require_behavior_client(&req, self.state.registry.versioned_writes())?;
         use pb::prepare_trigger_sample_request::Action;
         use wormation_app::trigger_samples as samples;
 

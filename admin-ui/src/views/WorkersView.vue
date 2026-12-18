@@ -14,7 +14,17 @@ const controller = new AbortController()
 const directory = ref<ListWorkersResponse>()
 const workers = computed(() => directory.value?.workers)
 const incompatible = computed(() => workers.value?.some(w => w.online && !w.pauseSupported))
-const online = computed(() => workers.value?.some(w => w.online))
+const protocolBlocker = computed(() => {
+  const current = directory.value
+  if (!current?.globallyPaused) return 'Choose Pause all to stop new workflow claims.'
+  const online = current.workers.filter(worker => worker.online)
+  if (online.some(worker => !worker.pauseSupported || !worker.pluginProtocols.includes(current.supportedPluginProtocol))) {
+    return `Every online worker must report pause support and plugin protocol ${current.supportedPluginProtocol}. Check the worker versions below.`
+  }
+  if (online.some(worker => worker.outstandingClaims !== 0)) return 'Waiting for workers to finish claimed jobs.'
+  if (online.some(worker => worker.reportStale)) return 'Waiting for workers to report their pause status.'
+  return ''
+})
 const confirm = useConfirm()
 const changing = ref(false)
 const mutationError = ref('')
@@ -73,11 +83,11 @@ async function change(action: () => Promise<unknown>, failureLabel = 'Could not 
 
 async function updateProtocol() {
   const target = directory.value?.supportedPluginProtocol
-  if (!target || changing.value) return
+  if (!target || changing.value || protocolBlocker.value) return
   changing.value = true
   const approved = await confirm({
     title: `Activate plugin protocol ${target}?`,
-    message: 'Confirm you backed up the database and artifacts, stopped incoming traffic and scheduling, drained jobs, stopped all workers and other servers, and rotated deployment credentials. This enables versioned nodes across all tenants. Downgrading requires restoring the backup. Global pause will stay on.',
+    message: 'Confirm the database and plugin artifacts are backed up, incoming traffic and scheduling are paused, jobs have drained, and only upgraded replicas have access after deployment credential rotation. This enables versioned nodes across all tenants. Downgrading requires restoring the backup. Global pause will stay on.',
     confirmLabel: 'Update protocol',
     destructive: true,
   })
@@ -214,16 +224,18 @@ onUnmounted(() => {
         <Button
           v-if="directory.activePluginProtocol !== directory.supportedPluginProtocol"
           size="sm"
-          :disabled="changing || loading || !!error || !directory.globallyPaused || online"
+          :disabled="changing || loading || !!error || !!protocolBlocker"
           @click="updateProtocol"
         >
           Update protocol
         </Button>
       </div>
-      <p v-if="directory.activePluginProtocol !== directory.supportedPluginProtocol">
-        Back up the installation, pause all workers, let jobs finish and stop all workers and other servers.
-        Keep this upgraded server running. Worker heartbeats can take two minutes to expire.
-      </p>
+      <template v-if="directory.activePluginProtocol !== directory.supportedPluginProtocol">
+        <p>Back up the installation and complete the rollout first. Compatible workers can stay online while paused.</p>
+        <p role="status">
+          {{ protocolBlocker || 'Worker checks passed. Update protocol will verify that all running jobs have finished.' }}
+        </p>
+      </template>
     </section>
     <Alert
       v-if="mixedBuilds"

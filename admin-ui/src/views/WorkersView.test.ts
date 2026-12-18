@@ -4,7 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import { confirmState, settleConfirm } from '@/composables/useConfirm'
-import { ListWorkersResponseSchema } from '@/gen/wormation/v1/system_pb'
+import { ListWorkersResponseSchema, type WorkerRegistration } from '@/gen/wormation/v1/system_pb'
 import WorkersView from './WorkersView.vue'
 
 const client = vi.hoisted(() => ({
@@ -74,6 +74,27 @@ it('distinguishes worker support from activation and confirms the server target'
   expect(view.text()).toContain('Active: 0.4.0')
   expect(view.text()).not.toContain('Drain jobs first')
   expect(view.text()).not.toContain('Update protocol')
+  view.unmount()
+})
+
+it('allows a compatible online worker only after a fresh drained pause report', async () => {
+  const { view, button } = await show()
+  for (const [worker, reason] of [
+    [{ pluginProtocols: [] }, 'Every online worker'],
+    [{ outstandingClaims: 1 }, 'finish claimed jobs'],
+    [{ reportStale: true }, 'report their pause status'],
+    [{}, 'Worker checks passed'],
+  ] satisfies [Partial<WorkerRegistration>, string][]) {
+    client.listWorkers.mockResolvedValueOnce(create(ListWorkersResponseSchema, {
+      supportedPluginProtocol: '0.3.0', activePluginProtocol: '0.2.0',
+      pauseControls: true, globallyPaused: true,
+      workers: [{ online: true, pauseSupported: true, pluginProtocols: ['0.3.0'], ...worker }],
+    }))
+    await button('Refresh').trigger('click')
+    await flushPromises()
+    expect(view.text()).toContain(reason)
+    expect(button('Update protocol').element.disabled).toBe(reason !== 'Worker checks passed')
+  }
   view.unmount()
 })
 

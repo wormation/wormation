@@ -257,7 +257,7 @@ impl AssistantService for AssistantApi {
         &self,
         request: Request<pb::ChatRequest>,
     ) -> Result<Response<Self::ChatStream>, Status> {
-        super::require_behavior_client(&request, self.state.registry.versioned_writes)?;
+        super::require_behavior_client(&request, self.state.registry.versioned_writes())?;
         let user = auth::session_user(&request)?;
         let tenant = auth::tenant(&request)?;
         if !request.get_ref().run_id.is_empty()
@@ -457,7 +457,7 @@ impl AssistantService for AssistantApi {
         &self,
         request: Request<pb::ApplyProposalRequest>,
     ) -> Result<Response<pb::ApplyProposalResponse>, Status> {
-        super::require_behavior_client(&request, self.state.registry.versioned_writes)?;
+        super::require_behavior_client(&request, self.state.registry.versioned_writes())?;
         let user = auth::session_user(&request)?;
         let tenant = auth::tenant(&request)?;
         let input = request.into_inner();

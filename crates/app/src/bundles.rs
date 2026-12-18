@@ -520,7 +520,7 @@ pub(crate) fn prepare_import_with(
     registry: &Registry,
     mut credential: impl FnMut(&Credential) -> Result<Uuid>,
 ) -> Result<Vec<Import>> {
-    if !registry.versioned_writes && pinned(&input) {
+    if !registry.versioned_writes() && pinned(&input) {
         return Err(Error::Invalid(
             "versioned imports require a coordinated cutover".into(),
         ));

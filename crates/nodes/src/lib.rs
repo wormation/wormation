@@ -405,7 +405,7 @@ pub struct BuiltinOptions {
 
 #[derive(Clone, Default)]
 pub struct Registry {
-    pub versioned_writes: bool,
+    versioned_writes: Arc<std::sync::OnceLock<()>>,
     nodes: HashMap<Cow<'static, str>, Arc<dyn Node>>,
     // Only built-ins have integer versions. `nodes` always holds the legacy
     // implementation (or the sole artifact-selected plugin implementation).
@@ -415,6 +415,15 @@ pub struct Registry {
 }
 
 impl Registry {
+    /// Tenant registries and service clones share the one-way database cutover.
+    pub fn enable_versioned_writes(&self) {
+        self.versioned_writes.get_or_init(|| ());
+    }
+
+    pub fn versioned_writes(&self) -> bool {
+        self.versioned_writes.get().is_some()
+    }
+
     pub fn with_builtins(options: &BuiltinOptions) -> Self {
         let mut registry = Self::default();
         builtin::register(&mut registry, options);
@@ -475,7 +484,7 @@ impl Registry {
     }
 
     pub fn insertion_version(&self, kind: &str) -> Option<u32> {
-        self.versioned_writes.then(|| self.latest(kind)).flatten()
+        self.versioned_writes().then(|| self.latest(kind)).flatten()
     }
 
     /// Process-wide catalog only; tenant artifacts are resolved per run.
