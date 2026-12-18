@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.42.0] - 2026-12-18
+
 ### Added
 
 - Administrators can force removal of a plugin version when only draft nodes
@@ -777,7 +779,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.41.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.42.0...main
+[0.42.0]: https://github.com/wormation/wormation/compare/v0.41.0...v0.42.0
 [0.41.0]: https://github.com/wormation/wormation/compare/v0.40.0...v0.41.0
 [0.40.0]: https://github.com/wormation/wormation/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/wormation/wormation/compare/v0.38.0...v0.39.0
