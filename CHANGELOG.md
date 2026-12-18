@@ -6,11 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-18
+
 ### Added
 
 - Installation administrators can pause workflow claims on one worker or across
   all tenants, monitor draining and resume processing from **Workers**.
-
 - New installations enable versioned nodes and plugin protocol 0.3.0
   automatically. Existing installations can upgrade both during maintenance
   with `wormation-server migrate --activate-plugin-protocol`.
@@ -754,7 +755,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.38.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.39.0...main
+[0.39.0]: https://github.com/wormation/wormation/compare/v0.38.0...v0.39.0
 [0.38.0]: https://github.com/wormation/wormation/compare/v0.37.0...v0.38.0
 [0.37.0]: https://github.com/wormation/wormation/compare/v0.36.0...v0.37.0
 [0.36.0]: https://github.com/wormation/wormation/compare/v0.35.0...v0.36.0
