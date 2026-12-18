@@ -1,0 +1,224 @@
+{
+  "format": 3,
+  "variables": {},
+  "flows": [
+    {
+      "key": "47354a53-2283-45b7-aab4-6250846f5477",
+      "name": "61 · PostgreSQL — calculate shipping and save orders",
+      "credentials": [
+        {
+          "type": "postgres",
+          "name": "Orders reader"
+        },
+        {
+          "type": "postgres",
+          "name": "Processed orders writer"
+        }
+      ],
+      "settings": {
+        "tags": [
+          "node-smoke-test"
+        ]
+      },
+      "definition": {
+        "nodes": [
+          {
+            "id": "start",
+            "type": "trigger.start",
+            "behaviorVersion": 1,
+            "name": "Start with one seed",
+            "position": {
+              "x": 0,
+              "y": 110
+            },
+            "config": {}
+          },
+          {
+            "id": "pages",
+            "type": "core.loop",
+            "behaviorVersion": 2,
+            "name": "Read until the last page",
+            "position": {
+              "x": 264,
+              "y": 33
+            },
+            "config": {
+              "batchFailure": "stop",
+              "condition": "{{ $json.hasMore }}",
+              "execution": "sequential",
+              "maxIterations": 100,
+              "mode": "pagination",
+              "nextValue": "{{ $json.nextOffset }}",
+              "output": "summary",
+              "pauseMs": 0,
+              "port": "page",
+              "source": "orders",
+              "target": "offset"
+            }
+          },
+          {
+            "id": "orders",
+            "type": "integration.postgres",
+            "behaviorVersion": 2,
+            "name": "Select 100 orders",
+            "position": {
+              "x": 328,
+              "y": 109
+            },
+            "config": {
+              "columns": [
+                "id",
+                "order_number",
+                "amount_cents"
+              ],
+              "credential": "rustmation:credential:0",
+              "limit": 100,
+              "namespace": "public",
+              "offset": 0,
+              "operation": "select",
+              "pagination": true,
+              "relation": "orders",
+              "sort": [
+                {
+                  "column": "id",
+                  "direction": "asc"
+                }
+              ]
+            }
+          },
+          {
+            "id": "shipping",
+            "type": "core.set",
+            "behaviorVersion": 1,
+            "name": "€5 shipping below €100",
+            "position": {
+              "x": 510,
+              "y": 109
+            },
+            "config": {
+              "assignments": [
+                {
+                  "name": "shipping_cents",
+                  "type": "number",
+                  "value": "{{ $json.amount_cents < 10000 ? 500 : 0 }}"
+                }
+              ]
+            }
+          },
+          {
+            "id": "total",
+            "type": "core.set",
+            "behaviorVersion": 1,
+            "name": "Add shipping to subtotal",
+            "position": {
+              "x": 692,
+              "y": 109
+            },
+            "config": {
+              "assignments": [
+                {
+                  "name": "total_cents",
+                  "type": "number",
+                  "value": "{{ $json.amount_cents + $json.shipping_cents }}"
+                }
+              ]
+            }
+          },
+          {
+            "id": "save",
+            "type": "integration.postgres",
+            "behaviorVersion": 2,
+            "name": "Upsert processed orders",
+            "position": {
+              "x": 874,
+              "y": 109
+            },
+            "config": {
+              "credential": "rustmation:credential:1",
+              "keys": "order_id",
+              "namespace": "public",
+              "operation": "upsert",
+              "relation": "processed_orders",
+              "writeFields": [
+                {
+                  "column": "order_id",
+                  "expression": "{{ $json.id }}"
+                },
+                {
+                  "column": "order_number",
+                  "expression": "{{ $json.order_number }}"
+                },
+                {
+                  "column": "subtotal_cents",
+                  "expression": "{{ $json.amount_cents }}"
+                },
+                {
+                  "column": "shipping_cents",
+                  "expression": "{{ $json.shipping_cents }}"
+                },
+                {
+                  "column": "total_cents",
+                  "expression": "{{ $json.total_cents }}"
+                }
+              ]
+            }
+          },
+          {
+            "id": "report",
+            "type": "integration.postgres",
+            "behaviorVersion": 2,
+            "name": "Report saved totals in euros",
+            "position": {
+              "x": 1360,
+              "y": 110
+            },
+            "config": {
+              "credential": "rustmation:credential:1",
+              "operation": "query",
+              "sql": "SELECT count(*) AS orders_saved,\n       count(*) FILTER (WHERE shipping_cents = 0) AS free_shipping,\n       count(*) FILTER (WHERE shipping_cents > 0) AS paid_shipping,\n       sum(subtotal_cents) / 100.0 AS subtotal_eur,\n       sum(shipping_cents) / 100.0 AS shipping_eur,\n       sum(total_cents) / 100.0 AS total_eur\nFROM public.processed_orders",
+              "sqlVersion": 1
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "start",
+            "to": "pages",
+            "from_port": "main",
+            "to_port": "main"
+          },
+          {
+            "from": "pages",
+            "to": "orders",
+            "from_port": "body",
+            "to_port": "main"
+          },
+          {
+            "from": "orders",
+            "to": "shipping",
+            "from_port": "main",
+            "to_port": "main"
+          },
+          {
+            "from": "shipping",
+            "to": "total",
+            "from_port": "main",
+            "to_port": "main"
+          },
+          {
+            "from": "total",
+            "to": "save",
+            "from_port": "main",
+            "to_port": "main"
+          },
+          {
+            "from": "pages",
+            "to": "report",
+            "from_port": "main",
+            "to_port": "main"
+          }
+        ]
+      }
+    }
+  ]
+}

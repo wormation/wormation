@@ -38,6 +38,13 @@ Run [51 · Nested loops and node groups](51-inline-loops-and-groups.json) with n
 
 With versioned writes and Loop v2 workers, import [59 · Process Internal Table pages](59-loop-pagination.json). Select a local table with 250 rows in `read` and run with `{}`. Expect three children (100, 100, 50) and one summary with `itemsProcessed: 250`. [60 · Poll a simulated job](60-loop-polling.json) needs no credentials. It increments `poll` once per iteration and returns `poll: 3` after two delays.
 
+### 61 · Calculate shipping and save orders
+
+1. Run the [SQL fixture](fixtures/61-postgres-order-pagination.sql) once in an empty PostgreSQL demo database.
+2. With versioned writes and Loop v2 workers, import [the order pagination flow](61-postgres-order-pagination.json). Map **Orders reader** to a PostgreSQL credential with `SELECT` on `public.orders`. Map **Processed orders writer** to a credential with `SELECT`, `INSERT` and `UPDATE` on `public.processed_orders` in the same database.
+3. Run with `{}`. Each page calculates €5 shipping for orders below €100 and upserts the totals by order ID. Inspect the three iterations for 100, 100 and 50 rows.
+4. The final query reports the entire destination table. Expect 250 orders, 119 with free shipping, €655 in shipping and €29,138.75 overall. Run again to verify that the row count stays at 250.
+
 Run [49 · Map Fields](49-map-fields.json) with no input. Expect one item with `customerId` `"007"`, `email` `"a@b.test"` and `full_name` `"Ada L."`. The `legacy_note` field is omitted.
 
 For the [database migration example](fixtures/49-mysql-to-postgres.json), bind `Source MySQL` and `Target PostgreSQL` to test databases. Create `shop.customers` with text fields `customer_id`, `email`, `given_name`, `family_name` and `public.contacts` with `"customerId" text PRIMARY KEY`, `email text`, `full_name text`, `created_at timestamptz DEFAULT now()`. Run twice with the same source data. Expect one contact per customer ID, with its original creation time.
