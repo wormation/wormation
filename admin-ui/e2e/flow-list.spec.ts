@@ -116,8 +116,17 @@ test('move only selected flows to a folder and back to Unfiled', async ({ page }
   if (await unfiled.getAttribute('aria-expanded') === 'false') await unfiled.click()
   const handle = page.getByTitle('Drag flow Bulk move first')
   await expect(handle).toHaveAttribute('draggable', 'true')
-  await handle.dragTo(page.getByRole('button', { name: 'Bulk destination', exact: true }))
+  // Start the drag on the handle before scrolling to a folder outside the viewport.
+  // Otherwise Chromium can pick up the row that scrolls under the pressed pointer.
+  await handle.hover()
+  await page.mouse.down()
+  await handle.hover({ position: { x: 2, y: 2 } })
+  await page.getByRole('button', { name: 'Bulk destination', exact: true }).hover()
+  await page.mouse.up()
   await expect(page.getByText('Moved Bulk move first to Bulk destination', { exact: true })).toBeVisible()
+  await page.goto('/flows?view=flat&q=Bulk+move')
+  await expect(matchingRows.filter({ hasText: 'Bulk move first' })).toContainText('Bulk destination')
+  await expect(matchingRows.filter({ hasText: 'Bulk move second' })).toContainText('Unfiled')
 })
 
 test('keep tags in their own column without increasing flow row height', async ({ page }) => {
