@@ -130,8 +130,15 @@ Search pages contain up to 20 results. Anonymous GitHub search shares up to ten
 requests per rolling minute across the deployment. Identical concurrent searches
 on one server share a request. Each server caches anonymous pages for ten minutes.
 During throttling you can see an exact cached page up to an hour old, marked with
-its age. Wait for the countdown and retry manually. Versions, preview and install
-use live release checks and a separate quota.
+its age. Wait for the countdown and retry manually.
+
+GitHub uses a separate quota for releases and downloads. Each worker caches
+public release listings for up to 32 built-in GitHub repositories for ten
+minutes. Browsing pages and switching *Include prereleases* reuse the listing.
+The worker looks up tags in batches and resolves missing tags individually.
+*Refresh versions* and update checks fetch a fresh listing. Preview always
+rechecks the repository, release, tag and asset before downloading.
+Named instances do not share this cache.
 
 Before your first search, choose *Configure GitHub search*. Select a *GitHub API*
 credential or use *+* to create one for `https://api.github.com`. Prefer a

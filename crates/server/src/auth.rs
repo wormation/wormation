@@ -227,6 +227,8 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.TableService/GetRow"
         | "/wormation.v1.TableService/ListViews" => scoped(Scope::TablesRead),
         "/wormation.v1.TableService/EditRow"
+        | "/wormation.v1.TableService/PreviewTableImport"
+        | "/wormation.v1.TableService/ImportTableRows"
         | "/wormation.v1.TableService/EditView"
         | "/wormation.v1.TableService/CreateFilterView" => scoped(Scope::TablesWrite),
         "/wormation.v1.TableService/EditTable"

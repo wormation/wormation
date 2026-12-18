@@ -12,6 +12,17 @@ use crate::{AppState, auth};
 
 pub struct TableApi(pub AppState);
 
+fn import_source(input: Option<pb::TableImport>) -> Result<application::import::Source, Status> {
+    let input = input.ok_or_else(|| Status::invalid_argument("Provide CSV input"))?;
+    Ok(application::import::Source {
+        table: parse_id(&input.table_id)?,
+        revision: input.revision,
+        csv: input.csv,
+        delimiter: input.delimiter,
+        mapping: input.mapping,
+    })
+}
+
 fn status(error: store::Error) -> Status {
     match error {
         store::Error::Invalid(message) => Status::invalid_argument(message),
@@ -437,6 +448,46 @@ fn cells(input: pb::InternalCellPatch) -> Result<store::CellPatch, Status> {
 
 #[tonic::async_trait]
 impl TableService for TableApi {
+    async fn preview_table_import(
+        &self,
+        req: Request<pb::PreviewTableImportRequest>,
+    ) -> Result<Response<pb::PreviewTableImportResponse>, Status> {
+        let tenant = auth::require_scope(&req, Scope::TablesWrite)?.tenant_id;
+        let source = import_source(req.into_inner().source)?;
+        let preview = application::import::preview(&self.0.pool, tenant, &source)
+            .await
+            .map_err(status)?;
+        Ok(Response::new(pb::PreviewTableImportResponse {
+            headers: preview.headers,
+            suggestions: preview.suggestions,
+            samples: preview
+                .samples
+                .into_iter()
+                .map(|cells| pb::TableImportSample { cells })
+                .collect(),
+            count: preview.count,
+            errors: preview.errors,
+            truncated: preview.truncated,
+        }))
+    }
+
+    async fn import_table_rows(
+        &self,
+        req: Request<pb::ImportTableRowsRequest>,
+    ) -> Result<Response<pb::ImportTableRowsResponse>, Status> {
+        let principal = auth::require_scope(&req, Scope::TablesWrite)?.clone();
+        let source = import_source(req.into_inner().source)?;
+        let count = application::import::commit(
+            &self.0.pool,
+            principal.tenant_id,
+            principal.user_id,
+            &source,
+        )
+        .await
+        .map_err(status)?;
+        Ok(Response::new(pb::ImportTableRowsResponse { count }))
+    }
+
     async fn list_tables(
         &self,
         req: Request<pb::ListTablesRequest>,

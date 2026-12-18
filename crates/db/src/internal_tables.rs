@@ -16,8 +16,9 @@ pub use folders::{
     Directory, Folder, delete_folder, directory, folder_page, move_table, save_folder,
 };
 pub use rows::{Row, RowPage, edit_rows, get_row, link_labels, list_rows, validate_filter_fields};
+pub use rows::{append_batch, existing_ids, validate_create_size};
 pub use settings::{CheckboxGlyph, ColorSwatch, FieldSettings, RatingGlyph, SelectOption};
-pub use values::Kind;
+pub use values::{Kind, value as validate_cell};
 pub use views::{View, ViewEdit, edit_view, list_views};
 pub use wormation_engine::internal_table::{
     Cells as CellPatch, Combinator as FilterCombinator, Edit as RowEdit, Filter, FilterClause,

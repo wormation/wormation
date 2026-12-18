@@ -795,6 +795,8 @@ async fn serve_with_registry(
 
     // gRPC services, reachable from browsers through the gRPC-Web layer.
     // `require_auth` sits inside the gRPC-Web layer so it sees every call.
+    let tables = api::TableServiceServer::new(api::TableApi(state.clone()));
+    let imports = tables.clone().max_decoding_message_size(11 * 1024 * 1024);
     let grpc = tonic::service::Routes::new(health_service)
         .add_service(api::AuthServiceServer::new(api::AuthApi::new(
             state.clone(),
@@ -813,7 +815,7 @@ async fn serve_with_registry(
             state.events.clone(),
         )))
         .add_service(api::TeamServiceServer::new(api::TeamApi(state.clone())))
-        .add_service(api::TableServiceServer::new(api::TableApi(state.clone())))
+        .add_service(tables)
         .add_service(api::VersionServiceServer::new(api::VersionApi(
             state.clone(),
         )))
@@ -836,6 +838,12 @@ async fn serve_with_registry(
                 .max_decoding_message_size(25 * 1024 * 1024),
         )
         .into_axum_router()
+        // Keep the larger decoding budget exclusive to the two CSV methods.
+        .route_service(
+            "/wormation.v1.TableService/PreviewTableImport",
+            imports.clone(),
+        )
+        .route_service("/wormation.v1.TableService/ImportTableRows", imports)
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_auth,

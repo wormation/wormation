@@ -10,6 +10,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Create the first administrator from the login page on fresh local installations.
   Production deployments can opt in over a private loopback connection.
+- Import up to 10,000 CSV rows into an existing Internal Table from the grid
+  or MCP. Map columns, preview typed values and append the entire file atomically.
+
+### Changed
+
+- Marketplace batches GitHub tag lookups and reuses public version listings
+  for ten minutes per worker. Refresh versions and Preview still check GitHub live.
 
 ## [0.43.0] - 2026-12-18
 

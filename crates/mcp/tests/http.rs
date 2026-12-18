@@ -380,6 +380,17 @@ async fn oauth_management(pool: PgPool) {
     );
     let replica = connect(urls[1].clone(), secret.clone()).await.unwrap();
     let second = &clients[1].2;
+    let advertised = first.list_tools(None).await.unwrap();
+    for name in [
+        "preview_internal_table_import",
+        "import_internal_table_rows",
+    ] {
+        assert!(!advertised.tools.iter().any(|tool| tool.name == name));
+        let denied = first.call_tool(tool(name, json!({
+            "table_id":Uuid::nil(), "revision":1, "csv":"Code\n0012", "mapping":[Uuid::nil()]
+        }))).await.unwrap_err();
+        assert!(denied.to_string().contains("Tool unavailable"));
+    }
     let info = first
         .call_tool(tool("get_management_context", json!({})))
         .await

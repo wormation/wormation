@@ -375,7 +375,7 @@ to manual API tokens.
 |`runs:read` |Read execution history, statuses, retained data and traces.
 |`credentials:read` |Read credential names, IDs and types. Secret values stay private.
 |`tables:read` |Read internal tables, rows and saved views.
-|`tables:write` |Create, edit and delete rows.
+|`tables:write` |Create, edit and delete rows. Use `preview_internal_table_import` and `import_internal_table_rows` to xref:development:internal-tables.adoc[validate and append CSV rows].
 |`tables:manage` |Change table schemas.
 |`flows:purge` |Preview and permanently purge archived flows, versions and execution history. See xref:development:versioning.adoc[Flow archive].
 |`admin` |Issue service tokens, delete retained executions over gRPC and administer MCP workflow endpoints. Other scopes remain separate.

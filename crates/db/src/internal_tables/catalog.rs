@@ -73,6 +73,13 @@ pub struct Schema {
 }
 
 impl Schema {
+    pub fn check_capacity(&self, additional: u32) -> Result<()> {
+        if i64::from(self.table.row_count) + i64::from(additional) > 100_000 {
+            return Err(Error::Limit("a table can have at most 100,000 rows"));
+        }
+        Ok(())
+    }
+
     pub fn column(&self, id: Uuid) -> Result<&Column> {
         self.columns
             .iter()

@@ -855,6 +855,7 @@ impl PluginService for PluginApi {
                     Task::Github {
                         repository: repo.name,
                         id: repo.id,
+                        allow_cached: input.allow_cached_versions,
                         prerelease,
                         page,
                     },

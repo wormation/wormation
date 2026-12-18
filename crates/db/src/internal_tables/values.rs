@@ -85,7 +85,7 @@ impl Kind {
     }
 }
 
-pub(super) fn value(column: &Column, input: &Value) -> Result<String> {
+pub fn value(column: &Column, input: &Value) -> Result<String> {
     typed_value(column, input, false)
 }
 

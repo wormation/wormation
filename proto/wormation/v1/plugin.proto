@@ -242,6 +242,8 @@ message FetchPluginRequest {
   }
   bool prerelease = 5;
   uint32 page = 6;
+  // Only for browsing built-in public GitHub versions.
+  bool allow_cached_versions = 10;
 }
 message FetchPluginResponse { string id = 1; }
 message GetPluginFetchRequest { string id = 1; }

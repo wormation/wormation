@@ -98,6 +98,45 @@ Open *Edit column* in the column's actions to change its settings.
   keep their values and saved filters still match; restore the option to
   assign it again. A key cannot be edited or removed after it is saved.
 
+== Import CSV rows
+
+Choose *Import CSV* beside *Add row* in a table with columns. Select UTF-8
+CSV (optional BOM) with comma, semicolon or tab separators. For example:
+
+[source,text]
+----
+Customer,Active,Notes
+0012,true,"Delivery, weekdays"
+0034,false,
+----
+
+Use distinct nonblank headers (up to 128 bytes each). Exact column names or
+keys suggest destinations. Check them, map each remaining header or choose
+*Ignore*, then choose *Preview*. The entire file is checked; the grid shows
+the first ten converted rows with long values abbreviated. Empty fields
+leave cells unset. Map Customer to text to keep leading zeros. Use ISO dates,
+an offset for zoned timestamps, active option keys for single select, and
+existing linked row IDs for links. JSON `null` is a stored value.
+
+Choose *Import* to append all records together. The limit is 10,000 records,
+64 columns and 10 MiB, subject to the 64 KiB row and 100,000-row table limits.
+Validation failures leave the table unchanged. Refresh and remap if the schema
+changed. Filters can hide rows. Imports never update existing rows; repeating
+an import creates duplicates. Check the table after a lost connection before
+retrying.
+
+=== API and MCP
+
+Use `TableService/PreviewTableImport` and `TableService/ImportTableRows` or
+`preview_internal_table_import` and `import_internal_table_rows` over MCP.
+Both require `tables:write` and delegated clients need the corresponding tools
+enabled. Supply `table_id`, schema `revision`, `csv` and optional `delimiter`
+(default comma) as MCP arguments or in the RPC `source`. Omit `mapping` on
+the first preview for suggestions. Preview again with `mapping` set to one
+destination column UUID or `"ignore"` per header in file order. Review `errors`
+(up to 20; `truncated` signals more). Submit the same mapped input to append
+and receive `count`. Never automatically retry a commit.
+
 == Use tables from a workflow
 
 Add an *Internal Table* node and select the operation and table. Use the

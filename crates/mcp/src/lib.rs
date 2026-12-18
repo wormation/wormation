@@ -61,8 +61,8 @@ pub fn router_with_resource(
         .with_legacy_session_mode(false)
         .with_json_response(true)
         .enforce_origin_validation()
-        // A 2 MiB package is carried in a JSON-RPC string with escaping and bindings.
-        .with_max_request_body_bytes(5 * 1024 * 1024);
+        // CSV can double in size when quoted in JSON. Smaller limits below for other calls.
+        .with_max_request_body_bytes(21 * 1024 * 1024);
     if !allowed_hosts.is_empty() {
         config.allowed_hosts.extend(allowed_hosts);
     }
@@ -79,6 +79,26 @@ pub fn router_with_resource(
             authenticate,
         ))
         .merge(workflows)
+}
+
+// Skip arguments without building a second copy of the large CSV string.
+fn import_request(bytes: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Call {
+        method: String,
+        params: Params,
+    }
+    #[derive(serde::Deserialize)]
+    struct Params {
+        name: String,
+    }
+    serde_json::from_slice::<Call>(bytes).is_ok_and(|rpc| {
+        rpc.method == "tools/call"
+            && matches!(
+                rpc.params.name.as_str(),
+                "preview_internal_table_import" | "import_internal_table_rows"
+            )
+    })
 }
 
 async fn authenticate(
@@ -136,7 +156,14 @@ async fn authenticate(
                     tenant_name: identity.tenant_name,
                 });
                 req.extensions_mut().insert(identity.principal);
-                return next.run(req).await;
+                let (parts, body) = req.into_parts();
+                let Ok(bytes) = axum::body::to_bytes(body, 21 * 1024 * 1024).await else {
+                    return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+                };
+                if bytes.len() > 5 * 1024 * 1024 && !import_request(&bytes) {
+                    return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+                }
+                return next.run(Request::from_parts(parts, bytes.into())).await;
             }
             Ok(None) => {}
             Err(error) => {

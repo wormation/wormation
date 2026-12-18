@@ -471,6 +471,60 @@ fn encoded_size(row: &Row) -> Result<usize> {
         .map_err(|_| Error::Invalid("row cannot be encoded as JSON".into()))
 }
 
+pub fn validate_create_size(cells: &CellPatch) -> Result<()> {
+    let row = Row {
+        id: Uuid::nil(),
+        revision: 1,
+        row_position: 0,
+        values: Json(cells.values.clone()),
+    };
+    if encoded_size(&row)? > ROW_BYTES {
+        return Err(Error::Limit(
+            "a row can contain at most 64 KiB of encoded data",
+        ));
+    }
+    Ok(())
+}
+
+pub async fn existing_ids(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Uuid,
+    table: Uuid,
+    ids: Vec<Uuid>,
+) -> Result<std::collections::HashSet<Uuid>> {
+    let target = super::row_schema(tx, tenant, table, false).await?;
+    let mut query = QueryBuilder::new(format!(
+        "SELECT id FROM {} WHERE tenant_id = ",
+        target.relation
+    ));
+    let found = query
+        .push_bind(tenant)
+        .push(" AND id = ANY(")
+        .push_bind(ids)
+        .push(")")
+        .build_query_scalar::<Uuid>()
+        .fetch_all(&mut **tx)
+        .await?;
+    Ok(found.into_iter().collect())
+}
+
+/// Keep the locked catalog snapshot in sync between batches of one import.
+pub async fn append_batch(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Uuid,
+    actor: Option<Uuid>,
+    schema: &mut Schema,
+    batch: Vec<CellPatch>,
+) -> Result<()> {
+    let changes = batch
+        .into_iter()
+        .map(|cells| RowEdit::Create { cells })
+        .collect::<Vec<_>>();
+    let inserted = edit_rows(tx, tenant, actor, schema, &changes).await?;
+    schema.table.row_count += inserted.len() as i32;
+    Ok(())
+}
+
 fn assignments<'a>(
     schema: &'a Schema,
     cells: &CellPatch,

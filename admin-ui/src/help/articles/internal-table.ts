@@ -4,6 +4,15 @@ export default {
   intro: 'Read and edit rows in the grid, follow links to other tables, and save filters as views your team can reopen.',
   sections: [
     {
+      title: 'Import CSV rows',
+      id: 'import-csv',
+      steps: [
+        'Choose Import CSV beside Add row. Select a UTF-8 file with column headers, up to 10,000 records, 64 columns and 10 MiB. Choose comma, semicolon or tab.',
+        'Check the suggested columns. Assign each header to a different column or choose Ignore. Empty fields leave cells unset. Choose Preview to check all rows and see the first ten.',
+        'Correct errors before importing. Import appends all rows together, including duplicates. Active filters may hide them. If the connection drops, check the table before retrying.',
+      ],
+    },
+    {
       title: 'Edit a cell',
       id: 'edit',
       steps: [

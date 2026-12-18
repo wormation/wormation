@@ -249,7 +249,7 @@ function search(index: number, text = query.value) {
     searchPage.value = index
   })
 }
-async function fetchJob(target: Target, index = 0): Promise<Job> {
+async function fetchJob(target: Target, index = 0, allowCachedVersions = false): Promise<Job> {
   const current = generation
   const isPreview = target.case === 'preview'
   if (isPreview) {
@@ -262,14 +262,14 @@ async function fetchJob(target: Target, index = 0): Promise<Job> {
       phase.value = data.phase === PluginFetchPhase.VALIDATING ? 'Validate'
         : data.phase === PluginFetchPhase.DOWNLOADING ? 'Download' : 'Queue'
     }
-  })
+  }, allowCachedVersions)
 }
-function versions(target: Remote, index = 0) {
+function versions(target: Remote, index = 0, refresh = false) {
   return run(async () => {
     reset()
     remote.value = target
     page.value = index
-    listing.value = await fetchJob(target, index)
+    listing.value = await fetchJob(target, index, target.case === 'github' && !refresh)
   })
 }
 async function updates(origin: PluginOrigin) {
@@ -287,7 +287,7 @@ async function updates(origin: PluginOrigin) {
   }
   instanceId.value = origin.instanceId
   prerelease.value = origin.prerelease
-  return versions(target)
+  return versions(target, 0, true)
 }
 defineExpose({ updates })
 function edit(item?: PluginSource) {
@@ -647,7 +647,7 @@ function install(previewId: string) {
           > Include prereleases</label>
           <Button
             variant="outline"
-            @click="versions(remote)"
+            @click="versions(remote, 0, true)"
           >
             Refresh versions
           </Button>

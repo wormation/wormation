@@ -1,5 +1,5 @@
 //! GitHub discovery and immutable release selections. The only
-//! process-wide cache contains public search results, never tenant data.
+//! process-wide caches contain anonymous public metadata, never tenant data.
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{Client, Response, Url};
 use semver::Version;
@@ -13,6 +13,7 @@ use std::{
 
 pub mod discovery;
 pub mod forge;
+mod versions;
 
 pub const BUNDLE: usize = 33 * 1024 * 1024;
 const API: &str = "https://api.github.com";
@@ -84,6 +85,8 @@ pub enum Task {
     Github {
         repository: String,
         id: u64,
+        #[serde(default)]
+        allow_cached: bool,
         prerelease: bool,
         page: u32,
     },
@@ -414,9 +417,8 @@ async fn resolve(
     bail!("Too many nested tags")
 }
 
-pub async fn releases(repo: &str, id: u64, include: bool, index: u32) -> Result<Listing> {
-    github_releases(repo, id, include, index, None).await
-}
+pub use versions::releases;
+
 async fn github_releases(
     repo: &str,
     id: u64,
@@ -425,17 +427,32 @@ async fn github_releases(
     auth: GithubAuth<'_>,
 ) -> Result<Listing> {
     let mut budget = BUDGET;
-    verify_repo(repo, id, &mut budget, auth).await?;
+    let mut catalog = catalog(repo, id, &mut budget, auth).await?;
+    catalog.list(repo, include, index, &mut budget, auth).await
+}
+
+async fn catalog(
+    repo: &str,
+    id: u64,
+    budget: &mut usize,
+    auth: GithubAuth<'_>,
+) -> Result<versions::Catalog> {
+    verify_repo(repo, id, budget, auth).await?;
     let mut items = Vec::new();
     let mut warnings = Vec::new();
     for n in 1..=10 {
         let (data, more) = metadata(
             &format!("repos/{repo}/releases?per_page=100&page={n}"),
-            &mut budget,
+            budget,
             auth,
         )
         .await?;
-        for row in data.as_array().context("Release listing unavailable")? {
+        for row in data
+            .as_array()
+            .context("Release listing unavailable")?
+            .iter()
+            .take(100)
+        {
             if row["draft"] == true || row["published_at"].is_null() {
                 continue;
             }
@@ -461,11 +478,8 @@ async fn github_releases(
         );
         items.clear();
     }
-    let mut listing = page(items, warnings, include, index);
-    for item in &mut listing.releases {
-        item.commit = resolve(repo, &item.tag, &mut budget, auth).await?;
-    }
-    Ok(listing)
+    warnings.truncate(20);
+    Ok(versions::Catalog { items, warnings })
 }
 
 fn approved(url: &Url) -> bool {

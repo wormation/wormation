@@ -326,9 +326,10 @@ async fn fetch(
         Task::Github {
             repository,
             id,
+            allow_cached,
             prerelease,
             page,
-        } => marketplace::releases(&repository, id, prerelease, page).await?,
+        } => marketplace::releases(&repository, id, prerelease, page, allow_cached).await?,
         Task::Git { prerelease, page } => {
             git.as_mut()
                 .context("missing Git source")?

@@ -348,6 +348,30 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
     assert!(choices.len() >= 2241);
     assert!(choices.contains(&json!("warehouse")));
     assert!(choices.contains(&json!("emoji:👩‍💻")));
+    let mut csv = format!("Sequence,unused\n{}7,", "7,x\n".repeat(100));
+    csv.push_str(&"x".repeat(10 * 1024 * 1024 - csv.len()));
+    let import = json!({"table_id": table, "revision":rating["schema"]["revision"],
+        "csv":csv, "mapping":[column, "ignore"]});
+    for tool_name in [
+        "preview_internal_table_import",
+        "import_internal_table_rows",
+    ] {
+        assert!(
+            reader
+                .call_tool(tool(tool_name, import.clone()))
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("tables:write")
+        );
+        let response = writer
+            .call_tool(tool(tool_name, import.clone()))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(response["count"], 101);
+    }
     reader.cancel().await.unwrap();
     manager.cancel().await.unwrap();
     outsider.cancel().await.unwrap();

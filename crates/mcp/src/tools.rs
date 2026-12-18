@@ -568,6 +568,30 @@ struct TableRowEdit {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct CsvImport {
+    table_id: String,
+    revision: i32,
+    csv: String,
+    #[serde(default)]
+    delimiter: String,
+    /// One column UUID or "ignore" per header, in order. Omit for discovery.
+    #[serde(default)]
+    mapping: Vec<String>,
+}
+
+impl CsvImport {
+    fn source(self) -> Result<wormation_app::internal_tables::import::Source, ErrorData> {
+        Ok(wormation_app::internal_tables::import::Source {
+            table: id(&self.table_id)?,
+            revision: self.revision,
+            csv: self.csv,
+            delimiter: self.delimiter,
+            mapping: self.mapping,
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct PurgeSelection {
     id: String,
     archive_id: String,
@@ -2290,6 +2314,44 @@ impl Mcp {
         .await
         .map_err(table_error)?;
         table_row_output(row)
+    }
+
+    #[tool(
+        description = "Preview CSV import. Omit mapping to discover headers and suggestions, then supply mapping to validate all records. Requires tables:write.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn preview_internal_table_import(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<CsvImport>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::TablesWrite)?;
+        let preview =
+            wormation_app::internal_tables::import::preview(&self.pool, tenant, &input.source()?)
+                .await
+                .map_err(table_error)?;
+        output(json!(preview))
+    }
+
+    #[tool(
+        description = "Atomically append mapped CSV rows (10,000 rows, 10 MiB). Repeated imports duplicate rows. Check the table before retrying.",
+        annotations(destructive_hint = true, open_world_hint = false)
+    )]
+    async fn import_internal_table_rows(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<CsvImport>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::TablesWrite)?;
+        let count = wormation_app::internal_tables::import::commit(
+            &self.pool,
+            tenant,
+            actor(&parts),
+            &input.source()?,
+        )
+        .await
+        .map_err(table_error)?;
+        output(json!({"count": count}))
     }
 
     #[tool(

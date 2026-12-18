@@ -19,6 +19,7 @@ import TableFiltersDialog from '@/tables/TableFiltersDialog.vue'
 import TableCellValue from '@/tables/TableCellValue.vue'
 import TableGridCellEditor from '@/tables/TableGridCellEditor.vue'
 import TableIcon from '@/tables/TableIcon.vue'
+import TableImportDialog from '@/tables/TableImportDialog.vue'
 import TableQuickFilter from '@/tables/TableQuickFilter.vue'
 import TableRowDialog from '@/tables/TableRowDialog.vue'
 import TableSchemaDialog from '@/tables/TableSchemaDialog.vue'
@@ -33,6 +34,7 @@ type SchemaAction = { kind: 'add' } | { kind: 'table' } | { kind: 'column'; colu
 type CellAddress = { row: string; column: string }
 type CellDestination = CellAddress | 'before' | 'after' | 'new'
 const schemaAction = ref<SchemaAction>()
+const importing = ref(false)
 const rowDetail = ref<InternalRow>()
 const activeCell = shallowRef<CellAddress>()
 const selectedCell = shallowRef<CellAddress>()
@@ -108,6 +110,7 @@ watch([() => props.id, () => auth.user?.tenantId, reloadSchema], async ([id, ten
   const abort = new AbortController()
   onCleanup(() => abort.abort())
   schema.value = undefined
+  importing.value = false
   schemaAction.value = undefined
   rowDetail.value = undefined
   resetEditing()
@@ -610,6 +613,23 @@ async function removeRow(row: InternalRow) {
           >
             <Plus /> Add row
           </Button>
+          <Button
+            v-if="auth.editor"
+            size="sm"
+            variant="outline"
+            :disabled="gridLocked || !schema.columns.length || !!activeCell"
+            @click="importing = true"
+          >
+            Import CSV
+          </Button>
+          <TableImportDialog
+            v-if="importing && auth.editor"
+            :key="`${schema.table.id}:${schema.table.revision}`"
+            :table="schema.table"
+            :columns="schema.columns"
+            @close="importing = false"
+            @imported="refresh"
+          />
           <DropdownMenuRoot v-if="auth.administrator">
             <DropdownMenuTrigger as-child>
               <Button

@@ -91,9 +91,11 @@ pub(super) fn requirements(name: &str) -> Option<(&'static str, Vec<Scope>)> {
         | "list_internal_rows"
         | "list_internal_table_views"
         | "get_internal_row" => ("Tables", vec![TablesRead]),
-        "create_internal_table_view" | "delete_internal_table_view" | "edit_internal_row" => {
-            ("Tables", vec![TablesWrite])
-        }
+        "preview_internal_table_import"
+        | "import_internal_table_rows"
+        | "create_internal_table_view"
+        | "delete_internal_table_view"
+        | "edit_internal_row" => ("Tables", vec![TablesWrite]),
         "edit_internal_table"
         | "save_internal_table_folder"
         | "delete_internal_table_folder"
