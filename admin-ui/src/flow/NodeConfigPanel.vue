@@ -3,6 +3,7 @@ import { Maximize2, TriangleAlert } from '@lucide/vue'
 import { computed, defineAsyncComponent, inject, ref, watch } from 'vue'
 import NodeEditorDialog from './NodeEditorDialog.vue'
 import { mappingContext } from './fields/mapping'
+import { changeMode, loopContext, loopFields } from './iteration'
 
 import JsonTextarea from '@/components/JsonTextarea.vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -42,7 +43,23 @@ const documentOpen = ref(false)
 const props = defineProps<{ nodeId: string; nodeType?: NodeType; config: Config; readonly?: boolean; runId?: string; workflowChatInput?: boolean; inputCount?: number; scheduleError?: string }>()
 const emit = defineEmits<{ 'update:config': [Config]; 'flush-note': []; 'use-inline-loop': [] }>()
 
-const all = computed(() => fields(props.nodeType))
+const loops = inject(loopContext, undefined)
+const loopV2 = computed(() => props.nodeType?.type === 'core.loop' && props.nodeType.behaviorVersion === 2)
+const mappingText = ref('')
+watch([() => props.nodeId, () => props.config.nextInput], ([, mapping]) => {
+  if (!loopV2.value) return
+  mappingText.value = typeof mapping === 'string' ? mapping : JSON.stringify(mapping, null, 2) ?? ''
+}, { immediate: true })
+function updateMapping(text: string) {
+  mappingText.value = text
+  let mapping: unknown
+  if (text.trim()) {
+    try { mapping = JSON.parse(text) } catch { mapping = text }
+  }
+  change({ nextInput: mapping })
+}
+const source = computed(() => loopV2.value ? loops?.source(props.nodeId) : undefined)
+const all = computed(() => loopV2.value ? loopFields(fields(props.nodeType), props.config, source.value) : fields(props.nodeType))
 const scheduleZone = computed(() => props.nodeType?.type === 'trigger.cron' ? all.value.find(f => f.widget === 'timezone') : undefined)
 const graphql = computed(() => props.nodeType?.type === 'integration.graphql' && !props.readonly && parameterExpression(props.config, 'body') === undefined)
 const credentialRevision = ref(0)
@@ -92,6 +109,14 @@ const batchPreview = computed(() => {
 })
 
 function set(name: string, v: unknown) {
+  if (loopV2.value && name === 'mode' && v !== value(name)) {
+    emit('update:config', changeMode(props.config, v, source.value))
+    return
+  }
+  if (loopV2.value && name === 'source' && v === source.value?.source) {
+    emit('update:config', changeMode(props.config, 'pagination', source.value))
+    return
+  }
   if (props.nodeType?.type === 'integration.discord' && all.value.some(f => f.name === 'resource')
     && ['resource', 'operation', 'memberOperation', 'channelOperation'].includes(name) && v !== value(name)) {
     const { baseUrl, credential } = props.config
@@ -595,6 +620,20 @@ function applyExpanded() {
               />
             </template>
           </ExpressionModeField>
+          <template v-else-if="loopV2 && field.name === 'nextInput'">
+            <JsonTextarea
+              :id="`${nodeId}-nextInput`"
+              :model-value="mappingText"
+              placeholder="{&quot;jobId&quot;:&quot;{{ $run.input.jobId }}&quot;}"
+              @update:model-value="updateMapping"
+            />
+            <small
+              v-if="config.nextInput != null && (typeof config.nextInput !== 'object' || Array.isArray(config.nextInput))"
+              class="error"
+            >
+              Enter a JSON object or leave this blank.
+            </small>
+          </template>
           <FieldInput
             v-else
             :field="field"
@@ -627,7 +666,24 @@ function applyExpanded() {
             </p>
           </div>
           <div
-            v-if="nodeType?.type === 'core.loop' && field.name === 'output'"
+            v-if="loopV2 && field.name === 'mode' && ['pagination', 'condition'].includes(String(config.mode))"
+            class="rounded-md bg-muted p-3 text-xs"
+          >
+            Use one seed item. Iterations run sequentially and stop on failure.
+            <template v-if="config.mode === 'pagination'">
+              <template v-if="!source">
+                Place Select Rows first and enable Paginate results, or configure an HTTP query parameter or GraphQL variable.
+              </template>
+              <template v-else>
+                Continue while the condition is true on the selected output. The next value changes only the next request.
+              </template>
+            </template>
+            <template v-else>
+              While checks each input before dispatch. Until checks the last step after each iteration. Leave Next input blank to reuse the result.
+            </template>
+          </div>
+          <div
+            v-if="nodeType?.type === 'core.loop' && field.name === 'output' && (!loopV2 || (config.mode ?? 'forEach') === 'forEach')"
             class="space-y-1 rounded-md bg-muted p-3 text-xs"
           >
             <p v-if="inputCount !== undefined && Number(value('batchSize')) > 0">

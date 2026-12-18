@@ -40,6 +40,384 @@ async fn finish_child(pool: &PgPool, run: queue::ClaimedRun) {
         .unwrap();
 }
 
+fn controlled(config: Value) -> FlowDefinition {
+    let mut container = node("batches", "core.loop", config);
+    container.behavior_version = Some(2);
+    FlowDefinition {
+        nodes: vec![
+            node("start", "trigger.start", Value::Null),
+            container,
+            node("step", "core.noop", json!({})),
+        ],
+        edges: vec![
+            Edge::new("start", "batches"),
+            Edge::new("batches", "step").ports("body", "main"),
+        ],
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn controlled_requests_use_child_only_tokens(pool: PgPool) {
+    use axum::{Json, Router, extract::Query, routing::get};
+    use wormation_nodes::{BuiltinOptions, Registry};
+    let pool = super::mapping::versioned_pool(pool).await;
+    let mut registry = Registry::with_builtins(&BuiltinOptions::default());
+    wormation_integrations::register(
+        &mut registry,
+        pool.clone(),
+        Default::default(),
+        &Default::default(),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let app=Router::new().route("/",get(|Query(params):Query<std::collections::HashMap<String,String>>| async move {
+        Json(json!({"more":params["after"]=="A" || params.contains_key("cycle"),"next":if params["after"]=="A" {"B"} else {"A"},"rows":[]}))
+    }).post(|Json(body):Json<Value>|async move {
+        Json(json!({"more":body["variables"]["page"]["after"]=="A","next":"B","rows":[]}))
+    }));
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    for mode in ["rest", "graphql", "cycle", "failure"] {
+        let gql = mode == "graphql";
+        let mut flow = controlled(json!({"mode":"pagination","source":"step","port":"main",
+            "target":if gql {"variables.page.after"} else {"query.after"},
+            "condition":"{{ $json.body.more }}","nextValue":"{{ $json.body.next }}"}));
+        let mut query = vec![json!({"name":"after","value":"A"})];
+        if mode == "cycle" {
+            query.push(json!({"name":"cycle","value":"yes"}));
+        }
+        flow.nodes[2] = if gql {
+            node(
+                "step",
+                "integration.graphql",
+                json!({"baseUrl":url,"operation":"execute","body":json!({"query":"query Page","variables":{"page":{"after":"A"}}}).to_string()}),
+            )
+        } else {
+            node(
+                "step",
+                "core.http",
+                json!({"url":url,"responseFormat":"json","query":query}),
+            )
+        };
+        flow.nodes.push(node(
+            "consume",
+            "core.splitOut",
+            json!({"field":if mode=="failure" {"body.next"} else {"body.rows"}}),
+        ));
+        flow.edges.push(Edge::new("step", "consume"));
+        flow.validate(&registry).unwrap();
+        let mut run = start(&pool, flow, json!({})).await;
+        let id = run.id;
+        for expected in ["A", "B"] {
+            assert_eq!(
+                super::run_once(&pool, &registry, super::LIMITS, run).await,
+                Outcome::Suspended
+            );
+            let child = claim(&pool, "child").await;
+            let config = &child
+                .definition
+                .nodes
+                .iter()
+                .find(|n| n.id == "step")
+                .unwrap()
+                .config;
+            if gql {
+                let body: Value = serde_json::from_str(config["body"].as_str().unwrap()).unwrap();
+                assert_eq!(body["variables"]["page"]["after"], expected);
+            } else {
+                assert_eq!(config["query"][0]["value"], expected);
+            }
+            let fence = child.claim();
+            let outcome = super::run_once(&pool, &registry, super::LIMITS, child).await;
+            let status = if mode == "failure" {
+                assert!(matches!(outcome, Outcome::Failed(_)));
+                RunStatus::Failed
+            } else {
+                assert_eq!(outcome, Outcome::Succeeded);
+                RunStatus::Succeeded
+            };
+            queue::finish(&pool, fence, status, None).await.unwrap();
+            run = claim(&pool, "parent").await;
+            assert_eq!(run.id, id);
+            if mode == "failure" {
+                break;
+            }
+        }
+        let fence = run.claim();
+        let outcome = super::run_once(&pool, &registry, super::LIMITS, run).await;
+        let status = if matches!(mode, "cycle" | "failure") {
+            assert!(
+                matches!(&outcome,Outcome::Failed(e) if e.contains(if mode=="cycle" {"repeated"} else {"child failed"})),
+                "{outcome:?}"
+            );
+            RunStatus::Failed
+        } else {
+            assert_eq!(outcome, Outcome::Succeeded);
+            RunStatus::Succeeded
+        };
+        queue::finish(&pool, fence, status, None).await.unwrap();
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn controlled_examples_round_trip(pool: PgPool) {
+    use wormation_app::bundles;
+    use wormation_nodes::{BuiltinOptions, Registry};
+    let pool = super::mapping::versioned_pool(pool).await;
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    registry.enable_versioned_writes();
+    for file in [
+        include_str!("../../../../../examples/node-smoke-tests/51-inline-loops-and-groups.json"),
+        include_str!("../../../../../examples/node-smoke-tests/59-loop-pagination.json"),
+        include_str!("../../../../../examples/node-smoke-tests/60-loop-polling.json"),
+    ] {
+        let bundle = bundles::decode(file).unwrap();
+        let copy = bundles::decode(&bundles::canonical_json(&bundle).unwrap()).unwrap();
+        assert_eq!(bundle.flows, copy.flows);
+        bundles::prepare_draft_import(copy.flows, None, &[], &registry).unwrap();
+        let definition = bundle.flows.into_iter().next().unwrap().definition;
+        if definition.node("outer").is_some() {
+            let mut run = start(&pool, definition, json!({})).await;
+            let root = run.id;
+            for _ in 0..24 {
+                let fence = run.claim();
+                match execute(&pool, run).await {
+                    Outcome::Succeeded => {
+                        queue::finish(&pool, fence, RunStatus::Succeeded, None)
+                            .await
+                            .unwrap();
+                        if fence.id == root {
+                            break;
+                        }
+                    }
+                    Outcome::Suspended => {}
+                    outcome => panic!("{outcome:?}"),
+                }
+                // Advance delayed waves in the isolated test queue.
+                sqlx::query("UPDATE runs SET run_after=now() WHERE parent_run_id=$1 AND status='queued' AND run_after>now()")
+                    .bind(root).execute(&pool).await.unwrap();
+                run = claim(&pool, "legacy").await;
+            }
+            let done = queue::port_items(&pool, DEFAULT_TENANT_ID, root, "done", "main")
+                .await
+                .unwrap();
+            let orders: Vec<_> = done[0]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["order"].clone())
+                .collect();
+            assert_eq!(json!(orders), json!([1, 2, 3, 4, 5]));
+            continue;
+        }
+        if !definition.nodes.iter().any(|n| n.id == "polling") {
+            continue;
+        }
+        let mut parent = start(&pool, definition, json!({})).await;
+        let id = parent.id;
+        for _ in 0..3 {
+            assert_eq!(execute(&pool, parent).await, Outcome::Suspended);
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            finish_child(&pool, claim(&pool, "poll").await).await;
+            parent = claim(&pool, "resume").await;
+        }
+        assert_eq!(execute(&pool, parent).await, Outcome::Succeeded);
+        assert_eq!(
+            queue::port_items(&pool, DEFAULT_TENANT_ID, id, "done", "main")
+                .await
+                .unwrap()[0]["poll"],
+            3
+        );
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn controlled_cancellation_deadline_and_bad_control(pool: PgPool) {
+    let pool = super::mapping::versioned_pool(pool).await;
+    for mode in ["cancel", "timeout", "empty", "multiple"] {
+        let mut flow =
+            controlled(json!({"mode":"condition","condition":"{{ false }}","pauseMs":60000}));
+        if mode == "timeout" {
+            flow.nodes[1].settings.timeout_ms = Some(30000);
+        }
+        if matches!(mode, "empty" | "multiple") {
+            flow.nodes[2] = node(
+                "step",
+                "core.splitOut",
+                json!({"field":"rows","outputField":"n"}),
+            );
+        }
+        let run = start(
+            &pool,
+            flow,
+            json!({"rows":if mode=="empty" {vec![]} else {vec![1,2]}}),
+        )
+        .await;
+        let id = run.id;
+        assert_eq!(execute(&pool, run).await, Outcome::Suspended);
+        finish_child(&pool, claim(&pool, "child").await).await;
+        let parent = claim(&pool, "parent").await;
+        let fence = parent.claim();
+        let outcome = execute(&pool, parent).await;
+        if mode == "cancel" {
+            assert_eq!(outcome, Outcome::Suspended);
+            assert_eq!(
+                wormation_db::runs::request_cancel(&pool, DEFAULT_TENANT_ID, id)
+                    .await
+                    .unwrap(),
+                Some(RunStatus::Cancelled)
+            );
+            let cancelled: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM runs WHERE parent_run_id=$1 AND status='cancelled'",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(cancelled, 1);
+        } else {
+            assert!(
+                matches!(&outcome,Outcome::Failed(e) if e.contains(if mode=="timeout" {"deadline"} else {"control object"})),
+                "{mode}: {outcome:?}"
+            );
+            queue::finish(&pool, fence, RunStatus::Failed, None)
+                .await
+                .unwrap();
+        }
+        assert!(queue::claim_next(&pool, "no-next").await.unwrap().is_none());
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn controlled_nested_seed_and_preview(pool: PgPool) {
+    let pool = super::mapping::versioned_pool(pool).await;
+    let mut graph =
+        controlled(json!({"mode":"condition","condition":"{{ true }}","output":"last"}));
+    let mut outer = node("each", "core.loop", json!({"mode":"forEach"}));
+    outer.behavior_version = Some(2);
+    graph.nodes.push(outer);
+    graph.edges[0] = Edge::new("start", "each");
+    graph
+        .edges
+        .push(Edge::new("each", "batches").ports("body", "main"));
+    let input = json!([{"id":1},{"id":2}]);
+    let mut preview = start(&pool, graph.clone(), input.clone()).await;
+    preview.stop_node = Some("step".into());
+    preview.stop_before_target = true;
+    let fence = preview.claim();
+    assert_eq!(execute(&pool, preview).await, Outcome::Succeeded);
+    assert_eq!(
+        queue::port_items(&pool, DEFAULT_TENANT_ID, fence.id, "batches", "body")
+            .await
+            .unwrap(),
+        [json!({"id":1})]
+    );
+    assert!(
+        queue::claim_next(&pool, "no-dispatch")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    queue::finish(&pool, fence, RunStatus::Succeeded, None)
+        .await
+        .unwrap();
+    let mut parent = start(&pool, graph, input.clone()).await;
+    let root = parent.id;
+    for _ in 0..2 {
+        assert_eq!(execute(&pool, parent).await, Outcome::Suspended);
+        assert_eq!(
+            execute(&pool, claim(&pool, "each").await).await,
+            Outcome::Suspended
+        );
+        finish_child(&pool, claim(&pool, "condition").await).await;
+        finish_child(&pool, claim(&pool, "each").await).await;
+        parent = claim(&pool, "root").await;
+        assert_eq!(parent.id, root);
+    }
+    assert_eq!(execute(&pool, parent).await, Outcome::Succeeded);
+    assert_eq!(
+        json!(
+            queue::port_items(&pool, DEFAULT_TENANT_ID, root, "each", "main")
+                .await
+                .unwrap()
+        ),
+        input
+    );
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn controlled_while_until_and_iteration_limits(pool: PgPool) {
+    let pool = super::mapping::versioned_pool(pool).await;
+    for (config, passes, expected) in [
+        (
+            json!({"check":"while","condition":"{{ false }}"}),
+            0,
+            Some(json!({"iterations":0,"completed":true})),
+        ),
+        (
+            json!({"condition":"{{ true }}","maxIterations":1,"output":"last"}),
+            1,
+            Some(json!({"n":0})),
+        ),
+        (
+            json!({"condition":"{{ $json.n == 2 }}","nextInput":{"n":"{{ $json.n + 1 }}"},"maxIterations":3}),
+            3,
+            Some(json!({"iterations":3,"completed":true})),
+        ),
+        (
+            json!({"check":"while","condition":"{{ $json.n < 2 }}","nextInput":{"n":"{{ $json.n + 1 }}"}}),
+            2,
+            Some(json!({"iterations":2,"completed":true})),
+        ),
+        (
+            json!({"condition":"{{ false }}","maxIterations":2}),
+            2,
+            None,
+        ),
+        (json!({"condition":"{{ 42 }}"}), 1, None),
+    ] {
+        let mut config = config;
+        config["mode"] = json!("condition");
+        let mut parent = start(&pool, controlled(config.clone()), json!({"n":0})).await;
+        let id = parent.id;
+        for _ in 0..passes {
+            assert_eq!(execute(&pool, parent).await, Outcome::Suspended, "{config}");
+            finish_child(&pool, claim(&pool, "child").await).await;
+            parent = claim(&pool, "resumed").await;
+            assert_eq!(parent.id, id);
+        }
+        let fence = parent.claim();
+        let outcome = execute(&pool, parent).await;
+        if let Some(expected) = expected {
+            assert_eq!(outcome, Outcome::Succeeded, "{config}");
+            assert_eq!(
+                queue::port_items(&pool, DEFAULT_TENANT_ID, id, "batches", "main")
+                    .await
+                    .unwrap(),
+                [expected]
+            );
+        } else {
+            assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
+        }
+        queue::finish(
+            &pool,
+            fence,
+            if outcome == Outcome::Succeeded {
+                RunStatus::Succeeded
+            } else {
+                RunStatus::Failed
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    }
+}
+
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
 async fn load_input_inside_loop_exposes_first_batch_without_running_target(pool: PgPool) {
@@ -342,7 +720,7 @@ async fn release_wait(pool: &PgPool, id: Uuid) {
     .unwrap();
 }
 
-async fn abandon_parent(pool: &PgPool, claim: queue::Claim, budget: i32) {
+pub(super) async fn abandon_parent(pool: &PgPool, claim: queue::Claim, budget: i32) {
     sqlx::query("UPDATE runs SET heartbeat_at = now() - interval '2 minutes' WHERE tenant_id = $1 AND id = $2")
         .bind(DEFAULT_TENANT_ID)
         .bind(claim.id)

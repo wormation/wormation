@@ -12,7 +12,7 @@ const credentialPrivateKey = keys.privateKey
   .toString('hex')
 const credentialPublicKey = keys.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('hex')
 // The rotation drill starts and stops its two isolated workers itself.
-const externalWorker = process.env.E2E_CONNECT_DRILL || process.env.E2E_PLUGIN_NETWORK
+const externalWorker = process.env.E2E_CONNECT_DRILL || process.env.E2E_PLUGIN_NETWORK || process.env.E2E_LOOP_DRILL
 if (externalWorker) process.env.E2E_DRILL_KEY ??= credentialPrivateKey
 
 export default defineConfig({

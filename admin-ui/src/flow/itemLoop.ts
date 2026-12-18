@@ -11,6 +11,9 @@ export function extractBody(parent: Flow, id: string, ids: Set<string>, trigger:
   const first = parent.edges.find(e => e.from === id && e.fromPort === 'body')
   const owner = parent.nodes.find(n => n.id === id)
   if (!owner || !first || !ids.has(first.to)) throw new Error('Add a step to this loop first.')
+  if (owner.behaviorVersion === 2 && ['pagination', 'condition'].includes(String(parseConfig(owner.configJson).mode))) {
+    throw new Error('Switch to For each before extracting a controlled loop.')
+  }
   const loopId = nextNodeId(execute.type, parent.nodes.map(n => n.id))
   const triggerId = nextNodeId(trigger.type, ids)
   const internal = parent.nodes.filter(n => ids.has(n.id))

@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Loop over items v2 can process successive pages or poll until a condition
+  is met. Sequential iterations resume from saved progress and return a
+  completion summary or the final iteration. Existing loops keep For each.
+
 ### Changed
 
 - Internal Table v2 **Select Rows** returns the first batch on `main` by default.

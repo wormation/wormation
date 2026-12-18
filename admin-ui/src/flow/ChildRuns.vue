@@ -7,7 +7,7 @@ import StatusBadge from '@/components/StatusBadge.vue'
 import type { Run } from '@/gen/wormation/v1/run_pb'
 import { duration } from './runview'
 
-const props = defineProps<{ runId: string; nodeId: string; version: string; batches?: boolean; active?: boolean }>()
+const props = defineProps<{ runId: string; nodeId: string; version: string; batches?: boolean; active?: boolean; iteration?: boolean; stopReason?: string }>()
 const refresh = ref(0)
 const pageSize = 10
 const offset = ref(0)
@@ -43,8 +43,11 @@ watch([() => props.runId, () => props.nodeId, () => props.version, offset, refre
 <template>
   <section class="mx-4 mt-2 space-y-1 rounded-md border p-2 text-xs">
     <h3 class="font-semibold">
-      {{ batches ? `Batches started: ${total}` : 'Child runs' }}
+      {{ iteration ? `Iterations: ${total}` : batches ? `Batches started: ${total}` : 'Child runs' }}
     </h3>
+    <p v-if="iteration && stopReason">
+      {{ stopReason }}
+    </p>
     <p
       v-if="error"
       class="text-destructive"
@@ -66,7 +69,7 @@ watch([() => props.runId, () => props.nodeId, () => props.version, offset, refre
         <RouterLink
           :to="{ name: 'flow', params: { id: child.flowId }, query: { run: child.id } }"
           class="text-primary-text hover:underline"
-        >{{ batches ? `Batch ${offset + index + 1}` : `Open ${child.id.slice(0, 8)}` }}</RouterLink>
+        >{{ batches ? `${iteration ? 'Iteration' : 'Batch'} ${offset + index + 1}` : `Open ${child.id.slice(0, 8)}` }}</RouterLink>
         <span>{{ duration(child.startedAt, child.finishedAt) }}</span>
         <StatusBadge :status="child.status" />
       </li>

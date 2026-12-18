@@ -10,7 +10,7 @@ Outputs:: `main`, `body`
 
 Nested inline steps, sequential or parallel waves, pauses, ordered rows or a summary. See xref:development:subflows.adoc[].
 
-
+Behavior v2 adds Pagination and Condition. Use one seed and a sequential body. See xref:development:subflows.adoc#controlled-loops[control bindings and checkpoints].
 
 == Options
 

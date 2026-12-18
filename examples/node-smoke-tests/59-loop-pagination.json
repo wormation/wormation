@@ -1,0 +1,20 @@
+{
+  "format": 3,
+  "variables": {},
+  "flows": [{
+    "key": "19aceafd-faac-4af3-bcb7-c350914a0a59",
+    "name": "59 · Process Internal Table pages",
+    "credentials": [],
+    "settings": {"tags": ["node-smoke-test"]},
+    "definition": {
+      "nodes": [
+        {"id":"start","type":"trigger.start","position":{"x":0,"y":110},"config":{}},
+        {"id":"pages","type":"core.loop","behaviorVersion":2,"position":{"x":240,"y":0},"config":{"mode":"pagination","source":"read","port":"page","target":"cursor","condition":"{{ $json.hasMore }}","nextValue":"{{ $json.nextCursor }}","output":"summary"}},
+        {"id":"read","type":"core.internal_table","behaviorVersion":2,"name":"Select a local table","position":{"x":290,"y":66},"config":{"tableId":"d97b5ce9-02c7-40c3-b7df-9507e4864fb5","operation":"list","pagination":true,"limit":100}},
+        {"id":"process","type":"core.noop","position":{"x":510,"y":66},"config":{}},
+        {"id":"done","type":"core.noop","position":{"x":860,"y":110},"config":{}}
+      ],
+      "edges":[{"from":"start","to":"pages"},{"from":"pages","from_port":"body","to":"read"},{"from":"read","to":"process"},{"from":"pages","to":"done"}]
+    }
+  }]
+}

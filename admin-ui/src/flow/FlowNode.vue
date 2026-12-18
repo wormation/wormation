@@ -10,6 +10,7 @@ import { useRunStore } from '@/stores/run'
 
 import type { NodeData } from './convert'
 import { pinActions } from './pins'
+import { loopContext } from './iteration'
 import { categoryStyle } from './nodeCategories'
 import { outputKey, quickAddKey } from './quickAdd'
 import { totalItems } from './runview'
@@ -24,6 +25,8 @@ const emit = defineEmits<{ 'resize-start': [ResizeParams]; 'resize-end': [Resize
 const note = computed(() => stickyNote(props.data.config))
 const flows = useFlowStore()
 const pins = inject(pinActions, undefined)
+const loops = inject(loopContext, undefined)
+const controlPort = computed(() => loops?.binding(props.id))
 const run = useRunStore()
 const { updateNodeInternals } = useVueFlow()
 const quickAdd = inject(quickAddKey, undefined)
@@ -236,11 +239,11 @@ watch(
           </div>
         </Handle>
         <span
-          v-if="portLabel(port, data.config)"
+          v-if="portLabel(port, data.config) || controlPort === port"
           class="port-label out"
           :class="{ 'error-port': port === ERROR, below: port === ERROR && i === outputs.length - 1 }"
           :style="{ top: handleTop(i, outputs.length) }"
-        >{{ portLabel(port, data.config) }}</span>
+        >{{ controlPort === port ? `${port} ↻ Control` : portLabel(port, data.config) }}</span>
       </template>
     </div>
     <div

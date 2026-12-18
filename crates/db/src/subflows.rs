@@ -12,6 +12,8 @@ use crate::{
 
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
+    #[error("repeated continuation value")]
+    Repeated,
     #[error("select a saved flow in this tenant with a Sub-flow trigger")]
     Target,
     #[error(
@@ -156,7 +158,45 @@ pub async fn batch_progress(
     .await?)
 }
 
+#[derive(sqlx::FromRow)]
+pub struct Iteration {
+    pub control: Option<Json<Value>>,
+    pub output: Option<Json<Vec<Value>>>,
+    pub offset: Option<i64>,
+    pub rows: i64,
+}
+
+pub async fn iteration(
+    pool: &PgPool,
+    tenant: Uuid,
+    run: Uuid,
+    node: &str,
+    attempt: i32,
+) -> Result<Iteration> {
+    Ok(sqlx::query_as(
+        "SELECT loop_control AS control, output, loop_offset AS \"offset\",
+                coalesce(sum(loop_rows) OVER (),0)::bigint AS rows
+           FROM subflow_calls WHERE tenant_id=$1 AND parent_run_id=$2 AND node_id=$3 AND attempt=$4
+          ORDER BY ordinal DESC LIMIT 1",
+    )
+    .bind(tenant)
+    .bind(run)
+    .bind(node)
+    .bind(attempt)
+    .fetch_one(pool)
+    .await?)
+}
+
+pub struct Binding<'a> {
+    pub source: &'a str,
+    pub port: &'a str,
+    pub hash: Option<Vec<u8>>,
+    pub offset: Option<i64>,
+    pub byte_limit: i64,
+}
+
 pub struct InlineWave<'a> {
+    pub binding: Option<Binding<'a>>,
     pub claim: Claim,
     pub tenant: Uuid,
     pub node: &'a str,
@@ -196,6 +236,28 @@ pub async fn dispatch_inline(
     {
         return Err(Error::Fanout);
     }
+    if let Some(binding) = &wave.binding {
+        if binding.hash.is_some()
+            && sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM subflow_calls WHERE tenant_id=$1 AND parent_run_id=$2
+             AND node_id=$3 AND attempt=$4 AND loop_hash=$5)",
+            )
+            .bind(wave.tenant)
+            .bind(wave.claim.id)
+            .bind(wave.node)
+            .bind(wave.attempt)
+            .bind(&binding.hash)
+            .fetch_one(&mut *tx)
+            .await?
+        {
+            return Err(Error::Repeated);
+        }
+        // Consume only under the parent claim lock, in the next dispatch transaction.
+        sqlx::query("UPDATE subflow_calls SET wait=false,output=NULL,output_bytes=0
+                     WHERE tenant_id=$1 AND parent_run_id=$2 AND node_id=$3 AND attempt=$4 AND ordinal=$5")
+            .bind(wave.tenant).bind(wave.claim.id).bind(wave.node).bind(wave.attempt)
+            .bind(wave.offset).execute(&mut *tx).await?;
+    }
     sqlx::query(
         "WITH children AS (
             INSERT INTO runs (tenant_id, flow_id, trigger, mode, input, definition,
@@ -210,11 +272,16 @@ pub async fn dispatch_inline(
             WHERE p.tenant_id=$1 AND p.id=$2
             RETURNING id, parent_ordinal
         )
-        INSERT INTO subflow_calls (tenant_id,parent_run_id,node_id,attempt,ordinal,child_run_id,wait,result_node,result_port)
-            SELECT $1,$2,$6,$9,parent_ordinal,id,$10,$11,'main' FROM children",
+        INSERT INTO subflow_calls (tenant_id,parent_run_id,node_id,attempt,ordinal,child_run_id,wait,result_node,result_port,
+                                   loop_source,loop_port,loop_hash,loop_offset,loop_bytes)
+            SELECT $1,$2,$6,$9,parent_ordinal,id,$10,$11,$12,$13,$14,$15,$16,$17 FROM children",
     ).bind(wave.tenant).bind(wave.claim.id).bind(Json(wave.inputs)).bind(Json(wave.body))
         .bind(trace_parent()).bind(wave.node).bind(wave.offset).bind(wave.delay_ms)
-        .bind(wave.attempt).bind(wave.collect).bind(wave.result_node)
+        .bind(wave.attempt).bind(wave.collect || wave.binding.is_some()).bind(wave.result_node)
+        .bind(if wave.collect || wave.binding.is_none() {"main"} else {""})
+        .bind(wave.binding.as_ref().map(|b|b.source)).bind(wave.binding.as_ref().map(|b|b.port))
+        .bind(wave.binding.as_ref().and_then(|b|b.hash.as_deref()))
+        .bind(wave.binding.as_ref().and_then(|b|b.offset)).bind(wave.binding.as_ref().map(|b|b.byte_limit))
         .execute(&mut *tx).await?;
     queue::set_node(
         &mut *tx,
@@ -580,7 +647,12 @@ pub fn validate_package_items(
     Ok(())
 }
 
-pub async fn release(pool: &PgPool, tenant: Uuid, run: Uuid, node: &str) -> Result<()> {
+pub async fn release<'a>(
+    pool: impl sqlx::PgExecutor<'a>,
+    tenant: Uuid,
+    run: Uuid,
+    node: &str,
+) -> Result<()> {
     sqlx::query(
         "UPDATE subflow_calls SET wait = false, output = NULL, output_bytes = 0
          WHERE tenant_id = $1 AND parent_run_id = $2 AND node_id = $3 AND wait",

@@ -22,6 +22,226 @@ const WRITER: Authority = Authority {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn controlled_table_pages_resume_without_repeating_rows(pool: PgPool) {
+    let pool = super::mapping::versioned_pool(pool).await;
+    let schema = column(
+        &pool,
+        &table(&pool, "Pages").await,
+        "Number",
+        Kind::Int,
+        None,
+    )
+    .await;
+    let mut tx = pool.begin().await.unwrap();
+    // Run this test in separate processes with different row counts for RSS comparisons.
+    let count: usize =
+        std::env::var("WORMATION_TEST_LOOP_ROWS").map_or(250, |v| v.parse().unwrap());
+    for start in (0..count).step_by(100) {
+        let batch: Vec<_> = (start..count.min(start + 100))
+            .map(|i| RowEdit::Create {
+                cells: CellPatch {
+                    values: [(schema.columns[0].id, json!(i))].into(),
+                    ..Default::default()
+                },
+            })
+            .collect();
+        tables::edit_rows(&mut tx, TENANT, None, &schema, &batch)
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+    let mut definition = FlowDefinition {
+        nodes: vec![
+            node("start", "trigger.start", json!({})),
+            node(
+                "batches",
+                "core.loop",
+                json!({"mode":"pagination","source":"read","port":"page",
+                "target":"cursor","condition":"{{ $json.hasMore }}","nextValue":"{{ $json.nextCursor }}"}),
+            ),
+            node(
+                "read",
+                KIND,
+                json!({"tableId":schema.table.id,"pagination":true,"limit":100}),
+            ),
+            node("consume", "core.noop", json!({})),
+        ],
+        edges: vec![
+            Edge::new("start", "batches"),
+            Edge::new("batches", "read").ports("body", "main"),
+            Edge::new("read", "consume"),
+        ],
+    };
+    definition.nodes[1].behavior_version = Some(2);
+    definition.nodes[2].behavior_version = Some(2);
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    definition.validate(&registry).unwrap();
+    for (field, value) in [
+        ("source", "consume"),
+        ("source", "missing"),
+        ("target", "credential"),
+        ("port", "main"),
+    ] {
+        let mut bad = definition.clone();
+        bad.nodes[1].config[field] = json!(value);
+        assert!(bad.validate(&registry).is_err());
+    }
+    let flow = super::save_subflow_test(&pool, &definition).await;
+    let parent = queue::enqueue(
+        &pool,
+        TENANT,
+        flow,
+        queue::Start {
+            table_authority: WRITER,
+            trace_detail: false,
+            ..queue::Start::new("manual", queue::RunMode::Manual)
+        },
+        &json!({"seed":"preserved"}),
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let claim = async || {
+        queue::claim_next(&pool, "replacement")
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let mut seen = std::collections::HashSet::new();
+    let pages = count.div_ceil(100).max(1);
+    for i in 0..pages {
+        let len = (count - i * 100).min(100);
+        let mut run = claim().await;
+        assert_eq!(run.id, parent);
+        if i == 1 {
+            assert!(
+                wormation_db::subflows::iteration(&pool, Uuid::new_v4(), parent, "batches", 1)
+                    .await
+                    .is_err()
+            );
+            super::serial_batches::abandon_parent(&pool, run.claim(), 10).await;
+            run = claim().await;
+        }
+        assert_eq!(super::execute(&pool, run).await, Outcome::Suspended);
+        let mut child = claim().await;
+        let id = child.id;
+        if i == 0 {
+            super::serial_batches::abandon_parent(&pool, child.claim(), 10).await;
+            child = claim().await;
+            assert_eq!(child.id, id);
+        }
+        assert_eq!(child.input.0, json!([{"seed":"preserved"}]));
+        let fence = child.claim();
+        assert_eq!(super::execute(&pool, child).await, Outcome::Succeeded);
+        let rows = queue::port_items(&pool, TENANT, id, "consume", MAIN)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), len);
+        for item in rows {
+            assert!(seen.insert(item["id"].clone()));
+        }
+        queue::finish(&pool, fence, RunStatus::Succeeded, None)
+            .await
+            .unwrap();
+    }
+    assert_eq!(seen.len(), count);
+    let mut last = claim().await;
+    if pages >= 3 {
+        // Normal resumes must not exhaust the stale-claim retry budget.
+        super::serial_batches::abandon_parent(&pool, last.claim(), 3).await;
+        last = claim().await;
+        assert_eq!(last.id, parent);
+    }
+    assert_eq!(super::execute(&pool, last).await, Outcome::Succeeded);
+    assert_eq!(
+        queue::port_items(&pool, TENANT, parent, "batches", MAIN)
+            .await
+            .unwrap(),
+        [json!({"iterations":pages,"completed":true,"itemsProcessed":count})]
+    );
+    let ledger: (i64,i64,i64) = sqlx::query_as("SELECT count(*),count(loop_control),count(output) FROM subflow_calls WHERE tenant_id=$1 AND parent_run_id=$2")
+        .bind(TENANT).bind(parent).fetch_one(&pool).await.unwrap();
+    assert_eq!(ledger, (pages as i64, 0, 0));
+    if count == 250 {
+        // The byte budget, rather than the configured row limit, ends each page.
+        let wide = column(
+            &pool,
+            &table(&pool, "Wide pages").await,
+            "Description",
+            Kind::Text,
+            None,
+        )
+        .await;
+        let mut tx = pool.begin().await.unwrap();
+        let changes: Vec<_> = (0..100)
+            .map(|_| RowEdit::Create {
+                cells: CellPatch {
+                    values: [(wide.columns[0].id, json!("x".repeat(16384)))].into(),
+                    ..Default::default()
+                },
+            })
+            .collect();
+        let created = tables::edit_rows(&mut tx, TENANT, None, &wide, &changes)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let mut remaining: std::collections::HashSet<_> =
+            created.into_iter().map(|r| json!(r.id)).collect();
+        definition.nodes[2].config["tableId"] = json!(wide.table.id);
+        let flow = super::save_subflow_test(&pool, &definition).await;
+        let id = queue::enqueue(
+            &pool,
+            TENANT,
+            flow,
+            queue::Start {
+                table_authority: WRITER,
+                ..queue::Start::new("manual", queue::RunMode::Manual)
+            },
+            &json!({}),
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let limits = crate::executor::Limits {
+            max_node_output_bytes: 2 * tables::PAGE_BYTES,
+            ..LIMITS
+        };
+        let mut children = 0;
+        loop {
+            let run = claim().await;
+            assert_eq!(run.id, id);
+            match super::run_once(&pool, &registry, limits.clone(), run).await {
+                Outcome::Succeeded => break,
+                Outcome::Suspended => {}
+                outcome => panic!("{outcome:?}"),
+            }
+            children += 1;
+            let child = claim().await;
+            let fence = child.claim();
+            assert_eq!(
+                super::run_once(&pool, &registry, limits.clone(), child).await,
+                Outcome::Succeeded
+            );
+            let rows = queue::port_items(&pool, TENANT, fence.id, "consume", MAIN)
+                .await
+                .unwrap();
+            assert!(!rows.is_empty() && rows.len() < 100);
+            for item in rows {
+                assert!(remaining.remove(&item["id"]));
+            }
+            queue::finish(&pool, fence, RunStatus::Succeeded, None)
+                .await
+                .unwrap();
+        }
+        assert_eq!(children, 2);
+        assert!(remaining.is_empty());
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn configured_table_fields_execute_literal_and_expression_writes_and_grouped_pages(
     pool: PgPool,
 ) {

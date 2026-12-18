@@ -19,6 +19,7 @@ for file in sorted(fixtures.glob('*.json')):
 
 availability = {
     'integration.discord': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#discord-actions[Discord bot plugin].',
+    'core.loop': 'Behavior v2 adds Pagination and Condition. Use one seed and a sequential body. See xref:development:subflows.adoc#controlled-loops[control bindings and checkpoints].',
     'integration.discordWebhook': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#discord-webhook[Discord webhook plugin].',
     'integration.discordApproval': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#discord-approvals[Discord approval plugin].',
     'integration.forgejo': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_forge_actions[Forgejo plugin].',

@@ -59,7 +59,10 @@ pub fn register(registry: &mut Registry, options: &BuiltinOptions) {
     registry.register(Arc::new(triggers::Respond));
     registry.register(Arc::new(subflow::Start));
     registry.register(Arc::new(subflow::Execute));
-    registry.register(Arc::new(subflow::InlineLoop));
+    registry.register(Arc::new(subflow::InlineLoop(1)));
+    registry
+        .register_version(2, Arc::new(subflow::InlineLoop(2)))
+        .expect("Loop v2");
     registry.register(Arc::new(subflow::Group));
     registry.register(Arc::new(subflow::CallPackage));
     registry.register(Arc::new(basic::NoOp));

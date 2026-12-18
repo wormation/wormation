@@ -483,6 +483,8 @@ const usage = computed(() => {
       </ExecutionError>
       <ChildRuns
         v-if="runId && (nodeType?.type === 'core.executeFlow' || nodeType?.type === 'ai.agent' || nodeType?.type === 'core.loop')"
+        :iteration="nodeType?.type === 'core.loop' && nodeType.behaviorVersion === 2 && (config.mode === 'condition' || config.mode === 'pagination')"
+        :stop-reason="nodeState?.status === 'succeeded' ? (config.mode === 'condition' && config.check !== 'while' ? 'Until returned true' : 'Continue condition returned false') : nodeState?.error"
         :batches="config.mode === 'batches' || nodeType?.type === 'core.loop'"
         :active="!runFinished"
         :run-id="runId"

@@ -1096,6 +1096,9 @@ impl Execution<'_> {
             };
             if let Some(mut tx) = transaction {
                 queue::node_succeeded_in(&mut tx, self.claim, &node.id, completion).await?;
+                if node.kind == wormation_engine::LOOP_KIND {
+                    subflows::release(&mut *tx, self.tenant, self.claim.id, &node.id).await?;
+                }
                 tx.commit().await.map_err(wormation_db::DbError::from)
             } else if node.disabled {
                 queue::node_bypassed(self.pool, self.claim, &node.id, completion).await

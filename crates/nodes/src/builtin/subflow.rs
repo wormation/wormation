@@ -21,7 +21,7 @@ fn dynamic_selector(value: &Value) -> Result<&str, String> {
 
 pub struct Start;
 
-pub struct InlineLoop;
+pub struct InlineLoop(pub u32);
 
 pub struct Group;
 
@@ -67,7 +67,7 @@ impl Node for InlineLoop {
                 json!(default),
             )
         };
-        let fields = vec![
+        let mut fields: Vec<Value> = vec![
             number("batchSize", "Items per batch (1–1,000)", 1),
             schema::select(
                 "execution",
@@ -103,6 +103,60 @@ impl Node for InlineLoop {
         .into_iter()
         .map(|f| schema::with(f, "runtimeExpression", json!(false)))
         .collect();
+        if self.0 == 2 {
+            fields.insert(
+                0,
+                schema::with(
+                    schema::select(
+                        "mode",
+                        "Mode",
+                        &[
+                            ("forEach", "For each"),
+                            ("pagination", "Pagination"),
+                            ("condition", "Condition"),
+                        ],
+                        "forEach",
+                    ),
+                    "runtimeExpression",
+                    json!(false),
+                ),
+            );
+            let output = fields.iter_mut().find(|f| f["name"] == "output").unwrap();
+            output["options"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"value":"last","label":"Last iteration"}));
+            for mut field in [
+                number("maxIterations", "Maximum iterations", 1000),
+                schema::field("source", "First body node ID", "string"),
+                schema::field("port", "Control output", "string"),
+                schema::field("target", "Target parameter", "string"),
+                schema::select(
+                    "check",
+                    "Check",
+                    &[("while", "While"), ("until", "Until")],
+                    "until",
+                ),
+                schema::with(
+                    schema::field("condition", "Condition", "string"),
+                    "expression",
+                    json!(true),
+                ),
+                schema::with(
+                    schema::field("nextValue", "Next value", "string"),
+                    "expression",
+                    json!(true),
+                ),
+                schema::with(
+                    schema::field("nextInput", "Next input", "json"),
+                    "expression",
+                    json!(true),
+                ),
+            ] {
+                field["runtimeExpression"] = json!(false);
+                fields.push(field);
+            }
+        }
         let mut node = descriptor(
             wormation_engine::LOOP_KIND,
             "Loop over items",
@@ -112,10 +166,30 @@ impl Node for InlineLoop {
             schema::form(fields),
         );
         node.outputs.push("body".into());
+        if self.0 == 2 {
+            node.description = "For each, Pagination or Condition. Controlled loops take one seed, run sequentially and return a summary by default.".into();
+        }
         node
     }
 
     fn check_config(&self, value: &Value) -> Result<(), String> {
+        if self.0 == 2
+            && let Some(control) = subflow::Control::parse(value)?
+        {
+            let check = |text: &str| {
+                let source = text
+                    .trim()
+                    .strip_prefix("{{")
+                    .and_then(|v| v.strip_suffix("}}"))
+                    .ok_or("Use a single {{ expression }}")?;
+                wormation_expr::check_syntax(source.trim()).map_err(|e| e.to_string())
+            };
+            check(&control.condition)?;
+            if control.mode == subflow::Mode::Pagination {
+                check(&control.next_value)?;
+            }
+            return Ok(());
+        }
         subflow::LoopConfig::parse(value).map(|_| ())
     }
 

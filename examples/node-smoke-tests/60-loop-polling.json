@@ -1,0 +1,20 @@
+{
+  "format": 3,
+  "variables": {},
+  "flows": [{
+    "key": "0557e7d8-df62-465f-8590-861bc7613a60",
+    "name": "60 · Poll a simulated job until done",
+    "credentials": [],
+    "settings": {"tags": ["node-smoke-test"]},
+    "definition": {
+      "nodes": [
+        {"id":"start","type":"trigger.start","position":{"x":0,"y":110},"config":{}},
+        {"id":"seed","type":"core.set","position":{"x":180,"y":110},"config":{"assignments":[{"name":"poll","type":"number","value":"0"}]}},
+        {"id":"polling","type":"core.loop","behaviorVersion":2,"position":{"x":420,"y":0},"config":{"mode":"condition","check":"until","condition":"{{ $json.poll == 3 }}","pauseMs":100,"maxIterations":3,"output":"last"}},
+        {"id":"check","type":"core.set","position":{"x":470,"y":66},"config":{"assignments":[{"name":"poll","type":"number","value":"{{ $json.poll + 1 }}"}]}},
+        {"id":"done","type":"core.noop","position":{"x":920,"y":110},"config":{}}
+      ],
+      "edges":[{"from":"start","to":"seed"},{"from":"seed","to":"polling"},{"from":"polling","from_port":"body","to":"check"},{"from":"polling","to":"done"}]
+    }
+  }]
+}

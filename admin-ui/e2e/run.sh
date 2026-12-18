@@ -2,7 +2,7 @@
 set -euo pipefail
 
 cargo build --locked -p wormation-server --bin wormation-server
-if [[ -n ${E2E_CONNECT_DRILL:-}${E2E_PLUGIN_NETWORK:-} ]]; then
+if [[ -n ${E2E_CONNECT_DRILL:-}${E2E_PLUGIN_NETWORK:-}${E2E_LOOP_DRILL:-} ]]; then
   cargo build --locked -p wormation-worker --bin wormation-worker
 fi
 server="$(pwd)/${CARGO_TARGET_DIR:-target}/debug/wormation-server"

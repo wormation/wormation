@@ -5,6 +5,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { runClient } from '@/api/client'
 import { useRunStore } from '@/stores/run'
 import { LOOP, LOOP_AXIS_OFFSET, type Tile } from './frames'
+import { controlled } from './iteration'
 
 const props = defineProps<{ node: Pick<Tile, 'id' | 'data' | 'width' | 'height' | 'selected'>; count: number; readonly: boolean; total?: number }>()
 const emit = defineEmits<{ toggle: []; edit: []; add: [HTMLElement]; unwrap: []; 'resize-start': [ResizeParams]; 'resize-end': [ResizeParams] }>()
@@ -63,7 +64,11 @@ function add(event: MouseEvent) {
       <div class="min-w-0 flex-1">
         <strong class="block truncate text-sm">{{ node.data.name || (loop ? 'Loop over items' : 'Node group') }}</strong>
         <div class="truncate text-xs text-muted-foreground">
-          <template v-if="loop">
+          <template v-if="loop && controlled(node.data)">
+            {{ cfg.mode === 'pagination' ? `Pagination · ${cfg.source ?? 'Choose source'} → ${cfg.port ?? 'output'}` : `Condition · ${cfg.check === 'while' ? 'While' : 'Until'}` }}
+          </template>
+          <template v-else-if="loop">
+            For each ·
             {{ size === 1 ? 'Each item' : `${size} per batch` }} ·
             {{ cfg.execution === 'parallel' ? `${cfg.concurrency ?? 2} in parallel` : 'Sequential' }}
             <template v-if="cfg.pauseMs">
@@ -158,9 +163,9 @@ function add(event: MouseEvent) {
       :class="{ 'text-destructive': status === 'failed' }"
       @click.stop="emit('edit')"
     >
-      {{ status }} · {{ iterations }}<template v-if="total && size">
+      {{ status }} · {{ iterations }}<template v-if="total && size && !controlled(node.data)">
         / {{ Math.ceil(total / size) }}
-      </template> batches started · View iterations
+      </template> {{ controlled(node.data) ? 'iterations' : 'batches' }} started · View iterations
     </button>
   </section>
 </template>

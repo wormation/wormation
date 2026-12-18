@@ -261,6 +261,15 @@ export default {
       ],
     },
     {
+      title: 'Process pages or poll for a result',
+      steps: [
+        'Use Loop over items v2 with one input item. In Pagination mode, put Select Rows first inside the frame, turn on Paginate results and connect main to your processing steps.',
+        'Choose the source and page output. Keep the cursor preset for Internal Table or offset for SQL. The loop checks hasMore after all processing succeeds. For APIs select a query parameter or GraphQL variable and map the response fields.',
+        'Condition mode checks While before each pass or Until after each pass. For polling, set a delay in milliseconds. Use Next input to map the last result to the next request.',
+        'Choose Completion summary or Last iteration. Open View iterations for child runs. A failed step or a limit reached with more work left stops the loop.',
+      ],
+    },
+    {
       title: 'Filter rows in an Internal Table node',
       id: 'internal-table-filters',
       steps: [

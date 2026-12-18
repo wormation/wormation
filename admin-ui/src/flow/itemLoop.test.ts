@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { FlowSchema, NodeTypeSchema } from '@/gen/wormation/v1/flow_pb'
 import { executeFlow, extractBody, extractLoop, inlineSubflow, wrapLoop } from './itemLoop'
 import { toGraph, fromGraph } from './convert'
+import { changeMode, loopFields, preset } from './iteration'
+import { duplicateGraph } from './editorCommands'
 
 const trigger = create(NodeTypeSchema, { type: 'trigger.subflow', behaviorVersion: 1 })
 const execute = create(NodeTypeSchema, { type: executeFlow, behaviorVersion: 2 })
@@ -21,6 +23,25 @@ function fixture() {
 }
 
 describe('Loop over items', () => {
+  it('limits targets to query inputs and nested GraphQL variables', () => {
+    const data = { disabled: false, type: 'core.http', config: { query: [{ name: 'after', value: '' }], credential: 'hidden' } }
+    expect(preset('request', data, ['main'])?.targets).toEqual(['query.after'])
+    expect(preset('request', { ...data, type: 'integration.graphql', config: {
+      body: JSON.stringify({ query: 'query', variables: { page: { cursor: null } } }),
+    } }, ['main'])?.targets).toEqual(['variables.page.cursor'])
+    const source = { ...data, type: 'core.internal_table', config: { pagination: true } }
+    expect(preset('request', source, ['main'])).toBeUndefined()
+    const config = changeMode({}, 'pagination', preset('request', source, ['main', 'page']))
+    expect(config).toMatchObject({ target: 'cursor', source: 'request', maxIterations: 1000, output: 'summary' })
+    expect(loopFields([{ name: 'batchSize', type: 'number', label: 'Size' }], config)).toEqual([])
+    const flow = wrapLoop(fixture(), ids, create(NodeTypeSchema, { type: 'core.loop', behaviorVersion: 2 }))
+    const frame = flow.nodes[0]
+    if (!frame) throw Error('missing frame')
+    frame.configJson = JSON.stringify(config)
+    expect(() => extractBody(flow, frame.id, ids, trigger, execute)).toThrow('For each')
+    const copy = duplicateGraph(flow, flow.nodes.map(n => n.id))
+    expect(JSON.parse(copy.nodes[0]?.configJson ?? '{}').source).toBe(copy.nodes.find(n => n.type === 'core.http')?.id)
+  })
   it('keeps the default trigger when the second trigger is grouped and collapsed', () => {
     const flow = create(FlowSchema, { nodes: [
       { id: 'group', type: 'core.group', configJson: '{"members":["second"],"collapsed":true}' },

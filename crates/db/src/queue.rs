@@ -393,7 +393,8 @@ pub async fn requeue_unleased(
              SELECT r.id, EXISTS (
                  SELECT 1 FROM subflow_calls c
                  WHERE c.tenant_id = r.tenant_id AND c.parent_run_id = r.id
-                      AND c.flow_version IS NOT NULL AND c.package_release_id IS NULL
+                      AND (c.loop_source IS NOT NULL OR
+                           (c.flow_version IS NOT NULL AND c.package_release_id IS NULL))
              ) AS batched
              FROM runs r WHERE r.status = 'running' AND r.heartbeat_at < now() - make_interval(secs => $1)
                AND NOT (r.id=ANY($3))

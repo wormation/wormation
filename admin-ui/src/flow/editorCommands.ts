@@ -60,6 +60,12 @@ export function duplicateGraph(graph: Pick<Flow, 'nodes' | 'edges'>, taken: Iter
     // Rewrite literal node references inside copied config only when the target is also copied.
     if (copy.configJson) {
       const config: unknown = JSON.parse(copy.configJson)
+      if (copy.type === 'core.loop' && copy.behaviorVersion === 2 && config && typeof config === 'object'
+        && 'mode' in config && config.mode === 'pagination' && 'source' in config && typeof config.source === 'string') {
+        const source = ids.get(config.source)
+        if (!source) throw new Error('Copy the pagination source together with its loop.')
+        config.source = source
+      }
       if (copy.type === 'core.group' && config && typeof config === 'object' && 'members' in config && Array.isArray(config.members)) {
         config.members = config.members.flatMap((id: unknown) => typeof id === 'string' && ids.has(id) ? [ids.get(id)] : [])
       }

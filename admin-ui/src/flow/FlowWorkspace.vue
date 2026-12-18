@@ -57,6 +57,7 @@ import FolderPicker from './FolderPicker.vue'
 import NodeActions from './NodeActions.vue'
 import NodePalette from './NodePalette.vue'
 import { executeFlow as executeKind, extractBody, extractLoop, inlineSubflow, wrapLoop } from './itemLoop'
+import { changeMode, controlled, loopContext, preset } from './iteration'
 import FrameNode from './FrameNode.vue'
 import { absolute, arrangeFrames, descendants, GROUP, LOOP, members, steps, type Tile } from './frames'
 import QuickAddPopup from './QuickAddPopup.vue'
@@ -346,6 +347,20 @@ const activeEdge = computed(() =>
 )
 
 const selected = computed(() => nodes.value.find((n) => n.id === selectedId.value))
+function boundLoop(id: string) {
+  return nodes.value.find(n => controlled(n.data) && n.data.config.mode === 'pagination' && n.data.config.source === id)
+}
+provide(loopContext, {
+  source: loop => {
+    const id = steps(loop, edges.value)[0]
+    const data = nodes.value.find(n => n.id === id)?.data
+    if (id && data) return preset(id, data, outputPorts(typeOf(id), data.config, undefined, data.runtimePorts))
+  },
+  binding: id => {
+    const port = boundLoop(id)?.data.config.port
+    return typeof port === 'string' ? port : undefined
+  },
+})
 watch(selectedId, id => {
   if (!id) detailsOpen.value = false
 })
@@ -643,6 +658,10 @@ function wrapSelection(nodeId?: string) {
   const type = store.typeMap.get(LOOP)
   if (readonly.value || !type) return
   const ids = new Set(nodeId ? [nodeId] : nodes.value.filter(n => n.selected).map(n => n.id))
+  if ([...ids].map(boundLoop).some(owner => owner && !ids.has(owner.id))) {
+    toast.info('Keep the pagination source first in its loop. Switch to For each before wrapping it.')
+    return
+  }
   try {
     const graph = wrapLoop(draft(), ids, type)
     if (applyAssistantDraft(graph)) showDetails(graph.nodes[0].id)
@@ -671,6 +690,8 @@ function toggleFrame(id: string) {
 
 function unwrap(id: string) {
   if (readonly.value) return
+  const frame = canvasNodes.value.get(id)
+  if (frame && controlled(frame.data)) return toast.info('Switch to For each before unwrapping this loop.')
   if (canvasNodes.value.get(id)?.data.type === GROUP) {
     const byId = canvasNodes.value
     nodes.value = nodes.value.filter(n => n.id !== id).map(n => n.parentId === id
@@ -715,6 +736,11 @@ function moveIntoFrame(id: string) {
   const previous = node.parentId && byId.get(node.parentId)
   if (target?.id === node.parentId) {
     if (target) arrange()
+    return
+  }
+  if (boundLoop(id)) {
+    toast.info('Switch to For each before moving the pagination source out of its loop.')
+    arrange()
     return
   }
   if (target?.data.type === LOOP && (typeOf(id)?.trigger || node.data.type === 'core.note'
@@ -1481,6 +1507,11 @@ async function removeConnection(id: string) {
 }
 
 async function insertOnEdge(type: string, state: EdgeQuickAdd) {
+  if (boundLoop(state.edge.target)) {
+    closeQuickAdd(true)
+    toast.info('Insert after the pagination source. It must remain first in the loop.')
+    return
+  }
   const nodeType = store.typeMap.get(type)
   if (!nodeType) {
     closeQuickAdd(true)
@@ -1555,7 +1586,11 @@ async function updateConfig(config: Config) {
   const sqlTransition = isDatabaseNode(type?.type) && previous !== config.operation
     && (previous === 'exists' || config.operation === 'exists')
   const proposed = sqlTransition ? outputPorts(type, config, data.settings) : []
-  const inspect = table && (toggle || (previous ?? 'list') !== (config.operation ?? 'list'))
+  const owner = boundLoop(id)
+  const losesBinding = owner && !preset(id, { ...data, config }, table
+    ? ((data.behaviorVersion ?? 1) === 1 || config.pagination === true ? ['page'] : [])
+    : outputPorts(type, config, undefined, data.runtimePorts))?.targets.includes(String(owner.data.config.target))
+  const inspect = losesBinding || table && (toggle || (previous ?? 'list') !== (config.operation ?? 'list'))
     || sqlTransition && (edges.value.some(e => e.source === id && !proposed.includes(port(e.sourceHandle)))
       || Object.keys(parseConfig(data.pinData || '{}')).some(key => !proposed.includes(key)))
   if (hasRuntimePorts(type) && !inspect) {
@@ -1580,6 +1615,7 @@ async function updateConfig(config: Config) {
       const allowed = outputPorts(type, config, data.settings, outputs)
       const losses = edges.value.filter(e => e.source === id && !allowed.includes(port(e.sourceHandle)))
         .map(e => `${port(e.sourceHandle)} → ${nodes.value.find(n => n.id === e.target)?.data?.name || e.target}`)
+      if (losesBinding && owner) losses.push(`Pagination control for ${owner.id} (switches to For each)`)
       for (const key of Object.keys(parseConfig(data.pinData || '{}'))) {
         if (!allowed.includes(key)) losses.push(`Pinned output: ${key}`)
       }
@@ -1600,6 +1636,7 @@ async function updateConfig(config: Config) {
   }
   const ports = outputPorts(type, config, data.settings, runtimePorts)
   const inputs = type ? inputPorts(type, config) : undefined
+  if (losesBinding && owner) resetControl(owner.id)
   nodes.value = nodes.value.map((n) => (n.id === id && n.data
     ? { ...n, data: { ...n.data, config, runtimePorts, pinData: pinsOnPorts(n.data.pinData, ports) } } : n))
   edges.value = edges.value.filter((e) => (e.source !== id || ports.includes(port(e.sourceHandle)))
@@ -1655,7 +1692,9 @@ async function upgradeBehavior(pluginType?: string, samples: unknown[] = []) {
     : table ? { ...data.config, pagination: list } : data.config
   const cursor = parameterExpression(data.config, 'cursor')
   if (table && cursor) config = { ...setParameterExpression(config, 'cursor'), cursor }
-  let preview = list ? 'Enable Paginate results to preserve the cursor and page output.' : ''
+  if (data.type === LOOP && version === 2) config = { ...config, mode: 'forEach' }
+  let preview = list ? 'Enable Paginate results to preserve the cursor and page output.'
+    : data.type === LOOP ? 'Keep For each and all existing batch options.' : ''
   if (mapping) {
     try {
       const { resultsJson } = await flowClient.previewMapping({ configJson: JSON.stringify(config), rowsJson: JSON.stringify(samples) })
@@ -1762,6 +1801,10 @@ function toggleNodeDisabled(id: string) {
 
 function setDisabled(selection: Node<NodeData>[], disabled: boolean) {
   if (readonly.value || !selection.length) return
+  if (disabled && selection.some(node => boundLoop(node.id))) {
+    toast.info('Switch to For each before disabling the pagination source.')
+    return
+  }
   const ids = new Set(selection.map(node => node.id))
   nodes.value = nodes.value.map(node => ids.has(node.id) && node.data
     ? { ...node, data: { ...node.data, disabled } } : node)
@@ -1790,7 +1833,12 @@ function openNodeDetails(id: string) {
   showDetails(id)
 }
 
-const beforeDelete: OnBeforeDelete<Node<NodeData>, Edge<EdgeData>> = async ({ nodes: removed }) => {
+function resetControl(id: string) {
+  nodes.value = nodes.value.map(n => n.id === id
+    ? { ...n, data: { ...n.data, config: changeMode(n.data.config, 'forEach') } } : n)
+}
+
+const beforeDelete: OnBeforeDelete<Node<NodeData>, Edge<EdgeData>> = async ({ nodes: removed, edges: wires }) => {
   if (readonly.value) return false
   const frame = removed.find(n => n.data.type === GROUP || n.data.type === LOOP)
   if (frame) {
@@ -1801,9 +1849,24 @@ const beforeDelete: OnBeforeDelete<Node<NodeData>, Edge<EdgeData>> = async ({ no
     else toast.info('Unwrap or ungroup frames before deleting a mixed selection.')
     return false
   }
-  if (preservesTrigger(triggerIds.value, removed.map(node => node.id))) return true
+  if (preservesTrigger(triggerIds.value, removed.map(node => node.id))) {
+    const affected = nodes.value.filter(n => controlled(n.data) && n.data.config.mode === 'pagination'
+      && (removed.some(step => step.id === n.data.config.source) || wires.some(e => e.source === n.id && e.sourceHandle === 'body')))
+    if (affected.length) {
+      if (!await confirm({ title: 'Remove pagination control?', message: `Switch ${affected.map(n => n.id).join(', ')} to For each and remove the source binding.`, confirmLabel: 'Remove binding' })) return false
+      if (readonly.value || affected.some(n => !nodes.value.includes(n))) return false
+    }
+    return true
+  }
   toast.info('Keep at least one trigger in the flow. Nothing was deleted.')
   return false
+}
+
+// Apply the confirmed reset with Vue Flow's deletion, in the same history entry.
+function onEdgesDeleted(removed: Edge<EdgeData>[]) {
+  for (const edge of removed) {
+    if (edge.sourceHandle === 'body' && boundLoop(edge.target)?.id === edge.source) resetControl(edge.source)
+  }
 }
 
 function onNodesDeleted(removed: Node<NodeData>[]) {
@@ -2288,6 +2351,10 @@ function executeWithEditedInput() {
 
 function updateNodePresentation(patch: Partial<Pick<NodeData, 'name' | 'pinData'>>) {
   if (readonly.value || !selectedId.value) return
+  if (patch.pinData && boundLoop(selectedId.value)) {
+    toast.info('Pin the seed before the loop instead of the pagination source.')
+    return
+  }
   nodes.value = nodes.value.map((node) => node.id === selectedId.value && node.data
     ? { ...node, data: { ...node.data, ...patch } } : node)
 }
@@ -2295,6 +2362,7 @@ function updateNodePresentation(patch: Partial<Pick<NodeData, 'name' | 'pinData'
 const managedId = ref<string>()
 const managed = computed(() => nodes.value.find(n => n.id === managedId.value))
 function pinPorts(id: string) {
+  if (boundLoop(id)) return []
   const data = nodes.value.find(n => n.id === id)?.data
   if (!data || readonly.value || auth.tenantContextStale || ['core.approval', 'core.loop', 'core.note'].includes(data.type)) return []
   return outputPorts(typeOf(id), data.config, data.settings, data.runtimePorts)
@@ -3234,6 +3302,7 @@ async function copyLocal() {
           @node-double-click="onNodeDoubleClick"
           @node-context-menu="openNodeContextMenu"
           @nodes-delete="onNodesDeleted"
+          @edges-delete="onEdgesDeleted"
           @node-drag-start="dragging = true"
           @node-drag-stop="dragStop"
           @selection-drag-start="dragging = true"

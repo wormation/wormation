@@ -12,6 +12,7 @@ pub const MAX_LOOP_DEPTH: usize = 10;
 use serde::{Deserialize, Serialize};
 
 pub mod internal_table;
+pub mod iteration;
 mod node_settings;
 pub mod state;
 pub mod workflow_git;
@@ -598,6 +599,20 @@ impl FlowDefinition {
                 }
                 if node.kind == LOOP_KIND && !node.pin_data.is_empty() {
                     return Err(invalid("Pin the step before the loop instead.".into()));
+                }
+                if node.kind == LOOP_KIND
+                    && node.behavior_version == Some(2)
+                    && let Some(control) =
+                        iteration::Control::parse(&node.config).map_err(invalid)?
+                {
+                    let first = bodies[node.id.as_str()]
+                        .first()
+                        .ok_or_else(|| invalid("Add a step to the loop body.".into()))?;
+                    if control.mode == iteration::Mode::Pagination {
+                        control
+                            .validate_source(first, &catalog.declared_output_ports(first))
+                            .map_err(invalid)?;
+                    }
                 }
                 for id in catalog.references(node) {
                     if owners.get(node.id.as_str()) != owners.get(id.as_str()) {

@@ -279,7 +279,7 @@ impl Mcp {
             _ => {
                 let registry = self.tenant_nodes(tenant_id).await?;
                 let mut nodes = registry.versioned_descriptors();
-                wormation_app::internal_tables::gate_catalog(&self.pool, &mut nodes)
+                wormation_app::flows::gate_catalog(&self.pool, &mut nodes)
                     .await
                     .map_err(app_error)?;
                 nodes.sort_by(|(a, v, _), (b, w, _)| (&a.kind, v).cmp(&(&b.kind, w)));

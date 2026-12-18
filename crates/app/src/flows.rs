@@ -8,6 +8,36 @@ use wormation_nodes::Registry;
 
 use crate::{Error, Result};
 
+const GATED: [&str; 3] = [
+    "core.mapFields",
+    wormation_engine::internal_table::KIND,
+    wormation_engine::LOOP_KIND,
+];
+
+pub async fn supports_v2(pool: &PgPool, kind: &str) -> Result<bool> {
+    Ok(!GATED.contains(&kind)
+        || wormation_db::workers::supports(pool, &format!("{kind}@2")).await?)
+}
+
+/// Keep pinned versions discoverable during rolling worker upgrades.
+pub async fn gate_catalog(
+    pool: &PgPool,
+    nodes: &mut [(wormation_nodes::NodeDescriptor, Option<u32>, bool)],
+) -> Result<Vec<&'static str>> {
+    let mut gated = vec![];
+    for kind in GATED {
+        if !supports_v2(pool, kind).await? {
+            gated.push(kind);
+        }
+    }
+    for (descriptor, version, default) in nodes {
+        if gated.contains(&descriptor.kind.as_ref()) {
+            *default = *version == Some(1);
+        }
+    }
+    Ok(gated)
+}
+
 pub async fn get(pool: &PgPool, tenant: Uuid, id: Uuid) -> Result<store::FlowRow> {
     store::get(pool, tenant, id)
         .await?
@@ -82,12 +112,12 @@ pub async fn save_or_import(
     import_draft: bool,
 ) -> Result<store::FlowRow> {
     let authority = edit.table_authority;
-    if flow.definition.nodes.iter().any(|n| {
-        matches!(
-            n.kind.as_str(),
-            "core.mapFields" | wormation_engine::internal_table::KIND
-        ) && n.behavior_version == Some(2)
-    }) {
+    if flow
+        .definition
+        .nodes
+        .iter()
+        .any(|n| GATED.contains(&n.kind.as_str()) && n.behavior_version == Some(2))
+    {
         require_capabilities(pool, flow.definition).await?;
     }
     crate::internal_tables::require_author(flow.definition, authority.access)?;
@@ -462,7 +492,7 @@ pub fn apply_versioned(
     definition: &mut FlowDefinition,
     updates: Vec<Patch>,
 ) -> Result<()> {
-    apply_edits(registry, name, definition, updates, true)
+    apply_edits(registry, name, definition, updates, &[])
 }
 
 /// MCP add_node chooses the same insertion version as catalog discovery.
@@ -473,10 +503,18 @@ pub async fn apply_for_workers(
     definition: &mut FlowDefinition,
     updates: Vec<Patch>,
 ) -> Result<()> {
-    let needs_table = registry.versioned_writes() && updates.iter().any(|edit|
-        matches!(edit, Patch::AddNode { kind, .. } if kind == wormation_engine::internal_table::KIND));
-    let ready = !needs_table || crate::internal_tables::supports_v2(pool).await?;
-    apply_edits(registry, name, definition, updates, ready)
+    let mut gated = vec![];
+    for kind in GATED {
+        if registry.versioned_writes()
+            && updates
+                .iter()
+                .any(|edit| matches!(edit, Patch::AddNode { kind:k, .. } if k == kind))
+            && !supports_v2(pool, kind).await?
+        {
+            gated.push(kind);
+        }
+    }
+    apply_edits(registry, name, definition, updates, &gated)
 }
 
 fn apply_edits(
@@ -484,7 +522,7 @@ fn apply_edits(
     name: &mut String,
     definition: &mut FlowDefinition,
     updates: Vec<Patch>,
-    tables_ready: bool,
+    gated: &[&str],
 ) -> Result<()> {
     if updates.len() > 100 {
         return Err(Error::Invalid(
@@ -528,9 +566,7 @@ fn apply_edits(
                     });
                 definition.nodes.push(Node {
                     id,
-                    behavior_version: if !tables_ready
-                        && kind == wormation_engine::internal_table::KIND
-                    {
+                    behavior_version: if gated.contains(&kind.as_str()) {
                         Some(1)
                     } else {
                         registry.insertion_version(&kind)

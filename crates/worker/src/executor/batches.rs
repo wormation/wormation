@@ -12,6 +12,7 @@ use wormation_triggers::subflow::{
 };
 
 use super::{Execution, Outcome, RUN_TIMEOUT, Step, expired, trace};
+mod controlled;
 
 impl Execution<'_> {
     pub(super) async fn execute_batches(
@@ -21,7 +22,10 @@ impl Execution<'_> {
         previous: Option<&queue::NodeState>,
         trace: &mut trace::Capture<'_>,
     ) -> anyhow::Result<Step> {
-        let inline = if node.kind == LOOP_KIND {
+        let control = subflow::control(node).map_err(anyhow::Error::msg)?;
+        let inline = if control.is_some() {
+            Some(LoopConfig::default())
+        } else if node.kind == LOOP_KIND {
             Some(LoopConfig::parse(&node.config).map_err(anyhow::Error::msg)?)
         } else {
             None
@@ -70,6 +74,21 @@ impl Execution<'_> {
         }
         if !progress.pending.is_empty() {
             anyhow::bail!("Cannot dispatch another wave while an iteration is running");
+        }
+        if let Some(control) = control {
+            return self
+                .execute_controlled(
+                    node,
+                    edges,
+                    controlled::Resume {
+                        control,
+                        progress,
+                        attempt,
+                        deadline: deadline.expect("loop deadline"),
+                    },
+                    trace,
+                )
+                .await;
         }
         if let Some(ordinal) = progress.first_failure
             && inline.is_some()
@@ -184,6 +203,7 @@ impl Execution<'_> {
                 return match subflows::dispatch_inline(
                     self.pool,
                     subflows::InlineWave {
+                        binding: None,
                         claim: self.claim,
                         tenant: self.tenant,
                         node: &node.id,

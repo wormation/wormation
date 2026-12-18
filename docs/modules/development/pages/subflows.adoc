@@ -137,6 +137,47 @@ versions and exports. For MCP, add `core.loop` with `batchSize`, `execution`
 with `from_port: "body"` to the first step, main edges between steps and
 the loop's own main port for Done. A nested loop has its own body edge.
 
+[#controlled-loops]
+=== Pagination and Condition
+
+Deploy v2-capable workers and server before upgrading a loop in a draft.
+Unversioned and v1 loops always use *For each*. Upgrading preserves the batch
+options. Choose *Pagination* or *Condition* for one seed object and a
+sequential body. Wrap the loop in *For each* for several seeds. Both modes
+stop on failure. *Load input* previews only the first eligible iteration.
+
+For *Pagination*, put the source first inside the frame. In *Select Rows*
+enable *Paginate results*. Connect `main` to the processing chain. The loop
+reads the `page` item independently, including when there are no rows. After
+the entire body succeeds, `{{ $json.hasMore }}` decides whether to continue.
+Use `{{ $json.nextCursor }}` for Internal Table `cursor` and
+`{{ $json.nextOffset }}` for SQL `offset`. Use stable, unique ordering and
+avoid modifying the source during a scan. The source reads live data.
+The first request uses its configured value. Only the next child receives the
+override. Keep the seed, filters and request settings unchanged.
+
+For HTTP or GraphQL, use a single response on `main` and bind an existing
+query parameter (`query.after`) or scalar variable (`variables.page.cursor`).
+For example, continue on `{{ $json.body.more }}` and pass
+`{{ $json.body.after }}`. A Split Out step can process the same response.
+Missing or multiple control items, repeated tokens, non-advancing offsets
+and non-boolean conditions fail the loop.
+
+For *Condition*, *While* checks the seed and each subsequent input before
+dispatch. *Until* always runs once and checks the final step's single object.
+For example, use `{{ $json.status == 'done' }}` with a delay of 5000 ms.
+An optional `nextInput` object maps that result to the next input, with
+`$run.input` referring to the original seed. Repeated polling results are valid.
+
+Set `maxIterations` (default and maximum 1000) and `pauseMs` (default 0).
+The last allowed iteration can finish successfully. *Completion summary*
+returns `iterations`, `completed: true` and, for built-in paging,
+`itemsProcessed`. *Last iteration* returns only the terminal rows, or no
+items after zero iterations. Open the iteration links to inspect child runs.
+Control data is checkpointed even with tracing disabled. A recovered worker
+resumes the saved ordinal. Use idempotency keys for external side effects
+that might be retried before a step is checkpointed.
+
 For layout only, select nodes and choose *Group nodes*. A `core.group` has
 no ports. Its `members` array lists node IDs. Collapse or move it without
 changing the wiring. *Ungroup nodes* keeps its contents.

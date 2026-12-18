@@ -1063,6 +1063,20 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     )
     .await;
     assert_eq!(switch["outputs"], json!(["0", "1", "fallback"]));
+    let descriptor = discover(
+        "describe_node_type",
+        json!({"type":"core.loop","behavior_version":2}),
+    )
+    .await;
+    for config in descriptor["configExamples"].as_array().unwrap() {
+        let resolved = discover(
+            "describe_node_type",
+            json!({"type":"core.loop","behavior_version":2,"config":config}),
+        )
+        .await;
+        assert_eq!(resolved["behaviorVersion"], 2);
+        assert_eq!(resolved["outputs"], json!(["main", "body"]));
+    }
     let merge = discover(
         "describe_node_type",
         json!({"type":"core.merge","config":{"mode":"append","inputCount":3}}),

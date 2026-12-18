@@ -1983,7 +1983,7 @@ impl Mcp {
             .trim()
             .to_lowercase();
         let mut nodes = registry.versioned_descriptors();
-        wormation_app::internal_tables::gate_catalog(&self.pool, &mut nodes)
+        wormation_app::flows::gate_catalog(&self.pool, &mut nodes)
             .await
             .map_err(app_error)?;
         nodes.retain(|(node, _, _)| {
@@ -3885,7 +3885,7 @@ impl Mcp {
         })?;
         let mut descriptor = node.descriptor().with_parameters();
         if let Some(config) = config {
-            if kind == "core.internal_table" {
+            if matches!(kind, "core.internal_table" | "core.loop") {
                 node.check_config(config)
                     .map_err(|error| ErrorData::invalid_params(error, None))?;
             }
@@ -3902,15 +3902,20 @@ impl Mcp {
         }
         output["behaviorVersion"] = json!(version.or_else(|| registry.latest(kind).map(|_| 1)));
         let mut insertion = registry.insertion_version(kind);
-        if kind == "core.internal_table"
-            && insertion == Some(2)
-            && !wormation_app::internal_tables::supports_v2(&self.pool)
+        if insertion == Some(2)
+            && !wormation_app::flows::supports_v2(&self.pool, kind)
                 .await
                 .map_err(app_error)?
         {
             insertion = Some(1);
         }
         output["insertionVersion"] = json!(insertion);
+        if kind == "core.loop" && version == Some(2) {
+            output["configExamples"] = json!([
+                {"mode":"pagination","source":"read","port":"page","target":"cursor","condition":"{{ $json.hasMore }}","nextValue":"{{ $json.nextCursor }}"},
+                {"mode":"condition","check":"until","condition":"{{ $json.status == 'done' }}","pauseMs":5000}
+            ]);
+        }
         if node.runtime_kind() == "wasm" || kind.starts_with("integration.") {
             let starter = crate::starter::build(node.as_ref(), config);
             if output.to_string().len() + starter.to_string().len() + 16 < RESPONSE_LIMIT {

@@ -14,6 +14,15 @@ pub const MAX_DYNAMIC_TARGETS: usize = 32;
 pub const MAX_BATCH_SIZE: usize = 1_000;
 pub const MAX_BATCH_ITEMS: usize = 100_000;
 pub const DEFAULT_BATCH_SIZE: usize = 100;
+pub use wormation_engine::iteration::{Check, Control, Mode, Output};
+
+pub fn control(node: &wormation_engine::Node) -> Result<Option<Control>, String> {
+    if node.kind == wormation_engine::LOOP_KIND && node.behavior_version == Some(2) {
+        Control::parse(&node.config)
+    } else {
+        Ok(None)
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Target {
