@@ -9005,6 +9005,7 @@ dependencies = [
  "uuid",
  "wormation-ai",
  "wormation-credentials",
+ "wormation-db",
  "wormation-engine",
  "wormation-expr",
  "wormation-observability",

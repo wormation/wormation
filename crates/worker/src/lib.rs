@@ -8,6 +8,8 @@ mod graphql;
 mod keys;
 mod managed;
 mod marketplace;
+#[cfg(test)]
+mod pause_tests;
 mod registration;
 mod remote_directories;
 
@@ -346,6 +348,7 @@ async fn run(config: Config, shutdown: CancellationToken) -> anyhow::Result<()> 
 
     tracing::info!(%worker_id, version = env!("CARGO_PKG_VERSION"), build_commit = option_env!("WORMATION_COMPILED_COMMIT"), concurrency = config.concurrency, "worker started");
     let registration_shutdown = CancellationToken::new();
+    let claims = registration::Claims::default();
     let registration = tokio::spawn(registration::report(
         pool.clone(),
         instance_id,
@@ -361,12 +364,14 @@ async fn run(config: Config, shutdown: CancellationToken) -> anyhow::Result<()> 
             capabilities.push(wormation_engine::PIN_INPUT_CAPABILITY.into());
             capabilities
         },
+        claims.clone(),
     ));
 
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(config.concurrency));
     let slot_finished = std::sync::Arc::new(tokio::sync::Notify::new());
     let poll = Duration::from_secs(config.poll_secs);
     let mut next_recovery = tokio::time::Instant::now();
+    let mut next_preflight = tokio::time::Instant::now();
     'worker: loop {
         if tokio::time::Instant::now() >= next_recovery {
             if !runtime.matches(&pool).await.unwrap_or(false) {
@@ -392,6 +397,24 @@ async fn run(config: Config, shutdown: CancellationToken) -> anyhow::Result<()> 
             }
         }
 
+        // A hint only: the ownership transaction rechecks under shared locks.
+        // Ignore broker wakes while paused, including when a peer is active.
+        // Postgres already checks before dispatch_next_run in the same SQL
+        // statement. Coalesce its extra reads during a burst of notifications.
+        if backend.kind() != wormation_queue::Kind::Postgres
+            || tokio::time::Instant::now() >= next_preflight
+        {
+            if !wormation_db::workers::eligible(&pool, instance_id)
+                .await
+                .unwrap_or(false)
+            {
+                tokio::select! {
+                    _=shutdown.cancelled()=>break,
+                    _=tokio::time::sleep(Duration::from_secs(1))=>continue,
+                }
+            }
+            next_preflight = tokio::time::Instant::now() + Duration::from_secs(1);
+        }
         // Drain the queue while there is capacity and work.
         loop {
             if tokio::time::Instant::now() >= next_recovery {
@@ -406,7 +429,7 @@ async fn run(config: Config, shutdown: CancellationToken) -> anyhow::Result<()> 
             let timer = observability::metrics::CLAIM_DURATION
                 .with_label_values(&[backend.kind().name()])
                 .start_timer();
-            let result = backend.claim_next(&worker_id).await;
+            let result = backend.claim_next(instance_id).await;
             timer.observe_duration();
             let run = match result {
                 Ok(Some(run)) => run,
@@ -416,6 +439,7 @@ async fn run(config: Config, shutdown: CancellationToken) -> anyhow::Result<()> 
                     break;
                 }
             };
+            let outstanding = claims.track();
             let (pool, registry) = (pool.clone(), registry.clone());
             let plugins = plugins.clone();
             let credential_key = credential_key.clone();
@@ -460,6 +484,7 @@ async fn run(config: Config, shutdown: CancellationToken) -> anyhow::Result<()> 
                             tracing::warn!(run_id=%claim.id,"lease release failed");
                         }
                     }
+                    drop(outstanding);
                     drop(permit);
                     slot_finished.notify_one();
                 }

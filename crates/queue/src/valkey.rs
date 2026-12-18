@@ -70,10 +70,10 @@ impl Valkey {
         }
         Ok(this)
     }
-    async fn release(&self, id: Uuid) -> Result<()> {
+    async fn release(&self, id: Uuid, retry: bool) -> Result<()> {
         self.script
             .key(&self.prefix)
-            .arg("release")
+            .arg(if retry { "return" } else { "release" })
             .arg(id.to_string())
             .invoke_async::<()>(&mut self.conn.clone())
             .await
@@ -107,7 +107,7 @@ impl QueueBackend for Valkey {
             .await
             .map_err(unavailable)
     }
-    async fn claim_next(&self, worker: &str) -> Result<Option<ClaimedRun>> {
+    async fn claim_next(&self, worker: Uuid) -> Result<Option<ClaimedRun>> {
         for _ in 0..32 {
             let id = Uuid::new_v4();
             let raw: Option<Vec<u8>> = self
@@ -122,13 +122,20 @@ impl QueueBackend for Valkey {
             let Some(raw) = raw else { return Ok(None) };
             let e: DispatchEnvelope = serde_json::from_slice(&raw)?;
             let mut tx = self.pool.begin().await?;
-            let run = queue::claim_by_id(&mut tx, worker, e.tenant_id, e.run_id).await?;
+            let run = match queue::claim_by_id(&mut tx, worker, e.tenant_id, e.run_id).await {
+                Err(wormation_db::DbError::DispatchBlocked) => {
+                    tx.rollback().await?;
+                    self.release(id, true).await?;
+                    return Ok(None);
+                }
+                result => result?,
+            };
             tx.commit().await?;
             if let Some(run) = run {
                 self.leases.lock().await.insert((run.id, run.attempts), id);
                 return Ok(Some(run));
             }
-            self.release(id).await?;
+            self.release(id, false).await?;
         }
         Ok(None)
     }
@@ -156,7 +163,7 @@ impl QueueBackend for Valkey {
     async fn ack(&self, claim: Claim) -> Result<()> {
         let lease = self.leases.lock().await.remove(&(claim.id, claim.attempt));
         if let Some(id) = lease {
-            self.release(id).await?;
+            self.release(id, false).await?;
         }
         Ok(())
     }

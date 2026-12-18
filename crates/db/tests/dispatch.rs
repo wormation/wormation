@@ -188,6 +188,153 @@ async fn enqueue(pool: &PgPool, tenant: Uuid, flow: Uuid, start: queue::Start<'_
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn pause_fences_ownership_and_preserves_earlier_claims(pool: PgPool) {
+    use wormation_db::workers::{self, ControlResult::*, set_pause};
+    let first = Uuid::new_v4();
+    let second = Uuid::new_v4();
+    let report = |instance_id, claims| {
+        workers::report(
+            &pool,
+            workers::Report {
+                instance_id,
+                worker_id: "runner",
+                version: "test",
+                build_commit: None,
+                credential_key_id: "",
+                backends: None,
+                claims: Some(claims),
+            },
+        )
+    };
+    assert_eq!(set_pause(&pool, None, true, false).await.unwrap(), Applied);
+    let other = Uuid::new_v4();
+    sqlx::query("INSERT INTO tenants (id, slug, name) VALUES ($1,'other','Other')")
+        .bind(other)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut ids = Vec::new();
+    for tenant in [DEFAULT_TENANT_ID, other] {
+        let flow = flow(&pool, tenant, "paused", None).await;
+        ids.push(
+            enqueue(
+                &pool,
+                tenant,
+                flow,
+                queue::Start::new("start", queue::RunMode::Manual),
+            )
+            .await,
+        );
+    }
+    report(first, 0).await.unwrap();
+    assert!(queue::claim_next(&pool, first).await.unwrap().is_none());
+    for _ in 0..2 {
+        assert_eq!(
+            set_pause(&pool, Some(first), true, false).await.unwrap(),
+            Applied
+        );
+    }
+    report(second, 0).await.unwrap();
+    assert_eq!(
+        set_pause(&pool, Some(first), false, false).await.unwrap(),
+        GlobalPause
+    );
+    assert_eq!(set_pause(&pool, None, false, false).await.unwrap(), Applied);
+    report(first, 0).await.unwrap();
+    assert!(queue::claim_next(&pool, first).await.unwrap().is_none());
+    // A native claim whose statement snapshot predates the pause must
+    // re-read the singleton after waiting for the writer.
+    let mut writer = pool.begin().await.unwrap();
+    sqlx::query("UPDATE workflow_dispatch_control SET paused=true")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    let racing = queue::claim_next(&pool, second);
+    tokio::pin!(racing);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut racing)
+            .await
+            .is_err()
+    );
+    writer.commit().await.unwrap();
+    assert!(racing.await.unwrap().is_none());
+    assert_eq!(set_pause(&pool, None, false, false).await.unwrap(), Applied);
+    assert!(
+        queue::claim_next(&pool, Uuid::new_v4())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let mut tx = pool.begin().await.unwrap();
+    let claimed = queue::claim_by_id(&mut tx, second, DEFAULT_TENANT_ID, ids[0])
+        .await
+        .unwrap()
+        .unwrap();
+    let pause = set_pause(&pool, Some(second), true, false);
+    tokio::pin!(pause);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut pause)
+            .await
+            .is_err()
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(pause.await.unwrap(), Applied);
+    report(second, 1).await.unwrap();
+    let (global, count, rows) = workers::directory(&pool).await.unwrap();
+    assert!(!global);
+    assert_eq!(count, 2);
+    assert!(rows.iter().any(|w| w.instance_id == second
+        && w.online
+        && w.outstanding_claims == 1
+        && !w.report_stale));
+    queue::heartbeat(&pool, claimed.claim()).await.unwrap();
+    queue::finish(&pool, claimed.claim(), RunStatus::Succeeded, None)
+        .await
+        .unwrap();
+    report(second, 0).await.unwrap();
+    assert!(queue::claim_next(&pool, second).await.unwrap().is_none());
+    assert_eq!(set_pause(&pool, None, true, false).await.unwrap(), Applied);
+    assert_eq!(set_pause(&pool, None, false, true).await.unwrap(), Applied);
+    let run = queue::claim_next(&pool, first).await.unwrap().unwrap();
+    assert_eq!((run.id, run.attempts), (ids[1], 1));
+    assert_eq!(workers::directory(&pool).await.unwrap().1, 0);
+    assert_eq!(
+        set_pause(&pool, Some(first), true, false).await.unwrap(),
+        Applied
+    );
+    workers::stop(&pool, first).await.unwrap();
+    assert_eq!(
+        set_pause(&pool, Some(first), true, false).await.unwrap(),
+        Offline
+    );
+    assert_eq!(
+        set_pause(&pool, Some(Uuid::new_v4()), true, false)
+            .await
+            .unwrap(),
+        Unknown
+    );
+    sqlx::query("UPDATE worker_registrations SET last_seen_at=now()-interval '25 hours' WHERE instance_id=$1")
+        .bind(first).execute(&pool).await.unwrap();
+    workers::prune(&pool).await.unwrap();
+    assert_eq!(workers::directory(&pool).await.unwrap().1, 0);
+    assert!(!workers::eligible(&pool, first).await.unwrap());
+    report(first, 0).await.unwrap();
+    assert!(workers::eligible(&pool, first).await.unwrap());
+    workers::heartbeat(&pool, Uuid::new_v4(), "legacy", "old", None, "", None)
+        .await
+        .unwrap();
+    assert_eq!(
+        set_pause(&pool, None, true, false).await.unwrap(),
+        Unsupported
+    );
+    assert_eq!(
+        set_pause(&pool, Some(second), true, false).await.unwrap(),
+        Unsupported
+    );
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn existing_concurrency_limits_cannot_order_distinct_events_by_customer(pool: PgPool) {
     let tenant = DEFAULT_TENANT_ID;
     for limit in [None, Some(1)] {

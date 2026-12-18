@@ -5,10 +5,13 @@ use wormation_db::{
     DEFAULT_TENANT_ID as TENANT, PgPool, RunStatus, Uuid, approvals, flows,
     queue::{self, RunMode, Start},
     retention::FlowSettings,
-    subflows, users,
+    subflows, users, workers,
 };
 use wormation_engine::FlowDefinition;
 use wormation_queue::{Config, Kind, Runtime};
+
+const WORKER: Uuid = Uuid::from_u128(262);
+const PEER: Uuid = Uuid::from_u128(263);
 
 #[derive(Parser)]
 struct Options {
@@ -57,7 +60,7 @@ async fn enqueue(pool: &PgPool, flow: Uuid, mode: RunMode) -> Uuid {
 async fn next(runtime: &Runtime) -> queue::ClaimedRun {
     tokio::time::timeout(Duration::from_secs(12), async {
         loop {
-            if let Some(run) = runtime.queue.claim_next("conformance").await.unwrap() {
+            if let Some(run) = runtime.queue.claim_next(WORKER).await.unwrap() {
                 return run;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -74,6 +77,22 @@ async fn finish(pool: &PgPool, runtime: &Runtime, run: queue::ClaimedRun) {
 }
 
 async fn matrix(pool: PgPool, kind: &str) {
+    for instance_id in [WORKER, PEER] {
+        workers::report(
+            &pool,
+            workers::Report {
+                instance_id,
+                worker_id: "same",
+                version: "test",
+                build_commit: None,
+                credential_key_id: "",
+                backends: None,
+                claims: Some(0),
+            },
+        )
+        .await
+        .unwrap();
+    }
     let prefix = Uuid::new_v4().simple().to_string();
     let config = Options::parse_from([
         "test",
@@ -130,12 +149,77 @@ async fn matrix(pool: PgPool, kind: &str) {
             0
         );
     }
+    // Simulate a pause between the preflight and broker delivery. The peer
+    // must receive the original manual run even if a reservation was taken.
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM run_dispatch_outbox WHERE run_id=$1)",
+        )
+        .bind(manual)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // Hold the writer across reservation/fetch. Observe the actual lock wait
+    // before allowing the setter to commit, even on a slow broker.
+    let mut writer = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE workflow_dispatch_control IN EXCLUSIVE MODE")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE worker_registrations SET individually_paused=true WHERE instance_id=$1")
+        .bind(PEER)
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    let queue = runtime.queue.clone();
+    let pool_for_probe = pool.clone();
+    let contender = tokio::spawn(async move {
+        loop {
+            assert!(queue.claim_next(PEER).await.unwrap().is_none());
+            // Only the first blocked delivery matters. Empty broker probes
+            // can precede it when another partition is selected.
+            if !workers::eligible(&pool_for_probe, PEER).await.unwrap() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM pg_locks
+            WHERE relation='workflow_dispatch_control'::regclass AND NOT granted
+              AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))",
+        )
+        .fetch_one(&mut *writer)
+        .await
+        .unwrap()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    writer.commit().await.unwrap();
+    contender.await.unwrap();
     let run = next(&runtime).await;
+    assert_eq!(run.attempts, 1);
+    assert_eq!(
+        workers::set_pause(&pool, Some(PEER), false, false)
+            .await
+            .unwrap(),
+        workers::ControlResult::Applied
+    );
     assert_eq!(run.id, manual);
     let mut contenders = tokio::task::JoinSet::new();
     for _ in 0..8 {
         let queue = runtime.queue.clone();
-        contenders.spawn(async move { queue.claim_next("other").await.unwrap() });
+        contenders.spawn(async move { queue.claim_next(PEER).await.unwrap() });
     }
     while let Some(r) = contenders.join_next().await {
         assert!(r.unwrap().is_none());
@@ -151,7 +235,7 @@ async fn matrix(pool: PgPool, kind: &str) {
         assert_eq!(run.id, expected);
         let mut tx = pool.begin().await.unwrap();
         assert!(
-            queue::claim_by_id(&mut tx, "duplicate", TENANT, expected)
+            queue::claim_by_id(&mut tx, PEER, TENANT, expected)
                 .await
                 .unwrap()
                 .is_none()
@@ -174,10 +258,46 @@ async fn matrix(pool: PgPool, kind: &str) {
         .await
         .unwrap();
     runtime.queue.ack(claimed.claim()).await.unwrap();
+    assert_eq!(
+        workers::set_pause(&pool, None, true, false).await.unwrap(),
+        workers::ControlResult::Applied
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(runtime.queue.claim_next(WORKER).await.unwrap().is_none());
+    assert_eq!(
+        workers::set_pause(&pool, None, false, false).await.unwrap(),
+        workers::ControlResult::Applied
+    );
     let resumed = next(&runtime).await;
     assert_eq!(resumed.id, delayed);
+    assert_eq!(resumed.attempts, claimed.attempts + 1);
     assert!(chrono::Utc::now() >= due);
-    finish(&pool, &runtime, resumed).await;
+    queue::node_started(&pool, resumed.claim(), "retry")
+        .await
+        .unwrap();
+    queue::node_delayed(
+        &pool,
+        resumed.claim(),
+        "retry",
+        chrono::Utc::now(),
+        Some("retry"),
+        true,
+    )
+    .await
+    .unwrap();
+    runtime.queue.ack(resumed.claim()).await.unwrap();
+    assert_eq!(
+        workers::set_pause(&pool, None, true, false).await.unwrap(),
+        workers::ControlResult::Applied
+    );
+    assert!(runtime.queue.claim_next(WORKER).await.unwrap().is_none());
+    assert_eq!(
+        workers::set_pause(&pool, None, false, false).await.unwrap(),
+        workers::ControlResult::Applied
+    );
+    let retry = next(&runtime).await;
+    assert_eq!((retry.id, retry.attempts), (delayed, resumed.attempts + 1));
+    finish(&pool, &runtime, retry).await;
 
     // Lose the worker without calling ack. PostgreSQL must refuse late writes
     // from the orphan after the next worker obtains a new attempt.
@@ -200,10 +320,19 @@ async fn matrix(pool: PgPool, kind: &str) {
         assert_eq!(runtime.queue.recover_stale(60, 3).await.unwrap(), 0);
         tokio::time::sleep(Duration::from_secs(11)).await;
     }
+    assert_eq!(
+        workers::set_pause(&pool, None, true, false).await.unwrap(),
+        workers::ControlResult::Applied
+    );
     assert_eq!(runtime.queue.recover_stale(60, 3).await.unwrap(), 1);
+    assert!(runtime.queue.claim_next(WORKER).await.unwrap().is_none());
+    assert_eq!(
+        workers::set_pause(&pool, None, false, true).await.unwrap(),
+        workers::ControlResult::Applied
+    );
     let winner = next(&runtime).await;
     assert_eq!(winner.id, lost);
-    assert!(winner.attempts > orphan.attempts);
+    assert_eq!(winner.attempts, orphan.attempts + 1);
     let stale_output = queue::PortOutput {
         port: "main",
         items_json: r#"[{"late":true}]"#,
@@ -367,7 +496,7 @@ async fn concurrent_caps(pool: &PgPool, runtime: &Runtime) {
     let mut slots = tokio::task::JoinSet::new();
     for _ in 0..8 {
         let queue = runtime.queue.clone();
-        slots.spawn(async move { queue.claim_next("contender").await.unwrap() });
+        slots.spawn(async move { queue.claim_next(PEER).await.unwrap() });
     }
     while let Some(result) = slots.join_next().await {
         if let Some(run) = result.unwrap() {
@@ -379,14 +508,7 @@ async fn concurrent_caps(pool: &PgPool, runtime: &Runtime) {
         running.push(next(runtime).await);
     }
     assert!(running.iter().filter(|r| r.flow_id == restricted).count() <= 1);
-    assert!(
-        runtime
-            .queue
-            .claim_next("above-cap")
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(runtime.queue.claim_next(PEER).await.unwrap().is_none());
     for run in running {
         assert!(ids.remove(&run.id));
         finish(pool, runtime, run).await;

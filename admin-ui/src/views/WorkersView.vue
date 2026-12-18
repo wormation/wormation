@@ -7,10 +7,18 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { WorkerBackendStatus, WorkerCredentialKeyStatus, type WorkerRegistration } from '@/gen/wormation/v1/system_pb'
+import { useConfirm } from '@/composables/useConfirm'
+import { WorkerBackendStatus, WorkerCredentialKeyStatus, type ListWorkersResponse, type WorkerRegistration } from '@/gen/wormation/v1/system_pb'
 
 const controller = new AbortController()
-const workers = ref<WorkerRegistration[]>()
+const directory = ref<ListWorkersResponse>()
+const workers = computed(() => directory.value?.workers)
+const incompatible = computed(() => workers.value?.some(w => w.online && !w.pauseSupported))
+const confirm = useConfirm()
+const changing = ref(false)
+const mutationError = ref('')
+const options = { signal: controller.signal, timeoutMs: 8_000 }
+let refresh: ReturnType<typeof setInterval>
 const error = ref('')
 const loading = ref(false)
 
@@ -34,11 +42,7 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const response = await systemClient.listWorkers({}, {
-      signal: controller.signal,
-      timeoutMs: 8_000,
-    })
-    workers.value = response.workers
+    directory.value = await systemClient.listWorkers({}, options)
   } catch (failure) {
     if (!controller.signal.aborted) error.value = errorMessage(failure)
   } finally {
@@ -46,12 +50,61 @@ async function load() {
   }
 }
 
-onMounted(load)
-onUnmounted(() => controller.abort())
+function processing(worker: WorkerRegistration) {
+  if (!worker.pauseSupported) return 'Unsupported'
+  if (!directory.value?.globallyPaused && !worker.individuallyPaused) return 'Enabled'
+  if (worker.reportStale && !worker.outstandingClaims) return 'Awaiting report'
+  return worker.outstandingClaims ? `Draining (${worker.outstandingClaims})` : 'Paused'
+}
+
+async function change(action: () => Promise<unknown>) {
+  changing.value = true
+  mutationError.value = ''
+  try {
+    await action()
+  } catch (failure) {
+    mutationError.value = errorMessage(failure)
+  } finally {
+    await load()
+    changing.value = false
+  }
+}
+
+function toggle(worker: WorkerRegistration) {
+  return change(() => systemClient.setWorkerPause({
+    instanceId: worker.instanceId, paused: !worker.individuallyPaused,
+  }, options))
+}
+
+async function bulk(action: 'Pause all' | 'Resume all' | 'End global pause only') {
+  const paused = action === 'Pause all'
+  const clearIndividual = action === 'Resume all'
+  const count = directory.value?.individualPauses ?? 0
+  const message = paused
+    ? 'Stop new workflow claims across all tenants. Claimed runs can still start or finish. New runs can queue, the backlog may grow and callers may time out. Parents waiting for queued children may need a resume.'
+    : `${clearIndividual ? 'Clear' : 'Keep'} ${count} individual pause${count === 1 ? '' : 's'}. Eligible workers can pick up queued runs immediately.`
+  changing.value = true
+  if (!await confirm({ title: `${action}?`, message, confirmLabel: action }) || controller.signal.aborted) {
+    changing.value = false
+    return
+  }
+  await change(() => systemClient.setInstallationPause({ paused, clearIndividual }, options))
+}
+
+onMounted(() => {
+  void load()
+  refresh = setInterval(() => {
+    if (!changing.value && directory.value?.pauseControls) void load()
+  }, 5000)
+})
+onUnmounted(() => {
+  clearInterval(refresh)
+  controller.abort()
+})
 </script>
 
 <template>
-  <section class="mx-auto max-w-5xl space-y-5 p-5">
+  <section class="mx-auto max-w-7xl space-y-5 p-5">
     <header class="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h1 class="text-2xl font-semibold">
@@ -65,21 +118,72 @@ onUnmounted(() => controller.abort())
       <Button
         size="sm"
         variant="outline"
-        :disabled="loading"
-        @click="load"
+        :disabled="loading || changing"
+        @click="mutationError = ''; load()"
       >
         <RefreshCw aria-hidden="true" />
         Refresh
       </Button>
     </header>
+    <Alert
+      v-if="mutationError"
+      variant="destructive"
+    >
+      <TriangleAlert aria-hidden="true" />
+      <AlertDescription>Could not change workflow processing. {{ mutationError }}</AlertDescription>
+    </Alert>
 
     <Alert
       v-if="error"
       variant="destructive"
     >
       <TriangleAlert aria-hidden="true" />
-      <AlertDescription>Could not load worker registrations. {{ error }}</AlertDescription>
+      <AlertDescription>Could not load worker registrations. Displayed reports may be stale. {{ error }}</AlertDescription>
     </Alert>
+    <div
+      v-if="directory?.pauseControls"
+      class="space-y-2 rounded-lg border p-4 text-sm"
+    >
+      <div class="flex flex-wrap items-center gap-2">
+        <strong class="mr-auto">Global pause: {{ directory.globallyPaused ? 'On' : 'Off' }}</strong>
+        <Button
+          v-if="!directory.globallyPaused"
+          size="sm"
+          variant="outline"
+          :disabled="changing || loading || !!error || incompatible"
+          @click="bulk('Pause all')"
+        >
+          Pause all
+        </Button>
+        <Button
+          v-if="directory.globallyPaused && directory.individualPauses"
+          size="sm"
+          variant="outline"
+          :disabled="changing || loading || !!error"
+          @click="bulk('End global pause only')"
+        >
+          End global pause only
+        </Button>
+        <Button
+          v-if="directory.globallyPaused || directory.individualPauses"
+          size="sm"
+          :disabled="changing || loading || !!error"
+          @click="bulk('Resume all')"
+        >
+          Resume all
+        </Button>
+      </div>
+      <p v-if="directory.globallyPaused">
+        End the global pause before resuming an individual worker. New runs may accumulate across all tenants.
+      </p>
+      <p
+        v-if="incompatible"
+        role="alert"
+        class="text-destructive"
+      >
+        Some online workers cannot enforce pauses. Upgrade all workers before pausing.
+      </p>
+    </div>
     <Alert
       v-if="mixedBuilds"
       class="border-warning/40 bg-warning/10"
@@ -105,7 +209,7 @@ onUnmounted(() => controller.abort())
     </p>
     <template v-if="workers?.length">
       <div class="overflow-hidden rounded-lg border">
-        <Table class="table-fixed whitespace-normal">
+        <Table class="min-w-[960px] whitespace-normal">
           <caption class="sr-only">
             Registered workers
           </caption>
@@ -113,25 +217,31 @@ onUnmounted(() => controller.abort())
             <TableRow>
               <TableHead
                 scope="col"
-                class="w-[27%]"
+                class="w-[20%]"
               >
                 Worker ID
               </TableHead>
               <TableHead
                 scope="col"
-                class="w-[16%]"
+                class="w-[12%]"
               >
                 Version
               </TableHead>
               <TableHead
                 scope="col"
-                class="w-[13%]"
+                class="w-[10%]"
               >
                 Status
               </TableHead>
               <TableHead
+                v-if="directory?.pauseControls"
                 scope="col"
-                class="w-[24%] whitespace-normal"
+              >
+                Workflow claims
+              </TableHead>
+              <TableHead
+                scope="col"
+                class="w-[15%] whitespace-normal"
               >
                 Credential key
               </TableHead>
@@ -181,6 +291,35 @@ onUnmounted(() => controller.abort())
                   />
                   {{ worker.online ? 'Online' : 'Offline' }}
                 </Badge>
+              </TableCell>
+              <TableCell
+                v-if="directory?.pauseControls"
+                class="space-y-1 text-xs"
+              >
+                <div class="font-medium">
+                  {{ processing(worker) }}
+                </div>
+                <div
+                  v-if="worker.pauseSupported"
+                  class="text-muted-foreground"
+                >
+                  {{ [directory.globallyPaused && 'Global', worker.individuallyPaused && 'Individual'].filter(Boolean).join(' + ') }}
+                </div>
+                <div
+                  v-if="worker.reportStale"
+                  class="text-muted-foreground"
+                >
+                  Stale report
+                </div>
+                <Button
+                  v-if="worker.online && worker.pauseSupported"
+                  size="sm"
+                  variant="outline"
+                  :disabled="changing || loading || !!error || (worker.individuallyPaused ? directory.globallyPaused : incompatible)"
+                  @click="toggle(worker)"
+                >
+                  {{ worker.individuallyPaused ? 'Resume' : 'Pause' }}
+                </Button>
               </TableCell>
               <TableCell class="align-middle whitespace-normal">
                 <Badge

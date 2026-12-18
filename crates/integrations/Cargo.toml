@@ -53,6 +53,7 @@ tracing.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+wormation-db = { workspace = true, features = ["claim-fixtures"] }
 tracing-subscriber.workspace = true
 axum.workspace = true
 rand.workspace = true

@@ -179,7 +179,10 @@ pub async fn enqueue<'e>(
 
 macro_rules! claim_sql {
     ($predicate:literal) => {
-        concat!("UPDATE runs SET status = 'running', worker_id = $1, attempts = attempts + 1,
+        claim_sql!("", "$1", $predicate)
+    };
+    ($prefix:literal, $label:literal, $predicate:literal) => {
+        concat!($prefix,"UPDATE runs SET status = 'running', worker_id = ",$label,", attempts = attempts + 1,
                 started_at = coalesce(started_at, now()), heartbeat_at = now(),
                 run_after = least(run_after, now()),
                 awaiting_node = NULL, awaiting_attempt = NULL
@@ -194,12 +197,40 @@ macro_rules! claim_sql {
     };
 }
 
-/// Claims the highest-priority runnable job of a tenant under its limits.
-pub async fn claim_next(pool: &PgPool, worker_id: &str) -> Result<Option<ClaimedRun>> {
-    let run: Option<ClaimedRun> = sqlx::query_as(claim_sql!("id = (SELECT dispatch_next_run())"))
-        .bind(worker_id)
-        .fetch_optional(pool)
-        .await?;
+pub enum Claimant {
+    Instance(Uuid),
+    // Legacy execution fixtures simulate pre-registration workers (including
+    // the cutover tests). No string-based entry point in production builds.
+    #[cfg(feature = "claim-fixtures")]
+    Fixture(String),
+}
+impl From<Uuid> for Claimant {
+    fn from(id: Uuid) -> Self {
+        Self::Instance(id)
+    }
+}
+#[cfg(feature = "claim-fixtures")]
+impl From<&str> for Claimant {
+    fn from(label: &str) -> Self {
+        Self::Fixture(label.to_owned())
+    }
+}
+
+/// Keep the default hot path a single statement, including the shared locks.
+pub async fn claim_next(pool: &PgPool, worker: impl Into<Claimant>) -> Result<Option<ClaimedRun>> {
+    let query = match worker.into() {
+        Claimant::Instance(id) => sqlx::query_as(claim_sql!(
+            "WITH claimant AS MATERIALIZED (SELECT lock_workflow_worker($1) AS label) ",
+            "(SELECT label FROM claimant)",
+            "id = (SELECT dispatch_next_run() FROM claimant WHERE label IS NOT NULL)"
+        ))
+        .bind(id),
+        #[cfg(feature = "claim-fixtures")]
+        Claimant::Fixture(label) => {
+            sqlx::query_as(claim_sql!("id = (SELECT dispatch_next_run())")).bind(label)
+        }
+    };
+    let run: Option<ClaimedRun> = query.fetch_optional(pool).await?;
     if let Some(run) = &run {
         metrics::queue_wait(run.queue_wait_seconds);
     }
@@ -210,10 +241,21 @@ pub async fn claim_next(pool: &PgPool, worker_id: &str) -> Result<Option<Claimed
 /// and read counts in a fresh statement after taking the advisory lock.
 pub async fn claim_by_id(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    worker: &str,
+    worker: impl Into<Claimant>,
     tenant: Uuid,
     id: Uuid,
 ) -> Result<Option<ClaimedRun>> {
+    let worker: String = match worker.into() {
+        Claimant::Instance(instance) => {
+            sqlx::query_scalar::<_, Option<String>>("SELECT lock_workflow_worker($1)")
+                .bind(instance)
+                .fetch_one(&mut **tx)
+                .await?
+                .ok_or(crate::DbError::DispatchBlocked)?
+        }
+        #[cfg(feature = "claim-fixtures")]
+        Claimant::Fixture(label) => label,
+    };
     let caps: Option<(Uuid,Option<i32>,Option<i32>)> = sqlx::query_as(
         "SELECT r.flow_id, t.max_concurrent_runs,
                 (coalesce(p.settings,f.settings)->>'max_concurrent_runs')::integer

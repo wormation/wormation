@@ -25,6 +25,54 @@ pub struct SystemApi {
 }
 
 impl SystemApi {
+    async fn control<T>(
+        &self,
+        req: &Request<T>,
+        target: Option<&str>,
+        paused: bool,
+        clear: bool,
+    ) -> Result<(), Status> {
+        let principal = auth::principal(req)?;
+        let result = async {
+            if !auth::installation_admin(principal) {
+                return Err(Status::permission_denied(
+                    "installation administrator required",
+                ));
+            }
+            if paused && clear {
+                return Err(Status::invalid_argument(
+                    "clear individual pauses only on resume",
+                ));
+            }
+            let instance = target
+                .map(wormation_db::Uuid::parse_str)
+                .transpose()
+                .map_err(|_| Status::invalid_argument("invalid worker instance ID"))?;
+            use workers::ControlResult::*;
+            match workers::set_pause(&self.pool, instance, paused, clear)
+                .await
+                .map_err(db_err)?
+            {
+                Applied => Ok(()),
+                Unknown => Err(Status::not_found("unknown worker instance")),
+                Offline => Err(Status::failed_precondition("worker is offline")),
+                Unsupported => Err(Status::failed_precondition(
+                    "upgrade all online workers before pausing",
+                )),
+                GlobalPause => Err(Status::failed_precondition("end the global pause first")),
+            }
+        }
+        .await;
+        tracing::info!(
+            actor = ?principal.user_id,
+            target = ?target.unwrap_or("installation").chars().take(64).collect::<String>(),
+            paused, clear_individual = clear,
+            result = ?result.as_ref().err().map(Status::code).unwrap_or(tonic::Code::Ok),
+            "workflow dispatch control"
+        );
+        result
+    }
+
     pub fn new(
         pool: PgPool,
         credential_key: Option<&wormation_credentials::SealKey>,
@@ -40,6 +88,9 @@ impl SystemApi {
         }
     }
 }
+
+#[cfg(test)]
+mod pause_tests;
 
 #[tonic::async_trait]
 impl SystemService for SystemApi {
@@ -114,6 +165,34 @@ impl SystemService for SystemApi {
         Ok(Response::new(crate::changelog::response().clone()))
     }
 
+    async fn set_worker_pause(
+        &self,
+        req: Request<pb::SetWorkerPauseRequest>,
+    ) -> Result<Response<pb::SetWorkerPauseResponse>, Status> {
+        self.control(
+            &req,
+            Some(&req.get_ref().instance_id),
+            req.get_ref().paused,
+            false,
+        )
+        .await?;
+        Ok(Response::new(pb::SetWorkerPauseResponse {}))
+    }
+
+    async fn set_installation_pause(
+        &self,
+        req: Request<pb::SetInstallationPauseRequest>,
+    ) -> Result<Response<pb::SetInstallationPauseResponse>, Status> {
+        self.control(
+            &req,
+            None,
+            req.get_ref().paused,
+            req.get_ref().clear_individual,
+        )
+        .await?;
+        Ok(Response::new(pb::SetInstallationPauseResponse {}))
+    }
+
     async fn list_workers(
         &self,
         req: Request<pb::ListWorkersRequest>,
@@ -127,11 +206,15 @@ impl SystemService for SystemApi {
             .fetch_one(&self.pool)
             .await
             .map_err(|e| db_err(e.into()))?;
-        let workers = workers::list(&self.pool)
-            .await
-            .map_err(db_err)?
+        let (globally_paused, individual_pauses, rows) =
+            workers::directory(&self.pool).await.map_err(db_err)?;
+        let workers = rows
             .into_iter()
             .map(|worker| pb::WorkerRegistration {
+                pause_supported: worker.pause_supported,
+                individually_paused: worker.individually_paused,
+                outstanding_claims: worker.outstanding_claims,
+                report_stale: worker.report_stale,
                 backend_status: match (&worker.queue_backend, &worker.execution_store) {
                     (Some(q), Some(s)) if q == &expected && s == "postgres" => {
                         pb::WorkerBackendStatus::MatchesServer
@@ -153,7 +236,12 @@ impl SystemService for SystemApi {
                 ) as i32,
             })
             .collect();
-        Ok(Response::new(pb::ListWorkersResponse { workers }))
+        Ok(Response::new(pb::ListWorkersResponse {
+            workers,
+            globally_paused,
+            individual_pauses,
+            pause_controls: true,
+        }))
     }
 
     async fn list_deployment_environment(

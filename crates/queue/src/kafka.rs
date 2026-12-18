@@ -238,7 +238,7 @@ impl Kafka {
         Ok(())
     }
 
-    async fn take(&self, worker: &str) -> Result<Option<ClaimedRun>> {
+    async fn take(&self, worker: Uuid) -> Result<Option<ClaimedRun>> {
         // A short lease covers just a fetch, never execution. Serialize the
         // generation check and the durable handoff in the same DB transaction.
         let lease:Option<(String,i32,i64,i64)>=sqlx::query_as(
@@ -279,16 +279,23 @@ impl Kafka {
         let mut next = offset;
         let mut tx = self.pool.begin().await?;
         let mut run = None;
+        let mut locked = false;
         for row in rows {
-            next = row.offset + 1;
             let raw = row.record.value.unwrap_or_default();
             match serde_json::from_slice::<DispatchEnvelope>(&raw) {
                 Ok(e) => {
-                    run = queue::claim_by_id(&mut tx, worker, e.tenant_id, e.run_id).await?;
+                    run = match queue::claim_by_id(&mut tx, worker, e.tenant_id, e.run_id).await {
+                        Err(wormation_db::DbError::DispatchBlocked) => break,
+                        result => result?,
+                    };
+                    locked = true;
+                    next = row.offset + 1;
                     if run.is_some() {
                         break;
                     }
                 }
+                // Release the processed prefix before doing broker I/O.
+                Err(_) if locked => break,
                 Err(_) => {
                     // Never forward arbitrary malformed bytes or headers.
                     let diagnostic = serde_json::to_vec(
@@ -298,6 +305,7 @@ impl Kafka {
                         .produce(vec![record(None, diagnostic)], Compression::NoCompression)
                         .await
                         .map_err(unavailable)?;
+                    next = row.offset + 1;
                 }
             }
         }
@@ -366,7 +374,7 @@ impl QueueBackend for Kafka {
         tx.commit().await?;
         Ok(())
     }
-    async fn claim_next(&self, worker: &str) -> Result<Option<ClaimedRun>> {
+    async fn claim_next(&self, worker: Uuid) -> Result<Option<ClaimedRun>> {
         tokio::time::timeout(Duration::from_secs(8), self.take(worker)).await?
     }
     async fn wait(&self) -> Result<()> {

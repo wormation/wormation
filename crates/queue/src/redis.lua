@@ -74,8 +74,8 @@ elseif op=='claim' then
 elseif op=='heartbeat' then
     if not redis.call('ZSCORE',inflight,ARGV[2]) then return redis.error_reply('lease expired') end
     redis.call('ZADD',inflight,'XX',now+tonumber(ARGV[3]),ARGV[2])
-elseif op=='release' then
-    release(ARGV[2],false)
+elseif op=='release' or op=='return' then
+    release(ARGV[2],op=='return')
     if redis.call('ZCARD',ready)>0 then redis.call('PUBLISH',prefix..'wake','1') end
 elseif op=='recover' then
     for _,id in ipairs(redis.call('ZRANGEBYSCORE',inflight,'-inf',now,'LIMIT',0,64)) do release(id,true) end

@@ -44,6 +44,10 @@ pub async fn backend_status(pool: &PgPool) -> Result<BackendStatus> {
 
 #[derive(sqlx::FromRow)]
 pub struct Registration {
+    pub pause_supported: bool,
+    pub individually_paused: bool,
+    pub outstanding_claims: i32,
+    pub report_stale: bool,
     pub instance_id: Uuid,
     pub worker_id: String,
     pub version: String,
@@ -74,11 +78,48 @@ pub async fn heartbeat(
     credential_key_id: &str,
     backends: Option<(&str, &str)>,
 ) -> Result<()> {
+    report(
+        pool,
+        Report {
+            instance_id,
+            worker_id,
+            version,
+            build_commit,
+            credential_key_id,
+            backends,
+            claims: None,
+        },
+    )
+    .await
+}
+
+pub struct Report<'a> {
+    pub instance_id: Uuid,
+    pub worker_id: &'a str,
+    pub version: &'a str,
+    pub build_commit: Option<&'a str>,
+    pub credential_key_id: &'a str,
+    pub backends: Option<(&'a str, &'a str)>,
+    /// Older reporters cannot enforce a pause.
+    pub claims: Option<i32>,
+}
+
+pub async fn report(pool: &PgPool, report: Report<'_>) -> Result<()> {
+    let Report {
+        instance_id,
+        worker_id,
+        version,
+        build_commit,
+        credential_key_id,
+        backends,
+        claims,
+    } = report;
     sqlx::query(
         "INSERT INTO worker_registrations
-             (instance_id, worker_id, version, build_commit, last_seen_at, credential_key_id,queue_backend,execution_store)
-         VALUES ($1, $2, $3, $4, now(), $5,$6,$7)
+             (instance_id, worker_id, version, build_commit, last_seen_at, credential_key_id,queue_backend,execution_store,pause_supported,outstanding_claims)
+         VALUES ($1, $2, $3, $4, now(), $5,$6,$7,$8, $9)
          ON CONFLICT (instance_id) DO UPDATE SET last_seen_at = EXCLUDED.last_seen_at,
+                                                pause_supported=EXCLUDED.pause_supported,outstanding_claims=EXCLUDED.outstanding_claims,
                                                 queue_backend=EXCLUDED.queue_backend,execution_store=EXCLUDED.execution_store,
                                                 credential_key_id = EXCLUDED.credential_key_id",
     )
@@ -89,6 +130,7 @@ pub async fn heartbeat(
     .bind(credential_key_id)
     .bind(backends.map(|b|b.0))
     .bind(backends.map(|b|b.1))
+    .bind(claims.is_some()).bind(claims.unwrap_or_default())
     .execute(pool)
     .await?;
     Ok(())
@@ -121,16 +163,112 @@ pub async fn stop(pool: &PgPool, instance_id: Uuid) -> Result<()> {
 /// The directory is installation-wide. PostgreSQL determines liveness with the same clock
 /// used to record heartbeats.
 pub async fn list(pool: &PgPool) -> Result<Vec<Registration>> {
-    Ok(sqlx::query_as(
+    Ok(directory(pool).await?.2)
+}
+
+pub async fn directory(pool: &PgPool) -> Result<(bool, i32, Vec<Registration>)> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let (global, count) = sqlx::query_as(
+        "SELECT paused, (SELECT count(*)::int FROM worker_registrations WHERE individually_paused)
+         FROM workflow_dispatch_control",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let rows = sqlx::query_as(
         "SELECT instance_id, worker_id, version, build_commit, last_seen_at, credential_key_id,queue_backend,execution_store,
+                pause_supported, individually_paused, outstanding_claims,
+                stopped OR last_seen_at < now() - make_interval(secs => $1)
+                    OR last_seen_at < greatest(pause_changed_at, changed_at) AS report_stale,
                 NOT stopped AND last_seen_at >= now() - make_interval(secs => $1) AS online
-         FROM worker_registrations
+         FROM worker_registrations CROSS JOIN workflow_dispatch_control
          WHERE last_seen_at >= now() - interval '24 hours'
          ORDER BY online DESC, worker_id, instance_id",
     )
     .bind(ONLINE_SECONDS)
-    .fetch_all(pool)
-    .await?)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok((global, count, rows))
+}
+
+pub async fn eligible(pool: &PgPool, instance: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT FROM workflow_dispatch_control CROSS JOIN worker_registrations
+        WHERE instance_id=$1 AND pause_supported AND NOT stopped AND NOT paused AND NOT individually_paused)")
+        .bind(instance).fetch_one(pool).await?)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ControlResult {
+    Applied,
+    Unknown,
+    Offline,
+    Unsupported,
+    GlobalPause,
+}
+
+/// All writers take the singleton exclusively, even for an individual change.
+pub async fn set_pause(
+    pool: &PgPool,
+    instance: Option<Uuid>,
+    paused: bool,
+    clear_individual: bool,
+) -> Result<ControlResult> {
+    use ControlResult::*;
+    let mut tx = pool.begin().await?;
+    sqlx::query("LOCK TABLE workflow_dispatch_control IN EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await?;
+    let global: bool = sqlx::query_scalar("SELECT paused FROM workflow_dispatch_control")
+        .fetch_one(&mut *tx)
+        .await?;
+    if let Some(id) = instance {
+        let online: Option<bool> = sqlx::query_scalar(
+            "SELECT NOT stopped AND last_seen_at >= clock_timestamp()-make_interval(secs=>$2)
+            FROM worker_registrations WHERE instance_id=$1 FOR UPDATE",
+        )
+        .bind(id)
+        .bind(ONLINE_SECONDS)
+        .fetch_optional(&mut *tx)
+        .await?;
+        match online {
+            None => return Ok(Unknown),
+            Some(false) => return Ok(Offline),
+            Some(true) if global && !paused => return Ok(GlobalPause),
+            _ => {}
+        }
+    }
+    if paused
+        && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM worker_registrations
+         WHERE NOT pause_supported AND NOT stopped
+         AND last_seen_at >= clock_timestamp()-make_interval(secs=>$1))",
+        )
+        .bind(ONLINE_SECONDS)
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        return Ok(Unsupported);
+    }
+    if let Some(id) = instance {
+        sqlx::query(
+            "UPDATE worker_registrations SET individually_paused=$2,pause_changed_at=clock_timestamp()
+            WHERE instance_id=$1 AND individually_paused<>$2",
+        ).bind(id).bind(paused).execute(&mut *tx).await?;
+    } else {
+        sqlx::query(
+            "UPDATE workflow_dispatch_control SET paused=$1,changed_at=clock_timestamp() WHERE paused<>$1",
+        ).bind(paused).execute(&mut *tx).await?;
+        if !paused && clear_individual {
+            sqlx::query(
+                "UPDATE worker_registrations SET individually_paused=false WHERE individually_paused",
+            ).execute(&mut *tx).await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(Applied)
 }
 
 pub async fn online_credential_keys(

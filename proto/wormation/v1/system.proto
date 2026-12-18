@@ -31,6 +31,8 @@ service SystemService {
   rpc ListDeploymentEnvironment(ListDeploymentEnvironmentRequest) returns (ListDeploymentEnvironmentResponse);
   // Requires an installation administrator session.
   rpc ListWorkers(ListWorkersRequest) returns (ListWorkersResponse);
+  rpc SetWorkerPause(SetWorkerPauseRequest) returns (SetWorkerPauseResponse);
+  rpc SetInstallationPause(SetInstallationPauseRequest) returns (SetInstallationPauseResponse);
   // Requires an installation administrator session.
   rpc SetInstanceLogo(SetInstanceLogoRequest) returns (SetInstanceLogoResponse);
 }
@@ -294,7 +296,22 @@ message ListWorkersRequest {}
 
 message ListWorkersResponse {
   repeated WorkerRegistration workers = 1;
+  bool pause_controls = 2;
+  bool globally_paused = 3;
+  int32 individual_pauses = 4;
 }
+
+message SetWorkerPauseRequest {
+  string instance_id = 1;
+  bool paused = 2;
+}
+message SetWorkerPauseResponse {}
+
+message SetInstallationPauseRequest {
+  bool paused = 1;
+  bool clear_individual = 2;
+}
+message SetInstallationPauseResponse {}
 
 message WorkerRegistration {
   // Unique for this process, even if a configured worker ID is reused.
@@ -309,6 +326,10 @@ message WorkerRegistration {
   optional string queue_backend = 8;
   optional string execution_store = 9;
   WorkerBackendStatus backend_status = 10;
+  bool pause_supported = 11;
+  bool individually_paused = 12;
+  int32 outstanding_claims = 13;
+  bool report_stale = 14;
 }
 
 enum WorkerBackendStatus {

@@ -65,6 +65,8 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.SystemService/CheckForUpdates"
         | "/wormation.v1.SystemService/ListDeploymentEnvironment"
         | "/wormation.v1.SystemService/ListWorkers"
+        | "/wormation.v1.SystemService/SetWorkerPause"
+        | "/wormation.v1.SystemService/SetInstallationPause"
         | "/wormation.v1.SystemService/SetAppearanceDefaults"
         | "/wormation.v1.SystemService/CreateCustomColorScheme"
         | "/wormation.v1.SystemService/UpdateCustomColorScheme"
@@ -431,6 +433,13 @@ pub async fn require_auth(State(state): State<AppState>, mut req: Request, next:
         }
         Ok(Some(AuthIdentity::Active(principal))) => {
             if !permitted(path, &principal) {
+                if matches!(
+                    path,
+                    "/wormation.v1.SystemService/SetWorkerPause"
+                        | "/wormation.v1.SystemService/SetInstallationPause"
+                ) {
+                    tracing::warn!(actor=?principal.user_id,rpc=path,result="permission_denied","workflow dispatch control");
+                }
                 return Status::permission_denied("permission does not allow this operation")
                     .into_http();
             }
@@ -692,6 +701,8 @@ mod tests {
             "/wormation.v1.SystemService/CheckForUpdates",
             "/wormation.v1.SystemService/ListDeploymentEnvironment",
             "/wormation.v1.SystemService/ListWorkers",
+            "/wormation.v1.SystemService/SetWorkerPause",
+            "/wormation.v1.SystemService/SetInstallationPause",
             "/wormation.v1.SystemService/SetAppearanceDefaults",
             "/wormation.v1.SystemService/CreateCustomColorScheme",
             "/wormation.v1.SystemService/UpdateCustomColorScheme",

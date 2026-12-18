@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Installation administrators can pause workflow claims on one worker or across
+  all tenants, monitor draining and resume processing from **Workers**.
+
 - New installations enable versioned nodes and plugin protocol 0.3.0
   automatically. Existing installations can upgrade both during maintenance
   with `wormation-server migrate --activate-plugin-protocol`.

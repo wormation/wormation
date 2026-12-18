@@ -76,6 +76,8 @@ pub const DEFAULT_TENANT_ID: Uuid = Uuid::from_u128(1);
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
+    #[error("workflow dispatch paused or worker registration unavailable")]
+    DispatchBlocked,
     #[error("custom scheme not found for this mode")]
     SchemeMode,
     #[error("custom scheme name already in use for this mode")]

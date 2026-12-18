@@ -137,6 +137,28 @@ The page flags different versions or known build commits among online workers. K
 server and workers on the same build when introducing new node types. Workers built before
 this feature do not report, so upgrade or stop them when deploying the directory.
 
+=== Pause and resume workflow claims
+
+Apply the server migration first. Upgrade every standalone and embedded worker
+(`wormation-server all`) before using the controls. Remove unregistered older
+processes and avoid downgrades during a pause. Known incompatible online workers
+block new pauses; older binaries can bypass the checks entirely.
+
+In *Admin settings → Installation → Workers*, identify a process by its instance UUID.
+*Pause* stops new workflow claims there. Other workers can take queued work.
+Wait for a fresh *Paused* report: *Draining* counts previously claimed work that
+can still start or finish. A stale report cannot confirm completion. Heartbeats,
+lease renewal, cancellation, credential tests and event ingestion continue.
+*Resume* makes the process eligible on its next poll. Replacement processes
+receive new UUIDs. Individual flags expire with registration cleanup.
+
+*Pause all* applies across tenants even with no workers online, and survives
+restarts. Manual and triggered runs still follow admission rules. Backlogs can
+grow and callers can time out. Retries, suspended runs, recovered claims and
+children need fresh claims; a waiting parent may need a resume to progress.
+*Resume all* clears all individual pauses too. To preserve them, choose
+*End global pause only*. Normal scheduling and concurrency limits apply.
+
 When building a container image, pass `--build-arg WORMATION_BUILD_COMMIT="$(git rev-parse HEAD)"`
 to include the source commit. Builds made directly from a Git checkout capture it automatically.
 

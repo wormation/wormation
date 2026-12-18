@@ -1,9 +1,32 @@
-use std::time::Duration;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicI32, Ordering},
+    },
+    time::Duration,
+};
 
 use tokio::time::{MissedTickBehavior, interval, timeout};
 use tokio_util::sync::CancellationToken;
 use wormation_db::{PgPool, Uuid, workers};
 
+#[derive(Clone, Default)]
+pub struct Claims(Arc<AtomicI32>);
+
+impl Claims {
+    pub fn track(&self) -> impl Drop + use<> {
+        struct Active(Arc<AtomicI32>);
+        impl Drop for Active {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Active(self.0.clone())
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn report(
     pool: PgPool,
     instance_id: Uuid,
@@ -12,6 +35,7 @@ pub async fn report(
     credential_key_id: String,
     shutdown: CancellationToken,
     mut capabilities: Vec<String>,
+    claims: Claims,
 ) {
     capabilities.push(workers::PLUGIN_CREDENTIALS.into());
     capabilities.push(workers::PLUGIN_REUSE.into());
@@ -27,14 +51,17 @@ pub async fn report(
             _ = shutdown.cancelled() => break,
             _ = tick.tick() => {}
         }
-        let report = workers::heartbeat(
+        let report = workers::report(
             &pool,
-            instance_id,
-            &worker_id,
-            version,
-            build_commit,
-            &credential_key_id,
-            Some((&backend, "postgres")),
+            workers::Report {
+                instance_id,
+                worker_id: &worker_id,
+                version,
+                build_commit,
+                credential_key_id: &credential_key_id,
+                backends: Some((&backend, "postgres")),
+                claims: Some(claims.0.load(Ordering::Relaxed)),
+            },
         );
         match timeout(query_timeout, report).await {
             Ok(Ok(())) => {

@@ -39,7 +39,7 @@ pub trait QueueBackend: Send + Sync {
         Duration::from_secs(10)
     }
     async fn publish(&self, batch: &[DispatchEnvelope]) -> Result<()>;
-    async fn claim_next(&self, worker: &str) -> Result<Option<ClaimedRun>>;
+    async fn claim_next(&self, worker: Uuid) -> Result<Option<ClaimedRun>>;
     async fn wait(&self) -> Result<()>;
     async fn heartbeat(&self, claim: Claim) -> Result<()>;
     async fn ack(&self, claim: Claim) -> Result<()>;
@@ -158,7 +158,7 @@ impl QueueBackend for PostgresQueueBackend {
         }
         Ok(())
     }
-    async fn claim_next(&self, worker: &str) -> Result<Option<ClaimedRun>> {
+    async fn claim_next(&self, worker: Uuid) -> Result<Option<ClaimedRun>> {
         Ok(queue::claim_next(&self.pool, worker).await?)
     }
     async fn wait(&self) -> Result<()> {
