@@ -528,6 +528,47 @@ async fn absent_row(
     })
 }
 
+// row_schema(..., true) serializes writers on the table metadata row. Keep
+// lookup and mutation in that transaction, including for repeated batch keys.
+async fn upsert_target(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Uuid,
+    schema: &Schema,
+    keys: &[Uuid],
+    cells: &CellPatch,
+) -> Result<Option<Uuid>> {
+    if keys.is_empty() || keys.len() > 64 {
+        return Err(Error::Invalid("select 1–64 conflict key columns".into()));
+    }
+    let mut query = QueryBuilder::new(format!(
+        "SELECT id FROM {} WHERE tenant_id = ",
+        schema.relation
+    ));
+    query.push_bind(tenant);
+    for id in keys {
+        let column = schema.column(*id)?;
+        let input = cells
+            .values
+            .get(id)
+            .filter(|v| !v.is_null())
+            .ok_or_else(|| Error::Invalid("missing upsert conflict key value".into()))?;
+        query.push(" AND ").push(column_sql(*id)).push(" = ");
+        bind_cast(&mut query, &values::value(column, input)?, column.kind);
+    }
+    query.push(" LIMIT 2");
+    let ids = query
+        .build_query_scalar::<Uuid>()
+        .fetch_all(&mut **tx)
+        .await?;
+    match ids.as_slice() {
+        [] => Ok(None),
+        [id] => Ok(Some(*id)),
+        _ => Err(Error::Invalid(
+            "multiple rows match the upsert conflict keys".into(),
+        )),
+    }
+}
+
 /// Caller holds the catalog's write lock and owns commit/rollback. The worker
 /// commits node output in this same transaction.
 pub async fn edit_rows(
@@ -545,7 +586,24 @@ pub async fn edit_rows(
     let mut count = schema.table.row_count;
     let mut results = Vec::with_capacity(changes.len());
     for change in changes {
+        let resolved;
+        let change = if let RowEdit::Upsert { keys, cells } = change {
+            resolved = match upsert_target(tx, tenant, schema, keys, cells).await? {
+                Some(id) => RowEdit::Update {
+                    id,
+                    revision: None,
+                    cells: cells.clone(),
+                },
+                None => RowEdit::Create {
+                    cells: cells.clone(),
+                },
+            };
+            &resolved
+        } else {
+            change
+        };
         match change {
+            RowEdit::Upsert { .. } => unreachable!("upsert resolved above"),
             RowEdit::Create { cells } => {
                 if count >= 100_000 {
                     return Err(Error::Limit("a table can have at most 100,000 rows"));

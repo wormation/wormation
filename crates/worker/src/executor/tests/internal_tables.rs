@@ -123,7 +123,7 @@ async fn configured_table_fields_execute_literal_and_expression_writes_and_group
     )
     .await
     .unwrap();
-    let run = async |draft: &FlowDefinition, input: Value| {
+    let execute = async |draft: &FlowDefinition, input: Value| {
         let run = runs::start_authorized(
             &pool,
             &registry,
@@ -151,7 +151,11 @@ async fn configured_table_fields_execute_literal_and_expression_writes_and_group
             .unwrap()
             .unwrap();
         assert_eq!(claim.id, run);
-        assert_eq!(execute_parallel(&pool, claim).await, Outcome::Succeeded);
+        (run, execute_parallel(&pool, claim).await)
+    };
+    let run = async |draft: &FlowDefinition, input: Value| {
+        let (run, outcome) = execute(draft, input).await;
+        assert_eq!(outcome, Outcome::Succeeded);
         run
     };
     let made = run(&create, json!([
@@ -246,6 +250,38 @@ async fn configured_table_fields_execute_literal_and_expression_writes_and_group
             .clone();
     }
     assert!(cursor.is_null());
+
+    let upsert = graph(
+        json!({"tableId":id,"operation":"upsert","keys":[score,color],
+        "values":{(score.to_string()):"{{ $json.rating }}",
+                  (color.to_string()):"1166aa",(reviewed.to_string()):true}}),
+    );
+    let saved = run(&upsert, json!([{"rating":4},{"rating":2},{"rating":2}])).await;
+    let rows = queue::port_items(&pool, TENANT, saved, "sheet", MAIN)
+        .await
+        .unwrap();
+    assert_eq!(count(&pool, id).await, 4);
+    assert_eq!(rows[0]["id"], output[0]["id"]);
+    assert_eq!(
+        values(&rows[0]),
+        [
+            json!(4),
+            json!("#1166AA"),
+            json!(true),
+            json!("needs_review")
+        ]
+    );
+    assert_eq!(rows[1]["id"], rows[2]["id"]);
+    assert_eq!(rows[2]["revision"], 2);
+
+    // The first insert must roll back when the next input matches several rows.
+    let ambiguous = graph(json!({"tableId":id,"operation":"upsert","keys":[color],
+        "values":{(color.to_string()):"{{ $json.accent }}"}}));
+    let (_, outcome) = execute(&ambiguous, json!([{"accent":"ffffff"},{"accent":"1166aa"}])).await;
+    assert!(matches!(outcome, Outcome::Failed(error) if error.contains("multiple rows")));
+    let (_, outcome) = execute(&ambiguous, json!({"accent":null})).await;
+    assert!(matches!(outcome, Outcome::Failed(error) if error.contains("cannot be null")));
+    assert_eq!(count(&pool, id).await, 4);
 }
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]

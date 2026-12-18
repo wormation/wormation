@@ -24,6 +24,12 @@ pub struct Cells {
 #[derive(Debug, Clone, PartialEq, Deserialize, JsonSchema)]
 #[serde(tag = "operation", rename_all = "snake_case")]
 pub enum Edit {
+    // Workflow-only: direct row APIs still require revision-guarded updates.
+    #[serde(skip)]
+    Upsert {
+        keys: Vec<Uuid>,
+        cells: Cells,
+    },
     Create {
         cells: Cells,
     },
@@ -248,13 +254,17 @@ pub enum Operation {
     List,
     Get,
     Create,
+    Upsert,
     Update,
     Delete,
 }
 
 impl Operation {
     pub fn writes(self) -> bool {
-        matches!(self, Self::Create | Self::Update | Self::Delete)
+        matches!(
+            self,
+            Self::Create | Self::Upsert | Self::Update | Self::Delete
+        )
     }
 }
 
@@ -268,6 +278,8 @@ pub struct Config {
     pub filters: Filters,
     #[serde(flatten)]
     pub cells: Cells,
+    #[serde(default)]
+    pub keys: Vec<Uuid>,
     pub row_id: Option<Value>,
     pub revision: Option<Value>,
     pub limit: Option<Value>,
@@ -290,6 +302,20 @@ impl Config {
             || config.cells.values.len() + config.cells.clear.len() > 64
         {
             return Err("an internal table node allows at most 64 mappings".into());
+        }
+        if config.operation == Operation::Upsert {
+            let mut seen = BTreeSet::new();
+            if config.keys.is_empty()
+                || config.keys.iter().any(|id| {
+                    !seen.insert(id)
+                        || config.cells.clear.contains(id)
+                        || config.cells.values.get(id).is_none_or(Value::is_null)
+                })
+            {
+                return Err(
+                    "select distinct conflict key columns with non-null mapped values".into(),
+                );
+            }
         }
         if matches!(&config.filters, Filters::Group(_)) && config.operation != Operation::List {
             return Err("grouped filters are only available for List rows".into());
@@ -323,6 +349,21 @@ pub struct Batch {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn upsert_requires_distinct_mapped_keys() {
+        let id = Uuid::nil();
+        let mut config =
+            json!({"operation":"upsert","tableId":id,"values":{(id.to_string()):false}});
+        for keys in [json!([]), json!([id, id]), json!([Uuid::new_v4()])] {
+            config["keys"] = keys;
+            assert!(Config::parse(&config).is_err());
+        }
+        config["keys"] = json!([id]);
+        assert!(Config::parse(&config).unwrap().operation.writes());
+        config["values"][id.to_string()] = Value::Null;
+        assert!(Config::parse(&config).is_err());
+    }
 
     #[test]
     fn grouped_filters_require_values_but_accept_explicit_json_null() {

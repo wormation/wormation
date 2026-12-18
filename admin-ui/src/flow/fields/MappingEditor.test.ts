@@ -136,6 +136,21 @@ test('discovers internal main rows and writable keys, excluding page, delete and
   await expect(tableFields(update, signal)).rejects.toThrow('unavailable')
 })
 
+test('upsert accepts mapped conflict keys and works on both sides of Map Fields', async () => {
+  const nodes = ['in', 'out'].map(id => ({ id, data: { type: 'core.internal_table', config: { tableId: id, operation: 'upsert' } } }))
+  const context = mappingNeighbors('map', nodes, [{ source: 'in', target: 'map' }, { source: 'map', target: 'out' }])
+  expect(context.tables.map(t => t.direction)).toEqual(['source', 'target'])
+  vi.mocked(tableClient.getTable).mockResolvedValueOnce(internalSchema)
+  const wrapper = mount(InternalTableNodeConfig, {
+    props: { modelValue: { tableId: 'out', operation: 'upsert', values: { a: '{{ $json.email }}' } } },
+    global: { stubs: { SimpleSelect: true, TableNodeValue: true } },
+  })
+  await flushPromises()
+  expect(wrapper.findAll('input[type="checkbox"]:disabled')).toHaveLength(2)
+  await wrapper.get('[aria-label="Conflict key for Email"]').setValue(true)
+  expect(wrapper.emitted('update:modelValue')?.[0]?.[0]).toMatchObject({ keys: ['a'], values: { a: '{{ $json.email }}' } })
+})
+
 test('Use mapped fields binds stable column IDs without replacing values, clears or row IDs', async () => {
   const rules = ['email_3', 'active', 'count', 'id', 'revision'].map(name => ({ to: [name], from: [name] }))
   const context = mappingNeighbors('out', [{ id: 'map', data: { type: 'core.mapFields', config: { rules } } }], [{ source: 'map', target: 'out' }])

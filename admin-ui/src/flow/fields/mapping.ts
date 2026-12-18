@@ -33,8 +33,8 @@ export function mappingNeighbors(
     if (!internal && !['integration.mysql', 'integration.mariadb', 'integration.postgres'].includes(type)) continue
     const name = data.name || id
     const operation = config.operation ?? (internal ? 'list' : 'select')
-    const readable = internal ? ['list', 'get', 'create', 'update'] : ['select']
-    const writable = internal ? ['create', 'update'] : ['insert', 'upsert']
+    const readable = internal ? ['list', 'get', 'create', 'upsert', 'update'] : ['select']
+    const writable = internal ? ['create', 'upsert', 'update'] : ['insert', 'upsert']
     if (upstream.has(id) && typeof operation === 'string' && readable.includes(operation)) {
       tables.push({ id, name, config, internal, direction: 'source' })
     }

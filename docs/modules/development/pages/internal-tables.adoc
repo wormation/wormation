@@ -113,13 +113,20 @@ Update reject assignments of archived keys, including from expressions.
 * *List rows* evaluates mappings on the first input item and returns one page on
   `main`, with one item per row. The `page` port always returns `{rowsReturned, hasMore, nextCursor}`,
   even on an empty page. Pass `nextCursor` into a later call to continue.
-* *Get row*, *Create row*, *Update row* and *Delete row* run once per input item,
-  with up to 100 inputs. List, Get, Create and Update return `id`, `revision`, and
+* *Get row*, *Create row*, *Upsert row*, *Update row* and *Delete row* run once per input item,
+  with up to 100 inputs. List, Get, Create, Upsert and Update return `id`, `revision`, and
   each populated column at the top level, for example
   `{"id":"…","revision":2,"firstname_1":"Peter"}`. Use `{{ $json.firstname_1 }}`
   in downstream expressions; update any earlier `{{ $json.values.firstname_1 }}`
   references. Empty cells are omitted. Delete emits only the row `id`. Update and
   Delete can check the expected revision.
+* *Upsert row* matches all selected *Conflict key* columns by typed equality.
+  `keys` is an array of distinct column UUIDs mapped in `values`. For example,
+  select the customer number and region to match a customer within a region.
+  Zero matches create a row. One match updates mapped cells, clears columns
+  listed in `clear` and preserves omitted cells. Multiple matches or a missing
+  or null key fail the batch. Inputs run in order under the table write lock.
+  Choosing keys does not create a unique index or constrain other writes.
 * A failed write batch is rolled back together with its node output. Reclaiming
   a run reuses a committed checkpoint. An editor test makes real changes, and
   starting a new run may apply the writes again.

@@ -8,7 +8,7 @@ Credentials:: No credential field declared
 Inputs:: `main`
 Outputs:: Configuration-dependent. The page output is available for paginated list operations. See xref:development:internal-tables.adoc[].
 
-Lists, gets, creates, updates, or deletes tenant-owned rows; supports filters and cursor pagination; needs no external database credential. See xref:development:internal-tables.adoc[].
+Lists, gets, creates, upserts, updates, or deletes tenant-owned rows; supports filters and cursor pagination; needs no external database credential. See xref:development:internal-tables.adoc[].
 
 
 
@@ -17,7 +17,7 @@ Lists, gets, creates, updates, or deletes tenant-owned rows; supports filters an
 [cols="2,2,2,3",options="header"]
 |===
 |Field |Key |Control |Editor default or choices
-|Operation |`operation` |select |`"list"`; `"list"`, `"get"`, `"create"`, `"update"`, `"delete"`
+|Operation |`operation` |select |`"list"`; `"list"`, `"get"`, `"create"`, `"upsert"`, `"update"`, `"delete"`
 |Internal table ID |`tableId` |string |—
 |Row ID or expression |`rowId` |string |—
 |Expected revision |`revision` |number |—
@@ -25,6 +25,7 @@ Lists, gets, creates, updates, or deletes tenant-owned rows; supports filters an
 |Page cursor or expression |`cursor` |string |—
 |Filter group or flat AND list with literal column IDs |`filters` |json |—
 |Values keyed by literal column ID |`values` |json |—
+|Upsert conflict key column IDs |`keys` |json |—
 |Column IDs to clear |`clear` |json |—
 |===
 

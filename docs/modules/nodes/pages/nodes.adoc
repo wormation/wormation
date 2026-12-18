@@ -692,8 +692,9 @@ Search and scroll Source, Rules and Target independently. Select a source and
 then a target to connect them without dragging. On narrow screens scroll down
 through the stacked panes. Use *Undo* to reverse a rule change. Collapse
 review and preview results to see more fields, then select *Apply mapping*.
-For internal tables, connect the `main` output of *List rows*, *Get row*, *Create row* or *Update row* to *Map Fields*.
-Connect its output to an Internal Table set to *Create row* or *Update row*. Select a table in each node.
+For internal tables, connect the `main` output of *List rows*, *Get row*, *Create row*, *Upsert row* or *Update row* to *Map Fields*.
+Connect its output to an Internal Table set to *Create row*, *Upsert row* or *Update row*. Select a table in each node.
+For *Upsert row*, select the mapped columns that identify a row as conflict keys.
 Either end may instead use an external database.
 Load each schema in the mapper and confirm *Use schema*. Auto-map checks stable keys first, then display names.
 After applying the rules, open the destination and select *Use mapped fields*.

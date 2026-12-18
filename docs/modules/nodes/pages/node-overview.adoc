@@ -237,7 +237,7 @@ files in the current run.
 |*Internal Table* +
 `core.internal_table`
 |Store or look up workflow records inside Wormation.
-|Lists, gets, creates, updates, or deletes tenant-owned rows; supports filters and cursor pagination; needs no external database credential. See xref:development:internal-tables.adoc[].
+|Lists, gets, creates, upserts, updates, or deletes tenant-owned rows; supports filters and cursor pagination; needs no external database credential. See xref:development:internal-tables.adoc[].
 
 |*JSON and Base64 File* +
 `core.fileConvert`

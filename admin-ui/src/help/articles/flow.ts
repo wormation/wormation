@@ -219,7 +219,7 @@ export default {
         'In Map Fields v2, connect email and choose Add step → Trim, then Lowercase. Edit the expressions directly, move steps up or down, or use Undo. Preview compares sample rows with the final conversion without writing to the destination.',
         'Each of up to eight steps receives the previous result as $value. $json is the original row. In mapBy, filterBy and findBy, $value and $index refer to the current array element. Missing fields set to Omit skip all steps. Fallbacks and retained null enter the chain.',
         'For older mappings, choose Preview upgrade to v2 and review before choosing Upgrade draft. This requires versioned writes and compatible workers. Test and publish the draft separately.',
-        'For internal tables, connect Internal Table (List rows or Get row) → Map Fields → Internal Table (Create row or Update row). Select a table on each node. Use the main output, not page. You can also use an external database on either side.',
+        'For internal tables, connect Internal Table (List rows or Get row) → Map Fields → Internal Table (Create row, Upsert row or Update row). Select a table on each node. Use the main output, not page. You can also use an external database on either side.',
         'In Edit field mapping, choose Refresh from table under Source and Load target columns from a table under Target. Confirm each schema. After applying your rules, open the destination Internal Table and choose Use mapped fields. Existing values and clears are preserved. For Update row, supply the destination row ID.',
         'For database columns, connect the output of Map Fields directly to a PostgreSQL, MySQL or MariaDB node. Set that node to Insert row or Upsert row and select a table. Reopen Edit field mapping, choose Load target columns from a table and review the columns before choosing Use schema.',
         'Use schema brings the first target columns into view. Choose Add or load fields beside Target to refresh the table or add more fields.',
@@ -250,6 +250,14 @@ export default {
         'Inspect Output for urlset and its xmlns declarations. Repeated url elements become an array. Inside a url, one xhtml:link is an object and repeated links are an array in document order. If there are no links, the key is absent.',
         'Connect Split Out and choose Load input. Drag url from Input → Fields into Array field, or enter urlset.url in Plain mode. Set Output field to url to read the location of each emitted item as $json.url.loc.',
         'Read rel, hreflang, and href directly on each link. Use bracket notation for names with a colon, such as ["xhtml:link"]. If you need to write the XML back with its attributes and element order, select DOM tree in both Format Parser and Write Document.',
+      ],
+    },
+    {
+      title: 'Insert or update an Internal Table row',
+      steps: [
+        'Choose Upsert row and select a table. Set values directly or use mapped fields from Map Fields.',
+        'Check Conflict key on each column that identifies a row. For example, map Email to {{ $json.email }} and select it as the key. Map Name to {{ $json.name }}.',
+        'Each input updates the row matching all keys or creates one if none matches. Leave alone preserves existing values. A missing or null key or multiple matching rows fail the whole batch. Testing writes real data.',
       ],
     },
     {

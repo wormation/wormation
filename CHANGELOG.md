@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Internal Table now supports **Upsert row**. Choose one or more mapped columns
+  to update a matching row or insert a new one without looking up its row ID.
+
 ## [0.42.0] - 2026-12-18
 
 ### Added

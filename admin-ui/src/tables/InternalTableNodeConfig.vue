@@ -27,13 +27,16 @@ const listError = ref('')
 const schemaError = ref('')
 const operations = [
   { value: 'list', label: 'List rows' }, { value: 'get', label: 'Get row' },
-  { value: 'create', label: 'Create row' }, { value: 'update', label: 'Update row' },
+  { value: 'create', label: 'Create row' }, { value: 'upsert', label: 'Upsert row' },
+  { value: 'update', label: 'Update row' },
   { value: 'delete', label: 'Delete row' },
 ]
 const modes = [{ value: 'omit', label: 'Leave alone' }, { value: 'set', label: 'Set value' }, { value: 'clear', label: 'Clear value' }]
 const operation = computed(() => typeof model.value.operation === 'string' ? model.value.operation : 'list')
 const tableId = computed(() => typeof model.value.tableId === 'string' ? model.value.tableId : '')
-const writes = computed(() => ['create', 'update', 'delete'].includes(operation.value))
+const mapsCells = computed(() => ['create', 'upsert', 'update'].includes(operation.value))
+const writes = computed(() => mapsCells.value || operation.value === 'delete')
+const keys = computed(() => Array.isArray(model.value.keys) ? model.value.keys.filter((id): id is string => typeof id === 'string') : [])
 const cells = computed(() => record(model.value.values) ? model.value.values : {})
 const clear = computed(() => Array.isArray(model.value.clear) ? model.value.clear.filter((id): id is string => typeof id === 'string') : [])
 const tableOptions = computed(() => {
@@ -46,7 +49,7 @@ const tableIcons = computed(() => new Map(tables.value?.map(({ id, icon }) => [i
 const missing = computed(() => {
   if (!schema.value) return []
   const known = new Set(schema.value.columns.map((column) => column.id))
-  const mapped = [...Object.keys(cells.value), ...clear.value]
+  const mapped = [...Object.keys(cells.value), ...clear.value, ...keys.value]
   return [...new Set(mapped.filter((column) => !known.has(column)))]
 })
 
@@ -59,11 +62,18 @@ function set(patch: Config) {
 }
 
 function setTable(value?: string) {
-  set({ tableId: value, filters: undefined, values: undefined, clear: undefined, cursor: undefined })
+  set({ tableId: value, filters: undefined, values: undefined, clear: undefined, keys: undefined, cursor: undefined })
 }
 
 function setOperation(value?: string) {
-  set({ operation: value ?? 'list', filters: undefined, values: undefined, clear: undefined, cursor: undefined })
+  if (value === operation.value) return
+  const preserve = mapsCells.value && ['create', 'upsert', 'update'].includes(value ?? '')
+  set({ operation: value ?? 'list', filters: undefined, keys: undefined, cursor: undefined,
+    ...(preserve ? {} : { values: undefined, clear: undefined }) })
+}
+
+function toggleKey(id: string) {
+  set({ keys: keys.value.includes(id) ? keys.value.filter(key => key !== id) : [...keys.value, id] })
 }
 
 function setCell(id: string, mode: string | undefined, value?: unknown) {
@@ -117,6 +127,7 @@ watch([tableId, () => auth.user?.tenantId], async ([id], _, onCleanup) => {
     <SimpleSelect
       :model-value="operation"
       :options="operations"
+      :disabled="readonly"
       aria-label="Internal table operation"
       @update:model-value="setOperation"
     />
@@ -170,7 +181,8 @@ watch([tableId, () => auth.user?.tenantId], async ([id], _, onCleanup) => {
       <Button
         size="sm"
         variant="outline"
-        @click="set({ values: Object.fromEntries(Object.entries(cells).filter(([id]) => !missing.includes(id))), clear: clear.filter((id) => !missing.includes(id)) })"
+        :disabled="readonly"
+        @click="set({ values: Object.fromEntries(Object.entries(cells).filter(([id]) => !missing.includes(id))), clear: clear.filter((id) => !missing.includes(id)), keys: keys.some(id => missing.includes(id)) ? [] : model.keys })"
       >
         Remove unresolved mappings
       </Button>
@@ -212,7 +224,14 @@ watch([tableId, () => auth.user?.tenantId], async ([id], _, onCleanup) => {
         @update:model-value="integerField('revision', $event)"
       />
     </template>
-    <template v-if="schema && ['create', 'update'].includes(operation)">
+    <template v-if="schema && mapsCells">
+      <p
+        v-if="operation === 'upsert'"
+        class="text-sm text-muted-foreground"
+      >
+        Set values and select one or more conflict keys. All keys must match the same row.
+        No match inserts a row. Multiple matches or a null key fail the batch.
+      </p>
       <div
         v-if="bindings"
         class="space-y-1"
@@ -243,9 +262,23 @@ watch([tableId, () => auth.user?.tenantId], async ([id], _, onCleanup) => {
           <SimpleSelect
             :model-value="clear.includes(column.id) ? 'clear' : Object.hasOwn(cells, column.id) ? 'set' : 'omit'"
             :options="modes"
+            :disabled="readonly || keys.includes(column.id)"
             :aria-label="`Mapping for ${column.spec.name}`"
             @update:model-value="setCell(column.id, $event)"
           />
+          <label
+            v-if="operation === 'upsert'"
+            class="flex items-center gap-1 text-xs"
+          >
+            <input
+              type="checkbox"
+              :aria-label="`Conflict key for ${column.spec.name}`"
+              :checked="keys.includes(column.id)"
+              :disabled="readonly || (!keys.includes(column.id) && !Object.hasOwn(cells, column.id))"
+              @change="toggleKey(column.id)"
+            >
+            Conflict key
+          </label>
           <TableNodeValue
             v-if="Object.hasOwn(cells, column.id)"
             :spec="column.spec"

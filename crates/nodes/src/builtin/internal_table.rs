@@ -24,7 +24,7 @@ impl Node for InternalTable {
             json!({"fields":[
                 schema::select("operation", "Operation", &[
                     ("list", "List rows"), ("get", "Get row"), ("create", "Create row"),
-                    ("update", "Update row"), ("delete", "Delete row"),
+                    ("upsert", "Upsert row"), ("update", "Update row"), ("delete", "Delete row"),
                 ], "list"),
                 schema::field("tableId", "Internal table ID", "string"),
                 schema::field("rowId", "Row ID or expression", "string"),
@@ -33,6 +33,7 @@ impl Node for InternalTable {
                 schema::field("cursor", "Page cursor or expression", "string"),
                 schema::field("filters", "Filter group or flat AND list with literal column IDs", "json"),
                 schema::field("values", "Values keyed by literal column ID", "json"),
+                schema::field("keys", "Upsert conflict key column IDs", "json"),
                 schema::field("clear", "Column IDs to clear", "json"),
             ]}),
         );
@@ -213,6 +214,18 @@ fn edit(config: &Config, scope: &Scope<'_>) -> Result<Edit, NodeError> {
     };
     match config.operation {
         Operation::Create => Ok(Edit::Create { cells: cells()? }),
+        Operation::Upsert => {
+            let cells = cells()?;
+            if config.keys.iter().any(|id| cells.values[id].is_null()) {
+                return Err(NodeError::Execution(
+                    "upsert conflict keys cannot be null".into(),
+                ));
+            }
+            Ok(Edit::Upsert {
+                keys: config.keys.clone(),
+                cells,
+            })
+        }
         Operation::Update => Ok(Edit::Update {
             id: row_id(config, scope)?,
             revision: integer(config.revision.as_ref(), scope, "revision")?,
