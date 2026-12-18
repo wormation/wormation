@@ -16,7 +16,8 @@ import { SystemService } from '../src/gen/wormation/v1/system_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
 
 // E2E_PLUGIN_NETWORK=1 just test-e2e plugin-network.spec.ts
-// Requires a trusted mkcert CA and a local RFC 1918 hostname with port 443 free.
+// Requires a trusted mkcert CA and a local RFC 1918 hostname.
+// Set E2E_PLUGIN_NETWORK_PORT to a free high port if another service owns 443.
 test('private credential tests and installed WASM calls follow the current rule', async ({ baseURL, page }) => {
   test.skip(process.env.E2E_PLUGIN_NETWORK !== '1', 'Opt-in local HTTPS fixture')
   test.setTimeout(180000)
@@ -26,7 +27,13 @@ test('private credential tests and installed WASM calls follow the current rule'
   const { address } = await lookup(host, { family: 4 })
   expect(address).toMatch(/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/)
   expect(Object.values(networkInterfaces()).flat().some(i => i?.address === address)).toBe(true)
-  const origin = `https://${host}`
+  const port = Number(process.env.E2E_PLUGIN_NETWORK_PORT ?? 443)
+  if (!Number.isInteger(port) || (port !== 443 && (port < 1024 || port > 65535))) throw new Error('Invalid fixture HTTPS port')
+  const { origin } = new URL(`https://${host}:${port}`)
+  const { origin: ipOrigin } = new URL(`https://${address}:${port}`)
+  // Credential-derived hosts cover standard HTTPS only. Explicitly approve both
+  // fixture authorities on other ports so the IP test still reaches TLS validation.
+  const hosts = port === 443 ? [] : [`${host}:${port}`, `${address}:${port}`]
   execFileSync('mkcert', ['-cert-file', 'fixture.crt', '-key-file', 'fixture.key', host], { cwd })
   const transport = createTestTransport(baseURL)
   const login = { email: 'smoke@example.test', password: 'browser-smoke-password' }
@@ -42,9 +49,9 @@ test('private credential tests and installed WASM calls follow the current rule'
     cwd, stdio: 'inherit', env: { DATABASE_URL: E2E_DATABASE_URL, WORMATION_CREDENTIALS_PRIVATE_KEY: E2E_DRILL_KEY,
       WORMATION_WORKER_ID: id, WORMATION_WORKER_POLL_SECS: '1' },
   })
-  // Publish only the fixture interface. Docker owns the privileged port;
+  // Publish only the fixture interface. Docker owns the published port;
   // the test runner and both workers run as the normal development user.
-  const endpoint = execFileSync('docker', ['run', '--detach', '--rm', '--publish', `${address}:443:8443`,
+  const endpoint = execFileSync('docker', ['run', '--detach', '--rm', '--publish', `${address}:${port}:8443`,
     '-v', `${cwd}/fixture.crt:/fixture.crt:ro`, '-v', `${cwd}/fixture.key:/fixture.key:ro`,
     'node:24-bookworm', 'node', '-e', `
       const read = require('node:fs').readFileSync
@@ -61,7 +68,7 @@ test('private credential tests and installed WASM calls follow the current rule'
     await expect.poll(hits).toEqual(['ready'])
     await expect.poll(async () => (await system.listWorkers({}, caller)).workers.map(w => w.workerId), { timeout: 20000 }).toContain('plugin-a')
     const manifest = {
-      id: 'netcheck', version: '1.0.0', kinds: ['example.hello'], hosts_from_credentials: true,
+      id: 'netcheck', version: '1.0.0', kinds: ['example.hello'], hosts_from_credentials: true, hosts,
       credential_types: [{ id: 'token', label: 'Fixture token', fields: [{ name: 'token', label: 'Token', secret: true }],
         auth: { kind: 'bearer', token: 'token' }, test_path: '/test' }],
       credential_bindings: [{ type: 'token', kinds: ['example.hello'] }],
@@ -70,7 +77,7 @@ test('private credential tests and installed WASM calls follow the current rule'
     const type = plugin?.credentialRequests[0]?.id
     const kind = plugin?.kinds[0]
     if (!plugin || !type || !kind) throw new Error('Missing pinned plugin')
-    await plugins.setPluginActivation({ package: plugin.package, version: plugin.version, enabled: true, approvedTypes: [type] }, caller)
+    await plugins.setPluginActivation({ package: plugin.package, version: plugin.version, enabled: true, hosts, approvedTypes: [type] }, caller)
     const { credential } = await credentials.createCredential({ name: 'Fixture', type, fields: { origin, token: 'network-fixture' } }, caller)
     if (!credential) throw new Error('Missing credential')
     const { flow } = await createClient(FlowService, transport).saveFlow({ flow: { name: 'Network', nodes: [
@@ -125,7 +132,7 @@ test('private credential tests and installed WASM calls follow the current rule'
     const offers = await plugins.listPluginCredentials(identity, caller)
     const link = offers.candidates.find(c => c.id === credential.id)
     if (!link || link.reason) throw new Error(link?.reason || 'Expected a reusable credential')
-    await plugins.setPluginActivation({ ...identity, installation: offers.installation, enabled: true, acknowledgeUnsigned: true,
+    await plugins.setPluginActivation({ ...identity, installation: offers.installation, enabled: true, hosts, acknowledgeUnsigned: true,
       approvedTypes: [link.targetType], changes: [{ id: link.id, targetType: link.targetType, revision: link.revision, grant: true }] }, caller)
     const beforeUpgrade = hits().length
     const { jobId } = await credentials.testDraftCredential({ credentialId: credential.id, type: link.targetType, fields: { origin } }, caller)
@@ -145,7 +152,6 @@ test('private credential tests and installed WASM calls follow the current rule'
     expect(hits().slice(beforeUpgrade)).toEqual(['/test', '/run'])
     const before = hits().length
     // The same address is allowed, but the certificate is valid only for the hostname.
-    const ipOrigin = `https://${address}`
     const invalidTls = await credentials.testDraftCredential({ type, fields: { origin: ipOrigin, token: 'network-fixture' } }, caller)
     let tlsFailure = ''
     for await (const { job } of credentials.watchCredentialJob({ jobId: invalidTls.jobId }, caller)) {
