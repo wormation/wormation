@@ -5,7 +5,11 @@ import { computed, ref } from 'vue'
 import zones from '@/lib/timezones.json'
 import { Button } from '@/components/ui/button'
 
-defineProps<{ id: string; label: string; disabled?: boolean; clearable?: boolean }>()
+const props = defineProps<{
+  id: string; label: string; disabled?: boolean; clearable?: boolean
+  inherit?: { value: 'tenant' | 'flow'; zone: string }
+}>()
+const inheritLabel = computed(() => props.inherit && `Use ${props.inherit.value} default (${props.inherit.zone})`)
 const zone = defineModel<string>({ default: '' })
 const query = ref('')
 const normalize = (s: string) => s.trim().toLowerCase().replace(/[\s_]+/g, ' ')
@@ -38,7 +42,7 @@ const filtered = computed(() => {
             size="sm"
             class="w-full justify-between font-normal"
           >
-            <span class="truncate">{{ zone || 'Select time zone…' }}</span>
+            <span class="truncate">{{ inherit && zone === inherit.value ? inheritLabel : zone || 'Select time zone…' }}</span>
             <ChevronDown class="opacity-50" />
           </Button>
         </ComboboxTrigger>
@@ -58,6 +62,13 @@ const filtered = computed(() => {
             class="h-9 w-full border-b px-3 text-sm outline-none"
           />
           <ComboboxViewport class="max-h-60 p-1">
+            <ComboboxItem
+              v-if="inherit && !query.trim()"
+              :value="inherit.value"
+              class="mb-1 border-b px-2 py-1.5 text-sm wrap-anywhere data-highlighted:bg-accent data-[state=checked]:font-semibold"
+            >
+              {{ inheritLabel }}
+            </ComboboxItem>
             <p
               v-if="!filtered.length"
               role="status"

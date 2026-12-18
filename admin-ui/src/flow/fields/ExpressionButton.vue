@@ -3,9 +3,10 @@ import { Braces } from '@lucide/vue'
 import { defineAsyncComponent, ref } from 'vue'
 
 import { Button } from '@/components/ui/button'
+import type { TemporalTarget } from './dateExpressions'
 
 const ExpressionDialog = defineAsyncComponent(() => import('./ExpressionDialog.vue'))
-defineProps<{ value?: string; nodeId: string; runId?: string; disabled?: boolean; templateMode?: boolean; selection?: { from: number; to: number } }>()
+defineProps<{ value?: string; nodeId: string; runId?: string; disabled?: boolean; templateMode?: boolean; selection?: { from: number; to: number }; target?: TemporalTarget; column?: boolean }>()
 const emit = defineEmits<{ apply: [value: string] }>()
 const open = ref(false)
 const asking = ref(false)
@@ -36,6 +37,8 @@ defineExpose({ show })
     :asking="asking"
     :selection="selection"
     :template-mode="templateMode"
+    :target="target"
+    :column="column"
     @apply="emit('apply', $event); open = false"
     @close="open = false"
   />

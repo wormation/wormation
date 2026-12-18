@@ -7,7 +7,16 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::{ExprError, to_text};
-use chrono::{Datelike, Months, TimeDelta};
+use chrono::{Datelike, Months, SubsecRound, TimeDelta};
+
+/// Only the expression clock is limited to the precision of timestamp columns.
+pub fn clock_instant(now: DateTime<Utc>) -> DateTime<Utc> {
+    now.trunc_subsecs(6)
+}
+
+pub fn clock_text(now: DateTime<Utc>, zone: Tz) -> Value {
+    clock_instant(now).with_timezone(&zone).to_rfc3339().into()
+}
 
 pub const MAX_BYTES: usize = 1024 * 1024;
 pub const MAX_ITEMS: usize = 10_000;
@@ -108,12 +117,15 @@ catalog! {
         plus(3, 4) => "plus(date, amount, unit, timezone?)", "Alias of add. Shift a date forward by the specified amount.";
         sub(3, 4) => "sub(date, amount, unit, timezone?)", "Subtract elapsed milliseconds through hours or calendar days through years. Months clamp to the last day.";
         minus(3, 4) => "minus(date, amount, unit, timezone?)", "Alias of sub. Shift a date backward by the specified amount.";
-        startOf(2, 3) => "startOf(date, unit, timezone?)", "Local midnight at the start of a day, Monday week, month or year. UTC by default.";
+        startOf(2, 3) => "startOf(date, unit, timezone?)", "Local midnight at the start of a day, Monday week, month or year. Uses the flow time zone by default.";
         toUnix(1, 2) => "toUnix(date, unit?)", "Floor to Unix seconds (default) or milliseconds.";
         fromUnix(1, 2) => "fromUnix(integer, unit?)", "Convert safe integer Unix seconds (default) or milliseconds to UTC.";
-        now(0) => "now()", "Current UTC date and time.";
+        now(0) => "now()", "Current date and time in the flow time zone, including its UTC offset. Equivalent to $now.";
         today(0, 1) => "today(timezone?)", "Current calendar date in a time zone.";
         parseDate(1, 3) => "parseDate(text, format?, timezone?)", "Parse a date to RFC 3339.";
+        toDateString(1, 2) => "toDateString(date, timezone?)", "Calendar date without an offset, e.g. 2026-03-05. Defaults to the flow time zone.";
+        toTimeString(1, 2) => "toTimeString(date, timezone?)", "Time to whole seconds without an offset, e.g. 13:08:09. Defaults to the flow time zone.";
+        toDateTimeString(1, 2) => "toDateTimeString(date, timezone?)", "Date and time to whole seconds without an offset, e.g. 2026-03-05T13:08:09. Defaults to the flow time zone.";
         formatDate(2, 3) => "formatDate(date, format, timezone?)", "Format a date with strftime.";
         addDays(2, 3) => "addDays(date, days, timezone?)", "Shift a date by calendar days.";
         diff(2, 3) => "diff(later, earlier, unit?)", "Subtract dates in seconds, minutes, hours, or days.";
@@ -240,15 +252,6 @@ fn range(start: i64, end: Option<i64>, length: usize) -> std::ops::Range<usize> 
     start..offset(end.unwrap_or(length)).max(start)
 }
 
-fn timezone(value: Option<&Value>) -> Result<Tz, ExprError> {
-    value
-        .map(text)
-        .transpose()?
-        .unwrap_or("UTC")
-        .parse()
-        .map_err(|_| invalid("expected an IANA time zone"))
-}
-
 pub fn date(value: &str, format: Option<&str>, timezone: Tz) -> Result<DateTime<Tz>, ExprError> {
     if let Some(format) = format {
         if let Ok(date) = DateTime::parse_from_str(value, format) {
@@ -263,10 +266,32 @@ pub fn date(value: &str, format: Option<&str>, timezone: Tz) -> Result<DateTime<
                 .map(|date| date.and_hms_opt(0, 0, 0).expect("midnight is valid"))
         })
         .map_err(|_| invalid("invalid date"))?;
+    local_in_zone(local, timezone)
+}
+
+fn local_in_zone(local: NaiveDateTime, timezone: Tz) -> Result<DateTime<Tz>, ExprError> {
     timezone
         .from_local_datetime(&local)
         .single()
         .ok_or_else(|| invalid("local time is ambiguous or does not exist"))
+}
+
+pub(super) fn date_string_input(value: &Value, zone: Tz) -> Result<DateTime<Tz>, ExprError> {
+    let value = text(value)?;
+    match date(value, None, zone) {
+        // Internal Table local datetimes can include fractional seconds.
+        // Keep the existing default input format for other date functions.
+        Err(error) if value.contains('.') => {
+            let local = NaiveDateTime::parse_from_str(value, "%FT%T%.f").map_err(|_| error)?;
+            local_in_zone(local, zone)
+        }
+        result => result,
+    }
+}
+
+fn date_string(value: &Value, zone: Tz, pattern: &str) -> Result<Value, ExprError> {
+    let dt = date_string_input(value, zone)?;
+    Ok(dt.format(pattern).to_string().into())
 }
 
 pub fn format_date(date: DateTime<Tz>, pattern: &str) -> Result<String, ExprError> {
@@ -405,6 +430,21 @@ fn boundary(dt: DateTime<Tz>, unit: &str) -> Result<Value, ExprError> {
 }
 
 pub fn call(name: &str, args: &[Value], now: DateTime<Utc>) -> Result<Value, ExprError> {
+    call_in_zone(name, args, now, chrono_tz::UTC)
+}
+
+pub fn call_in_zone(
+    name: &str,
+    args: &[Value],
+    now: DateTime<Utc>,
+    default_zone: Tz,
+) -> Result<Value, ExprError> {
+    let timezone = |value: Option<&Value>| match value {
+        None => Ok(default_zone),
+        Some(value) => text(value)?
+            .parse()
+            .map_err(|_| invalid("expected an IANA time zone")),
+    };
     let (min, max) = arity(name).ok_or_else(|| invalid(format!("unknown function `{name}`")))?;
     if !(min..=max).contains(&args.len()) {
         return Err(invalid(format!("wrong number of arguments for `{name}`")));
@@ -683,7 +723,7 @@ pub fn call(name: &str, args: &[Value], now: DateTime<Utc>) -> Result<Value, Exp
                 _ => return Err(invalid("Unix unit must be seconds or milliseconds")),
             };
             if name == "toUnix" {
-                let dt = date(text(first)?, None, chrono_tz::UTC)?;
+                let dt = date(text(first)?, None, default_zone)?;
                 let n = if ms {
                     dt.timestamp_millis()
                 } else {
@@ -700,7 +740,7 @@ pub fn call(name: &str, args: &[Value], now: DateTime<Utc>) -> Result<Value, Exp
                 timestamp(dt.ok_or_else(|| invalid("Unix timestamp out of range"))?)?
             }
         }
-        "now" => now.to_rfc3339().into(),
+        "now" => clock_text(now, default_zone),
         "today" => now
             .with_timezone(&timezone(args.first())?)
             .date_naive()
@@ -713,6 +753,9 @@ pub fn call(name: &str, args: &[Value], now: DateTime<Utc>) -> Result<Value, Exp
         )?
         .to_rfc3339()
         .into(),
+        "toDateString" => date_string(first, timezone(args.get(1))?, "%F")?,
+        "toTimeString" => date_string(first, timezone(args.get(1))?, "%T")?,
+        "toDateTimeString" => date_string(first, timezone(args.get(1))?, "%FT%T")?,
         "formatDate" => format_date(
             date(text(first)?, None, timezone(args.get(2))?)?,
             text(&args[1])?,
@@ -725,8 +768,8 @@ pub fn call(name: &str, args: &[Value], now: DateTime<Utc>) -> Result<Value, Exp
         .to_rfc3339()
         .into(),
         "diff" => {
-            let difference = date(text(first)?, None, chrono_tz::UTC)?
-                - date(text(&args[1])?, None, chrono_tz::UTC)?;
+            let difference = date(text(first)?, None, default_zone)?
+                - date(text(&args[1])?, None, default_zone)?;
             let divisor = match args.get(2).map(text).transpose()?.unwrap_or("seconds") {
                 "seconds" => 1000.0,
                 "minutes" => 60_000.0,
@@ -740,7 +783,8 @@ pub fn call(name: &str, args: &[Value], now: DateTime<Utc>) -> Result<Value, Exp
             };
             finite(difference.num_milliseconds() as f64 / divisor)?
         }
-        "toIso" => date(text(first)?, None, chrono_tz::UTC)?
+        "toIso" => date(text(first)?, None, default_zone)?
+            .with_timezone(&Utc)
             .to_rfc3339()
             .into(),
         "isEmpty" | "defaultIfEmpty" => {

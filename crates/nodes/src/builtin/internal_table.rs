@@ -1,11 +1,13 @@
+use std::collections::BTreeSet;
+
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use uuid::Uuid;
 use wormation_engine::internal_table::{
-    Action, BATCH_LIMIT, Batch, Cells, Config, Edit, FILTER_BYTES, Filter, Filters, KIND,
-    Operation, Operator, PAGE, Query,
+    Action, BATCH_LIMIT, Batch, Cells, ClockBounds, Config, Edit, FILTER_BYTES, Filter, Filters,
+    KIND, Operation, Operator, PAGE, Query,
 };
-use wormation_expr::{Scope, render_required_value, render_value};
+use wormation_expr::{Scope, is_direct_clock, render_required_value, render_value};
 
 use super::descriptor;
 use crate::{MAIN, Node, NodeContext, NodeDescriptor, NodeError, NodeResult, util::schema};
@@ -109,9 +111,11 @@ impl Node for InternalTable {
         let scope = ctx.scope();
         let action = if config.operation == Operation::List {
             let first = items.first().unwrap_or(&Value::Null);
+            let mut clocks = Vec::new();
             Action::List {
-                query: query(&config, &scope.item(first, &items, 0))?,
+                query: query(&config, &scope.item(first, &items, 0), &mut clocks)?,
                 pagination,
+                clocks,
             }
         } else {
             if items.is_empty() || items.len() > BATCH_LIMIT {
@@ -131,16 +135,27 @@ impl Node for InternalTable {
                         .collect::<Result<_, _>>()?,
                 )
             } else {
-                Action::Edit(
-                    items
-                        .iter()
-                        .enumerate()
-                        .map(|(index, item)| {
-                            edit(&config, &scope.item(item, &items, index))
-                                .map_err(|error| NodeError::item(index, error))
-                        })
-                        .collect::<Result<_, _>>()?,
-                )
+                let clock_columns = config
+                    .cells
+                    .values
+                    .iter()
+                    .filter_map(|(&column, input)| {
+                        (config.operation != Operation::Delete && clock_source(input))
+                            .then_some(column)
+                    })
+                    .collect();
+                let changes = items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| {
+                        edit(&config, &scope.item(item, &items, index), &clock_columns)
+                            .map_err(|error| NodeError::item(index, error))
+                    })
+                    .collect::<Result<_, _>>()?;
+                Action::Edit {
+                    changes,
+                    clock_columns,
+                }
             }
         };
         Ok(NodeResult::InternalTable(Batch {
@@ -150,7 +165,15 @@ impl Node for InternalTable {
     }
 }
 
-fn query(config: &Config, scope: &Scope<'_>) -> Result<Query, NodeError> {
+fn clock_source(input: &Value) -> bool {
+    input.as_str().is_some_and(is_direct_clock)
+}
+
+fn query(
+    config: &Config,
+    scope: &Scope<'_>,
+    clocks: &mut Vec<ClockBounds>,
+) -> Result<Query, NodeError> {
     let limit = integer(config.limit.as_ref(), scope, "page size")?
         .map(|limit| usize::try_from(limit).unwrap_or_default());
     let cursor = config
@@ -169,13 +192,13 @@ fn query(config: &Config, scope: &Scope<'_>) -> Result<Query, NodeError> {
         Filters::Flat(filters) => Filters::Flat(
             filters
                 .iter()
-                .map(|filter| render_filter(filter, |value| render_value(value, scope)))
+                .map(|filter| render_filter(filter, clocks, |value| render_value(value, scope)))
                 .collect::<Result<_, _>>()?,
         ),
         Filters::Group(group) => {
             let mut used = 0;
             let group = group.try_map(&mut |filter, path| {
-                let filter = render_filter(filter, |value| {
+                let filter = render_filter(filter, clocks, |value| {
                     render_required_value(value, scope, FILTER_BYTES - used)
                 })
                 .map_err(|error| NodeError::Config(format!("{path}: {error}")))?;
@@ -189,11 +212,6 @@ fn query(config: &Config, scope: &Scope<'_>) -> Result<Query, NodeError> {
                 }
                 Ok(filter)
             })?;
-            if serde_json::to_vec(&group).expect("filters serialize").len() > FILTER_BYTES {
-                return Err(NodeError::Config(
-                    "grouped filters allow at most 64 KiB after rendering".into(),
-                ));
-            }
             Filters::Group(group)
         }
     };
@@ -207,17 +225,27 @@ fn query(config: &Config, scope: &Scope<'_>) -> Result<Query, NodeError> {
 
 fn render_filter(
     filter: &Filter,
+    clocks: &mut Vec<ClockBounds>,
     render: impl Fn(&Value) -> Result<Value, wormation_expr::ExprError>,
 ) -> Result<Filter, NodeError> {
+    let clock = ClockBounds {
+        value: filter.operator.takes_value() && clock_source(&filter.value),
+        upper: filter.operator == Operator::Range && clock_source(&filter.upper),
+    };
+    clocks.push(clock);
     Ok(Filter {
         column: filter.column,
         operator: filter.operator,
-        value: if filter.operator.takes_value() {
+        value: if clock.value {
+            filter.value.clone()
+        } else if filter.operator.takes_value() {
             render(&filter.value)?
         } else {
             Value::Null
         },
-        upper: if filter.operator == Operator::Range {
+        upper: if clock.upper {
+            filter.upper.clone()
+        } else if filter.operator == Operator::Range {
             render(&filter.upper)?
         } else {
             Value::Null
@@ -248,12 +276,20 @@ fn integer(
         .transpose()
 }
 
-fn edit(config: &Config, scope: &Scope<'_>) -> Result<Edit, NodeError> {
+fn edit(
+    config: &Config,
+    scope: &Scope<'_>,
+    clock_columns: &BTreeSet<Uuid>,
+) -> Result<Edit, NodeError> {
     let cells = || {
         let mut used = 0;
         let mut values = std::collections::BTreeMap::new();
         for (column, input) in &config.cells.values {
-            let value = render_value(input, scope)?;
+            let value = if clock_columns.contains(column) {
+                input.clone()
+            } else {
+                render_value(input, scope)?
+            };
             used += value.to_string().len();
             if used > 64 * 1024 {
                 return Err(NodeError::Execution("a mapped row exceeds 64 KiB".into()));

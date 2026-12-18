@@ -40,7 +40,7 @@ fn optional_id(raw: &str) -> Result<Option<Uuid>, Status> {
     (!raw.is_empty()).then(|| parse_id(raw)).transpose()
 }
 
-fn kind(input: i32) -> Result<store::Kind, Status> {
+pub(super) fn kind(input: i32) -> Result<store::Kind, Status> {
     use pb::InternalColumnKind::*;
     Ok(match pb::InternalColumnKind::try_from(input) {
         Ok(Unspecified) => store::Kind::default(),

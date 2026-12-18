@@ -162,6 +162,7 @@ message TenantMembership {
   bool can_switch = 11;
   string created_at = 12;
   string updated_at = 13;
+  string timezone = 14;
 }
 
 message ListTenantIconChoicesRequest {}
@@ -187,6 +188,8 @@ message UpdateTenantProfileRequest {
     string set_icon = 4;
     google.protobuf.Empty clear_icon = 5;
   }
+  // An IANA name. Omit to preserve the existing default.
+  optional string timezone = 6;
 }
 message UpdateTenantProfileResponse {
   TenantMembership tenant = 1;

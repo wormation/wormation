@@ -6,7 +6,7 @@ use wormation_triggers::package::Release;
 
 use super::{
     app_err,
-    convert::definition_from_pb,
+    convert::{definition_from_pb, settings_from_pb},
     parse_id,
     pb::{self, flow_package_service_server::FlowPackageService},
 };
@@ -560,12 +560,13 @@ impl FlowPackageService for FlowPackageApi {
             .target
             .as_ref()
             .ok_or_else(|| Status::invalid_argument("select a package member and trigger"))?;
-        let definition = definition_from_pb(
-            req.get_ref()
-                .draft
-                .as_ref()
-                .ok_or_else(|| Status::invalid_argument("the member canvas is required"))?,
-        )?;
+        let draft = req
+            .get_ref()
+            .draft
+            .as_ref()
+            .ok_or_else(|| Status::invalid_argument("the member canvas is required"))?;
+        let definition = definition_from_pb(draft)?;
+        let settings = draft.settings.as_ref().map(settings_from_pb).transpose()?;
         let flow_id = parse_id(&target.flow_id)?;
         let input = match req.get_ref().input.as_ref() {
             Some(pb::test_package_member_node_request::Input::Load(load)) => {
@@ -585,7 +586,7 @@ impl FlowPackageService for FlowPackageApi {
                             flow: flow_id,
                             definition: &definition,
                             trigger: &target.trigger_node,
-                            settings: None,
+                            settings: settings.as_ref(),
                         },
                         &req.get_ref().node_id,
                         parse_id(&load.trigger_sample_id)?,
@@ -615,6 +616,7 @@ impl FlowPackageService for FlowPackageApi {
             &registry,
             tenant,
             packages::NodeTest {
+                timezone: settings.and_then(|s| s.timezone),
                 table_access: principal.internal_table_authority().access,
                 package: &target.package_name,
                 member: packages::MemberTest {

@@ -490,7 +490,9 @@ async fn dispatch_at(
              SELECT f.tenant_id, f.id, 'subflow', p.mode, i.input, coalesce(v.definition, f.definition), $6,
                      CASE WHEN p.mode = 'manual' THEN 'full'::execution_data_policy
                           ELSE coalesce((effective.settings->>'data_policy')::execution_data_policy, s.data_policy, 'on_error')
-                      END, $7, effective.settings, p.id, $4,
+                      END, $7, wormation_run_settings(f.tenant_id, effective.settings,
+                          CASE WHEN p.mode <> 'manual' OR f.package_release_id IS NOT NULL OR $17::uuid IS NOT NULL
+                               THEN v.published_timezone END), p.id, $4,
                       i.ordinal::integer + greatest($11 - 1, 0), p.depth + 1, $8,
                       coalesce(v.version, f.draft_version),
                       rustmation_package_variables(f.tenant_id, f.package_release_id, effective.settings),

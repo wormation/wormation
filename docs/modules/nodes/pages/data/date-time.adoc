@@ -20,7 +20,7 @@ Parses ISO dates or custom formats; formats values, shifts by calendar days, or 
 |Operation |`mode` |select |`"format"`; `"format"`, `"shift"`, `"extract"`
 |Date expression |`source` |string |`"{{ $json.date }}"`
 |Input format (blank for ISO) |`inputFormat` |string |`""`
-|Time zone |`timezone` |string |`"UTC"`
+|Time zone |`timezone` |string |—
 |Output format |`format` |string |`"%Y-%m-%d"`
 |Days |`days` |number |—
 |Output field |`outputField` |string |`"date"`

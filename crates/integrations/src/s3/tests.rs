@@ -124,6 +124,7 @@ async fn lists_s3_pages_and_creates_exact_folder_marker() {
                     config: &config,
                     inputs: PortItems::from([("main".into(), vec![json!({"prefix":"exports/"})])]),
                     run: RunInfo {
+                        timezone: Default::default(),
                         run_id: "00000000-0000-0000-0000-000000000001",
                         tenant_id: Some(DEFAULT_TENANT_ID),
                         manual: true,
@@ -315,6 +316,7 @@ async fn http_files_reach_s3_and_raw_http_without_base64(pool: PgPool) {
                 config: &config,
                 inputs: PortItems::from([("main".into(), vec![input])]),
                 run: RunInfo {
+                    timezone: Default::default(),
                     run_id: &run_id,
                     tenant_id: Some(tenant),
                     manual: true,

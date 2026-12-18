@@ -294,6 +294,7 @@ async fn installed_operations_use_the_claim_and_resume_once(pool: PgPool) {
                 config: &config,
                 inputs: [("main".into(), vec![input])].into(),
                 run: RunInfo {
+                    timezone: Default::default(),
                     run_id: &run.to_string(),
                     tenant_id: Some(TENANT),
                     manual: true,
@@ -662,6 +663,7 @@ async fn installed_pilot_requests(pool: PgPool) {
                         config: &config,
                         inputs: [("main".into(), items)].into(),
                         run: RunInfo {
+                            timezone: Default::default(),
                             run_id: &run.to_string(),
                             tenant_id: Some(TENANT),
                             manual: true,

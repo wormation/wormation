@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package wormation.v1;
 
+import "wormation/v1/table.proto";
+
 // Flow management for the Admin UI. Tenant is taken from the caller's
 // identity, never from the request body.
 service FlowService {
@@ -180,6 +182,17 @@ message ListExpressionFunctionsRequest {}
 
 message ListExpressionFunctionsResponse {
   repeated ExpressionFunction functions = 1;
+  repeated DateFormat date_formats = 2;
+}
+
+message DateFormat {
+  string code = 1;
+  string meaning = 2;
+  string example = 3;
+  bool pattern = 4;
+  bool parse_only = 5;
+  // A complete output pattern that lacks a date for parseDate.
+  bool format_only = 6;
 }
 
 message ExpressionFunction {
@@ -209,6 +222,7 @@ message ExpressionInputSample {
 message PreviewMappingRequest {
   string config_json = 1;
   string rows_json = 2;
+  optional string timezone = 3;
 }
 
 message PreviewMappingResponse {
@@ -253,11 +267,20 @@ message PreviewExpressionRequest {
   bool diagnostics = 6;
   // One local draft item; mutually exclusive with recorded samples.
   string draft_item_json = 7;
+  // Only for Internal Table DATE, DATETIME, TIME and TIMESTAMP columns.
+  InternalColumnKind temporal_kind = 8;
+  // Draft preference, even when using a recorded sample. Omit for the run's zone.
+  optional string timezone = 9;
 }
 
 message PreviewExpressionResponse {
   string result_json = 1;
   ExpressionDiagnostic diagnostic = 2;
+  // Absent if unchecked. Empty indicates a compatible value.
+  optional string temporal_error = 3;
+  string format_warning = 4;
+  bool missing_sample = 5;
+  string effective_timezone = 6;
 }
 
 message ExpressionDiagnostic {
@@ -396,6 +419,9 @@ message FlowSettings {
   bool parallel_nodes = 8;
   // Optional dotted input path for serial admission of production runs by key.
   string admission_key_path = 9;
+  // "tenant" inherits the tenant default; otherwise an IANA name, including UTC.
+  // Omission on update preserves the existing choice.
+  optional string timezone = 10;
 }
 
 enum DataPolicy {
@@ -776,6 +802,9 @@ message WatchFlowResponse {
   uint32 additional_viewers = 7;
   bool archived = 8;
   bool editable = 9;
+  // Keep the draft's inherited default fresh while the editor is open.
+  string tenant_timezone = 10;
+  string published_timezone = 11;
 }
 
 message GetFlowRequest {

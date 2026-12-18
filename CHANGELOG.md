@@ -6,6 +6,36 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- The flow toolbar now includes **Undo** and **Redo** buttons beside **Version history**.
+- Set a default time zone in **Tenant profile** or override it in **Flow settings**.
+  New flows inherit it for schedules, expressions, Date & Time and local Internal
+  Table values. `$now` and `now()` include the flow's current UTC offset.
+  Use `$now.toIso()` for UTC. Existing flows keep UTC. Publish shows the
+  effective zone and next scheduled run before a change reaches production.
+- In Internal Table mappings and filters, choose **Use current time** or
+  type `$now` in Expression. The preview and worker adapt the clock to
+  Date, Time, Date and time, or Date and time with time zone.
+- Use `toDateString()`, `toTimeString()` and `toDateTimeString()` on `$now`
+  or an input timestamp to get text without an offset or fractional seconds.
+  Use the flow default or supply a time zone such as `Europe/Berlin`.
+- The expression editor offers date and time recipes, searchable format codes
+  and completion inside `formatDate` and `parseDate`. **Use current time**
+  is also available for discovered PostgreSQL timestamps with time zone.
+- The Flow assistant uses the same date reference and flags invalid formats
+  before offering an expression or draft change.
+
+### Fixed
+
+- The flow editor skips unchanged drafts when saving from the toolbar, the
+  Quick menu or the keyboard, preventing duplicate versions.
+- `$now` and `now()` truncate the expression clock to whole microseconds.
+  Clock-derived values now fit Internal Table timestamps even on nanosecond
+  clocks. Supplied timestamps keep their precision. Table errors distinguish
+  malformed timestamps, missing offsets and nonzero sub-microsecond digits,
+  including digits beyond the ninth.
+
 ## [0.45.0] - 2026-12-18
 
 ### Added

@@ -5,7 +5,9 @@ use sqlx::{Postgres, Transaction};
 use wormation_db::{
     PgPool, Uuid, environments as store_env, flows as store,
     internal_tables::{Access, Authority},
-    packages as db, queue, versions,
+    packages as db, queue,
+    retention::FlowTimezone,
+    versions,
 };
 use wormation_engine::{FlowDefinition, Node, NodeCatalog};
 use wormation_nodes::Registry;
@@ -28,6 +30,7 @@ pub enum NodeInput<'a> {
 pub struct NodeTest<'a> {
     pub package: &'a str,
     pub member: MemberTest<'a>,
+    pub timezone: Option<FlowTimezone>,
     pub definition: FlowDefinition,
     pub target_node: &'a str,
     pub input: NodeInput<'a>,
@@ -68,7 +71,10 @@ fn upstream_key(
         .iter()
         .filter(|edge| edge.to == target || ancestors.contains(edge.to.as_str()))
         .collect();
-    let versions: Vec<_> = helpers.iter().map(|id| (id, rows[id].version)).collect();
+    let versions: Vec<_> = helpers
+        .iter()
+        .map(|id| (id, rows[id].version, rows[id].settings.timezone))
+        .collect();
     format::hash(&json!([nodes, edges, versions, root.settings]).to_string())
 }
 
@@ -214,7 +220,25 @@ pub async fn test_member_node(
 
     let mut tx = pool.begin().await?;
     let (_, draft) = load_draft(&mut tx, tenant, request.package).await?;
-    let rows = load_members(&mut tx, tenant, request.package).await?;
+    let mut rows = load_members(&mut tx, tenant, request.package).await?;
+    // Include the effective zone in the reuse key, even when only a private
+    // upstream helper inherits. Keep the saved package draft untouched.
+    let tenant_zone = super::inherited_zone(
+        &mut tx,
+        tenant,
+        rows.iter()
+            .map(|row| row.settings.timezone)
+            .chain([request.timezone]),
+    )
+    .await?;
+    for row in &mut rows {
+        if row.id == root_id {
+            row.settings.timezone = request.timezone.or(row.settings.timezone);
+        }
+        if row.settings.timezone == Some(FlowTimezone::Tenant) {
+            row.settings.timezone = tenant_zone;
+        }
+    }
     let rows: BTreeMap<_, _> = rows.iter().map(|row| (row.id, row)).collect();
     let root = rows
         .get(&root_id)
@@ -288,7 +312,7 @@ pub async fn test_member_node(
                 ));
             }
             let source = db::node_test_source(&mut tx, tenant, *id, &run_target).await?
-                .ok_or(Error::Conflict("the upstream graph, private helper, trigger or input run changed; use Load input"))?;
+                .ok_or(Error::Conflict("the upstream graph, private helper, time zone, trigger or input run changed; use Load input"))?;
             (
                 source.environment,
                 source.input.0,

@@ -66,7 +66,10 @@ impl Function {
             "add" | "plus" | "sub" | "minus" => "$now, 15, \"minutes\"",
             "startOf" => "$now, \"week\", \"Europe/Berlin\"",
             "fromUnix" => "-1, \"milliseconds\"",
-            "toUnix" | "toIso" | "parseDate" => "\"2024-02-29\"",
+            "toUnix" | "toIso" => "\"2024-02-29\"",
+            "toDateString" | "toTimeString" => "$now",
+            "toDateTimeString" => "$now, \"Europe/Berlin\"",
+            "parseDate" => "\"05.03.2026 14:08:09\", \"%d.%m.%Y %H:%M:%S\", \"Europe/Berlin\"",
             "formatDate" => "$now, \"%Y-%m-%d\"",
             "addDays" => "$now, 1",
             "diff" => "$now, $now.sub(2, \"hours\"), \"minutes\"",
@@ -119,6 +122,187 @@ impl Function {
 mod tests {
     use crate::{CompiledExpression, FUNCTIONS, Scope, evaluate, render_at};
     use serde_json::{Value, json};
+
+    #[test]
+    fn inherited_calendar_operations_cross_midnight_and_dst_without_moving_instants() {
+        let mut scope = Scope::bare("", &Value::Null);
+        scope.timezone = chrono_tz::Europe::Berlin;
+        let now = "2026-07-01T22:30:45Z".parse().unwrap();
+        let eval = |source: &str| crate::evaluate_at(source, &scope, now);
+        for (expression, expected) in [
+            ("$now", "2026-07-02T00:30:45+02:00"),
+            ("now()", "2026-07-02T00:30:45+02:00"),
+            ("$now.toIso()", "2026-07-01T22:30:45+00:00"),
+            ("today()", "2026-07-02"),
+            ("$now.toDateString()", "2026-07-02"),
+            ("$now.toTimeString()", "00:30:45"),
+            ("$now.toDateTimeString()", "2026-07-02T00:30:45"),
+            ("$now.toDateString('UTC')", "2026-07-01"),
+            (
+                "formatDate($now, '%F %T %:z')",
+                "2026-07-02 00:30:45 +02:00",
+            ),
+            ("$now.startOf('day')", "2026-07-02T00:00:00+02:00"),
+            ("toIso('2026-07-02T00:30:45')", "2026-07-01T22:30:45+00:00"),
+            (
+                "parseDate('2026-07-01T18:30:45-04:00')",
+                "2026-07-02T00:30:45+02:00",
+            ),
+            (
+                "add('2026-03-28T12:00:00', 1, 'day')",
+                "2026-03-29T12:00:00+02:00",
+            ),
+            (
+                "add('2026-03-28T12:00:00', 24, 'hours')",
+                "2026-03-29T13:00:00+02:00",
+            ),
+        ] {
+            assert_eq!(eval(expression).unwrap(), expected, "{expression}");
+        }
+        assert_eq!(eval("mapBy([1], today())").unwrap(), json!(["2026-07-02"]));
+        for expression in [
+            "parseDate('2026-03-29T02:30:00')",
+            "toDateTimeString('2026-10-25T02:30:00')",
+            "addDays('2026-03-28T02:30:00', 1)",
+        ] {
+            assert!(eval(expression).is_err(), "{expression}");
+        }
+    }
+
+    #[test]
+    fn clock_keeps_the_offset_of_each_instant_in_a_repeated_hour() {
+        let mut scope = Scope::bare("", &Value::Null);
+        scope.timezone = chrono_tz::Europe::Berlin;
+        let compiled = CompiledExpression::parse("[$now, now(), toIso($now)]").unwrap();
+        for (hour, offset) in [("00", "+02:00"), ("01", "+01:00")] {
+            let now = format!("2026-10-25T{hour}:30:00.123456789Z")
+                .parse()
+                .unwrap();
+            let local = format!("2026-10-25T02:30:00.123456{offset}");
+            let utc = format!("2026-10-25T{hour}:30:00.123456+00:00");
+            assert_eq!(
+                render_at("{{ $now }} / {{ now() }}", &scope, now).unwrap(),
+                format!("{local} / {local}")
+            );
+            assert_eq!(
+                compiled.evaluate_at(&scope, now).unwrap(),
+                json!([local, local, utc])
+            );
+        }
+    }
+
+    #[test]
+    fn date_strings_use_the_requested_zone_before_dropping_the_offset_and_fraction() {
+        let item = json!({"created_at": "2026-07-02T00:30:45.999999+02:00"});
+        let scope = Scope::bare("", &Value::Null).item(&item, &[], 0);
+        let now = "2026-07-01T22:30:45.999999999Z".parse().unwrap();
+        for (name, utc, berlin) in [
+            ("toDateString", "2026-07-01", "2026-07-02"),
+            ("toTimeString", "22:30:45", "00:30:45"),
+            (
+                "toDateTimeString",
+                "2026-07-01T22:30:45",
+                "2026-07-02T00:30:45",
+            ),
+        ] {
+            for input in ["$now", "now()", "$json.created_at"] {
+                for (args, expected) in [("", utc), ("'Europe/Berlin'", berlin)] {
+                    let method = format!("{input}.{name}({args})");
+                    let compiled = CompiledExpression::parse(&method).unwrap();
+                    assert_eq!(
+                        compiled.evaluate_at(&scope, now).unwrap(),
+                        expected,
+                        "{method}"
+                    );
+                    let separator = if args.is_empty() { "" } else { ", " };
+                    let call = format!("{name}({input}{separator}{args})");
+                    assert_eq!(
+                        crate::evaluate_at(&call, &scope, now).unwrap(),
+                        expected,
+                        "{call}"
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            render_at(
+                "{{ $now.toDateString() }} {{ $now.add(2, 'hours').toTimeString() }}",
+                &scope,
+                now
+            )
+            .unwrap(),
+            "2026-07-01 00:30:45"
+        );
+    }
+
+    #[test]
+    fn date_strings_accept_local_values_and_reject_invalid_or_ambiguous_inputs() {
+        let scope = Scope::bare("", &Value::Null);
+        for (source, expected) in [
+            ("toDateTimeString('2024-02-29')", "2024-02-29T00:00:00"),
+            (
+                "'2026-03-05T13:08:09.999999'.toTimeString('Europe/Berlin')",
+                "13:08:09",
+            ),
+            (
+                "toDateString('2026-03-05T13:08:09', 'America/New_York')",
+                "2026-03-05",
+            ),
+            (
+                "'2026-03-29T01:00:00Z'.toDateTimeString('Europe/Berlin')",
+                "2026-03-29T03:00:00",
+            ),
+            (
+                "'2026-10-25T02:30:00+02:00'.toTimeString('Europe/Berlin')",
+                "02:30:00",
+            ),
+        ] {
+            assert_eq!(evaluate(source, &scope).unwrap(), expected, "{source}");
+        }
+        for source in [
+            "toDateString()",
+            "$now.toTimeString('UTC', 'extra')",
+            "toDateTimeString(null)",
+            "toDateString(123)",
+            "$now.toTimeString(1)",
+            "toTimeString('12:34:56')",
+            "toDateString('2026-02-29')",
+            "toDateString('2026-03-05', 'Wrong/Zone')",
+            "toTimeString('2026-03-29T02:30:00', 'Europe/Berlin')",
+            "toDateTimeString('2026-10-25T02:30:00.123456', 'Europe/Berlin')",
+        ] {
+            assert!(evaluate(source, &scope).is_err(), "{source}");
+        }
+    }
+
+    #[test]
+    fn clock_truncates_without_rolling_over_or_changing_supplied_values() {
+        let scope = Scope::bare("", &Value::Null);
+        let now = "2026-12-18T23:59:59.999999999Z".parse().unwrap();
+        let instant = "2026-12-18T23:59:59.999999+00:00";
+        for source in ["$now", "now()", "toIso($now)", "$now.sub(0, 'minutes')"] {
+            assert_eq!(crate::evaluate_at(source, &scope, now).unwrap(), instant);
+            let compiled = CompiledExpression::parse(source).unwrap();
+            assert_eq!(compiled.evaluate_at(&scope, now).unwrap(), instant);
+            assert_ne!(
+                compiled
+                    .evaluate_at(&scope, now + chrono::Duration::seconds(1))
+                    .unwrap(),
+                instant
+            );
+        }
+        assert_eq!(render_at("{{ [$now, now(), today(), today('Europe/Berlin'), $now.sub(15, 'minutes'), mapBy([1], now())] }}", &scope, now).unwrap(),
+            json!([instant,instant,"2026-12-18","2026-12-19","2026-12-18T23:44:59.999999+00:00",[instant]]));
+        assert_eq!(
+            render_at(
+                "{{ toIso(parseDate('2026-12-18T23:59:59.123456789Z')) }}",
+                &scope,
+                now
+            )
+            .unwrap(),
+            "2026-12-18T23:59:59.123456789+00:00"
+        );
+    }
 
     #[test]
     fn date_shift_aliases() {

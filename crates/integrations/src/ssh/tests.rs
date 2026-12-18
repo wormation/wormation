@@ -454,6 +454,7 @@ async fn ssh_commands_and_binary_round_trip(pool: PgPool) {
                 config: &config,
                 inputs: PortItems::from([(MAIN.into(), vec![item])]),
                 run: RunInfo {
+                    timezone: Default::default(),
                     run_id: &run_id,
                     tenant_id: Some(tenant),
                     manual: true,

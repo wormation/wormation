@@ -291,6 +291,7 @@ fn context(config: &Value, inputs: Vec<Value>, collect_item_errors: bool) -> Nod
         config,
         inputs: PortItems::from([(MAIN.into(), inputs)]),
         run: RunInfo {
+            timezone: Default::default(),
             run_id: "run",
             tenant_id: None,
             manual: true,

@@ -6,13 +6,21 @@ use std::{collections::HashSet, time::Duration};
 use wormation_db::{PgPool, Uuid, assistant};
 
 pub async fn preview(config: Value, rows: Vec<Value>) -> Result<Value> {
+    preview_in_zone(config, rows, chrono_tz::UTC).await
+}
+
+pub async fn preview_in_zone(
+    config: Value,
+    rows: Vec<Value>,
+    zone: chrono_tz::Tz,
+) -> Result<Value> {
     static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
     let permit = SLOTS
         .try_acquire()
         .map_err(|_| Error::Conflict("mapping preview busy"))?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        wormation_nodes::preview_mapping(&config, &rows).map_err(Error::Invalid)
+        wormation_nodes::preview_mapping_in_zone(&config, &rows, zone).map_err(Error::Invalid)
     })
     .await
     .map_err(|_| Error::Conflict("mapping preview failed"))?

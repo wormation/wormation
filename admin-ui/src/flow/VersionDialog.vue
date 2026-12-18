@@ -32,6 +32,12 @@ const loading = ref(false)
 const comparing = ref(false)
 const target = computed(() => props.mode === 'publish' ? props.draftVersion : BigInt(selected.value ?? '0'))
 const source = computed(() => props.mode === 'publish' ? props.publishedVersion : props.draftVersion)
+const publicationVersion = computed(() => source.value === target.value ? target.value + 1n : target.value)
+const changedZone = computed(() => {
+  const value = diff.value
+  return value && (props.mode === 'publish' || (value.fromTimezone && value.toTimezone))
+    && value.fromTimezone !== value.toTimezone
+})
 const changedGroups = computed(() => {
   const value = diff.value
   if (!value) return []
@@ -47,6 +53,7 @@ const changedGroups = computed(() => {
 const hasChanges = computed(() => {
   const value = diff.value
   return value && (value.addedNodes.length || value.removedNodes.length || changedGroups.value.length
+    || changedZone.value
     || value.addedEdges.length || value.removedEdges.length || value.edgeOrderChanged || value.nodeOrderChanged)
 })
 
@@ -85,7 +92,9 @@ watch([open, source, target], async ([shown, fromVersion, toVersion], _, cleanup
   if (!shown || toVersion === 0n) return
   comparing.value = true
   try {
-    const value = await versionClient.compareVersions({ flowId: props.flowId, fromVersion, toVersion }, { signal: request.signal })
+    const value = await versionClient.compareVersions({
+      flowId: props.flowId, fromVersion, toVersion, publicationReview: props.mode === 'publish',
+    }, { signal: request.signal })
     if (!request.signal.aborted) diff.value = value
   } catch (cause) {
     if (!request.signal.aborted) {
@@ -104,9 +113,10 @@ async function apply() {
     if (props.mode === 'publish') {
       const { flow } = await versionClient.publishFlow({
         flowId: props.flowId, expectedDraftVersion, expectedPublishedVersion: props.publishedVersion,
+        expectedTimezone: diff.value?.toTimezone || undefined,
       })
       if (flow) emit('published', flow)
-      toast.success(`Published version ${expectedDraftVersion}`)
+      toast.success(`Published version ${flow?.publishedVersion ?? expectedDraftVersion}`)
     } else {
       const { flow } = await versionClient.restoreVersion({ flowId: props.flowId, expectedDraftVersion, version: target.value })
       if (flow) emit('restored', flow)
@@ -114,7 +124,9 @@ async function apply() {
     }
     open.value = false
   } catch (cause) {
-    error.value = `${errorMessage(cause)} Refresh history if this revision has expired.`
+    error.value = props.mode === 'publish'
+      ? `${errorMessage(cause)} Reopen Publish to review the latest changes.`
+      : `${errorMessage(cause)} Refresh history if this revision has expired.`
   } finally {
     saving.value = false
   }
@@ -125,7 +137,7 @@ async function apply() {
   <Dialog v-model:open="open">
     <DialogContent class="max-h-[90vh] overflow-auto sm:max-w-3xl">
       <DialogHeader>
-        <DialogTitle>{{ mode === 'publish' ? `Publish version ${draftVersion}` : 'Version history' }}</DialogTitle>
+        <DialogTitle>{{ mode === 'publish' ? `Publish version ${publicationVersion}` : 'Version history' }}</DialogTitle>
         <DialogDescription v-if="mode === 'publish'">
           Review the changes before publishing. Active triggers will use this version immediately.
         </DialogDescription>
@@ -185,7 +197,23 @@ async function apply() {
         aria-label="Version diff"
         class="space-y-3 text-sm"
       >
-        <p>{{ source ? `Version ${source}` : 'Unpublished' }} → Version {{ target }}</p>
+        <p>{{ source ? `Version ${source}` : 'Unpublished' }} → Version {{ mode === 'publish' ? publicationVersion : target }}</p>
+        <template v-if="diff.toTimezone && (mode === 'publish' || changedZone)">
+          <p>
+            {{ mode === 'publish' ? 'Flow time zone' : 'Published time zone' }}:
+            <template v-if="diff.fromTimezone && diff.fromTimezone !== diff.toTimezone">
+              {{ diff.fromTimezone }} →
+            </template>
+            {{ diff.toTimezone }}
+          </p>
+          <p
+            v-for="schedule in diff.schedules"
+            :key="schedule.nodeId"
+          >
+            {{ schedule.nodeId }} · {{ schedule.timezone }} ·
+            {{ schedule.nextAt ? `Next occurrence: ${schedule.nextAt}` : 'No future occurrence' }}
+          </p>
+        </template>
         <p
           v-if="!hasChanges"
           class="text-muted-foreground"
@@ -269,7 +297,7 @@ async function apply() {
         </Button>
         <Button
           v-if="mode === 'publish' || canRestore"
-          :disabled="saving || !diff || (mode === 'history' && source === target)"
+          :disabled="saving || !diff || (source === target && (mode === 'history' || !hasChanges))"
           @click="apply"
         >
           {{ mode === 'publish' ? 'Confirm publish' : 'Restore as draft' }}

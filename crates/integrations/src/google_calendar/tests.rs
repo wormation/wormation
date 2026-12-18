@@ -126,6 +126,7 @@ async fn execute(
             config: cfg,
             inputs: PortItems::from([(MAIN.into(), items)]),
             run: RunInfo {
+                timezone: Default::default(),
                 tenant_id: Some(DEFAULT_TENANT_ID),
                 run_id: "calendar-fixture",
                 manual: false,

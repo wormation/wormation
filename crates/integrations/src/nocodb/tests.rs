@@ -49,6 +49,7 @@ async fn run(
             config,
             inputs: PortItems::from([(MAIN.into(), vec![input])]),
             run: RunInfo {
+                timezone: Default::default(),
                 run_id: "nocodb-fixture",
                 tenant_id: None,
                 manual: true,

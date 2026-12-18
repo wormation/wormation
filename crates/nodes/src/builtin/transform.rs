@@ -470,7 +470,7 @@ struct DateConfig {
     source: String,
     input_format: String,
     format: String,
-    timezone: Tz,
+    timezone: Option<Tz>,
     days: i64,
     output_field: String,
 }
@@ -482,7 +482,7 @@ impl Default for DateConfig {
             source: "{{ $json.date }}".into(),
             input_format: String::new(),
             format: "%Y-%m-%d".into(),
-            timezone: chrono_tz::UTC,
+            timezone: None,
             days: 0,
             output_field: "date".into(),
         }
@@ -490,16 +490,17 @@ impl Default for DateConfig {
 }
 
 impl DateConfig {
-    fn transform(&self, text: &str) -> Result<Value, wormation_expr::ExprError> {
+    fn transform(&self, text: &str, default_zone: Tz) -> Result<Value, wormation_expr::ExprError> {
+        let zone = self.timezone.unwrap_or(default_zone);
         let input_format = (!self.input_format.is_empty()).then_some(self.input_format.as_str());
-        let date = date(text, input_format, self.timezone)?;
+        let date = date(text, input_format, zone)?;
         Ok(match self.mode {
             DateMode::Format => format_date(date, &self.format)?.into(),
             DateMode::Shift => shift_days(date, self.days)?.to_rfc3339().into(),
             DateMode::Extract => json!({
                 "year": date.year(), "month": date.month(), "day": date.day(),
                 "hour": date.hour(), "minute": date.minute(), "second": date.second(),
-                "weekday": date.weekday().number_from_monday(), "timezone": self.timezone.name(),
+                "weekday": date.weekday().number_from_monday(), "timezone": zone.name(),
             }),
         })
     }
@@ -532,7 +533,7 @@ impl Node for DateTime {
                 ),
                 text("inputFormat", "Input format (blank for ISO)", ""),
                 schema::with(
-                    text("timezone", "Time zone", "UTC"),
+                    schema::field("timezone", "Time zone", "string"),
                     "widget",
                     json!("timezone"),
                 ),
@@ -547,6 +548,18 @@ impl Node for DateTime {
         )
     }
 
+    fn check_config(&self, value: &Value) -> Result<(), String> {
+        if let Some(zone) = value.get("timezone")
+            && zone
+                .as_str()
+                .and_then(|name| name.parse::<Tz>().ok())
+                .is_none()
+        {
+            return Err("use a valid IANA time zone, such as UTC or Europe/Berlin".into());
+        }
+        Ok(())
+    }
+
     async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
         let cfg: DateConfig = config(ctx.config)?;
         if cfg.output_field.trim().is_empty() {
@@ -558,7 +571,7 @@ impl Node for DateTime {
         let mut errors = Vec::new();
         for (index, item) in items.iter().enumerate() {
             match render_string(&cfg.source, &scope.item(item, &items, index))
-                .and_then(|text| cfg.transform(&text))
+                .and_then(|text| cfg.transform(&text, scope.timezone))
             {
                 Ok(date) => {
                     let mut value = item.as_object().cloned().unwrap_or_default();
@@ -639,6 +652,12 @@ mod tests {
 
     #[tokio::test]
     async fn transforms_dates_using_the_selected_time_zone() {
+        assert!(
+            DateTime
+                .check_config(&json!({"timezone":"Wrong/City"}))
+                .is_err()
+        );
+        assert!(DateTime.check_config(&json!({})).is_ok());
         let input = vec![json!({"date": "2026-07-01T22:30:00Z"})];
         let date = apply(
             &DateTime,

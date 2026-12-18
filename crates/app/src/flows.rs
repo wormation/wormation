@@ -157,6 +157,16 @@ pub async fn save_or_import(
         ));
     }
     edit.expected_updated_at = flow.expected_updated_at;
+    let mut created;
+    let settings = if flow.id.is_none() && !import_draft {
+        created = flow.settings.cloned().unwrap_or_default();
+        created
+            .timezone
+            .get_or_insert(wormation_db::retention::FlowTimezone::Tenant);
+        Some(&created)
+    } else {
+        flow.settings
+    };
     let guarded = edit.expected_version.is_some() || edit.expected_updated_at.is_some();
     let saved = store::save_version(
         pool,
@@ -166,7 +176,7 @@ pub async fn save_or_import(
             name,
             enabled: flow.enabled,
             definition,
-            settings: flow.settings,
+            settings,
             credentials: &prepared.credentials,
             registrations: &prepared.registrations,
         },
@@ -268,6 +278,16 @@ pub async fn publish(
     draft: &store::FlowRow,
     authority: wormation_db::internal_tables::Authority,
 ) -> Result<store::FlowRow> {
+    publish_reviewed(pool, registry, draft, authority, None).await
+}
+
+pub async fn publish_reviewed(
+    pool: &PgPool,
+    registry: &Registry,
+    draft: &store::FlowRow,
+    authority: wormation_db::internal_tables::Authority,
+    expected_timezone: Option<&str>,
+) -> Result<store::FlowRow> {
     if draft.archived_at.is_some() {
         return Err(Error::Conflict(
             "restore the archived flow before publishing it",
@@ -299,7 +319,7 @@ pub async fn publish(
         authority.access,
     )
     .await?;
-    versions::publish(
+    versions::publish_reviewed(
         pool,
         draft.tenant_id,
         versions::Publish {
@@ -314,10 +334,11 @@ pub async fn publish(
                 ..authority
             },
         },
+        expected_timezone,
     )
     .await?
     .ok_or(Error::Conflict(
-        "the draft or published version changed; reload and review the diff",
+        "the draft, published version or time zone changed; reload and review the diff",
     ))
 }
 

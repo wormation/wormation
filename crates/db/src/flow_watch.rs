@@ -40,6 +40,8 @@ pub fn listen(pool: PgPool) -> broadcast::Sender<Wake> {
 pub struct Snapshot {
     pub draft_version: i64,
     pub published_version: Option<i64>,
+    pub tenant_timezone: String,
+    pub published_timezone: Option<String>,
     pub enabled: bool,
     pub archived: bool,
     pub editable: bool,
@@ -60,11 +62,14 @@ impl Viewer {
     pub async fn read(&self, pool: &PgPool, writer: bool) -> Result<Option<Snapshot>> {
         Ok(sqlx::query_as(
             "SELECT f.draft_version, f.published_version, f.enabled,
+                t.timezone AS tenant_timezone, p.published_timezone,
                 f.archived_at IS NOT NULL AS archived,
                 $4 AND f.package_release_id IS NULL AND f.archived_at IS NULL AS editable,
                 coalesce(nullif(trim(a.display_name), a.email), '') AS author,
                 peers.viewers, peers.overflow
              FROM flows f
+             JOIN tenants t ON t.id = f.tenant_id
+             LEFT JOIN flow_versions p ON p.tenant_id = f.tenant_id AND p.flow_id = f.id AND p.version = f.published_version
              CROSS JOIN LATERAL (
                 SELECT coalesce(array_agg(label ORDER BY pos) FILTER (WHERE pos <= 8), ARRAY[]::text[]) AS viewers,
                        greatest(count(*) - 8, 0) AS overflow

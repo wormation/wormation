@@ -75,6 +75,43 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
   if (shift) await page.keyboard.up('Shift')
 }
 
+test('toolbar and shortcuts share undo history and save only changed drafts', async ({ page, baseURL }) => {
+  await open(page, baseURL)
+  const undo = page.getByRole('button', { name: 'Undo', exact: true })
+  const redo = page.getByRole('button', { name: 'Redo', exact: true })
+  const save = page.getByRole('button', { name: /^Save draft/ })
+  let saves = 0
+  page.on('request', request => {
+    if (request.url().endsWith('/wormation.v1.FlowService/SaveFlow')) saves++
+  })
+
+  await node(page, 'b').click()
+  await expect(save).toBeDisabled()
+  await expect(undo).toBeDisabled()
+  await expect(redo).toBeDisabled()
+  await canvas(page).press('Delete')
+  await expect(node(page, 'b')).toHaveCount(0)
+  await expect(save).toBeEnabled()
+  await undo.click()
+  await expect(node(page, 'b')).toBeVisible()
+  await expect(page.locator('.vue-flow__edge')).toHaveCount(2)
+  await expect(undo).toBeDisabled()
+  await expect(save).toBeDisabled()
+  await canvas(page).press('ControlOrMeta+s')
+
+  await redo.click()
+  await expect(node(page, 'b')).toHaveCount(0)
+  await expect(redo).toBeDisabled()
+  await save.click()
+  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Publish', exact: true })).toBeEnabled()
+  await canvas(page).press('ControlOrMeta+z')
+  await expect(save).toBeEnabled()
+  await redo.click()
+  await expect(save).toBeDisabled()
+  expect(saves).toBe(1)
+})
+
 test('quick add builds and runs an inline loop without selecting a target', async ({ page, baseURL }) => {
   await open(page, baseURL)
   await node(page, 'b').locator('.vue-flow__handle-right').first().hover()
@@ -434,6 +471,7 @@ test('sticky note inspection for a viewer', async ({ page, baseURL }) => {
 test('viewer can inspect but cannot mutate selected nodes', async ({ page, baseURL }) => {
   await open(page, baseURL, 'viewer')
   await expect(page.getByRole('button', { name: 'Align nodes' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^(Undo|Redo)$/ })).toHaveCount(0)
   await node(page, 'a').dblclick()
   await expect(page.locator('aside header small')).toHaveText('a · Behavior v1')
   await expect(selected(page)).toHaveCount(1)

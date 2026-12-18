@@ -46,6 +46,7 @@ async fn run(
                 vec![json!({"markdown":"# Über Café\n\n- 東京","key":"note-1"})],
             )]),
             run: RunInfo {
+                timezone: Default::default(),
                 run_id: "capacities-fixture",
                 tenant_id: None,
                 manual: true,

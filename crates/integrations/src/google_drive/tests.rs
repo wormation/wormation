@@ -169,6 +169,7 @@ async fn uploads_http_file_as_exact_drive_multipart(pool: PgPool) {
                     config: &config,
                     inputs: PortItems::from([(MAIN.into(), vec![input])]),
                     run: RunInfo {
+                        timezone: Default::default(),
                         run_id,
                         tenant_id: Some(tenant),
                         manual: true,

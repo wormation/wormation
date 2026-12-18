@@ -1112,6 +1112,7 @@ mod tests {
             config: &Value::Null,
             inputs: PortItems::from([("main".into(), vec![json!({"n":1}), json!({"n":2})])]),
             run: RunInfo {
+                timezone: Default::default(),
                 run_id: "run",
                 tenant_id: None,
                 manual: true,

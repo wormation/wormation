@@ -65,6 +65,12 @@ or WebP instead of the icon. Choose a file up to 20 MiB; the saved image
 must fit within 1024 × 1024 pixels and 512 KiB. *Reset to icon fallback*
 restores the selected icon or the default building symbol.
 
+In *Default time zone*, search by city or IANA name, select a zone such as
+`Europe/Berlin` and choose *Save details*. Each tenant starts with `UTC`.
+New flows inherit this setting. Changes affect inheriting drafts immediately.
+Review and xref:development:versioning.adoc#time-zones[publish each flow]
+to apply the change to active schedules and production runs.
+
 The browser uses secure cookies and a CSRF header. Use HTTPS for deployed
 instances; browsers also allow secure cookies on loopback development addresses.
 CLI users can still use `AuthService.Login` to obtain a bearer session.

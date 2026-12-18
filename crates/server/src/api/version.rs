@@ -252,8 +252,44 @@ impl VersionService for VersionApi {
             .await
             .map_err(db_err)?
             .ok_or_else(|| Status::not_found("version not found"))?;
+        let (from_timezone, to_timezone, schedules) = if input.publication_review {
+            let from = before
+                .as_ref()
+                .map(|version| version.published_timezone.as_deref().unwrap_or("UTC"))
+                .unwrap_or_default();
+            let zone = after
+                .settings
+                .draft_timezone(pool, tenant)
+                .await
+                .map_err(db_err)?;
+            let schedules =
+                version_diff::schedules(after.definition.nodes.iter(), zone, chrono::Utc::now())
+                    .map_err(app_err)?
+                    .into_iter()
+                    .map(|schedule| pb::SchedulePreview {
+                        node_id: schedule.node_id,
+                        timezone: schedule.timezone,
+                        next_at: schedule.next_at.unwrap_or_default(),
+                    })
+                    .collect();
+            (from.to_owned(), zone.name().to_owned(), schedules)
+        } else {
+            // A tenant-only republication can have identical graph and settings.
+            // Compare actual snapshots in history, independent of today's tenant.
+            (
+                before
+                    .as_ref()
+                    .and_then(|v| v.published_timezone.clone())
+                    .unwrap_or_default(),
+                after.published_timezone.clone().unwrap_or_default(),
+                Vec::new(),
+            )
+        };
         let diff = version_diff::compare(before.as_ref(), &after, include_pins);
         Ok(Response::new(pb::CompareVersionsResponse {
+            from_timezone,
+            to_timezone,
+            schedules,
             added_nodes: diff.added_nodes,
             removed_nodes: diff.removed_nodes,
             changed_nodes: diff
@@ -335,9 +371,15 @@ impl VersionService for VersionApi {
             ));
         }
         let registry = self.0.tenant_nodes(tenant, None).await?;
-        let flow = flows::publish(pool, &registry, &row, principal.internal_table_authority())
-            .await
-            .map_err(app_err)?;
+        let flow = flows::publish_reviewed(
+            pool,
+            &registry,
+            &row,
+            principal.internal_table_authority(),
+            input.expected_timezone.as_deref(),
+        )
+        .await
+        .map_err(app_err)?;
         Ok(Response::new(pb::PublishFlowResponse {
             flow: Some(flow_to_pb(flow)),
         }))

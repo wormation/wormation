@@ -4,6 +4,7 @@ pub mod color_scheme;
 use wormation_ai::{Chat, ChatModel, Message, Usage};
 use wormation_app::flows::{self, Patch};
 use wormation_engine::FlowDefinition;
+use wormation_expr::date_formats;
 use wormation_nodes::Registry;
 
 mod documentation;
@@ -59,6 +60,8 @@ pub enum Error {
     Context,
     #[error("the assistant returned an invalid draft proposal")]
     Reply,
+    #[error("Check the proposed date or time. {0}")]
+    Date(String),
     #[error("use a public HTTP or HTTPS documentation URL")]
     DocumentationUrl,
     #[error("could not load a text documentation page")]
@@ -155,6 +158,14 @@ pub fn upgrade_prompt(
 }
 
 pub fn prompt(registry: &Registry, request: &Request) -> std::result::Result<String, Error> {
+    prompt_in_zone(registry, request, wormation_expr::Tz::UTC)
+}
+
+pub fn prompt_in_zone(
+    registry: &Registry,
+    request: &Request,
+    timezone: wormation_expr::Tz,
+) -> std::result::Result<String, Error> {
     if matches!(request.purpose, Purpose::PluginUpgrade) {
         return Err(Error::Context);
     }
@@ -189,12 +200,20 @@ pub fn prompt(registry: &Registry, request: &Request) -> std::result::Result<Str
             })
         })
         .collect();
-    let message = json!({
+    let mut context = json!({
         "goal": request.prompt, "purpose": request.purpose,
         "draft_name": request.name, "draft": { "nodes": nodes, "edges": request.draft.edges }, "nodes": catalogue,
         "run": request.run, "documentation": request.documentation, "history": request.history,
-        "expression_functions": wormation_expr::FUNCTIONS.iter().map(|f| f.signature).collect::<Vec<_>>()
-    }).to_string();
+        "expression_functions": wormation_expr::FUNCTIONS.iter().map(|f| f.signature).collect::<Vec<_>>(),
+    });
+    if matches!(
+        request.purpose,
+        Purpose::Expression | Purpose::Edit | Purpose::Configure
+    ) {
+        context["date_formats"] = date_formats::reference().into();
+        context["flow_timezone"] = timezone.name().into();
+    }
+    let message = context.to_string();
     if message.len() > MAX_CONTEXT_BYTES {
         return Err(Error::Context);
     }
@@ -279,9 +298,29 @@ pub fn proposal(
     draft: &FlowDefinition,
     operations: Vec<Patch>,
 ) -> std::result::Result<(String, FlowDefinition), Error> {
+    proposal_in_zone(registry, name, draft, operations, wormation_expr::Tz::UTC)
+}
+
+pub fn proposal_in_zone(
+    registry: &Registry,
+    name: &str,
+    draft: &FlowDefinition,
+    operations: Vec<Patch>,
+    timezone: wormation_expr::Tz,
+) -> std::result::Result<(String, FlowDefinition), Error> {
     let mut name = name.to_owned();
-    let mut draft = draft.clone();
+    let original = draft;
+    let mut draft = original.clone();
     flows::apply_versioned(registry, &mut name, &mut draft, operations)?;
+    for node in &draft.nodes {
+        let previous = original
+            .node(&node.id)
+            .filter(|old| old.kind == node.kind)
+            .map_or(&Value::Null, |old| &old.config);
+        if previous != &node.config {
+            check_node_dates(registry, node, previous, timezone)?;
+        }
+    }
     flows::validate(registry, &draft)?;
     registry
         .credential_references(&draft)
@@ -292,4 +331,119 @@ pub fn proposal(
         return Err(wormation_app::Error::Invalid("proposal must have a name".into()).into());
     }
     Ok((name, draft))
+}
+
+// Only inspect parameters that the node treats as expressions. Notes, code,
+// literal mappings and fallback data can contain examples with double braces.
+fn check_node_dates(
+    registry: &Registry,
+    node: &wormation_engine::Node,
+    old: &Value,
+    timezone: wormation_expr::Tz,
+) -> std::result::Result<(), Error> {
+    let config = &node.config;
+    let check_date_edits = |old: &Value, new: &Value| check_date_edits(old, new, timezone);
+    check_date_edits(&old["$expressions"], &config["$expressions"])?;
+    if node.kind == "core.dateTime" {
+        let formats_output = |cfg: &Value| cfg["mode"].as_str().unwrap_or("format") == "format";
+        for field in ["inputFormat", "format"] {
+            let output = field == "format" && formats_output(config);
+            let changed = old[field] != config[field] || (output && !formats_output(old));
+            if !changed && (!output || old["timezone"] == config["timezone"]) {
+                continue;
+            }
+            let Some(pattern) = config[field].as_str() else {
+                continue;
+            };
+            // A zone-only edit can make a previously correct literal Z misleading.
+            // Leave pre-existing format warnings alone on such edits.
+            if !changed
+                && date_formats::checked_pattern(
+                    pattern,
+                    false,
+                    old["timezone"].as_str().or(Some(timezone.name())),
+                )
+                .is_some()
+            {
+                continue;
+            }
+            if let Some(warning) = date_formats::checked_pattern(
+                pattern,
+                field == "inputFormat",
+                config["timezone"].as_str().or(Some(timezone.name())),
+            ) {
+                return Err(Error::Date(format!("{field}: {warning}")));
+            }
+        }
+    }
+    let Some(implementation) = registry.resolve(node) else {
+        return Ok(()); // Flow validation reports unavailable nodes.
+    };
+    let schema = implementation.descriptor().config_schema;
+    for field in schema["fields"].as_array().into_iter().flatten() {
+        let Some(name) = field["name"].as_str() else {
+            continue;
+        };
+        let row_fields: &[&str] = match field["type"].as_str() {
+            Some("databaseWrite") => {
+                // JSON values are the alternative to individual column mappings.
+                check_date_edits(&old["values"], &config["values"])?;
+                &["expression"]
+            }
+            Some("databaseSelect") => {
+                check_date_edits(&old["filters"], &config["filters"])?;
+                continue;
+            }
+            Some("mapping") => &["expr", "transforms"],
+            Some("assignments") => &["value"],
+            Some("keyValue" | "conditions" | "rules") => &[],
+            _ if field["expression"] == true
+                || node.kind == wormation_engine::internal_table::KIND
+                || (node.kind == "core.http" && name == "pathSegments")
+                || (node.kind == wormation_nodes::SHELL_KIND && name == "cwd") =>
+            {
+                &[]
+            }
+            _ => continue,
+        };
+        if row_fields.is_empty() {
+            check_date_edits(&old[name], &config[name])?;
+        } else if let Some(rows) = config[name].as_array() {
+            for (index, row) in rows.iter().enumerate() {
+                for &key in row_fields {
+                    check_date_edits(&old[name][index][key], &row[key])?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_date_edits(
+    old: &Value,
+    new: &Value,
+    timezone: wormation_expr::Tz,
+) -> std::result::Result<(), Error> {
+    if old == new {
+        return Ok(());
+    }
+    match new {
+        Value::Array(values) => {
+            for (index, value) in values.iter().enumerate() {
+                check_date_edits(&old[index], value, timezone)?;
+            }
+        }
+        Value::Object(fields) => {
+            for (field, value) in fields {
+                check_date_edits(&old[field], value, timezone)?;
+            }
+        }
+        Value::String(s) if wormation_expr::is_template(s) => {
+            if let Some(warning) = date_formats::proposal_warning_in_zone(s, timezone) {
+                return Err(Error::Date(warning));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }

@@ -19,6 +19,7 @@ export function extractBody(parent: Flow, id: string, ids: Set<string>, trigger:
   const internal = parent.nodes.filter(n => ids.has(n.id))
   const child = create(FlowSchema, {
     name: `${parent.name} – ${owner.name || owner.id}`,
+    settings: { timezone: parent.settings?.timezone ?? 'UTC' },
     nodes: [{ id: triggerId, type: trigger.type, behaviorVersion: trigger.behaviorVersion, x: owner.x - 180, y: owner.y + 66 }, ...internal],
     edges: [{ from: triggerId, to: first.to }, ...parent.edges.filter(e => ids.has(e.from))],
   })
@@ -146,6 +147,7 @@ export function extractLoop(parent: Flow, ids: Set<string>, trigger: NodeType, e
   const loopId = nextNodeId(execute.type, parent.nodes.map(n => n.id))
   const child = create(FlowSchema, {
     name: `${parent.name} – ${loopId}`,
+    settings: { timezone: parent.settings?.timezone ?? 'UTC' },
     nodes: [{ id: triggerId, type: trigger.type, behaviorVersion: trigger.behaviorVersion, x: first.x - 280, y: first.y }, ...selected],
     edges: [{ from: triggerId, to: first.id }, ...internal],
   })

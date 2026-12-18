@@ -78,6 +78,24 @@ impl<T> Default for Filters<T> {
     }
 }
 
+impl<T> Filters<T> {
+    /// Visit conditions in the same order as rendering, including nested groups.
+    pub fn for_each_mut(&mut self, mut visit: impl FnMut(&mut T)) {
+        fn group<T>(g: &mut FilterGroup<T>, visit: &mut impl FnMut(&mut T)) {
+            for child in &mut g.children {
+                match child {
+                    FilterClause::Group(nested) => group(nested, visit),
+                    FilterClause::Condition(condition) => visit(condition),
+                }
+            }
+        }
+        match self {
+            Self::Flat(filters) => filters.iter_mut().for_each(visit),
+            Self::Group(root) => group(root, &mut visit),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct FilterGroup<T> {
     pub combinator: Combinator,
@@ -343,11 +361,28 @@ impl Config {
     }
 }
 
+/// Workflow-only bindings. The node leaves these operands unrendered until
+/// the worker has the table schema. Never deserialized from row or filter data.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClockBounds {
+    pub value: bool,
+    pub upper: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    List { query: Query, pagination: bool },
+    List {
+        query: Query,
+        pagination: bool,
+        /// One entry per condition, in depth-first order.
+        clocks: Vec<ClockBounds>,
+    },
     Get(Vec<Uuid>),
-    Edit(Vec<Edit>),
+    Edit {
+        changes: Vec<Edit>,
+        /// Columns with a standalone clock source, common to every item.
+        clock_columns: BTreeSet<Uuid>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

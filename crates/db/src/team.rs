@@ -19,7 +19,7 @@ pub struct Metadata {
 
 macro_rules! tenant_fields {
     () => {
-        "t.id, t.slug, t.name, m.role, t.local_login, t.description, t.tags, t.icon,
+        "t.id, t.slug, t.name, m.role, t.local_login, t.timezone, t.description, t.tags, t.icon,
          t.created_at, t.updated_at, COALESCE(left(encode(l.sha256, 'hex'), 16), '') AS logo_version"
     };
 }
@@ -31,6 +31,7 @@ pub struct Membership {
     pub name: String,
     pub role: String,
     pub local_login: bool,
+    pub timezone: String,
     #[sqlx(flatten)]
     pub metadata: Metadata,
 }
@@ -110,6 +111,7 @@ pub async fn create_tenant(
         owner,
         slug,
         &Profile {
+            timezone: None,
             name: name.into(),
             description: String::new(),
             tags: vec![],

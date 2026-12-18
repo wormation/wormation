@@ -4,6 +4,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 pub struct Profile {
+    pub timezone: Option<wormation_expr::Tz>,
     pub(super) name: String,
     pub(super) description: String,
     pub(super) tags: Vec<String>,
@@ -61,6 +62,7 @@ impl Profile {
             return Err("choose a known tenant icon");
         }
         Ok(Self {
+            timezone: None,
             name: name.into(),
             description: description.into(),
             tags: normalized,
@@ -84,11 +86,23 @@ pub async fn update_profile(
     }
     let changed = sqlx::query(
         "UPDATE tenants SET name = $2, description = $3, tags = $4,
-          icon = CASE WHEN $5 THEN $6 ELSE icon END, updated_at = now()
-         WHERE id = $1 AND (name <> $2 OR description <> $3 OR tags <> $4 OR ($5 AND icon IS DISTINCT FROM $6))"
+          icon = CASE WHEN $5 THEN $6 ELSE icon END, timezone = coalesce($7, timezone), updated_at = now()
+         WHERE id = $1 AND (name <> $2 OR description <> $3 OR tags <> $4 OR ($5 AND icon IS DISTINCT FROM $6) OR timezone <> $7)"
     ).bind(tenant).bind(profile.name).bind(profile.description).bind(profile.tags)
-        .bind(profile.icon.is_some()).bind(profile.icon.flatten()).execute(&mut *tx).await?;
+        .bind(profile.icon.is_some()).bind(profile.icon.flatten()).bind(profile.timezone.map(|tz| tz.name())).execute(&mut *tx).await?;
     if changed.rows_affected() > 0 {
+        if profile.timezone.is_some() {
+            // Wake only open editors. The normal watch heartbeat also covers
+            // reconnects and viewers whose presence lease has not started yet.
+            sqlx::query(
+                "SELECT pg_notify('flow_watch', tenant_id::text || ':' || flow_id::text)
+                 FROM (SELECT DISTINCT tenant_id, flow_id FROM flow_presence
+                       WHERE tenant_id=$1 AND expires_at > now()) viewers",
+            )
+            .bind(tenant)
+            .execute(&mut *tx)
+            .await?;
+        }
         audit(
             &mut *tx,
             tenant,

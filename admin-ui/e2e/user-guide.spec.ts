@@ -204,6 +204,21 @@ test('illustrated guide tasks preserve editor, library, and table context', asyn
   await limit.fill('1')
   const nodePanel = page.locator('aside').filter({ has: page.getByRole('tab', { name: 'Parameters', exact: true }) })
   await screenshot(page, 'flow-parameters.png', nodePanel, 500, 465)
+  if (capture && (!captureOnly || captureOnly === 'date-formats.png')) {
+    const mode = page.getByRole('group', { name: 'Maximum items value mode' })
+    await mode.getByRole('button', { name: 'Expression', exact: true }).click()
+    await nodePanel.getByRole('button', { name: 'Expand expression and preview' }).click()
+    const editor = page.getByRole('dialog', { name: 'Edit expression' })
+    await editor.getByRole('button', { name: 'Date & time' }).click()
+    const reference = editor.getByRole('region', { name: 'Expression help' })
+    await reference.getByRole('button', { name: 'Format codes' }).click()
+    await reference.getByRole('searchbox').fill('microseconds')
+    await expect(reference.getByRole('button', { name: 'Insert %.6f' })).toBeVisible()
+    await reference.scrollIntoViewIfNeeded()
+    await screenshot(page, 'date-formats.png', reference, 640, 480)
+    await editor.getByRole('button', { name: 'Cancel' }).click()
+    await mode.getByRole('button', { name: 'Plain', exact: true }).click()
+  }
   if (capture && (!captureOnly || captureOnly === 'flow-canvas-actions.png')) {
     await page.getByRole('region', { name: 'Flow canvas' }).press('Shift+F10')
     const actions = page.getByRole('menu', { name: 'Canvas actions' })

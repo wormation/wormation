@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 prometheus.workspace = true
 chrono.workspace = true
+chrono-tz.workspace = true
 wormation-db.workspace = true
 wormation-queue.workspace = true
 wormation-credentials = { workspace = true, features = ["external"] }

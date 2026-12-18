@@ -114,6 +114,30 @@ pub fn evaluate(
     CompiledExpression::parse(source)?.evaluate_at(scope, now)
 }
 
+pub(super) fn preview(
+    source: &str,
+    scope: &Scope<'_>,
+    now: chrono::DateTime<chrono::Utc>,
+    warning: &mut Option<String>,
+) -> Result<Value, ExprError> {
+    let mut work = Work {
+        check_formats: true,
+        ..Default::default()
+    };
+    let result = Eval {
+        now,
+        scope,
+        work: &mut work,
+        current: None,
+        element: None,
+    }
+    .evaluate(&parser::parse(source)?);
+    if warning.is_none() {
+        *warning = work.warning;
+    }
+    result
+}
+
 /// A single bounded expression reused across a batch, with fresh work limits per item.
 pub struct CompiledExpression<'a>(Expr<'a>);
 
@@ -169,6 +193,8 @@ impl<'a> CompiledExpression<'a> {
 struct Work {
     steps: usize,
     bytes: usize,
+    check_formats: bool,
+    warning: Option<String>,
 }
 
 #[test]
@@ -262,7 +288,7 @@ impl<'a> Eval<'a, '_, '_> {
             Expr::Variable("$json") => return self.copy(self.scope.json),
             Expr::Variable("$vars") => return self.copy(self.scope.variables),
             Expr::Variable("$input") => return self.copy_items(self.scope.input),
-            Expr::Variable("$now") => self.now.to_rfc3339().into(),
+            Expr::Variable("$now") => functions::clock_text(self.now, self.scope.timezone),
             Expr::Variable("$itemIndex") => self.scope.item_index.into(),
             Expr::Variable("$value") => {
                 return self.copy(self.bound_value()?);
@@ -341,7 +367,21 @@ impl<'a> Eval<'a, '_, '_> {
                         .map(|arg| self.evaluate(arg))
                         .collect::<Result<Vec<_>, _>>()?,
                 );
-                functions::call(name, &values, self.now)?
+                if self.work.check_formats
+                    && self.work.warning.is_none()
+                    && matches!(*name, "formatDate" | "parseDate")
+                    && let Some(Value::String(pattern)) = values.get(1)
+                {
+                    self.work.warning = crate::date_formats::checked_pattern(
+                        pattern,
+                        *name == "parseDate",
+                        values
+                            .get(2)
+                            .and_then(Value::as_str)
+                            .or(Some(self.scope.timezone.name())),
+                    );
+                }
+                functions::call_in_zone(name, &values, self.now, self.scope.timezone)?
             }
         };
         self.work.charge(&result)?;

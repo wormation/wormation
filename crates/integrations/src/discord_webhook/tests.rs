@@ -42,6 +42,7 @@ async fn run(
             config: &cfg,
             inputs: PortItems::from([(MAIN.into(), items)]),
             run: RunInfo {
+                timezone: Default::default(),
                 run_id: "test",
                 tenant_id: None,
                 manual: true,

@@ -237,6 +237,14 @@ fn project(rules: &[Rule<'_>], scope: &Scope<'_>, budget: usize) -> Result<(Valu
 }
 
 pub fn preview_mapping(config: &Value, rows: &[Value]) -> Result<Value, String> {
+    preview_mapping_in_zone(config, rows, chrono_tz::UTC)
+}
+
+pub fn preview_mapping_in_zone(
+    config: &Value,
+    rows: &[Value],
+    zone: chrono_tz::Tz,
+) -> Result<Value, String> {
     if rows.len() > 10 || serde_json::to_vec(rows).map_err(|_| "invalid rows")?.len() > MIB {
         return Err("preview accepts up to 10 rows and 1 MiB".into());
     }
@@ -244,7 +252,8 @@ pub fn preview_mapping(config: &Value, rows: &[Value]) -> Result<Value, String> 
     let mut budget = MIB;
     let mut output = Vec::new();
     for (i, row) in rows.iter().enumerate() {
-        let scope = Scope::bare("", &Value::Null).item(row, rows, i);
+        let mut scope = Scope::bare("", &Value::Null).item(row, rows, i);
+        scope.timezone = zone;
         match project(&rules, &scope, budget) {
             Ok((value, size)) => {
                 budget -= size;
@@ -373,6 +382,20 @@ mod tests {
         v1["version"] = json!(1);
         assert!(MapFields(1).check_config(&v1).is_err());
         assert!(MapFields(2).check_config(&v1).is_err());
+    }
+
+    #[test]
+    fn preview_projects_expressions_and_transforms_in_the_same_flow_zone() {
+        let config = json!({"version":2,"rules":[
+            {"expr":"{{ $json.date.toDateString() }}","to":["day"]},
+            {"from":["date"],"to":["time"],"transforms":["{{ $value.toTimeString() }}"]}
+        ]});
+        let rows = [json!({"date":"2026-07-01T22:30:45Z"})];
+        let result = preview_mapping_in_zone(&config, &rows, chrono_tz::Europe::Berlin).unwrap();
+        assert_eq!(
+            result[0]["value"],
+            json!({"day":"2026-07-02","time":"00:30:45"})
+        );
     }
 
     #[test]

@@ -152,6 +152,51 @@ Choose *Expression* in the value type menu to edit a template such as
 Removing a mapping also removes its conflict key and leaves the cell untouched
 on update. Choose *Clear value* to empty a cell instead.
 
+[[current-time]]
+=== Use the current date or time
+
+Choose *Use current time* for any date or time column. This inserts
+`{{ $now }}`. You can also type `$now` alone in *Expression*. Both forms and
+`{{ now() }}` work in column values and *Select Rows* filters, including
+either bound of an inclusive range.
+
+All direct clock fields in a row or query use the same instant. The worker
+uses the xref:versioning.adoc#time-zones[flow time zone] for local columns.
+For example, at 13:08:09 UTC on 5 March 2026 a flow using UTC returns:
+
+[cols="1,2"]
+|===
+|Column |Value from `{{ $now }}`
+|Date |`2026-03-05`
+|Time |`13:08:09`
+|Date and time |`2026-03-05T13:08:09`
+|Date and time with time zone |`2026-03-05T13:08:09Z`
+|===
+
+With `Europe/Berlin`, Time becomes `14:08:09` and Date and time becomes
+`2026-03-05T14:08:09`. The zoned timestamp stays `2026-03-05T13:08:09Z`.
+Direct clock values preserve microseconds.
+
+*Expand expression and preview* checks the result without writing a row.
+If a local column rejects a format ending in `Z`, choose *Use current time*
+to replace the expression. Verify input-dependent expressions with a sample.
+Mapped inputs, imports and explicit formats must match the column type.
+
+For another time zone, open *Date & time* and choose *Today*, *Local time*
+or *Local date and time*. For example, `{{ $now.toDateTimeString("Europe/Berlin") }}`
+gives `2026-03-05T14:08:09` at the instant above.
+To take the date from an incoming timestamp, use
+`{{ $json.created_at.toDateString("Europe/Berlin") }}`.
+See xref:expressions.adoc#date-strings[Write a date or time without an offset].
+
+Zoned timestamps require an offset. `Z` and `+00:00` mean UTC. Reads return
+UTC. Local columns omit the offset. When importing a timestamp, use whole
+microseconds or coarser precision, for example `2026-12-18T11:00:00.123456Z`.
+Choose *Date & time* to adapt these examples. See
+xref:expressions.adoc#date-format-codes[Date format codes].
+
+=== Row values and operations
+
 For these field types the outputs contain raw values: rating numbers, hex color
 strings, Booleans, and single-select keys. Table icons, option labels, and swatches
 are display settings. List filters can match archived option keys; Create and
@@ -163,6 +208,9 @@ Update reject assignments of archived keys, including from expressions.
   (`pagination: true`) to receive one `page` item with `{rowsReturned, hasMore, nextCursor}`,
   even on an empty page. When `hasMore` is true, pass `{{ $json.nextCursor }}`
   to *Page cursor* in another Select Rows step with the same table and filters.
+  If you filter by time across pages, capture the cutoff once in the column's
+  format and reuse it. Evaluating `$now` again can change the cutoff and
+  invalidate the cursor.
   Turning pagination off clears the cursor. Review affected connections and
   pins before confirming or use Undo to restore them.
   Unversioned and v1 nodes always paginate. Deploy compatible workers and check

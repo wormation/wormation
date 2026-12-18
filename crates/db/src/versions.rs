@@ -28,6 +28,7 @@ pub struct Entry {
 
 #[derive(sqlx::FromRow)]
 pub struct Version {
+    pub published_timezone: Option<String>,
     #[sqlx(flatten)]
     pub entry: Entry,
     pub definition: Json<FlowDefinition>,
@@ -56,9 +57,26 @@ pub async fn history(
 
 pub async fn get(pool: &PgPool, tenant: Uuid, flow: Uuid, version: i64) -> Result<Option<Version>> {
     Ok(sqlx::query_as(
-        "SELECT version, name, author_id, message, created_at, definition, settings FROM flow_versions
+        "SELECT version, name, author_id, message, created_at, definition, settings, published_timezone FROM flow_versions
          WHERE tenant_id = $1 AND flow_id = $2 AND version = $3",
     ).bind(tenant).bind(flow).bind(version).fetch_optional(pool).await?)
+}
+
+/// Read the published zone for the revision being reviewed without loading
+/// another graph. Older publications had no snapshot and always used UTC.
+pub async fn published_timezone(pool: &PgPool, flow: &FlowRow) -> Result<Option<String>> {
+    let Some(version) = flow.published_version else {
+        return Ok(None);
+    };
+    Ok(sqlx::query_scalar(
+        "SELECT coalesce(published_timezone, 'UTC') FROM flow_versions
+         WHERE tenant_id=$1 AND flow_id=$2 AND version=$3",
+    )
+    .bind(flow.tenant_id)
+    .bind(flow.id)
+    .bind(version)
+    .fetch_optional(pool)
+    .await?)
 }
 
 #[derive(sqlx::FromRow)]
@@ -108,8 +126,9 @@ pub(crate) async fn record(
 ) -> Result<()> {
     sqlx::query(
         "INSERT INTO flow_versions (tenant_id, flow_id, version, name, definition, settings, author_id, message, created_at,
-                                    internal_table_access, internal_table_actor)
-         SELECT tenant_id, id, draft_version, name, definition, settings, $3, $4, updated_at, $5, $6
+                                    internal_table_access, internal_table_actor, published_timezone)
+         SELECT tenant_id, id, draft_version, name, definition, settings, $3, $4, updated_at, $5, $6,
+                CASE WHEN published_version=draft_version THEN wormation_flow_timezone(tenant_id,settings) END
          FROM flows WHERE tenant_id = $1 AND id = $2",
     ).bind(flow.tenant_id).bind(flow.id).bind(edit.actor).bind(edit.message)
         .bind(edit.table_authority.access.code()).bind(edit.table_authority.actor)
@@ -143,32 +162,85 @@ pub struct Publish<'a> {
 }
 
 pub async fn publish(pool: &PgPool, tenant: Uuid, publish: Publish<'_>) -> Result<Option<FlowRow>> {
+    publish_reviewed(pool, tenant, publish, None).await
+}
+
+pub async fn publish_reviewed(
+    pool: &PgPool,
+    tenant: Uuid,
+    publish: Publish<'_>,
+    expected_timezone: Option<&str>,
+) -> Result<Option<FlowRow>> {
     let mut tx = pool.begin().await?;
     crate::workflow_archive::lock_published_dependencies(&mut tx, tenant).await?;
     crate::flows::lock_credentials(&mut tx, tenant, publish.credentials).await?;
+    // A tenant-only change needs a fresh immutable revision. A repeated publish
+    // without an explicit review must never update a live schedule in place.
+    let republish = if publish.published_version == Some(publish.draft_version)
+        && let Some(expected) = expected_timezone
+    {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT coalesce(published_timezone, 'UTC') <> $4 FROM flow_versions
+             WHERE tenant_id=$1 AND flow_id=$2 AND version=$3",
+        )
+        .bind(tenant)
+        .bind(publish.flow)
+        .bind(publish.draft_version)
+        .bind(expected)
+        .fetch_optional(&mut *tx)
+        .await?
+        .unwrap_or(false)
+    } else {
+        false
+    };
     let saved: Option<FlowRow> = sqlx::query_as(
-         "UPDATE flows SET published_version = draft_version WHERE tenant_id = $1 AND id = $2 AND package_name IS NULL
+         "UPDATE flows SET published_version = draft_version + $5, draft_version = draft_version + $5,
+             updated_at = CASE WHEN $5 > 0 THEN greatest(clock_timestamp(), updated_at + interval '1 microsecond')
+                               ELSE updated_at END
+          WHERE tenant_id = $1 AND id = $2 AND package_name IS NULL
          AND archive_id IS NULL
          AND draft_version = $3 AND published_version IS NOT DISTINCT FROM $4
+         AND ($6::text IS NULL OR $6=wormation_flow_timezone(tenant_id,settings))
           RETURNING id, tenant_id, name, definition, enabled, settings, updated_at, draft_version, published_version, archived_at, icon",
     ).bind(tenant).bind(publish.flow).bind(publish.draft_version).bind(publish.published_version)
+        .bind(i64::from(republish)).bind(expected_timezone)
         .fetch_optional(&mut *tx).await?;
     let Some(saved) = saved else {
         return Ok(None);
     };
     crate::agent_skills::validate(&mut tx, tenant, &saved.definition).await?;
-    if publish.published_version != Some(publish.draft_version) {
-        sqlx::query(
-            "UPDATE flow_versions SET internal_table_access = $4, internal_table_actor = $5
-             WHERE tenant_id = $1 AND flow_id = $2 AND version = $3",
+    if republish {
+        record(
+            &mut tx,
+            &saved,
+            &Edit {
+                actor: publish.actor,
+                message: "Apply tenant time zone",
+                table_authority: publish.table_authority,
+                ..Default::default()
+            },
+        )
+        .await?;
+    }
+    if publish.published_version != Some(saved.draft_version) {
+        let updated = sqlx::query(
+            "UPDATE flow_versions SET internal_table_access = $4, internal_table_actor = $5,
+                    published_timezone = wormation_flow_timezone(tenant_id,settings)
+             WHERE tenant_id = $1 AND flow_id = $2 AND version = $3
+               AND ($6::text IS NULL OR $6=wormation_flow_timezone(tenant_id,settings))",
         )
         .bind(tenant)
         .bind(saved.id)
         .bind(saved.draft_version)
         .bind(publish.table_authority.access.code())
         .bind(publish.table_authority.actor)
+        .bind(expected_timezone)
         .execute(&mut *tx)
         .await?;
+        if updated.rows_affected() != 1 {
+            tx.rollback().await?;
+            return Ok(None);
+        }
         copy_published_credentials(&mut tx, tenant, saved.id).await?;
         if saved.enabled {
             crate::triggers::replace(&mut tx, tenant, saved.id, publish.registrations).await?;

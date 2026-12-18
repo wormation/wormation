@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEditorTimezone } from '../timezone'
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch, watchEffect } from 'vue'
 import { ArrowRight, Cable, Database, Maximize2, Trash2, Undo2 } from '@lucide/vue'
 import { errorMessage, flowClient } from '@/api/client'
@@ -12,6 +13,7 @@ import TargetFields from './TargetFields.vue'
 import ExpressionEditor from './ExpressionEditor.vue'
 
 const props = defineProps<{ nodeId: string; config: Config; runId?: string; readonly?: boolean }>()
+const timezone = useEditorTimezone()
 const emit = defineEmits<{ apply: [Config] }>()
 const context = inject(mappingContext)
 const destinations = computed(() => context?.value.tables.filter(t => t.direction === 'target') ?? [])
@@ -146,7 +148,7 @@ function reset() {
   suggestions.value = []
   results.value = []
 }
-watch([draft, rows], reset, { deep: true, flush: 'sync' })
+watch([draft, rows, timezone], reset, { deep: true, flush: 'sync' })
 watch(open, value => {
   if (!value) {
     reset()
@@ -315,7 +317,9 @@ function run(save: boolean) {
     return
   }
   void operation(async signal => {
-    const response = await flowClient.previewMapping({ configJson: JSON.stringify(draft.value), rowsJson: JSON.stringify(save ? [] : rows.value) }, { signal })
+    const response = await flowClient.previewMapping({
+      configJson: JSON.stringify(draft.value), rowsJson: JSON.stringify(save ? [] : rows.value), timezone: timezone.value.preference,
+    }, { signal })
     if (signal.aborted || !open.value || props.readonly) return
     if (save) {
       emit('apply', draft.value)
@@ -866,6 +870,9 @@ function chooseTable(side: Side, event: Event) {
       class="review"
     >
       <summary>Preview results</summary>
+      <p class="text-xs text-muted-foreground">
+        {{ timezone.source }}: {{ timezone.effective }}
+      </p>
       <div
         v-for="(result, i) in results"
         :key="i"

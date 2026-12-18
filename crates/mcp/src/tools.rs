@@ -673,6 +673,8 @@ struct Publish {
     draft_version: i64,
     /// Published version the caller compared against, or null for a first publication.
     published_version: Option<i64>,
+    /// Pass effective_timezone from get_flow to pin the review. A changed tenant default alone creates a new revision.
+    expected_timezone: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -801,6 +803,8 @@ impl Page {
 
 #[derive(Deserialize, JsonSchema)]
 struct MappingPreview {
+    /// IANA name or "tenant" from the flow settings. Legacy callers default to UTC.
+    timezone: Option<String>,
     /// Map Fields config v1 or v2. Each v2 rule may include transforms: ["{{ trim($value) }}", "{{ lower($value) }}"]. Up to eight steps before conversion. Pass empty rows to validate.
     config: Value,
     rows: Vec<Value>,
@@ -1474,6 +1478,7 @@ impl Mcp {
             &registry,
             tenant_id,
             packages::NodeTest {
+                timezone: None,
                 table_access: table_authority(&parts).access,
                 package: &input.target.package,
                 member: packages::MemberTest {
@@ -2727,7 +2732,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Read a flow definition by ID, paging nodes and edges independently.",
+        description = "Read a flow definition by ID, paging nodes and edges independently. Compare published_timezone with effective_timezone and review schedules on each node page before publishing.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_flow(
@@ -2736,12 +2741,29 @@ impl Mcp {
         Parameters(page): Parameters<FlowPage>,
     ) -> Tool {
         let flow = self.readable_flow(&parts, id(&page.id)?).await?;
-        output(Self::flow_page(
-            &flow,
-            page.node_offset.unwrap_or_default(),
-            page.edge_offset.unwrap_or_default(),
-            page.limit.unwrap_or(20).clamp(1, 50),
-        ))
+        let offset = page.node_offset.unwrap_or_default();
+        let limit = page.limit.unwrap_or(20).clamp(1, 50);
+        let mut data = Self::flow_page(&flow, offset, page.edge_offset.unwrap_or_default(), limit);
+        let zone = flow
+            .settings
+            .draft_timezone(&self.pool, flow.tenant_id)
+            .await
+            .map_err(|e| app_error(e.into()))?;
+        data["effective_timezone"] = json!(zone.name());
+        data["published_timezone"] = json!(
+            wormation_db::versions::published_timezone(&self.pool, &flow)
+                .await
+                .map_err(|e| app_error(e.into()))?
+        );
+        data["schedules"] = json!(
+            wormation_app::version_diff::schedules(
+                flow.definition.nodes.iter().skip(offset).take(limit),
+                zone,
+                chrono::Utc::now()
+            )
+            .map_err(app_error)?
+        );
+        output(data)
     }
 
     pub(crate) async fn readable_flow(
@@ -3001,9 +3023,15 @@ impl Mcp {
             )));
         }
         let registry = self.tenant_nodes(tenant).await?;
-        let flow = flows::publish(&self.pool, &registry, &row, table_authority(&parts))
-            .await
-            .map_err(app_error)?;
+        let flow = flows::publish_reviewed(
+            &self.pool,
+            &registry,
+            &row,
+            table_authority(&parts),
+            input.expected_timezone.as_deref(),
+        )
+        .await
+        .map_err(app_error)?;
         output(flow_info(&flow))
     }
 
@@ -3016,9 +3044,18 @@ impl Mcp {
         Extension(parts): Extension<Parts>,
         Parameters(input): Parameters<MappingPreview>,
     ) -> Tool {
-        tenant(&parts, Scope::FlowsRead)?;
+        let tenant = tenant(&parts, Scope::FlowsRead)?;
+        let zone = input
+            .timezone
+            .as_deref()
+            .unwrap_or("UTC")
+            .parse::<wormation_db::retention::FlowTimezone>()
+            .map_err(|e| ErrorData::invalid_params(e, None))?
+            .resolve(&self.pool, tenant)
+            .await
+            .map_err(|e| app_error(e.into()))?;
         output(
-            json!({"rows":wormation_app::mapping::preview(input.config,input.rows).await.map_err(app_error)?}),
+            json!({"rows":wormation_app::mapping::preview_in_zone(input.config,input.rows,zone).await.map_err(app_error)?}),
         )
     }
 

@@ -16,8 +16,9 @@ GUIDE_SCREENSHOTS=1 just test-e2e user-guide.spec.ts --grep 'illustrated guide t
 
 Set `GUIDE_SCREENSHOT` to a single image filename to refresh just that crop.
 
-The test seeds a sample order flow, a failed HTTP Request to the local fixture,
-a Library draft, and a Requests table. It captures the relevant controls in
+The test opens the expression format reference and seeds a sample order flow,
+a failed HTTP Request to the local fixture, a Library draft, and a Requests
+table. It captures the relevant controls in
 the light theme. Review the crops and their captions after regeneration, and
 update the article's image width and height if the crop changed. Keep the
 written steps complete so the guide also works without images.

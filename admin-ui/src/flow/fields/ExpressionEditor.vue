@@ -1,21 +1,6 @@
-<script lang="ts">
-import { flowClient } from '@/api/client'
-import type { ExpressionFunction } from '@/gen/wormation/v1/flow_pb'
-
-let catalog: Promise<ExpressionFunction[]> | undefined
-
-function expressionCatalog() {
-  catalog ??= flowClient.listExpressionFunctions({}).then(({ functions }) => functions).catch((error: unknown) => {
-    catalog = undefined
-    throw error
-  })
-  return catalog
-}
-</script>
-
 <script setup lang="ts">
 import { autocompletion, closeCompletion } from '@codemirror/autocomplete'
-import { CircleHelp } from '@lucide/vue'
+import { CalendarClock, CircleHelp } from '@lucide/vue'
 import { defaultKeymap, history, historyKeymap, isolateHistory } from '@codemirror/commands'
 import { bracketMatching } from '@codemirror/language'
 import { Compartment } from '@codemirror/state'
@@ -25,12 +10,16 @@ import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, useTempla
 import { errorMessage } from '@/api/client'
 import { DATA_FIELD, dataFields, expressionInputPage, expressionNodes, expressionRunFields } from '../dataMapping'
 import { codeAppearance, expressionAppearance } from './codeAppearance'
-import { activeCall, activeExpression, expressionCompletion, expressionLanguage, firstArgument } from './expressionLanguage'
+import type { DateFormat, ExpressionFunction } from '@/gen/wormation/v1/flow_pb'
+import { InternalColumnKind as Kind } from '@/gen/wormation/v1/table_pb'
+import { activeCall, activeExpression, dateFormatRange, expressionCompletion, expressionLanguage, firstArgument } from './expressionLanguage'
+import { expressionCatalog } from './expressionCatalog'
+import { emptyTemplate, nowTemplate, type FormatMode, type TemporalTarget } from './dateExpressions'
 import ExpressionHelp from './ExpressionHelp.vue'
 import { Button } from '@/components/ui/button'
 
 type Range = { from: number; to: number }
-const props = defineProps<{ label: string; inputId?: string; expanded?: boolean; compact?: boolean; raw?: boolean; transform?: boolean; range?: Range; initialSelection?: Range }>()
+const props = defineProps<{ label: string; inputId?: string; expanded?: boolean; compact?: boolean; raw?: boolean; transform?: boolean; range?: Range; initialSelection?: Range; target?: TemporalTarget; startNow?: boolean; column?: boolean }>()
 const model = defineModel<string>({ required: true })
 const emit = defineEmits<{ focus: []; catalogError: [message: string]; selection: [range: Range] }>()
 const input = inject(expressionInputPage)
@@ -40,6 +29,11 @@ const fields = computed(() => [...dataFields(input?.value?.items ?? []), ...(run
 const container = useTemplateRef('container')
 let editor: EditorView | undefined
 const functions = shallowRef<ExpressionFunction[]>([])
+const formats = shallowRef<DateFormat[]>([])
+const helpTab = ref<'All' | 'Date & time' | 'Format codes'>('All')
+const formatMode = ref<FormatMode>()
+const bareNow = computed(() => props.column && !props.target?.internal && model.value.trim() === '$now')
+const offerNow = computed(() => (props.target?.internal || props.target?.kind === Kind.TIMESTAMP) && emptyTemplate(model.value))
 const help = ref(false)
 const symbol = ref('')
 const notice = ref('')
@@ -51,17 +45,30 @@ const underline = new Compartment()
 function load() {
   failed.value = false
   emit('catalogError', '')
-  void expressionCatalog().then((value) => { functions.value = value }).catch((error: unknown) => {
+  void expressionCatalog().then((value) => {
+    functions.value = value.functions
+    formats.value = value.dateFormats ?? []
+    if (editor) updateHint(editor)
+  }).catch((error: unknown) => {
     failed.value = true
     if (editor) emit('catalogError', errorMessage(error))
   })
 }
 
-function openHelp(contextual = false) {
+function updateHint(view: EditorView) {
+  const text = view.state.sliceDoc(0, view.state.selection.main.head)
+  const active = activeExpression(text)
+  const call = activeCall(active ? text.slice(active.start) : props.raw ? text : '', functions.value)
+  hint.value = call ? `${call.signature}${call.parameter ? ` · ${call.parameter.label}` : ''}` : ''
+  formatMode.value = call?.formatMode
+}
+
+function openHelp(contextual = false, tab: typeof helpTab.value = 'All') {
   if (!editor) return false
   closeCompletion(editor)
   const pos = editor.state.selection.main.head
-  symbol.value = contextual ? (editor.state.sliceDoc(0, pos).match(/[\w$]+$/u)?.[0] ?? '') +
+  helpTab.value = contextual && formatMode.value ? 'Format codes' : tab
+  symbol.value = contextual && !formatMode.value ? (editor.state.sliceDoc(0, pos).match(/[\w$]+$/u)?.[0] ?? '') +
     (editor.state.sliceDoc(pos).match(/^[\w$]+/u)?.[0] ?? '') : ''
   help.value = true
   notice.value = ''
@@ -90,7 +97,9 @@ function findNext() {
 
 function insertExample(example: string) {
   if (!editor) return
-  const { from, to } = editor.state.selection.main
+  const doc = editor.state.doc.toString()
+  const { from, to } = !props.raw && emptyTemplate(doc)
+    ? { from: 0, to: doc.length } : editor.state.selection.main
   const before = editor.state.sliceDoc(0, from)
   const inside = activeExpression(props.raw ? `{{${before}` : before)
   const end = activeExpression(props.raw ? `{{${editor.state.sliceDoc(0, to)}` : editor.state.sliceDoc(0, to))
@@ -107,6 +116,31 @@ function insertExample(example: string) {
   help.value = false
   notice.value = ''
   editor.focus()
+}
+
+function insertFormat(format: DateFormat) {
+  if (!editor) return
+  const { from, to } = editor.state.selection.main
+  const text = editor.state.doc.toString()
+  const range = dateFormatRange(text, from, !!props.raw, functions.value, formats.value)
+  if (!range) {
+    if (!formatMode.value) return insertExample(`formatDate($now, "${format.code}"${format.code.endsWith('Z') ? ', "UTC"' : ''})`)
+    notice.value = 'Place the cursor inside a quoted format or in an empty format argument.'
+    return
+  }
+  if (to > range.end) {
+    notice.value = 'Keep the selection inside the quoted format.'
+    return
+  }
+  const selection = format.pattern ? { from: range.start, to: range.end } : from === to ? range : { from, to }
+  replace({ from: selection.from, to: selection.to, insert: range.quote ? format.code : JSON.stringify(format.code) })
+  help.value = false
+  notice.value = ''
+}
+
+function useNow() {
+  if (!editor || !(bareNow.value || offerNow.value)) return
+  replace({ from: 0, to: editor.state.doc.length, insert: nowTemplate })
 }
 
 function jump() {
@@ -154,7 +188,7 @@ function replace({ from, to, insert }: Range & { insert: string }) {
   editor.focus()
 }
 
-defineExpose({ insert, insertPlaceholder, dismiss, jump, replace })
+defineExpose({ insert, insertPlaceholder, dismiss, jump, replace, openFormats: () => openHelp(false, 'Format codes') })
 
 watch(container, (parent) => {
   if (!parent) return
@@ -174,7 +208,7 @@ watch(container, (parent) => {
       keymap.of([{ key: 'F1', run: () => openHelp(true) }, { key: 'Escape', run: dismiss }]),
       keymap.of([...defaultKeymap, ...historyKeymap]),
       autocompletion({
-        override: [(context) => expressionCompletion(context, functions.value, fields.value, nodes?.value ?? [], props.raw, props.transform)],
+        override: [(context) => expressionCompletion(context, functions.value, fields.value, nodes?.value ?? [], props.raw, props.transform, formats.value)],
         maxRenderedOptions: 8,
         activateOnTypingDelay: 20,
         interactionDelay: 0,
@@ -187,10 +221,7 @@ watch(container, (parent) => {
         if (update.docChanged || update.selectionSet) {
           const { from, to } = update.state.selection.main
           emit('selection', { from, to })
-          const text = update.state.sliceDoc(0, update.state.selection.main.head)
-          const active = activeExpression(text)
-          const call = activeCall(active ? text.slice(active.start) : props.raw ? text : '', functions.value)
-          hint.value = call ? `${call.signature}${call.parameter ? ` · ${call.parameter.label}` : ''}` : ''
+          updateHint(update.view)
         }
       }),
       EditorView.domEventHandlers({
@@ -211,6 +242,7 @@ watch(container, (parent) => {
       }),
     ],
   })
+  if (props.startNow) useNow()
   load()
 })
 
@@ -230,7 +262,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    class="grid min-w-0 gap-1"
+    :class="compact && column ? 'contents' : 'grid min-w-0 gap-1'"
     @keydown.esc="dismiss() && $event.stopPropagation()"
   >
     <div
@@ -243,6 +275,15 @@ onBeforeUnmount(() => {
         :title="hint"
       >{{ hint }}</code>
       <slot name="actions" />
+      <Button
+        v-if="!help"
+        type="button"
+        size="sm"
+        variant="ghost"
+        @click="openHelp(false, formatMode ? 'Format codes' : 'Date & time')"
+      >
+        {{ formatMode ? 'Format codes' : 'Date & time' }}
+      </Button>
       <Button
         v-if="failed"
         type="button"
@@ -289,13 +330,24 @@ onBeforeUnmount(() => {
         Close
       </Button>
     </div>
-    <div :class="compact ? 'flex min-w-0 items-start gap-0.5' : 'contents'">
+    <div :class="compact ? 'flex min-w-0 flex-1 items-start gap-0.5' : 'contents'">
       <div
         ref="container"
         class="expression-editor rounded-md border bg-background"
         :class="{ expanded, compact, 'min-w-0 flex-1': compact }"
       />
       <template v-if="compact">
+        <Button
+          v-if="!help"
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          :aria-label="formatMode ? 'Format codes' : 'Date & time'"
+          :title="formatMode ? 'Format codes' : 'Date & time'"
+          @click="openHelp(false, formatMode ? 'Format codes' : 'Date & time')"
+        >
+          <CalendarClock />
+        </Button>
         <Button
           type="button"
           size="icon-sm"
@@ -310,9 +362,19 @@ onBeforeUnmount(() => {
         <slot name="actions" />
       </template>
     </div>
+    <Button
+      v-if="offerNow || bareNow"
+      class="justify-self-start"
+      type="button"
+      variant="outline"
+      size="sm"
+      @click="useNow"
+    >
+      {{ bareNow ? `Use ${nowTemplate}` : 'Use current time' }}
+    </Button>
     <code
       v-if="compact && hint"
-      class="overflow-x-auto whitespace-nowrap text-xs text-muted-foreground"
+      class="min-w-0 basis-full overflow-x-auto whitespace-nowrap text-xs text-muted-foreground"
       tabindex="0"
     >{{ hint }}</code>
     <Button
@@ -327,15 +389,22 @@ onBeforeUnmount(() => {
     <p
       v-if="notice"
       role="status"
-      class="text-xs text-destructive"
+      class="basis-full text-xs text-destructive"
     >
       {{ notice }}
     </p>
     <ExpressionHelp
       v-if="help"
+      :key="`${helpTab}-${symbol}`"
+      class="basis-full"
       :functions="functions"
+      :formats="formats"
+      :initial-tab="helpTab"
+      :format-mode="formatMode"
+      :target="target"
       :symbol="symbol"
       @insert="insertExample"
+      @format="insertFormat"
       @close="dismiss"
     />
   </div>

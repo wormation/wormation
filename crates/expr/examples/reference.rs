@@ -14,4 +14,25 @@ fn main() {
         );
     }
     println!("|===");
+    println!("\n[[date-format-codes]]\n== Date format codes\n");
+    println!(
+        "Examples use `2026-03-05T13:08:09.123456789Z` in `Europe/Berlin`. Use a complete date when parsing. Numeric codes accept `%-` (no padding), `%_` (space) or `%0` (zero) before the letter.\n"
+    );
+    println!("[cols=\"1,3,2\"]\n|===\n|Pattern or code |Meaning |Example");
+    for format in wormation_expr::date_formats::FORMATS.iter() {
+        // The unconstrained AsciiDoc passthrough preserves leading spaces
+        // in padded values such as %e and %_d.
+        println!(
+            "|`+{}+` |{}{} |`++{}++`",
+            format.code,
+            format.meaning,
+            if format.format_only {
+                " (format only)"
+            } else {
+                ""
+            },
+            format.example
+        );
+    }
+    println!("|===");
 }

@@ -269,6 +269,7 @@ async fn test(file: &Path, items: &Path, config: Option<&Path>, kind: Option<&st
             config: &config,
             inputs: PortItems::from([("main".into(), values)]),
             run: RunInfo {
+                timezone: Default::default(),
                 tenant_id: None,
                 run_id: "local-test",
                 manual: true,

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useConfirm } from '@/composables/useConfirm'
 import type { Config, Field } from '../schema'
+import { useEditorTimezone } from '../timezone'
 import FieldInput from './FieldInput.vue'
 import { cron, days, guided, intervals, preset, repeats, scheduleError, summary } from './schedule'
 
@@ -11,7 +12,8 @@ const props = defineProps<{ nodeId: string; config: Config; zoneField: Field; re
 const emit = defineEmits<{ change: [Config] }>()
 const confirm = useConfirm()
 const raw = computed(() => String(props.config.expression ?? '*/15 * * * *'))
-const zone = computed(() => String(props.config.timezone ?? 'UTC'))
+const timezone = useEditorTimezone()
+const zone = computed(() => String(props.config.timezone ?? timezone.value.effective))
 const parsed = computed(() => guided(raw.value))
 const form = ref(guided(raw.value) ?? preset())
 const advanced = ref(!parsed.value)
@@ -208,7 +210,8 @@ function toggle(day: string) {
         :input-id="`${nodeId}-timezone`"
         :node-id="nodeId"
         :readonly="readonly"
-        :model-value="zone"
+        :model-value="config.timezone"
+        inherit-timezone
         @update:model-value="emit('change', { timezone: $event })"
       />
       <p
@@ -224,6 +227,7 @@ function toggle(day: string) {
       aria-live="polite"
     >
       {{ summary(form, zone) }}
+      <span class="text-muted-foreground">{{ config.timezone ? 'Schedule override' : timezone.source }}</span>
     </p>
   </div>
 </template>

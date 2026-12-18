@@ -41,7 +41,39 @@ fn editor_context_contains_draft_and_catalogue_within_the_limit() {
         .pin_data
         .insert("main".into(), vec![json!({"sample": "private-pin"})]);
     let context = prompt(&registry, &request).unwrap();
+    let berlin =
+        wormation_assistant::prompt_in_zone(&registry, &request, "Europe/Berlin".parse().unwrap())
+            .unwrap();
+    assert!(berlin.contains(r#""flow_timezone":"Europe/Berlin""#));
+    assert!(berlin.contains("Omit the time zone to use the flow default"));
     assert!(!context.contains("private-pin"));
+    for purpose in [Purpose::Edit, Purpose::Expression, Purpose::Configure] {
+        request.purpose = purpose;
+        let input = prompt(&registry, &request).unwrap();
+        assert!(input.len() <= 96 * 1024 && !input.contains("private-pin"));
+        for token in [
+            "%Y-%m-%d",
+            "%.6f",
+            "%:z",
+            "Internal Table mappings and filters, prefer {{ $now }} alone",
+            "Date, Time, Date and time, and Date and time with time zone",
+            "Never append Z to a local value",
+            "{{ $now.toIso() }} for UTC",
+            "$json.created_at.toDateString()",
+            "$now.toTimeString()",
+            "$now.toDateTimeString(",
+            "strftime",
+            "parseDate",
+        ] {
+            assert!(input.contains(token));
+        }
+    }
+    request.purpose = Purpose::Explain;
+    assert!(
+        !prompt(&registry, &request)
+            .unwrap()
+            .contains("date_formats")
+    );
     let message: serde_json::Value = serde_json::from_str(&context).unwrap();
     assert!(message["run"].is_null());
     assert_eq!(message["draft"]["nodes"][0]["id"], "start");
@@ -54,6 +86,116 @@ fn editor_context_contains_draft_and_catalogue_within_the_limit() {
     );
     request.prompt = "x".repeat(8193);
     assert!(prompt(&registry, &request).is_err());
+}
+
+#[test]
+fn date_proposals_validate_changed_fields_only() {
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    let add = |config| {
+        serde_json::from_value(json!([{
+            "op":"add_node","type":"core.dateTime","id":"date","after":"start","config":config
+        }]))
+        .unwrap()
+    };
+    let in_berlin = |config| {
+        wormation_assistant::proposal_in_zone(
+            &registry,
+            "Date",
+            &default_definition(),
+            add(config),
+            "Europe/Berlin".parse().unwrap(),
+        )
+    };
+    assert!(in_berlin(json!({"format":"%FT%TZ"})).is_err());
+    assert!(in_berlin(json!({"format":"%FT%TZ","timezone":"UTC"})).is_ok());
+    assert!(in_berlin(json!({"source":"{{ formatDate($now, '%FT%TZ') }}"})).is_err());
+    for config in [
+        json!({"format":"YYYY-MM-DD"}),
+        json!({"inputFormat":"%Q"}),
+        json!({"format":"%#z"}),
+        json!({"format":"%FT%TZ", "timezone":"Europe/Berlin"}),
+        json!({"inputFormat":"%H:%M:%S"}),
+        json!({"source":"{{ $json.date.toFormat('yyyy-MM-dd') }}"}),
+        json!({"source":"{{ formatDate($json.date, '%Y' }}"}),
+        json!({"source":"{{ $json.date.toDateTimeString('Bad/Zone') }}"}),
+    ] {
+        assert!(matches!(
+            proposal(&registry, "Date", &default_definition(), add(config)),
+            Err(wormation_assistant::Error::Date(_))
+        ));
+    }
+    let (_, mut existing) = proposal(
+        &registry,
+        "Date",
+        &default_definition(),
+        add(json!({
+            "inputFormat":"%F %T %#z","format":"report-%Y-%m","source":"{{ $json.date }}"
+        })),
+    )
+    .unwrap();
+    let set_zone = || {
+        serde_json::from_value(json!([{
+            "op":"set_config", "node":"date", "path":["timezone"], "value":"Europe/Berlin"
+        }]))
+        .unwrap()
+    };
+    existing.nodes.last_mut().unwrap().config["format"] = json!("%FT%TZ");
+    assert!(matches!(
+        proposal(&registry, "Date", &existing, set_zone()),
+        Err(wormation_assistant::Error::Date(message)) if message.contains("literal Z")
+    ));
+    existing.nodes.last_mut().unwrap().config["mode"] = json!("shift");
+    let (_, shifted) = proposal(&registry, "Date", &existing, set_zone()).unwrap();
+    let enable_format = serde_json::from_value(json!([{
+        "op":"set_config", "node":"date", "path":["mode"], "value":"format"
+    }]))
+    .unwrap();
+    assert!(matches!(
+        proposal(&registry, "Date", &shifted, enable_format),
+        Err(wormation_assistant::Error::Date(message)) if message.contains("literal Z")
+    ));
+    existing.nodes.last_mut().unwrap().config["mode"] = json!("format");
+    existing.nodes.last_mut().unwrap().config["format"] = json!("%FT%T%:z");
+    assert!(proposal(&registry, "Date", &existing, set_zone()).is_ok());
+    existing.nodes.last_mut().unwrap().config["format"] = json!("YYYY-MM-DD");
+    assert!(proposal(&registry, "Date", &existing, set_zone()).is_ok());
+    let edits =
+        serde_json::from_value(json!([{"op":"rename","name":"Keep existing formatting"}])).unwrap();
+    assert!(proposal(&registry, "Date", &existing, edits).is_ok());
+}
+
+#[test]
+fn proposed_dates_distinguish_expressions_from_literal_mapping_data() {
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    let propose = |kind, config| {
+        let edits = serde_json::from_value(json!([{
+            "op":"add_node","type":kind,"id":"next","after":"start","config":config
+        }]))
+        .unwrap();
+        proposal(&registry, "Mapping", &default_definition(), edits)
+    };
+    let source = "{{ formatDate($now, '%Q') }}";
+    for (kind, config) in [
+        (
+            "core.set",
+            json!({"assignments":[{"name":"date","value":source}]}),
+        ),
+        (
+            "core.mapFields",
+            json!({"version":1,"rules":[{"to":["date"],"expr":source}]}),
+        ),
+        (
+            "core.dateTime",
+            json!({"$expressions":{"outputField":source}}),
+        ),
+    ] {
+        assert!(matches!(
+            propose(kind, config),
+            Err(wormation_assistant::Error::Date(_))
+        ));
+    }
+    let literal = json!({"version":1,"rules":[{"to":["example"],"literal":source}]});
+    assert!(propose("core.mapFields", literal).is_ok());
 }
 
 #[tokio::test]

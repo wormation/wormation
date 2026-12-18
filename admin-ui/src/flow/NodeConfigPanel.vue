@@ -610,6 +610,7 @@ function applyExpanded() {
               />
               <FieldInput
                 v-else
+                :inherit-timezone="nodeType?.type === 'core.dateTime'"
                 :field="field"
                 :node-id="nodeId"
                 :run-id="runId"
@@ -636,6 +637,7 @@ function applyExpanded() {
           </template>
           <FieldInput
             v-else
+            :inherit-timezone="nodeType?.type === 'core.dateTime'"
             :field="field"
             :node-id="nodeId"
             :run-id="runId"

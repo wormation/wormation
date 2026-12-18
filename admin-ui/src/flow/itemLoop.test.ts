@@ -1,6 +1,6 @@
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
-import { FlowSchema, NodeTypeSchema } from '@/gen/wormation/v1/flow_pb'
+import { FlowSchema, FlowSettingsSchema, NodeTypeSchema } from '@/gen/wormation/v1/flow_pb'
 import { executeFlow, extractBody, extractLoop, inlineSubflow, wrapLoop } from './itemLoop'
 import { toGraph, fromGraph } from './convert'
 import { changeMode, loopFields, preset } from './iteration'
@@ -23,6 +23,19 @@ function fixture() {
 }
 
 describe('Loop over items', () => {
+  it('keeps the original time zone preference when extracting a chain or loop body', () => {
+    for (const timezone of ['tenant', 'Europe/Berlin', 'UTC', undefined]) {
+      const parent = fixture()
+      parent.settings = create(FlowSettingsSchema, { timezone, tags: ['parent'] })
+      const chain = extractLoop(parent, ids, trigger, execute)
+      const loop = wrapLoop(parent, ids, create(NodeTypeSchema, { type: 'core.loop' }))
+      const body = extractBody(loop, 'loop1', ids, trigger, execute)
+      for (const { child } of [chain, body]) {
+        expect(child.settings).toMatchObject({ timezone: timezone ?? 'UTC', tags: [] })
+      }
+    }
+  })
+
   it('limits targets to query inputs and nested GraphQL variables', () => {
     const data = { disabled: false, type: 'core.http', config: { query: [{ name: 'after', value: '' }], credential: 'hidden' } }
     expect(preset('request', data, ['main'])?.targets).toEqual(['query.after'])

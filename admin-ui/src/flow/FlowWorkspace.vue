@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { clone, create, fromJsonString, toJsonString } from '@bufbuild/protobuf'
 import { Background, type Connection, ConnectionLineType, Controls, type Edge, type EdgeMouseEvent, type FinalConnectionState, type FitViewOptions, MiniMap, type Node, type NodeMouseEvent, type OnBeforeDelete, PanOnScrollMode, SelectionMode, VueFlow, useConnection, useVueFlow, useVueFlowStore } from '@xyflow/vue'
-import { Archive, ArrowDown, ArrowLeft, ArrowRight, Bug, ChevronDown, CircleHelp, FileClock, FileJson, History, Info, Play, Save, Search, Settings, Square, StickyNote, TriangleAlert } from '@lucide/vue'
+import { Archive, ArrowDown, ArrowLeft, ArrowRight, Bug, ChevronDown, CircleHelp, FileClock, FileJson, History, Info, Play, Redo2, Save, Search, Settings, Square, StickyNote, TriangleAlert, Undo2 } from '@lucide/vue'
 import { useElementBounding, useEventListener, useWindowSize } from '@vueuse/core'
 import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger, ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuPortal, ContextMenuRoot, ContextMenuTrigger } from 'reka-ui'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, provide, reactive, ref, shallowRef, useId, watch, watchEffect } from 'vue'
@@ -74,6 +74,8 @@ import { type EdgeData, NODE_COMPONENT, type NodeData, fromGraph, graphEdge, nex
 import { dataPolicies } from './dataPolicy'
 import { debugEntries, debugLogNames, edgeItems, failedNode, formatTime, LOG_NODE_TYPE, totalItems } from './runview'
 import { editorEnvironment } from './environment'
+import { editorTimezone, flowZone } from './timezone'
+import TimezoneSelect from '@/components/TimezoneSelect.vue'
 import { type AssistantEntry, editorAssistant, expressionDraft } from './assistant'
 import { mappingContext, mappingNeighbors } from './fields/mapping'
 import { connectionAvailable, insertionPorts, sameConnection, splitEdge } from './connections'
@@ -227,6 +229,13 @@ onMounted(() => {
 })
 onUnmounted(() => { openEditor.value = undefined })
 const flowSettings = ref(create(FlowSettingsSchema))
+const watchedTenantZone = ref('')
+const executionZone = ref<string>()
+const tenantZone = computed(() => watchedTenantZone.value || auth.activeTenant?.timezone || 'UTC')
+const timezone = computed(() => executionZone.value
+  ? { preference: executionZone.value, effective: executionZone.value, source: 'Recorded run' }
+  : flowZone(flowSettings.value.timezone, tenantZone.value))
+provide(editorTimezone, timezone)
 provide(editorEnvironment, computed(() => flowSettings.value.environment))
 const pendingSettings = ref(create(FlowSettingsSchema))
 const pendingIcon = ref<string>()
@@ -507,8 +516,11 @@ function finishCancelledDrag() {
 useEventListener(window, 'blur', finishCancelledDrag)
 useEventListener(window, 'pointercancel', finishCancelledDrag)
 
-async function restoreHistory(value: string | undefined) {
-  if (!value || readonly.value) return
+async function restoreHistory(direction: 'undo' | 'redo') {
+  if (!loaded.value || readonly.value) return
+  flushNote()
+  const value = history[direction]()
+  if (!value) return
   invalidatePins()
   applyingHistory.value = true
   const flow = fromJsonString(FlowSchema, value)
@@ -604,7 +616,7 @@ function onKey(e: KeyboardEvent) {
       case 'z':
       case 'y':
         e.preventDefault()
-        void restoreHistory(e.shiftKey || e.key.toLowerCase() === 'y' ? history.redo() : history.undo())
+        void restoreHistory(e.shiftKey || e.key.toLowerCase() === 'y' ? 'redo' : 'undo')
         break
       case 'c':
         if (window.getSelection()?.isCollapsed === false) break
@@ -630,7 +642,7 @@ function draft() {
     id: props.id,
     name: name.value,
     enabled: enabled.value,
-    settings: flowSettings.value,
+    settings: executionZone.value ? create(FlowSettingsSchema, { ...flowSettings.value, timezone: executionZone.value }) : flowSettings.value,
     ...fromGraph(nodes.value, edges.value),
   })
 }
@@ -804,7 +816,7 @@ async function inlineCall(nodeId: string) {
     const result = inlineSubflow(parent, nodeId, flow, loop)
     if (await confirm({
       title: 'Copy steps into this flow?',
-      message: `Copy the current draft of “${flow.name}”. The steps will use the parent environment and return processed items instead of a call summary. New loops start at one item per batch unless a batch size is already configured.`,
+      message: `Copy the current draft of “${flow.name}”. The steps will use the parent environment and time zone (${timezone.value.effective}) and return processed items instead of a call summary. New loops start at one item per batch unless a batch size is already configured.`,
       confirmLabel: 'Inline steps',
     }) && original === snapshot()) applyAssistantDraft(result)
   } catch (error) {
@@ -825,9 +837,10 @@ async function extractSelection(nodeId?: string) {
     const owned = descendants(nodes.value, ids)
     if (nodeId) owned.delete(nodeId)
     const plan = nodeId ? extractBody(parent, nodeId, owned, trigger, execute) : extractLoop(parent, ids, trigger, execute)
+    const zone = timezone.value
     const accepted = await confirm({
       title: 'Extract reusable sub-flow?',
-      message: `Save and publish “${plan.child.name}” with ${plan.steps}. ${nodeId ? 'The loop will call this flow once per batch.' : 'The next step receives one summary.'} Undo restores the parent draft but keeps the child.`,
+      message: `Save and publish “${plan.child.name}” with ${plan.steps}. ${zone.source}: ${zone.effective}. ${nodeId ? 'The loop will call this flow once per batch.' : 'The next step receives one summary.'} Undo restores the parent draft but keeps the child.`,
       confirmLabel: nodeId ? 'Publish and replace steps' : 'Publish child and create loop',
     })
     const unchanged = () => route.params.id === parent.id && props.id === parent.id && !readonly.value && !runBusy.value && original === snapshot()
@@ -838,6 +851,7 @@ async function extractSelection(nodeId?: string) {
     if (warnings.length || !unchanged()) throw new Error(warnings[0] ?? 'Review the child draft before publishing.')
     const { flow: published } = await versionClient.publishFlow({
       flowId: flow.id, expectedDraftVersion: flow.draftVersion, expectedPublishedVersion: flow.publishedVersion,
+      expectedTimezone: zone.effective,
     })
     if (!published?.publishedVersion || !unchanged()) throw new Error('Publication or parent draft changed. Review the saved child.')
     const result = plan.replace(flow.id)
@@ -956,8 +970,8 @@ const canvasResults = computed(() => {
       { label: 'Paste nodes', invoke: () => void pasteSelection() },
       { label: 'Duplicate selected nodes', invoke: duplicateSelection },
     )
-    if (history.canUndo) actions.push({ label: 'Undo', invoke: () => void restoreHistory(history.undo()) })
-    if (history.canRedo) actions.push({ label: 'Redo', invoke: () => void restoreHistory(history.redo()) })
+    if (history.canUndo) actions.push({ label: 'Undo', invoke: () => void restoreHistory('undo') })
+    if (history.canRedo) actions.push({ label: 'Redo', invoke: () => void restoreHistory('redo') })
   }
   const matches = nodes.value.map((node) => ({
     label: `${node.data?.name || typeOf(node.id)?.displayName || 'Node'} (${node.id})`,
@@ -1699,12 +1713,15 @@ async function upgradeBehavior(pluginType?: string, samples: unknown[] = []) {
   if (data.type === LOOP && version === 2) config = { ...config, mode: 'forEach' }
   let preview = list ? 'Enable Paginate results to preserve the cursor and page output.'
     : data.type === LOOP ? 'Keep For each and all existing batch options.' : ''
+  const zone = timezone.value
   if (mapping) {
     try {
-      const { resultsJson } = await flowClient.previewMapping({ configJson: JSON.stringify(config), rowsJson: JSON.stringify(samples) })
+      const { resultsJson } = await flowClient.previewMapping({
+        configJson: JSON.stringify(config), rowsJson: JSON.stringify(samples), timezone: zone.preference,
+      })
       if (selected.value?.data !== data || readonly.value || runBusy.value) return
       preview = 'Keep rules and schema snapshots. Set mapping version to 2. '
-        + (samples.length ? `Preview: ${resultsJson.slice(0, 500)}` : 'Validated without sample rows.')
+        + (samples.length ? `Preview (${zone.source}: ${zone.effective}): ${resultsJson.slice(0, 500)}` : 'Validated without sample rows.')
     } catch (error) {
       notifyError('Could not preview the upgrade', { error })
       return
@@ -1717,6 +1734,10 @@ async function upgradeBehavior(pluginType?: string, samples: unknown[] = []) {
     confirmLabel: 'Upgrade draft',
   })
   if (!accepted || selected.value?.data !== data || readonly.value || runBusy.value) return
+  if (mapping && zone.effective !== timezone.value.effective) {
+    notifyError('The flow time zone changed. Preview the upgrade again.')
+    return
+  }
   try {
     const ports = await flowClient.inspectNodePorts({ type: target.type, behaviorVersion: version, configJson: JSON.stringify(config) })
     if (selected.value?.data !== data || readonly.value || runBusy.value) return
@@ -2459,6 +2480,7 @@ async function openRun(runId: string, mode: 'inspect' | 'test' | 'debug' = 'insp
     clearConnectionActions()
     nodeMenu.value = undefined
     if (!stash.value) stash.value = { nodes: nodes.value, edges: edges.value }
+    executionZone.value = res.definition.settings?.timezone ?? 'UTC'
     ;({ nodes: nodes.value, edges: edges.value } = toGraph(res.definition))
     selectedId.value = undefined
     debugRun.value = mode === 'test' ? { id: runId, names: debugLogNames(res.definition.nodes) } : undefined
@@ -2484,6 +2506,7 @@ function backToEditor() {
   nodeMenu.value = undefined
   ;({ nodes: nodes.value, edges: edges.value } = stash.value)
   stash.value = undefined
+  executionZone.value = undefined
   selectedId.value = undefined
   debugRun.value = undefined
   run.clear()
@@ -2500,7 +2523,7 @@ function onRunDeleted(id: string) {
 }
 
 const runStatus = computed(() => run.state?.run)
-watch([() => pinPlan.value?.signature, () => flowSettings.value.environment, () => props.id, selectedId, inputTriggerId], invalidatePins)
+watch([() => pinPlan.value?.signature, () => flowSettings.value.environment, () => timezone.value.effective, () => props.id, selectedId, inputTriggerId], invalidatePins)
 
 const sampleSource = computed<SampleTrigger | undefined>((previous) => {
   if (readonly.value || !auth.operator) return
@@ -2522,7 +2545,7 @@ const sampleSource = computed<SampleTrigger | undefined>((previous) => {
 function sampleDraft() {
   const definition = draft()
   if (packageName.value) {
-    definition.settings = create(FlowSettingsSchema, { environment: memberSamples.value.environment })
+    definition.settings = create(FlowSettingsSchema, { environment: memberSamples.value.environment, timezone: timezone.value.preference })
   }
   return definition
 }
@@ -2531,7 +2554,7 @@ function sampleScopeKey(id: string) {
   const node = nodes.value.find((node) => node.id === id)
   if (!node?.data || node.data.disabled || readonly.value) return
   const environment = packageName.value ? memberSamples.value.environment : flowSettings.value.environment
-  return JSON.stringify([props.id, node.id, node.data.type, node.data.config, environment])
+  return JSON.stringify([props.id, node.id, node.data.type, node.data.config, environment, timezone.value.effective])
 }
 
 function sampleWiring(target: string) {
@@ -2635,7 +2658,7 @@ watch([() => route.query.run, () => route.query.debugExecution], openExecutionFr
 
 registerQuickActions('Flow editor actions', [
   { id: 'canvas-search', label: 'Search canvas', available: () => loaded.value, run: openCanvasSearch },
-  { id: 'save-draft', label: 'Save draft', available: () => loaded.value && !readonly.value && !saving.value && !archivingFlow.value, run: save },
+  { id: 'save-draft', label: 'Save draft', available: () => canSaveDraft.value, run: save },
   { id: 'add-node', label: 'Add node', available: () => loaded.value && !readonly.value, run: async () => { await palette.value?.focusSearch() } },
   ...layouts.map(({ axis, label }) => ({
     id: `align-${axis}`, label: `Align nodes: ${label}`, available: () => canAlign.value, run: () => alignNodes(axis),
@@ -2661,6 +2684,7 @@ function clearEditor() {
   stash.value = undefined
   name.value = ''
   flowSettings.value = create(FlowSettingsSchema)
+  executionZone.value = undefined
   savedSnapshot.value = ''
   history.reset()
   loadError.value = 'Draft access ended. Reopen this flow to continue.'
@@ -2704,6 +2728,11 @@ const sync = useDraftSync({
   clear: clearEditor,
 })
 const { autosave, notice, latest, stale, canWrite, paused: pauseReason, warning, stopped, comparing, fetching } = sync
+watch(() => notice.value?.tenantTimezone, zone => { watchedTenantZone.value = zone ?? '' })
+const zoneChanged = computed(() => timezone.value.preference === 'tenant'
+  && notice.value?.publishedVersion === publishedVersion.value
+  && !!notice.value.publishedTimezone && notice.value.publishedTimezone !== timezone.value.effective)
+const canSaveDraft = computed(() => canWrite.value && dirty.value && !saving.value && !archivingFlow.value)
 const changes = computed(() => comparing.value ? draftDiff(draft(), comparing.value) : [])
 watch(stale, value => { if (value) showVersions.value = false })
 async function reloadLatest() {
@@ -2771,10 +2800,10 @@ async function copyLocal() {
           /> Active
         </label>
         <span
-          v-if="!packageName && loaded && draftVersion !== publishedVersion"
+          v-if="!packageName && loaded && (draftVersion !== publishedVersion || zoneChanged)"
           class="text-xs text-muted-foreground"
         >
-          Unpublished changes
+          {{ zoneChanged ? 'Unpublished time zone change' : 'Unpublished changes' }}
         </span>
         <RouterLink
           v-if="packageName"
@@ -2814,6 +2843,35 @@ async function copyLocal() {
             class="text-xs text-primary-text hover:underline"
           >Called by {{ runStatus.parentNodeId }}</RouterLink>
         </template>
+        <div
+          v-if="!readonly"
+          class="flex"
+          role="group"
+          aria-label="Canvas history"
+        >
+          <Button
+            title="Undo (Ctrl/⌘+Z)"
+            aria-label="Undo"
+            aria-keyshortcuts="Control+Z Meta+Z"
+            variant="ghost"
+            size="icon-sm"
+            :disabled="!history.canUndo"
+            @click="restoreHistory('undo')"
+          >
+            <Undo2 />
+          </Button>
+          <Button
+            title="Redo (Ctrl/⌘+Shift+Z)"
+            aria-label="Redo"
+            aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y Meta+Y"
+            variant="ghost"
+            size="icon-sm"
+            :disabled="!history.canRedo"
+            @click="restoreHistory('redo')"
+          >
+            <Redo2 />
+          </Button>
+        </div>
         <Button
           v-if="!stash"
           title="Version history"
@@ -2865,8 +2923,8 @@ async function copyLocal() {
           v-if="readonly && !packageName"
           variant="ghost"
           size="icon-sm"
-          title="View retention"
-          aria-label="View retention"
+          title="View retention and time zone"
+          aria-label="View retention and time zone"
           @click="showSettings = true"
         >
           <Settings />
@@ -2918,7 +2976,7 @@ async function copyLocal() {
             title="Ctrl/⌘+S"
             variant="secondary"
             size="sm"
-            :disabled="!canWrite"
+            :disabled="!canSaveDraft"
             @click="save"
           >
             <Save /> {{ dirty ? 'Save draft*' : 'Save draft' }}
@@ -2936,7 +2994,7 @@ async function copyLocal() {
             v-if="!packageName"
             variant="secondary"
             size="sm"
-            :disabled="!canWrite || saving || dirty || draftVersion === publishedVersion"
+            :disabled="!canWrite || saving || dirty || (draftVersion === publishedVersion && !zoneChanged)"
             @click="openVersions('publish')"
           >
             Publish
@@ -3741,8 +3799,34 @@ async function copyLocal() {
       <DialogContent class="max-h-[90vh] overflow-auto">
         <DialogHeader>
           <DialogTitle>Flow settings</DialogTitle>
-          <DialogDescription>{{ readonly ? 'View the current retention limits.' : 'Organize the flow and configure execution settings.' }}</DialogDescription>
+          <DialogDescription>{{ readonly ? 'View the time zone and current retention limits.' : 'Organize the flow and configure execution settings.' }}</DialogDescription>
         </DialogHeader>
+        <p
+          v-if="readonly"
+          class="text-sm"
+        >
+          {{ timezone.source }}: {{ timezone.effective }}
+        </p>
+        <div
+          v-else
+          class="space-y-2"
+        >
+          <label
+            for="flow-timezone"
+            class="text-sm font-medium"
+          >Time zone</label>
+          <TimezoneSelect
+            id="flow-timezone"
+            :model-value="pendingSettings.timezone ?? 'UTC'"
+            label="Flow time zone"
+            :inherit="{ value: 'tenant', zone: tenantZone }"
+            :disabled="applyingSettings"
+            @update:model-value="pendingSettings.timezone = $event"
+          />
+          <p class="text-sm text-muted-foreground">
+            Schedules and dates use this zone unless you choose one in the node or expression.
+          </p>
+        </div>
         <WorkflowVariables
           v-if="!packageName"
           :flow-id="id"

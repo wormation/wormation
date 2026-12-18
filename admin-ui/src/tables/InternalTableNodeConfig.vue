@@ -11,6 +11,7 @@ import type { Config } from '@/flow/schema'
 import { allowMapping, DATA_FIELD } from '@/flow/dataMapping'
 import ColumnExpression from '@/flow/fields/ColumnExpression.vue'
 import { columnKindLabel } from '@/tables/values'
+import { isBareClock, nowTemplate, tableTarget } from '@/flow/fields/dateExpressions'
 import { internalBindings, mappingContext } from '@/flow/fields/mapping'
 import type { InternalTable, InternalTableSchema } from '@/gen/wormation/v1/table_pb'
 import { useAuthStore } from '@/stores/auth'
@@ -53,6 +54,8 @@ const available = computed(() => columns.value.filter(column => !assigned.value.
 // Internal tables persist templates as strings. Keep the editor open while
 // the user replaces the entire expression, including its opening braces.
 const drafts = ref(new Map<string, string>())
+const startNow = ref<string>()
+watch([tableId, operation, () => props.readonly], () => { startNow.value = undefined })
 watch(assigned, ids => {
   for (const [id, draft] of drafts.value) {
     if (!ids.has(id) || cells.value[id] !== draft) drafts.value.delete(id)
@@ -60,14 +63,23 @@ watch(assigned, ids => {
 })
 const mapped = computed(() => columns.value.filter(column => assigned.value.has(column.id)).map(column => {
   const value = cells.value[column.id]
-  const expression = typeof value === 'string' && (value.includes('{{') || drafts.value.has(column.id))
+  const target = column.spec && tableTarget(column.spec.kind)
+  const expression = typeof value === 'string' && (value.includes('{{') || drafts.value.has(column.id) || isBareClock(value, target))
     ? value : undefined
-  return { column, expression }
+  return { column, expression, target }
 }))
 
 function editExpression(id: string, value: string) {
+  if (startNow.value === id) startNow.value = undefined
   drafts.value.set(id, value)
   setCell(id, 'set', value)
+}
+
+function useCurrentTime(id: string) {
+  if (props.readonly || cells.value[id] !== null) return
+  editExpression(id, '{{  }}')
+  // Let the mounted editor insert the clock in one undoable transaction.
+  startNow.value = id
 }
 
 function choose(id: string, event: Event) {
@@ -282,6 +294,8 @@ watch([tableId, () => auth.user?.tenantId], async ([id], _, onCleanup) => {
       <TableNodeFilters
         v-if="schema"
         :key="tableId"
+        :node-id="nodeId"
+        :run-id="runId"
         :model-value="model.filters"
         :columns="schema.columns"
         :readonly="readonly"
@@ -338,7 +352,7 @@ watch([tableId, () => auth.user?.tenantId], async ([id], _, onCleanup) => {
         </p>
       </div>
       <div
-        v-for="{ column, expression } in mapped"
+        v-for="{ column, expression, target } in mapped"
         :key="column.id"
         class="grid min-w-0 gap-1 border-b py-2"
         @dragover="allowMapping($event, !readonly)"
@@ -382,10 +396,11 @@ watch([tableId, () => auth.user?.tenantId], async ([id], _, onCleanup) => {
           </div>
           <div
             class="flex min-w-0 gap-1"
-            :class="expression !== undefined ? 'items-start' : 'items-center'"
+            :class="expression !== undefined ? 'flex-wrap items-start' : 'items-center'"
           >
             <select
               class="h-8 max-w-[42%] rounded-md border bg-background px-1 text-xs"
+              :class="{ 'w-24': expression !== undefined }"
               :aria-label="`Value type for ${column.spec.name}`"
               :disabled="readonly"
               :value="clear.includes(column.id) ? 'clear' : expression !== undefined ? 'expression' : 'set'"
@@ -414,6 +429,8 @@ watch([tableId, () => auth.user?.tenantId], async ([id], _, onCleanup) => {
               :readonly="readonly"
               :label="column.spec.name"
               :model-value="expression"
+              :target="target"
+              :start-now="startNow === column.id"
               @update:model-value="editExpression(column.id, $event)"
             />
             <TableNodeValue
@@ -426,8 +443,28 @@ watch([tableId, () => auth.user?.tenantId], async ([id], _, onCleanup) => {
               @change="setCell(column.id, 'set', $event)"
             />
           </div>
+          <Button
+            v-if="!readonly && target && cells[column.id] === null"
+            class="justify-self-start"
+            type="button"
+            size="sm"
+            variant="outline"
+            @click="useCurrentTime(column.id)"
+          >
+            Use current time
+          </Button>
+          <Button
+            v-if="!readonly && expression === undefined && cells[column.id] === '$now'"
+            class="justify-self-start"
+            type="button"
+            size="sm"
+            variant="outline"
+            @click="editExpression(column.id, nowTemplate)"
+          >
+            Use {{ nowTemplate }}
+          </Button>
           <p
-            v-if="expression !== undefined && !/\{\{\s*\S.*\}\}/s.test(expression)"
+            v-if="expression !== undefined && !isBareClock(expression, target) && !/\{\{\s*\S.*\}\}/s.test(expression)"
             class="text-xs text-destructive"
           >
             Enter an expression inside double braces.

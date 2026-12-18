@@ -4,6 +4,43 @@ use serde_json::{Value, json};
 use wormation_db::versions::Version;
 use wormation_engine::{Edge, FlowDefinition};
 
+#[derive(serde::Serialize)]
+pub struct SchedulePreview {
+    pub node_id: String,
+    pub timezone: String,
+    pub next_at: Option<String>,
+}
+
+/// Use the scheduler's own occurrence calculation, then show the wall time
+/// and offset that will apply at the next tick (including DST changes).
+pub fn schedules<'a>(
+    nodes: impl Iterator<Item = &'a wormation_engine::Node>,
+    zone: chrono_tz::Tz,
+    now: chrono::DateTime<chrono::Utc>,
+) -> crate::Result<Vec<SchedulePreview>> {
+    let mut schedules = Vec::new();
+    for node in nodes.filter(|node| node.kind == wormation_triggers::CRON && !node.disabled) {
+        let mut cron = wormation_triggers::Cron::parse(&node.config)
+            .map_err(|e| crate::Error::Invalid(e.to_string()))?;
+        let timezone = cron
+            .timezone
+            .get_or_insert_with(|| zone.name().into())
+            .clone();
+        let local: chrono_tz::Tz = timezone
+            .parse()
+            .map_err(|_| crate::Error::Invalid("invalid schedule time zone".into()))?;
+        let next = cron
+            .next_after(now)
+            .map_err(|e| crate::Error::Invalid(e.to_string()))?;
+        schedules.push(SchedulePreview {
+            node_id: node.id.clone(),
+            timezone,
+            next_at: next.map(|dt| dt.with_timezone(&local).to_rfc3339()),
+        });
+    }
+    Ok(schedules)
+}
+
 pub struct Field {
     pub name: String,
     pub before: String,
@@ -153,6 +190,7 @@ mod tests {
             },
             definition: Json(serde_json::from_value(document).unwrap()),
             settings: Json(Default::default()),
+            published_timezone: None,
         }
     }
 

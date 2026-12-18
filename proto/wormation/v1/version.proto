@@ -89,6 +89,8 @@ message CompareVersionsRequest {
   // Zero compares from a flow that has never been published.
   int64 from_version = 2;
   int64 to_version = 3;
+  // Resolve the target against today's tenant default, even for a re-publication.
+  bool publication_review = 4;
 }
 message CompareVersionsResponse {
   repeated string added_nodes = 1;
@@ -99,6 +101,16 @@ message CompareVersionsResponse {
   repeated VersionFieldChange fields = 6;
   bool edge_order_changed = 7;
   bool node_order_changed = 8;
+  string from_timezone = 9;
+  string to_timezone = 10;
+  repeated SchedulePreview schedules = 11;
+}
+
+message SchedulePreview {
+  string node_id = 1;
+  string timezone = 2;
+  // RFC 3339 instant of the next occurrence in the selected zone.
+  string next_at = 3;
 }
 
 message VersionFieldChange {
@@ -123,6 +135,8 @@ message PublishFlowRequest {
   string flow_id = 1;
   int64 expected_draft_version = 2;
   int64 expected_published_version = 3;
+  // Reject the publication if the inherited time zone changed during review.
+  optional string expected_timezone = 4;
 }
 message PublishFlowResponse { Flow flow = 1; }
 

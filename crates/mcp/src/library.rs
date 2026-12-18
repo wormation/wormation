@@ -87,8 +87,9 @@ pub static DOCS: LazyLock<Vec<Article>> = LazyLock::new(|| {
             slug: "expressions",
             title: "Expression guide",
             text: format!(
-                "{}\n\nFunctions:\n{}",
+                "{}\n\nDate and time:\n{}\n\nFunctions:\n{}",
                 include_str!("expressions.txt"),
+                wormation_expr::date_formats::reference(),
                 wormation_expr::FUNCTIONS
                     .iter()
                     .map(|f| format!(

@@ -346,6 +346,12 @@ pub fn settings_from_pb(settings: &pb::FlowSettings) -> Result<FlowSettings, Sta
         .transpose()
         .map_err(Status::invalid_argument)?;
     Ok(FlowSettings {
+        timezone: settings
+            .timezone
+            .as_deref()
+            .map(str::parse)
+            .transpose()
+            .map_err(Status::invalid_argument)?,
         data_policy,
         error_flow_id,
         timeout_ms: (settings.timeout_ms != 0).then_some(settings.timeout_ms),
@@ -361,6 +367,7 @@ pub fn settings_from_pb(settings: &pb::FlowSettings) -> Result<FlowSettings, Sta
 
 pub fn settings_to_pb(settings: FlowSettings) -> pb::FlowSettings {
     pb::FlowSettings {
+        timezone: Some(settings.timezone.map_or("UTC", |zone| zone.name()).into()),
         data_policy: settings
             .data_policy
             .map_or(pb::DataPolicy::Unspecified, policy_to_pb)

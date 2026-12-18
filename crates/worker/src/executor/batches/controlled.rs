@@ -97,6 +97,7 @@ impl Execution<'_> {
         let mut current = None;
         let mut proceed = true;
         let scope = Scope {
+            timezone: self.info.timezone,
             variables: self.info.variables,
             ..Scope::bare(self.info.run_id, &seed)
         };

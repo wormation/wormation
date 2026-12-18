@@ -21,6 +21,7 @@ fn membership_pb(tenant: team::Membership, password: bool) -> pb::TenantMembersh
         name: tenant.name,
         role: tenant.role,
         local_login: tenant.local_login,
+        timezone: tenant.timezone,
         can_switch: tenant.local_login || !password,
         description: m.description,
         tags: m.tags,
@@ -177,8 +178,15 @@ impl TeamService for TeamApi {
             IconChange::SetIcon(icon) => Some(icon),
             IconChange::ClearIcon(()) => None,
         });
-        let profile = team::Profile::validate(&input.name, &input.description, &input.tags, icon)
-            .map_err(Status::invalid_argument)?;
+        let mut profile =
+            team::Profile::validate(&input.name, &input.description, &input.tags, icon)
+                .map_err(Status::invalid_argument)?;
+        profile.timezone = input
+            .timezone
+            .as_deref()
+            .map(str::parse)
+            .transpose()
+            .map_err(|_| Status::invalid_argument("expected an IANA time zone"))?;
         if !team::update_profile(&self.0.pool, tenant, actor, profile)
             .await
             .map_err(db_err)?

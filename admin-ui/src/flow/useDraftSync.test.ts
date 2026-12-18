@@ -97,6 +97,22 @@ it('waits for opt-in, idle and gestures, enforces cooldown and cancels on undo o
   expect(write).toHaveBeenCalledTimes(2)
 })
 
+it('skips manual saves on load, after saving and after reverting an edit', async () => {
+  const s = await setup()
+  await s.save()
+  expect(write).not.toHaveBeenCalled()
+
+  s.name.value = 'changed'
+  await s.save()
+  await s.save()
+  s.name.value = 'temporary'
+  await nextTick()
+  s.name.value = 'changed'
+  await s.save()
+  expect(write).toHaveBeenCalledTimes(1)
+  expect(s.base.value).toBe(2n)
+})
+
 it('queues manual flush, ignores own echo and protects newer edits during a write', async () => {
   const s = await setup()
   write.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve(create(SaveFlowResponseSchema, { flow: flow('sent', 2n) })), 500)))

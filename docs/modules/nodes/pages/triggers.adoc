@@ -71,7 +71,12 @@ Messages are limited to 8 KiB and replies to 16 KiB, measured as UTF-8. A conver
 Add a *Schedule* node. In *Guided*, choose *Weekly*, select *Weekdays*,
 set *At* to `09:00` and search *Time zone* for `Europe/Berlin`.
 The summary shows local time, including across daylight saving changes.
-The default is every 15 minutes in UTC. Minute intervals start on the hour.
+The default is every 15 minutes in the xref:development:versioning.adoc#time-zones[flow time zone].
+Choose *Use flow default* to inherit it. Selecting a zone explicitly sets
+the schedule's local firing time independently of expressions in the flow.
+Before publishing, check the zone and next occurrence. Changing the tenant
+default leaves the published schedule in place until the next publication.
+Minute intervals start on the hour.
 You can also repeat hourly, daily or monthly. Months without the selected day are skipped.
 
 *Advanced (cron)* accepts five fields (minutes first) or six (seconds first).

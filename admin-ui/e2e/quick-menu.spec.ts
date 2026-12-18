@@ -105,6 +105,7 @@ test('quick menu switches context and invokes the current page controls', async 
 
   await page.keyboard.press('Control+k')
   await expect(menu(page).getByRole('group', { name: 'Flow editor actions' })).toBeVisible()
+  await expect(menu(page).getByRole('option', { name: 'Save draft', exact: true })).toHaveCount(0)
   await expect(menu(page).getByRole('option', { name: 'New flow', exact: true })).toHaveCount(0)
   await choose(page, 'Search canvas')
   await expect(page.getByRole('dialog', { name: 'Search canvas' })).toBeVisible()

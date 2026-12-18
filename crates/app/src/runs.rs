@@ -2,7 +2,11 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use wormation_db::{PgPool, Uuid, queue, retention::FlowSettings, runs as store};
+use wormation_db::{
+    PgPool, Uuid, queue,
+    retention::{FlowSettings, FlowTimezone},
+    runs as store,
+};
 use wormation_engine::{FlowDefinition, NodeCatalog};
 use wormation_nodes::Registry;
 
@@ -94,6 +98,16 @@ pub async fn start_authorized(
         ));
     }
     let saved = flows::get(pool, tenant, input.flow).await?;
+    let mut draft_settings = input.settings.cloned();
+    if let Some(settings) = &mut draft_settings {
+        // Old clients omit the field. New clients echo UTC for a legacy draft.
+        // Neither round trip changes which saved version the run executes.
+        settings.timezone = match (settings.timezone, saved.settings.timezone) {
+            (None, stored) => stored,
+            (Some(FlowTimezone::Fixed(chrono_tz::UTC)), None) => None,
+            (requested, _) => requested,
+        };
+    }
     if saved.archived_at.is_some() {
         return Err(Error::Conflict(
             "restore the archived flow before starting a run",
@@ -377,9 +391,10 @@ pub async fn start_authorized(
             "select a trigger that reaches the target node".into(),
         ));
     }
+    let settings = draft_settings.as_ref().unwrap_or(&saved.settings.0);
     let start = queue::Start {
         node: Some(&trigger.id),
-        settings: input.settings.or(Some(&saved.settings.0)),
+        settings: Some(settings),
         stop_node: history_test.map(|source| source.node).or(input.target_node),
         stop_before_target: input.stop_before_target,
         pinned_input: plan.is_some(),
@@ -388,11 +403,8 @@ pub async fn start_authorized(
         history_source: historical.map(|source| (source.run, source.node)),
         breakpoint_nodes: input.breakpoint_nodes,
         table_authority: authority,
-        version: (definition == &saved.definition.0
-            && input
-                .settings
-                .is_none_or(|settings| settings == &saved.settings.0))
-        .then_some(saved.draft_version),
+        version: (definition == &saved.definition.0 && settings == &saved.settings.0)
+            .then_some(saved.draft_version),
         ..queue::Start::new("manual", queue::RunMode::Manual)
     };
     let (Some(source_id), Some(source), Some(mut tx)) = (source_id, source, tx) else {
@@ -519,13 +531,18 @@ pub async fn start_authorized(
     )
     .await?
     .ok_or(Error::NotFound("flow"))?;
-    let variables: sqlx::types::Json<Value> =
-        sqlx::query_scalar("SELECT variables FROM runs WHERE tenant_id = $1 AND id = $2")
+    let (variables, timezone): (sqlx::types::Json<Value>,String) =
+        sqlx::query_as("SELECT variables,coalesce(settings->>'timezone','UTC') FROM runs WHERE tenant_id = $1 AND id = $2")
             .bind(tenant)
             .bind(run)
             .fetch_one(&mut *tx)
             .await
             .map_err(wormation_db::DbError::from)?;
+    if source.timezone != timezone {
+        return Err(Error::Conflict(
+            "the flow time zone changed; use Load input",
+        ));
+    }
     if source.variables.0 != variables.0 {
         return Err(Error::Conflict(
             "environment variables changed; use Load input",
@@ -857,7 +874,7 @@ pub async fn retry(
             "the run's outputs were discarded; retry from the start",
         )),
         RetryResult::ChangedDefinition => Err(Error::Conflict(
-            "the saved graph changed; retry from the start or use the original graph",
+            "the saved graph, time zone or environment changed; retry from the start or use the original snapshot",
         )),
         RetryResult::RequiresFreshApproval => Err(Error::Conflict(
             "approval decisions cannot be reused; retry from the start",

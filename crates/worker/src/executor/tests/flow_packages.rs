@@ -598,6 +598,7 @@ async fn develops_a_package_node_with_retained_input_from_a_private_helper(pool:
     canvas.edges.push(Edge::new("input", "sibling"));
     canvas.edges.push(Edge::new("other", "after"));
     let start = |definition, input| packages::NodeTest {
+        timezone: Some(wormation_db::retention::FlowTimezone::Tenant),
         table_access: Default::default(),
         package: PACKAGE,
         member: packages::MemberTest {
@@ -693,6 +694,12 @@ async fn develops_a_package_node_with_retained_input_from_a_private_helper(pool:
     assert_eq!(test_states["result"].reused_from, Some(load));
     assert!(!test_states.contains_key("after") && !test_states.contains_key("sibling"));
 
+    let mut other_zone = start(canvas.clone(), packages::NodeInput::Reuse(load));
+    other_zone.timezone = Some("Asia/Tokyo".parse().unwrap());
+    assert!(matches!(
+        packages::test_member_node(&pool, &registry, SOURCE, other_zone).await,
+        Err(Error::Conflict(_))
+    ));
     let mut wrong_member = start(canvas.clone(), packages::NodeInput::Reuse(load));
     wrong_member.member.flow_id = other_member;
     assert!(matches!(
@@ -730,7 +737,7 @@ async fn develops_a_package_node_with_retained_input_from_a_private_helper(pool:
         )
         .await,
         Err(Error::Conflict(
-            "the upstream graph, private helper, trigger or input run changed; use Load input"
+            "the upstream graph, private helper, time zone, trigger or input run changed; use Load input"
         ))
     ));
     assert!(
@@ -834,6 +841,81 @@ async fn automatic_versions_do_not_count_tests_or_reuse_a_stale_review(pool: PgP
             .unwrap(),
         text
     );
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn package_releases_capture_the_installing_zone_and_seed_inheriting_drafts(pool: PgPool) {
+    use wormation_db::retention::FlowTimezone;
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    let (state, _) = author(&pool, &registry).await;
+    for member in state.members {
+        let mut row = flows::get(&pool, SOURCE, member.id).await.unwrap();
+        row.settings.timezone = Some(FlowTimezone::Tenant);
+        flows::save_version(
+            &pool,
+            &registry,
+            SOURCE,
+            flows::Save {
+                id: Some(member.id),
+                name: &row.name,
+                enabled: false,
+                definition: &row.definition,
+                settings: Some(&row.settings),
+                expected_updated_at: None,
+            },
+            versions::Edit::default(),
+        )
+        .await
+        .unwrap();
+    }
+    let review = || packages::review(&pool, &registry, SOURCE, PACKAGE, "1.0.0");
+    let old = review().await.unwrap().revision;
+    let change = async |tenant: Uuid, zone: &str| {
+        sqlx::query("UPDATE tenants SET timezone=$2 WHERE id=$1")
+            .bind(tenant)
+            .bind(zone)
+            .execute(&pool)
+            .await
+            .unwrap();
+    };
+    change(SOURCE, "America/New_York").await;
+    assert_ne!(old, review().await.unwrap().revision);
+    let release = publish(&pool, &registry, "1.0.0").await.release;
+    let artifact = packages::export(&pool, SOURCE, PACKAGE, "1.0.0")
+        .await
+        .unwrap();
+    let receiver = new_tenant(&pool).await;
+    change(receiver, "Europe/Berlin").await;
+    packages::install(&pool, &registry, receiver, &artifact, bindings(), None)
+        .await
+        .unwrap();
+    change(receiver, "Asia/Tokyo").await;
+    let seeded = packages::seed(&pool, &registry, receiver, PACKAGE, "1.0.0", None)
+        .await
+        .unwrap();
+    for member in seeded.members {
+        let row = flows::get(&pool, receiver, member.id).await.unwrap();
+        assert_eq!(row.settings.timezone, Some(FlowTimezone::Tenant));
+        assert_eq!(
+            row.settings
+                .draft_timezone(&pool, receiver)
+                .await
+                .unwrap()
+                .name(),
+            "Asia/Tokyo"
+        );
+    }
+    let run = execute_parent(&pool, receiver, &release, json!({"orderId": 15}), false).await;
+    assert_eq!(finish_nested(&pool, run).await, Outcome::Succeeded);
+    let zones = sqlx::query_scalar::<_, String>(
+        "SELECT settings->>'timezone' FROM runs WHERE tenant_id=$1 AND parent_run_id IS NOT NULL",
+    )
+    .bind(receiver)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(zones, ["Europe/Berlin", "Europe/Berlin"]);
 }
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]

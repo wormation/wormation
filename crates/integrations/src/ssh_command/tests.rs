@@ -155,6 +155,7 @@ async fn pinned_ssh_runs_only_approved_commands_and_bounds_the_result() {
                 config: &config,
                 inputs: PortItems::from([(MAIN.into(), vec![input.clone(), input])]),
                 run: RunInfo {
+                    timezone: Default::default(),
                     run_id: "fixture",
                     tenant_id: Some(tenant),
                     manual: true,

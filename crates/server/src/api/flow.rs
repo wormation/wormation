@@ -560,10 +560,22 @@ impl FlowService for FlowApi {
         {
             settings.folder.clear();
         }
-        let settings = incoming_settings
+        let mut settings = incoming_settings
             .as_ref()
             .map(settings_from_pb)
             .transpose()?;
+        // A pre-time-zone client may replace other settings without sending this field.
+        let mut expected_version =
+            (input.expected_draft_version != 0).then_some(input.expected_draft_version);
+        if let (Some(id), Some(settings)) = (id, settings.as_mut())
+            && settings.timezone.is_none()
+        {
+            let current = application::get(&self.state.pool, tenant, id)
+                .await
+                .map_err(app_err)?;
+            settings.timezone = current.settings.timezone;
+            expected_version.get_or_insert(current.draft_version);
+        }
         if id.is_some() && input.folder_id.is_some() {
             return Err(Status::invalid_argument(
                 "use MoveFlow to change an existing flow's folder",
@@ -597,8 +609,7 @@ impl FlowService for FlowApi {
                 actor: principal.user_id,
                 table_authority,
                 message: &input.message,
-                expected_version: (input.expected_draft_version != 0)
-                    .then_some(input.expected_draft_version),
+                expected_version,
                 folder: input.folder_id.as_deref().map(optional_id).transpose()?,
                 ..Default::default()
             },
@@ -1270,13 +1281,16 @@ impl FlowService for FlowApi {
         &self,
         req: Request<pb::PreviewMappingRequest>,
     ) -> Result<Response<pb::PreviewMappingResponse>, Status> {
-        auth::tenant(&req)?;
+        let tenant = auth::tenant(&req)?;
         let input = req.into_inner();
         let config = serde_json::from_str(&input.config_json)
             .map_err(|_| Status::invalid_argument("invalid mapping"))?;
         let rows = serde_json::from_str(&input.rows_json)
             .map_err(|_| Status::invalid_argument("invalid rows"))?;
-        let results = wormation_app::mapping::preview(config, rows)
+        let zone =
+            super::expressions::draft_timezone(&self.state.pool, tenant, input.timezone.as_deref())
+                .await?;
+        let results = wormation_app::mapping::preview_in_zone(config, rows, zone)
             .await
             .map_err(app_err)?;
         Ok(Response::new(pb::PreviewMappingResponse {

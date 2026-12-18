@@ -8,6 +8,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { allowMapping, DATA_FIELD } from '../dataMapping'
 import { parameterExpression, type Config } from '../schema'
 import ColumnExpression from './ColumnExpression.vue'
+import { databaseTarget, nowTemplate } from './dateExpressions'
+import { InternalColumnKind as Kind } from '@/gen/wormation/v1/table_pb'
 import ExpressionModeField from './ExpressionModeField.vue'
 import { tableFields, type Field } from './mapping'
 import { columnValid, switchWriteMode, writeFields, type WriteField } from './databaseWrite'
@@ -31,14 +33,16 @@ const keys = computed(() => typeof props.config.keys === 'string' && props.confi
 const confirmReset = ref(false)
 const manual = ref('')
 const adding = ref(false)
+const startNow = ref<string>()
 const enterName = ref(false)
 const catalog = ref<Field[]>()
 const loading = ref(false)
 const message = ref('')
 const dynamic = computed(() => ['namespace', 'relation', 'table'].some(key => parameterExpression(props.config, key) !== undefined))
 
-watch([json, dynamic, () => props.config.credential, () => props.config.namespace, () => props.config.relation],
+watch([json, dynamic, () => props.config.credential, () => props.config.namespace, () => props.config.relation, () => props.driver, () => props.readonly],
   async ([isJson, bound, credential, namespace, relation], _, cleanup) => {
+    startNow.value = undefined
     catalog.value = undefined
     loading.value = false
     message.value = ''
@@ -83,6 +87,7 @@ function switchMode(reset = false) {
 }
 function set(column: string, value?: WriteField) {
   if (props.readonly || !fields.value) return
+  if (column === startNow.value) startNow.value = undefined
   const next = new Map(mapped.value)
   if (value) next.set(column, value)
   else next.delete(column)
@@ -91,6 +96,12 @@ function set(column: string, value?: WriteField) {
   if (!value && keys.value.includes(column)) {
     emit('change', { ...config, keys: keys.value.filter(key => key !== column).join(', ') })
   } else emit('change', config)
+}
+function useCurrentTime(column: string) {
+  const current = mapped.value.get(column)
+  if (props.readonly || !current || !('literal' in current) || current.literal !== '') return
+  set(column, { column, expression: '{{  }}' })
+  startNow.value = column
 }
 function add() {
   if (!canAdd.value) return
@@ -307,7 +318,7 @@ function drop(column: string, event: DragEvent) {
           <div
             v-if="!meta?.generated"
             class="flex min-w-0 gap-1"
-            :class="'expression' in field ? 'items-start' : 'items-center'"
+            :class="'expression' in field ? 'flex-wrap items-start' : 'items-center'"
             @dragover="allowMapping($event, !readonly)"
             @drop="drop(column, $event)"
           >
@@ -345,6 +356,8 @@ function drop(column: string, event: DragEvent) {
               :run-id="runId"
               :readonly="readonly"
               :label="column"
+              :target="databaseTarget(driver, meta?.type)"
+              :start-now="startNow === column"
               :model-value="field.expression"
               @update:model-value="set(column, { column, expression: $event })"
             />
@@ -367,6 +380,26 @@ function drop(column: string, event: DragEvent) {
               @update:model-value="set(column, { column, literal: String($event) })"
             />
           </div>
+          <Button
+            v-if="!readonly && !meta?.generated && 'literal' in field && field.literal === '' && databaseTarget(driver, meta?.type)?.kind === Kind.TIMESTAMP"
+            class="justify-self-start"
+            type="button"
+            size="sm"
+            variant="outline"
+            @click="useCurrentTime(column)"
+          >
+            Use current time
+          </Button>
+          <Button
+            v-if="!readonly && !meta?.generated && 'literal' in field && field.literal === '$now'"
+            class="justify-self-start"
+            type="button"
+            size="sm"
+            variant="outline"
+            @click="set(column, { column, expression: nowTemplate })"
+          >
+            Use {{ nowTemplate }}
+          </Button>
           <p
             v-if="!valid(column)"
             class="text-xs text-destructive"

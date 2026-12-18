@@ -333,9 +333,13 @@ if all are disabled. Triggers, notes and steps without a bypass stay unchanged.
 Delete or Backspace removes the selected nodes and their connections together.
 If that would remove every trigger, nothing is deleted. Undo reverses a group edit in one step.
 
+Use *Undo* and *Redo* beside *Version history* in the flow toolbar to step through
+edits. With the canvas focused, press Ctrl+Z to undo and Ctrl+Shift+Z to redo
+(Cmd+Z and Cmd+Shift+Z on macOS). Returning to the saved draft disables *Save draft*.
+
 Open canvas search with Ctrl+Shift+F or Cmd+Shift+F to find nodes, toggle the minimap,
-or run editing actions. Use the usual copy, paste,
-undo and redo shortcuts when the canvas has focus; Ctrl+D or Cmd+D duplicates the selection.
+or run editing actions. Use the usual copy and paste shortcuts when the canvas
+has focus; Ctrl+D or Cmd+D duplicates the selection.
 
 Set a folder and comma-separated tags in *Flow settings*. The Flows page can filter by
 folder and search by name or tag. It also duplicates flows, downloads JSON, and imports

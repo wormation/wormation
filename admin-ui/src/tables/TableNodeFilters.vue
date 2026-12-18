@@ -7,7 +7,7 @@ import type { InternalColumn } from '@/gen/wormation/v1/table_pb'
 import TableFilterOperands from '@/tables/TableFilterOperands.vue'
 import { Op, tableFilterOptions } from '@/tables/values'
 
-const props = defineProps<{ columns: InternalColumn[]; readonly?: boolean }>()
+const props = defineProps<{ nodeId: string; runId?: string; columns: InternalColumn[]; readonly?: boolean }>()
 const model = defineModel<unknown>()
 const limits = { conditions: 64, groups: 16, depth: 4 }
 const operators = new Map<number, string>([
@@ -107,6 +107,7 @@ function set(group: FilterGroup) {
     <template #operands="{ condition, label, update }">
       <TableFilterOperands
         :key="`${condition.field}-${condition.operator}`"
+        :context="{ nodeId, runId }"
         :field="condition.field"
         :spec="condition.field ? specs.get(condition.field) : undefined"
         :operator="condition.operator ? operatorNumbers.get(condition.operator) : undefined"

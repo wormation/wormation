@@ -259,6 +259,15 @@ pub fn draft_contract(kind: &str, config: &Value) -> Result<Option<Contract>, St
 }
 
 pub fn example(kind: &str, config: &Value, now: DateTime<Utc>) -> Result<Value, String> {
+    example_in_zone(kind, config, now, chrono_tz::UTC)
+}
+
+pub fn example_in_zone(
+    kind: &str,
+    config: &Value,
+    now: DateTime<Utc>,
+    timezone: chrono_tz::Tz,
+) -> Result<Value, String> {
     let text = |field: &str, fallback: &str| {
         config[field]
             .as_str()
@@ -277,7 +286,8 @@ pub fn example(kind: &str, config: &Value, now: DateTime<Utc>) -> Result<Value, 
             "conversationId": format!("{CONVERSATION_PREFIX}{}", Uuid::new_v4()),
         }),
         CRON => {
-            let cron = Cron::parse(config).map_err(|error| error.to_string())?;
+            let mut cron = Cron::parse(config).map_err(|error| error.to_string())?;
+            cron.timezone.get_or_insert_with(|| timezone.name().into());
             let next = cron
                 .next_after(now)
                 .map_err(|error| error.to_string())?
@@ -412,6 +422,19 @@ mod tests {
             example(CRON, &json!({"timezone":"Europe/Berlin"}), now).unwrap()["scheduledAt"],
             "2026-12-13T10:15:00Z"
         );
+        let zone = chrono_tz::Europe::Berlin;
+        let inherited =
+            example_in_zone(CRON, &json!({"expression":"0 12 * * *"}), now, zone).unwrap();
+        assert_eq!(inherited["timezone"], "Europe/Berlin");
+        assert_eq!(inherited["scheduledAt"], "2026-12-13T11:00:00Z");
+        let fixed = example_in_zone(
+            CRON,
+            &json!({"expression":"0 12 * * *","timezone":"UTC"}),
+            now,
+            zone,
+        )
+        .unwrap();
+        assert_eq!(fixed["scheduledAt"], "2026-12-13T12:00:00Z");
         let config = json!({"inputSchema":{"type":"object","properties":{
             "customer.name":{"type":"string","maxLength":2},"priority":{"type":"integer"},"active":{"type":"boolean"}
         },"required":["customer.name","priority"]}});

@@ -4,11 +4,86 @@ use sqlx::{Postgres, Transaction};
 use wormation_db::{Uuid, internal_tables as store, queue};
 use wormation_engine::{
     Node, NodeCatalog,
-    internal_table::{Action, Batch, Edit, PAGE},
+    internal_table::{Action, Batch, Edit, FILTER_BYTES, Filters, PAGE},
 };
 use wormation_nodes::{ItemParents, MAIN, PortItems, PortParents};
 
 use super::{Execution, Outcome, RUN_TIMEOUT, Step, expired, lineage, trace, wait_until};
+
+// Only called for operands identified by the node *before* rendering.
+// In other column types, templates produce a timestamp and bare text stays literal.
+fn resolve_clock(
+    source: &mut Value,
+    kind: store::Kind,
+    now: DateTime<Utc>,
+    zone: wormation_expr::Tz,
+) {
+    if let Some(value) = kind.clock_value(now, zone) {
+        *source = value;
+    } else if source.as_str().is_some_and(wormation_expr::is_template) {
+        *source = wormation_expr::clock_text(now, zone);
+    }
+}
+
+fn resolve_clocks(
+    action: &mut Action,
+    schema: &store::Schema,
+    zone: wormation_expr::Tz,
+) -> store::Result<()> {
+    match action {
+        Action::List { query, clocks, .. } => {
+            let now = Utc::now();
+            let mut bounds = clocks.iter();
+            query.filters.for_each_mut(|filter| {
+                let clock = bounds.next().expect("one clock binding per filter");
+                // Leave missing columns to normal validation with the filter path.
+                if (clock.value || clock.upper)
+                    && let Ok(column) = schema.column(filter.column)
+                {
+                    if clock.value {
+                        resolve_clock(&mut filter.value, column.kind, now, zone);
+                    }
+                    if clock.upper {
+                        resolve_clock(&mut filter.upper, column.kind, now, zone);
+                    }
+                }
+            });
+            // A clock can expand a short source into a longer timestamp.
+            if let Filters::Group(group) = &query.filters
+                && serde_json::to_vec(group).expect("filters serialize").len() > FILTER_BYTES
+            {
+                return Err(store::Error::Invalid(
+                    "grouped filters allow at most 64 KiB after rendering".into(),
+                ));
+            }
+        }
+        Action::Edit {
+            changes,
+            clock_columns,
+        } if !clock_columns.is_empty() => {
+            let columns = clock_columns
+                .iter()
+                .map(|&id| schema.column(id))
+                .collect::<store::Result<Vec<_>>>()?;
+            for change in changes {
+                let cells = match change {
+                    Edit::Create { cells }
+                    | Edit::Update { cells, .. }
+                    | Edit::Upsert { cells, .. } => cells,
+                    Edit::Delete { .. } => continue,
+                };
+                let now = Utc::now();
+                for column in &columns {
+                    if let Some(source) = cells.values.get_mut(&column.id) {
+                        resolve_clock(source, column.kind, now, zone);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
 
 impl Execution<'_> {
     pub(super) async fn execute_internal_table(
@@ -99,7 +174,7 @@ impl Execution<'_> {
     async fn table_rows(
         &self,
         tx: &mut Transaction<'_, Postgres>,
-        batch: Batch,
+        mut batch: Batch,
     ) -> store::Result<Option<PortItems>> {
         store::set_timeouts(tx).await?;
         let authority: Option<(i16, Option<Uuid>)> = sqlx::query_as(
@@ -115,13 +190,15 @@ impl Execution<'_> {
         let Some((access, actor)) = authority else {
             return Ok(None);
         };
-        let write = matches!(batch.action, Action::Edit(_));
+        let write = matches!(batch.action, Action::Edit { .. });
         if !store::Access::from_code(access).permits(write) {
             return Err(store::Error::Invalid(
                 "this execution is not authorized to use the internal table".into(),
             ));
         }
         let schema = store::row_schema(tx, self.tenant, batch.table, write).await?;
+        // Use the same locked schema as validation and conflict-key lookup.
+        resolve_clocks(&mut batch.action, &schema, self.info.timezone)?;
         let row_value = |mut row: store::Row| {
             let mut item: serde_json::Map<_, _> = schema
                 .columns
@@ -139,7 +216,9 @@ impl Execution<'_> {
         };
         let mut output = PortItems::new();
         let items: Vec<Value> = match batch.action {
-            Action::List { query, pagination } => {
+            Action::List {
+                query, pagination, ..
+            } => {
                 let page =
                     store::list_rows(tx, self.tenant, &schema, &query, store::PAGE_BYTES).await?;
                 if pagination {
@@ -158,18 +237,20 @@ impl Execution<'_> {
                 }
                 items
             }
-            Action::Edit(changes) => store::edit_rows(tx, self.tenant, actor, &schema, &changes)
-                .await?
-                .into_iter()
-                .zip(changes)
-                .map(|(row, change)| {
-                    if matches!(change, Edit::Delete { .. }) {
-                        json!({"id": row.id})
-                    } else {
-                        row_value(row)
-                    }
-                })
-                .collect(),
+            Action::Edit { changes, .. } => {
+                store::edit_rows(tx, self.tenant, actor, &schema, &changes)
+                    .await?
+                    .into_iter()
+                    .zip(changes)
+                    .map(|(row, change)| {
+                        if matches!(change, Edit::Delete { .. }) {
+                            json!({"id": row.id})
+                        } else {
+                            row_value(row)
+                        }
+                    })
+                    .collect()
+            }
         };
         output.insert(MAIN.into(), items);
         Ok(Some(output))

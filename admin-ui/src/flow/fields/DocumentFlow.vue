@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import type { PreviewDocumentResponse } from '@/gen/wormation/v1/flow_pb'
 import { dataFields, expressionInputPage } from '../dataMapping'
 import { editorEnvironment } from '../environment'
+import { useEditorTimezone } from '../timezone'
 import type { Config } from '../schema'
 import ExpressionModeField from './ExpressionModeField.vue'
 
@@ -29,6 +30,7 @@ const settings = computed(() => ({
   targetXmlShape: targetXmlShape.value || undefined,
 }))
 const environment = inject(editorEnvironment, ref(''))
+const timezone = useEditorTimezone()
 const input = inject(expressionInputPage)
 const sample = computed(() => {
   const page = input?.value
@@ -71,7 +73,7 @@ function invalidate() {
   collapsed.value.clear()
 }
 watch(sample, () => { selected.value = 0 })
-watch([settings, text, sample, selected, pasted, environment], invalidate, { flush: 'sync' })
+watch([settings, text, sample, selected, pasted, environment, timezone], invalidate, { flush: 'sync' })
 onBeforeUnmount(invalidate)
 
 async function preview() {
@@ -84,6 +86,7 @@ async function preview() {
     if (selected.value >= 0 && typeof source === 'string' && source.includes('{{')) {
       const page = sample.value
       const response = await flowClient.previewExpression({
+        timezone: timezone.value.preference,
         nodeId: props.nodeId, runId: props.runId, expression: source, environment: environment.value,
         sample: page && { sourceNodeId: page.sourceNodeId, sourcePort: page.sourcePort, offset: page.offset + selected.value },
       }, { signal })
@@ -150,6 +153,10 @@ async function copy(value: string) {
         >
           <Play />{{ pending ? 'Previewing…' : 'Preview' }}
         </Button>
+        <span
+          v-if="selected >= 0 && typeof text === 'string' && text.includes('{{')"
+          class="text-xs text-muted-foreground"
+        >{{ timezone.source }}: {{ timezone.effective }}</span>
         <span
           v-if="error"
           role="alert"

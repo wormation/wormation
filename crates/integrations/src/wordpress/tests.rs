@@ -55,6 +55,7 @@ fn context<'a>(
         config,
         inputs,
         run: RunInfo {
+            timezone: Default::default(),
             run_id: "fixture-run",
             tenant_id: None,
             manual: true,

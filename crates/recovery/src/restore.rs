@@ -244,7 +244,7 @@ pub async fn apply(
     sqlx::query("CREATE INDEX ON pg_temp.recovery_rows(category)")
         .execute(&mut **tx)
         .await?;
-    sqlx::query("UPDATE tenants SET description=r.description,tags=r.tags,icon=r.icon FROM
+    sqlx::query("UPDATE tenants SET description=r.description,tags=r.tags,icon=r.icon,timezone=coalesce(r.timezone,'UTC') FROM
         (SELECT (jsonb_populate_record(NULL::tenants,body)).* FROM pg_temp.recovery_rows WHERE category='tenants') r WHERE tenants.id=$1")
         .bind(target).execute(&mut **tx).await?;
     for &table in TABLES {

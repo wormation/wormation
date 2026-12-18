@@ -25,7 +25,7 @@ pub use builtin::agent::discover_mcp_tools;
 pub use builtin::http_auth::{
     HTTP_CREDENTIALS, apply as apply_http_credential, forge_types, redact_json as redact_http_json,
 };
-pub use builtin::mapping::preview_mapping;
+pub use builtin::mapping::{preview_mapping, preview_mapping_in_zone};
 pub use builtin::network::NetworkPolicy;
 pub use builtin::parsers::preview_document;
 pub use builtin::{HttpOptions, SHELL_KIND, download_metadata, is_public};
@@ -207,6 +207,7 @@ impl From<wormation_expr::ExprError> for NodeError {
 /// Facts about the run a node executes in.
 #[derive(Debug, Clone, Copy)]
 pub struct RunInfo<'a> {
+    pub timezone: chrono_tz::Tz,
     pub run_id: &'a str,
     pub tenant_id: Option<uuid::Uuid>,
     /// True for a manual run, including editor tests.
@@ -242,6 +243,7 @@ impl NodeContext<'_> {
         let mut scope = wormation_expr::Scope::bare(self.run.run_id, self.run.input);
         scope.node_outputs = self.node_outputs;
         scope.variables = self.run.variables;
+        scope.timezone = self.run.timezone;
         scope.linked_items = self.lineage.as_ref().map(|lineage| lineage.linked);
         scope
     }

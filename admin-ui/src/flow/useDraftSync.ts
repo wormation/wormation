@@ -120,7 +120,8 @@ export function useDraftSync(editor: Editor) {
       if (!automatic) followUp = true
       return
     }
-    if (automatic && (!dirty.value || editor.blocked() || !autosave.value || connection.value !== 'live')) return
+    if (!dirty.value) return
+    if (automatic && (editor.blocked() || !autosave.value || connection.value !== 'live')) return
     if (automatic) automaticAt = Date.now()
     const invalid = editor.validate(automatic)
     if (invalid) {

@@ -9,6 +9,7 @@ import { errorMessage, teamClient } from '@/api/client'
 import InstanceLogoResizeDialog from '@/components/InstanceLogoResizeDialog.vue'
 import TenantAvatar from '@/components/TenantAvatar.vue'
 import TenantMetadataFields from '@/components/TenantMetadataFields.vue'
+import TimezoneSelect from '@/components/TimezoneSelect.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -19,6 +20,7 @@ import { useAuthStore } from '@/stores/auth'
 const auth = useAuthStore()
 const appearance = useAppearanceStore()
 const name = ref('')
+const timezone = ref('UTC')
 const description = ref('')
 const tags = ref<string[]>([])
 const icon = ref<string>()
@@ -31,6 +33,7 @@ const file = useTemplateRef<HTMLInputElement>('file')
 watch(() => auth.activeTenant, tenant => {
   if (!tenant) return
   name.value = tenant.name
+  timezone.value = tenant.timezone || 'UTC'
   description.value = tenant.description
   tags.value = [...tenant.tags]
   icon.value = tenant.icon
@@ -44,6 +47,7 @@ async function save(action: 'details' | 'upload' | 'reset') {
   try {
     if (action === 'details') {
       const { tenant } = await teamClient.updateTenantProfile({
+        timezone: timezone.value === current.timezone ? undefined : timezone.value,
         name: name.value, description: description.value, tags: tags.value,
         iconChange: icon.value === current.icon ? undefined : icon.value
           ? { case: 'setIcon', value: icon.value } : { case: 'clearIcon', value: create(EmptySchema) },
@@ -119,6 +123,16 @@ async function finish(blob?: Blob) {
           :model-value="auth.activeTenant.slug"
           readonly
         />
+        <Label for="tenant-timezone">Default time zone</Label>
+        <TimezoneSelect
+          id="tenant-timezone"
+          v-model="timezone"
+          label="Default time zone"
+          :disabled="busy"
+        />
+        <p class="text-sm text-muted-foreground">
+          New flows inherit this time zone. Publish each affected flow to update its production schedule and future runs.
+        </p>
         <TenantMetadataFields
           v-model:description="description"
           v-model:tags="tags"

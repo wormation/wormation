@@ -7,13 +7,15 @@ import { Input } from '@/components/ui/input'
 import { AssistantPurpose } from '@/gen/wormation/v1/assistant_pb'
 import { expressionDraft } from '../assistant'
 import { expressionTarget, suggestionText, type Suggestion } from './expressionSuggestion'
+import { isBareClock, type TemporalTarget } from './dateExpressions'
+import { kindLabels } from '@/tables/values'
 
 const props = defineProps<{
   source: string; selection: { from: number; to: number }; raw: boolean
-  nodeId: string; valid: boolean
+  nodeId: string; valid: boolean; target?: TemporalTarget
 }>()
 const suggestion = defineModel<Suggestion>()
-const emit = defineEmits<{ insert: [change: Suggestion] }>()
+const emit = defineEmits<{ insert: [change: Suggestion]; formats: [] }>()
 const draft = inject(expressionDraft)
 const modes = ['Write', 'Explain', 'Fix'] as const
 const mode = ref<typeof modes[number]>('Write')
@@ -21,7 +23,9 @@ const prompt = ref('')
 const message = ref('')
 const failure = ref('')
 const busy = ref(false)
-const target = computed(() => expressionTarget(props.source, props.selection, props.raw))
+const target = computed(() => isBareClock(props.source, props.target)
+  ? { from: 0, to: props.source.length, wrap: true }
+  : expressionTarget(props.source, props.selection, props.raw))
 let request: AbortController | undefined
 
 function reset() {
@@ -46,9 +50,11 @@ async function ask() {
       ? 'Explain this expression in the message. Do not propose changes.'
       : `${mode.value} one Wormation expression. Return only the replacement in the expression field, without Markdown. Prefer $now.sub for past offsets and $now.add for future offsets.`
     const text = props.source.slice(range.from, range.to)
+    const destination = props.target ? `\nDestination: ${props.target.internal ? 'Internal Table' : 'PostgreSQL'} · ${kindLabels[props.target.kind]}.` : ''
+    const clock = props.target?.internal ? ' For the current value use $now alone. The column supplies the format and local values use the flow time zone.' : ''
     for await (const event of assistantClient.chat({
       draft: draft.value(), purpose: AssistantPurpose.EXPRESSION, nodeId: props.nodeId,
-      prompt: `${instructions}\nSelected text: ${JSON.stringify(text)}\n${prompt.value.trim()}`,
+      prompt: `${instructions}${destination}${clock}\nSelected text: ${JSON.stringify(text)}\n${prompt.value.trim()}`,
     }, { signal, timeoutMs: 90000 })) {
       if (signal.aborted) return
       if (event.status === 'failed') throw new Error(event.message || 'The assistant could not finish this request.')
@@ -124,6 +130,15 @@ async function ask() {
       >
         {{ busy ? 'Waiting for the assistant…' : failure || message }}
       </p>
+      <Button
+        v-if="failure || message"
+        type="button"
+        variant="link"
+        size="sm"
+        @click="emit('formats')"
+      >
+        Format codes
+      </Button>
       <div
         v-if="suggestion"
         class="flex items-start gap-2"

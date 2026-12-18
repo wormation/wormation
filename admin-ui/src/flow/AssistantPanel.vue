@@ -11,10 +11,13 @@ import { Input } from '@/components/ui/input'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import { AssistantPurpose, type AssistantTraceNode } from '@/gen/wormation/v1/assistant_pb'
-import { type Flow, FlowSchema } from '@/gen/wormation/v1/flow_pb'
+import { type DateFormat, type Flow, FlowSchema } from '@/gen/wormation/v1/flow_pb'
+import { useEditorTimezone } from './timezone'
 import { topics, type GuideArticle, type GuideTopicId } from '@/help/topics'
 
 import { type AssistantEntry, draftChanges } from './assistant'
+import DateFormatReference from './fields/DateFormatReference.vue'
+import { expressionCatalog } from './fields/expressionCatalog'
 
 type Turn = {
   role: 'user' | 'assistant'
@@ -31,6 +34,7 @@ type Editor = {
   runId?: string
 }
 const props = defineProps<{ context: Editor | { topic: GuideTopicId } }>()
+const timezone = useEditorTimezone()
 const editor = computed(() => 'draft' in props.context ? props.context : undefined)
 const page = computed(() => 'topic' in props.context ? topics[props.context.topic] : undefined)
 async function guideText(topic: GuideTopicId) {
@@ -56,6 +60,23 @@ const turns = ref<Turn[]>([])
 const proposal = ref<Proposal>()
 const expression = ref('')
 const expressionSample = ref('')
+const previewValid = ref(false)
+const formats = ref<DateFormat[]>()
+const search = ref('')
+const formatError = ref('')
+async function showFormats() {
+  if (formats.value) {
+    formats.value = undefined
+    return
+  }
+  formatError.value = ''
+  search.value = ''
+  try {
+    formats.value = (await expressionCatalog()).dateFormats
+  } catch (failure) {
+    formatError.value = errorMessage(failure)
+  }
+}
 const error = ref('')
 const status = ref('')
 const applying = ref(false)
@@ -148,19 +169,40 @@ async function apply() {
   }
 }
 
+let previewRequest: AbortController | undefined
+watch([expression, () => editor.value?.entry?.nodeId, () => editor.value?.runId, timezone], () => {
+  previewRequest?.abort()
+  expressionSample.value = ''
+  previewValid.value = false
+  // Use the evaluator for suggestions, including computed formats and
+  // invented functions that cannot be recognized by a list of date names.
+  if (expression.value) void previewExpression()
+})
+onScopeDispose(() => previewRequest?.abort())
+
 async function previewExpression() {
+  previewRequest?.abort()
+  previewRequest = new AbortController()
+  const { signal } = previewRequest
+  previewValid.value = false
+  expressionSample.value = 'Checking suggestion…'
   try {
     const nodeId = editor.value?.entry?.nodeId
     const result = await flowClient.previewExpression({
-      expression: expression.value, nodeId, runId: nodeId ? editor.value?.runId : undefined,
-    })
-    expressionSample.value = result.resultJson
+      timezone: timezone.value.preference,
+      expression: expression.value, nodeId, runId: nodeId ? editor.value?.runId : undefined, diagnostics: true,
+    }, { signal })
+    if (signal.aborted) return
+    previewValid.value = !result.diagnostic && !result.formatWarning
+    expressionSample.value = [result.formatWarning, result.missingSample ? 'No input sample. Result unverified.' : '',
+      result.diagnostic?.message || result.resultJson].filter(Boolean).join(' ')
   } catch (failure) {
-    expressionSample.value = errorMessage(failure)
+    if (!signal.aborted) expressionSample.value = errorMessage(failure)
   }
 }
 
 async function copyExpression() {
+  if (!previewValid.value) return
   try {
     await navigator.clipboard.writeText(expression.value)
   } catch {
@@ -293,6 +335,9 @@ async function copyExpression() {
             class="space-y-2"
           >
             <pre class="whitespace-pre-wrap break-words rounded-md border bg-muted p-2 text-xs">{{ expression }}</pre>
+            <p class="text-xs text-muted-foreground">
+              {{ timezone.source }}: {{ timezone.effective }}
+            </p>
             <p
               v-if="expressionSample"
               class="break-words text-xs text-muted-foreground"
@@ -310,12 +355,42 @@ async function copyExpression() {
               <Button
                 variant="ghost"
                 size="sm"
+                :disabled="!previewValid"
                 @click="copyExpression"
               >
                 Copy
               </Button>
             </div>
           </article>
+          <template v-if="!page && purpose === AssistantPurpose.EXPRESSION">
+            <Button
+              type="button"
+              size="sm"
+              variant="link"
+              :aria-expanded="!!formats"
+              @click="showFormats"
+            >
+              {{ formatError ? 'Retry loading format codes' : 'Format codes' }}
+            </Button>
+            <p
+              v-if="formatError"
+              class="text-sm text-destructive"
+            >
+              {{ formatError }}
+            </p>
+            <template v-if="formats">
+              <Input
+                v-model="search"
+                type="search"
+                aria-label="Search format codes"
+                placeholder="Search, e.g. month or %M"
+              />
+              <DateFormatReference
+                :formats="formats"
+                :query="search"
+              />
+            </template>
+          </template>
         </div>
         <form
           class="space-y-2 border-t p-4"

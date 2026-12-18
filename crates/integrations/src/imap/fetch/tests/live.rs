@@ -70,6 +70,7 @@ async fn live_mailbox_pilot_classifies_moves_and_saves_exactly_one_draft(pool: P
                 config: &config,
                 inputs: PortItems::from([(MAIN.into(), vec![input])]),
                 run: RunInfo {
+                    timezone: Default::default(),
                     run_id: &run,
                     tenant_id: Some(DEFAULT_TENANT_ID),
                     manual: true,

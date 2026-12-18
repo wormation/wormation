@@ -366,6 +366,7 @@ mod tests {
             config: &config,
             inputs: PortItems::new(),
             run: RunInfo {
+                timezone: chrono_tz::UTC,
                 tenant_id: None,
                 run_id: "r",
                 manual: true,

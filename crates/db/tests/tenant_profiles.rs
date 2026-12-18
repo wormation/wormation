@@ -58,13 +58,15 @@ async fn scoped_profiles_versions_and_change_audits(pool: PgPool) {
             .unwrap()
     );
     let profile = || {
-        team::Profile::validate(
+        let mut profile = team::Profile::validate(
             " Branch ",
             "sales",
             &["US".into()],
             Some(Some("building-2".into())),
         )
-        .unwrap()
+        .unwrap();
+        profile.timezone = Some("Europe/Berlin".parse().unwrap());
+        profile
     };
     assert!(
         !team::update_profile(&pool, HOME, actor, profile())
@@ -87,11 +89,9 @@ async fn scoped_profiles_versions_and_change_audits(pool: PgPool) {
                 .unwrap()
         );
     }
-    let metadata = team::memberships(&pool, actor)
-        .await
-        .unwrap()
-        .remove(0)
-        .metadata;
+    let membership = team::memberships(&pool, actor).await.unwrap().remove(0);
+    assert_eq!(membership.timezone, "Europe/Berlin");
+    let metadata = membership.metadata;
     assert_eq!(metadata.tags, ["us"]);
     assert_eq!(metadata.icon.as_deref(), Some("building-2"));
     let logo = team::tenant_logo(&pool, other, actor)
@@ -125,6 +125,22 @@ async fn scoped_profiles_versions_and_change_audits(pool: PgPool) {
             .await
             .unwrap()
             .is_none()
+    );
+    assert!(
+        team::update_member(&pool, other, owner, actor, Some("editor"))
+            .await
+            .unwrap()
+    );
+    let mut denied = profile();
+    denied.timezone = Some("UTC".parse().unwrap());
+    assert!(
+        !team::update_profile(&pool, other, actor, denied)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        team::memberships(&pool, actor).await.unwrap()[0].timezone,
+        "Europe/Berlin"
     );
     let events: Vec<String> = sqlx::query_scalar("SELECT action FROM audit_events WHERE tenant_id=$1 AND action IN ('tenant.profile_update','tenant.logo_update') ORDER BY action")
         .bind(other).fetch_all(&pool).await.unwrap();

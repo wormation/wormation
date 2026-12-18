@@ -6,13 +6,15 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 
 import type { Field } from '../schema'
+import { useEditorTimezone } from '../timezone'
 import AssignmentsField from './AssignmentsField.vue'
 import ConditionsField from './ConditionsField.vue'
 import FakerFields from './FakerFields.vue'
 import KeyValueField from './KeyValueField.vue'
 import RulesField from './RulesField.vue'
 
-defineProps<{ field: Field; inputId: string; nodeId: string; runId?: string; readonly?: boolean }>()
+const props = defineProps<{ field: Field; inputId: string; nodeId: string; runId?: string; readonly?: boolean; inheritTimezone?: boolean }>()
+const timezone = useEditorTimezone()
 // Field values are untyped JSON; each widget narrows what it accepts.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const model = defineModel<any>()
@@ -21,16 +23,21 @@ function setNumber(v: string | number) {
   const n = typeof v === 'number' ? v : Number.parseFloat(v)
   model.value = v === '' || Number.isNaN(n) ? undefined : n
 }
+function setTimezone(value: string) {
+  model.value = props.inheritTimezone && value === 'flow' ? undefined : value
+}
 </script>
 
 <template>
   <TimezoneSelect
     v-if="field.type === 'string' && field.widget === 'timezone'"
     :id="inputId"
-    v-model="model"
+    :model-value="model ?? (inheritTimezone ? 'flow' : '')"
+    :inherit="inheritTimezone ? { value: 'flow', zone: timezone.effective } : undefined"
     :label="field.label"
     :clearable="field.clearable"
     :disabled="readonly"
+    @update:model-value="setTimezone"
   />
   <Input
     v-else-if="field.type === 'string'"

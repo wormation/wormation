@@ -52,6 +52,7 @@ async fn run(
             config: &config,
             inputs: PortItems::from([(MAIN.into(), vec![json!({"cursor":cursor})])]),
             run: RunInfo {
+                timezone: Default::default(),
                 run_id: "youtube-fixture",
                 tenant_id: None,
                 manual: true,

@@ -28,6 +28,16 @@ export default {
       ],
     },
     {
+      title: 'Set the time zone once',
+      steps: [
+        'Open Flow settings → Time zone. New flows use the tenant default. Older flows keep UTC until you choose Use tenant default or a specific zone. Choose Apply settings and save the draft.',
+        'For Schedule and Date & Time, leave Use flow default selected or choose a separate zone for that node. In expressions, omit the zone to inherit it. Choosing UTC explicitly keeps UTC even if the default changes.',
+        'Check the preview. At 22:30 UTC on 1 July, {{ $now.toDateString() }} gives 2 July in Europe/Berlin. {{ $now.toDateString("UTC") }} gives 1 July.',
+        'Select Publish to review the effective time zone and the next scheduled run. After an administrator changes the tenant default, you can publish the new zone without editing the graph. Queued and paused runs keep their original zone.',
+        'Open a past execution and choose View retention and time zone to check the time zone recorded for that run.',
+      ],
+    },
+    {
       title: 'Schedule a flow in local time',
       steps: [
         'Add Schedule. Under Guided, choose Weekly, select Weekdays and set At to 09:00. Search Time zone for Berlin and choose Europe/Berlin. Check the sentence before saving.',
@@ -140,7 +150,8 @@ export default {
         'Drag empty space to pan. Shift+drag selects only nodes fully inside the rectangle. Shift+click adds or removes a node. Click empty space to clear the selection.',
         'Click a node and press Shift+Right Arrow or Shift+Left Arrow to select it and all nodes farther in that direction across every row. Press the opposite shortcut to switch sides from the same node.',
         'Drag a selected node or the selection box to move the group. Hold it near an edge or corner to keep panning. Release to drop the group.',
-        'With the canvas focused, press D to disable selected steps, or enable them if all are disabled. Triggers, notes and steps without a bypass stay unchanged. Delete or Backspace removes selected nodes and their connections unless that would remove every trigger. Ctrl+Z (⌘+Z on macOS) undoes a group edit in one step.',
+        'With the canvas focused, press D to disable selected steps, or enable them if all are disabled. Triggers, notes and steps without a bypass stay unchanged. Delete or Backspace removes selected nodes and their connections unless that would remove every trigger.',
+        'Use Undo and Redo in the flow toolbar to step through changes. A group edit counts as one step. With the canvas focused, press Ctrl+Z to undo or Ctrl+Shift+Z to redo (⌘+Z or ⌘+Shift+Z on macOS).',
       ],
       figures: [{
         file: 'flow-canvas-actions.png',
@@ -258,6 +269,8 @@ export default {
       steps: [
         'Choose Insert row, Update row or Upsert row and select a table. Under Column values, choose Add column for each field to write. Enter a value, drop an input field or choose Use mapped fields from Map Fields.',
         'Choose Expression from the value type menu to edit a template such as {{ $json.email }}. Use Expand expression and preview to check it against input data.',
+        'For Date, Time, Date and time or Date and time with time zone, choose Use current time. This inserts {{ $now }}. You can also type $now alone in Expression. Local values use the flow time zone. Date and time with time zone keeps the instant in UTC.',
+        'Expand to check the result without writing a row. If a format ends in Z and the column expects a local date and time, choose Use current time to replace the expression. For another time zone, open Date & time, choose the zone and insert Today, Local date and time or Local time.',
         'Remove a column or choose Omit to leave it untouched on update. Choose Clear value to empty the cell.',
         'For Upsert row, check Conflict key on each column that identifies a row. For example, map Email to {{ $json.email }} and select it as the key. Map Name to {{ $json.name }}.',
         'Upsert updates the row matching all keys or creates one if none matches. A missing or null key or multiple matching rows fail the whole batch. Testing writes real data.',
@@ -277,7 +290,8 @@ export default {
       id: 'internal-table-filters',
       steps: [
         'In the Internal Table node’s Parameters, choose Select Rows and select a table. Under Row filters, choose All (AND) to require every condition or Any (OR) to require at least one.',
-        'Limit defaults to 50. More rows may match. Enable Paginate results to get one page item even for zero rows. If hasMore is true, pass {{ $json.nextCursor }} from page to Page cursor on another read with the same table and filters.',
+        'For a date or time filter, choose Use current time or enter $now in Expression. This works on either end of an inclusive range. For example, choose On and $now to select today’s date in the flow time zone.',
+        'Limit defaults to 50. More rows may match. Enable Paginate results to get one page item even for zero rows. If hasMore is true, pass {{ $json.nextCursor }} from page to Page cursor on another read with the same table and filters. Keep a fixed time cutoff across pages because a changed filter invalidates the cursor.',
         'Older nodes always paginate. Preview the v2 upgrade in an editable draft to keep pagination enabled. Turning it off clears the cursor. Review connections and pins before confirming. Undo restores them together.',
         'To find requests with priority above 2 that are open or awaiting review, keep All (AND) at the top. Add a Priority condition with Greater than and 2, then choose Add group and set that group to Any (OR).',
         'In the group, add two conditions on Status: Starts with open and Ends with review. These operators ignore case and match the text you enter literally. Use Expression next to a value to read it from the workflow input.',
@@ -330,6 +344,7 @@ export default {
       id: 'database-writes',
       steps: [
         'Choose Insert row or Upsert row. Select a credential, schema or database, and table. Under Fields, choose Add column, then Select column. Pick a column and set its value. Repeat for each column you want to write. If browsing is unavailable, type the name and choose Add.',
+        'For a discovered PostgreSQL timestamp with time zone, choose Use current time to insert {{ $now }}. Date & time suggests expressions by column type. PostgreSQL validates the value when you write.',
         'Drop id from Input onto customer_id, or choose Expression and enter {{ $json.id }}. Type new into status. Choose Number, True or False for typed values. Text keeps leading zeros such as 007.',
         'Leave created_at out to use its database default on insert. Use × to remove a column. NULL writes an explicit null; Text with no characters writes an empty string.',
         'For Upsert row, check Conflict key beside each mapped key column or enter the names separated by commas. PostgreSQL uses those columns for conflict detection. MySQL and MariaDB detect conflicts using their unique indexes.',
@@ -596,10 +611,30 @@ export default {
         'Switch a field to Expression and expand it for a live preview. Select the text to replace, then choose Help or press F1 on a function. Search for “15 minutes ago” and choose Insert. You can also press Enter in the search box.',
         'Use {{ $now.sub(15, "minutes") }} or {{ $now.minus(15, "minutes") }} for a past cutoff. To move forward, use add or plus. Existing negative amounts still work.',
         'Place the cursor in a placeholder or select text and choose Ask AI. Choose Write, Explain or Fix, then Ask. Review the suggestion preview before choosing Insert. Undo reverses the insertion. Explain only returns an explanation. A tenant admin can enable the Flow assistant in Settings.',
-        'Change the selected amount or put the cursor in the unit and press Ctrl+Space. A calendar day keeps local time across daylight saving changes; 24 hours always counts elapsed hours. Specify the time zone on each local operation.',
+        'Change the selected amount or put the cursor in the unit and press Ctrl+Space. A calendar day keeps local time across daylight saving changes; 24 hours always counts elapsed hours. Each local operation uses the flow time zone unless you specify another.',
         'Check the preview type and sample. A single {{ $now.toUnix() }} returns a number. Adding a label makes it text. Use Go to error for highlighted syntax errors, or Ctrl+F (Command+F on Mac) to search the expanded editor.',
         'Apply expression saves the field. Cancel discards dialog edits. Help works without running a node; use Retry if the function catalog is unavailable.',
       ],
+    },
+    {
+      title: 'Choose a date, time or format',
+      id: 'date-format-codes',
+      steps: [
+        'Choose Expression, then Date & time. Now inserts {{ $now }}. It shows the current date and time with the flow’s offset, such as +01:00 in Berlin in winter or +02:00 in summer. Use {{ $now.toIso() }} for UTC. In an Internal Table, {{ $now }} adapts to the date or time column.',
+        'For local text, keep the flow default or search for a place such as Europe/Berlin and insert Today, Local time or Local date and time. Expand the editor to see the current result.',
+        'For text without an offset, type {{ $now.toDateString() }}, {{ $now.toTimeString() }} or {{ $now.toDateTimeString() }}. These use the flow time zone and omit fractional seconds. Press Ctrl+Space after the dot to see the choices.',
+        'To convert an incoming timestamp, use {{ $json.created_at.toDateTimeString("Europe/Berlin") }}. For example, 2026-07-01T22:30:45Z becomes 2026-07-02T00:30:45 in Berlin. Use {{ $json.created_at.toIso() }} to keep a UTC offset.',
+        'For a custom format, use {{ formatDate($now, "%d.%m.%Y %H:%M", "Europe/Berlin") }}. For example, 5 March 2026 at 13:08 UTC becomes 05.03.2026 14:08. To read that text, use {{ parseDate("05.03.2026 14:08", "%d.%m.%Y %H:%M", "Europe/Berlin") }}.',
+        'In the quoted format, type % or press Ctrl+Space. Press F1 or open Help → Format codes to search by code or meaning. Choose a whole pattern to replace the format or a single code to change just that part. %m means month, %M means minute and %% prints a percent sign. YYYY-MM-DD prints literally. Use %Y-%m-%d.',
+        'In Flow assistant → Write an expression, choose Format codes to check a suggestion. The assistant checks date formats before you copy or insert an expression. If it reports a problem, ask for a correction. For expressions that depend on input data, verify the preview with a sample.',
+      ],
+      figures: [{
+        file: 'date-formats.png',
+        width: 622,
+        height: 359,
+        alt: 'Format codes search showing a timestamp pattern and two ways to write microseconds.',
+        caption: 'Search for “microseconds” to compare %.6f, which includes the decimal point, with %6f, which supplies the six digits alone.',
+      }],
     },
     {
       title: 'Transform text, extract matches and calculate values',
@@ -661,7 +696,7 @@ export default {
         'Set Items per batch to 1 for individual items. Select Sequential or Parallel. Parallel runs up to the configured number of batches together, waits for all of them and pauses before the next wave. Done returns the last step’s rows in batch order or a single summary.',
         'Drop another loop inside the first for nested iteration. Each inner loop receives the current outer batch. Open View iterations and select a batch to see its steps and data. A failed batch can stop further waves or be skipped.',
         'To make four requests instead of twenty, use batches of five and add Aggregate before HTTP Request inside the frame. Send the resulting array to an API that accepts multiple records.',
-        'To reuse a loop body, right-click its frame and choose Extract steps as sub-flow. This publishes a separate child. To copy a compatible saved chain back, right-click Execute Flow and choose Inline sub-flow steps.',
+        'To reuse a loop body, right-click its frame and choose Extract steps as sub-flow. The new child copies the parent’s time zone setting. To copy a compatible saved chain back, right-click Execute Flow and choose Inline sub-flow steps. The steps then use the parent’s default.',
       ],
     },
     {
@@ -711,7 +746,8 @@ export default {
       title: 'Save, publish, and activate',
       id: 'publish',
       paragraphs: [
-        'Save draft stores your edits. Publish creates a production version from the saved draft. Turn on Active when published triggers should accept production events.',
+        'Save draft is available when you have unsaved changes. If you undo your edits back to the saved draft, Save draft becomes unavailable again.',
+        'Publish creates a production version from the saved draft. Turn on Active when published triggers should accept production events.',
         'Double-click a trigger node to edit its settings and see any available test controls. Automatic triggers use the published configuration until you publish again.',
       ],
     },

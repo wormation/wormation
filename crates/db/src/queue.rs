@@ -137,7 +137,8 @@ pub async fn enqueue<'e>(
                   CASE WHEN $4 = 'manual' THEN 'full'
                        ELSE coalesce((effective.settings->>'data_policy')::execution_data_policy,
                                      s.data_policy, 'on_error')
-                   END, $8, $9, now() + make_interval(secs => $10), effective.settings, $12,
+                   END, $8, $9, now() + make_interval(secs => $10),
+                   wormation_run_settings(f.tenant_id, effective.settings, p.published_timezone), $12,
                    CASE WHEN $6::jsonb IS NULL THEN coalesce(p.version, f.draft_version) ELSE $13 END,
                      rustmation_variables(f.tenant_id, effective.settings), $14, $15, $16, $17,
                      $16::uuid IS NOT NULL AND $12::text IS NOT NULL, $18,
@@ -454,6 +455,7 @@ pub struct ReuseSource {
     pub manual: bool,
     pub variables: Json<Value>,
     pub environment: Option<String>,
+    pub timezone: String,
 }
 
 /// Read only the immutable mode before preflight. Lock and recheck the full
@@ -479,7 +481,8 @@ pub async fn reuse_source<'e>(
 ) -> Result<Option<ReuseSource>> {
     Ok(sqlx::query_as(
         "SELECT pinned_input, definition, CASE WHEN $4 THEN '{}'::jsonb ELSE input END AS input,
-                trigger_node, mode = 'manual' AS manual, variables, settings->>'environment' AS environment FROM runs
+                trigger_node, mode = 'manual' AS manual, variables, settings->>'environment' AS environment,
+                coalesce(settings->>'timezone','UTC') AS timezone FROM runs
          WHERE tenant_id = $1 AND flow_id = $2 AND id = $3 AND status IN ('succeeded','failed','cancelled')
            AND data_policy <> 'none' AND NOT (data_policy = 'on_error' AND status = 'succeeded')
          FOR SHARE",
@@ -582,10 +585,8 @@ pub async fn retry_authorized(
     use crate::retention::DataPolicy;
 
     let mut tx = pool.begin().await?;
-    let source: Option<(RunStatus, DataPolicy, bool, bool, bool, bool)> = sqlx::query_as(
-        "SELECT r.status, r.data_policy, r.definition = f.definition AND r.settings = f.settings
-                  AND r.variables = rustmation_variables(r.tenant_id, f.settings),
-                $3 AND r.definition @> $4::jsonb, r.stop_before_target, r.history_run_id IS NOT NULL
+    let source: Option<(RunStatus, DataPolicy, bool, bool)> = sqlx::query_as(
+        "SELECT r.status, r.data_policy, $3 AND r.definition @> $4::jsonb, r.history_run_id IS NOT NULL
          FROM runs r JOIN flows f ON f.tenant_id = r.tenant_id AND f.id = r.flow_id
           WHERE r.tenant_id = $1 AND r.id = $2 AND f.package_name IS NULL
             AND f.archive_id IS NULL FOR SHARE OF r, f",
@@ -598,9 +599,7 @@ pub async fn retry_authorized(
     ))
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((status, policy, same_definition, requires_approval, stop_before_target, historical)) =
-        source
-    else {
+    let Some((status, policy, requires_approval, historical)) = source else {
         return Ok(RetryResult::NotFound);
     };
     if status != RunStatus::Failed {
@@ -627,23 +626,28 @@ pub async fn retry_authorized(
     {
         return Ok(RetryResult::RequiresFreshWorkspace);
     }
-    if (resume || stop_before_target) && use_saved && !same_definition {
-        return Ok(RetryResult::ChangedDefinition);
-    }
-    let run: Uuid = sqlx::query_scalar(
+    // Compare and capture under one statement snapshot: locking the two rows
+    // above does not prevent the tenant default or variables from changing.
+    let run: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO runs (tenant_id, flow_id, trigger, mode, input, definition,
                             trace_parent, data_policy, trigger_node, settings, retry_of, stop_node, flow_version, variables,
                             trace_detail, stop_before_target, internal_table_access, internal_table_actor, pinned_input)
          SELECT r.tenant_id, r.flow_id, r.trigger, 'manual', r.input,
                 CASE WHEN $3 THEN f.definition ELSE r.definition END, $4, 'full',
                 CASE WHEN $3 AND r.definition <> f.definition THEN NULL ELSE r.trigger_node END,
-                CASE WHEN $3 THEN f.settings ELSE r.settings END, r.id,
+                CASE WHEN $3 THEN wormation_run_settings(f.tenant_id, f.settings) ELSE r.settings END, r.id,
                  CASE WHEN $3 AND r.definition <> f.definition THEN NULL ELSE r.stop_node END,
                  CASE WHEN $3 THEN f.draft_version ELSE r.flow_version END,
                  CASE WHEN $3 THEN rustmation_variables(r.tenant_id, f.settings) ELSE r.variables END,
                  r.trace_detail, r.stop_before_target, $5, $6, r.pinned_input
          FROM runs r JOIN flows f ON f.tenant_id = r.tenant_id AND f.id = r.flow_id
-         WHERE r.tenant_id = $1 AND r.id = $2 RETURNING id",
+         WHERE r.tenant_id = $1 AND r.id = $2
+           AND (NOT $3 OR NOT ($7 OR r.stop_before_target) OR (
+                r.definition = f.definition
+                AND r.settings - 'timezone' = f.settings - 'timezone'
+                AND coalesce(r.settings->>'timezone', 'UTC') = wormation_flow_timezone(f.tenant_id, f.settings)
+                AND r.variables = rustmation_variables(r.tenant_id, f.settings)))
+         RETURNING id",
     )
     .bind(tenant)
     .bind(original)
@@ -651,8 +655,12 @@ pub async fn retry_authorized(
     .bind(trace_parent())
     .bind(authority.access.code())
     .bind(authority.actor)
-    .fetch_one(&mut *tx)
+    .bind(resume)
+    .fetch_optional(&mut *tx)
     .await?;
+    let Some(run) = run else {
+        return Ok(RetryResult::ChangedDefinition);
+    };
     if resume {
         copy_completed(&mut tx, tenant, run, original, None, false).await?;
     }

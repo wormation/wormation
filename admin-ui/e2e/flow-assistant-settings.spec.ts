@@ -18,6 +18,8 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
   test.setTimeout(60000)
   if (!baseURL) throw new Error('Missing test base URL')
   let guideRequest = ''
+  let dateRequest = ''
+  let dateReply = ''
   const provider = createServer(async (request, response) => {
     if (request.method === 'GET' && request.url === '/v1/models') {
       response.writeHead(200, { 'Content-Type': 'application/json' })
@@ -43,7 +45,9 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
       },
     }
     if (raw.includes('How do I test a connection?')) guideRequest = raw
+    if (dateReply) dateRequest = raw
     const content = raw.includes('How do I test a connection?') ? 'Check the tenant allowlist.'
+      : dateReply ? dateReply
       : raw.includes('broken palette') ? '{"tokens":{}}'
       : raw.includes('Forest palette') ? JSON.stringify(palette) : '{"answer":"Budget model reply"}'
     response.end(JSON.stringify({ choices: [{ message: { content } }], usage: { prompt_tokens: 8, completion_tokens: 4 } }))
@@ -62,6 +66,7 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
     const tenantName = 'Assistant settings workspace'
     const { tenantId } = await team.createTenant({ name: tenantName, slug: 'assistant-settings' }, caller)
     await team.switchTenant({ tenantId }, caller)
+    await team.updateTenantProfile({ name: tenantName, timezone: 'Asia/Tokyo' }, caller)
     const editorEmail = 'assistant-editor@example.test'
     const { token } = await team.invite({ email: editorEmail, role: 'editor' }, caller)
     await team.redeemInvitation({ token, displayName: 'Assistant editor', password: account.password })
@@ -119,6 +124,7 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
     }, caller)
     await expect(mixedUpgrade[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: Code.InvalidArgument })
     await page.goto('/credentials?filter=private-query-sentinel')
+    await expect(page.getByRole('heading', { name: 'Credentials', exact: true })).toBeVisible()
     await assistantButton.click()
     const panel = page.getByRole('dialog', { name: 'Flow assistant' })
     await expect(panel.getByText('User Guide · Credentials')).toBeVisible()
@@ -128,6 +134,8 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
     expect(guideRequest).toContain('Test a private plugin connection')
     expect(guideRequest).not.toContain('private-query-sentinel')
     expect(guideRequest).not.toContain('Assistant test provider')
+    expect(guideRequest).not.toContain('date_formats')
+    expect(guideRequest).not.toContain('flow_timezone')
     await expect(panel.getByRole('button', { name: 'Apply to draft' })).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(panel).toBeHidden()
@@ -141,6 +149,89 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
     await page.getByRole('textbox', { name: 'Message to assistant' }).fill('Help me write an expression')
     await page.getByRole('button', { name: 'Ask assistant' }).click()
     await expect(page.getByText('Budget model reply')).toBeVisible()
+    async function askForDate(expression: string) {
+      dateReply = JSON.stringify({ answer: 'Here is the date.', expression })
+      await panel.getByRole('textbox', { name: 'Message to assistant' }).fill('Format the date in Berlin')
+      await panel.getByRole('button', { name: 'Ask assistant' }).click()
+    }
+    for (const [expression, hint] of [
+      ['$now.toFormat("yyyy-MM-dd")', 'Use formatDate'],
+      ['formatDate($now, "%Q")', 'Unsupported date code %Q'],
+      ['$now.formatDate("YYYY-MM-DD")', 'literal date tokens'],
+      ['$json.created_at.toDateTimeString("Wrong/Zone")', 'IANA time zone'],
+    ] as const) {
+      await askForDate(expression)
+      await expect(panel.getByRole('alert')).toContainText(hint)
+      await expect(panel.getByRole('button', { name: 'Copy' })).toHaveCount(0)
+    }
+    expect(dateRequest).toContain('date_formats')
+    expect(dateRequest).toContain('%Y-%m-%d')
+    expect(dateRequest).toContain('%.6f')
+    expect(dateRequest).toContain('toDateTimeString(date, timezone?)')
+    expect(dateRequest).toContain('flow_timezone')
+    expect(dateRequest).toContain('Asia/Tokyo')
+    expect(dateRequest).toContain('$now.toIso()')
+    await askForDate('$now')
+    await expect(panel.getByText('Tenant default: Asia/Tokyo')).toBeVisible()
+    await expect(panel.getByText(/\+09:00"$/)).toBeVisible()
+    await askForDate('toDateString("2026-07-01T22:30:45Z")')
+    await expect(panel.getByText('"2026-07-02"', { exact: true })).toBeVisible()
+    await askForDate('$now.toDateTimeString("Europe/Berlin")')
+    await expect(panel.getByRole('button', { name: 'Copy' })).toBeEnabled()
+    await askForDate('today("Wrong/Zone")')
+    await expect(panel.getByText(/expected an IANA time zone/)).toBeVisible()
+    await expect(panel.getByRole('button', { name: 'Copy' })).toBeDisabled()
+    await askForDate('formatDate($now, true ? "YYYY-MM-DD" : "%F")')
+    await expect(panel.getByText(/literal date tokens/)).toBeVisible()
+    await expect(panel.getByRole('button', { name: 'Copy' })).toBeDisabled()
+    await askForDate('formatDate($now, $json.pattern)')
+    await expect(panel.getByText(/No input sample. Result unverified/)).toBeVisible()
+    await expect(panel.getByRole('button', { name: 'Copy' })).toBeDisabled()
+    await askForDate('formatDate($now, "%d.%m.%Y", "Europe/Berlin")')
+    await expect(panel.getByRole('button', { name: 'Copy' })).toBeEnabled()
+    await panel.getByRole('button', { name: 'Format codes' }).click()
+    await panel.getByLabel('Search format codes').fill('%:z')
+    await expect(panel.getByText('UTC offset with colon', { exact: false })).toBeVisible()
+    dateReply = JSON.stringify({ answer: 'Edit', operations: [
+      { op: 'add_node', type: 'core.dateTime', id: 'format', after: 'start', config: { format: '%Q' } },
+    ] })
+    await panel.getByRole('combobox').click()
+    await page.getByRole('option', { name: 'Build or edit a flow' }).click()
+    await panel.getByRole('textbox', { name: 'Message to assistant' }).fill('Add a Date & Time node')
+    await panel.getByRole('button', { name: 'Ask assistant' }).click()
+    await expect(panel.getByRole('alert')).toContainText('Unsupported date code %Q')
+    await expect(panel.getByRole('button', { name: 'Apply to draft' })).toHaveCount(0)
+    const pinned = { ...flow, nodes: flow.nodes.map(node => ({
+      ...node, pinDataJson: JSON.stringify({ main: [{ date: 'private-preview-sentinel' }] }),
+    })) }
+    let rejectedJob = ''
+    for await (const event of assistant.chat({
+      draft: pinned, purpose: AssistantPurpose.CONFIGURE, prompt: 'Configure formatting',
+    }, caller)) {
+      if (event.status === 'failed') {
+        expect(event.message).toContain('Unsupported date code %Q')
+        expect(event.proposal).toBeUndefined()
+        rejectedJob = event.jobId
+      }
+    }
+    expect(rejectedJob).not.toBe('')
+    expect(dateRequest).toContain('date_formats')
+    expect(dateRequest).not.toContain('private-preview-sentinel')
+    await expect(assistant.applyProposal({ draft: pinned, jobId: rejectedJob }, caller))
+      .rejects.toMatchObject({ code: Code.InvalidArgument, rawMessage: expect.stringContaining('Unsupported date code %Q') })
+    dateReply = JSON.stringify({ answer: 'Edit', operations: [
+      { op: 'add_node', type: 'core.dateTime', id: 'format', after: 'start', config: { format: '%d.%m.%Y', timezone: 'Europe/Berlin' } },
+    ] })
+    await panel.getByRole('textbox', { name: 'Message to assistant' }).fill('Use strftime instead')
+    await panel.getByRole('button', { name: 'Ask assistant' }).click()
+    await expect(panel.getByRole('button', { name: 'Apply to draft' })).toBeEnabled()
+    await expect(page.locator('.rm-node').filter({ hasText: 'Date & Time' })).toHaveCount(0)
+    await team.updateTenantProfile({ name: tenantName, timezone: 'UTC' }, caller)
+    await panel.getByRole('button', { name: 'Apply to draft' }).click()
+    await expect(panel.getByRole('alert')).toContainText('request a fresh proposal')
+    await expect(page.locator('.rm-node').filter({ hasText: 'Date & Time' })).toHaveCount(0)
+    await panel.getByRole('button', { name: 'Discard' }).click()
+    dateReply = ''
 
     const system = createClient(SystemService, transport)
     const generate = { mode: ColorSchemeMode.LIGHT, prompt: 'Forest palette' }

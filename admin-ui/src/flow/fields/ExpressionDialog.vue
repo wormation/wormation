@@ -7,12 +7,17 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { expressionInputPage } from '../dataMapping'
 import { editorEnvironment } from '../environment'
+import { useEditorTimezone } from '../timezone'
 import ExpressionEditor from './ExpressionEditor.vue'
 import ExpressionAssistant from './ExpressionAssistant.vue'
 import type { Suggestion } from './expressionSuggestion'
+import { isBareClock, nowTemplate, type TemporalTarget } from './dateExpressions'
+import { kindLabels } from '@/tables/values'
 
-const props = defineProps<{ value?: string; nodeId: string; runId?: string; asking?: boolean; templateMode?: boolean; selection?: { from: number; to: number } }>()
+const props = defineProps<{ value?: string; nodeId: string; runId?: string; asking?: boolean; templateMode?: boolean; selection?: { from: number; to: number }; target?: TemporalTarget; column?: boolean }>()
 const environment = inject(editorEnvironment, ref(''))
+const timezone = useEditorTimezone()
+const previewZone = ref('')
 const page = inject(expressionInputPage)
 const sample = computed(() => {
   const input = page?.value
@@ -33,6 +38,10 @@ const result = ref('')
 const resultType = ref('')
 const range = ref<{ from: number; to: number }>()
 const error = ref('')
+const temporalError = ref<string>()
+const formatWarning = ref('')
+const missingSample = ref(false)
+const temporalKind = computed(() => props.target?.internal ? props.target.kind : undefined)
 const hint = ref('')
 const pending = ref(true)
 const previewRunId = computed(() => !page || sample.value ? props.runId : undefined)
@@ -41,30 +50,40 @@ const sampleDescription = computed(() => {
   return previewRunId.value ? 'the first input item of the current run' : 'an empty input item'
 })
 
-watch([previewRunId, sample, () => props.nodeId, environment], () => {
+watch([previewRunId, sample, () => props.nodeId, environment, () => props.target?.kind, temporalKind, timezone], () => {
   asking.value = false
   suggestion.value = undefined
 })
-watch([preview, previewRunId, sample, () => props.nodeId, environment], ([source, runId, sample, nodeId, environment], _, cleanup) => {
+watch([preview, previewRunId, sample, () => props.nodeId, environment, temporalKind, () => props.target?.kind, timezone], ([source, runId, sample, nodeId, environment, kind], _, cleanup) => {
   const request = new AbortController()
   pending.value = true
   error.value = ''
+  temporalError.value = undefined
+  formatWarning.value = ''
+  previewZone.value = ''
+  missingSample.value = false
   result.value = ''
   range.value = undefined
   resultType.value = ''
   const delay = setTimeout(async () => {
     try {
-      if (props.templateMode && !source.includes('{{')) {
+      if (props.templateMode && !source.includes('{{') && !isBareClock(source, props.target)) {
         result.value = JSON.stringify(source)
         resultType.value = 'text'
+        if (props.column && source.trim() === '$now') formatWarning.value = 'Bare $now is literal text in this column. Use {{ $now }}.'
         return
       }
       const response = await flowClient.previewExpression({
-        expression: source, runId, nodeId, environment, diagnostics: true,
+        timezone: timezone.value.preference,
+        expression: source, runId, nodeId, environment, diagnostics: true, temporalKind: kind,
         sample: runId && sample ? { sourceNodeId: sample.sourceNodeId, sourcePort: sample.sourcePort, offset: sample.offset } : undefined,
         draftItemJson: sample && !runId ? JSON.stringify(sample.items[0]) : undefined,
       }, { signal: request.signal })
       if (!request.signal.aborted) {
+        temporalError.value = response.temporalError
+        formatWarning.value = response.formatWarning
+        previewZone.value = response.effectiveTimezone
+        missingSample.value = response.missingSample
         if (response.diagnostic) {
           const { start, end, message } = response.diagnostic
           if (start !== undefined && end !== undefined && start < end && end <= source.length) range.value = { from: start, to: end }
@@ -108,6 +127,8 @@ watch([preview, previewRunId, sample, () => props.nodeId, environment], ([source
         v-model="source"
         label="Expression"
         :raw="raw"
+        :target="target"
+        :column="column"
         :initial-selection="selection"
         :range="suggestion ? undefined : range"
         expanded
@@ -142,7 +163,9 @@ watch([preview, previewRunId, sample, () => props.nodeId, environment], ([source
         :selection="selection"
         :raw="raw"
         :node-id="nodeId"
-        :valid="!pending && !error"
+        :target="target"
+        :valid="!pending && !error && !temporalError && !formatWarning"
+        @formats="editor?.openFormats()"
         @insert="editor?.replace($event); suggestion = undefined"
       />
       <div class="h-[clamp(7rem,20dvh,14rem)] space-y-1 overflow-auto break-words">
@@ -150,10 +173,48 @@ watch([preview, previewRunId, sample, () => props.nodeId, environment], ([source
           {{ suggestion ? 'Suggestion preview' : 'Preview' }}{{ resultType ? ` · ${resultType}` : '' }}
         </h3>
         <p
+          v-if="previewZone"
+          class="text-xs text-muted-foreground"
+        >
+          {{ timezone.source }}: {{ previewZone }}
+        </p>
+        <p
           v-if="hint"
           class="text-xs text-muted-foreground"
         >
           {{ hint }}
+        </p>
+        <p
+          v-if="formatWarning"
+          class="text-sm text-destructive"
+          role="status"
+        >
+          {{ formatWarning }}
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            @click="editor?.openFormats()"
+          >
+            Format codes
+          </Button>
+        </p>
+        <p
+          v-if="temporalKind && temporalError !== undefined"
+          class="text-xs"
+          :class="temporalError ? 'text-destructive' : 'text-muted-foreground'"
+          role="status"
+        >
+          {{ temporalError ? `${kindLabels[temporalKind]}: ${temporalError}` : `Fits ${kindLabels[temporalKind]}` }}
+          <Button
+            v-if="temporalError && !suggestion && source.trim() !== nowTemplate"
+            type="button"
+            variant="link"
+            size="sm"
+            @click="editor?.replace({ from: 0, to: source.length, insert: nowTemplate })"
+          >
+            Use current time
+          </Button>
         </p>
         <p
           v-if="pending || error"
@@ -178,10 +239,10 @@ watch([preview, previewRunId, sample, () => props.nodeId, environment], ([source
           :text="result"
         />
         <p
-          v-if="!previewRunId && preview.includes('$json')"
+          v-if="missingSample"
           class="text-xs text-muted-foreground"
         >
-          No sample is selected. Missing fields evaluate to null.
+          No sample is selected. Missing fields evaluate to null. The result is unverified.
         </p>
       </div>
       <DialogFooter>

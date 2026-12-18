@@ -21,7 +21,7 @@ Otherwise the result is text; objects and arrays are inserted as JSON and `null`
 order, independently of `$itemIndex`. Both return `null` for empty input.
 |`$itemIndex` |Index of the current item.
 |`$run.input` |The run input (what the Start node received). `$run.id` is the run id.
-|`$now` |The current time (RFC 3339).
+|`$now` |The current date and time with the flow's UTC offset (RFC 3339). On its own it adapts to an Internal Table date or time column.
 |===
 
 Paths use `.field`, `[0]` and `["field with spaces"]`.
@@ -45,15 +45,97 @@ Preview shows the current sample and result type. *Go to error* selects a failin
 ----
 
 `$now`, `now()` and `today()` share an instant within a render. A new preview reads a fresh clock.
+The clock truncates fractional seconds to whole microseconds. The worker reads
+it again at execution. Timestamps from your input keep their original precision.
+
+`$now`, `now()` and calendar operations use the
+xref:versioning.adoc#time-zones[flow time zone]. The preview shows the default
+and where it comes from. For example, at `2026-07-01T22:30:45Z` in a flow
+using `Europe/Berlin`:
+
+[cols="3,2"]
+|===
+|Expression |Result
+|`{{ $now }}` or `{{ now() }}` |`2026-07-02T00:30:45+02:00`
+|`{{ $now.toIso() }}` |`2026-07-01T22:30:45+00:00`
+|`{{ $now.toDateString() }}` |`2026-07-02`
+|`{{ $now.toDateString("UTC") }}` |`2026-07-01`
+|===
+
+The offset follows daylight saving changes. In Berlin it is `+01:00` in
+winter and `+02:00` in summer. Use `toIso()` when a service expects UTC.
+
+Use `{{ $now }}` alone for any xref:internal-tables.adoc#current-time[Internal Table date or time column].
+In a mapping or filter, Date takes the local calendar date, Time takes the local
+clock time and Date and time combines them without an offset. Date and time
+with time zone keeps the instant. Explicit formats and calculated values
+must already match the column.
+
 Use `add` (alias `plus`) to move forward or `sub` (alias `minus`) to move backward.
 `sub($now, 15, "minutes")` and `$now.add(-15, "minutes")` give the same cutoff.
 All four accept signed integer milliseconds, seconds, minutes and hours as elapsed time.
 Days, weeks, months and years preserve local wall time; months and years clamp to the last valid day.
 `startOf` accepts day, week (Monday), month and year. These functions accept singular and plural units.
-Use the next boundary as an exclusive upper limit. Supply an IANA zone at each step (default UTC).
+Use the next boundary as an exclusive upper limit. To override the flow zone in
+a chain, supply the IANA zone at each step.
 Offsets identify instants; ambiguous or nonexistent local times are rejected.
 `diff` subtracts its second date from its first. Unix units are `seconds` (default) or `milliseconds`;
 conversion to integers floors toward negative infinity. No unit guessing takes place.
+
+[[date-strings]]
+== Write a date or time without an offset
+
+Type `$now.` or `$json.created_at.` and press Ctrl+Space to choose a method.
+Each returns text. For an input `created_at` of `2026-07-01T22:30:45.999999Z` in a UTC flow:
+
+[cols="3,2"]
+|===
+|Expression |Result
+|`{{ $json.created_at.toDateString() }}` |`2026-07-01`
+|`{{ $json.created_at.toTimeString() }}` |`22:30:45`
+|`{{ $json.created_at.toDateTimeString() }}` |`2026-07-01T22:30:45`
+|`{{ $json.created_at.toDateTimeString("Europe/Berlin") }}` |`2026-07-02T00:30:45`
+|===
+
+The optional time zone defaults to the flow zone. The helpers first convert a timestamp
+to that zone, so the calendar date can change. They drop fractional seconds
+without rounding. The function form works too:
+`{{ toDateString($json.created_at, "Europe/Berlin") }}` returns `2026-07-02`.
+
+A date alone starts at midnight. A date and time without an offset is
+interpreted in the chosen zone. If a local time occurs twice or is skipped
+during a daylight saving change, supply a timestamp with an explicit offset.
+Use `toIso()` for a UTC timestamp with an offset or `formatDate` for a
+custom format, including fractional seconds.
+
+== Format and parse dates
+
+Open *Date & time* for insertable examples. Choose a time zone for calendar
+operations and local output. In a quoted format argument, type `%` or press
+Ctrl+Space. Press F1 or choose *Help* → *Format codes* to search by meaning
+or by code. A single code changes the part under the cursor. A whole pattern
+replaces the contents of the quoted format.
+
+[source,expression]
+----
+{{ formatDate("2026-03-05T13:08:09Z", "%d.%m.%Y %H:%M:%S", "Europe/Berlin") }}
+{{ parseDate("05.03.2026 14:08:09", "%d.%m.%Y %H:%M:%S", "Europe/Berlin") }}
+----
+
+The first example writes `05.03.2026 14:08:09`. The second reads that
+text and returns `2026-03-05T14:08:09+01:00`. These functions use Chrono
+`strftime` codes. `%m` means month, `%M` means minute and `%%` prints `%`.
+`YYYY-MM-DD` prints literally. Use `%Y-%m-%d` for an ISO date.
+`%S%.6f` includes the decimal point and six digits after the second.
+Use `%:z` for the offset. A literal `Z` identifies UTC.
+See the <<date-format-codes,format reference>> below.
+
+*Ask AI* and the Flow assistant's *Write an expression* use this reference.
+If a suggestion uses unsupported codes or a pattern from another language,
+review the explanation and ask for a correction. A manual literal-pattern
+warning leaves your expression unchanged. Preview computed patterns with
+an input sample. For PostgreSQL, discovered column types guide suggestions;
+the database checks the write.
 
 == Operators and functions
 

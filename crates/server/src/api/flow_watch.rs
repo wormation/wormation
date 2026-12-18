@@ -54,6 +54,8 @@ impl Watch {
             id: self.viewer.flow.to_string(),
             draft_version: state.draft_version,
             published_version: state.published_version.unwrap_or_default(),
+            tenant_timezone: state.tenant_timezone,
+            published_timezone: state.published_timezone.unwrap_or_default(),
             active: state.enabled,
             archived: state.archived,
             editable: state.editable,

@@ -85,6 +85,7 @@ impl TestCredential {
                 config: &config,
                 inputs: BTreeMap::from([("main".into(), input)]),
                 run: RunInfo {
+                    timezone: Default::default(),
                     run_id: "test",
                     tenant_id: None,
                     manual: true,
@@ -235,6 +236,45 @@ async fn live_mysql_to_postgres_mapping() {
 #[tokio::test]
 async fn live_postgres_database_nodes() {
     live(Database::Postgres, "WORMATION_TEST_DATABASE_POSTGRES_PORT").await;
+}
+
+#[tokio::test]
+async fn live_postgres_expression_clock_in_zoned_columns() {
+    let Ok(port) = std::env::var("WORMATION_TEST_DATABASE_POSTGRES_PORT") else {
+        return;
+    };
+    let pg = TestCredential {
+        db: Database::Postgres,
+        port,
+    };
+    let table = format!("clock_{}", Uuid::new_v4().simple());
+    pg.sql(
+        "execute",
+        &format!("CREATE TABLE {table} (id int PRIMARY KEY, created_at timestamptz NOT NULL)"),
+    )
+    .await;
+    for (op, expr) in [
+        ("insert", "{{ $now }}"),
+        ("upsert", "{{ $now.sub(15, 'minutes') }}"),
+    ] {
+        let mut config = json!({"operation":op,"relation":table,"writeFields":[
+            {"column":"id","literal":1},{"column":"created_at","expression":expr}
+        ]});
+        if op == "upsert" {
+            config["keys"] = json!("id");
+        }
+        pg.execute(config, vec![json!({})]).await.unwrap();
+        let rows = pg.sql("query",&format!("SELECT created_at, created_at < now() - interval '10 minutes' AS past FROM {table}")).await;
+        assert_eq!(rows["main"].len(), 1);
+        assert!(
+            rows["main"][0]["created_at"]
+                .as_str()
+                .unwrap()
+                .ends_with('Z')
+        );
+        assert_eq!(rows["main"][0]["past"], op == "upsert");
+    }
+    pg.sql("execute", &format!("DROP TABLE {table}")).await;
 }
 
 #[tokio::test]
@@ -572,6 +612,7 @@ async fn live_content_cache_pilot_matches_redis_and_postgres() {
                     vec![json!({"url": key, "document": document.to_string()})],
                 )]),
                 run: RunInfo {
+                    timezone: Default::default(),
                     run_id: "cache-pilot",
                     tenant_id: None,
                     manual: true,

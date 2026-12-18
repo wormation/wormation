@@ -173,6 +173,7 @@ pub async fn run(
             .timeout_ms
             .map(|ms| run.started_at + chrono::Duration::milliseconds(i64::from(ms))),
         info: RunInfo {
+            timezone: run.settings.run_timezone()?,
             tenant_id: Some(run.tenant_id),
             run_id: &run_id,
             manual: run.mode == queue::RunMode::Manual.as_str(),

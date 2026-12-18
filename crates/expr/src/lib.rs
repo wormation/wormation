@@ -9,17 +9,21 @@
 
 mod catalog;
 mod condition;
+pub mod date_formats;
 mod eval;
 mod functions;
 pub use functions::call as call_function;
 mod parser;
 
+pub use chrono_tz::Tz;
 pub use condition::{
     Combinator, Condition, ConditionGroup, Operator, Patterns as ConditionPatterns,
     catalogue as condition_operators,
 };
 pub use eval::CompiledExpression;
-pub use functions::{FUNCTIONS, compare, date, format_date, shift_days, value_size};
+pub use functions::{
+    FUNCTIONS, clock_instant, clock_text, compare, date, format_date, shift_days, value_size,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -66,6 +70,8 @@ pub struct Scope<'a> {
     pub run_id: &'a str,
     pub run_input: &'a Value,
     pub variables: &'a Value,
+    /// Resolved once for this draft preview or run snapshot.
+    pub timezone: Tz,
     /// Only referenced, bounded output from this execution.
     pub node_outputs: Option<&'a BTreeMap<String, Vec<Value>>>,
     pub linked_items: Option<LinkedItems<'a>>,
@@ -82,6 +88,7 @@ impl<'a> Scope<'a> {
             run_id,
             run_input,
             variables: &NULL,
+            timezone: chrono_tz::UTC,
             node_outputs: None,
             linked_items: None,
         }
@@ -144,6 +151,54 @@ enum Accessor {
 /// Whether `s` contains a placeholder.
 pub fn is_template(s: &str) -> bool {
     s.contains("{{")
+}
+
+/// Inspect the source, never the rendered string. A value from `$json` can
+/// look exactly like a clock or even contain the text `{{ $now }}`.
+pub fn is_direct_clock(source: &str) -> bool {
+    let source = source.trim();
+    if source == "$now" || source == "now()" {
+        return true;
+    }
+    let Some(inner) = source.strip_prefix("{{").and_then(|s| s.strip_suffix("}}")) else {
+        return false;
+    };
+    let inner = inner.trim();
+    match inner {
+        "$now" | "now()" => true,
+        _ if inner.starts_with("now") || inner.starts_with('(') => match parser::parse(inner) {
+            Ok(parser::Expr::Variable("$now")) => true,
+            Ok(parser::Expr::Call("now", None, args)) => args.is_empty(),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+#[test]
+fn clock_must_be_the_entire_source() {
+    for source in [
+        "$now",
+        "now()",
+        " {{ $now }} ",
+        "{{now( )}}",
+        "{{ ($now) }}",
+    ] {
+        assert!(is_direct_clock(source), "{source}");
+    }
+    for source in [
+        "{{ $json.now }}",
+        "{{ '$now' }}",
+        "{{ $now }}Z",
+        "{{ $now }}{{ $now }}",
+        "{{ $now.sub(1, 'day') }}",
+        "{{ formatDate($now, '%FT%TZ') }}",
+        "{{ now(42) }}",
+        "{{ $now",
+        "{{ ($now) + 'x' }}",
+    ] {
+        assert!(!is_direct_clock(source), "{source}");
+    }
 }
 
 /// Renders a template. A template consisting of a single placeholder (and
@@ -571,7 +626,7 @@ fn evaluate_at(
             Some(Accessor::Key(k)) if k == "id" => Ok(scope.run_id.into()),
             _ => Err(ExprError::Syntax(expr.into())),
         },
-        "$now" => Ok(now.to_rfc3339().into()),
+        "$now" => Ok(functions::clock_text(now, scope.timezone)),
         "$itemIndex" => Ok(scope.item_index.into()),
         "$value" | "$index" => eval::evaluate(expr, scope, now),
         other => Err(ExprError::UnknownRoot(other.into())),

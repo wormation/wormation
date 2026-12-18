@@ -18,7 +18,7 @@ Five- or six-field cron expressions; IANA time zones; after downtime, skip misse
 |===
 |Field |Key |Control |Editor default or choices
 |Cron expression |`expression` |string |`"*/15 * * * *"`
-|Time zone |`timezone` |string |`"UTC"`
+|Time zone |`timezone` |string |—
 |Missed runs |`missed` |select |`"catchUpOnce"`; `"catchUpOnce"`, `"skip"`
 |===
 

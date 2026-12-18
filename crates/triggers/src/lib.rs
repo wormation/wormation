@@ -212,7 +212,8 @@ pub enum Missed {
 #[serde(default, rename_all = "camelCase")]
 pub struct Cron {
     pub expression: String,
-    pub timezone: String,
+    /// Omitted in a draft when inheriting. Registrations store a concrete zone.
+    pub timezone: Option<String>,
     pub missed: Missed,
 }
 
@@ -220,7 +221,7 @@ impl Default for Cron {
     fn default() -> Self {
         Self {
             expression: "*/15 * * * *".into(),
-            timezone: "UTC".into(),
+            timezone: None,
             missed: Missed::CatchUpOnce,
         }
     }
@@ -240,7 +241,12 @@ impl Cron {
             _ => return Err(Error::CronFields),
         };
         let schedule = cron::Schedule::from_str(&expression).map_err(|_| Error::Cron)?;
-        let timezone = self.timezone.parse().map_err(|_| Error::TimeZone)?;
+        let timezone = self
+            .timezone
+            .as_deref()
+            .unwrap_or("UTC")
+            .parse()
+            .map_err(|_| Error::TimeZone)?;
         Ok((schedule, timezone))
     }
 
@@ -253,7 +259,7 @@ impl Cron {
     }
 
     pub fn input(&self, scheduled: DateTime<Utc>, triggered: DateTime<Utc>) -> Value {
-        serde_json::json!({"scheduledAt": scheduled, "triggeredAt": triggered, "timezone": self.timezone})
+        serde_json::json!({"scheduledAt": scheduled, "triggeredAt": triggered, "timezone": self.timezone.as_deref().unwrap_or("UTC")})
     }
 }
 
@@ -268,6 +274,7 @@ pub enum Kind {
     Poll(event::Poll),
 }
 
+#[derive(Clone)]
 pub struct Registration {
     pub node_id: String,
     pub kind: Kind,
@@ -346,7 +353,7 @@ mod tests {
         let time: DateTime<Utc> = "2026-07-01T04:30:55Z".parse().unwrap();
         let cron = Cron {
             expression: "0 9 * * *".into(),
-            timezone: "Europe/Berlin".into(),
+            timezone: Some("Europe/Berlin".into()),
             ..Cron::default()
         };
         assert_eq!(

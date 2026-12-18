@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { defineAsyncComponent } from 'vue'
+import { defineAsyncComponent, ref } from 'vue'
+import type { TemporalTarget } from './dateExpressions'
 import ExpressionButton from './ExpressionButton.vue'
 
 const ExpressionEditor = defineAsyncComponent(() => import('./ExpressionEditor.vue'))
-defineProps<{ nodeId: string; runId?: string; label: string; readonly?: boolean }>()
+defineProps<{ nodeId: string; runId?: string; label: string; readonly?: boolean; target?: TemporalTarget; startNow?: boolean }>()
+const selection = ref<{ from: number; to: number }>()
 const value = defineModel<string>({ required: true })
 </script>
 
@@ -16,14 +18,20 @@ const value = defineModel<string>({ required: true })
     v-else
     v-model="value"
     compact
-    class="min-w-0 flex-1"
+    column
+    :target="target"
+    :start-now="startNow"
     :label="label"
+    @selection="selection = $event"
   >
     <template #actions>
       <ExpressionButton
         :node-id="nodeId"
         :run-id="runId"
         :value="value"
+        :selection="selection"
+        :target="target"
+        column
         template-mode
         @apply="value = $event"
       />

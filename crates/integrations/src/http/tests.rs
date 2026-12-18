@@ -209,6 +209,7 @@ async fn forgejo_extends_existing_operations_and_streams_only_the_selected_file(
                     config: &config,
                     inputs: PortItems::from([(MAIN.into(), vec![input])]),
                     run: RunInfo {
+                        timezone: Default::default(),
                         run_id: run,
                         tenant_id: Some(tenant),
                         manual: true,

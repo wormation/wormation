@@ -19,6 +19,28 @@ pub async fn replace(
     flow: Uuid,
     registrations: &[Registration],
 ) -> Result<()> {
+    // Re-activation must use the published setting even if the tenant or draft
+    // changed. Resolve before comparing registrations so unchanged ticks survive.
+    let mut resolved;
+    let registrations = if registrations
+        .iter()
+        .any(|r| matches!(&r.kind, Kind::Cron(c) if c.timezone.is_none()))
+    {
+        let zone: String = sqlx::query_scalar(
+            "SELECT coalesce(v.published_timezone, 'UTC') FROM flows f
+             JOIN flow_versions v ON v.tenant_id=f.tenant_id AND v.flow_id=f.id AND v.version=f.published_version
+             WHERE f.tenant_id=$1 AND f.id=$2"
+        ).bind(tenant).bind(flow).fetch_one(&mut **tx).await?;
+        resolved = registrations.to_vec();
+        for registration in &mut resolved {
+            if let Kind::Cron(cron) = &mut registration.kind {
+                cron.timezone.get_or_insert_with(|| zone.clone());
+            }
+        }
+        &resolved[..]
+    } else {
+        registrations
+    };
     let rows: Vec<(String, Json<Kind>)> = sqlx::query_as(
         "SELECT node_id, config FROM trigger_registrations
          WHERE tenant_id = $1 AND flow_id = $2",
@@ -318,7 +340,10 @@ pub async fn listen(pool: &PgPool, listen: Listen<'_>) -> Result<Option<Uuid>> {
     Ok(sqlx::query_scalar(
         "INSERT INTO webhook_listeners (tenant_id, user_id, flow_id, node_id, config, token_hash, definition, settings,
                                         internal_table_access, internal_table_actor)
-         SELECT tenant_id, $2, id, $4, $5, $6, $7, coalesce($8, settings), $9, $10 FROM flows
+         SELECT tenant_id, $2, id, $4, $5, $6, $7,
+           CASE WHEN $8::jsonb IS NULL THEN settings
+                WHEN settings ? 'timezone' AND NOT ($8 ? 'timezone') THEN jsonb_set($8, '{timezone}', settings->'timezone')
+                ELSE $8 END, $9, $10 FROM flows
          WHERE tenant_id = $1 AND id = $3 AND archive_id IS NULL FOR SHARE
          RETURNING id",
     ).bind(listen.tenant).bind(listen.user).bind(listen.flow).bind(listen.node).bind(Json(listen.config))

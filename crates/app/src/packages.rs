@@ -9,7 +9,9 @@ use sqlx::{Postgres, Transaction, types::Json};
 use wormation_db::{
     PgPool, Uuid, credentials, flows as store,
     internal_tables::{Access, Authority},
-    packages as db, versions,
+    packages as db,
+    retention::FlowTimezone,
+    versions,
 };
 use wormation_engine::{FlowDefinition, Node};
 use wormation_nodes::Registry;
@@ -365,7 +367,10 @@ pub async fn add_members(
             portable_id: Uuid::new_v4(),
             name: title.trim().into(),
             definition: Json(definition),
-            settings: Json(Default::default()),
+            settings: Json(wormation_db::retention::FlowSettings {
+                timezone: Some(FlowTimezone::Tenant),
+                ..Default::default()
+            }),
             version: 1,
         });
     }
@@ -576,6 +581,29 @@ fn select_test_members(
     Ok(())
 }
 
+// Keep all inheriting members on the same tenant setting for the transaction.
+// The zone participates in the review token but the portable artifact still
+// carries the author's choice to inherit in the receiving tenant.
+async fn inherited_zone(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Uuid,
+    preferences: impl Iterator<Item = Option<FlowTimezone>>,
+) -> Result<Option<FlowTimezone>> {
+    if preferences
+        .flatten()
+        .any(|zone| zone == FlowTimezone::Tenant)
+    {
+        let zone: String = sqlx::query_scalar("SELECT timezone FROM tenants WHERE id=$1 FOR SHARE")
+            .bind(tenant)
+            .fetch_one(&mut **tx)
+            .await?;
+        return Ok(Some(FlowTimezone::Fixed(zone.parse().map_err(|_| {
+            Error::Invalid("invalid tenant time zone".into())
+        })?)));
+    }
+    Ok(None)
+}
+
 async fn seal(
     tx: &mut Transaction<'_, Postgres>,
     registry: &Registry,
@@ -664,6 +692,12 @@ async fn seal(
         dependencies,
     };
     artifact.validate(registry)?;
+    let zone = inherited_zone(
+        tx,
+        tenant,
+        artifact.members.iter().map(|m| m.settings.timezone),
+    )
+    .await?;
     let token = format::hash(
         &json!([
             tenant,
@@ -671,6 +705,7 @@ async fn seal(
             artifact.version,
             revision,
             revisions,
+            zone,
             format::hash(&artifact.canonical()?)
         ])
         .to_string(),
@@ -1126,6 +1161,12 @@ pub async fn install_authorized(
 ) -> Result<Summary> {
     let artifact = Artifact::decode(text, registry)?;
     let mut tx = pool.begin().await?;
+    inherited_zone(
+        &mut tx,
+        tenant,
+        artifact.members.iter().map(|m| m.settings.timezone),
+    )
+    .await?;
     let (result, _) = install_into(
         &mut tx,
         registry,
@@ -1434,7 +1475,7 @@ async fn test_snapshot(
                             settings, data_policy, flow_version, variables, package_test_entry,
                             internal_table_access, internal_table_actor)
          SELECT f.tenant_id, f.id, 'subflow', 'manual', $4, f.definition, e.trigger_node,
-                  f.settings, 'full', f.draft_version, rustmation_package_variables(f.tenant_id, f.package_release_id, f.settings), $5, $6, $7
+                  wormation_run_settings(f.tenant_id,f.settings), 'full', f.draft_version, rustmation_package_variables(f.tenant_id, f.package_release_id, f.settings), $5, $6, $7
          FROM flow_package_entries e JOIN flows f ON f.tenant_id = e.tenant_id AND f.id = e.member
          WHERE e.tenant_id = $1 AND e.release_id = $2 AND e.key = $3
          RETURNING id, flow_id",
@@ -1489,8 +1530,9 @@ pub async fn seed_authorized(
         ));
     }
     let rows: Vec<versions::Portable> = sqlx::query_as(
-        "SELECT id, package_member_key AS portable_id, name, definition, settings, draft_version AS version FROM flows
-         WHERE tenant_id = $1 AND package_release_id = $2 ORDER BY package_member_key FOR SHARE",
+        "SELECT f.id, f.package_member_key AS portable_id, f.name, f.definition, v.settings, f.draft_version AS version
+         FROM flows f JOIN flow_versions v ON v.tenant_id=f.tenant_id AND v.flow_id=f.id AND v.version=f.draft_version
+         WHERE f.tenant_id = $1 AND f.package_release_id = $2 ORDER BY f.package_member_key FOR SHARE OF f",
     ).bind(tenant).bind(release).fetch_all(&mut *tx).await?;
     let ids: BTreeMap<_, _> = rows.iter().map(|flow| (flow.id, Uuid::new_v4())).collect();
     for mut source in rows {

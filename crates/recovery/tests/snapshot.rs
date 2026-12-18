@@ -88,17 +88,22 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
     let customer = linked_table(&pool, "Customer", None).await;
     let order = linked_table(&pool, "Order", Some(customer)).await;
     let mut seed = pool.begin().await.unwrap();
+    sqlx::query("UPDATE tenants SET timezone='Europe/Berlin' WHERE id=$1")
+        .bind(TENANT)
+        .execute(&mut *seed)
+        .await
+        .unwrap();
     let flow: Uuid = sqlx::query_scalar(
-        "INSERT INTO flows(tenant_id,name,definition,enabled,published_version)
-        VALUES($1,'Fixture','{\"nodes\":[],\"edges\":[]}',true,1) RETURNING id",
+        "INSERT INTO flows(tenant_id,name,definition,enabled,published_version,settings)
+        VALUES($1,'Fixture','{\"nodes\":[],\"edges\":[]}',true,1,'{\"timezone\":\"tenant\"}') RETURNING id",
     )
     .bind(TENANT)
     .fetch_one(&mut *seed)
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO flow_versions(tenant_id,flow_id,version,name,definition,settings)
-        SELECT tenant_id,id,1,name,definition,settings FROM flows WHERE tenant_id=$1 AND id=$2",
+        "INSERT INTO flow_versions(tenant_id,flow_id,version,name,definition,settings,published_timezone)
+        SELECT tenant_id,id,1,name,definition,settings,'America/New_York' FROM flows WHERE tenant_id=$1 AND id=$2",
     )
     .bind(TENANT)
     .bind(flow)
@@ -177,6 +182,24 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         .bind(restored).fetch_one(&pool).await.unwrap();
     assert_ne!(id, flow);
     assert!(!enabled);
+    let zones: (String, String, String) = sqlx::query_as(
+        "SELECT t.timezone, v.settings->>'timezone', v.published_timezone
+         FROM flow_versions v JOIN tenants t ON t.id=v.tenant_id
+         WHERE v.tenant_id=$1 AND v.flow_id=$2 AND v.version=1",
+    )
+    .bind(restored)
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        zones,
+        (
+            "Europe/Berlin".into(),
+            "tenant".into(),
+            "America/New_York".into()
+        )
+    );
     let copy:Uuid=sqlx::query_scalar("SELECT r.id FROM runs r JOIN flow_package_entries e
         ON e.tenant_id=r.tenant_id AND e.member=r.flow_id WHERE r.tenant_id=$1 AND r.flow_id=$2 AND r.status='succeeded'")
         .bind(restored).bind(id).fetch_one(&pool).await.unwrap();

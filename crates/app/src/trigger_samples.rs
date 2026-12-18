@@ -107,11 +107,19 @@ async fn binding<'a>(pool: &PgPool, tenant: Uuid, draft: &Draft<'a>) -> Result<B
             "a trigger must be a root node in the draft".into(),
         ));
     }
-    let settings = draft.settings.cloned().unwrap_or(flow.settings.0);
+    let mut settings = draft
+        .settings
+        .cloned()
+        .unwrap_or_else(|| flow.settings.0.clone());
+    if let Some(zone) = settings.timezone.or(flow.settings.timezone) {
+        settings.timezone = Some(wormation_db::retention::FlowTimezone::Fixed(
+            zone.resolve(pool, tenant).await?,
+        ));
+    }
     let draft_key = Sha256::digest(
         serde_json::to_vec(&json!({
             "flow":draft.flow,"trigger":node.id,"kind":node.kind,"config":node.config,
-            "environment":settings.environment,
+            "environment":settings.environment, "timezone":settings.timezone,
         }))
         .expect("draft key inputs serialize"),
     );
@@ -130,7 +138,9 @@ pub async fn prepare(
 ) -> Result<Prepared> {
     caller.test()?;
     let Binding {
-        node, draft_key, ..
+        node,
+        draft_key,
+        settings,
     } = binding(pool, caller.tenant, &draft).await?;
     let selection = Selection {
         tenant: caller.tenant,
@@ -142,7 +152,13 @@ pub async fn prepare(
     let mut webhook_path = None;
     let action = match action {
         Action::Generate => Action::Example(
-            sample::example(&node.kind, &node.config, Utc::now()).map_err(Error::Invalid)?,
+            sample::example_in_zone(
+                &node.kind,
+                &node.config,
+                Utc::now(),
+                settings.run_timezone()?,
+            )
+            .map_err(Error::Invalid)?,
         ),
         action => action,
     };
@@ -302,7 +318,7 @@ pub async fn load(
     } = binding(pool, caller.tenant, &draft).await?;
     if sample.draft_key != draft_key {
         return Err(Error::Conflict(
-            "the trigger or environment changed; select a new sample",
+            "the trigger, time zone or environment changed; select a new sample",
         ));
     }
     if draft.trigger == target
@@ -347,6 +363,7 @@ pub async fn load_package_items(
 ) -> Result<Vec<Value>> {
     let settings = FlowSettings {
         environment: Some(environment.to_owned()),
+        timezone: draft.settings.and_then(|s| s.timezone),
         ..Default::default()
     };
     match load(

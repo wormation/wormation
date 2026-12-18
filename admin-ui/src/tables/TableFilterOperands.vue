@@ -7,6 +7,7 @@ import { filterTakesValue, Kind, Op } from '@/tables/values'
 
 type Operands = { value?: unknown; upper?: unknown }
 const props = defineProps<{
+  context: { nodeId: string; runId?: string }
   field?: string
   spec?: InternalColumnSpec
   operator?: Op
@@ -38,7 +39,7 @@ const problem = computed(() => {
       :value="operand.value"
       :readonly="readonly"
       required
-      filter
+      :filter="context"
       @change="emit('change', { ...operand, value: $event })"
     />
     <TableNodeValue
@@ -48,7 +49,7 @@ const problem = computed(() => {
       :value="operand.upper"
       :readonly="readonly"
       required
-      filter
+      :filter="context"
       @change="emit('change', { ...operand, upper: $event })"
     />
   </template>

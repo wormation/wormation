@@ -123,6 +123,7 @@ async fn sends_typed_arguments_and_handles_invalid_oversized_and_timed_out_repli
                     config: &config,
                     inputs: PortItems::from([(MAIN.into(), vec![item])]),
                     run: RunInfo {
+                        timezone: Default::default(),
                         run_id: "fixture-run",
                         tenant_id: None,
                         manual: true,

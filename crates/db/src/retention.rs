@@ -1,6 +1,7 @@
 //! Execution data policies and bounded cleanup of completed runs.
 
 use serde::{Deserialize, Serialize};
+use wormation_expr::Tz;
 
 use crate::{PgPool, Result, RunStatus, Uuid, maintenance};
 
@@ -59,8 +60,57 @@ impl TryFrom<String> for AdmissionKeyPath {
     }
 }
 
+/// Only drafts can inherit. The queue replaces `tenant` with a concrete zone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FlowTimezone {
+    #[serde(rename = "tenant")]
+    Tenant,
+    #[serde(untagged)]
+    Fixed(Tz),
+}
+
+impl std::str::FromStr for FlowTimezone {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+        match value {
+            "tenant" => Ok(Self::Tenant),
+            _ => value
+                .parse()
+                .map(Self::Fixed)
+                .map_err(|_| "expected an IANA time zone or tenant"),
+        }
+    }
+}
+
+impl FlowTimezone {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Tenant => "tenant",
+            Self::Fixed(zone) => zone.name(),
+        }
+    }
+
+    pub async fn resolve(self, pool: &PgPool, tenant: Uuid) -> Result<Tz> {
+        match self {
+            Self::Fixed(zone) => Ok(zone),
+            Self::Tenant => {
+                let name: String = sqlx::query_scalar("SELECT timezone FROM tenants WHERE id=$1")
+                    .bind(tenant)
+                    .fetch_one(pool)
+                    .await?;
+                name.parse()
+                    .map_err(|_| sqlx::Error::Protocol("invalid tenant time zone".into()).into())
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FlowSettings {
+    /// Absence in older flows and run snapshots means UTC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<FlowTimezone>,
     /// Omit to use the tenant default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_policy: Option<DataPolicy>,
@@ -80,6 +130,25 @@ pub struct FlowSettings {
     pub parallel_nodes: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub admission_key_path: Option<AdmissionKeyPath>,
+}
+
+impl FlowSettings {
+    pub async fn draft_timezone(&self, pool: &PgPool, tenant: Uuid) -> Result<Tz> {
+        self.timezone
+            .unwrap_or(FlowTimezone::Fixed(Tz::UTC))
+            .resolve(pool, tenant)
+            .await
+    }
+
+    pub fn run_timezone(&self) -> Result<Tz> {
+        match self.timezone {
+            Some(FlowTimezone::Fixed(zone)) => Ok(zone),
+            None => Ok(Tz::UTC),
+            Some(FlowTimezone::Tenant) => {
+                Err(sqlx::Error::Protocol("unresolved run time zone".into()).into())
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, sqlx::FromRow)]

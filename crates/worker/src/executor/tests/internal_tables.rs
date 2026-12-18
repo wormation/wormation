@@ -22,6 +22,233 @@ const WRITER: Authority = Authority {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn temporal_table_writes_and_relative_range(pool: PgPool) {
+    let schema = column(
+        &pool,
+        &table(&pool, "Events").await,
+        "Event",
+        Kind::Int,
+        None,
+    )
+    .await;
+    let schema = column(&pool, &schema, "created_at", Kind::Timestamp, None).await;
+    let schema = column(&pool, &schema, "a_date_with_time", Kind::Datetime, None).await;
+    let schema = column(&pool, &schema, "day", Kind::Date, None).await;
+    let schema = column(&pool, &schema, "time", Kind::Time, None).await;
+    let schema = column(&pool, &schema, "note", Kind::Text, None).await;
+    let schema = column(&pool, &schema, "payload", Kind::Json, None).await;
+    let schema = column(&pool, &schema, "raw_clock", Kind::Text, None).await;
+    let table = schema.table.id;
+    let key = schema.columns[0].id;
+    let stamp = schema.columns[1].id;
+    let field = &schema.columns[1].key;
+    let local = schema.columns[2].id;
+    let day = schema.columns[3].id;
+    let time = schema.columns[4].id;
+    let note = schema.columns[5].id;
+    let payload = schema.columns[6].id;
+    let raw_clock = schema.columns[7].id;
+    let zone: wormation_expr::Tz = "Asia/Kathmandu".parse().unwrap();
+    let check_clocks = |row: &Value| {
+        let value = |index: usize| row[&schema.columns[index].key].as_str().unwrap();
+        assert!(value(1).ends_with('Z'));
+        // PostgreSQL trims trailing zeroes in fractional seconds.
+        let wall_time = value(1)
+            .parse::<chrono::DateTime<chrono::Utc>>()
+            .unwrap()
+            .with_timezone(&zone)
+            .naive_local();
+        assert_eq!(
+            value(2).parse::<chrono::NaiveDateTime>().unwrap(),
+            wall_time
+        );
+        assert_eq!(
+            value(3).parse::<chrono::NaiveDate>().unwrap(),
+            wall_time.date()
+        );
+        assert_eq!(
+            value(4).parse::<chrono::NaiveTime>().unwrap(),
+            wall_time.time()
+        );
+        assert_eq!(value(5), "$now");
+        assert_eq!(value(6), "{{ $now }}");
+        assert!(value(7).ends_with("+05:45"));
+        assert_eq!(
+            value(7).parse::<chrono::DateTime<chrono::Utc>>().unwrap(),
+            value(1).parse::<chrono::DateTime<chrono::Utc>>().unwrap()
+        );
+    };
+    let graph = |config| FlowDefinition {
+        nodes: vec![
+            node("start", "trigger.start", json!({})),
+            node("events", KIND, config),
+        ],
+        edges: vec![Edge::new("start", "events")],
+    };
+    let flow = super::save_subflow_test(&pool, &graph(json!({"tableId":table}))).await;
+    let settings = FlowSettings {
+        timezone: Some(wormation_db::retention::FlowTimezone::Fixed(zone)),
+        ..Default::default()
+    };
+    let run = async |config: Value, input: Value| {
+        let id = queue::enqueue(
+            &pool,
+            TENANT,
+            flow,
+            queue::Start {
+                settings: Some(&settings),
+                table_authority: WRITER,
+                ..queue::Start::new("manual", queue::RunMode::Manual)
+            },
+            &input,
+            Some(&graph(config)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let claim = queue::claim_next(&pool, "time-worker")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(claim.id, id);
+        let outcome = execute_parallel(&pool, claim).await;
+        let rows = queue::port_items(&pool, TENANT, id, "events", MAIN)
+            .await
+            .unwrap();
+        (outcome, rows)
+    };
+    let clocks = json!({
+        (key.to_string()):1, (stamp.to_string()):"{{ $now }}",
+        (local.to_string()):"{{ $now }}", (day.to_string()):"$now", (time.to_string()):"{{ now() }}",
+        (note.to_string()):"$now", (payload.to_string()):"{{ $json.literal }}",
+        (raw_clock.to_string()):"{{ $now }}"
+    });
+    let (outcome, created) = run(
+        json!({"operation":"create","tableId":table, "values":clocks}),
+        json!({"literal":"{{ $now }}"}),
+    )
+    .await;
+    assert_eq!(outcome, Outcome::Succeeded);
+    check_clocks(&created[0]);
+    let (outcome, changed) = run(
+        json!({"operation":"update","tableId":table, "rowId":created[0]["id"],
+            "revision":created[0]["revision"], "values":clocks}),
+        json!({"literal":"{{ $now }}"}),
+    )
+    .await;
+    assert_eq!(outcome, Outcome::Succeeded);
+    check_clocks(&changed[0]);
+    let (outcome, merged) = run(
+        json!({"operation":"upsert","tableId":table, "keys":[key], "values":clocks}),
+        json!({"literal":"{{ $now }}"}),
+    )
+    .await;
+    assert_eq!(outcome, Outcome::Succeeded);
+    check_clocks(&merged[0]);
+    assert_eq!(merged[0]["id"], created[0]["id"]);
+    assert_ne!(merged[0][field], created[0][field]);
+
+    // Both range endpoints can use a clock, even on repeated columns in
+    // different branches. The two ranges cover the whole day across midnight.
+    let (outcome, selected) = run(
+        json!({"tableId":table, "filters":{"combinator":"and", "children":[
+            {"column":note,"operator":"equal","value":"$now"},
+            {"column":local,"operator":"range","value":"2000-01-01T00:00:00","upper":"{{ $now }}"},
+            {"column":day,"operator":"range","value":"2000-01-01","upper":"$now"},
+            {"combinator":"or","children":[
+                {"column":time,"operator":"range","value":"00:00:00","upper":"{{ now() }}"},
+                {"column":time,"operator":"range","value":"$now","upper":"23:59:59.999999"}
+            ]}
+        ]}}),
+        json!({}),
+    )
+    .await;
+    assert_eq!(outcome, Outcome::Succeeded);
+    assert_eq!(selected, merged);
+    let (outcome, selected) = run(
+        json!({"tableId":table,"filters":[
+            {"column":local,"operator":"less","value":"$now"},
+            {"column":day,"operator":"range","value":"2000-01-01","upper":"{{ $now }}"}
+        ]}),
+        json!({}),
+    )
+    .await;
+    assert_eq!(outcome, Outcome::Succeeded);
+    assert_eq!(selected, merged);
+
+    for (source, input) in [
+        (
+            r#"{{ formatDate($now, "%Y-%m-%dT%H:%M:%S%.6fZ", "UTC") }}"#,
+            json!({}),
+        ),
+        ("{{ $json.date }}", json!({"date":merged[0][field]})),
+        ("{{ $json.date }}", json!({"date":"$now"})),
+        ("{{ $json.date }}", json!({"date":"{{ $now }}"})),
+        ("{{ '$now' }}", json!({})),
+        ("2026-12-18T12:00:00+01:00", json!({})),
+    ] {
+        let (outcome, _) = run(
+            json!({"operation":"create","tableId":table,"values":{(local.to_string()):source}}),
+            input,
+        )
+        .await;
+        assert!(
+            matches!(&outcome, Outcome::Failed(message) if message.contains("without an offset")),
+            "{source}: {outcome:?}"
+        );
+    }
+    assert_eq!(count(&pool, table).await, 1);
+    let (outcome, updated) = run(
+        json!({"operation":"update","tableId":table,
+        "rowId":"{{ $json.id }}","revision":"{{ $json.revision }}",
+        "values":{(stamp.to_string()):"{{ $now.sub(5, 'minutes') }}"}}),
+        merged[0].clone(),
+    )
+    .await;
+    assert_eq!(outcome, Outcome::Succeeded);
+    assert_ne!(created[0][field], updated[0][field]);
+    let upsert = json!({"operation":"upsert","tableId":table,"keys":[key],
+    "values":{
+        (key.to_string()):"{{ $json.number }}",
+        (stamp.to_string()):"{{ $json.stamp }}",
+        (local.to_string()):"{{ $json.stamp.toDateTimeString('America/New_York') }}",
+        (day.to_string()):"{{ toDateString($json.stamp, 'America/New_York') }}",
+        (time.to_string()):"{{ $json.stamp.toTimeString('America/New_York') }}"
+    }});
+    let (outcome, rows) = run(
+        upsert.clone(),
+        json!([
+            {"number":2,"stamp":"2001-01-01T01:00:00+01:00"},
+            {"number":3,"stamp":"2999-01-01T01:00:00+01:00"},
+            {"number":1,"stamp":updated[0][field]},
+        ]),
+    )
+    .await;
+    assert_eq!(outcome, Outcome::Succeeded);
+    assert_eq!(rows[0][field], "2001-01-01T00:00:00Z");
+    assert_eq!(rows[0][&schema.columns[2].key], "2000-12-31T19:00:00");
+    assert_eq!(rows[0][&schema.columns[3].key], "2000-12-31");
+    assert_eq!(rows[0][&schema.columns[4].key], "19:00:00");
+    assert_eq!(rows[2]["id"], created[0]["id"]);
+    let (outcome, _) = run(
+        upsert,
+        json!([
+            {"number":1,"stamp":"2001-01-01T00:00:00Z"},
+            {"number":4,"stamp":"2026-03-05T13:08:09.123456789Z"}
+        ]),
+    )
+    .await;
+    assert!(matches!(outcome, Outcome::Failed(message) if message.contains("six fractional")));
+    assert_eq!(count(&pool, table).await, 3);
+    let (outcome,selected) = run(json!({"tableId":table,"operation":"list","filters":[
+        {"column":stamp,"operator":"range","value":"{{ $now.sub(15, 'minutes') }}","upper":"{{ now() }}"}
+    ]}),json!({})).await;
+    assert_eq!(outcome, Outcome::Succeeded);
+    assert_eq!(selected, [rows[2].clone()]);
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn controlled_table_pages_resume_without_repeating_rows(pool: PgPool) {
     let pool = super::mapping::versioned_pool(pool).await;
     let schema = column(

@@ -23,6 +23,50 @@ with its first publication. Updating an existing flow writes a draft; use
 production controls. In MCP, use `publish_flow` with the reviewed version numbers.
 `activate_flow` can publish and enable a newly created flow on first activation.
 
+[[time-zones]]
+== Choose a time zone for a flow
+
+Open *Flow settings → Time zone*. New flows use *Use tenant default* and show
+the current IANA zone from xref:setup:team-access.adoc[Tenant profile].
+Flows created before this setting was available and imports without a time
+zone keep `UTC`. Select a city to fix the flow to that zone, or select `UTC`
+to keep UTC even if the tenant default changes. Choose *Apply settings* and
+save the draft.
+
+Schedule, Date & Time, xref:expressions.adoc[date expressions] and local
+Internal Table clocks use the flow zone. An explicit node or expression zone
+overrides it for that operation. The browser and worker location have no
+effect. Inheriting drafts and manual tests follow changes to the tenant default.
+
+*Publish* shows the effective zone and the next occurrence of each enabled
+schedule, including its offset. If only the tenant default changed, publishing
+creates a new version without a graph edit. If the zone changes during review,
+reopen *Publish* and check the new times. Reactivating a flow keeps its
+published zone. Queued and suspended executions and retries of the original
+snapshot keep the zone recorded at enqueue. Retrying with the saved flow
+uses the current draft. Restoring a version as a draft restores the choice
+to inherit or use a fixed zone. When two published versions have different
+recorded zones, *Version history* shows the change even if the graph is identical.
+
+An ordinary manual subflow call uses the child draft's zone. A call to a
+published flow uses that revision's zone. Extracting steps into a new subflow
+copies the parent's choice of tenant default or fixed zone. Inlining steps
+uses the parent flow's default. A package captures each member's
+zone on publication or installation in the receiving tenant. Seeding a new
+draft from the package restores each member's original preference.
+
+API clients can set `FlowSettings.timezone` to `tenant` or an IANA name.
+Omitting the field on update preserves the existing choice. For a publication
+review, send `publication_review: true` to `CompareVersions` and pass its
+`to_timezone` as `expected_timezone` to `PublishFlow`. In MCP, review the
+`published_timezone`, `effective_timezone` and schedules in `get_flow` and pass
+the reviewed `effective_timezone` as
+`expected_timezone` to `publish_flow`.
+
+On upgrade, apply the database migration and update all server replicas,
+workers and the Admin UI before selecting a non-UTC default. Older workers
+use UTC for operations without an explicit zone.
+
 == Shared drafts
 
 *Viewing* groups other users across tabs. Clean canvases follow saved drafts.

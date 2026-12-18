@@ -1,8 +1,9 @@
 import { pickedCompletion, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete'
 import { StreamLanguage } from '@codemirror/language'
 
-import type { ExpressionFunction } from '@/gen/wormation/v1/flow_pb'
+import type { DateFormat, ExpressionFunction } from '@/gen/wormation/v1/flow_pb'
 import type { DataField } from '../dataMapping'
+import { supportsFormat, type FormatMode } from './dateExpressions'
 import { MAX_EXPRESSION_BYTES } from './expressionValue'
 
 // Keep template text outside braces uncolored. Quotes and nested object
@@ -148,8 +149,42 @@ export function activeCall(prefix: string, functions: readonly ExpressionFunctio
   if (!call?.name) return
   const fn = functions.find((f) => f.name === call.name)
   if (!fn) return
-  const parameter = fn.parameters?.[call.index + Number(call.method)]
-  return { signature: call.method ? fn.methodSignature : fn.signature, parameter, argument: prefix.slice(call.start).trimStart() }
+  const index = call.index + Number(call.method)
+  const parameter = fn.parameters?.[index]
+  const formatMode: FormatMode | undefined = index === 1 && (fn.name === 'formatDate' || fn.name === 'parseDate') ? fn.name : undefined
+  return { signature: call.method ? fn.methodSignature : fn.signature, parameter, argument: prefix.slice(call.start).trimStart(), formatMode }
+}
+
+// Work only inside a single quoted format argument. Skip escaped percent
+// pairs before identifying a partial directive on either side of the cursor.
+export function dateFormatRange(text: string, pos: number, raw: boolean, functions: readonly ExpressionFunction[], formats: readonly DateFormat[]) {
+  const before = text.slice(0, pos)
+  const active = activeExpression(raw ? `{{${before}` : before)
+  if (!active) return
+  const call = activeCall(before.slice(raw ? 0 : active.start), functions)
+  if (!call?.formatMode) return
+  const mode = call.formatMode
+  const after = text.slice(pos)
+  if (!call.argument && /^\s*[,)]|^\s*$/u.test(after)) {
+    return { from: pos, to: pos, typed: '', quote: false, mode, start: pos, end: pos }
+  }
+  if (!active.quote || !call.argument.startsWith(active.quote)) return
+  const body = call.argument.slice(1)
+  if (body.replace(/\\./gu, '').includes(active.quote)) return
+  const typed = body.replace(/%%/gu, '  ').match(/%[-_0#:.369]*[a-zA-Z+]?$/u)?.[0] ?? ''
+  const from = pos - typed.length
+  // A pasted code may be unknown to this server, or use a padding modifier
+  // that's illustrated only for %d. Replace its suffix too, but never consume
+  // the separator before the next code.
+  const code = formats.find(f => !f.pattern && text.startsWith(f.code, from))?.code
+    ?? text.slice(from).match(/^%[-_0#:.369]*[a-zA-Z+]/u)?.[0]
+  let end = pos
+  while (end < text.length && text[end] !== active.quote) {
+    if (text[end] === '\\') end++
+    end++
+  }
+  // An unfinished quote has no reliable right boundary for replacing a pattern.
+  return { from, to: code ? from + code.length : pos, typed, quote: true, mode, start: pos - body.length, end: end < text.length ? end : pos }
 }
 
 export function expressionCompletion(
@@ -159,6 +194,7 @@ export function expressionCompletion(
   nodes: readonly { value: string; label: string }[],
   raw = false,
   transform = false,
+  formats: readonly DateFormat[] = [],
 ): CompletionResult | null {
   if (context.pos > MAX_EXPRESSION_BYTES) return null
   const text = context.state.sliceDoc(0, context.pos)
@@ -167,6 +203,19 @@ export function expressionCompletion(
   const offset = raw ? 0 : active.start
   const prefix = text.slice(offset)
   const call = activeCall(prefix, functions)
+  if (call?.formatMode && formats.length) {
+    const range = dateFormatRange(context.state.doc.toString(), context.pos, raw, functions, formats)
+    if (range && (range.typed || context.explicit)) {
+      const { from, to, typed, quote, mode } = range
+      return {
+        from, to, filter: false,
+        options: formats.filter(f => supportsFormat(f, mode) && f.code.startsWith(typed)
+          && (f.pattern ? range.start === range.end : quote))
+          .map(f => ({ label: f.code, detail: `${f.meaning} → ${f.example}`, type: 'constant',
+            apply: quote ? f.code : JSON.stringify(f.code) })),
+      }
+    }
+  }
   if (call?.parameter?.choices.length && /^["']?\w*$/u.test(call.argument)) {
     const typed = call.argument.replace(/^["']/u, '')
     const after = context.state.sliceDoc(context.pos)
@@ -209,11 +258,12 @@ export function expressionCompletion(
     const closing = /^"?\]/u.exec(after)
     const parentType = fields.find(({ path }) => path === parent)?.type
       ?? (parent === '$json' || parent === '$run.input' ? 'object' : '')
-    const methods = suffix.startsWith('.') ? availableFunctions.filter(({ name, group }) => {
+    const methods = suffix.startsWith('.') ? availableFunctions.filter(({ name, group, parameters }) => {
       return name.toLowerCase().startsWith(typed) && (group === 'Types' || name === 'length'
         || (parentType === 'array' && (group === 'Arrays' || ['slice', 'min', 'max'].includes(name)))
         || (parentType === 'object' && group === 'Objects')
         || (parentType === 'string' && ['Text', 'Dates'].includes(group))
+        || (!parentType && group === 'Dates' && parameters[0]?.label === 'date')
         || (parentType === 'number' && group === 'Numbers'))
     }).map((fn) => functionCompletion(fn, true, '.')) : []
     return {

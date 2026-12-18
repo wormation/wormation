@@ -4,6 +4,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { create, toBinary } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import { ChatResponseSchema, GetAssistantSettingsResponseSchema } from '../src/gen/wormation/v1/assistant_pb'
+import { ListExpressionFunctionsResponseSchema } from '../src/gen/wormation/v1/flow_pb'
 import { grpcError, grpcSuccess } from './grpc'
 
 const flowName = 'Browser smoke flow'
@@ -479,6 +480,119 @@ test('expression assistant previews and inserts only the active placeholder', as
   await expect(editor).toHaveText('Since {{ $now.sub(15, "minutes") }} UTC')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(inline).toHaveText('Since {{ $now }} UTC')
+})
+
+test('Edit Fields previews and runs $now with the saved flow offset', async ({ page }) => {
+  await openCutoff(page)
+  await page.getByRole('group', { name: 'cutoff value mode' }).getByRole('button', { name: 'Expression', exact: true }).click()
+  await page.locator('.cm-content').first().fill('{{ $now }}')
+  await page.getByRole('button', { name: 'Flow settings', exact: true }).click()
+  await page.locator('#flow-timezone').click()
+  await page.getByLabel('Search time zones').fill('Berlin')
+  await page.getByRole('option', { name: 'Europe/Berlin' }).click()
+  await page.getByRole('button', { name: 'Apply settings' }).click()
+  await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
+  await page.reload()
+  await node(page, 'Edit Fields').locator('.node-tile').dblclick()
+  await page.getByRole('button', { name: 'Expand expression and preview' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit expression' })
+  await expect(dialog.getByText('Flow default: Europe/Berlin')).toBeVisible()
+  await expect(dialog.locator('pre')).toHaveText(/\+0[12]:00"$/)
+  await dialog.locator('.cm-content').fill('{{ $now.toIso() }}')
+  await expect(dialog.locator('pre')).toHaveText(/\+00:00"$/)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'Execute', exact: true }).click()
+  await page.getByRole('tab', { name: 'Output', exact: true }).click()
+  await expect(page.getByRole('cell', { name: /\+0[12]:00$/ })).toBeVisible()
+})
+
+test('date string helpers complete on clocks and unsampled fields and run in the selected zone', async ({ page }) => {
+  await openCutoff(page)
+  await page.getByRole('group', { name: 'cutoff value mode' }).getByRole('button', { name: 'Expression', exact: true }).click()
+  await page.getByRole('button', { name: 'Expand expression and preview' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit expression' })
+  const editor = dialog.locator('.cm-content')
+  async function complete(prefix: string) {
+    await editor.fill(`{{ ${prefix} }}`)
+    await editor.press('End')
+    for (let i = 0; i < 3; i++) await editor.press('ArrowLeft')
+    await editor.press('Control+Space')
+  }
+  await complete('$now.to')
+  for (const name of ['toDateString', 'toTimeString', 'toDateTimeString']) {
+    await expect(dialog.getByRole('option', { name: new RegExp(`^${name}`) })).toBeVisible()
+  }
+  await dialog.getByRole('option', { name: /^toTimeString/ }).click()
+  await expect(editor).toHaveText('{{ $now.toTimeString() }}')
+  await expect(dialog.locator('pre')).toHaveText(/^"\d{2}:\d{2}:\d{2}"$/)
+
+  const timestamp = '2026-07-01T22:30:45.999999Z'
+  const expected = '2026-07-02T00:30:45'
+  await editor.fill(`{{ toDateTimeString("${timestamp}", "Europe/Berlin") }}`)
+  await expect(dialog.locator('pre')).toHaveText(JSON.stringify(expected))
+  await complete('$json.created_at.toDateT')
+  await dialog.getByRole('option', { name: /^toDateTimeString/ }).click()
+  await editor.pressSequentially('"Europe/Berlin"')
+  await expect(editor).toHaveText('{{ $json.created_at.toDateTimeString("Europe/Berlin") }}')
+  await dialog.getByRole('button', { name: 'Apply expression' }).click()
+  await page.getByRole('button', { name: 'Run input', exact: true }).click()
+  const input = page.getByRole('dialog', { name: 'Run input' })
+  await input.getByLabel('Run input JSON').fill(JSON.stringify({ created_at: timestamp }))
+  await input.getByRole('button', { name: 'Execute', exact: true }).click()
+  await page.getByRole('tab', { name: 'Output', exact: true }).click()
+  await expect(page.getByRole('cell', { name: expected, exact: true })).toBeVisible()
+})
+
+test('date format discovery and completion without assistant or samples', async ({ page }) => {
+  await openCutoff(page)
+  await page.getByRole('group', { name: 'cutoff value mode' }).getByRole('button', { name: 'Expression', exact: true }).click()
+  const inline = page.locator('.cm-content').first()
+  await inline.fill(`{{ $now.formatDate('%Y-', 'UTC') }}`)
+  await inline.press('Home')
+  for (let i = 0; i < `{{ $now.formatDate('%Y-`.length; i++) await inline.press('ArrowRight')
+  await inline.pressSequentially('%')
+  await page.getByRole('option', { name: /^%mMonth|^%m\s+Month/u }).click()
+  await expect(inline).toHaveText(`{{ $now.formatDate('%Y-%m', 'UTC') }}`)
+  await inline.press('F1')
+  const help = page.getByRole('region', { name: 'Expression help' })
+  await expect(help.getByRole('button', { name: 'Format codes' })).toHaveAttribute('aria-pressed', 'true')
+  await help.getByRole('searchbox').fill('microseconds')
+  await help.getByRole('button', { name: 'Insert %FT%T%.6f%:z' }).press('Enter')
+  await expect(inline).toHaveText(`{{ $now.formatDate('%FT%T%.6f%:z', 'UTC') }}`)
+  await page.getByRole('button', { name: 'Expand expression and preview' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit expression' })
+  await dialog.locator('.cm-content').fill('{{ formatDate($now, "YYYY-MM-DD") }}')
+  await expect(dialog.getByText(/literal date tokens/)).toBeVisible()
+  await expect(dialog.locator('pre')).toHaveText('"YYYY-MM-DD"')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(inline).toHaveText(`{{ $now.formatDate('%FT%T%.6f%:z', 'UTC') }}`)
+})
+
+test('date format help keeps editing available with an older function catalog', async ({ page }) => {
+  await openCutoff(page)
+  const catalog = create(ListExpressionFunctionsResponseSchema, {
+    functions: [{ name: 'formatDate', signature: 'formatDate(date, format, timezone?)', group: 'Dates' }],
+  })
+  await page.route('**/ListExpressionFunctions', route => grpcSuccess(route, toBinary(ListExpressionFunctionsResponseSchema, catalog)))
+  await page.getByRole('group', { name: 'cutoff value mode' }).getByRole('button', { name: 'Expression', exact: true }).click()
+  const inline = page.locator('.cm-content').first()
+  await inline.fill('{{ formatDate($now, "%F") }}')
+  await inline.press('End')
+  for (let i = 0; i < '") }}'.length; i++) await inline.press('ArrowLeft')
+  await page.getByRole('button', { name: 'Format codes' }).click()
+  const help = page.getByRole('region', { name: 'Expression help' })
+  await expect(help).toContainText('Format codes are unavailable on this server.')
+  await expect(help.getByRole('link', { name: 'Chrono reference' })).toBeVisible()
+  await help.getByRole('button', { name: 'Date & time' }).click()
+  await expect(help).toContainText('formatDate($now, "%Y-%m-%dT%H:%M:%S")')
+  await help.getByRole('button', { name: 'Date and time zone' }).click()
+  await page.getByRole('option', { name: 'UTC', exact: true }).click()
+  await expect(help).toContainText('formatDate($now, "%Y-%m-%dT%H:%M:%S", "UTC")')
+  await expect(help).not.toContainText('toDateTimeString')
+  await help.getByRole('button', { name: 'Close help' }).click()
+  await inline.pressSequentially(' %T')
+  await expect(inline).toHaveText('{{ formatDate($now, "%F %T") }}')
 })
 
 test('expression help without a sample, catalog retry and unit completion', async ({ page }) => {

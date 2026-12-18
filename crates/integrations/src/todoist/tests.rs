@@ -51,6 +51,7 @@ async fn run(
             config,
             inputs: PortItems::from([(MAIN.into(), vec![item])]),
             run: RunInfo {
+                timezone: Default::default(),
                 run_id: "todoist-fixture",
                 tenant_id: None,
                 manual: true,

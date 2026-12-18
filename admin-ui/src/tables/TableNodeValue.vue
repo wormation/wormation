@@ -1,14 +1,19 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import ColumnExpression from '@/flow/fields/ColumnExpression.vue'
+import { isBareClock, tableTarget } from '@/flow/fields/dateExpressions'
 import type { InternalColumnSpec } from '@/gen/wormation/v1/table_pb'
 import TableValueInput from '@/tables/TableValueInput.vue'
 import { controlValue, encodeValue, Kind, selectOptions } from '@/tables/values'
 
-const props = defineProps<{ spec: InternalColumnSpec; label: string; value: unknown; required?: boolean; readonly?: boolean; filter?: boolean }>()
+const props = defineProps<{ spec: InternalColumnSpec; label: string; value: unknown; required?: boolean; readonly?: boolean; filter?: { nodeId: string; runId?: string } }>()
 const emit = defineEmits<{ change: [value: unknown] }>()
 const expression = ref(false)
+const target = computed(() => tableTarget(props.spec.kind))
+const startNow = ref(false)
 const raw = ref('')
 const error = ref('')
 const archived = computed(() => !props.filter && !expression.value && props.spec.kind === Kind.SINGLE_SELECT
@@ -16,7 +21,7 @@ const archived = computed(() => !props.filter && !expression.value && props.spec
 
 watch(() => props.value, (value) => {
   if (props.required && value === undefined) return
-  expression.value = typeof value === 'string' && value.includes('{{')
+  expression.value = typeof value === 'string' && (value.includes('{{') || isBareClock(value, target.value))
   raw.value = expression.value && typeof value === 'string'
     ? value : controlValue(value === undefined ? undefined : JSON.stringify(value), props.spec.kind)
 }, { immediate: true })
@@ -32,11 +37,12 @@ function setExpression(event: Event) {
 }
 
 function change(value: string) {
+  startNow.value = false
   raw.value = value
   error.value = ''
   try {
     if (expression.value) {
-      if (props.required && !value.includes('{{')) throw new Error('Enter an expression inside {{ and }}.')
+      if (props.required && !value.includes('{{') && !isBareClock(value, target.value)) throw new Error('Enter an expression inside {{ and }}.')
       emit('change', value)
     } else {
       const literal: unknown = JSON.parse(encodeValue(value, props.spec.kind))
@@ -64,8 +70,23 @@ function change(value: string) {
       >
       Expression
     </label>
+    <div
+      v-if="filter && target && expression"
+      class="flex min-w-0 flex-wrap items-start gap-1"
+    >
+      <ColumnExpression
+        :node-id="filter.nodeId"
+        :run-id="filter.runId"
+        :model-value="raw"
+        :readonly="readonly"
+        :target="target"
+        :label="label"
+        :start-now="startNow"
+        @update:model-value="change"
+      />
+    </div>
     <Input
-      v-if="expression"
+      v-else-if="expression"
       :model-value="raw"
       :aria-label="label"
       :disabled="readonly"
@@ -78,10 +99,19 @@ function change(value: string) {
       :spec="spec"
       :label="label"
       :disabled="readonly"
-      :filter="filter"
+      :filter="!!filter"
       :link-label="required ? label : undefined"
       @update:model-value="change"
     />
+    <Button
+      v-if="filter && target && !readonly && !expression && !raw"
+      type="button"
+      size="sm"
+      variant="outline"
+      @click="startNow = true; expression = true"
+    >
+      Use current time
+    </Button>
     <p
       v-if="error || archived"
       role="alert"

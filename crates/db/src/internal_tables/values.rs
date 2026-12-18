@@ -31,6 +31,21 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Only for a standalone expression clock. Supplied values always go
+    /// through `validate_temporal` unchanged, including explicit offsets.
+    pub fn clock_value(self, instant: DateTime<Utc>, zone: wormation_expr::Tz) -> Option<Value> {
+        let now = wormation_expr::clock_instant(instant);
+        let local = now.with_timezone(&zone);
+        let text = match self {
+            Self::Timestamp => now.to_rfc3339(),
+            Self::Datetime => local.format("%FT%T%.f").to_string(),
+            Self::Date => local.date_naive().to_string(),
+            Self::Time => local.format("%T%.f").to_string(),
+            _ => return None,
+        };
+        Some(Value::String(text))
+    }
+
     pub fn is_text(self) -> bool {
         matches!(self, Self::Text | Self::Varchar)
     }
@@ -96,13 +111,6 @@ pub(super) fn filter_value(column: &Column, input: &Value) -> Result<String> {
 fn typed_value(column: &Column, input: &Value, filter: bool) -> Result<String> {
     let error = |reason: &str| Error::Invalid(format!("{}: {reason}", column.name));
     let string = || input.as_str().ok_or_else(|| error("expected a string"));
-    let parse_temporal = |valid: bool, format: &str| {
-        if valid {
-            string().map(str::to_owned)
-        } else {
-            Err(error(format))
-        }
-    };
     match column.kind {
         Kind::Int => input
             .as_i64()
@@ -171,37 +179,9 @@ fn typed_value(column: &Column, input: &Value, filter: bool) -> Result<String> {
             }
             Ok(input.to_string())
         }
-        Kind::Date => {
-            let value = string()?;
-            parse_temporal(valid_date(value), "expected an ISO date (YYYY-MM-DD)")
+        Kind::Date | Kind::Datetime | Kind::Timestamp | Kind::Time => {
+            validate_temporal(column.kind, input).map_err(error)
         }
-        Kind::Datetime => {
-            let value = string()?;
-            parse_temporal(
-                value
-                    .split_once('T')
-                    .is_some_and(|(date, time)| valid_date(date) && valid_time(time))
-                    && value.parse::<NaiveDateTime>().is_ok(),
-                "expected a local ISO date and time with no offset",
-            )
-        }
-        Kind::Timestamp => {
-            let value = string()?;
-            let parsed = DateTime::parse_from_rfc3339(value)
-                .ok()
-                .filter(|value| microsecond_precision(value.time()))
-                .filter(|_| value.get(..10).is_some_and(valid_date))
-                .ok_or_else(|| {
-                    error("expected an RFC 3339 timestamp with an offset and microsecond precision")
-                })?;
-            Ok(parsed
-                .with_timezone(&Utc)
-                .to_rfc3339_opts(SecondsFormat::AutoSi, true))
-        }
-        Kind::Time => parse_temporal(
-            valid_time(string()?),
-            "expected a local time with no offset",
-        ),
         Kind::Money => {
             let value = string()?;
             if !valid_money(value) {
@@ -218,6 +198,123 @@ fn typed_value(column: &Column, input: &Value, filter: bool) -> Result<String> {
     }
 }
 
+/// Same normalization for table writes, filters and read-only expression previews.
+pub fn validate_temporal(kind: Kind, input: &Value) -> std::result::Result<String, &'static str> {
+    let value = input.as_str().ok_or("Expected a date or time string.")?;
+    match kind {
+        Kind::Date => valid_date(value)
+            .then(|| value.to_owned())
+            .ok_or("Use an ISO date, e.g. 2026-12-18."),
+        Kind::Datetime => {
+            const INVALID: &str =
+                "Use a local date and time without an offset, e.g. 2026-12-18T12:00:00.";
+            let (date, time) = value.split_once('T').ok_or(INVALID)?;
+            if !valid_date(date) || value.parse::<NaiveDateTime>().is_err() {
+                return Err(INVALID);
+            }
+            check_local_time(time, INVALID)?;
+            Ok(value.to_owned())
+        }
+        Kind::Time => {
+            check_local_time(value, "Use a local time without an offset, e.g. 12:00:00.")?;
+            Ok(value.to_owned())
+        }
+        Kind::Timestamp => {
+            const INVALID: &str = "Use an RFC 3339 timestamp, e.g. 2026-12-18T11:00:00Z.";
+            if !value.get(..10).is_some_and(valid_date) {
+                return Err(INVALID);
+            }
+            let parsed = DateTime::parse_from_rfc3339(value).map_err(|_| {
+                if value.parse::<NaiveDateTime>().is_ok() {
+                    "Include Z or an offset, e.g. 2026-12-18T12:00:00+01:00."
+                } else {
+                    INVALID
+                }
+            })?;
+            if parsed.time().nanosecond() >= 1_000_000_000 {
+                return Err(INVALID);
+            }
+            // Chrono ignores fractional digits beyond nanoseconds. Inspect the
+            // original fraction too, so no nonzero digit is silently lost.
+            if !parsed.time().nanosecond().is_multiple_of(1000)
+                || value.split_once('.').is_some_and(|(_, tail)| {
+                    tail.bytes()
+                        .take_while(u8::is_ascii_digit)
+                        .skip(6)
+                        .any(|b| b != b'0')
+                })
+            {
+                return Err("Use up to six fractional digits, e.g. 2026-12-18T11:00:00.123456Z.");
+            }
+            Ok(parsed
+                .with_timezone(&Utc)
+                .to_rfc3339_opts(SecondsFormat::AutoSi, true))
+        }
+        _ => Err("Expected a temporal column."),
+    }
+}
+
+#[test]
+fn clock_fits_each_column_without_rounding_across_midnight() {
+    let instant = "2026-12-18T23:59:59.999999999Z".parse().unwrap();
+    for (kind, expected) in [
+        (Kind::Timestamp, "2026-12-18T23:59:59.999999+00:00"),
+        (Kind::Datetime, "2026-12-18T23:59:59.999999"),
+        (Kind::Date, "2026-12-18"),
+        (Kind::Time, "23:59:59.999999"),
+    ] {
+        let value = kind.clock_value(instant, wormation_expr::Tz::UTC).unwrap();
+        assert_eq!(value, expected);
+        assert!(validate_temporal(kind, &value).is_ok());
+    }
+    assert!(
+        Kind::Text
+            .clock_value(instant, wormation_expr::Tz::UTC)
+            .is_none()
+    );
+    assert!(
+        Kind::Json
+            .clock_value(instant, wormation_expr::Tz::UTC)
+            .is_none()
+    );
+}
+
+#[test]
+fn temporal_values_and_safe_diagnostics() {
+    let check = |kind, s: &str| validate_temporal(kind, &Value::from(s));
+    for (kind, s) in [
+        (Kind::Time, "00:59:59"),
+        (Kind::Date, "2026-12-19"),
+        (Kind::Datetime, "2026-12-19T00:59:59"),
+    ] {
+        assert_eq!(check(kind, s).unwrap(), s);
+        assert!(check(kind, "2026-12-18T23:59:59Z").is_err());
+        if kind != Kind::Date {
+            assert!(
+                check(kind, &format!("{s}.1234567"))
+                    .unwrap_err()
+                    .contains("six fractional")
+            );
+            assert_eq!(
+                check(kind, &format!("{s}.123456")).unwrap(),
+                format!("{s}.123456")
+            );
+        }
+    }
+    assert_eq!(
+        check(Kind::Timestamp, "2026-12-19T00:59:59.123456000+01:00").unwrap(),
+        "2026-12-18T23:59:59.123456Z"
+    );
+    for (s, hint) in [
+        ("2026-12-18T11:00:00", "Include Z"),
+        ("2026-02-30T00:00:00Z", "RFC 3339"),
+        ("2026-12-18T11:00:00.123456789Z", "six fractional"),
+        ("2026-12-18T11:00:00.0000000001Z", "six fractional"),
+    ] {
+        assert!(check(Kind::Timestamp, s).unwrap_err().contains(hint));
+    }
+}
+
 fn valid_date(value: &str) -> bool {
     value.len() == 10
         && !value.starts_with("0000")
@@ -225,18 +322,21 @@ fn valid_date(value: &str) -> bool {
             .is_ok_and(|date| date.format("%Y-%m-%d").to_string() == value)
 }
 
-fn valid_time(value: &str) -> bool {
-    value.as_bytes().get(2) == Some(&b':')
-        && value
+fn check_local_time(value: &str, invalid: &'static str) -> std::result::Result<(), &'static str> {
+    let time = NaiveTime::parse_from_str(value, "%H:%M")
+        .or_else(|_| NaiveTime::parse_from_str(value, "%H:%M:%S%.f"))
+        .map_err(|_| invalid)?;
+    if value.as_bytes().get(2) != Some(&b':') || time.nanosecond() >= 1_000_000_000 {
+        return Err(invalid);
+    }
+    if !time.nanosecond().is_multiple_of(1000)
+        || value
             .split_once('.')
-            .is_none_or(|(_, fraction)| fraction.len() <= 6)
-        && (NaiveTime::parse_from_str(value, "%H:%M")
-            .or_else(|_| NaiveTime::parse_from_str(value, "%H:%M:%S%.f")))
-        .is_ok_and(microsecond_precision)
-}
-
-fn microsecond_precision(time: NaiveTime) -> bool {
-    time.nanosecond() < 1_000_000_000 && time.nanosecond().is_multiple_of(1000)
+            .is_some_and(|(_, fraction)| fraction.len() > 6)
+    {
+        return Err("Use up to six fractional digits for local time, e.g. 12:00:00.123456.");
+    }
+    Ok(())
 }
 
 fn valid_money(value: &str) -> bool {

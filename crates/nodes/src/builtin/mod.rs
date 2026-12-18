@@ -178,6 +178,7 @@ pub(crate) mod test_support {
             config,
             inputs,
             run: RunInfo {
+                timezone: chrono_tz::UTC,
                 tenant_id: None,
                 run_id: "run",
                 manual: true,

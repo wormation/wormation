@@ -30,7 +30,8 @@ pub async fn own(
     key: Uuid,
 ) -> Result<()> {
     sqlx::query(
-        "UPDATE flows SET package_name = $3, package_release_id = $4, package_member_key = $5
+        "UPDATE flows SET package_name = $3, package_release_id = $4, package_member_key = $5,
+                 settings = CASE WHEN $4 IS NULL THEN settings ELSE wormation_run_settings(tenant_id,settings) END
                  WHERE tenant_id = $1 AND id = $2 AND package_name IS NULL",
     )
     .bind(tenant)
@@ -40,6 +41,20 @@ pub async fn own(
     .bind(key)
     .execute(&mut **tx)
     .await?;
+    if release.is_some() {
+        // The release row is the immutable execution snapshot. Keep the
+        // authored settings in its version so seeding a new draft can inherit.
+        sqlx::query(
+            "UPDATE flow_versions v SET published_timezone=coalesce(f.settings->>'timezone','UTC')
+             FROM flows f WHERE f.tenant_id=$1 AND f.id=$2 AND f.package_release_id=$3
+             AND v.tenant_id=f.tenant_id AND v.flow_id=f.id AND v.version=f.draft_version",
+        )
+        .bind(tenant)
+        .bind(flow)
+        .bind(release)
+        .execute(&mut **tx)
+        .await?;
+    }
     Ok(())
 }
 
@@ -164,7 +179,7 @@ pub async fn enqueue_node_test(
         "INSERT INTO runs (tenant_id, flow_id, trigger, mode, input, definition, trigger_node,
                            settings, data_policy, variables, stop_node, stop_before_target, trace_detail,
                             package_node_source, package_node_upstream, internal_table_access, internal_table_actor)
-         SELECT f.tenant_id, f.id, 'subflow', 'manual', $3, $4, $5, f.settings, 'full',
+         SELECT f.tenant_id, f.id, 'subflow', 'manual', $3, $4, $5, wormation_run_settings(f.tenant_id,f.settings), 'full',
                  rustmation_package_variables(f.tenant_id, f.package_release_id, f.settings), $6, $7, $8, $9, $10, $12, $13
          FROM flows f
          WHERE f.tenant_id = $1 AND f.id = $2 AND f.package_name = $11 AND f.package_release_id IS NOT NULL

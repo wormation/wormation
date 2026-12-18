@@ -1092,6 +1092,31 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         json!({"id":child["id"],"draft_version":child["draft_version"]}),
     )
     .await;
+    sqlx::query("UPDATE tenants SET timezone='Europe/Berlin' WHERE id=$1")
+        .bind(owner.tenant_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let review = discover("get_flow", json!({"id":child["id"]})).await;
+    assert_eq!(review["settings"]["timezone"], "tenant");
+    assert_eq!(review["published_timezone"], "UTC");
+    assert_eq!(review["effective_timezone"], "Europe/Berlin");
+    let preview = discover("preview_mapping", json!({
+        "timezone": "tenant",
+        "config": {"version":2, "rules":[{"expr":"{{ $json.date.toDateString() }}","to":["day"]}]},
+        "rows":[{"date":"2026-07-01T22:30:45Z"}]
+    })).await;
+    assert_eq!(preview["rows"][0]["value"]["day"], "2026-07-02");
+    let published = discover("publish_flow", json!({
+        "id": child["id"], "draft_version": child["draft_version"],
+        "published_version": child["draft_version"], "expected_timezone": review["effective_timezone"]
+    })).await;
+    assert_eq!(published["published_version"], 2);
+    sqlx::query("UPDATE tenants SET timezone='UTC' WHERE id=$1")
+        .bind(owner.tenant_id)
+        .execute(&pool)
+        .await
+        .unwrap();
     let contracts = read("wormation://context/subflows".into()).await;
     assert_eq!(contracts["subflows"][0]["id"], child["id"]);
     assert_eq!(

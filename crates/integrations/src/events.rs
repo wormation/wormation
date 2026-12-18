@@ -663,6 +663,7 @@ mod tests {
             config: &config,
             inputs: Default::default(),
             run: RunInfo {
+                timezone: Default::default(),
                 run_id: "run",
                 tenant_id: None,
                 manual,

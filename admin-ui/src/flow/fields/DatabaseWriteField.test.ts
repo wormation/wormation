@@ -15,8 +15,17 @@ vi.mock('./mapping', async importOriginal => ({
   ...await importOriginal<typeof import('./mapping')>(),
   tableFields: vi.fn(),
 }))
+afterEach(() => {
+  vi.useRealTimers()
+  vi.clearAllMocks()
+})
 enableAutoUnmount(afterEach)
-afterEach(() => vi.clearAllMocks())
+
+// CodeMirror measures text on the next frame. jsdom has no Range.getClientRects;
+// exercise editor transactions here and leave layout to the Chromium tests.
+function deferEditorLayout() {
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+}
 
 const target = { credential: 'test', namespace: 'shop', relation: 'customers' }
 const columns: Field[] = [
@@ -39,6 +48,7 @@ function editor(initial: Config, driver = 'integration.postgres') {
 }
 
 test('column expressions render highlighted tokens in the shared editor', async () => {
+  deferEditorLayout()
   const wrapper = mount(DatabaseWriteField, {
     props: { nodeId: 'write', config: { operation: 'insert', writeFields: [{ column: 'id', expression: '{{ $json.id }}' }] } },
   })
@@ -46,6 +56,45 @@ test('column expressions render highlighted tokens in the shared editor', async 
   await flushPromises()
   expect(wrapper.get('.cm-content').text()).toContain('$json.id')
   expect(wrapper.findAll('.cm-line span').some(token => token.text().includes('$json'))).toBe(true)
+})
+
+test('a discovered zoned PostgreSQL column gets an explicit clock shortcut, preserving existing mappings', async () => {
+  deferEditorLayout()
+  vi.mocked(tableFields).mockResolvedValue([
+    ...columns, { path: ['event'], type: 'timestamp(6) with time zone' }, { path: ['other'], type: 'timestamptz' },
+  ])
+  const initial = { ...target, operation: 'insert', writeFields: [
+    { column: 'event', literal: '' }, { column: 'created', literal: '' }, { column: 'other', expression: '{{ $json.other }}' },
+  ] }
+  const wrapper = mount(DatabaseWriteField, {
+    props: { nodeId: 'write', driver: 'integration.postgres', config: initial,
+      onChange: (config: Config) => { void wrapper.setProps({ config }) } },
+  })
+  await vi.dynamicImportSettled()
+  await flushPromises()
+  expect(wrapper.emitted('change')).toBeUndefined()
+  const shortcuts = wrapper.findAll('button').filter(b => b.text() === 'Use current time')
+  expect(shortcuts).toHaveLength(1)
+  await shortcuts[0]?.trigger('click')
+  await vi.dynamicImportSettled()
+  await flushPromises()
+  expect(wrapper.props('config').writeFields).toEqual([
+    { column: 'event', expression: '{{ $now }}' }, ...initial.writeFields.slice(1),
+  ])
+  expect(wrapper.text()).not.toContain('Use current time')
+  await wrapper.get('[aria-label="Value type for event"]').setValue('null')
+  expect(wrapper.text()).not.toContain('Use current time')
+  expect(wrapper.props('config').writeFields).toContainEqual({ column: 'event', literal: null })
+  await wrapper.get('[aria-label="Value type for event"]').setValue('omit')
+  expect(wrapper.props('config').writeFields).toEqual(initial.writeFields.slice(1))
+  vi.mocked(tableFields).mockResolvedValue([{ path: ['created'], type: 'timestamptz' }])
+  await wrapper.setProps({ config: { ...wrapper.props('config'), relation: 'events' } })
+  await flushPromises()
+  expect(wrapper.text()).toContain('Use current time')
+  await wrapper.setProps({ driver: 'integration.mysql' })
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('Use current time')
+  expect(wrapper.props('config').writeFields).toEqual(initial.writeFields.slice(1))
 })
 
 test.each([undefined, '{}', ' {  } ', ''])('defaults empty writes (%j) to Fields and allows explicit JSON editing', async values => {

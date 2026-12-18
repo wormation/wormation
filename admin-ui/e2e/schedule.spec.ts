@@ -56,7 +56,7 @@ test('dismiss a failed search without changing Date & Time', async ({ page }) =>
   await input.fill('not a real city')
   await expect(page.getByText('No matching time zones.')).toBeVisible()
   await input.press('Escape')
-  await expect(page.locator('#clock-timezone')).toHaveText('UTC')
+  await expect(page.locator('#clock-timezone')).toHaveText('Use flow default (UTC)')
   await choose(page, 'new york', 'America/New_York')
 })
 

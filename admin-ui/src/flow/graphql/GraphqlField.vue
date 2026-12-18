@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEditorTimezone } from '../timezone'
 import { computed, inject, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import type { GraphQLSchema } from 'graphql'
 import { Maximize2, Play, RefreshCw } from '@lucide/vue'
@@ -15,6 +16,7 @@ import SchemaExplorer from './SchemaExplorer.vue'
 import CodePane from './CodePane.vue'
 
 const props = defineProps<{ endpoint: string; credential?: string; parameters?: unknown; nodeId: string; runId?: string }>()
+const timezone = useEditorTimezone()
 const body = defineModel<string>({ required: true })
 const context = inject(mappingContext, undefined)
 const auth = useAuthStore()
@@ -73,7 +75,7 @@ watch(open, visible => {
   draft.value = visible ? body.value : ''
   if (visible && !schema.value && !schemaError.value) void load()
 }, { flush: 'sync' })
-watch(draft, () => {
+watch([draft, timezone], () => {
   preview?.abort()
   sample.value = ''
 })
@@ -85,6 +87,7 @@ async function useInput() {
   runError.value = ''
   try {
     const result = await flowClient.previewExpression({
+      timezone: timezone.value.preference,
       runId: props.runId, nodeId: props.nodeId, expression: draft.value,
     }, { signal })
     const value: unknown = JSON.parse(result.resultJson)
@@ -241,6 +244,12 @@ async function send() {
             >
               Resolve with first input
             </Button>
+            <p
+              v-if="runId"
+              class="text-xs text-muted-foreground"
+            >
+              {{ timezone.source }}: {{ timezone.effective }}
+            </p>
             <CodePane
               v-model="sample"
               label="Test request"

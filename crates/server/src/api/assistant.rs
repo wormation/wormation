@@ -155,8 +155,12 @@ fn settings(row: jobs::Settings) -> pb::AssistantSettings {
     }
 }
 
-fn snapshot_hash(name: &str, draft: &FlowDefinition) -> sha2::digest::Output<Sha256> {
-    Sha256::digest(serde_json::to_vec(&(name, draft)).expect("flow serializes"))
+fn snapshot_hash(
+    name: &str,
+    draft: &FlowDefinition,
+    timezone: wormation_expr::Tz,
+) -> sha2::digest::Output<Sha256> {
+    Sha256::digest(serde_json::to_vec(&(name, draft, timezone)).expect("flow serializes"))
 }
 
 fn proposed_draft(
@@ -164,8 +168,9 @@ fn proposed_draft(
     mut base: pb::Flow,
     draft: &FlowDefinition,
     operations: Vec<flows::Patch>,
+    timezone: wormation_expr::Tz,
 ) -> Result<Option<pb::Flow>, plan::Error> {
-    let (name, graph) = plan::proposal(registry, &base.name, draft, operations)?;
+    let (name, graph) = plan::proposal_in_zone(registry, &base.name, draft, operations, timezone)?;
     if name == base.name && graph == *draft {
         return Ok(None);
     }
@@ -322,7 +327,15 @@ impl AssistantService for AssistantApi {
                 .ok_or_else(|| Status::invalid_argument("draft is required"))?;
             let flow = parse_id(&base.id)?;
             let draft = definition_from_pb(base)?;
-            flows::get(pool, tenant, flow).await.map_err(app_err)?;
+            let saved = flows::get(pool, tenant, flow).await.map_err(app_err)?;
+            let timezone = match base.settings.as_ref().and_then(|s| s.timezone.as_deref()) {
+                Some(zone) => super::expressions::draft_timezone(pool, tenant, Some(zone)).await?,
+                None => saved
+                    .settings
+                    .draft_timezone(pool, tenant)
+                    .await
+                    .map_err(db_err)?,
+            };
             let explain = matches!(purpose, Purpose::Explain);
             let (run, trace_evidence) = self
                 .run_context(tenant, flow, &input, settings.include_run_data, explain)
@@ -347,7 +360,7 @@ impl AssistantService for AssistantApi {
                     .collect::<Vec<_>>();
                 plan::upgrade_prompt(&registry, &pins)
             } else {
-                plan::prompt(
+                plan::prompt_in_zone(
                     &registry,
                     &plan::Request {
                         purpose,
@@ -362,24 +375,30 @@ impl AssistantService for AssistantApi {
                         documentation: docs,
                         history,
                     },
+                    timezone,
                 )
             }
             .map_err(|error| Status::invalid_argument(error.to_string()))?;
             (
                 prompt,
                 Some(FlowContext {
+                    timezone,
                     flow,
                     base: base.clone(),
                     draft,
                     registry,
                     trace_evidence,
                     allow_patch: matches!(purpose, Purpose::Edit | Purpose::Configure),
+                    check_expression: matches!(
+                        purpose,
+                        Purpose::Expression | Purpose::Edit | Purpose::Configure
+                    ),
                 }),
             )
         };
         let draft_hash = context
             .as_ref()
-            .map(|ctx| snapshot_hash(&ctx.base.name, &ctx.draft));
+            .map(|ctx| snapshot_hash(&ctx.base.name, &ctx.draft, ctx.timezone));
         let submission = jobs::submit(
             pool,
             jobs::Submit {
@@ -475,7 +494,18 @@ impl AssistantService for AssistantApi {
                 "assistant proposal not found for this flow",
             ));
         }
-        if row.draft_hash != snapshot_hash(&base.name, &draft).as_slice() {
+        let pool = &self.state.pool;
+        let timezone = match base.settings.as_ref().and_then(|s| s.timezone.as_deref()) {
+            Some(zone) => super::expressions::draft_timezone(pool, tenant, Some(zone)).await?,
+            None => flows::get(pool, tenant, parse_id(&base.id)?)
+                .await
+                .map_err(app_err)?
+                .settings
+                .draft_timezone(pool, tenant)
+                .await
+                .map_err(db_err)?,
+        };
+        if row.draft_hash != snapshot_hash(&base.name, &draft, timezone).as_slice() {
             return Err(Status::failed_precondition(
                 "the draft changed; request a fresh proposal",
             ));
@@ -487,7 +517,7 @@ impl AssistantService for AssistantApi {
             ));
         }
         let registry = self.state.tenant_nodes(tenant, None).await?;
-        let draft = proposed_draft(&registry, base, &draft, result.reply.operations)
+        let draft = proposed_draft(&registry, base, &draft, result.reply.operations, timezone)
             .map_err(|error| Status::invalid_argument(error.to_string()))?
             .ok_or_else(|| Status::failed_precondition("the proposal does not change the draft"))?;
         Ok(Response::new(pb::ApplyProposalResponse {
@@ -497,11 +527,13 @@ impl AssistantService for AssistantApi {
 }
 
 struct FlowContext {
+    timezone: wormation_expr::Tz,
     flow: Uuid,
     registry: wormation_nodes::Registry,
     base: pb::Flow,
     draft: FlowDefinition,
     allow_patch: bool,
+    check_expression: bool,
     trace_evidence: Vec<pb::AssistantTraceNode>,
 }
 
@@ -519,10 +551,12 @@ fn event(
     if row.status == "succeeded" {
         let result = decode(row)?;
         let Some(FlowContext {
+            timezone,
             registry,
             base,
             draft,
             allow_patch,
+            check_expression,
             trace_evidence,
             ..
         }) = context
@@ -540,6 +574,18 @@ fn event(
             .expression
             .filter(|expression| expression.len() <= 16_384)
             .unwrap_or_default();
+        if *check_expression
+            && !response.expression.is_empty()
+            && let Some(warning) = wormation_expr::date_formats::proposal_warning_in_zone(
+                &response.expression,
+                *timezone,
+            )
+        {
+            response.expression.clear();
+            response.status = "failed".into();
+            response.message = format!("{warning} Ask again or open Format codes.");
+            return Ok(response);
+        }
         if !*allow_patch {
             response.message = result.reply.answer;
         } else if result.reply.operations.is_empty() {
@@ -549,7 +595,13 @@ fn event(
                 response.message.push_str(&clip(question.trim(), 2048));
             }
         } else {
-            match proposed_draft(registry, base.clone(), draft, result.reply.operations) {
+            match proposed_draft(
+                registry,
+                base.clone(),
+                draft,
+                result.reply.operations,
+                *timezone,
+            ) {
                 Ok(Some(draft)) => {
                     response.message =
                         "A proposal is ready. Review it and select Apply to draft to update the canvas."
@@ -604,11 +656,13 @@ mod tests {
                 error: None,
             };
             let ctx = FlowContext {
+                timezone: wormation_expr::Tz::UTC,
                 registry: registry.clone(),
                 flow: Uuid::nil(),
                 base: base.clone(),
                 draft: draft.clone(),
                 allow_patch,
+                check_expression: true,
                 trace_evidence: vec![],
             };
             event(Uuid::nil(), row, Some(&ctx)).unwrap()
