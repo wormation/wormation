@@ -30,7 +30,7 @@ test('review and retain an embedded credential when retiring its disabled versio
   }
   const old = await upload('0.4.0')
   const identity = { package: old.package, version: old.version }
-  const type = old.credentialRequests.find(r => r.fields.includes('token'))?.id ?? old.credentialRequests[0]?.id
+  const type = old.credentialRequests.find(r => r.strategy === 'Bearer')?.id
   if (!type) throw new Error('No token recipe')
   await plugins.setPluginActivation({ ...identity, enabled: true, approvedTypes: [type], hosts: old.requestedHosts }, caller)
   const { credential } = await credentials.createCredential({

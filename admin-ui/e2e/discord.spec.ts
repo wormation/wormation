@@ -11,18 +11,26 @@ import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
 import { RunService } from '../src/gen/wormation/v1/run_pb'
 import { VersionService } from '../src/gen/wormation/v1/version_pb'
 
-test('create a masked Discord Webhook inline and round-trip the smoke flow', async ({ page, baseURL }) => {
-  test.skip(process.env.E2E_VERSIONED !== '1', 'The smoke bundle pins behavior v1')
+test('create a masked Discord Webhook credential in an imported legacy flow and round-trip it', async ({ page, baseURL }) => {
+  test.skip(process.env.E2E_VERSIONED === '0', 'The smoke bundle pins behavior v1')
   if (!baseURL) throw new Error('Missing base URL')
   const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
-  await page.goto('/flows')
+  const transport = createTestTransport(baseURL)
+  const { token } = await createClient(AuthService, transport).login(account)
+  const caller = { headers: { Authorization: `Bearer ${token}` } }
+  const versions = createClient(VersionService, transport)
+  const bundleJson = await readFile('../examples/node-smoke-tests/58-discord-webhook.json', 'utf8')
+  const { flowIds } = await versions.importBundle({ bundleJson }, caller)
+  expect(flowIds).toHaveLength(1)
+  await page.goto(`/flows/${flowIds[0]}`)
   await page.getByLabel('Email', { exact: true }).fill(account.email)
   await page.getByLabel('Password', { exact: true }).fill(account.password)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  await page.getByRole('button', { name: 'New flow', exact: true }).click()
-  await page.getByRole('button', { name: 'Add a node after Start' }).click()
-  await page.getByRole('combobox', { name: 'Search nodes' }).fill('Discord Webhook')
-  await page.getByRole('option').filter({ has: page.getByText('Discord Webhook', { exact: true }) }).click()
+  // New nodes come from the Marketplace. The imported v1 node keeps its native credential preset.
+  const palette = page.getByRole('complementary', { name: 'Nodes' })
+  await palette.getByRole('textbox', { name: 'Search nodes' }).fill('Discord Webhook')
+  await expect(palette).toContainText('Install and enable wormation/plugin-discord in Marketplace to add Discord Webhook.')
+  await page.locator('.rm-node').filter({ hasText: 'Discord Webhook' }).locator('.node-tile').dblclick()
   await expect(page.getByText('Message', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('Channel ID', { exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Create credential' }).click()
@@ -42,9 +50,8 @@ test('create a masked Discord Webhook inline and round-trip the smoke flow', asy
   await dialog.getByRole('button', { name: 'Save credential' }).click()
   await expect(dialog).toBeHidden()
   await expect(page.getByTitle(`Edit credential: ${name}`)).toBeVisible()
-  const transport = createTestTransport(baseURL)
-  const { token } = await createClient(AuthService, transport).login(account)
-  const caller = { headers: { Authorization: `Bearer ${token}` } }
+  await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
   const api = createClient(CredentialService, transport)
   const { credentials } = await api.listCredentials({}, caller)
   const saved = credentials.find(c => c.name === name)
@@ -52,10 +59,6 @@ test('create a masked Discord Webhook inline and round-trip the smoke flow', asy
   expect(saved.type).toBe('webhookUrl')
   expect(saved.publicMeta).toEqual({ presetId: 'discord-webhook' })
   await expect(api.updateCredential({ id: saved.id, fields: { url: other } }, caller)).rejects.toThrow(/Discord channel webhook URL/)
-  const versions = createClient(VersionService, transport)
-  const bundleJson = await readFile('../examples/node-smoke-tests/58-discord-webhook.json', 'utf8')
-  const { flowIds } = await versions.importBundle({ bundleJson }, caller)
-  expect(flowIds).toHaveLength(1)
   const exported = await versions.exportBundle({ flowIds }, caller)
   expect(exported.bundleJson).toContain(name)
   expect(exported.bundleJson).not.toContain('sentinel-private-token')
