@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.46.0] - 2026-12-18
+
 ### Added
 
 - The flow toolbar now includes **Undo** and **Redo** buttons beside **Version history**.
@@ -854,7 +856,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.45.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.46.0...main
+[0.46.0]: https://github.com/wormation/wormation/compare/v0.45.0...v0.46.0
 [0.45.0]: https://github.com/wormation/wormation/compare/v0.44.0...v0.45.0
 [0.44.0]: https://github.com/wormation/wormation/compare/v0.43.0...v0.44.0
 [0.43.0]: https://github.com/wormation/wormation/compare/v0.42.0...v0.43.0
