@@ -287,6 +287,17 @@ pub struct Config {
 }
 
 impl Config {
+    pub fn pagination(config: &Value, version: u32) -> Result<bool, String> {
+        if version == 1 {
+            return Ok(true);
+        }
+        match config.get("pagination") {
+            None => Ok(false),
+            Some(Value::Bool(enabled)) => Ok(*enabled),
+            _ => Err("pagination must be a literal boolean".into()),
+        }
+    }
+
     pub fn parse(config: &Value) -> Result<Self, String> {
         let config: Self = serde_json::from_value(config.clone()).map_err(|error| {
             format!("select a literal table, operation and column IDs: {error}")
@@ -318,7 +329,7 @@ impl Config {
             }
         }
         if matches!(&config.filters, Filters::Group(_)) && config.operation != Operation::List {
-            return Err("grouped filters are only available for List rows".into());
+            return Err("grouped filters are only available for Select Rows".into());
         }
         Ok(config)
     }
@@ -334,7 +345,7 @@ impl Config {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    List(Query),
+    List { query: Query, pagination: bool },
     Get(Vec<Uuid>),
     Edit(Vec<Edit>),
 }

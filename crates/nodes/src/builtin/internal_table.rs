@@ -10,7 +10,30 @@ use wormation_expr::{Scope, render_required_value, render_value};
 use super::descriptor;
 use crate::{MAIN, Node, NodeContext, NodeDescriptor, NodeError, NodeResult, util::schema};
 
-pub(super) struct InternalTable;
+pub(super) struct InternalTable(pub(super) u32);
+
+#[test]
+fn pagination_ports_follow_the_pinned_version() {
+    let legacy = InternalTable(1);
+    let current = InternalTable(2);
+    for config in [json!({}), json!({"operation":"list","pagination":false})] {
+        assert_eq!(legacy.output_ports(&config), [MAIN, PAGE]);
+        assert_eq!(current.output_ports(&config), [MAIN]);
+    }
+    for value in [json!("true"), json!(1), Value::Null, json!("{{ true }}")] {
+        let config = json!({"pagination":value});
+        assert!(legacy.check_config(&config).is_ok());
+        assert!(current.check_config(&config).is_err());
+    }
+    assert_eq!(
+        current.output_ports(&json!({"pagination":true})),
+        [MAIN, PAGE]
+    );
+    assert_eq!(
+        current.output_ports(&json!({"operation":"get","pagination":true})),
+        [MAIN]
+    );
+}
 
 #[async_trait]
 impl Node for InternalTable {
@@ -23,14 +46,14 @@ impl Node for InternalTable {
             "table-2",
             json!({"fields":[
                 schema::select("operation", "Operation", &[
-                    ("list", "List rows"), ("get", "Get row"), ("create", "Create row"),
+                    ("list", "Select Rows"), ("get", "Get row"), ("create", "Create row"),
                     ("upsert", "Upsert row"), ("update", "Update row"), ("delete", "Delete row"),
                 ], "list"),
                 schema::field("tableId", "Internal table ID", "string"),
                 schema::field("rowId", "Row ID or expression", "string"),
                 schema::field("revision", "Expected revision", "number"),
-                schema::field("limit", "Page size", "number"),
-                schema::field("cursor", "Page cursor or expression", "string"),
+                schema::field("limit", "Limit", "number"),
+                schema::field("cursor", "Page cursor", "string"),
                 schema::field("filters", "Filter group or flat AND list with literal column IDs", "json"),
                 schema::field("values", "Values keyed by literal column ID", "json"),
                 schema::field("keys", "Upsert conflict key column IDs", "json"),
@@ -38,14 +61,37 @@ impl Node for InternalTable {
             ]}),
         );
         node.dynamic_outputs = true;
-        node.outputs.push(PAGE.into());
+        if self.0 == 1 {
+            node.outputs.push(PAGE.into());
+        } else {
+            let fields = node.config_schema["fields"].as_array_mut().unwrap();
+            for field in fields.iter_mut().filter(|f| f["name"] == "cursor") {
+                field["expression"] = json!(true);
+            }
+            fields.push(
+                json!({"name":"pagination","label":"Paginate results","type":"boolean","runtimeExpression":false,"default":false,"description":"Select Rows: emit one page item and accept a cursor. Otherwise return only the first batch."})
+            );
+        }
         node
+    }
+
+    fn check_config(&self, config: &Value) -> Result<(), String> {
+        Config::pagination(config, self.0).map(|_| ())
+    }
+
+    fn check_config_with_bindings(
+        &self,
+        config: &Value,
+        _: &serde_json::Map<String, Value>,
+    ) -> Result<(), String> {
+        self.check_config(config)
     }
 
     fn output_ports(&self, config: &Value) -> Vec<String> {
         if config["operation"]
             .as_str()
             .is_none_or(|operation| operation == "list")
+            && Config::pagination(config, self.0).unwrap_or(false)
         {
             vec![MAIN.into(), PAGE.into()]
         } else {
@@ -54,12 +100,19 @@ impl Node for InternalTable {
     }
 
     async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
-        let config = Config::parse(ctx.config).map_err(NodeError::Config)?;
+        let pagination = Config::pagination(ctx.config, self.0).map_err(NodeError::Config)?;
+        let mut config = Config::parse(ctx.config).map_err(NodeError::Config)?;
+        if !pagination {
+            config.cursor = None;
+        }
         let items = ctx.take_main();
         let scope = ctx.scope();
         let action = if config.operation == Operation::List {
             let first = items.first().unwrap_or(&Value::Null);
-            Action::List(query(&config, &scope.item(first, &items, 0))?)
+            Action::List {
+                query: query(&config, &scope.item(first, &items, 0))?,
+                pagination,
+            }
         } else {
             if items.is_empty() || items.len() > BATCH_LIMIT {
                 return Err(NodeError::Execution(

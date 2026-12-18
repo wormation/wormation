@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- Internal Table v2 **Select Rows** returns the first batch on `main` by default.
+  Enable **Paginate results** for a cursor and `page` output. Upgrading a v1
+  read keeps pagination on. The editor asks before removing connections or pins
+  when changing pagination or switching to or from Row Exists.
+- PostgreSQL, MySQL and MariaDB v2 now list **Row Exists** (previously **Record Exists**)
+  beside **Select Rows**. Legacy nodes explain how to access v2.
+
 ## [0.44.0] - 2026-12-18
 
 ### Added

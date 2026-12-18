@@ -282,6 +282,72 @@ async fn configured_table_fields_execute_literal_and_expression_writes_and_group
     let (_, outcome) = execute(&ambiguous, json!({"accent":null})).await;
     assert!(matches!(outcome, Outcome::Failed(error) if error.contains("cannot be null")));
     assert_eq!(count(&pool, id).await, 4);
+
+    run(
+        &create,
+        json!(vec![json!({"rating":3,"accent":"1166aa"}); 47]),
+    )
+    .await;
+    let mut read = graph(json!({"tableId":id,"cursor":"{{ 1 + }}"}));
+    read.nodes[1].behavior_version = Some(2);
+    let mut wired = read.clone();
+    wired.nodes.push(node("next", "core.noop", json!({})));
+    let mut edge = Edge::new("sheet", "next");
+    edge.from_port = "page".into();
+    wired.edges.push(edge);
+    assert!(flows::validate(&registry, &wired).is_err());
+    wired.nodes[1].config = json!({"tableId":id});
+    for version in [None, Some(1), Some(2)] {
+        wired.nodes[1].behavior_version = version;
+        if version == Some(2) {
+            wired.nodes[1].config["pagination"] = json!(true);
+        }
+        let page = run(&wired, json!({})).await;
+        assert_eq!(
+            queue::port_items(&pool, TENANT, page, "next", MAIN)
+                .await
+                .unwrap()[0]["hasMore"],
+            true
+        );
+    }
+    let items = async |run, port| {
+        queue::port_items(&pool, TENANT, run, "sheet", port)
+            .await
+            .unwrap()
+    };
+    let first = run(&read, json!({})).await;
+    assert_eq!(items(first, MAIN).await.len(), 50);
+    assert!(items(first, "page").await.is_empty());
+    read.nodes[1].config = json!({"tableId":id,"pagination":true});
+    let first = run(&read, json!({})).await;
+    assert_eq!(items(first, MAIN).await.len(), 50);
+    let metadata = items(first, "page").await;
+    assert_eq!(metadata.len(), 1);
+    assert_eq!(metadata[0]["hasMore"], true);
+    read.nodes[1].config["cursor"] = metadata[0]["nextCursor"].clone();
+    for version in [None, Some(1), Some(2)] {
+        read.nodes[1].behavior_version = version;
+        let last = run(&read, json!({})).await;
+        assert_eq!(items(last, MAIN).await.len(), 1);
+        assert_eq!(
+            items(last, "page").await,
+            [json!({"rowsReturned":1,"hasMore":false,"nextCursor":null})]
+        );
+    }
+    read.nodes[1].config["cursor"] = json!("invalid");
+    assert!(matches!(
+        execute(&read, json!({})).await.1,
+        Outcome::Failed(_)
+    ));
+    read.nodes[1].config = json!({"tableId":id,"limit":"{{ $json.size }}","pagination":true});
+    let small = run(&read, json!({"size":2})).await;
+    assert_eq!(items(small, MAIN).await.len(), 2);
+    read.nodes[1].config["filters"] = json!([{"column":score,"operator":"equal","value":5}]);
+    let empty = run(&read, json!({"size":2})).await;
+    assert_eq!(
+        items(empty, "page").await,
+        [json!({"rowsReturned":0,"hasMore":false,"nextCursor":null})]
+    );
 }
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]

@@ -11,6 +11,26 @@ use wormation_engine::{
 
 pub use store::{Error, Result, delete_folder, directory, folder_page, move_table, save_folder};
 
+pub async fn supports_v2(pool: &PgPool) -> crate::Result<bool> {
+    Ok(wormation_db::workers::supports(pool, "core.internal_table@2").await?)
+}
+
+/// Keep pinned versions discoverable during a rolling worker upgrade.
+pub async fn gate_catalog(
+    pool: &PgPool,
+    nodes: &mut [(wormation_nodes::NodeDescriptor, Option<u32>, bool)],
+) -> crate::Result<bool> {
+    let ready = supports_v2(pool).await?;
+    if !ready {
+        for (descriptor, version, default) in nodes {
+            if descriptor.kind == KIND {
+                *default = *version == Some(1);
+            }
+        }
+    }
+    Ok(ready)
+}
+
 pub fn require_author(
     definition: &FlowDefinition,
     access: store::Access,
@@ -71,7 +91,9 @@ async fn diagnostics_nodes<'a>(
 ) -> crate::Result<Vec<String>> {
     let mut warnings = Vec::new();
     for node in nodes.filter(|node| node.kind == KIND) {
-        let error = match Config::parse(&node.config) {
+        let error = match Config::pagination(&node.config, node.behavior_version.unwrap_or(1))
+            .and_then(|_| Config::parse(&node.config))
+        {
             Err(error) => Some(error),
             Ok(config) => match store::row_schema(tx, tenant, config.table_id, false).await {
                 Err(Error::Missing(_)) => {

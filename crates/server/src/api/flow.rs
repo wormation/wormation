@@ -868,20 +868,23 @@ impl FlowService for FlowApi {
                 let ready = wormation_db::workers::supports(&self.state.pool, "core.mapFields@2")
                     .await
                     .map_err(db_err)?;
-                registry
-                    .versioned_descriptors()
+                let mut descriptors = registry.versioned_descriptors();
+                let tables_ready = wormation_app::internal_tables::gate_catalog(
+                    &self.state.pool,
+                    &mut descriptors,
+                )
+                .await
+                .map_err(app_err)?;
+                descriptors
                     .into_iter()
                     .map(|(d, version, default)| {
-                        let default = if !ready && d.kind == "core.mapFields" {
-                            version == Some(1)
-                        } else {
-                            default
-                        };
+                        let gated = (!ready && d.kind == "core.mapFields")
+                            || (!tables_ready && d.kind == "core.internal_table");
+                        let default = if gated { version == Some(1) } else { default };
                         let mut ty = node_type_to_pb(d);
                         ty.behavior_version = version;
                         ty.insertion_default = default && ty.replacement.is_empty();
-                        ty.deprecated = !ty.replacement.is_empty()
-                            || (!default && (ready || ty.r#type != "core.mapFields"));
+                        ty.deprecated = !ty.replacement.is_empty() || (!default && !gated);
                         ty
                     })
                     .collect()

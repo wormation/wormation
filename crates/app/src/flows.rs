@@ -82,12 +82,12 @@ pub async fn save_or_import(
     import_draft: bool,
 ) -> Result<store::FlowRow> {
     let authority = edit.table_authority;
-    if flow
-        .definition
-        .nodes
-        .iter()
-        .any(|n| n.kind == "core.mapFields" && n.behavior_version == Some(2))
-    {
+    if flow.definition.nodes.iter().any(|n| {
+        matches!(
+            n.kind.as_str(),
+            "core.mapFields" | wormation_engine::internal_table::KIND
+        ) && n.behavior_version == Some(2)
+    }) {
         require_capabilities(pool, flow.definition).await?;
     }
     crate::internal_tables::require_author(flow.definition, authority.access)?;
@@ -412,12 +412,14 @@ pub async fn patch(
             "draft changed; reload with get_flow and review before retrying",
         ));
     }
-    apply_versioned(
+    apply_for_workers(
+        pool,
         registry,
         &mut original.name,
         &mut original.definition.0,
         updates,
-    )?;
+    )
+    .await?;
     if let Some(enabled) = parallel_nodes {
         original.settings.0.parallel_nodes = enabled;
     }
@@ -459,6 +461,30 @@ pub fn apply_versioned(
     name: &mut String,
     definition: &mut FlowDefinition,
     updates: Vec<Patch>,
+) -> Result<()> {
+    apply_edits(registry, name, definition, updates, true)
+}
+
+/// MCP add_node chooses the same insertion version as catalog discovery.
+pub async fn apply_for_workers(
+    pool: &PgPool,
+    registry: &Registry,
+    name: &mut String,
+    definition: &mut FlowDefinition,
+    updates: Vec<Patch>,
+) -> Result<()> {
+    let needs_table = registry.versioned_writes() && updates.iter().any(|edit|
+        matches!(edit, Patch::AddNode { kind, .. } if kind == wormation_engine::internal_table::KIND));
+    let ready = !needs_table || crate::internal_tables::supports_v2(pool).await?;
+    apply_edits(registry, name, definition, updates, ready)
+}
+
+fn apply_edits(
+    registry: &Registry,
+    name: &mut String,
+    definition: &mut FlowDefinition,
+    updates: Vec<Patch>,
+    tables_ready: bool,
 ) -> Result<()> {
     if updates.len() > 100 {
         return Err(Error::Invalid(
@@ -502,7 +528,13 @@ pub fn apply_versioned(
                     });
                 definition.nodes.push(Node {
                     id,
-                    behavior_version: registry.insertion_version(&kind),
+                    behavior_version: if !tables_ready
+                        && kind == wormation_engine::internal_table::KIND
+                    {
+                        Some(1)
+                    } else {
+                        registry.insertion_version(&kind)
+                    },
                     kind,
                     name: String::new(),
                     pin_data: Default::default(),

@@ -149,9 +149,17 @@ strings, Booleans, and single-select keys. Table icons, option labels, and swatc
 are display settings. List filters can match archived option keys; Create and
 Update reject assignments of archived keys, including from expressions.
 
-* *List rows* evaluates mappings on the first input item and returns one page on
-  `main`, with one item per row. The `page` port always returns `{rowsReturned, hasMore, nextCursor}`,
-  even on an empty page. Pass `nextCursor` into a later call to continue.
+* *Select Rows* evaluates expressions on the first input item and returns one
+  batch on `main`, one item per row. *Limit* defaults to 50. More rows may
+  match, even when the byte limit cuts a batch short. Enable *Paginate results*
+  (`pagination: true`) to receive one `page` item with `{rowsReturned, hasMore, nextCursor}`,
+  even on an empty page. When `hasMore` is true, pass `{{ $json.nextCursor }}`
+  to *Page cursor* in another Select Rows step with the same table and filters.
+  Turning pagination off clears the cursor. Review affected connections and
+  pins before confirming or use Undo to restore them.
+  Unversioned and v1 nodes always paginate. Deploy compatible workers and check
+  protocol activation in *Workers* before upgrading a draft to v2. The upgrade
+  keeps pagination enabled; new v2 reads default to off.
 * *Get row*, *Create row*, *Upsert row*, *Update row* and *Delete row* run once per input item,
   with up to 100 inputs. List, Get, Create, Upsert and Update return `id`, `revision`, and
   each populated column at the top level, for example
@@ -176,12 +184,11 @@ its ID or mappings. Flow bundles do not include table rows or schemas.
 
 === Combine row filters
 
-In *List rows*, select *All (AND)* to require every condition or *Any (OR)* to
+In *Select Rows*, select *All (AND)* to require every condition or *Any (OR)* to
 require at least one. Use *Add group* to combine those rules. For example, put
 `Priority > 2` in an *All (AND)* group alongside an *Any (OR)* group containing
 `Status starts with "open"` and `Status ends with "review"`. A column can appear
-in more than one condition. Without filters, *List rows* returns all rows in
-pages.
+in more than one condition. Without filters, every row is eligible.
 
 *Starts with* and *Ends with* work with Short text and Long text. Matching ignores
 case, treats characters such as `%`, `_`, and `\` literally, and requires a

@@ -5,6 +5,7 @@ import { errorMessage, tableClient } from '@/api/client'
 import SimpleSelect from '@/components/SimpleSelect.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Switch } from '@/components/ui/switch'
 import type { Config } from '@/flow/schema'
 import { internalBindings, mappingContext } from '@/flow/fields/mapping'
 import type { InternalTable, InternalTableSchema } from '@/gen/wormation/v1/table_pb'
@@ -13,8 +14,10 @@ import TableNodeFilters from '@/tables/TableNodeFilters.vue'
 import TableNodeValue from '@/tables/TableNodeValue.vue'
 import TableIcon from '@/tables/TableIcon.vue'
 
-defineProps<{ readonly?: boolean }>()
+const props = defineProps<{ nodeId: string; runId?: string; readonly?: boolean; behaviorVersion?: number }>()
 const model = defineModel<Config>({ required: true })
+const legacy = computed(() => (props.behaviorVersion ?? 1) === 1)
+const paginated = computed(() => legacy.value || model.value.pagination === true)
 const auth = useAuthStore()
 const tables = ref<InternalTable[]>()
 const schema = ref<InternalTableSchema>()
@@ -26,7 +29,7 @@ const bindings = computed(() => {
 const listError = ref('')
 const schemaError = ref('')
 const operations = [
-  { value: 'list', label: 'List rows' }, { value: 'get', label: 'Get row' },
+  { value: 'list', label: 'Select Rows' }, { value: 'get', label: 'Get row' },
   { value: 'create', label: 'Create row' }, { value: 'upsert', label: 'Upsert row' },
   { value: 'update', label: 'Update row' },
   { value: 'delete', label: 'Delete row' },
@@ -188,13 +191,35 @@ watch([tableId, () => auth.user?.tenantId], async ([id], _, onCleanup) => {
       </Button>
     </div>
     <template v-if="operation === 'list'">
+      <label
+        :for="`${nodeId}-limit`"
+        class="text-sm font-medium"
+      >Limit</label>
       <Input
+        :id="`${nodeId}-limit`"
         :model-value="scalar(model.limit)"
-        aria-label="Page size or expression"
-        placeholder="Page size (default 50)"
+        :disabled="readonly"
+        placeholder="50 or expression"
         @update:model-value="integerField('limit', $event)"
       />
+      <label class="flex items-center gap-2 text-sm">
+        <Switch
+          :model-value="paginated"
+          :disabled="readonly || legacy"
+          aria-label="Paginate results"
+          @update:model-value="set({ pagination: $event, cursor: $event ? model.cursor : undefined })"
+        />
+        Paginate results
+      </label>
+      <p
+        v-if="!paginated"
+        class="text-xs text-muted-foreground"
+      >
+        Returns only the first batch. More rows may match.
+      </p>
       <Input
+        v-else
+        :disabled="readonly"
         :model-value="scalar(model.cursor)"
         aria-label="Page cursor or expression"
         placeholder="Optional cursor or expression"

@@ -50,14 +50,18 @@ impl Node for Extended {
         let schema = &mut d.config_schema;
         for field in schema["fields"].as_array_mut().unwrap() {
             match field["name"].as_str() {
-                Some("operation") => field["options"].as_array_mut().unwrap().extend([
-                    json!({"value":"exists","label":"Record Exists"}),
-                    json!({"value":"count","label":"Count Rows"}),
-                    json!({"value":"function","label":"Execute Function"}),
-                    json!({"value":"procedure","label":"Call Procedure"}),
-                    json!({"value":"update","label":"Update Rows"}),
-                    json!({"value":"delete","label":"Delete Rows"}),
-                ]),
+                Some("operation") => {
+                    let options = field["options"].as_array_mut().unwrap();
+                    let select = options.iter().position(|o| o["value"] == "select").unwrap();
+                    options.insert(select + 1, json!({"value":"exists","label":"Row Exists"}));
+                    options.extend([
+                        json!({"value":"count","label":"Count Rows"}),
+                        json!({"value":"function","label":"Execute Function"}),
+                        json!({"value":"procedure","label":"Call Procedure"}),
+                        json!({"value":"update","label":"Update Rows"}),
+                        json!({"value":"delete","label":"Delete Rows"}),
+                    ]);
+                }
                 Some("databaseTarget" | "databaseSelect") => field["showIf"]["operation"]
                     .as_array_mut()
                     .unwrap()

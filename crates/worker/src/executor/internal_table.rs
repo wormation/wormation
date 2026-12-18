@@ -31,7 +31,7 @@ impl Execution<'_> {
         };
         let start = trace.begin();
         let mut tx = self.pool.begin().await?;
-        let is_list = matches!(batch.action, Action::List(_));
+        let is_list = matches!(batch.action, Action::List { .. });
         let outcome = tokio::select! {
             biased;
             result = self.wait_for_cancel() => {
@@ -139,12 +139,14 @@ impl Execution<'_> {
         };
         let mut output = PortItems::new();
         let items: Vec<Value> = match batch.action {
-            Action::List(query) => {
+            Action::List { query, pagination } => {
                 let page =
                     store::list_rows(tx, self.tenant, &schema, &query, store::PAGE_BYTES).await?;
-                output.insert(PAGE.into(), vec![json!({
+                if pagination {
+                    output.insert(PAGE.into(), vec![json!({
                     "rowsReturned": page.rows.len(), "hasMore": page.has_more, "nextCursor": page.next_cursor
                 })]);
+                }
                 page.rows.into_iter().map(row_value).collect()
             }
             Action::Get(ids) => {

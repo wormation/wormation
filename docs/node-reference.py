@@ -57,7 +57,7 @@ details = {
     'core.filter': 'Only matches pass. See xref:nodes:nodes.adoc#_conditions[comparison rules].',
     'core.switch': 'Each rule adds a zero-based numbered port. Enable fallback for unmatched items. See xref:nodes:nodes.adoc#_conditions[conditions].',
     'core.merge': 'Input count determines the numbered inputs. See xref:nodes:nodes.adoc#merge-inputs[merge strategies].',
-    'core.internal_table': 'The page output is available for paginated list operations. See xref:development:internal-tables.adoc[].',
+    'core.internal_table': 'Select Rows returns one batch on `main`. Enable Paginate results in v2 for `page` metadata. Legacy reads always paginate. See xref:development:internal-tables.adoc[].',
     'core.log': 'Legacy v1 logs item content. Version 2 omits it unless explicitly enabled. Both pass items through.',
     'core.note': 'Canvas annotation only. The worker does not execute this node.',
     'ai.classify': 'Each configured category adds an output; unmatched items go to other.',

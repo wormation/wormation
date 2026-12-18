@@ -55,6 +55,17 @@ test('build, save and execute nested filters in the Internal Table node', async 
     await page.getByRole('option', { name: value, exact: true }).click()
   }
   await choose('Internal table', 'Filter builder requests')
+  const pagination = page.getByRole('switch', { name: 'Paginate results' })
+  if (process.env.E2E_VERSIONED === '1') {
+    await expect(pagination).not.toBeChecked()
+    await pagination.click()
+    await expect(page.getByLabel('Page cursor or expression')).toBeVisible()
+    await pagination.click()
+    await expect(pagination).not.toBeChecked()
+  } else if (process.env.E2E_VERSIONED === '0') {
+    await expect(pagination).toBeChecked()
+    await expect(pagination).toBeDisabled()
+  }
   const filters = page.getByRole('group', { name: 'Row filters', exact: true })
   await expect(filters.getByText('Without conditions, all rows match.')).toBeVisible()
   await filters.getByRole('button', { name: 'Add condition', exact: true }).press('Enter')

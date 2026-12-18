@@ -1983,6 +1983,9 @@ impl Mcp {
             .trim()
             .to_lowercase();
         let mut nodes = registry.versioned_descriptors();
+        wormation_app::internal_tables::gate_catalog(&self.pool, &mut nodes)
+            .await
+            .map_err(app_error)?;
         nodes.retain(|(node, _, _)| {
             query.is_empty()
                 || [
@@ -2818,8 +2821,15 @@ impl Mcp {
         let registry = self.tenant_nodes(tenant).await?;
         definition.nodes[0].behavior_version =
             registry.insertion_version(&definition.nodes[0].kind);
-        flows::apply_versioned(&registry, &mut name, &mut definition, input.operations)
-            .map_err(app_error)?;
+        flows::apply_for_workers(
+            &self.pool,
+            &registry,
+            &mut name,
+            &mut definition,
+            input.operations,
+        )
+        .await
+        .map_err(app_error)?;
         let flow = flows::save_version(
             &self.pool,
             &registry,
@@ -3875,6 +3885,10 @@ impl Mcp {
         })?;
         let mut descriptor = node.descriptor().with_parameters();
         if let Some(config) = config {
+            if kind == "core.internal_table" {
+                node.check_config(config)
+                    .map_err(|error| ErrorData::invalid_params(error, None))?;
+            }
             descriptor.inputs = node.input_ports(config);
             descriptor.outputs = node.output_ports(config);
             descriptor.credentials = node.credential_fields(config);
@@ -3887,7 +3901,16 @@ impl Mcp {
             output["credentials"][0]["types"] = json!(plugin_types);
         }
         output["behaviorVersion"] = json!(version.or_else(|| registry.latest(kind).map(|_| 1)));
-        output["insertionVersion"] = json!(registry.insertion_version(kind));
+        let mut insertion = registry.insertion_version(kind);
+        if kind == "core.internal_table"
+            && insertion == Some(2)
+            && !wormation_app::internal_tables::supports_v2(&self.pool)
+                .await
+                .map_err(app_error)?
+        {
+            insertion = Some(1);
+        }
+        output["insertionVersion"] = json!(insertion);
         if node.runtime_kind() == "wasm" || kind.starts_with("integration.") {
             let starter = crate::starter::build(node.as_ref(), config);
             if output.to_string().len() + starter.to_string().len() + 16 < RESPONSE_LIMIT {

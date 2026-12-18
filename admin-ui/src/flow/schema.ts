@@ -144,7 +144,7 @@ export function defaultConfig(type: NodeType | undefined): Config {
 
 type RoutingConfig = { rules?: { name?: string }[]; categories?: { name?: string }[]; fallback?: boolean }
 
-function isDatabaseNode(type: string | undefined) {
+export function isDatabaseNode(type: string | undefined) {
   return type === 'integration.postgres' || type === 'integration.mysql' || type === 'integration.mariadb'
 }
 

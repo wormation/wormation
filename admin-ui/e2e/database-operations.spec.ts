@@ -30,6 +30,10 @@ test('upgrade a v1 read, clear destructive predicates and save a routine without
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   const tile = page.locator('.rm-node').filter({ hasText: 'PostgreSQL' }).locator('.node-tile')
   await tile.dblclick()
+  await expect(page.getByText(/Row Exists requires database node v2/)).toBeVisible()
+  await page.getByText('Preview upgrade to v2').click()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(page.getByText(/Behavior v1/)).toBeVisible()
   await page.getByText('Preview upgrade to v2').click()
   await page.getByRole('button', { name: 'Upgrade draft' }).click()
   await expect(page.getByText(/Behavior v2/)).toBeVisible()
@@ -37,6 +41,13 @@ test('upgrade a v1 read, clear destructive predicates and save a routine without
     await page.locator('#db-operation').click()
     await page.getByRole('option', { name: label, exact: true }).click()
   }
+  await choose('Row Exists')
+  await expect(page.getByText(/Route each original item/)).toBeVisible()
+  await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
+  await page.reload()
+  await tile.dblclick()
+  await expect(page.locator('#db-operation')).toContainText('Row Exists')
   await choose('Delete Rows')
   await expect(page.getByText(/Delete all matching rows/)).toBeVisible()
   await expect(page.getByText('id', { exact: true })).toHaveCount(0)
@@ -55,9 +66,33 @@ test('upgrade a v1 read, clear destructive predicates and save a routine without
   expect(JSON.parse(saved?.configJson ?? '{}')).not.toHaveProperty('filters')
 })
 
-for (const kind of ['postgres', 'mysql', 'mariadb']) {
+for (const [kind, label] of Object.entries({ postgres: 'PostgreSQL', mysql: 'MySQL', mariadb: 'MariaDB' })) {
+  test(`discover Row Exists before configuring ${label}`, async ({ page }) => {
+    await page.goto('/')
+    await page.getByLabel('Email', { exact: true }).fill('smoke@example.test')
+    await page.getByLabel('Password', { exact: true }).fill('browser-smoke-password')
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await page.getByRole('button', { name: 'New flow', exact: true }).click()
+    await page.getByRole('button', { name: 'Add a node after Start', exact: true }).click()
+    await page.getByRole('combobox', { name: 'Search nodes' }).fill(label)
+    await page.getByRole('option').filter({ has: page.getByText(label, { exact: true }) }).click()
+    await page.getByRole('button', { name: 'Fit View', exact: true }).click()
+    await page.locator('.rm-node').filter({ hasText: label }).locator('.node-tile').dblclick()
+    const legacy = process.env.E2E_VERSIONED === '0'
+    if (legacy) await expect(page.getByText(/only legacy operations/)).toBeVisible()
+    else await expect(page.getByText(/Behavior v2/)).toBeVisible()
+    await page.locator('[id$="-operation"]').click()
+    await expect(page.getByRole('option', { name: 'Select Rows', exact: true })).toBeVisible()
+    const exists = page.getByRole('option', { name: 'Row Exists', exact: true })
+    await expect(exists).toHaveCount(legacy ? 0 : 1)
+    if (!legacy) {
+      await exists.click()
+      await expect(page.getByText(/Route each original item/)).toBeVisible()
+    }
+  })
+
   const port = process.env[`E2E_${kind.toUpperCase()}_PORT`]
-  test(`persist both Record Exists branches on ${kind}`, async ({ baseURL }) => {
+  test(`persist both Row Exists branches on ${kind}`, async ({ baseURL, page }) => {
     test.skip(!port || process.env.E2E_VERSIONED !== '1', 'Needs disposable orders.sample_rows and E2E_VERSIONED=1')
     if (!baseURL || !port) throw new Error('Missing fixture URL')
     const transport = createTestTransport(baseURL)
@@ -74,8 +109,8 @@ for (const kind of ['postgres', 'mysql', 'mariadb']) {
     const { flow } = await flows.saveFlow({ flow: {
       name: `Route ${kind}`, nodes: [
         { id: 'start', type: 'trigger.start', configJson: '{}' },
-        { id: 'rows', ...db, configJson: JSON.stringify({ ...config, operation: 'query', sqlVersion: 1, sql: "SELECT 7 AS id, 'A' AS tag UNION ALL SELECT 9, 'B' UNION ALL SELECT 7, 'C' ORDER BY tag" }) },
-        { id: 'probe', ...db, configJson: JSON.stringify({ ...config, operation: 'exists', filters: [{ column: 'label', operator: 'eq', value: '{{ $json.id }}' }] }) },
+        { id: 'rows', type: db.type, name: 'Source rows', x: 290, configJson: JSON.stringify({ ...config, operation: 'query', sqlVersion: 1, sql: "SELECT 7 AS id, 'A' AS tag UNION ALL SELECT 9, 'B' UNION ALL SELECT 7, 'C' ORDER BY tag" }) },
+        { id: 'probe', ...db, x: 580, configJson: JSON.stringify({ ...config, operation: 'exists', filters: [{ column: 'label', operator: 'eq', value: '{{ $json.id }}' }] }) },
         ...['yes', 'no'].map(id => ({ id, type: 'core.noop', configJson: '{}' })),
       ], edges: [{ from: 'start', to: 'rows' }, { from: 'rows', to: 'probe' }, { from: 'probe', fromPort: 'true', to: 'yes' }, { from: 'probe', fromPort: 'false', to: 'no' }],
     } }, caller)
@@ -87,5 +122,20 @@ for (const kind of ['postgres', 'mysql', 'mariadb']) {
     const output = async (nodeId: string) => JSON.parse((await runs.getNodeData({ runId, nodeId, side: DataSide.OUTPUT }, caller)).itemsJson)
     expect(await output('yes')).toEqual([{ id: 7, tag: 'A' }, { id: 7, tag: 'C' }])
     expect(await output('no')).toEqual([{ id: 9, tag: 'B' }])
+
+    await page.goto(`/flows/${flow.id}`)
+    await page.getByLabel('Email', { exact: true }).fill('smoke@example.test')
+    await page.getByLabel('Password', { exact: true }).fill('browser-smoke-password')
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await page.locator('.rm-node').filter({ hasText: 'Source rows' }).locator('.node-tile').dblclick()
+    await expect(page.getByText(/Row Exists requires database node v2/)).toBeVisible()
+    await page.getByText('Preview upgrade to v2').click()
+    await page.getByRole('button', { name: 'Upgrade draft' }).click()
+    const operation = page.locator('#rows-operation')
+    await operation.click()
+    await page.getByRole('option', { name: 'Row Exists', exact: true }).click()
+    await expect(page.getByText(/main → probe/)).toBeVisible()
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(operation).toContainText('Run SQL')
   })
 }

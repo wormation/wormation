@@ -559,6 +559,10 @@ policy. Cancellation and output over 16 MiB stop the node.
 
 == Internal Table
 
+*Select Rows* (`list`) returns up to 50 rows by default. In v2 enable
+*Paginate results* for a `page` output and optional cursor. Older nodes
+always include `page`. Send `main` to Map Fields to map row data.
+
 Read and edit bounded pages of tenant-owned rows without an external database
 credential. The node uses fixed table and column IDs, with optional expressions
 for row mappings and filters. See xref:development:internal-tables.adoc[] for operations,
@@ -692,7 +696,7 @@ Search and scroll Source, Rules and Target independently. Select a source and
 then a target to connect them without dragging. On narrow screens scroll down
 through the stacked panes. Use *Undo* to reverse a rule change. Collapse
 review and preview results to see more fields, then select *Apply mapping*.
-For internal tables, connect the `main` output of *List rows*, *Get row*, *Create row*, *Upsert row* or *Update row* to *Map Fields*.
+For internal tables, connect the `main` output of *Select Rows*, *Get row*, *Create row*, *Upsert row* or *Update row* to *Map Fields*.
 Connect its output to an Internal Table set to *Create row*, *Upsert row* or *Update row*. Select a table in each node.
 For *Upsert row*, select the mapped columns that identify a row as conflict keys.
 Either end may instead use an external database.

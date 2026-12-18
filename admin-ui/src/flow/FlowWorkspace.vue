@@ -76,7 +76,7 @@ import { type AssistantEntry, editorAssistant, expressionDraft } from './assista
 import { mappingContext, mappingNeighbors } from './fields/mapping'
 import { connectionAvailable, insertionPorts, sameConnection, splitEdge } from './connections'
 import { copyGraph, duplicateGraph, EditorHistory, layoutGraph, layouts, type LayoutAxis, preservesTrigger } from './editorCommands'
-import { type Config, DRAG_TYPE, bypassPort, defaultConfig, hasRuntimePorts, inputPorts, outputPorts } from './schema'
+import { type Config, DRAG_TYPE, bypassPort, defaultConfig, hasRuntimePorts, inputPorts, isDatabaseNode, outputPorts, parameterExpression, setParameterExpression } from './schema'
 import type { PortNeed } from './nodeSearch'
 import { flowPackage } from './packageContext'
 import { type QuickAddLink, type XY, inputPortFree, outputKey, overlaps, placeAtPoint, quickAddConnection, quickAddKey } from './quickAdd'
@@ -505,7 +505,8 @@ async function restoreHistory(value: string | undefined) {
 // --- loading & saving -----------------------------------------------------
 onMounted(async () => {
   try {
-    await store.loadNodeTypes()
+    // Another session may have activated versioned nodes since the last draft.
+    await store.loadNodeTypes(true)
     const { flow } = await flowClient.getFlow({ id: props.id })
     if (!flow) throw new Error('flow not found')
     packageName.value = flow.packageName
@@ -1536,21 +1537,71 @@ async function insertOnEdge(type: string, state: EdgeQuickAdd) {
   rememberNodeType(type)
 }
 
-function updateConfig(config: Config) {
+let portEdit = 0
+async function updateConfig(config: Config) {
+  const edit = ++portEdit
   const id = selectedId.value
-  if (!id || readonly.value) return
+  const data = selected.value?.data
+  if (!id || !data || readonly.value) return
   const type = typeOf(id)
   if (type?.type === 'core.note') return editNote(id, config)
-  if (hasRuntimePorts(type)) {
+  const previous = data.config.operation
+  const table = type?.type === 'core.internal_table'
+  const list = (previous ?? 'list') === 'list'
+  const leaving = table && list && (config.operation ?? 'list') !== 'list'
+  const toggle = table && type.behaviorVersion === 2 && list && data.config.pagination !== config.pagination
+  // SQL editors can start with an incomplete table or predicate. Only
+  // inspect a SQL transition if it could discard an existing output.
+  const sqlTransition = isDatabaseNode(type?.type) && previous !== config.operation
+    && (previous === 'exists' || config.operation === 'exists')
+  const proposed = sqlTransition ? outputPorts(type, config, data.settings) : []
+  const inspect = table && (toggle || (previous ?? 'list') !== (config.operation ?? 'list'))
+    || sqlTransition && (edges.value.some(e => e.source === id && !proposed.includes(port(e.sourceHandle)))
+      || Object.keys(parseConfig(data.pinData || '{}')).some(key => !proposed.includes(key)))
+  if (hasRuntimePorts(type) && !inspect) {
     nodes.value = nodes.value.map((node) => node.id === id && node.data
       ? { ...node, data: { ...node.data, config } } : node)
     return
   }
   // Drop edges whose configured port disappeared (e.g. a Switch rule or Merge input).
-  const ports = outputPorts(type, config, selected.value?.data?.settings)
+  let runtimePorts: string[] | undefined
+  if (inspect && type) {
+    const clear = leaving || (toggle && config.pagination !== true)
+    if (clear) config = { ...setParameterExpression(config, 'cursor'), cursor: undefined }
+    const snapshot = () => JSON.stringify([selectedId.value, selected.value?.data, readonly.value,
+      typeOf(id)?.behaviorVersion, edges.value.filter(e => e.source === id || e.target === id)])
+    const stop = watch(snapshot, () => { if (portEdit === edit) portEdit++ }, { flush: 'sync' })
+    try {
+      const { outputs } = await flowClient.inspectNodePorts({
+        type: data.type, behaviorVersion: data.behaviorVersion, configJson: JSON.stringify(config),
+      })
+      if (edit !== portEdit) return
+      if (table) runtimePorts = outputs
+      const allowed = outputPorts(type, config, data.settings, outputs)
+      const losses = edges.value.filter(e => e.source === id && !allowed.includes(port(e.sourceHandle)))
+        .map(e => `${port(e.sourceHandle)} → ${nodes.value.find(n => n.id === e.target)?.data?.name || e.target}`)
+      for (const key of Object.keys(parseConfig(data.pinData || '{}'))) {
+        if (!allowed.includes(key)) losses.push(`Pinned output: ${key}`)
+      }
+      const cursor = parameterExpression(data.config, 'cursor') ?? data.config.cursor
+      if (clear && cursor) losses.push(`Page cursor: ${cursor}`)
+      if (losses.length && !await confirm({
+        title: 'Remove incompatible connections and data?',
+        message: `This change removes: ${losses.join('; ')}. You can undo the change.`,
+        confirmLabel: 'Apply change',
+      })) return
+      if (edit !== portEdit) return
+    } catch (error) {
+      if (edit === portEdit) notifyError('Could not inspect node ports', { error })
+      return
+    } finally {
+      stop()
+    }
+  }
+  const ports = outputPorts(type, config, data.settings, runtimePorts)
   const inputs = type ? inputPorts(type, config) : undefined
   nodes.value = nodes.value.map((n) => (n.id === id && n.data
-    ? { ...n, data: { ...n.data, config, pinData: pinsOnPorts(n.data.pinData, ports) } } : n))
+    ? { ...n, data: { ...n.data, config, runtimePorts, pinData: pinsOnPorts(n.data.pinData, ports) } } : n))
   edges.value = edges.value.filter((e) => (e.source !== id || ports.includes(port(e.sourceHandle)))
     && (e.target !== id || !inputs || inputs.includes(port(e.targetHandle))))
 }
@@ -1598,8 +1649,13 @@ async function upgradeBehavior(pluginType?: string, samples: unknown[] = []) {
   if (!target || !version || !store.resolve(data)?.deprecated) return
   const migrateLog = data.type === 'core.log' && version === 2
   const mapping = data.type === 'core.mapFields' && version === 2
-  const config = migrateLog ? { ...data.config, includeItems: true } : mapping ? { ...data.config, version: 2 } : data.config
-  let preview = ''
+  const table = data.type === 'core.internal_table' && version === 2
+  const list = table && (data.config.operation ?? 'list') === 'list'
+  let config = migrateLog ? { ...data.config, includeItems: true } : mapping ? { ...data.config, version: 2 }
+    : table ? { ...data.config, pagination: list } : data.config
+  const cursor = parameterExpression(data.config, 'cursor')
+  if (table && cursor) config = { ...setParameterExpression(config, 'cursor'), cursor }
+  let preview = list ? 'Enable Paginate results to preserve the cursor and page output.' : ''
   if (mapping) {
     try {
       const { resultsJson } = await flowClient.previewMapping({ configJson: JSON.stringify(config), rowsJson: JSON.stringify(samples) })
@@ -1628,7 +1684,7 @@ async function upgradeBehavior(pluginType?: string, samples: unknown[] = []) {
       return
     }
     nodes.value = nodes.value.map((n) => n.id === node.id
-      ? { ...n, data: { ...data, type: target.type, behaviorVersion: version, config, runtimePorts: undefined } } : n)
+      ? { ...n, data: { ...data, type: target.type, behaviorVersion: version, config, runtimePorts: hasRuntimePorts(target) ? ports.outputs : undefined } } : n)
   } catch (error) {
     notifyError('Could not validate the upgrade', { error })
   }

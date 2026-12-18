@@ -28,7 +28,7 @@ import AgentTrace from './AgentTrace.vue'
 import { duration, formatTime, totalItems } from './runview'
 import { editorAssistant } from './assistant'
 import { categoryStyle } from './nodeCategories'
-import { type Config, ERROR, outputPorts } from './schema'
+import { type Config, ERROR, isDatabaseNode, outputPorts } from './schema'
 import { expressionInputPage, expressionNodes, expressionRunFields, mappingTarget, type DataField, type InputPage, type InsertMapping } from './dataMapping'
 
 const props = defineProps<{
@@ -635,6 +635,26 @@ const usage = computed(() => {
             class="mb-3 rounded-md border border-warning/60 bg-warning/10 p-2 text-sm wrap-anywhere"
           >
             <strong>Check configuration:</strong> {{ warning }}
+          </p>
+          <p
+            v-if="(isDatabaseNode(nodeType?.type) || nodeType?.type === 'core.internal_table') && (nodeType?.behaviorVersion ?? 1) === 1"
+            class="mb-3 text-sm text-muted-foreground"
+          >
+            <template v-if="nodeType?.type === 'core.internal_table'">
+              Select Rows always paginates in v1. Turning pagination off requires Internal Table v2.
+            </template>
+            <template v-else>
+              Row Exists requires database node v2.
+            </template>
+            <template v-if="(latestVersion ?? 1) < 2">
+              This server offers only legacy operations. Ask an administrator to check deployment versions and protocol activation in Workers.
+            </template>
+            <template v-else-if="readonly">
+              Open an editable draft to preview the upgrade.
+            </template>
+            <template v-else>
+              Use the upgrade preview above to review the change.
+            </template>
           </p>
           <NodeConfigPanel
             :schedule-error="scheduleError"

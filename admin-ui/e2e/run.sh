@@ -46,6 +46,8 @@ done
 address="$(docker port "$postgres" 5432/tcp)"
 if [[ ${E2E_VERSIONED:-} == 1 ]]; then
   DATABASE_URL="postgres://wormation:wormation@$address/wormation" "$server" migrate
+elif [[ ${E2E_VERSIONED:-} == 0 ]]; then
+  DATABASE_URL="postgres://wormation:wormation@$address/wormation" "$server" migrate --schema-only
 fi
 
 E2E_DATABASE_URL="postgres://wormation:wormation@$address/wormation" \

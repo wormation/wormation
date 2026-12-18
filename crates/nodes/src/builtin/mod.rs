@@ -102,7 +102,10 @@ pub fn register(registry: &mut Registry, options: &BuiltinOptions) {
     )));
     document_transform::register(registry);
     registry.register(Arc::new(document_chunks::DocumentChunks));
-    registry.register(Arc::new(internal_table::InternalTable));
+    registry.register(Arc::new(internal_table::InternalTable(1)));
+    registry
+        .register_version(2, Arc::new(internal_table::InternalTable(2)))
+        .expect("Internal Table v2");
     registry.register(Arc::new(wait::Wait));
     registry.register(Arc::new(approval::Approval));
     registry.register(Arc::new(http::HttpRequest::new(

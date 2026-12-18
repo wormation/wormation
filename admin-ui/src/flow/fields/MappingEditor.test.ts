@@ -136,13 +136,29 @@ test('discovers internal main rows and writable keys, excluding page, delete and
   await expect(tableFields(update, signal)).rejects.toThrow('unavailable')
 })
 
+test('Select Rows locks legacy pagination and respects read-only v2 inspection', async () => {
+  const wrapper = mount(InternalTableNodeConfig, {
+    props: { nodeId: 'read', modelValue: { cursor: 'abc' } },
+    global: { stubs: { SimpleSelect: true } },
+  })
+  const toggle = '[aria-label="Paginate results"]'
+  const cursor = '[aria-label="Page cursor or expression"]'
+  expect(wrapper.get(toggle).attributes('disabled')).toBeDefined()
+  expect(wrapper.get<HTMLInputElement>(cursor).element.value).toBe('abc')
+  await wrapper.setProps({ behaviorVersion: 2 })
+  expect(wrapper.find(cursor).exists()).toBe(false)
+  await wrapper.setProps({ readonly: true, modelValue: { pagination: true, cursor: 'abc' } })
+  expect(wrapper.get(toggle).attributes('disabled')).toBeDefined()
+  expect(wrapper.get(cursor).attributes('disabled')).toBeDefined()
+})
+
 test('upsert accepts mapped conflict keys and works on both sides of Map Fields', async () => {
   const nodes = ['in', 'out'].map(id => ({ id, data: { type: 'core.internal_table', config: { tableId: id, operation: 'upsert' } } }))
   const context = mappingNeighbors('map', nodes, [{ source: 'in', target: 'map' }, { source: 'map', target: 'out' }])
   expect(context.tables.map(t => t.direction)).toEqual(['source', 'target'])
   vi.mocked(tableClient.getTable).mockResolvedValueOnce(internalSchema)
   const wrapper = mount(InternalTableNodeConfig, {
-    props: { modelValue: { tableId: 'out', operation: 'upsert', values: { a: '{{ $json.email }}' } } },
+    props: { nodeId: 'write', modelValue: { tableId: 'out', operation: 'upsert', values: { a: '{{ $json.email }}' } } },
     global: { stubs: { SimpleSelect: true, TableNodeValue: true } },
   })
   await flushPromises()
@@ -156,7 +172,7 @@ test('Use mapped fields binds stable column IDs without replacing values, clears
   const context = mappingNeighbors('out', [{ id: 'map', data: { type: 'core.mapFields', config: { rules } } }], [{ source: 'map', target: 'out' }])
   vi.mocked(tableClient.getTable).mockResolvedValueOnce(internalSchema)
   const wrapper = mount(InternalTableNodeConfig, {
-    props: { modelValue: { tableId: 'out', operation: 'update', values: { b: false }, clear: ['c'], rowId: 'manual' } },
+    props: { nodeId: 'write', modelValue: { tableId: 'out', operation: 'update', values: { b: false }, clear: ['c'], rowId: 'manual' } },
     global: {
       provide: { [mappingContext]: computed(() => ({ flowId: 'flow', ...context })) },
       stubs: { SimpleSelect: true, TableNodeValue: true },

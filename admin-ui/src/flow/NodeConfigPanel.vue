@@ -287,6 +287,10 @@ function applyExpanded() {
       />
       <InternalTableNodeConfig
         v-else-if="!showJson && nodeType?.type === 'core.internal_table'"
+        :key="nodeId"
+        :behavior-version="nodeType.behaviorVersion"
+        :node-id="nodeId"
+        :run-id="runId"
         :model-value="config"
         :readonly="readonly"
         @update:model-value="emit('update:config', $event)"

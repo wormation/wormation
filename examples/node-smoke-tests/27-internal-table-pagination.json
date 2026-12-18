@@ -66,6 +66,7 @@
             "config": {
               "limit": 2,
               "operation": "list",
+              "pagination": true,
               "tableId": "90aa69ae-c6bc-485d-8df5-2869398a64f5"
             },
             "id": "first-page",
@@ -74,6 +75,7 @@
               "x": 300.0,
               "y": 120.0
             },
+            "behaviorVersion": 2,
             "type": "core.internal_table"
           },
           {
@@ -110,6 +112,7 @@
               "cursor": "{{ $json.nextCursor }}",
               "limit": 2,
               "operation": "list",
+              "pagination": true,
               "tableId": "90aa69ae-c6bc-485d-8df5-2869398a64f5"
             },
             "id": "second-page",
@@ -118,6 +121,7 @@
               "x": 940.0,
               "y": 180.0
             },
+            "behaviorVersion": 2,
             "type": "core.internal_table"
           },
           {

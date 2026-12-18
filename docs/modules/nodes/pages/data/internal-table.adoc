@@ -6,7 +6,7 @@
 Availability:: Built-in
 Credentials:: No credential field declared
 Inputs:: `main`
-Outputs:: Configuration-dependent. The page output is available for paginated list operations. See xref:development:internal-tables.adoc[].
+Outputs:: Configuration-dependent. Select Rows returns one batch on `main`. Enable Paginate results in v2 for `page` metadata. Legacy reads always paginate. See xref:development:internal-tables.adoc[].
 
 Lists, gets, creates, upserts, updates, or deletes tenant-owned rows; supports filters and cursor pagination; needs no external database credential. See xref:development:internal-tables.adoc[].
 
@@ -21,8 +21,8 @@ Lists, gets, creates, upserts, updates, or deletes tenant-owned rows; supports f
 |Internal table ID |`tableId` |string |—
 |Row ID or expression |`rowId` |string |—
 |Expected revision |`revision` |number |—
-|Page size |`limit` |number |—
-|Page cursor or expression |`cursor` |string |—
+|Limit |`limit` |number |—
+|Page cursor |`cursor` |string |—
 |Filter group or flat AND list with literal column IDs |`filters` |json |—
 |Values keyed by literal column ID |`values` |json |—
 |Upsert conflict key column IDs |`keys` |json |—
