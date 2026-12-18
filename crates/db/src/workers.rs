@@ -44,6 +44,7 @@ pub async fn backend_status(pool: &PgPool) -> Result<BackendStatus> {
 
 #[derive(sqlx::FromRow)]
 pub struct Registration {
+    pub plugin_protocols: Vec<String>,
     pub pause_supported: bool,
     pub individually_paused: bool,
     pub outstanding_claims: i32,
@@ -179,6 +180,8 @@ pub async fn directory(pool: &PgPool) -> Result<(bool, i32, Vec<Registration>)> 
     .await?;
     let rows = sqlx::query_as(
         "SELECT instance_id, worker_id, version, build_commit, last_seen_at, credential_key_id,queue_backend,execution_store,
+                ARRAY(SELECT split_part(cap, ':', 3) FROM unnest(node_capabilities) cap
+                      WHERE cap LIKE 'host:plugin-protocol:%' ORDER BY cap) AS plugin_protocols,
                 pause_supported, individually_paused, outstanding_claims,
                 stopped OR last_seen_at < now() - make_interval(secs => $1)
                     OR last_seen_at < greatest(pause_changed_at, changed_at) AS report_stale,

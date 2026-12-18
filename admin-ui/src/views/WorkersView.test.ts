@@ -11,6 +11,7 @@ const client = vi.hoisted(() => ({
   listWorkers: vi.fn(),
   setWorkerPause: vi.fn(),
   setInstallationPause: vi.fn(),
+  activatePluginProtocol: vi.fn(),
 }))
 vi.mock('@/api/client', () => ({ systemClient: client, errorMessage: String }))
 
@@ -33,6 +34,48 @@ async function show(global = false) {
   }
   return { view, button }
 }
+
+it('distinguishes worker support from activation and confirms the server target', async () => {
+  const protocol = { supportedPluginProtocol: '0.4.0', activePluginProtocol: '0.3.0', pauseControls: true }
+  client.listWorkers.mockResolvedValueOnce(create(ListWorkersResponseSchema, {
+    ...protocol, globallyPaused: true,
+    workers: [{ online: true, pluginProtocols: ['0.2.0', '0.3.0'] }, { instanceId: 'old' }],
+  }))
+  const { view, button } = await show()
+  expect(view.text()).toContain('Plugin protocols: 0.2.0, 0.3.0')
+  expect(view.text()).toContain('Plugin protocols: Not reported')
+  expect(button('Update protocol').element.disabled).toBe(true)
+  for (const globallyPaused of [false, true]) {
+    client.listWorkers.mockResolvedValueOnce(create(ListWorkersResponseSchema, { ...protocol, globallyPaused }))
+    await button('Refresh').trigger('click')
+    await flushPromises()
+    expect(button('Update protocol').element.disabled).toBe(!globallyPaused)
+  }
+  await button('Update protocol').trigger('click')
+  expect(confirmState.title).toContain('0.4.0')
+  settleConfirm(false)
+  await flushPromises()
+  expect(client.activatePluginProtocol).not.toHaveBeenCalled()
+  client.activatePluginProtocol.mockRejectedValueOnce(new Error('Drain jobs first'))
+  client.listWorkers.mockResolvedValueOnce(create(ListWorkersResponseSchema, { ...protocol, globallyPaused: true }))
+  await button('Update protocol').trigger('click')
+  settleConfirm(true)
+  await flushPromises()
+  expect(view.text()).toContain('Could not update plugin protocol.')
+  expect(view.text()).toContain('Drain jobs first')
+  expect(button('Update protocol').element.disabled).toBe(false)
+  client.listWorkers.mockResolvedValueOnce(create(ListWorkersResponseSchema, {
+    ...protocol, globallyPaused: true, activePluginProtocol: '0.4.0',
+  }))
+  await button('Update protocol').trigger('click')
+  settleConfirm(true)
+  await flushPromises()
+  expect(client.activatePluginProtocol).toHaveBeenCalledWith({ target: '0.4.0' }, expect.anything())
+  expect(view.text()).toContain('Active: 0.4.0')
+  expect(view.text()).not.toContain('Drain jobs first')
+  expect(view.text()).not.toContain('Update protocol')
+  view.unmount()
+})
 
 it('confirms the count and preserves individual pauses on request', async () => {
   const { view, button } = await show(true)

@@ -19,7 +19,7 @@ pub struct Package {
     icons: Value,
 }
 
-pub const PROTOCOL_REQUIRED: &str = "Plugin protocol 0.3.0 is inactive. Ask the installation administrator to back up, drain jobs, stop all replicas and run `wormation-server migrate --activate-plugin-protocol` with the upgraded server. Restart only upgraded servers and workers, then retry.";
+pub const PROTOCOL_REQUIRED: &str = "Plugin protocol 0.3.0 is inactive. Ask the installation administrator to follow Workers → Update protocol, or back up, drain jobs, stop all replicas and run `wormation-server migrate --activate-plugin-protocol` with the upgraded server. Restart only upgraded servers and workers, then retry.";
 
 impl Package {
     pub async fn check_protocol(&self, pool: &wormation_db::PgPool) -> Result<()> {

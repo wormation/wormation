@@ -183,6 +183,9 @@ pub fn pool_options(max_connections: u32) -> PgPoolOptions {
         })
 }
 
+pub const PLUGIN_PROTOCOL: &str = "0.3.0";
+pub const LEGACY_PLUGIN_PROTOCOL: &str = "0.2.0";
+
 pub async fn plugin_protocol_v3(pool: &PgPool) -> Result<bool> {
     Ok(
         sqlx::query_scalar("SELECT EXISTS (SELECT FROM plugin_protocol_epoch)")
@@ -222,19 +225,40 @@ pub async fn migrate(pool: &PgPool, mode: MigrationMode) -> Result<()> {
     MIGRATOR.run_direct(None, &mut *conn, false).await?;
     if mode == MigrationMode::ActivatePluginProtocol || (fresh && mode == MigrationMode::Bootstrap)
     {
-        let mut tx = conn.begin().await?;
-        sqlx::query("SET LOCAL lock_timeout = '5s'")
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("SELECT activate_node_behavior_versions()")
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("SELECT activate_plugin_protocol_v3()")
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
+        activate_protocol(conn.begin().await?).await?;
     }
     conn.unlock().await?;
+    Ok(())
+}
+
+/// Keep resume serialized with activation. The database functions additionally
+/// reject live workers (including paused workers) and running jobs.
+pub async fn activate_paused_protocol(pool: &PgPool) -> Result<bool> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("LOCK TABLE workflow_dispatch_control IN SHARE MODE NOWAIT")
+        .execute(&mut *tx)
+        .await?;
+    if !sqlx::query_scalar::<_, bool>("SELECT paused FROM workflow_dispatch_control")
+        .fetch_one(&mut *tx)
+        .await?
+    {
+        return Ok(false);
+    }
+    activate_protocol(tx).await?;
+    Ok(true)
+}
+
+async fn activate_protocol(mut tx: sqlx::Transaction<'_, sqlx::Postgres>) -> Result<()> {
+    sqlx::query("SET LOCAL lock_timeout = '5s'")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("SELECT activate_node_behavior_versions()")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("SELECT activate_plugin_protocol_v3()")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     Ok(())
 }
 

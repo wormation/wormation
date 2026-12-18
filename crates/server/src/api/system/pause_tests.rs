@@ -28,6 +28,60 @@ fn server(pool: &PgPool) -> SystemApi {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn protocol_requires_pause_and_stopped_workers(pool: PgPool) {
+    let api = server(&pool);
+    let update = |target: &str| {
+        api.activate_plugin_protocol(admin(pb::ActivatePluginProtocolRequest {
+            target: target.into(),
+        }))
+    };
+    let list = || api.list_workers(admin(pb::ListWorkersRequest {}));
+    let id = Uuid::new_v4();
+    assert_eq!(
+        update("0.3.0").await.unwrap_err().code(),
+        Code::FailedPrecondition
+    );
+    api.set_installation_pause(admin(pb::SetInstallationPauseRequest {
+        paused: true,
+        clear_individual: false,
+    }))
+    .await
+    .unwrap();
+    workers::heartbeat(&pool, id, "runner", "test", None, "", None)
+        .await
+        .unwrap();
+    workers::report_capabilities(
+        &pool,
+        id,
+        &[
+            "host:plugin-protocol:0.3.0".into(),
+            workers::PLUGIN_REUSE.into(),
+        ],
+    )
+    .await
+    .unwrap();
+    let before = list().await.unwrap().into_inner();
+    assert_eq!(before.active_plugin_protocol, "0.2.0");
+    assert_eq!(before.workers[0].plugin_protocols, ["0.3.0"]);
+    assert_eq!(
+        update("0.3.0").await.unwrap_err().code(),
+        Code::FailedPrecondition
+    );
+    assert!(!wormation_db::versioned_writes(&pool).await.unwrap());
+    workers::stop(&pool, id).await.unwrap();
+    assert_eq!(
+        update("0.4.0").await.unwrap_err().code(),
+        Code::FailedPrecondition
+    );
+    update(&before.supported_plugin_protocol).await.unwrap();
+    update("0.3.0").await.unwrap();
+    let after = list().await.unwrap().into_inner();
+    assert!(after.globally_paused);
+    assert_eq!(after.active_plugin_protocol, "0.3.0");
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn pause_target_errors(pool: PgPool) {
     let api = server(&pool);
     let request = |instance_id| {

@@ -39,6 +39,12 @@ pub async fn report(
 ) {
     capabilities.push(workers::PLUGIN_CREDENTIALS.into());
     capabilities.push(workers::PLUGIN_REUSE.into());
+    for version in [
+        wormation_db::LEGACY_PLUGIN_PROTOCOL,
+        wormation_db::PLUGIN_PROTOCOL,
+    ] {
+        capabilities.push(format!("host:plugin-protocol:{version}"));
+    }
     capabilities.sort_unstable();
     let version = env!("CARGO_PKG_VERSION");
     let build_commit = option_env!("WORMATION_COMPILED_COMMIT");

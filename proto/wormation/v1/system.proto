@@ -33,6 +33,7 @@ service SystemService {
   rpc ListWorkers(ListWorkersRequest) returns (ListWorkersResponse);
   rpc SetWorkerPause(SetWorkerPauseRequest) returns (SetWorkerPauseResponse);
   rpc SetInstallationPause(SetInstallationPauseRequest) returns (SetInstallationPauseResponse);
+  rpc ActivatePluginProtocol(ActivatePluginProtocolRequest) returns (ActivatePluginProtocolResponse);
   // Requires an installation administrator session.
   rpc SetInstanceLogo(SetInstanceLogoRequest) returns (SetInstanceLogoResponse);
 }
@@ -299,7 +300,15 @@ message ListWorkersResponse {
   bool pause_controls = 2;
   bool globally_paused = 3;
   int32 individual_pauses = 4;
+  string active_plugin_protocol = 5;
+  string supported_plugin_protocol = 6;
 }
+
+message ActivatePluginProtocolRequest {
+  // Reject confirmation for a different server target.
+  string target = 1;
+}
+message ActivatePluginProtocolResponse {}
 
 message SetWorkerPauseRequest {
   string instance_id = 1;
@@ -330,6 +339,7 @@ message WorkerRegistration {
   bool individually_paused = 12;
   int32 outstanding_claims = 13;
   bool report_stale = 14;
+  repeated string plugin_protocols = 15;
 }
 
 enum WorkerBackendStatus {

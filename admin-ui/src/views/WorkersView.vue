@@ -14,6 +14,7 @@ const controller = new AbortController()
 const directory = ref<ListWorkersResponse>()
 const workers = computed(() => directory.value?.workers)
 const incompatible = computed(() => workers.value?.some(w => w.online && !w.pauseSupported))
+const online = computed(() => workers.value?.some(w => w.online))
 const confirm = useConfirm()
 const changing = ref(false)
 const mutationError = ref('')
@@ -57,17 +58,34 @@ function processing(worker: WorkerRegistration) {
   return worker.outstandingClaims ? `Draining (${worker.outstandingClaims})` : 'Paused'
 }
 
-async function change(action: () => Promise<unknown>) {
+async function change(action: () => Promise<unknown>, failureLabel = 'Could not change workflow processing.') {
   changing.value = true
   mutationError.value = ''
   try {
     await action()
   } catch (failure) {
-    mutationError.value = errorMessage(failure)
+    mutationError.value = `${failureLabel} ${errorMessage(failure)}`
   } finally {
     await load()
     changing.value = false
   }
+}
+
+async function updateProtocol() {
+  const target = directory.value?.supportedPluginProtocol
+  if (!target || changing.value) return
+  changing.value = true
+  const approved = await confirm({
+    title: `Activate plugin protocol ${target}?`,
+    message: 'Confirm you backed up the database and artifacts, stopped incoming traffic and scheduling, drained jobs, stopped all workers and other servers, and rotated deployment credentials. This enables versioned nodes across all tenants. Downgrading requires restoring the backup. Global pause will stay on.',
+    confirmLabel: 'Update protocol',
+    destructive: true,
+  })
+  if (!approved || controller.signal.aborted) {
+    changing.value = false
+    return
+  }
+  await change(() => systemClient.activatePluginProtocol({ target }, options), 'Could not update plugin protocol.')
 }
 
 function toggle(worker: WorkerRegistration) {
@@ -130,7 +148,7 @@ onUnmounted(() => {
       variant="destructive"
     >
       <TriangleAlert aria-hidden="true" />
-      <AlertDescription>Could not change workflow processing. {{ mutationError }}</AlertDescription>
+      <AlertDescription>{{ mutationError }}</AlertDescription>
     </Alert>
 
     <Alert
@@ -184,6 +202,29 @@ onUnmounted(() => {
         Some online workers cannot enforce pauses. Upgrade all workers before pausing.
       </p>
     </div>
+    <section
+      v-if="directory?.supportedPluginProtocol"
+      class="space-y-2 border-y py-3 text-sm"
+      aria-label="Plugin protocol"
+    >
+      <div class="flex flex-wrap items-center gap-3">
+        <strong>Plugin protocol</strong>
+        <span role="status">Active: {{ directory.activePluginProtocol }}</span>
+        <span class="mr-auto text-muted-foreground">Server supports up to {{ directory.supportedPluginProtocol }}</span>
+        <Button
+          v-if="directory.activePluginProtocol !== directory.supportedPluginProtocol"
+          size="sm"
+          :disabled="changing || loading || !!error || !directory.globallyPaused || online"
+          @click="updateProtocol"
+        >
+          Update protocol
+        </Button>
+      </div>
+      <p v-if="directory.activePluginProtocol !== directory.supportedPluginProtocol">
+        Back up the installation, pause all workers, let jobs finish and stop all workers and other servers.
+        Keep this upgraded server running. Worker heartbeats can take two minutes to expire.
+      </p>
+    </section>
     <Alert
       v-if="mixedBuilds"
       class="border-warning/40 bg-warning/10"
@@ -281,6 +322,10 @@ onUnmounted(() => {
                   :title="worker.buildCommit"
                   class="block text-xs text-muted-foreground"
                 >{{ worker.buildCommit.slice(0, 12) }}</code>
+                <span
+                  v-if="directory?.supportedPluginProtocol"
+                  class="block text-xs text-muted-foreground"
+                >Plugin protocols: {{ worker.pluginProtocols.join(', ') || 'Not reported' }}</span>
               </TableCell>
               <TableCell>
                 <Badge :variant="worker.online ? 'secondary' : 'outline'">

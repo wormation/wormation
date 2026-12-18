@@ -193,6 +193,37 @@ impl SystemService for SystemApi {
         Ok(Response::new(pb::SetInstallationPauseResponse {}))
     }
 
+    async fn activate_plugin_protocol(
+        &self,
+        req: Request<pb::ActivatePluginProtocolRequest>,
+    ) -> Result<Response<pb::ActivatePluginProtocolResponse>, Status> {
+        let principal = auth::principal(&req)?;
+        let result = if !auth::installation_admin(principal) {
+            Err(Status::permission_denied(
+                "installation administrator required",
+            ))
+        } else if req.get_ref().target != wormation_db::PLUGIN_PROTOCOL {
+            Err(Status::failed_precondition(
+                "Protocol target changed. Refresh Workers.",
+            ))
+        } else {
+            match wormation_db::activate_paused_protocol(&self.pool).await {
+                Ok(true) => Ok(Response::new(pb::ActivatePluginProtocolResponse {})),
+                Ok(false) => Err(Status::failed_precondition("Pause all workers first.")),
+                Err(error) => {
+                    tracing::warn!(%error, "plugin protocol activation failed");
+                    Err(Status::failed_precondition(
+                        "Drain jobs and stop all workers. Allow two minutes for heartbeats to expire. If this persists, check server logs or use the offline migration as database owner.",
+                    ))
+                }
+            }
+        };
+        tracing::info!(actor=?principal.user_id, target=wormation_db::PLUGIN_PROTOCOL,
+            result=?result.as_ref().err().map(Status::code).unwrap_or(tonic::Code::Ok),
+            "plugin protocol activation");
+        result
+    }
+
     async fn list_workers(
         &self,
         req: Request<pb::ListWorkersRequest>,
@@ -212,6 +243,7 @@ impl SystemService for SystemApi {
             .into_iter()
             .map(|worker| pb::WorkerRegistration {
                 pause_supported: worker.pause_supported,
+                plugin_protocols: worker.plugin_protocols,
                 individually_paused: worker.individually_paused,
                 outstanding_claims: worker.outstanding_claims,
                 report_stale: worker.report_stale,
@@ -237,6 +269,16 @@ impl SystemService for SystemApi {
             })
             .collect();
         Ok(Response::new(pb::ListWorkersResponse {
+            supported_plugin_protocol: wormation_db::PLUGIN_PROTOCOL.into(),
+            active_plugin_protocol: if wormation_db::plugin_protocol_v3(&self.pool)
+                .await
+                .map_err(db_err)?
+            {
+                wormation_db::PLUGIN_PROTOCOL
+            } else {
+                wormation_db::LEGACY_PLUGIN_PROTOCOL
+            }
+            .into(),
             workers,
             globally_paused,
             individual_pauses,

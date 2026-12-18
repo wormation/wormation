@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- **Workers** shows the active plugin protocol, the server target and each
+  worker’s reported support. Installation administrators can activate the
+  supported protocol during maintenance from this page.
+
 ## [0.39.0] - 2026-12-18
 
 ### Added
