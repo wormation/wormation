@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, ref, watch } from 'vue'
+import { Plus, X } from '@lucide/vue'
 
 import { errorMessage, tableClient } from '@/api/client'
 import SimpleSelect from '@/components/SimpleSelect.vue'
@@ -7,6 +8,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import type { Config } from '@/flow/schema'
+import { allowMapping, DATA_FIELD } from '@/flow/dataMapping'
+import ColumnExpression from '@/flow/fields/ColumnExpression.vue'
+import { columnKindLabel } from '@/tables/values'
 import { internalBindings, mappingContext } from '@/flow/fields/mapping'
 import type { InternalTable, InternalTableSchema } from '@/gen/wormation/v1/table_pb'
 import { useAuthStore } from '@/stores/auth'
@@ -30,11 +34,10 @@ const listError = ref('')
 const schemaError = ref('')
 const operations = [
   { value: 'list', label: 'Select Rows' }, { value: 'get', label: 'Get row' },
-  { value: 'create', label: 'Create row' }, { value: 'upsert', label: 'Upsert row' },
+  { value: 'create', label: 'Insert row' }, { value: 'upsert', label: 'Upsert row' },
   { value: 'update', label: 'Update row' },
   { value: 'delete', label: 'Delete row' },
 ]
-const modes = [{ value: 'omit', label: 'Leave alone' }, { value: 'set', label: 'Set value' }, { value: 'clear', label: 'Clear value' }]
 const operation = computed(() => typeof model.value.operation === 'string' ? model.value.operation : 'list')
 const tableId = computed(() => typeof model.value.tableId === 'string' ? model.value.tableId : '')
 const mapsCells = computed(() => ['create', 'upsert', 'update'].includes(operation.value))
@@ -42,6 +45,53 @@ const writes = computed(() => mapsCells.value || operation.value === 'delete')
 const keys = computed(() => Array.isArray(model.value.keys) ? model.value.keys.filter((id): id is string => typeof id === 'string') : [])
 const cells = computed(() => record(model.value.values) ? model.value.values : {})
 const clear = computed(() => Array.isArray(model.value.clear) ? model.value.clear.filter((id): id is string => typeof id === 'string') : [])
+const adding = ref(false)
+watch([tableId, operation, schema], () => { adding.value = false })
+const assigned = computed(() => new Set([...Object.keys(cells.value), ...clear.value]))
+const columns = computed(() => schema.value?.columns.filter(column => column.spec) ?? [])
+const available = computed(() => columns.value.filter(column => !assigned.value.has(column.id)))
+// Internal tables persist templates as strings. Keep the editor open while
+// the user replaces the entire expression, including its opening braces.
+const drafts = ref(new Map<string, string>())
+watch(assigned, ids => {
+  for (const [id, draft] of drafts.value) {
+    if (!ids.has(id) || cells.value[id] !== draft) drafts.value.delete(id)
+  }
+})
+const mapped = computed(() => columns.value.filter(column => assigned.value.has(column.id)).map(column => {
+  const value = cells.value[column.id]
+  const expression = typeof value === 'string' && (value.includes('{{') || drafts.value.has(column.id))
+    ? value : undefined
+  return { column, expression }
+}))
+
+function editExpression(id: string, value: string) {
+  drafts.value.set(id, value)
+  setCell(id, 'set', value)
+}
+
+function choose(id: string, event: Event) {
+  if (props.readonly || !(event.target instanceof HTMLSelectElement)) return
+  const mode = event.target.value
+  if (mode === 'expression') editExpression(id, '{{  }}')
+  else setCell(id, mode)
+}
+
+function addColumn(event: Event) {
+  if (props.readonly || !(event.target instanceof HTMLSelectElement)) return
+  const id = event.target.value
+  if (!available.value.some(column => column.id === id)) return
+  setCell(id, 'set')
+  adding.value = false
+}
+
+function drop(id: string, event: DragEvent) {
+  const expression = event.dataTransfer?.getData(DATA_FIELD)
+  if (!expression || props.readonly) return
+  event.preventDefault()
+  event.stopPropagation()
+  setCell(id, 'set', expression)
+}
 const tableOptions = computed(() => {
   if (!tables.value) return []
   const options = tables.value.map((row) => ({ value: row.id, label: row.name }))
@@ -85,7 +135,11 @@ function setCell(id: string, mode: string | undefined, value?: unknown) {
   if (mode === 'set') next[id] = value ?? null
   else delete next[id]
   if (mode === 'clear') cleared.push(id)
-  set({ values: next, clear: cleared })
+  set({
+    values: next,
+    clear: cleared,
+    ...(mode !== 'set' && keys.value.includes(id) ? { keys: keys.value.filter(key => key !== id) } : {}),
+  })
 }
 
 function scalar(value: unknown): string {
@@ -250,6 +304,15 @@ watch([tableId, () => auth.user?.tenantId], async ([id], _, onCleanup) => {
       />
     </template>
     <template v-if="schema && mapsCells">
+      <div class="text-sm font-medium">
+        Column values
+      </div>
+      <p
+        v-if="!readonly"
+        class="text-xs text-muted-foreground"
+      >
+        Add only the columns you want to write. Type a value or drop an input field.
+      </p>
       <p
         v-if="operation === 'upsert'"
         class="text-sm text-muted-foreground"
@@ -275,45 +338,149 @@ watch([tableId, () => auth.user?.tenantId], async ([id], _, onCleanup) => {
         </p>
       </div>
       <div
-        v-for="column in schema.columns"
+        v-for="{ column, expression } in mapped"
         :key="column.id"
-        class="space-y-1 rounded-md border p-2"
+        class="grid min-w-0 gap-1 border-b py-2"
+        @dragover="allowMapping($event, !readonly)"
+        @drop="drop(column.id, $event)"
       >
         <template v-if="column.spec">
-          <div class="flex flex-wrap items-baseline gap-2">
-            <span class="text-sm font-medium">{{ column.spec.name }}</span>
-            <code class="text-xs text-muted-foreground">{{ column.key }}</code>
-          </div>
-          <SimpleSelect
-            :model-value="clear.includes(column.id) ? 'clear' : Object.hasOwn(cells, column.id) ? 'set' : 'omit'"
-            :options="modes"
-            :disabled="readonly || keys.includes(column.id)"
-            :aria-label="`Mapping for ${column.spec.name}`"
-            @update:model-value="setCell(column.id, $event)"
-          />
-          <label
-            v-if="operation === 'upsert'"
-            class="flex items-center gap-1 text-xs"
+          <div
+            class="flex min-w-0 items-center gap-x-2 text-xs"
+            :class="expression !== undefined ? 'rounded-md bg-muted/80 px-1.5 py-0.5' : 'flex-wrap'"
           >
-            <input
-              type="checkbox"
-              :aria-label="`Conflict key for ${column.spec.name}`"
-              :checked="keys.includes(column.id)"
-              :disabled="readonly || (!keys.includes(column.id) && !Object.hasOwn(cells, column.id))"
-              @change="toggleKey(column.id)"
+            <span
+              class="min-w-0 flex-1 truncate text-sm font-semibold"
+              :title="`${column.spec.name} (${column.key})`"
+            >{{ column.spec.name }}</span>
+            <code class="max-w-[30%] truncate text-muted-foreground">{{ column.key }}</code>
+            <span class="truncate text-muted-foreground">{{ columnKindLabel(column.spec) }}</span>
+            <label
+              v-if="operation === 'upsert'"
+              class="flex shrink-0 items-center gap-1"
             >
-            Conflict key
-          </label>
-          <TableNodeValue
-            v-if="Object.hasOwn(cells, column.id)"
-            :spec="column.spec"
-            :label="column.spec.name"
-            :value="cells[column.id]"
-            :readonly="readonly"
-            @change="setCell(column.id, 'set', $event)"
-          />
+              <input
+                type="checkbox"
+                :aria-label="`Conflict key for ${column.spec.name}`"
+                :checked="keys.includes(column.id)"
+                :disabled="readonly || (!keys.includes(column.id) && !Object.hasOwn(cells, column.id))"
+                @change="toggleKey(column.id)"
+              >
+              Conflict key
+            </label>
+            <Button
+              v-if="!readonly"
+              type="button"
+              class="ml-auto"
+              size="icon-sm"
+              variant="ghost"
+              :aria-label="`Remove column ${column.spec.name}`"
+              @click="setCell(column.id, 'omit')"
+            >
+              <X />
+            </Button>
+          </div>
+          <div
+            class="flex min-w-0 gap-1"
+            :class="expression !== undefined ? 'items-start' : 'items-center'"
+          >
+            <select
+              class="h-8 max-w-[42%] rounded-md border bg-background px-1 text-xs"
+              :aria-label="`Value type for ${column.spec.name}`"
+              :disabled="readonly"
+              :value="clear.includes(column.id) ? 'clear' : expression !== undefined ? 'expression' : 'set'"
+              @change="choose(column.id, $event)"
+            >
+              <option value="omit">
+                Omit
+              </option>
+              <option value="set">
+                {{ columnKindLabel(column.spec) }}
+              </option>
+              <option
+                value="clear"
+                :disabled="keys.includes(column.id)"
+              >
+                Clear value
+              </option>
+              <option value="expression">
+                Expression
+              </option>
+            </select>
+            <ColumnExpression
+              v-if="expression !== undefined"
+              :node-id="nodeId"
+              :run-id="runId"
+              :readonly="readonly"
+              :label="column.spec.name"
+              :model-value="expression"
+              @update:model-value="editExpression(column.id, $event)"
+            />
+            <TableNodeValue
+              v-else-if="Object.hasOwn(cells, column.id)"
+              class="min-w-0 flex-1"
+              :spec="column.spec"
+              :label="column.spec.name"
+              :value="cells[column.id]"
+              :readonly="readonly"
+              @change="setCell(column.id, 'set', $event)"
+            />
+          </div>
+          <p
+            v-if="expression !== undefined && !/\{\{\s*\S.*\}\}/s.test(expression)"
+            class="text-xs text-destructive"
+          >
+            Enter an expression inside double braces.
+          </p>
         </template>
       </div>
+      <template v-if="!readonly">
+        <div
+          v-if="adding"
+          class="flex items-center gap-1"
+        >
+          <select
+            aria-label="Select column"
+            class="h-8 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm"
+            value=""
+            @change="addColumn"
+          >
+            <option
+              value=""
+              disabled
+            >
+              Select column
+            </option>
+            <option
+              v-for="column in available"
+              :key="column.id"
+              :value="column.id"
+            >
+              {{ column.spec?.name }} · {{ columnKindLabel(column.spec) }}
+            </option>
+          </select>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Cancel adding column"
+            @click="adding = false"
+          >
+            <X />
+          </Button>
+        </div>
+        <Button
+          v-else
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label="Add column"
+          :disabled="!available.length"
+          @click="adding = true"
+        >
+          <Plus /> Add column
+        </Button>
+      </template>
     </template>
   </div>
 </template>

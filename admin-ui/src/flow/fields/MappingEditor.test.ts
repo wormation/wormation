@@ -7,14 +7,15 @@ import { GetTableResponseSchema, InternalColumnKind } from '@/gen/wormation/v1/t
 import InternalTableNodeConfig from '@/tables/InternalTableNodeConfig.vue'
 import { PreviewMappingResponseSchema, SuggestMappingResponseSchema } from '@/gen/wormation/v1/flow_pb'
 import { editorAssistant } from '../assistant'
-import { expressionInputPage } from '../dataMapping'
+import { DATA_FIELD, expressionInputPage } from '../dataMapping'
 import MappingEditor from './MappingEditor.vue'
+import ExpressionButton from './ExpressionButton.vue'
 import { aiCandidates, discover, key, mappingContext, mappingNeighbors, matchFields, tableFields, type Table } from './mapping'
 
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({}) }))
 vi.mock('@/api/client', () => ({
   tableClient: { getTable: vi.fn(), listTables: async () => ({ tables: [] }) },
-  flowClient: { previewMapping: vi.fn(), suggestMapping: vi.fn() },
+  flowClient: { previewMapping: vi.fn(), suggestMapping: vi.fn(), listExpressionFunctions: async () => ({ functions: [] }) },
   credentialClient: {
     beginDatabaseCatalog: async () => ({ jobId: 'columns' }),
     getDatabaseCatalog: async () => ({ status: 'succeeded', names: ['customer_id', 'address'], columns: [] }),
@@ -152,6 +153,49 @@ test('Select Rows locks legacy pagination and respects read-only v2 inspection',
   expect(wrapper.get(cursor).attributes('disabled')).toBeDefined()
 })
 
+test('Insert row adds only selected columns, accepts input drops and omits removed columns', async () => {
+  vi.mocked(tableClient.getTable).mockResolvedValueOnce(internalSchema)
+  const wrapper = mount(InternalTableNodeConfig, {
+    props: { nodeId: 'write', runId: 'run', modelValue: { tableId: 'out', operation: 'create' } },
+    global: { stubs: { SimpleSelect: true } },
+  })
+  await flushPromises()
+  expect(wrapper.text()).toContain('Column values')
+  expect(wrapper.find('[aria-label="Email"]').exists()).toBe(false)
+  await wrapper.get('[aria-label="Add column"]').trigger('click')
+  await wrapper.get('[aria-label="Select column"]').setValue('a')
+  expect(wrapper.emitted('update:modelValue')?.[0]?.[0]).toMatchObject({ operation: 'create', values: { a: null } })
+  await wrapper.get('[aria-label="Add column"]').trigger('click')
+  expect(wrapper.find('[aria-label="Select column"] option[value="a"]').exists()).toBe(false)
+  await wrapper.get('[aria-label="Cancel adding column"]').trigger('click')
+  await wrapper.get('[aria-label="Email"]').trigger('drop', {
+    dataTransfer: { getData: (type: string) => type === DATA_FIELD ? '{{ $json.email }}' : '' },
+  })
+  expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toMatchObject({ values: { a: '{{ $json.email }}' } })
+  await vi.dynamicImportSettled()
+  await flushPromises()
+  expect(wrapper.get('.cm-content').text()).toContain('$json.email')
+  expect(wrapper.findAll('.cm-line span').some(token => token.text().includes('$json'))).toBe(true)
+  const preview = wrapper.getComponent(ExpressionButton)
+  expect(preview.props()).toMatchObject({ nodeId: 'write', runId: 'run', templateMode: true, value: '{{ $json.email }}' })
+  preview.vm.$emit('apply', '{{ $json.contact.email }}')
+  await flushPromises()
+  expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toMatchObject({ values: { a: '{{ $json.contact.email }}' } })
+  const type = wrapper.get('[aria-label="Value type for Email"]')
+  await type.setValue('set')
+  expect(wrapper.find('.cm-content').exists()).toBe(false)
+  expect(wrapper.find('[aria-label="Email uses an expression"]').exists()).toBe(false)
+  await type.setValue('expression')
+  await flushPromises()
+  expect(wrapper.get('.cm-content').text()).toContain('{{  }}')
+  expect(wrapper.text()).toContain('Enter an expression inside double braces.')
+  await wrapper.get('[aria-label="Remove column Email"]').trigger('click')
+  expect(wrapper.find('[aria-label="Email"]').exists()).toBe(false)
+  expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual({ tableId: 'out', operation: 'create', values: {}, clear: [] })
+  await wrapper.setProps({ readonly: true })
+  expect(wrapper.find('[aria-label="Add column"]').exists()).toBe(false)
+})
+
 test('upsert accepts mapped conflict keys and works on both sides of Map Fields', async () => {
   const nodes = ['in', 'out'].map(id => ({ id, data: { type: 'core.internal_table', config: { tableId: id, operation: 'upsert' } } }))
   const context = mappingNeighbors('map', nodes, [{ source: 'in', target: 'map' }, { source: 'map', target: 'out' }])
@@ -162,9 +206,11 @@ test('upsert accepts mapped conflict keys and works on both sides of Map Fields'
     global: { stubs: { SimpleSelect: true, TableNodeValue: true } },
   })
   await flushPromises()
-  expect(wrapper.findAll('input[type="checkbox"]:disabled')).toHaveLength(2)
+  expect(wrapper.findAll('input[type="checkbox"]')).toHaveLength(1)
   await wrapper.get('[aria-label="Conflict key for Email"]').setValue(true)
   expect(wrapper.emitted('update:modelValue')?.[0]?.[0]).toMatchObject({ keys: ['a'], values: { a: '{{ $json.email }}' } })
+  await wrapper.get('[aria-label="Remove column Email"]').trigger('click')
+  expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toMatchObject({ keys: [] })
 })
 
 test('Use mapped fields binds stable column IDs without replacing values, clears or row IDs', async () => {

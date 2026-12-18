@@ -19,7 +19,6 @@ for file in sorted(fixtures.glob('*.json')):
 
 availability = {
     'integration.discord': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#discord-actions[Discord bot plugin].',
-    'core.loop': 'Behavior v2 adds Pagination and Condition. Use one seed and a sequential body. See xref:development:subflows.adoc#controlled-loops[control bindings and checkpoints].',
     'integration.discordWebhook': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#discord-webhook[Discord webhook plugin].',
     'integration.discordApproval': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#discord-approvals[Discord approval plugin].',
     'integration.forgejo': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_forge_actions[Forgejo plugin].',
@@ -45,6 +44,7 @@ availability = {
     'integration.sshCommand': 'Requires an approved operation in `WORMATION_SSH_COMMANDS_FILE`.',
 }
 details = {
+    'core.loop': 'Behavior v2 adds Pagination and Condition. Use one seed and a sequential body. See xref:development:subflows.adoc#controlled-loops[control bindings and checkpoints].',
     'integration.discordWebhook': 'Behavior v1. See xref:nodes:integrations.adoc#discord-webhook[webhook setup, limits and delivery errors].',
     'core.network': 'See xref:nodes:nodes.adoc#network-checks[worker permissions, service checks and result fields].',
     'integration.discord': 'Behavior v2. See xref:nodes:integrations.adoc#discord-actions[permissions, paging and responses]. Legacy and v1 nodes retain the generic Send contract.',
@@ -66,7 +66,7 @@ details = {
     'trigger.webhook': 'Use a single-use test listener before publishing. See xref:nodes:triggers.adoc#_webhook[authentication and response limits] and xref:tutorials:echo.adoc[].',
 }
 for db in ('postgres', 'mariadb', 'mysql'):
-    details['integration.' + db] = 'Select Rows with pagination adds a `page` output. Version 2 also supports Record Exists with `true` and `false` outputs. See xref:nodes:integrations.adoc#database-nodes[database settings].'
+    details['integration.' + db] = 'Select Rows with pagination adds a `page` output. Version 2 also supports Row Exists with `true` and `false` outputs. See xref:nodes:integrations.adoc#database-nodes[database settings].'
 
 
 def emit(name, content):

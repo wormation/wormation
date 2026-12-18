@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useConfirm } from '@/composables/useConfirm'
+import { useFlowStore } from '@/stores/flows'
 import { WorkerBackendStatus, WorkerCredentialKeyStatus, type ListWorkersResponse, type WorkerRegistration } from '@/gen/wormation/v1/system_pb'
 
 const controller = new AbortController()
@@ -26,6 +27,22 @@ const protocolBlocker = computed(() => {
   return ''
 })
 const confirm = useConfirm()
+const flows = useFlowStore()
+const catalogError = ref('')
+const refreshingCatalog = ref(false)
+
+async function refreshCatalog() {
+  refreshingCatalog.value = true
+  try {
+    await flows.loadNodeTypes(true)
+    catalogError.value = ''
+  } catch (failure) {
+    catalogError.value = `Protocol activated. Could not refresh node types. ${errorMessage(failure)}`
+  } finally {
+    refreshingCatalog.value = false
+  }
+}
+
 const changing = ref(false)
 const mutationError = ref('')
 const options = { signal: controller.signal, timeoutMs: 8_000 }
@@ -95,7 +112,10 @@ async function updateProtocol() {
     changing.value = false
     return
   }
-  await change(() => systemClient.activatePluginProtocol({ target }, options), 'Could not update plugin protocol.')
+  await change(async () => {
+    await systemClient.activatePluginProtocol({ target }, options)
+    await refreshCatalog()
+  }, 'Could not update plugin protocol.')
 }
 
 function toggle(worker: WorkerRegistration) {
@@ -161,6 +181,20 @@ onUnmounted(() => {
       <AlertDescription>{{ mutationError }}</AlertDescription>
     </Alert>
 
+    <Alert v-if="catalogError">
+      <TriangleAlert aria-hidden="true" />
+      <AlertDescription>
+        {{ catalogError }}
+        <Button
+          variant="outline"
+          size="sm"
+          :disabled="refreshingCatalog"
+          @click="refreshCatalog"
+        >
+          Retry loading node types
+        </Button>
+      </AlertDescription>
+    </Alert>
     <Alert
       v-if="error"
       variant="destructive"

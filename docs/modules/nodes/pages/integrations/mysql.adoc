@@ -6,7 +6,7 @@
 Availability:: Built-in
 Credentials:: `credential` (required): mysql
 Inputs:: `main`
-Outputs:: Configuration-dependent. Select Rows with pagination adds a `page` output. Version 2 also supports Record Exists with `true` and `false` outputs. See xref:nodes:integrations.adoc#database-nodes[database settings].
+Outputs:: Configuration-dependent. Select Rows with pagination adds a `page` output. Version 2 also supports Row Exists with `true` and `false` outputs. See xref:nodes:integrations.adoc#database-nodes[database settings].
 
 Parameterized SQL, filtered and paginated row selection, inserts, and upserts using database unique keys.
 

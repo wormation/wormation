@@ -32,7 +32,7 @@ Run `E2E_VERSIONED=1 E2E_NETWORK=1 just test-e2e network.spec.ts` on a host with
 
 ## Database routing
 
-[20 · Read-only fixtures](20-databases-redis-and-s3-read-only-fixtures.json) requires node behavior versions. PostgreSQL Record Exists checks two names against `pg_catalog.pg_namespace`. Known schema receives `pg_catalog` and Missing schema receives the empty name.
+[20 · Read-only fixtures](20-databases-redis-and-s3-read-only-fixtures.json) requires node behavior versions. PostgreSQL Row Exists checks two names against `pg_catalog.pg_namespace`. Known schema receives `pg_catalog` and Missing schema receives the empty name.
 
 Run [51 · Nested loops and node groups](51-inline-loops-and-groups.json) with no input. The visual group prepares five orders. The outer loop runs two batches concurrently, then one final batch. The inner loop returns one order at a time. Expect five ordered rows in `done.items`.
 

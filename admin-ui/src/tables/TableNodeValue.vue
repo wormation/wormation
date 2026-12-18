@@ -51,7 +51,10 @@ function change(value: string) {
 
 <template>
   <div class="space-y-1">
-    <label class="flex items-center gap-1 text-xs text-muted-foreground">
+    <label
+      v-if="filter"
+      class="flex items-center gap-1 text-xs text-muted-foreground"
+    >
       <input
         :checked="expression"
         type="checkbox"

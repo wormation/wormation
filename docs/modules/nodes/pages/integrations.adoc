@@ -838,8 +838,13 @@ an existing object. To see the marker as an object, list `exports/` with no deli
 [[database-nodes]]
 == Database nodes
 
-With xref:development:versioning.adoc[node behavior versions] active, add a
-v2 database node or explicitly upgrade an existing node. Choose *Record Exists*
+In PostgreSQL, MySQL or MariaDB, check the behavior version in the node header.
+For v1, choose *Preview upgrade to v2* in an editable draft. If the editor
+offers only legacy operations, ask an administrator to check deployment
+versions and xref:development:versioning.adoc[node behavior version activation]
+in *Workers*. Reopen the editor after activation.
+
+On v2, choose *Operation → Row Exists* (previously *Record Exists*), select a table
 and filter `customer_id` by `{{ $json.id }}`. Each original item takes exactly
 one branch (`true` or `false`), even when several rows match. Without conditions
 the probe checks for any row. Errors fail the check; an empty branch skips its

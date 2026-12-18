@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Plus, X } from '@lucide/vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import { Button } from '@/components/ui/button'
@@ -7,12 +7,11 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { allowMapping, DATA_FIELD } from '../dataMapping'
 import { parameterExpression, type Config } from '../schema'
-import ExpressionButton from './ExpressionButton.vue'
+import ColumnExpression from './ColumnExpression.vue'
 import ExpressionModeField from './ExpressionModeField.vue'
 import { tableFields, type Field } from './mapping'
 import { columnValid, switchWriteMode, writeFields, type WriteField } from './databaseWrite'
 
-const ExpressionEditor = defineAsyncComponent(() => import('./ExpressionEditor.vue'))
 const props = defineProps<{ nodeId: string; driver?: string; runId?: string; config: Config; readonly?: boolean }>()
 const emit = defineEmits<{ change: [Config] }>()
 // Older nodes seeded values with "{}" even before a write was configured.
@@ -340,30 +339,15 @@ function drop(column: string, event: DragEvent) {
                 Expression
               </option>
             </select>
-            <template v-if="'expression' in field">
-              <code
-                v-if="readonly"
-                class="min-w-0 flex-1 overflow-x-auto whitespace-pre text-xs"
-              >{{ field.expression }}</code>
-              <ExpressionEditor
-                v-else
-                compact
-                class="min-w-0 flex-1"
-                :label="column"
-                :model-value="field.expression"
-                @update:model-value="set(column, { column, expression: $event })"
-              >
-                <template #actions>
-                  <ExpressionButton
-                    :node-id="nodeId"
-                    :run-id="runId"
-                    :value="field.expression"
-                    template-mode
-                    @apply="set(column, { column, expression: $event })"
-                  />
-                </template>
-              </ExpressionEditor>
-            </template>
+            <ColumnExpression
+              v-if="'expression' in field"
+              :node-id="nodeId"
+              :run-id="runId"
+              :readonly="readonly"
+              :label="column"
+              :model-value="field.expression"
+              @update:model-value="set(column, { column, expression: $event })"
+            />
             <input
               v-else-if="typeof field.literal === 'number'"
               :aria-label="column"

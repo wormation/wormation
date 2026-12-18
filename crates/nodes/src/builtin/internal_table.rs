@@ -46,7 +46,7 @@ impl Node for InternalTable {
             "table-2",
             json!({"fields":[
                 schema::select("operation", "Operation", &[
-                    ("list", "Select Rows"), ("get", "Get row"), ("create", "Create row"),
+                    ("list", "Select Rows"), ("get", "Get row"), ("create", "Insert row"),
                     ("upsert", "Upsert row"), ("update", "Update row"), ("delete", "Delete row"),
                 ], "list"),
                 schema::field("tableId", "Internal table ID", "string"),

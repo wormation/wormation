@@ -1,21 +1,27 @@
 // @vitest-environment jsdom
 import { create } from '@bufbuild/protobuf'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import { confirmState, settleConfirm } from '@/composables/useConfirm'
 import { ListWorkersResponseSchema, type WorkerRegistration } from '@/gen/wormation/v1/system_pb'
 import WorkersView from './WorkersView.vue'
+import { useFlowStore } from '@/stores/flows'
 
 const client = vi.hoisted(() => ({
+  listNodeTypes: vi.fn(),
   listWorkers: vi.fn(),
   setWorkerPause: vi.fn(),
   setInstallationPause: vi.fn(),
   activatePluginProtocol: vi.fn(),
 }))
-vi.mock('@/api/client', () => ({ systemClient: client, errorMessage: String }))
+vi.mock('@/api/client', () => ({ systemClient: client, flowClient: client, errorMessage: String }))
 
-beforeEach(() => vi.resetAllMocks())
+beforeEach(() => {
+  vi.resetAllMocks()
+  setActivePinia(createPinia())
+})
 
 async function show(global = false) {
   client.listWorkers.mockResolvedValue(create(ListWorkersResponseSchema, {
@@ -63,6 +69,11 @@ it('distinguishes worker support from activation and confirms the server target'
   await flushPromises()
   expect(view.text()).toContain('Could not update plugin protocol.')
   expect(view.text()).toContain('Drain jobs first')
+  expect(client.listNodeTypes).not.toHaveBeenCalled()
+  const flows = useFlowStore()
+  client.listNodeTypes.mockResolvedValueOnce({ types: [{ type: 'integration.mysql' }] })
+  await flows.loadNodeTypes()
+  client.listNodeTypes.mockRejectedValueOnce(new Error('Offline'))
   expect(button('Update protocol').element.disabled).toBe(false)
   client.listWorkers.mockResolvedValueOnce(create(ListWorkersResponseSchema, {
     ...protocol, globallyPaused: true, activePluginProtocol: '0.4.0',
@@ -74,6 +85,15 @@ it('distinguishes worker support from activation and confirms the server target'
   expect(view.text()).toContain('Active: 0.4.0')
   expect(view.text()).not.toContain('Drain jobs first')
   expect(view.text()).not.toContain('Update protocol')
+  expect(view.text()).toContain('Protocol activated. Could not refresh node types.')
+  expect(flows.typeMap.get('integration.mysql')?.behaviorVersion).toBeUndefined()
+  client.listNodeTypes.mockResolvedValueOnce({ types: [{ type: 'integration.mysql', insertionDefault: true, behaviorVersion: 2 }] })
+  await button('Retry loading node types').trigger('click')
+  await flushPromises()
+  expect(client.listNodeTypes).toHaveBeenLastCalledWith({ includeBehaviorVersions: true })
+  expect(flows.typeMap.get('integration.mysql')?.behaviorVersion).toBe(2)
+  expect(view.text()).not.toContain('Retry loading node types')
+  expect(client.activatePluginProtocol).toHaveBeenCalledTimes(2)
   view.unmount()
 })
 

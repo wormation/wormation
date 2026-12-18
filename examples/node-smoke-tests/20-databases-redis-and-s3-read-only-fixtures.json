@@ -67,7 +67,7 @@
           {"id":"missing","type":"core.noop","name":"Missing schema","config":{},"position":{"x":920,"y":-150}},
           {
             "config": {
-              "text": "Run with no input. SQL reads 42 on PostgreSQL, MySQL and MariaDB. PostgreSQL Record Exists routes pg_catalog to Known schema and the empty name to Missing schema. Redis reads the fixture key; S3 downloads a mock object, then UTF-8 Text File should read Hello, fixture! Local fixtures: ports 18471–18474 and 18478."
+              "text": "Run with no input. SQL reads 42 on PostgreSQL, MySQL and MariaDB. PostgreSQL Row Exists routes pg_catalog to Known schema and the empty name to Missing schema. Redis reads the fixture key; S3 downloads a mock object, then UTF-8 Text File should read Hello, fixture! Local fixtures: ports 18471–18474 and 18478."
             },
             "id": "guide",
             "name": "How to run and what to expect",

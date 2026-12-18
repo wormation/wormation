@@ -18,6 +18,7 @@ import RetentionPolicy from '@/components/RetentionPolicy.vue'
 import JsonTextarea from '@/components/JsonTextarea.vue'
 import { errorMessage, flowClient, loadFlowIconChoices, packageClient, runClient, versionClient } from '@/api/client'
 import PluginUpgradeReview from './PluginUpgradeReview.vue'
+import { usePluginUpgradeCount } from './usePluginUpgradeCount'
 import { useAppAssistant } from '@/composables/useAppAssistant'
 import { notifyError } from '@/lib/errorNotifications'
 import SimpleSelect from '@/components/SimpleSelect.vue'
@@ -1667,6 +1668,9 @@ const pluginVersions = computed(() => {
   })
 })
 
+const pluginUpgradeCount = usePluginUpgradeCount(() => readonly.value || packageName.value
+  ? undefined
+  : { id: props.id, draftVersion: draftVersion.value, nodes: nodes.value })
 const upgradeSelection = ref<{ id?: string, target?: string }>()
 function upgradeDraft() {
   const flow = draft()
@@ -2849,13 +2853,13 @@ async function copyLocal() {
           <History />
         </Button>
         <Button
-          v-if="!readonly && !packageName && nodes.some(n => n.data?.type.startsWith('tenantpkg.'))"
+          v-if="pluginUpgradeCount"
           variant="outline"
           size="sm"
           :disabled="!!paused || runBusy || saving || !canWrite"
           @click="upgradeSelection = {}"
         >
-          Review plugin upgrades
+          Review plugin upgrades ({{ pluginUpgradeCount }})
         </Button>
         <Button
           v-if="readonly && !packageName"

@@ -369,8 +369,10 @@ rejects unsigned bundles when a trusted key is configured.
 
 == Review pinned nodes after enabling a release
 
-Enabling a release leaves existing flows pinned. Open the flow editor and choose
-*Review plugin upgrades*, or start from one plugin node's version switch.
+Enabling a release leaves existing flows pinned. The flow editor shows
+*Review plugin upgrades* when a newer stable release is enabled for a matching
+node. The count includes each eligible node once. You can also switch versions
+in the individual node's settings.
 Check the source, version and digest. Select up to 100 nodes for one installed
 release. An older version can be selected explicitly. Missing exports cannot
 be mapped automatically.

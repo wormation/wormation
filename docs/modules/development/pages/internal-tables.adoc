@@ -144,6 +144,14 @@ type-aware fields to set values, clear cells or add filters. Row IDs and revisio
 filter values, cell values and cursors can be expressions. The operation, table
 and mapped column IDs are fixed in the definition. Assignments use those IDs;
 outputs use the immutable keys shown beside the column names.
+
+For *Insert row*, *Update row* and *Upsert row*, choose *Column values* → *Add column*
+and select each column you want to write. Enter a value or drop an input field.
+Choose *Expression* in the value type menu to edit a template such as
+`{{ $json.email }}`. Use *Expand expression and preview* to check the result.
+Removing a mapping also removes its conflict key and leaves the cell untouched
+on update. Choose *Clear value* to empty a cell instead.
+
 For these field types the outputs contain raw values: rating numbers, hex color
 strings, Booleans, and single-select keys. Table icons, option labels, and swatches
 are display settings. List filters can match archived option keys; Create and
@@ -160,7 +168,7 @@ Update reject assignments of archived keys, including from expressions.
   Unversioned and v1 nodes always paginate. Deploy compatible workers and check
   protocol activation in *Workers* before upgrading a draft to v2. The upgrade
   keeps pagination enabled; new v2 reads default to off.
-* *Get row*, *Create row*, *Upsert row*, *Update row* and *Delete row* run once per input item,
+* *Get row*, *Insert row*, *Upsert row*, *Update row* and *Delete row* run once per input item,
   with up to 100 inputs. List, Get, Create, Upsert and Update return `id`, `revision`, and
   each populated column at the top level, for example
   `{"id":"…","revision":2,"firstname_1":"Peter"}`. Use `{{ $json.firstname_1 }}`

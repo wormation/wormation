@@ -368,7 +368,7 @@ function chooseTable(side: Side, event: Event) {
     v-if="!destinations.length && !open"
     class="text-xs text-muted-foreground"
   >
-    To load destination columns, connect the Map Fields output to Internal Table (Create row, Upsert row or Update row) or a database (Insert row or Upsert row).
+    To load destination columns, connect the Map Fields output to Internal Table (Insert row, Upsert row or Update row) or a database (Insert row or Upsert row).
   </p>
   <p
     v-if="destinations.some(t => t.internal) && !open"
@@ -542,10 +542,10 @@ function chooseTable(side: Side, event: Event) {
             Set <strong>{{ missingSetup }}</strong> to <strong>Insert row</strong> or <strong>Upsert row</strong> and choose a table. Reopen this editor to load its columns.
           </p>
           <p v-if="missingInternal">
-            Set <strong>{{ missingInternal }}</strong> to <strong>Create row</strong> or <strong>Update row</strong> and choose an internal table.
+            Set <strong>{{ missingInternal }}</strong> to <strong>Insert row</strong>, <strong>Upsert row</strong> or <strong>Update row</strong> and choose an internal table.
           </p>
           <p v-if="!missingInternal && !missingSetup">
-            Connect the Map Fields output to <strong>Internal Table</strong> and select Create row, Upsert row or Update row.
+            Connect the Map Fields output to <strong>Internal Table</strong> and select Insert row, Upsert row or Update row.
           </p>
           <p v-if="!missingInternal && !missingSetup">
             To load columns, connect the <strong>Map Fields output</strong> to a PostgreSQL, MySQL or MariaDB node on the canvas. Choose <strong>Insert row</strong> or <strong>Upsert row</strong>, select a table, then reopen this editor.

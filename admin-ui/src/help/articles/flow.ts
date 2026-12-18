@@ -13,6 +13,7 @@ export default {
     {
       title: 'Review plugin upgrades',
       paragraphs: [
+        'The toolbar shows Review plugin upgrades when a newer stable release is enabled for at least one node. The count includes each eligible node once. To switch to another enabled version manually, open the node settings.',
         'Select an installed release and the nodes to change. Check digest prefixes and origins. Review selection shows changed fields and disconnected ports. Edit the temporary JSON or ask the Flow Assistant for field mappings. Accept a mapping only if the fields mean the same thing.',
         'Deselect blocked nodes or correct them, then review again. Apply to draft makes one undoable edit. Test downstream expressions before publishing. Keep the old installation and grants for rollback.',
       ],
@@ -219,7 +220,7 @@ export default {
         'In Map Fields v2, connect email and choose Add step → Trim, then Lowercase. Edit the expressions directly, move steps up or down, or use Undo. Preview compares sample rows with the final conversion without writing to the destination.',
         'Each of up to eight steps receives the previous result as $value. $json is the original row. In mapBy, filterBy and findBy, $value and $index refer to the current array element. Missing fields set to Omit skip all steps. Fallbacks and retained null enter the chain.',
         'For older mappings, choose Preview upgrade to v2 and review before choosing Upgrade draft. This requires versioned writes and compatible workers. Test and publish the draft separately.',
-        'For internal tables, connect Internal Table (Select Rows or Get row) → Map Fields → Internal Table (Create row, Upsert row or Update row). Select a table on each node. Use the main output, not page. You can also use an external database on either side.',
+        'For internal tables, connect Internal Table (Select Rows or Get row) → Map Fields → Internal Table (Insert row, Upsert row or Update row). Select a table on each node. Use the main output for rows. You can also use an external database on either side.',
         'In Edit field mapping, choose Refresh from table under Source and Load target columns from a table under Target. Confirm each schema. After applying your rules, open the destination Internal Table and choose Use mapped fields. Existing values and clears are preserved. For Update row, supply the destination row ID.',
         'For database columns, connect the output of Map Fields directly to a PostgreSQL, MySQL or MariaDB node. Set that node to Insert row or Upsert row and select a table. Reopen Edit field mapping, choose Load target columns from a table and review the columns before choosing Use schema.',
         'Use schema brings the first target columns into view. Choose Add or load fields beside Target to refresh the table or add more fields.',
@@ -255,9 +256,11 @@ export default {
     {
       title: 'Insert or update an Internal Table row',
       steps: [
-        'Choose Upsert row and select a table. Set values directly or use mapped fields from Map Fields.',
-        'Check Conflict key on each column that identifies a row. For example, map Email to {{ $json.email }} and select it as the key. Map Name to {{ $json.name }}.',
-        'Each input updates the row matching all keys or creates one if none matches. Leave alone preserves existing values. A missing or null key or multiple matching rows fail the whole batch. Testing writes real data.',
+        'Choose Insert row, Update row or Upsert row and select a table. Under Column values, choose Add column for each field to write. Enter a value, drop an input field or choose Use mapped fields from Map Fields.',
+        'Choose Expression from the value type menu to edit a template such as {{ $json.email }}. Use Expand expression and preview to check it against input data.',
+        'Remove a column or choose Omit to leave it untouched on update. Choose Clear value to empty the cell.',
+        'For Upsert row, check Conflict key on each column that identifies a row. For example, map Email to {{ $json.email }} and select it as the key. Map Name to {{ $json.name }}.',
+        'Upsert updates the row matching all keys or creates one if none matches. A missing or null key or multiple matching rows fail the whole batch. Testing writes real data.',
       ],
     },
     {
@@ -334,16 +337,17 @@ export default {
       ],
     },
     {
-      title: 'Route items by Record Exists',
+      title: 'Route items by Row Exists',
       steps: [
-        'Use database node version 2. Choose Record Exists, a schema or database and a table. Add a condition such as customer_id equals {{ $json.id }}. With no conditions, any row counts.',
+        'Check the node header for Behavior v2. On v1, choose Preview upgrade to v2 in a draft. If only legacy operations are available, ask an administrator to check deployment versions and protocol activation in Workers, then reopen the editor.',
+        'Choose Row Exists (previously Record Exists), a schema or database and a table. Add a condition such as customer_id equals {{ $json.id }}. With no conditions, any row counts.',
         'Connect true and false separately. Each branch receives the unchanged matching or missing items in order. A failed check is an error. For concurrent writes, use a unique key and Upsert row.',
       ],
     },
     {
       title: 'Count or change matching rows in database nodes v2',
       steps: [
-        'Use Count Rows to return count for each item. With no filters this counts the entire table. Use Record Exists for a cheaper yes/no check.',
+        'Use Count Rows to return count for each item. With no filters this counts the entire table. Use Row Exists for a cheaper yes/no check.',
         'Update Rows and Delete Rows affect every match. Choose the operation first, then add a condition. For Update Rows map only columns you want to change. NULL clears a column; omitted columns keep their value.',
         'Check rowsAffected on main. Zero can mean no match or, depending on the driver, an unchanged update. Use transactional tables for rollback.',
       ],
