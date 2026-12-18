@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Administrators can force removal of a plugin version when only draft nodes
+  block it. Drafts keep their nodes and require repair or reinstallation.
+
 ## [0.41.0] - 2026-12-18
 
 ### Changed

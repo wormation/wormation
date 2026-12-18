@@ -43,6 +43,8 @@ const groups = computed(() => {
   ].filter(g => g.count)
 })
 const blocked = computed(() => groups.value.length > 0)
+const draftsOnly = computed(() => !!check.value?.draftNodes && groups.value.length === 1)
+const acceptMissingNodes = ref(false)
 function stale() {
   changed.value = true
   check.value = undefined
@@ -78,6 +80,7 @@ async function details() {
 }
 async function inspect() {
   const current = ++generation
+  acceptMissingNodes.value = false
   check.value = undefined
   rows.value = []
   next.value = detailError.value = failure.value = ''
@@ -96,14 +99,18 @@ async function inspect() {
   }
 }
 async function remove() {
-  if (!check.value || blocked.value || deleting.value || failure.value) return
+  if (!check.value || deleting.value || failure.value) return
+  if (blocked.value && !(draftsOnly.value && acceptMissingNodes.value)) return
   deleting.value = true
   try {
-    await pluginClient.deletePlugin({ ...identity, installation: installation.value, acknowledgeHistory: check.value.historicalNodes > 0n })
+    await pluginClient.deletePlugin({
+      ...identity, installation: installation.value, acknowledgeHistory: check.value.historicalNodes > 0n,
+      forceDraftNodes: check.value.draftNodes,
+    })
     emit('removed')
   } catch (err) {
     await inspect()
-    if (check.value && !blocked.value) failure.value = errorMessage(err)
+    if (check.value && (!blocked.value || draftsOnly.value)) failure.value = errorMessage(err)
   } finally {
     deleting.value = false
   }
@@ -123,10 +130,10 @@ onUnmounted(() => generation++)
     >
       <DialogHeader class="pr-6 text-left">
         <DialogTitle class="wrap-anywhere">
-          {{ blocked ? 'Cannot remove' : 'Remove' }} {{ name }}
+          {{ blocked && !draftsOnly ? 'Cannot remove' : 'Remove' }} {{ name }}
         </DialogTitle>
         <DialogDescription aria-live="polite">
-          {{ failure || (!check ? 'Checking usage…' : blocked ? 'Resolve these dependencies and check again.' : 'Remove this version and its grants? No current nodes use this version.') }}
+          {{ failure || (!check ? 'Checking usage…' : draftsOnly ? 'Only drafts use this version. Force removal deletes the plugin and its grants but keeps the drafts unchanged.' : blocked ? 'Resolve these dependencies and check again.' : 'Remove this version and its grants? No current nodes use this version.') }}
         </DialogDescription>
       </DialogHeader>
       <div class="min-h-0 space-y-3 overflow-y-auto text-sm wrap-anywhere">
@@ -206,6 +213,18 @@ onUnmounted(() => generation++)
           {{ check.historicalNodes }} historical node {{ check.historicalNodes === 1n ? 'reference remains' : 'references remain' }}.
           Restoring those revisions or retrying those runs requires reinstalling the exact package.
         </p>
+        <label
+          v-if="draftsOnly && !failure"
+          class="flex items-start gap-2 border-t pt-3"
+        >
+          <input
+            v-model="acceptMissingNodes"
+            type="checkbox"
+            class="mt-1"
+            :disabled="deleting"
+          >
+          I understand that affected drafts cannot be saved or run until I remove or replace the missing nodes or reinstall the exact package and approve access again.
+        </label>
       </div>
       <DialogFooter class="flex-row flex-wrap justify-end">
         <Button
@@ -235,6 +254,14 @@ onUnmounted(() => generation++)
           @click="remove"
         >
           Remove
+        </Button>
+        <Button
+          v-if="draftsOnly && !failure"
+          variant="destructive"
+          :disabled="deleting || !acceptMissingNodes"
+          @click="remove"
+        >
+          Force remove
         </Button>
       </DialogFooter>
     </DialogContent>

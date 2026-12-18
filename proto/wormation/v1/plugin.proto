@@ -350,6 +350,8 @@ message DeletePluginRequest {
   // Required to remove an enabled or history-only installation.
   string installation = 3;
   bool acknowledge_history = 4;
+  // Nonzero only after confirming unresolved draft nodes for this installation.
+  uint64 force_draft_nodes = 5;
 }
 
 message DeletePluginResponse {}

@@ -25,6 +25,7 @@ export default {
     { title: 'Check usage and remove an old version', steps: [
       'Under Installed, choose the trash icon on the exact version. Even with No linked nodes, package releases, unfinished runs, consumers and saved credentials can block removal.',
       'Switch or remove the old nodes and publish your changes. Choose Review credential to check account usage in a new tab before editing or deleting it.',
+      'If only draft nodes block removal, you can accept the warning and choose Force remove. The drafts keep the missing nodes. Before saving or running an affected draft, replace or remove those nodes, or reinstall the exact package and approve access again.',
       'To keep an embedded account, choose Manage capabilities on a compatible version. Approve its type and destination, select the account under Reuse existing credentials and save or enable the version. Sharing a provider account never transfers ownership.',
       'Choose Check again after resolving blockers. Review the version and choose Remove. History stays intact, but restoring older revisions or retrying finished runs requires reinstalling the exact package and approving it again.',
     ] },

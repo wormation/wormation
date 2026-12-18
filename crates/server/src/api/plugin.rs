@@ -1456,6 +1456,7 @@ impl PluginService for PluginApi {
             &req.version,
             installation,
             req.acknowledge_history,
+            req.force_draft_nodes,
         )
         .await
         .map_err(db_err)?

@@ -378,8 +378,11 @@ pub struct Removal {
 
 impl Removal {
     pub fn blocked(&self) -> bool {
-        self.draft_nodes
-            + self.dependent_packages
+        self.draft_nodes > 0 || self.has_non_draft_blockers()
+    }
+
+    fn has_non_draft_blockers(&self) -> bool {
+        self.dependent_packages
             + self.published_nodes
             + self.package_nodes
             + self.pending_nodes
@@ -521,7 +524,7 @@ pub async fn inspect_removal(
 
 /// Legacy callers may only remove disabled releases without retained pins.
 pub async fn delete(pool: &PgPool, tenant: Uuid, package: &str, version: &str) -> Result<bool> {
-    remove(pool, tenant, package, version, None, false).await
+    remove(pool, tenant, package, version, None, false, 0).await
 }
 
 pub async fn remove(
@@ -531,6 +534,7 @@ pub async fn remove(
     version: &str,
     installation: Option<Uuid>,
     acknowledge_history: bool,
+    force_draft_nodes: u64,
 ) -> Result<bool> {
     let reuse = crate::workers::supports(pool, crate::workers::PLUGIN_REUSE).await?;
     let mut tx = pool.begin().await?;
@@ -550,7 +554,9 @@ pub async fn remove(
     let Some(check) = inspect_removal(&mut tx, tenant, package, version, reuse).await? else {
         return Ok(false);
     };
-    if check.blocked()
+    if check.has_non_draft_blockers()
+        || check.draft_nodes as u64 != force_draft_nodes
+        || (force_draft_nodes > 0 && installation.is_none())
         || installation.is_some_and(|id| id != check.installation)
         || (installation.is_none() && check.enabled)
         || (check.historical_nodes > 0 && (installation.is_none() || !acknowledge_history))

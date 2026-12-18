@@ -393,6 +393,14 @@ transfer ownership: retire dependent consumers and review the accounts first.
 Choose *Check again* after resolving blockers, then explicitly choose *Remove*.
 A failed check leaves grants intact.
 
+If only draft nodes block removal, administrators can acknowledge the warning
+and choose *Force remove*. This deletes the version and its grants while
+preserving the drafts. Before saving or running an affected draft, remove or
+replace its missing nodes, or reinstall the exact package and approve access
+again. The server rechecks the installation and draft node count. Published
+nodes, package releases, unfinished runs, dependent plugins and blocking
+credentials still prevent removal.
+
 If historical revisions or finished runs still refer to the version,
 review the warning before confirming. Their snapshots remain. Restoring
 or retrying them requires reinstalling the same version and component

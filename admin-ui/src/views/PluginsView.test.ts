@@ -45,7 +45,46 @@ it('checks pending work and requires confirmation for an unused version with his
     action('Remove')?.click()
     await flushPromises()
     expect(pluginClient.deletePlugin).toHaveBeenCalledWith({
-      package: 'shop', version: '1.0.0', installation: 'instance', acknowledgeHistory: true,
+      package: 'shop', version: '1.0.0', installation: 'instance', acknowledgeHistory: true, forceDraftNodes: 0n,
+    })
+  } finally {
+    view.unmount()
+  }
+})
+
+it('requires fresh consent to force removal and only offers it for draft blockers', async () => {
+  vi.mocked(pluginClient.deletePlugin).mockClear()
+  const plugin = create(PluginVersionSchema, { package: 'shop', version: '1.0.0', digest: 'abc' })
+  vi.mocked(pluginClient.listPlugins).mockResolvedValue(create(ListPluginsResponseSchema, { plugins: [plugin] }))
+  const usage = { installation: 'instance', draftNodes: 1n, historicalNodes: 99n }
+  vi.mocked(pluginClient.inspectPluginRemoval)
+    .mockResolvedValueOnce(create(InspectPluginRemovalResponseSchema, { ...usage, publishedNodes: 1n }))
+    .mockResolvedValueOnce(create(InspectPluginRemovalResponseSchema, usage))
+    .mockResolvedValueOnce(create(InspectPluginRemovalResponseSchema, { ...usage, draftNodes: 2n }))
+  const view = mount(PluginsView, {
+    global: { plugins: [createPinia()], stubs: { PluginMarketplace: true } },
+  })
+  try {
+    await flushPromises()
+    await view.get('button[aria-label="Remove shop 1.0.0"]').trigger('click')
+    await flushPromises()
+    const action = (name: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')).find(b => b.textContent?.trim() === name)
+    const consent = () => document.querySelector<HTMLInputElement>('[role=dialog] input[type=checkbox]')?.click()
+    expect(action('Force remove')).toBeUndefined()
+    action('Check again')?.click()
+    await flushPromises()
+    expect(action('Force remove')?.disabled).toBe(true)
+    consent()
+    action('Check again')?.click()
+    await flushPromises()
+    expect(action('Force remove')?.disabled).toBe(true)
+    expect(pluginClient.deletePlugin).not.toHaveBeenCalled()
+    consent()
+    await flushPromises()
+    action('Force remove')?.click()
+    await flushPromises()
+    expect(pluginClient.deletePlugin).toHaveBeenCalledWith({
+      package: 'shop', version: '1.0.0', installation: 'instance', acknowledgeHistory: true, forceDraftNodes: 2n,
     })
   } finally {
     view.unmount()

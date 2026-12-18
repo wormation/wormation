@@ -133,9 +133,17 @@ async fn removal_pages_match_the_locked_check(pool: PgPool) {
         SELECT gen_random_uuid(),$1,'Store '||i,'plugin:shop:1.0.0','{}','test','{\"origin\":\"https://shop.example.com\"}'
         FROM generate_series(1,27) i").bind(tenant).execute(&pool).await.unwrap();
     assert!(
-        !plugins::remove(&pool, tenant, "shop", "1.0.0", Some(old.installation), true)
-            .await
-            .unwrap()
+        !plugins::remove(
+            &pool,
+            tenant,
+            "shop",
+            "1.0.0",
+            Some(old.installation),
+            true,
+            0
+        )
+        .await
+        .unwrap()
     );
     assert_eq!(summary(true).await.dependent_credentials, 27);
     assert!(page(Uuid::new_v4(), true, pin, None).await.is_none());
@@ -431,8 +439,13 @@ async fn retirement_rechecks_exact_pins_and_preserves_history(pool: PgPool) {
         )
         .await
     };
-    let remove = |id, ack| plugins::remove(&pool, tenant, "demo", "1.0.0", Some(id), ack);
+    let remove = |id, ack| plugins::remove(&pool, tenant, "demo", "1.0.0", Some(id), ack, 0);
+    let force = |id, ack, count| plugins::remove(&pool, tenant, "demo", "1.0.0", id, ack, count);
     let row = save(None, &pinned, true).await.unwrap().unwrap();
+    assert!(
+        !force(Some(v.installation), true, 2).await.unwrap(),
+        "published"
+    );
     assert_eq!(
         plugins::usage(&pool, tenant).await.unwrap()[&v.installation],
         (2, 1)
@@ -458,7 +471,24 @@ async fn retirement_rechecks_exact_pins_and_preserves_history(pool: PgPool) {
         "history requires review"
     );
     assert!(!remove(Uuid::new_v4(), true).await.unwrap(), "stale review");
-    assert!(remove(v.installation, true).await.unwrap());
+    save(Some(row.id), &pinned, false).await.unwrap().unwrap();
+    assert!(!remove(v.installation, true).await.unwrap());
+    assert!(!force(None, true, 2).await.unwrap());
+    assert!(!force(Some(v.installation), false, 2).await.unwrap());
+    assert!(!force(Some(v.installation), true, 1).await.unwrap());
+    assert!(!force(Some(Uuid::new_v4()), true, 2).await.unwrap());
+    assert!(force(Some(v.installation), true, 2).await.unwrap());
+    assert_eq!(
+        sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT definition FROM flows WHERE tenant_id=$1 AND id=$2"
+        )
+        .bind(tenant)
+        .bind(row.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        serde_json::to_value(&pinned).unwrap()
+    );
     assert!(
         save(Some(row.id), &pinned, false).await.is_err(),
         "restore requires reinstall"
@@ -472,7 +502,7 @@ async fn retirement_rechecks_exact_pins_and_preserves_history(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap(),
-        2
+        3
     );
 }
 
