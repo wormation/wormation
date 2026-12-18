@@ -215,6 +215,9 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm -C admin-ui exec playwright install --with-deps chromium
 
+      - name: Verify browser setup on an empty installation
+        run: E2E_FIRST_ADMIN=1 just test-e2e first-admin.spec.ts
+
       - name: Run browser smoke test
         run: just test-e2e
 

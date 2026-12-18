@@ -7,11 +7,22 @@ use crate::{AppState, auth};
 
 pub struct AuthApi {
     state: AppState,
+    browser_setup: bool,
 }
 
 impl AuthApi {
-    pub fn new(state: AppState) -> Self {
-        Self { state }
+    pub fn new(state: AppState, browser_setup: bool) -> Self {
+        Self {
+            state,
+            browser_setup,
+        }
+    }
+
+    async fn setup_available(&self) -> Result<bool, Status> {
+        Ok(self.browser_setup
+            && wormation_db::users::setup_available(&self.state.pool)
+                .await
+                .map_err(|_| Status::unavailable("cannot check setup status"))?)
     }
 }
 
@@ -87,6 +98,45 @@ fn auth_err(err: wormation_auth::AuthError) -> Status {
 
 #[tonic::async_trait]
 impl AuthService for AuthApi {
+    async fn get_setup_status(
+        &self,
+        _: Request<pb::GetSetupStatusRequest>,
+    ) -> Result<Response<pb::GetSetupStatusResponse>, Status> {
+        Ok(Response::new(pb::GetSetupStatusResponse {
+            available: self.setup_available().await?,
+        }))
+    }
+
+    async fn create_first_admin(
+        &self,
+        req: Request<pb::CreateFirstAdminRequest>,
+    ) -> Result<Response<pb::CreateFirstAdminResponse>, Status> {
+        use wormation_auth::AuthError;
+        let closed = || Status::failed_precondition("setup unavailable");
+        if !self.setup_available().await? {
+            return Err(closed());
+        }
+        if !self.state.login_limiter.check("first-admin-setup") {
+            return Err(Status::resource_exhausted(
+                "Too many attempts. Try again in a few minutes.",
+            ));
+        }
+        let input = req.into_inner();
+        if input.email.len() > 254 || input.password.len() > 1024 {
+            return Err(Status::invalid_argument("Email or password is too long."));
+        }
+        match wormation_auth::setup_first_admin(&self.state.pool, &input.email, &input.password)
+            .await
+        {
+            Ok(true) => Ok(Response::new(pb::CreateFirstAdminResponse {})),
+            Ok(false) => Err(closed()),
+            Err(err @ (AuthError::InvalidEmail | AuthError::WeakPassword)) => {
+                Err(Status::invalid_argument(err.to_string()))
+            }
+            Err(_) => Err(Status::unavailable("cannot create administrator")),
+        }
+    }
+
     async fn login(
         &self,
         req: Request<pb::LoginRequest>,

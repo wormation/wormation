@@ -17,12 +17,13 @@ Prerequisites: Rust, Node.js 24, pnpm, `just`, `curl`, and Docker with Compose.
 
 ```sh
 cp .env.example .env
-# Set WORMATION_BOOTSTRAP_ADMIN_EMAIL and WORMATION_BOOTSTRAP_ADMIN_PASSWORD in .env.
 just setup
 just dev
 ```
 
-Open the Admin UI at <http://localhost:5173> and sign in with the bootstrap credentials. The API listens on port `8080`. Run `just` to list development commands or `just docs` to build the documentation into `docs/build/site/`.
+Open <http://localhost:5173>. On a fresh database, enter your email, choose and confirm a password, then select **Create administrator**. Sign in with the same email and password. Keep the UI and API private until setup is complete. Existing installations go straight to sign-in.
+
+For automated provisioning, see [First login](docs/modules/ROOT/pages/quick-start.adoc). The API listens on port `8080`. Run `just` to list development commands or `just docs` to build the documentation into `docs/build/site/`.
 
 Running `just dev` again stops your existing dev server, workers and Admin UI in this checkout before starting fresh instances. It reuses the running Postgres container. On macOS, process identification requires `lsof`.
 

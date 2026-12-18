@@ -4,6 +4,8 @@ package wormation.v1;
 
 // Local login, browser sessions and scoped API tokens.
 service AuthService {
+  rpc GetSetupStatus(GetSetupStatusRequest) returns (GetSetupStatusResponse);
+  rpc CreateFirstAdmin(CreateFirstAdminRequest) returns (CreateFirstAdminResponse);
   rpc Login(LoginRequest) returns (LoginResponse);
   rpc Logout(LogoutRequest) returns (LogoutResponse);
   rpc GetCurrentUser(GetCurrentUserRequest) returns (GetCurrentUserResponse);
@@ -13,6 +15,16 @@ service AuthService {
   rpc IssueApiToken(IssueApiTokenRequest) returns (IssueApiTokenResponse);
   rpc RevokeApiToken(RevokeApiTokenRequest) returns (RevokeApiTokenResponse);
 }
+
+message GetSetupStatusRequest {}
+message GetSetupStatusResponse {
+  bool available = 1;
+}
+message CreateFirstAdminRequest {
+  string email = 1;
+  string password = 2;
+}
+message CreateFirstAdminResponse {}
 
 message ListMcpConnectionsRequest {}
 message ListMcpConnectionsResponse {

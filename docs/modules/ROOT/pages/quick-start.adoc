@@ -5,9 +5,19 @@
 
 == First login
 
-The Admin UI requires a login.
-On startup the server creates the first user from `WORMATION_BOOTSTRAP_ADMIN_EMAIL` and `WORMATION_BOOTSTRAP_ADMIN_PASSWORD`, but only while no user exists yet.
-You can also create users on the command line:
+On a fresh local database, `just dev` and `just stack` offer a one-time administrator form.
+Keep the installation private until you finish: anyone with access could claim it.
+
+. Open http://localhost:5173 (`just dev`) or http://127.0.0.1:8000 (`just stack`).
+. Enter your email, choose a password of at least eight characters and confirm it.
+. Select *Create administrator*, then sign in with the same email and password.
+
+If you see *Sign in*, use your existing account. Setup stays closed after the first account is created, even if it is later removed.
+Upgrades, non-loopback listeners under `just dev` and production deployments do not automatically enable setup.
+
+For automation, set both `WORMATION_BOOTSTRAP_ADMIN_EMAIL` and `WORMATION_BOOTSTRAP_ADMIN_PASSWORD` before starting the server.
+The server creates the administrator only when no users exist. Setting either variable disables browser setup.
+Alternatively, create a local account from the command line:
 
 [source,shell]
 ----

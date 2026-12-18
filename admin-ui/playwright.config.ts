@@ -48,8 +48,10 @@ export default defineConfig({
         `WORMATION_LISTEN=${new URL(api).host}`,
         `WORMATION_UPDATE_CHECK_URL=${fixture}/CHANGELOG.md`,
         `WORMATION_PUBLIC_BASE_URL=${process.env.E2E_MCP_OAUTH ? app : api}`,
-        'WORMATION_BOOTSTRAP_ADMIN_EMAIL=smoke@example.test',
-        'WORMATION_BOOTSTRAP_ADMIN_PASSWORD=browser-smoke-password',
+        ...(process.env.E2E_FIRST_ADMIN ? ['WORMATION_ALLOW_FIRST_ADMIN_SETUP=true'] : [
+          'WORMATION_BOOTSTRAP_ADMIN_EMAIL=smoke@example.test',
+          'WORMATION_BOOTSTRAP_ADMIN_PASSWORD=browser-smoke-password',
+        ]),
         `WORMATION_CREDENTIALS_PUBLIC_KEY=${credentialPublicKey}`,
         `WORMATION_CREDENTIALS_PRIVATE_KEY=${credentialPrivateKey}`,
         'WORMATION_EDITOR_TRACE_DETAIL=true',

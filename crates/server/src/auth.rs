@@ -364,8 +364,40 @@ pub fn rpc_channel(headers: &HeaderMap, browser: bool) -> AccessChannel {
     }
 }
 
+fn local_setup_request(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get("origin").and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    let Ok(url) = url::Url::parse(origin) else {
+        return false;
+    };
+    matches!(url.scheme(), "http" | "https")
+        && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"))
+        && origin == url.origin().ascii_serialization()
+        && headers
+            .get("host")
+            .is_some_and(|host| host == &url[url::Position::BeforeHost..url::Position::AfterPort])
+        && headers
+            .get("sec-fetch-site")
+            .is_none_or(|site| site == "same-origin")
+}
+
 pub async fn require_auth(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
     let path = req.uri().path();
+    if matches!(
+        path,
+        "/wormation.v1.AuthService/GetSetupStatus" | "/wormation.v1.AuthService/CreateFirstAdmin"
+    ) {
+        if !local_setup_request(req.headers()) {
+            return Status::permission_denied("setup requires a local same-origin request")
+                .into_http();
+        }
+        let mut response = next.run(req).await;
+        response
+            .headers_mut()
+            .insert("cache-control", HeaderValue::from_static("no-store"));
+        return response;
+    }
     if matches!(
         path,
         "/wormation.v1.AuthService/Login" | "/wormation.v1.TeamService/RedeemInvitation"
@@ -493,6 +525,23 @@ pub fn tenant<T>(request: &tonic::Request<T>) -> Result<Uuid, Status> {
 mod tests {
     use super::*;
     use wormation_auth::{ApiToken, Role};
+
+    #[test]
+    fn first_admin_requires_matching_loopback_origin() {
+        let mut headers = HeaderMap::new();
+        headers.insert("host", HeaderValue::from_static("localhost:5173"));
+        assert!(!local_setup_request(&headers));
+        headers.insert("origin", HeaderValue::from_static("http://localhost:5173"));
+        assert!(local_setup_request(&headers));
+        headers.insert("sec-fetch-site", HeaderValue::from_static("cross-site"));
+        assert!(!local_setup_request(&headers));
+        headers.remove("sec-fetch-site");
+        headers.insert("host", HeaderValue::from_static("localhost:8080"));
+        assert!(!local_setup_request(&headers));
+        headers.insert("host", HeaderValue::from_static("example.test"));
+        headers.insert("origin", HeaderValue::from_static("https://example.test"));
+        assert!(!local_setup_request(&headers));
+    }
 
     #[test]
     fn removal_details_require_both_permissions() {

@@ -51,6 +51,7 @@ const VARIABLES: &[(&str, &[(&str, Exposure)])] = &[
     (
         "Server",
         &[
+            ("WORMATION_ALLOW_FIRST_ADMIN_SETUP", Plain),
             ("WORMATION_BOOTSTRAP_ADMIN_EMAIL", Plain),
             ("WORMATION_BOOTSTRAP_ADMIN_PASSWORD", Secret),
             ("WORMATION_CREDENTIALS_PUBLIC_KEY", Plain),

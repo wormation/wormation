@@ -194,6 +194,13 @@ struct ServeArgs {
     /// Local JSON file of operator-approved SSH commands.
     #[arg(long, env = "WORMATION_SSH_COMMANDS_FILE")]
     ssh_commands_file: Option<PathBuf>,
+    /// Permit first administrator setup from a private loopback browser.
+    #[arg(
+        long,
+        env = "WORMATION_ALLOW_FIRST_ADMIN_SETUP",
+        default_value_t = false
+    )]
+    allow_first_admin_setup: bool,
     /// Creates this user on startup when no user exists yet.
     #[arg(long, env = "WORMATION_BOOTSTRAP_ADMIN_EMAIL")]
     bootstrap_admin_email: Option<String>,
@@ -596,6 +603,14 @@ async fn user_command(pool: &PgPool, action: UserCommand) -> anyhow::Result<()> 
     }
 }
 
+impl ServeArgs {
+    fn browser_setup(&self) -> bool {
+        self.allow_first_admin_setup
+            && non_empty(&self.bootstrap_admin_email).is_none()
+            && non_empty(&self.bootstrap_admin_password).is_none()
+    }
+}
+
 async fn serve(
     pool: PgPool,
     config: ServeArgs,
@@ -611,7 +626,18 @@ async fn serve(
     {
         tracing::info!(%email, "created bootstrap admin user");
     }
-    if wormation_db::users::count(&pool).await? == 0 {
+    if non_empty(&config.bootstrap_admin_email).is_some()
+        != non_empty(&config.bootstrap_admin_password).is_some()
+    {
+        tracing::warn!(
+            "incomplete bootstrap credentials; set both email and password or clear both"
+        );
+    }
+    if config.browser_setup() && wormation_db::users::setup_available(&pool).await? {
+        tracing::warn!(
+            "create the first administrator in the local Admin UI; keep access private until setup is complete"
+        );
+    } else if wormation_db::users::count(&pool).await? == 0 {
         tracing::warn!(
             "no users exist; create one with `wormation-server user create --email …` \
              or set WORMATION_BOOTSTRAP_ADMIN_EMAIL/_PASSWORD"
@@ -667,6 +693,7 @@ async fn serve_with_registry(
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
     registry: Registry,
 ) -> anyhow::Result<()> {
+    let browser_setup = config.browser_setup();
     let public_url = non_empty(&config.public_base_url)
         .map(url::Url::parse)
         .transpose()?;
@@ -771,6 +798,7 @@ async fn serve_with_registry(
     let grpc = tonic::service::Routes::new(health_service)
         .add_service(api::AuthServiceServer::new(api::AuthApi::new(
             state.clone(),
+            browser_setup,
         )))
         .add_service(api::FlowServiceServer::new(api::FlowApi::new(
             state.clone(),

@@ -76,8 +76,9 @@ services:
     build: { context: .., dockerfile: docker/Dockerfile, target: server }
     environment:
       <<: *rust-env
-      # First login; only used while no user exists. Set both in .env.
+      # Use local browser setup or supply both credentials for automation.
       WORMATION_BOOTSTRAP_ADMIN_EMAIL: ${WORMATION_BOOTSTRAP_ADMIN_EMAIL:-}
+      WORMATION_ALLOW_FIRST_ADMIN_SETUP: ${WORMATION_ALLOW_FIRST_ADMIN_SETUP:-true}
       WORMATION_BOOTSTRAP_ADMIN_PASSWORD: ${WORMATION_BOOTSTRAP_ADMIN_PASSWORD:-}
       WORMATION_ENABLE_SHELL_NODE: ${WORMATION_ENABLE_SHELL_NODE:-false}
       WORMATION_ENABLE_VECTOR_STORE: ${WORMATION_ENABLE_VECTOR_STORE:-false}
@@ -91,7 +92,7 @@ services:
       WORMATION_DISCORD_APPLICATION_ID: ${WORMATION_DISCORD_APPLICATION_ID:-}
       WORMATION_DISCORD_INTERACTION_PUBLIC_KEY: ${WORMATION_DISCORD_INTERACTION_PUBLIC_KEY:-}
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     healthcheck:
       test:
         - CMD
@@ -137,7 +138,7 @@ services:
     profiles: [stack]
     build: { context: .., dockerfile: docker/Dockerfile, target: admin-ui }
     ports:
-      - "8000:80"
+      - "127.0.0.1:8000:80"
     depends_on: [server]
 
   jaeger:

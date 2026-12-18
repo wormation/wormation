@@ -400,6 +400,12 @@ fn validate_local_user<'a>(email: &'a str, password: &str) -> Result<&'a str> {
     Ok(email)
 }
 
+pub async fn setup_first_admin(pool: &PgPool, email: &str, password: &str) -> Result<bool> {
+    let email = validate_local_user(email, password)?;
+    let hash = hash_password(password)?;
+    Ok(users::create_first_from_browser(pool, email, &hash).await?)
+}
+
 /// Creates the first user in the default tenant if there are no users yet.
 /// Returns whether a user was created.
 pub async fn bootstrap_admin(pool: &PgPool, email: &str, password: &str) -> Result<bool> {

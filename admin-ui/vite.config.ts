@@ -16,6 +16,7 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      '^/wormation\\.v1\\.AuthService/(GetSetupStatus|CreateFirstAdmin)$': { target: apiTarget, changeOrigin: false },
       '^/(wormation\\.v1|grpc\\.health\\.v1)\\.': { target: apiTarget, changeOrigin: true },
       '^/(webhook|webhook-test|hooks)/': { target: apiTarget, changeOrigin: true },
       '^/mcp($|/workflows/)': { target: apiTarget, changeOrigin: false },

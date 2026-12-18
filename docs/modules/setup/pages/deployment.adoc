@@ -272,6 +272,12 @@ cp docker/.env.production.example docker/.env   # set POSTGRES_PASSWORD and the 
 docker compose --env-file docker/.env -f docker/compose.production.yml up -d --wait
 ----
 
+For a fresh database you can leave both bootstrap values empty and enable
+`WORMATION_ALLOW_FIRST_ADMIN_SETUP=true` on all servers with ingress closed.
+Follow xref:setup:install-docker.adoc#_one_time_browser_setup[one-time browser setup]
+over loopback, disable the flag and verify login before opening access.
+The default is `false`, including on Helm.
+
 Reference for the Compose stack:
 
 * The `wormation-prod` project keeps PostgreSQL data in its `pgdata` volume across

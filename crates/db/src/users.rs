@@ -71,17 +71,56 @@ pub async fn count(pool: &PgPool) -> Result<i64> {
         .await?)
 }
 
-/// Serializes first-user provisioning with other account inserts.
+// The same predicate is checked again after locking out concurrent user inserts.
+const SETUP_AVAILABLE: &str = "SELECT EXISTS (
+    SELECT 1 FROM tenants WHERE id = $1 AND slug = 'default' AND local_login
+    AND EXISTS (SELECT FROM pending_admin_setup)
+    AND NOT EXISTS (SELECT FROM users) FOR SHARE OF tenants)";
+
+pub async fn setup_available(pool: &PgPool) -> Result<bool> {
+    Ok(sqlx::query_scalar(SETUP_AVAILABLE)
+        .bind(crate::DEFAULT_TENANT_ID)
+        .fetch_one(pool)
+        .await?)
+}
+
+pub async fn create_first_from_browser(
+    pool: &PgPool,
+    email: &str,
+    password_hash: &str,
+) -> Result<bool> {
+    insert_first(pool, crate::DEFAULT_TENANT_ID, email, password_hash, true).await
+}
+
 pub async fn create_first(
     pool: &PgPool,
     tenant: Uuid,
     email: &str,
     password_hash: &str,
 ) -> Result<bool> {
+    insert_first(pool, tenant, email, password_hash, false).await
+}
+
+/// Serializes first-user provisioning with other account inserts.
+async fn insert_first(
+    pool: &PgPool,
+    tenant: Uuid,
+    email: &str,
+    password_hash: &str,
+    browser: bool,
+) -> Result<bool> {
     let mut tx = pool.begin().await?;
     sqlx::query("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await?;
+    if browser
+        && !sqlx::query_scalar::<_, bool>(SETUP_AVAILABLE)
+            .bind(tenant)
+            .fetch_one(&mut *tx)
+            .await?
+    {
+        return Ok(false);
+    }
     let inserted = sqlx::query(
         "WITH account AS (
           INSERT INTO users (tenant_id, email, display_name, password_hash, super_admin)

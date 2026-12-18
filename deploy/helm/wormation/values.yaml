@@ -14,6 +14,8 @@ server:
   replicas: 2
   # Optional Secret with WORMATION_BOOTSTRAP_ADMIN_EMAIL,
   # WORMATION_BOOTSTRAP_ADMIN_PASSWORD and WORMATION_CREDENTIALS_PUBLIC_KEY.
+  # WORMATION_ALLOW_FIRST_ADMIN_SETUP defaults to false. Only enable with
+  # private loopback access and no bootstrap credentials, until first sign-in.
   secret: ""
   env: {}
   resources: {}

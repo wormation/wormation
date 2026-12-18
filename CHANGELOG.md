@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Create the first administrator from the login page on fresh local installations.
+  Production deployments can opt in over a private loopback connection.
+
 ## [0.43.0] - 2026-12-18
 
 ### Added

@@ -223,6 +223,11 @@ pub async fn migrate(pool: &PgPool, mode: MigrationMode) -> Result<()> {
     .fetch_one(&mut *conn)
     .await?;
     MIGRATOR.run_direct(None, &mut *conn, false).await?;
+    if fresh {
+        sqlx::query("INSERT INTO pending_admin_setup DEFAULT VALUES")
+            .execute(&mut *conn)
+            .await?;
+    }
     if mode == MigrationMode::ActivatePluginProtocol || (fresh && mode == MigrationMode::Bootstrap)
     {
         activate_protocol(conn.begin().await?).await?;

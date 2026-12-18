@@ -31,7 +31,7 @@ Pick the release you want to run and download the matching files from that tag
 [source,shell]
 ----
 mkdir -p ~/wormation && cd ~/wormation
-TAG=v0.10.0   # replace with the release you want, for example v0.11.0
+TAG=$(curl -fsSL https://api.github.com/repos/wormation/wormation/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')
 curl -fsSLO "https://raw.githubusercontent.com/wormation/wormation/${TAG}/docker/compose.production.yml"
 curl -fsSLO "https://raw.githubusercontent.com/wormation/wormation/${TAG}/docker/.env.production.example"
 umask 077
@@ -63,6 +63,10 @@ Open `.env` (mode `600`) and set at least the required values:
 |empty
 |Credentials of the first administrator, created on an empty database only.
 Clear both after the first login (step 4).
+
+|`WORMATION_ALLOW_FIRST_ADMIN_SETUP`
+|`false`
+|For a fresh installation with private loopback access, set `true` and leave both bootstrap variables empty to choose credentials in the browser. See step 4.
 
 |`WORMATION_HTTP_BIND`, `WORMATION_HTTP_PORT`
 |`127.0.0.1`, `8000`
@@ -101,10 +105,28 @@ Check status with `docker compose -f compose.production.yml ps` and follow logs 
 
 == 4. First login
 
+Keep external ingress closed until you have verified sign-in. Choose one method:
+
+=== Automatic provisioning
+
 Open http://127.0.0.1:8000 and sign in with the bootstrap admin credentials.
 The server creates that user only while the database has no users yet.
 After the first login, remove the two `WORMATION_BOOTSTRAP_ADMIN_*` lines from `.env`
 and rerun the `up` command from step 3 so the server restarts without them.
+
+=== One-time browser setup
+
+Anyone who can reach the setup service can claim the installation.
+Use a release whose `.env.production.example` includes `WORMATION_ALLOW_FIRST_ADMIN_SETUP`; older versions require automatic provisioning or the server CLI.
+Keep `WORMATION_HTTP_BIND=127.0.0.1` and enable `WORMATION_ALLOW_FIRST_ADMIN_SETUP=true` before starting the stack with a fresh database.
+Leave both bootstrap variables empty. For a remote server, run `ssh -L 8000:127.0.0.1:8000 user@server` on your workstation.
+
+. Open http://127.0.0.1:8000, enter your email and confirm a password of at least eight characters.
+. Select *Create administrator* and sign in.
+. Set `WORMATION_ALLOW_FIRST_ADMIN_SETUP=false`, repeat the step 3 command and verify sign-in in a private window before enabling the reverse proxy.
+
+If the installation was upgraded, already has an account or requires single sign-on, the form stays closed.
+For an empty upgrade, use automatic provisioning. Contact the installation operator for account recovery.
 
 == What runs where
 

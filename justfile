@@ -26,7 +26,11 @@ dev: target-check
     set -euo pipefail
     command -v curl >/dev/null || { echo "just dev requires curl" >&2; exit 1; }
     bash scripts/stop-dev.sh
-    listen="${WORMATION_LISTEN:-0.0.0.0:8080}"
+    export WORMATION_LISTEN="${WORMATION_LISTEN:-127.0.0.1:8080}"
+    listen="$WORMATION_LISTEN"
+    case "$listen" in
+      127.0.0.1:*|\[::1\]:*) export WORMATION_ALLOW_FIRST_ADMIN_SETUP="${WORMATION_ALLOW_FIRST_ADMIN_SETUP:-true}" ;;
+    esac
     if command -v lsof >/dev/null; then
       for port in "${listen##*:}" 5173; do
         if listeners=$(lsof -nP -t -a -iTCP:"$port" -sTCP:LISTEN); then
