@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Maximize2, TriangleAlert } from '@lucide/vue'
-import { computed, defineAsyncComponent, inject, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, inject, nextTick, ref, watch } from 'vue'
+import FormFieldRow from '@/components/FormFieldRow.vue'
 import NodeEditorDialog from './NodeEditorDialog.vue'
 import { mappingContext } from './fields/mapping'
 import { changeMode, loopContext, loopFields } from './iteration'
@@ -27,7 +28,7 @@ import DatabaseCatalogPicker from './fields/DatabaseCatalogPicker.vue'
 import DatabaseSelectField from './fields/DatabaseSelectField.vue'
 import DatabaseWriteField from './fields/DatabaseWriteField.vue'
 import CredentialPicker from '@/components/CredentialPicker.vue'
-import { type Config, type Field, fields, inputPorts, isVisible, parameterExpression, setParameterExpression } from './schema'
+import { type Config, type Field, editorFields, fields, inputPorts, isPlugin, isVisible, missingValue, needsPluginApproval, parameterExpression, setParameterExpression } from './schema'
 import { conversationSessionKey } from './workflowChat'
 
 const JavascriptField = defineAsyncComponent(() => import('./fields/JavascriptField.vue'))
@@ -59,7 +60,30 @@ function updateMapping(text: string) {
   change({ nextInput: mapping })
 }
 const source = computed(() => loopV2.value ? loops?.source(props.nodeId) : undefined)
-const all = computed(() => loopV2.value ? loopFields(fields(props.nodeType), props.config, source.value) : fields(props.nodeType))
+const all = computed(() => loopV2.value ? loopFields(fields(props.nodeType), props.config, source.value) : editorFields(props.nodeType))
+const plugin = computed(() => isPlugin(props.nodeType))
+const needsApproval = computed(() => needsPluginApproval(props.nodeType))
+const touched = ref(new Set<string>())
+watch([() => props.nodeId, () => props.nodeType?.type], () => touched.value.clear())
+
+function fieldError(field: Field) {
+  if (plugin.value && !props.readonly && touched.value.has(field.name) && missingValue(field, value(field.name), props.config)) {
+    return `${field.label || field.name} is required.`
+  }
+}
+
+async function validateForTest() {
+  if (!plugin.value || props.readonly) return true
+  if (showJson.value && jsonError.value) return false
+  for (const field of visible.value) touched.value.add(field.name)
+  const first = visible.value.find(fieldError)
+  if (!first) return true
+  showJson.value = false
+  await nextTick()
+  document.getElementById(`${props.nodeId}-${first.name}`)?.focus()
+  return false
+}
+defineExpose({ validateForTest })
 const scheduleZone = computed(() => props.nodeType?.type === 'trigger.cron' ? all.value.find(f => f.widget === 'timezone') : undefined)
 const graphql = computed(() => props.nodeType?.type === 'integration.graphql' && !props.readonly && parameterExpression(props.config, 'body') === undefined)
 const credentialRevision = ref(0)
@@ -372,16 +396,20 @@ function applyExpanded() {
         >
           One operation per batch in this run only. Push uses the first item. Depth reports the size after the operation. Peek and Pop also return found and value. Order operations with edges.
         </p>
-        <div
+        <FormFieldRow
           v-for="field in visible"
           :key="field.name"
+          v-slot="{ control }"
           class="field"
-          :class="{ inline: field.type === 'boolean' && !field.runtimeType }"
+          :input-id="`${nodeId}-${field.name}`"
+          :label="(graphql && field.name === 'body') || field.type === 'mergeFields' || field.type.startsWith('database') || isSubflowInputSchema(field)
+            ? undefined : graphql && field.name === 'baseUrl' ? 'Endpoint' : field.label || field.name"
+          :inline="field.type === 'boolean' && !field.runtimeType"
+          :required="plugin && field.required"
+          :description="plugin && typeof field.description === 'string' ? field.description : undefined"
+          :error="fieldError(field)"
+          @leave="touched.add(field.name)"
         >
-          <label
-            v-if="!(graphql && field.name === 'body') && field.type !== 'mergeFields' && !field.type.startsWith('database') && !isSubflowInputSchema(field)"
-            :for="`${nodeId}-${field.name}`"
-          >{{ graphql && field.name === 'baseUrl' ? 'Endpoint' : field.label }}</label>
           <AgentLibrary
             v-if="!readonly && nodeType?.type === 'ai.agent' && (field.name === 'tools' || field.name === 'skills')"
             :key="nodeId"
@@ -409,10 +437,12 @@ function applyExpanded() {
           />
           <CredentialPicker
             v-else-if="field.type === 'credential'"
+            :control="control"
+            :needs-approval="needsApproval"
             :input-id="`${nodeId}-${field.name}`"
             :types="nodeType?.credentials.find((entry) => entry.field === field.name)?.types ?? []"
             :empty-label="nodeType?.type === 'integration.ssh' && field.name === 'jumpCredential' ? 'Direct connection' : undefined"
-            :anonymous="graphql || ((nodeType?.type.startsWith('tenantpkg.') || nodeType?.type.startsWith('devlink.')) && nodeType.credentials.some(entry => entry.field === field.name && !entry.required))"
+            :anonymous="graphql || (plugin && !field.required)"
             :node-type="nodeType?.type"
             :disabled="readonly"
             :model-value="stringValue(field.name)"
@@ -571,6 +601,7 @@ function applyExpanded() {
           </template>
           <ExpressionModeField
             v-else-if="hasValueMode(field) && (!readonly || field.runtimeType)"
+            :control="control"
             :node-id="nodeId"
             :run-id="runId"
             :input-id="`${nodeId}-${field.name}`"
@@ -610,6 +641,7 @@ function applyExpanded() {
               />
               <FieldInput
                 v-else
+                :control="control"
                 :inherit-timezone="nodeType?.type === 'core.dateTime'"
                 :field="field"
                 :node-id="nodeId"
@@ -637,6 +669,7 @@ function applyExpanded() {
           </template>
           <FieldInput
             v-else
+            :control="control"
             :inherit-timezone="nodeType?.type === 'core.dateTime'"
             :field="field"
             :node-id="nodeId"
@@ -767,7 +800,7 @@ function applyExpanded() {
             :run-id="runId"
             @apply="set(field.name, $event)"
           />
-        </div>
+        </FormFieldRow>
       </template>
       <template v-else>
         <JsonTextarea
@@ -863,17 +896,6 @@ function applyExpanded() {
   padding: 0;
   margin: 0;
   min-width: 0;
-}
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-}
-.field.inline {
-  flex-direction: row-reverse;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 0.5rem;
 }
 label {
   font-size: 0.85rem;

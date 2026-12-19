@@ -4,6 +4,15 @@ export default {
   intro: 'Build workflows by connecting nodes on the canvas. Test the current draft, inspect its data, and publish a version when it is ready for production.',
   sections: [
     {
+      title: 'Configure a plugin node',
+      steps: [
+        'Open the node. If it uses a connection, choose a saved credential at the top. Anonymous is available for optional connections. Administrators can use + to create a credential or the pencil to edit it.',
+        'Choose a resource and operation when offered. Fill in the fields marked * and read the help below each control. Changing the operation can hide fields without clearing their values.',
+        'For query parameters, add a row for each name and value. Keep repeated names in the order the service expects. Use Test this node to check the active fields. Testing can perform external actions.',
+      ],
+      paragraphs: ['If the selected credential is unavailable, choose a replacement or ask an administrator to review the plugin version’s access. Expanding node details keeps the same fields and connection.'],
+    },
+    {
       title: 'Share a draft',
       paragraphs: [
         'Viewing lists other people with the saved flow open. A clean canvas follows new drafts. If your edits conflict, Compare shows which nodes, connections and settings differ without displaying values. Copy local draft includes configuration and pinned data. Keep editing preserves your work; Reload latest discards it after confirmation.',

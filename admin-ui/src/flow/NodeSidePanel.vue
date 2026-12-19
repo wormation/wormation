@@ -83,6 +83,17 @@ const emit = defineEmits<{
 }>()
 
 const tab = ref('params')
+const parameters = useTemplateRef<InstanceType<typeof NodeConfigPanel>>('parameters')
+async function validateForTest() {
+  if (tab.value !== 'params' || !parameters.value) {
+    const nodeId = props.nodeId
+    tab.value = 'params'
+    // Reka mounts the tab contents after Vue applies the tab change.
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    if (props.nodeId !== nodeId || tab.value !== 'params') return false
+  }
+  return parameters.value?.validateForTest() ?? false
+}
 function focusToggle(event: PointerEvent) {
   if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
 }
@@ -118,7 +129,7 @@ function focusError() {
   errorPanel.value?.focus()
 }
 
-defineExpose({ openOutput, openInput, openRecordedData, focusError })
+defineExpose({ openOutput, openInput, openRecordedData, focusError, validateForTest })
 
 const assistant = inject(editorAssistant)
 const showMapping = ref(true)
@@ -659,6 +670,7 @@ const usage = computed(() => {
             </template>
           </p>
           <NodeConfigPanel
+            ref="parameters"
             :schedule-error="scheduleError"
             :input-count="inputCount"
             :node-id="nodeId"

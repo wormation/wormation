@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, inject, ref, useTemplateRef } from 'vue'
+import { computed, defineAsyncComponent, inject, ref, useTemplateRef, type AriaAttributes } from 'vue'
 
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import { Button } from '@/components/ui/button'
@@ -14,6 +14,7 @@ const ExpressionEditor = defineAsyncComponent(() => import('./ExpressionEditor.v
 const props = defineProps<{
   inputId: string; label: string; nodeId: string; runId?: string; placeholder?: string
   runtimeType?: RuntimeParameterType; readonly?: boolean; mapArrayPath?: boolean
+  control?: AriaAttributes
 }>()
 const emit = defineEmits<{ 'map-array-path': [path: string] }>()
 const model = defineModel<unknown>()
@@ -197,6 +198,9 @@ function drop(event: DragEvent) {
     </div>
     <code
       v-if="readonly && inExpression"
+      :id="inputId"
+      :aria-label="label"
+      :aria-describedby="control?.['aria-describedby']"
       class="break-all whitespace-pre-wrap text-xs"
     >{{ source }}</code>
     <template v-else-if="inExpression">
@@ -204,6 +208,7 @@ function drop(event: DragEvent) {
         :key="inputId"
         ref="editor"
         v-model="source"
+        :control="control"
         :input-id="inputId"
         :label="label"
         @focus="focus()"

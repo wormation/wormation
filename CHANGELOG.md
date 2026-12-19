@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- Plugin nodes show their connection first in both inspector sizes. Node and
+  credential forms display field help, required markers and inline errors.
+  Unsupported controls keep their saved values and show a diagnostic.
+
+### Fixed
+
+- Editing a plugin Service URL now sends the changed destination and requires
+  the secret again. Only administrators see credential creation actions.
+
 ## [0.46.0] - 2026-12-18
 
 ### Added

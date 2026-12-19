@@ -189,6 +189,43 @@ The local test feeds items into `main` and runs without HTTP grants or credentia
 [#runtime-plugin-forms]
 == Configure a node without rebuilding the editor
 
+For an installed plugin the editor puts the host credential picker first.
+Declare the remaining fields in reading order: resource, operation, required
+identifiers, payload, then paging and output. Omit unused steps. Mark inputs
+with `required: true`, put persistent help in a plain-text `description` and
+use a `placeholder` for an example. The editor flags missing active inputs on
+blur or test. An unsupported control shows a diagnostic and keeps its value.
+
+https://github.com/wormation/plugin-sdk/releases/tag/v0.3.0[SDK 0.3.0]
+includes optional helpers in `wormation_plugin_sdk::forms` (Rust feature `forms`),
+`@wormation/plugin-sdk/forms` and `wormation_plugin_sdk.forms`.
+They emit ordinary JSON for either WIT world. Keep hand-written fields when
+using an older SDK. In JavaScript and Python, build and serialize static
+schemas at module scope to conserve WebAssembly fuel. Return the resulting
+string from `descriptors()`. For a large Rust catalogue, run `forms::schema`
+in a native test before packaging to avoid a second serialization in the
+guest. For example, in JavaScript:
+
+[source,javascript]
+----
+import * as f from "@wormation/plugin-sdk/forms";
+const configSchema = JSON.stringify(f.schema({ fields: [
+  f.operation([f.option("list", "List"), f.option("create", "Create")], { default: "list" }),
+  f.identifier("project", "Project"),
+  f.templates(f.queryParameters("query")),
+  f.when(f.payload("body"), "operation", ["create"]),
+  ...f.paging([f.number("limit", "Page size", { default: 10 })], ["list"]),
+]}));
+----
+
+Keep ordered query rows, including repeated names. Use `templates` for
+per-item rendering only with the corresponding execution capability. The
+host derives `runtimeType` for whole-parameter expressions. Reserve
+`credential` and `$expressions` for the host. Pass the entire schema to the
+validator to check choices, typed defaults, visibility references and the
+32 KiB UTF-8 limit. Follow xref:plugin-auth.adoc[Plugin authentication contracts]
+for connection metadata.
+
 The plugin's `descriptors` export returns a JSON string in `config-schema`.
 The server exposes it through `ListNodeTypes`. The editor renders known field
 types. For example, the following schema shows a prefix only in Custom mode:

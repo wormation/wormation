@@ -5,7 +5,7 @@ import { defaultKeymap, history, historyKeymap, isolateHistory } from '@codemirr
 import { bracketMatching } from '@codemirror/language'
 import { Compartment } from '@codemirror/state'
 import { Decoration, EditorView, keymap, lineNumbers, placeholder } from '@codemirror/view'
-import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch, type AriaAttributes } from 'vue'
 
 import { errorMessage } from '@/api/client'
 import { DATA_FIELD, dataFields, expressionInputPage, expressionNodes, expressionRunFields } from '../dataMapping'
@@ -19,7 +19,7 @@ import ExpressionHelp from './ExpressionHelp.vue'
 import { Button } from '@/components/ui/button'
 
 type Range = { from: number; to: number }
-const props = defineProps<{ label: string; inputId?: string; expanded?: boolean; compact?: boolean; raw?: boolean; transform?: boolean; range?: Range; initialSelection?: Range; target?: TemporalTarget; startNow?: boolean; column?: boolean }>()
+const props = defineProps<{ label: string; inputId?: string; control?: AriaAttributes; expanded?: boolean; compact?: boolean; raw?: boolean; transform?: boolean; range?: Range; initialSelection?: Range; target?: TemporalTarget; startNow?: boolean; column?: boolean }>()
 const model = defineModel<string>({ required: true })
 const emit = defineEmits<{ focus: []; catalogError: [message: string]; selection: [range: Range] }>()
 const input = inject(expressionInputPage)
@@ -28,6 +28,15 @@ const runFields = inject(expressionRunFields)
 const fields = computed(() => [...dataFields(input?.value?.items ?? []), ...(runFields?.value ?? [])])
 const container = useTemplateRef('container')
 let editor: EditorView | undefined
+const accessibility = new Compartment()
+const attributes = computed(() => EditorView.contentAttributes.of({
+  'aria-label': props.label,
+  ...(props.inputId ? { id: props.inputId } : {}),
+  ...(props.control?.['aria-describedby'] ? { 'aria-describedby': props.control['aria-describedby'] } : {}),
+  ...(props.control?.['aria-required'] ? { 'aria-required': 'true' } : {}),
+  ...(props.control?.['aria-invalid'] ? { 'aria-invalid': 'true' } : {}),
+}))
+watch(attributes, next => editor?.dispatch({ effects: accessibility.reconfigure(next) }))
 const functions = shallowRef<ExpressionFunction[]>([])
 const formats = shallowRef<DateFormat[]>([])
 const helpTab = ref<'All' | 'Date & time' | 'Format codes'>('All')
@@ -215,7 +224,7 @@ watch(container, (parent) => {
       }),
       placeholder('Text or {{ $json.field }}'),
       props.compact ? [] : EditorView.lineWrapping,
-      EditorView.contentAttributes.of({ 'aria-label': props.label, ...(props.inputId ? { id: props.inputId } : {}) }),
+      accessibility.of(attributes.value),
       EditorView.updateListener.of((update) => {
         if (update.docChanged) model.value = update.state.doc.toString()
         if (update.docChanged || update.selectionSet) {

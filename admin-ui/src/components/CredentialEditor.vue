@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ManagedSecretPicker from '@/components/ManagedSecretPicker.vue'
-import type { ManagedSecret } from '@/gen/wormation/v1/credential_pb'
+import type { CredentialField, ManagedSecret } from '@/gen/wormation/v1/credential_pb'
+import FormFieldRow from './FormFieldRow.vue'
 import { Activity, Check, Copy, ExternalLink, KeyRound } from '@lucide/vue'
 import { computed, onUnmounted, ref, watch } from 'vue'
 
@@ -39,7 +40,7 @@ const props = defineProps<{
   lockBaseUrl?: boolean
 }>()
 const open = defineModel<boolean>('open', { required: true })
-const emit = defineEmits<{ saved: [credential: Credential] }>()
+const emit = defineEmits<{ saved: [credential: Credential]; closeAutoFocus: [event: Event] }>()
 
 const formRef = ref<HTMLFormElement>()
 const types = ref<CredentialType[]>([])
@@ -104,6 +105,9 @@ const availablePresets = computed(() => presets.value.filter((preset) =>
   !props.allowedTypes || props.allowedTypes.includes(preset.credentialType),
 ))
 const selected = computed(() => available.value.find((type) => type.type === typeId.value))
+// A consumer's picker lists its approved types, not the provider's management type.
+const providerOwned = computed(() => types.value.some(type =>
+  type.credentialProvider && type.type === activeCredential.value?.type))
 const selectedPreset = computed(() => presets.value.find((preset) => preset.id === presetId.value))
 const selectorValue = computed(() => presetId.value ? `preset:${presetId.value}` : typeId.value ? `type:${typeId.value}` : undefined)
 const replacingSecrets = computed(() => activeCredential.value?.encryptionKeyMismatch ?? false)
@@ -144,6 +148,43 @@ const primaryFields = computed(() => {
     return true
   })
 })
+
+const touched = ref(new Set<string>())
+watch([open, typeId], () => touched.value.clear())
+const serviceUrlChanged = computed(() => {
+  const saved = activeCredential.value
+  return saved && selected.value?.pluginPackage && !replacingSecrets.value
+    && selected.value.fields.some(f => f.name === 'origin')
+    && withServicePath(saved.publicMeta).origin !== values.value.origin
+})
+
+function required(field: CredentialField) {
+  const saved = activeCredential.value
+  if (sources.value[field.name] === 'external' || sources.value[field.name] === 'managed') return true
+  if (saved?.managedFields[field.name] || saved?.externalFields[field.name]) return true
+  return field.required && (!field.secret || !saved || replacingSecrets.value || !!serviceUrlChanged.value)
+}
+
+function fieldError(field: CredentialField) {
+  if (!selected.value?.pluginPackage || !required(field) || !touched.value.has(field.name)) return
+  const source = sources.value[field.name]
+  if (serviceUrlChanged.value && field.secret && (source === 'managed' || source === 'external')) {
+    return 'Choose Stored in Wormation and re-enter the secret to change the Service URL.'
+  }
+  if (source === 'managed') return managedFields.value[field.name] ? undefined : 'Choose a saved secret or check a new key.'
+  const value = source === 'external' ? externalFields.value[field.name] : values.value[field.name] ?? field.defaultValue
+  if (!value?.trim()) return field.secret && serviceUrlChanged.value
+    ? 'Re-enter the secret to change the Service URL.' : `${field.label} is required.`
+}
+
+function validatePluginFields() {
+  if (!selected.value?.pluginPackage) return true
+  for (const field of primaryFields.value) touched.value.add(field.name)
+  const first = primaryFields.value.find(fieldError)
+  if (!first) return true
+  document.getElementById(`credential-${first.name}`)?.focus()
+  return false
+}
 
 const advancedFields = computed(() => {
   if (!selectedPreset.value || replacingSecrets.value) return []
@@ -411,7 +452,8 @@ function buildDraftPayload() {
   }
   const fields = Object.fromEntries(editableFields.value.flatMap((field) => {
     if (usingOAuthApp.value && (field.name === 'clientId' || field.name === 'clientSecret')) return []
-    if (credential && fixedFields.has(field.name) && !(field.name === 'tls' && postgresTlsChanged.value)) return []
+    if (credential && fixedFields.has(field.name) && !(field.name === 'tls' && postgresTlsChanged.value)
+      && !(field.name === 'origin' && serviceUrlChanged.value)) return []
     if (sources.value[field.name] === 'external' || sources.value[field.name] === 'managed') return []
     const value = values.value[field.name]
     if (field.name === 'testPath' && !selected.value?.pluginPackage && value !== undefined) {
@@ -438,7 +480,7 @@ function buildDraftPayload() {
 }
 
 async function persistCredential(): Promise<Credential | undefined> {
-  if (!selected.value || saving.value) return undefined
+  if (!selected.value || saving.value || !validatePluginFields()) return undefined
   saving.value = true
   error.value = ''
   try {
@@ -474,6 +516,7 @@ async function persistCredential(): Promise<Credential | undefined> {
 
 async function testConnection(approval?: HostKeyApproval) {
   if (!selected.value || !showTestButton.value || requiresAuthBeforeTest.value || saving.value) return
+  if (!validatePluginFields()) return
   resetTest()
   const request = new AbortController()
   testController = request
@@ -627,6 +670,7 @@ async function submit() {
   <Dialog v-model:open="open">
     <DialogContent
       class="sm:max-w-lg"
+      @close-auto-focus="emit('closeAutoFocus', $event)"
       @pointer-down-outside.prevent
     >
       <DialogHeader>
@@ -642,6 +686,7 @@ async function submit() {
       <form
         ref="formRef"
         class="-mx-2 grid max-h-[65vh] grid-cols-1 gap-3 overflow-y-auto px-2 py-1"
+        @invalid.capture="validatePluginFields"
         @submit.prevent="submit"
       >
         <Alert
@@ -751,13 +796,13 @@ async function submit() {
           class="rounded-md border bg-muted/40 px-3 py-2 text-sm"
         >
           <span
-            v-if="activeCredential && activeCredential.linkedPluginTypes.length > (selected.credentialProvider ? 0 : 1)"
+            v-if="activeCredential && activeCredential.linkedPluginTypes.length > (providerOwned ? 0 : 1)"
             class="block font-medium"
           >
             Used by {{ types.filter(t => activeCredential?.linkedPluginTypes.includes(t.type)).map(t => `${t.pluginPackage} ${t.pluginVersion}`).join(', ') }}. Edits affect all linked plugins.
           </span>
           <span
-            v-if="selected.credentialProvider"
+            v-if="selected.credentialProvider || providerOwned"
             class="block"
           >
             Provider-owned account. Grant each plugin access under Plugins → Manage capabilities.
@@ -922,14 +967,22 @@ async function submit() {
           </span>
         </div>
 
-        <div
+        <FormFieldRow
           v-for="field in primaryFields"
           :key="field.name"
-          class="grid min-w-0 gap-1 text-sm font-medium"
+          v-slot="{ control }"
+          :input-id="`credential-${field.name}`"
+          :label="field.name === 'testPath' && !selected?.pluginPackage ? 'Test URL or path (optional)' : field.label"
+          :required="!!selected?.pluginPackage && required(field)"
+          :description="field.description"
+          :error="fieldError(field)"
+          class="text-sm font-medium"
+          @leave="touched.add(field.name)"
         >
-          <label :for="`credential-${field.name}`">{{ field.name === 'testPath' && !selected?.pluginPackage ? 'Test URL or path (optional)' : field.label }}</label>
           <SimpleSelect
             v-if="field.secret && selected?.supportsExternalFields && !replacingSecrets"
+            v-bind="sources[field.name] === 'managed' ? control : undefined"
+            :id="sources[field.name] === 'managed' ? `credential-${field.name}` : undefined"
             :aria-label="`${field.label} source`"
             :model-value="sources[field.name] ?? 'sealed'"
             :options="sourceOptions"
@@ -943,6 +996,7 @@ async function submit() {
           <span v-else-if="sources[field.name] === 'managed'">Secret manager · retained</span>
           <template v-else-if="sources[field.name] === 'external'">
             <Input
+              v-bind="control"
               :id="`credential-${field.name}`"
               :model-value="externalFields[field.name] ?? ''"
               :disabled="replacingSecrets"
@@ -979,6 +1033,7 @@ async function submit() {
           />
           <SimpleSelect
             v-else-if="field.options.length"
+            v-bind="control"
             :id="`credential-${field.name}`"
             :model-value="values[field.name] || field.defaultValue || undefined"
             :options="field.options.map(({ value, label }) => ({ value, label }))"
@@ -998,21 +1053,16 @@ async function submit() {
           />
           <Input
             v-else
+            v-bind="control"
             :id="`credential-${field.name}`"
             :model-value="values[field.name] ?? ''"
             :type="field.secret ? 'password' : 'text'"
             :autocomplete="field.secret ? 'new-password' : 'off'"
-            :required="!!activeCredential?.managedFields[field.name] || !!activeCredential?.externalFields[field.name] || (field.required && (replacingSecrets || !activeCredential || !field.secret))"
+            :required="required(field) && !(selected?.pluginPackage && field.defaultValue && values[field.name] === undefined)"
             :disabled="(!!activeCredential && fixedFields.has(field.name) && !(field.name === 'origin' && selected?.pluginPackage)) || (lockBaseUrl && field.name === 'baseUrl')"
-            :placeholder="field.placeholder ? field.placeholder : field.name === 'origin' && selected?.pluginAnyHost ? 'https://api.example.com' : field.name === 'origin' && selected?.pluginHosts.length ? `https://${selected.pluginHosts[0]}` : field.name === 'password' && postgresTlsChanged ? 'Re-enter password to change TLS mode' : activeCredential && field.secret && !replacingSecrets ? 'Leave blank to keep current value' : field.defaultValue || undefined"
+            :placeholder="field.secret && serviceUrlChanged ? 'Re-enter the secret to change the Service URL' : field.placeholder ? field.placeholder : field.name === 'origin' && selected?.pluginAnyHost ? 'https://api.example.com' : field.name === 'origin' && selected?.pluginHosts.length ? `https://${selected.pluginHosts[0]}` : field.name === 'password' && postgresTlsChanged ? 'Re-enter password to change TLS mode' : activeCredential && field.secret && !replacingSecrets ? 'Leave blank to keep current value' : field.defaultValue || undefined"
             @update:model-value="setFieldValue(field.name, String($event))"
           />
-          <span
-            v-if="field.description"
-            class="text-xs font-normal text-muted-foreground"
-          >
-            {{ field.description }}
-          </span>
           <span
             v-if="field.name === 'origin' && selected?.pluginPackage && activeCredential"
             class="text-xs font-normal text-muted-foreground"
@@ -1044,7 +1094,7 @@ async function submit() {
           >
             Verified TLS is the default even on port 1883. For a plain TCP listener, choose Disable TLS when creating the credential.
           </span>
-        </div>
+        </FormFieldRow>
 
         <details
           v-if="advancedFields.length"

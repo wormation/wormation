@@ -80,7 +80,7 @@ import { type AssistantEntry, editorAssistant, expressionDraft } from './assista
 import { mappingContext, mappingNeighbors } from './fields/mapping'
 import { connectionAvailable, insertionPorts, sameConnection, splitEdge } from './connections'
 import { copyGraph, duplicateGraph, EditorHistory, layoutGraph, layouts, type LayoutAxis, preservesTrigger } from './editorCommands'
-import { type Config, DRAG_TYPE, bypassPort, defaultConfig, hasRuntimePorts, inputPorts, isDatabaseNode, outputPorts, parameterExpression, setParameterExpression } from './schema'
+import { type Config, DRAG_TYPE, bypassPort, defaultConfig, hasRuntimePorts, inputPorts, isDatabaseNode, isPlugin, outputPorts, parameterExpression, setParameterExpression } from './schema'
 import type { PortNeed } from './nodeSearch'
 import { flowPackage } from './packageContext'
 import { type QuickAddLink, type XY, inputPortFree, outputKey, overlaps, placeAtPoint, quickAddConnection, quickAddKey } from './quickAdd'
@@ -2210,7 +2210,10 @@ async function nodeAction(nodeId: string, action: 'input' | 'test') {
   }
   if (action === 'input') nodePanel.value?.openInput()
   if (readonly.value || runBusy.value) return
-  if (action === 'test' && !canTest(nodeId)) return
+  if (action === 'test') {
+    if (!canTest(nodeId)) return
+    if (isPlugin(typeOf(nodeId)) && !await nodePanel.value?.validateForTest()) return
+  }
   if (action === 'input' && pinPlan.value?.direct) {
     inputTrigger.value = inputTriggerId.value
     run.clear()

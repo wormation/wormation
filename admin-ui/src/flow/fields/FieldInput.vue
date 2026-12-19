@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { AriaAttributes } from 'vue'
 import SimpleSelect from '@/components/SimpleSelect.vue'
 import TimezoneSelect from '@/components/TimezoneSelect.vue'
 import { Input } from '@/components/ui/input'
@@ -13,7 +14,7 @@ import FakerFields from './FakerFields.vue'
 import KeyValueField from './KeyValueField.vue'
 import RulesField from './RulesField.vue'
 
-const props = defineProps<{ field: Field; inputId: string; nodeId: string; runId?: string; readonly?: boolean; inheritTimezone?: boolean }>()
+const props = defineProps<{ field: Field; inputId: string; nodeId: string; runId?: string; readonly?: boolean; inheritTimezone?: boolean; control?: AriaAttributes }>()
 const timezone = useEditorTimezone()
 // Field values are untyped JSON; each widget narrows what it accepts.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -41,6 +42,7 @@ function setTimezone(value: string) {
   />
   <Input
     v-else-if="field.type === 'string'"
+    v-bind="control"
     :id="inputId"
     v-model="model"
     :placeholder="field.placeholder"
@@ -48,6 +50,7 @@ function setTimezone(value: string) {
   />
   <Textarea
     v-else-if="field.type === 'text' || field.type === 'code'"
+    v-bind="control"
     :id="inputId"
     :model-value="field.type === 'code' && typeof model === 'object' && model !== null ? JSON.stringify(model, null, 2) : model"
     :placeholder="field.placeholder"
@@ -57,7 +60,9 @@ function setTimezone(value: string) {
   />
   <Input
     v-else-if="field.type === 'number'"
+    v-bind="control"
     :id="inputId"
+    :placeholder="field.placeholder"
     type="number"
     step="any"
     :model-value="model ?? ''"
@@ -66,19 +71,27 @@ function setTimezone(value: string) {
   />
   <Switch
     v-else-if="field.type === 'boolean'"
+    v-bind="control"
     :id="inputId"
+    :disabled="readonly"
     :model-value="!!model"
     @update:model-value="model = $event"
   />
   <SimpleSelect
     v-else-if="field.type === 'select'"
+    v-bind="control"
     :id="inputId"
     v-model="model"
+    :disabled="readonly"
+    :placeholder="field.placeholder"
     :options="field.options ?? []"
   />
   <KeyValueField
     v-else-if="field.type === 'keyValue'"
     v-model="model"
+    :input-id="inputId"
+    :control="control"
+    :label="field.label"
   />
   <ConditionsField
     v-else-if="field.type === 'conditions'"
@@ -113,4 +126,11 @@ function setTimezone(value: string) {
     :run-id="runId"
     :readonly="readonly"
   />
+  <p
+    v-else
+    role="status"
+    class="text-xs text-destructive wrap-anywhere"
+  >
+    Unsupported field type “{{ field.type }}”. The saved value is unchanged.
+  </p>
 </template>

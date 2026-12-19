@@ -39,8 +39,8 @@ def ready(check, process=None):
 
 
 @contextmanager
-def process(binary, env, cwd):
-    with subprocess.Popen([binary], env=env, cwd=cwd, stdout=subprocess.DEVNULL) as child:
+def process(binary, env, cwd, *, log=None):
+    with subprocess.Popen([binary], env=env, cwd=cwd, stdout=log or subprocess.DEVNULL, stderr=log) as child:
         try:
             yield child
         finally:

@@ -70,7 +70,7 @@ def service(respond, tls=None):
 
 
 @contextmanager
-def tenant(respond, *, tls=None, discord_application=None):
+def tenant(respond, *, tls=None, discord_application=None, log=None):
     """Run only the isolated worker built by mock_worker.py, never the default worker."""
     revision = (WORKER.parents[1] / "revision").read_text().strip()
     print("Mock transport worker built from", revision)
@@ -143,10 +143,10 @@ def tenant(respond, *, tls=None, discord_application=None):
             cutover.ready(lambda: urllib.request.urlopen(url + "/healthz", timeout=1).status == 200,
                           child)
 
-        with cutover.process(SERVER, server_env, tmp) as server:
+        with cutover.process(SERVER, server_env, tmp, log=log) as server:
             wait(server)
         assert sql("SELECT EXISTS (SELECT FROM plugin_protocol_epoch)") == "t"
-        with cutover.process(SERVER, server_env, tmp) as server, cutover.process(WORKER, worker_env, tmp) as worker:
+        with cutover.process(SERVER, server_env, tmp, log=log) as server, cutover.process(WORKER, worker_env, tmp, log=log) as worker:
             wait(server)
             cutover.ready(lambda: sql("SELECT EXISTS (SELECT FROM worker_registrations WHERE NOT stopped)") == "t", worker)
             token = call("AuthService/Login", email=cutover.EMAIL, password=cutover.PASSWORD)["token"]

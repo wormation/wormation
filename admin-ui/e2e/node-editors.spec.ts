@@ -3,10 +3,13 @@ import { join } from 'node:path'
 import { createClient } from '@connectrpc/connect'
 import { createTestTransport } from './transport'
 import { expect, test, type Page } from '@playwright/test'
+import { presets } from '../src/appearance/presets'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
 import { FlowService } from '../src/gen/wormation/v1/flow_pb'
 import { PluginService } from '../src/gen/wormation/v1/plugin_pb'
+import { DataSide, RunService } from '../src/gen/wormation/v1/run_pb'
+import { ColorSchemeMode, SystemService } from '../src/gen/wormation/v1/system_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
 
 const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
@@ -104,6 +107,48 @@ test('a viewer can expand a node without gaining edit controls', async ({ page, 
   }
 })
 
+test('optional plugin credential picker follows the HTTP grant without rewriting the draft', async ({ page, baseURL }) => {
+  test.skip(process.env.E2E_PLUGIN_DETAILS !== '1', 'Set E2E_PLUGIN_DETAILS=1 to build the WASM credential fixture')
+  const runtime = process.env.E2E_RUNTIME
+  if (!baseURL || !runtime) throw new Error('Missing fixture')
+  const transport = createTestTransport(baseURL)
+  const { token } = await createClient(AuthService, transport).login(account)
+  const caller = { headers: { Authorization: `Bearer ${token}` } }
+  const plugins = createClient(PluginService, transport)
+  const { plugin } = await plugins.uploadPlugin({
+    component: readFileSync(join(runtime, 'network.wasm')),
+    manifestJson: JSON.stringify({
+      id: 'optional', version: '1.0.0', kinds: ['example.hello'], hosts: ['api.example.test'], http_credential: true,
+    }),
+  }, caller)
+  const kind = plugin?.kinds[0]
+  if (!plugin || !kind) throw new Error('Missing plugin descriptor')
+  const activation = { package: plugin.package, version: plugin.version, enabled: true, hosts: plugin.requestedHosts }
+  await plugins.setPluginActivation(activation, caller)
+  const { credential } = await createClient(CredentialService, transport).createCredential({
+    name: 'Optional HTTP fixture', type: 'httpBearer', fields: { origin: 'https://api.example.test', token: 'http-fixture' },
+  }, caller)
+  if (!credential) throw new Error('Missing HTTP credential')
+  const node = await open(page, baseURL, kind, 'Hello Plugin', { greeting: 'Welcome' })
+  const picker = page.locator('#edit-credential')
+  await expect(page.locator('#edit-greeting')).toHaveValue('Welcome')
+  await expect(picker).toHaveCount(0)
+  await plugins.setPluginActivation({ ...activation, allowCredential: true }, caller)
+  await page.reload()
+  await node.dblclick()
+  await expect(picker).toContainText('Anonymous')
+  await expect(picker).not.toHaveAttribute('aria-required', 'true')
+  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
+  await picker.press('Enter')
+  await page.getByRole('option', { name: credential.name, exact: true }).press('Enter')
+  await expect(picker).toContainText(credential.name)
+  await picker.press('Enter')
+  await page.getByRole('option', { name: 'Anonymous', exact: true }).press('Enter')
+  await page.getByText('Edit as JSON').press('Enter')
+  expect(JSON.parse(await page.getByLabel('Node configuration JSON', { exact: true }).inputValue()))
+    .toEqual({ greeting: 'Welcome' })
+})
+
 test('expanded plugin credential picker keeps its selection', async ({ page, baseURL }) => {
   test.skip(process.env.E2E_PLUGIN_DETAILS !== '1', 'Set E2E_PLUGIN_DETAILS=1 to build the WASM credential fixture')
   const runtime = process.env.E2E_RUNTIME
@@ -116,7 +161,8 @@ test('expanded plugin credential picker keeps its selection', async ({ page, bas
     component: readFileSync(join(runtime, 'network.wasm')),
     manifestJson: JSON.stringify({
       id: 'details', version: '1.0.0', kinds: ['example.hello'], hosts_from_credentials: true,
-      credential_types: [{ id: 'token', label: 'Fixture token', fields: [{ name: 'token', label: 'Token', secret: true }],
+      credential_types: [{ id: 'token', label: 'Fixture token', expose: true,
+        fields: [{ name: 'token', label: 'Token', secret: true, description: 'Use a token with read access.' }],
         auth: { kind: 'bearer', token: 'token' }, test_path: '/test' }],
       credential_bindings: [{ type: 'token', kinds: ['example.hello'] }],
     }),
@@ -129,15 +175,187 @@ test('expanded plugin credential picker keeps its selection', async ({ page, bas
     name: 'Details fixture', type, fields: { origin: 'https://example.test', token: 'fixture' },
   }, caller)
   if (!credential) throw new Error('Missing fixture credential')
-  await open(page, baseURL, kind, 'Hello Plugin', { credential: credential.id })
+  await open(page, baseURL, kind, 'Hello Plugin', { exercise: 'inspect-config', credential: credential.id })
   await page.getByRole('button', { name: 'Expand node details' }).click()
   const picker = page.locator('#edit-credential')
+  await expect(page.locator('.config .field').first().locator('label')).toHaveAttribute('for', 'edit-credential')
+  await expect(picker).toContainText('Details fixture')
   await picker.click()
   await expect(page.getByRole('option', { name: 'Details fixture' })).toBeVisible()
   await page.keyboard.press('Escape')
+  const dialog = page.getByRole('dialog', { name: /^(New|Edit) credential$/ })
+  const testConnection = dialog.getByRole('button', { name: 'Test connection' })
+  const saveCredential = dialog.getByRole('button', { name: 'Save credential' })
+  await page.getByRole('button', { name: 'Create credential' }).press('Enter')
+  await expect(dialog.locator('#credential-token')).toHaveAttribute('type', 'password')
+  await expect(dialog.locator('#credential-token')).toHaveAccessibleDescription('Use a token with read access.')
+  await expect(testConnection).toBeEnabled()
+  await testConnection.press('Enter')
+  await expect(dialog.locator('#credential-token-error')).toContainText('required')
+  await expect(dialog.locator('#credential-token')).toHaveAttribute('aria-invalid', 'true')
+  await page.keyboard.press('Escape')
+  await expect(picker).toBeFocused()
+  await expect(picker).toContainText('Details fixture')
+  await page.getByRole('button', { name: 'Edit credential' }).press('Enter')
+  // The dialog refreshes credential types and permissions on every open.
+  await expect(testConnection).toBeEnabled()
+  await expect(dialog.locator('#credential-token')).toHaveValue('')
+  await dialog.locator('#credential-origin').fill('https://changed.example.test')
+  await testConnection.press('Enter')
+  await expect(dialog.locator('#credential-token-error')).toContainText('Re-enter')
+  const source = dialog.getByRole('combobox', { name: 'Token source' })
+  for (const name of ['Deployment alias', 'Secret manager']) {
+    await source.press('Enter')
+    await page.getByRole('option', { name, exact: true }).press('Enter')
+    await expect(dialog.locator('#credential-token-error')).toContainText('Choose Stored in Wormation')
+  }
+  await source.press('Enter')
+  await page.getByRole('option', { name: 'Stored in Wormation' }).press('Enter')
+  await dialog.locator('#credential-token').fill('rotated-test-sentinel')
+  await expect(saveCredential).toBeEnabled()
+  await saveCredential.press('Enter')
+  await expect(dialog).toHaveCount(0)
+  await expect(picker).toBeFocused()
+  const saved = (await createClient(CredentialService, transport).listCredentials({}, caller)).credentials
+    .find(c => c.id === credential.id)
+  expect(saved?.publicMeta.origin).toBe('https://changed.example.test')
+  expect(JSON.stringify(saved)).not.toContain('rotated-test-sentinel')
   await page.getByRole('button', { name: 'Restore sidebar' }).click()
   await expect(picker).toContainText('Details fixture')
+  await page.getByRole('button', { name: 'Create credential' }).press('Enter')
+  await dialog.getByLabel('Name', { exact: true }).fill('New fixture')
+  await dialog.locator('#credential-origin').fill('https://new.example.test')
+  await dialog.locator('#credential-token').fill('created-test-sentinel')
+  await expect(saveCredential).toBeEnabled()
+  await saveCredential.press('Enter')
+  await expect(dialog).toHaveCount(0)
+  await expect(picker).toBeFocused()
+  await expect(picker).toContainText('New fixture')
+  const created = (await createClient(CredentialService, transport).listCredentials({}, caller)).credentials
+    .find(c => c.name === 'New fixture')
+  if (!created) throw new Error('Missing new credential')
+  await page.getByText('Edit as JSON').press('Enter')
+  const raw = await page.getByLabel('Node configuration JSON', { exact: true }).inputValue()
+  expect(JSON.parse(raw)).toEqual({ exercise: 'inspect-config', credential: created.id })
+  await page.getByRole('button', { name: 'Back to form' }).press('Enter')
+  await page.getByRole('button', { name: 'Load input', exact: true }).press('Enter')
+  const testNode = page.getByRole('button', { name: 'Test this node', exact: true })
+  await expect(testNode).toBeEnabled()
+  await testNode.press('Enter')
+  await expect(page.getByRole('tabpanel', { name: 'Output', exact: true })).toContainText('inspect-config')
+  const runs = createClient(RunService, transport)
+  const flowId = new URL(page.url()).pathname.split('/').at(-1)
+  const [tested] = (await runs.listRuns({ flowId }, caller)).runs
+  if (!tested) throw new Error('Missing test run')
+  const result = await runs.getNodeData({ runId: tested.id, nodeId: 'edit', side: DataSide.OUTPUT }, caller)
+  // The WASM fixture returns exactly the config it received after the worker resolved the credential.
+  expect(JSON.parse(result.itemsJson)).toEqual([{
+    exercise: 'inspect-config',
+    credential: { type: 'token', origin: 'https://new.example.test', url: 'https://new.example.test', fields: {} },
+  }])
 })
+
+// Pass locally packed github.wormation-plugin and gitlab.wormation-plugin in one directory.
+for (const service of ['github', 'gitlab']) {
+  test(`keyboard plugin form: ${service} list and create issues`, async ({ page, baseURL }) => {
+    const root = process.env.E2E_PLUGIN_FORMS
+    test.skip(!root, 'Set E2E_PLUGIN_FORMS to the directory containing both bundles')
+    if (!root || !baseURL) throw new Error('Missing fixture')
+    const github = service === 'github'
+    const transport = createTestTransport(baseURL)
+    const { token } = await createClient(AuthService, transport).login(account)
+    const caller = { headers: { Authorization: `Bearer ${token}` } }
+    const plugins = createClient(PluginService, transport)
+    const data: unknown = JSON.parse(readFileSync(join(root, `${service}.wormation-plugin`), 'utf8'))
+    if (!data || typeof data !== 'object' || !('manifest' in data) || !('component' in data)
+      || typeof data.component !== 'string') throw new Error('Invalid plugin bundle')
+    const { plugin } = await plugins.uploadPlugin({
+      manifestJson: JSON.stringify(data.manifest), component: Buffer.from(data.component, 'base64'),
+    }, caller)
+    const kind = plugin?.kinds.find(k => k.includes(github ? '.github.repository@' : '.gitlab.issues@'))
+    const type = plugin?.credentialRequests[0]?.id
+    if (!plugin || !type || !kind) throw new Error('Missing plugin descriptor')
+    await plugins.setPluginActivation({
+      package: plugin.package, version: plugin.version, installation: plugin.installation, enabled: true,
+      approvedTypes: [type], hosts: [github ? 'api.github.com' : 'gitlab.com'], acknowledgeUnsigned: true,
+    }, caller)
+    const fields: Record<string, string> = { token: 'plugin-test-sentinel' }
+    if (!github) fields.origin = 'https://gitlab.com'
+    const { credential } = await createClient(CredentialService, transport).createCredential({
+      name: `${service} fixture`, type, fields,
+    }, caller)
+    if (!credential) throw new Error('Missing account')
+    const target = github ? { owner: 'demo', repository: 'sample' } : { project: 'demo/sample' }
+    await page.emulateMedia({ colorScheme: 'light' })
+    const node = await open(page, baseURL, kind, github ? 'GitHub' : 'GitLab Issues', {
+      operation: 'issues', credential: credential.id, ...target,
+    })
+    await expect(page.locator('html')).toHaveAttribute('data-scheme', 'default-light')
+    const picker = page.locator('#edit-credential')
+    const operation = page.locator('#edit-operation')
+    await expect(picker).toContainText(credential.name)
+    await expect(picker).toHaveAttribute('aria-required', 'true')
+    await picker.press('Tab')
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Tab')
+    await expect(operation).toBeFocused()
+    await expect(operation).toHaveCSS('box-shadow', /.+rgb.+/)
+    const testNode = page.getByRole('button', { name: 'Test this node', exact: true })
+    await page.getByRole('button', { name: 'Load input', exact: true }).press('Enter')
+    await expect(testNode).toBeEnabled()
+    const input = page.locator(github ? '#edit-owner' : '#edit-project')
+    await input.fill('')
+    await input.press('Tab')
+    await expect(input).toHaveAttribute('aria-invalid', 'true')
+    await expect(input).toHaveAccessibleDescription(/is required\./)
+    await page.getByRole('tab', { name: 'Settings' }).press('Enter')
+    await testNode.press('Enter')
+    await expect(input).toBeFocused()
+    await input.fill(github ? 'demo' : 'demo/sample')
+    for (const [i, value] of ['bug', 'ui'].entries()) {
+      await page.getByRole('button', { name: 'Add Query parameters' }).press('Enter')
+      await page.getByRole('textbox', { name: `Name ${i + 1}` }).fill('labels')
+      await page.getByRole('textbox', { name: `Value ${i + 1}` }).fill(value)
+    }
+    await page.getByRole('button', { name: 'Expand node details' }).press('Enter')
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await expect(page.locator('html')).toHaveClass(/dark/)
+    await operation.press('Enter')
+    await page.getByRole('option', { name: /Create issue$/ }).press('Enter')
+    const body = page.locator('#edit-body')
+    await body.fill('{"title":"Test"}')
+    await expect(picker).toContainText(credential.name)
+    await operation.press('Enter')
+    await page.getByRole('option', { name: /List issues$/ }).press('Enter')
+    await expect(body).toHaveCount(0)
+    await expect(input).toHaveValue(github ? 'demo' : 'demo/sample')
+    await page.getByRole('button', { name: 'Restore sidebar' }).press('Enter')
+    await page.getByRole('button', { name: 'Save draft*', exact: true }).press('Enter')
+    await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
+    const system = createClient(SystemService, transport)
+    const { scheme } = await system.createCustomColorScheme({
+      name: `${service} form`, mode: ColorSchemeMode.DARK,
+      tokens: { ...presets['default-dark'], ring: '#ffac61' },
+    }, caller)
+    if (!scheme) throw new Error('Missing custom color scheme')
+    await page.evaluate(id => localStorage.setItem('rustmation.appearance', JSON.stringify({
+      mode: 'dark', darkScheme: `custom-${id}`,
+    })), scheme.id)
+    await page.reload()
+    await expect(page.locator('html')).toHaveAttribute('data-scheme', `custom-${scheme.id}`)
+    await node.dblclick()
+    await expect(picker).toContainText(credential.name)
+    await expect(operation).toHaveCSS('--scheme-ring', '#ffac61')
+    await system.deleteCustomColorScheme({ id: scheme.id }, caller)
+    await page.getByText('Edit as JSON').press('Enter')
+    const raw = await page.getByLabel('Node configuration JSON', { exact: true }).inputValue()
+    expect(raw).not.toContain('plugin-test-sentinel')
+    expect(JSON.parse(raw)).toMatchObject({
+      credential: credential.id, operation: 'issues', ...target, body: '{"title":"Test"}',
+      query: [{ name: 'labels', value: 'bug' }, { name: 'labels', value: 'ui' }],
+    })
+  })
+}
 
 test('upgrade Map Fields and preview ordered transforms', async ({ page, baseURL }) => {
   test.skip(process.env.E2E_VERSIONED !== '1', 'Requires worker capability activation')

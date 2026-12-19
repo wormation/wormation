@@ -65,6 +65,8 @@ mod component {
     #[cfg(feature = "contract-fixture")]
     fn exercise(config: &Value, resumed: bool) -> Result<Option<NodeResult>, NodeError> {
         match config.get("exercise").and_then(Value::as_str) {
+            // Only the contract fixture exposes the guest's view of a test draft.
+            Some("inspect-config") => guest::main(vec![config.clone()]).map(Some),
             Some("state") => {
                 use std::sync::atomic::{AtomicU32, Ordering};
                 static CALLS: AtomicU32 = AtomicU32::new(0);

@@ -5,6 +5,7 @@ import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
+import { FlowPurgeOutcome, FlowService } from '../src/gen/wormation/v1/flow_pb'
 import { PluginService, type PluginVersion } from '../src/gen/wormation/v1/plugin_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
 import { releaseTestTenants } from './tenant-fixture'
@@ -12,7 +13,7 @@ import { releaseTestTenants } from './tenant-fixture'
 // Built by plugin-adobe-commerce/fixtures/build-shared.sh. No shop or real keys needed.
 const bundles = process.env.E2E_PROVIDER_BUNDLES
 if (bundles) releaseTestTenants('provider-isolation')
-test('Commerce and order sync require independent credential grants', async ({ baseURL }) => {
+test('Commerce and order sync require independent credential grants', async ({ page, baseURL }) => {
   test.skip(!bundles, 'Set E2E_PROVIDER_BUNDLES to the shared Commerce fixture directory')
   if (!baseURL || !bundles) throw new Error('Missing fixture configuration')
   test.setTimeout(90000)
@@ -108,6 +109,57 @@ test('Commerce and order sync require independent credential grants', async ({ b
     await plugins.setPluginActivation(approvals, caller)
     expect(await links(id)).toHaveLength(1)
   }
+  const flows = createClient(FlowService, transport)
+  const config = { operation: 'product.list', credential: accounts[0], returnAll: false, $expressions: { limit: '{{ 100 }}' } }
+  const { flow } = await flows.saveFlow({ flow: {
+    name: 'Provider form', nodes: [
+      { id: 'start', type: 'trigger.start', configJson: '{}' },
+      { id: 'shop', type: commerce.kinds[0], x: 300, configJson: JSON.stringify(config) },
+    ], edges: [{ from: 'start', to: 'shop' }],
+  } }, caller)
+  if (!flow) throw new Error('Missing provider flow')
+  await page.goto(`/flows/${flow.id}`)
+  await page.getByLabel('Email', { exact: true }).fill('smoke@example.test')
+  await page.getByLabel('Password', { exact: true }).fill('browser-smoke-password')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).press('Enter')
+  const node = page.locator('.rm-node').filter({ hasText: 'Adobe Commerce' }).locator('.node-tile')
+  await node.dblclick()
+  const picker = page.locator('#shop-credential')
+  await expect(picker).toContainText(descriptors[0].displayName)
+  await picker.press('Enter')
+  for (const type of descriptors) await expect(page.getByRole('option', { name: type.displayName })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Edit credential' }).press('Enter')
+  const editor = page.getByRole('dialog', { name: 'Edit credential' })
+  await expect(editor).toContainText('Provider-owned account')
+  await expect(editor).toContainText('Edits affect all linked plugins')
+  await expect(editor.locator('#credential-origin')).toHaveValue(descriptors[0].fields.some(f => f.name === 'client_id')
+    ? 'https://example.com/instance' : 'https://shop.example.com')
+  await expect(editor.getByRole('button', { name: 'Test connection' })).toHaveCount(descriptors[0].testable ? 1 : 0)
+  await page.keyboard.press('Escape')
+  await expect(picker).toBeFocused()
+  await expect(page.locator('#shop-limit')).toHaveCount(0)
+  await page.locator('#shop-returnAll').press('Space')
+  await expect(page.locator('#shop-limit')).toHaveText('{{ 100 }}')
+  await page.locator('#shop-returnAll').press('Space')
+  await expect(page.locator('#shop-limit')).toHaveCount(0)
+  await page.getByText('Edit as JSON').press('Enter')
+  const raw = await page.getByLabel('Node configuration JSON', { exact: true }).inputValue()
+  expect(JSON.parse(raw)).toEqual(config)
+  await link(commerce, accounts[0], false)
+  await page.reload()
+  await node.dblclick()
+  await expect(picker).toHaveAttribute('aria-invalid', 'true')
+  await expect(picker).toContainText('Unavailable credential')
+  await expect(page.getByText('The selected credential is no longer available.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
+  // Archived flows still pin the consumer. Purge only this test's flow.
+  await flows.archiveFlow({ id: flow.id }, caller)
+  const archived = (await flows.previewFlowPurge({}, caller)).flows.find(row => row.id === flow.id)
+  if (!archived) throw new Error('Missing archived provider flow')
+  const { results } = await flows.purgeArchivedFlows({ selections: [{ id: flow.id, archiveId: archived.archiveId }] }, caller)
+  expect(results[0]?.outcome).toBe(FlowPurgeOutcome.PURGED)
+  await link(commerce, accounts[0], true)
   async function remove(consumer: PluginVersion) {
     const { installation } = await plugins.listPluginCredentials(identity(consumer), caller)
     await plugins.deletePlugin({ ...identity(consumer), installation }, caller)

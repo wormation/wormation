@@ -41,6 +41,7 @@ export type Field = {
   initial?: unknown
   namespaceLabel?: string
   required?: boolean
+  description?: string
   placeholder?: string
   widget?: 'timezone'
   clearable?: boolean
@@ -110,6 +111,45 @@ export function fields(type: NodeType | undefined): Field[] {
   } catch {
     return []
   }
+}
+
+export function isPlugin(type?: NodeType) {
+  return type?.type.startsWith('tenantpkg.') || type?.type.startsWith('devlink.')
+}
+
+/** Present the host-owned binding separately; leave the descriptor and draft untouched. */
+export function editorFields(type?: NodeType): Field[] {
+  const form = fields(type)
+  if (!type || !isPlugin(type)) return form
+  const inputs = form.filter(f => f.type !== 'credential')
+  const binding = type.credentials.find(entry => entry.field === 'credential')
+  if (!binding) return inputs
+  const picker = form.find(f => f.name === binding.field && f.type === 'credential')
+  return [{ name: binding.field, label: picker?.label || 'Connection', type: 'credential',
+    required: binding.required, description: picker?.description }, ...inputs]
+}
+
+export function needsPluginApproval(type?: NodeType) {
+  if (!type || !isPlugin(type)) return false
+  try {
+    const schema: unknown = JSON.parse(type.configSchemaJson)
+    if (!schema || typeof schema !== 'object' || !('pluginCredential' in schema)) return false
+    const binding = schema.pluginCredential
+    return !!binding && typeof binding === 'object' && 'approved' in binding && binding.approved === false
+  } catch {
+    return false
+  }
+}
+
+export function missingValue(field: Field, value: unknown, config: Config) {
+  if (!field.required || parameterExpression(config, field.name) !== undefined) return false
+  if (field.type === 'select' && field.options?.some(option => option.value === value)) return false
+  const conditions = field.showIf
+  if (conditions) {
+    const keys = typeof conditions.field === 'string' ? [conditions.field] : Object.keys(conditions)
+    if (keys.some(key => parameterExpression(config, key) !== undefined)) return false
+  }
+  return value == null || (typeof value === 'string' && !value.trim()) || (Array.isArray(value) && !value.length)
 }
 
 export function isVisible(field: Field, config: Config, all: Field[]): boolean {

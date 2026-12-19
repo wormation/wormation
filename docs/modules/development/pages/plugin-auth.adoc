@@ -5,6 +5,32 @@
 
 For a working example, follow xref:tutorials:plugin-credentials.adoc[Add authentication to a plugin].
 
+Keep account settings such as the Service URL and default store in Credentials.
+Use node fields for a product SKU or a per-request store override. Never put
+secrets in a node field, including hidden fields and defaults.
+
+In SDK 0.3.0, the `forms` module provides `connection` for bearer,
+header API key, Basic and OAuth client credentials. For example, a Python
+build script can merge this fragment into its manifest before packaging:
+
+[source]
+----
+from wormation_plugin_sdk.forms import connection
+fragment = connection({
+    "kind": "header", "header": "X-Api-Key", "id": "key", "label": "Orders",
+    "kinds": ["acme.orders"], "origin": "https://api.example.com", "test_path": "/me",
+})
+----
+
+Declare `hosts = ["api.example.com"]` separately. The resulting binding is
+required by default. The preset declares a secret field called `api_key`;
+the administrator supplies its value in the editor. Set `expose = true` on
+the credential type only after reviewing all public fields. The guest then
+receives them together with the local type ID, origin and URL.
+`provider` takes `pin` (`id@version#sha256`), `types`
+and `kinds` and emits only the dependency and bindings. Pack with the provider
+manifest and approve each consuming version independently.
+
 [cols="1,2",options="header"]
 |===
 |Use case |Manifest choice

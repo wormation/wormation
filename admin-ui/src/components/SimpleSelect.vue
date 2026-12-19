@@ -1,21 +1,39 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, type AriaAttributes } from 'vue'
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 export type Option = { value: string; label: string; disabled?: boolean }
 
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ options: Option[]; placeholder?: string; id?: string; size?: 'sm' | 'default'; disabled?: boolean }>()
+const props = defineProps<{
+  options: Option[]
+  placeholder?: string
+  id?: string
+  size?: 'sm' | 'default'
+  disabled?: boolean
+  ariaRequired?: AriaAttributes['aria-required']
+}>()
 const model = defineModel<string | undefined>()
 const selected = computed(() => props.options.find(({ value }) => value === model.value))
+// Reka reserves "" for clearing. Prefix the entire option set when a plugin
+// declares an empty choice so every wire value (even ":") round-trips.
+const encodeEmpty = computed(() => props.options.some(o => o.value === ''))
+function selection(value: string) {
+  return encodeEmpty.value ? `:${value}` : value
+}
+function choose(value: unknown) {
+  if (typeof value === 'string') model.value = encodeEmpty.value ? value.slice(1) : value
+  else if (value == null) model.value = undefined
+}
 </script>
 
 <template>
   <Select
-    :model-value="model"
+    :model-value="model === undefined ? undefined : selection(model)"
     :disabled="disabled"
-    @update:model-value="model = $event as string"
+    :required="ariaRequired === true || ariaRequired === 'true'"
+    @update:model-value="choose"
   >
     <SelectTrigger
       v-bind="$attrs"
@@ -42,7 +60,7 @@ const selected = computed(() => props.options.find(({ value }) => value === mode
       <SelectItem
         v-for="o in options"
         :key="o.value"
-        :value="o.value"
+        :value="selection(o.value)"
         :disabled="o.disabled"
       >
         <slot
