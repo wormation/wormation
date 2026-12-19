@@ -6,12 +6,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-19
+
 ### Changed
 
 - Uncompiled plugin components compile in the background instead of blocking
   the node palette or hanging runs. The editor refreshes automatically when
   compilation finishes, **Linked directories** shows a **Compiling** status,
-  and runs needing an uncompiled component wait visibly with a retry delay.
+  compiling canvas nodes show an info status while loading, and runs needing
+  an uncompiled component wait visibly with a retry delay.
 
 ### Fixed
 
@@ -884,7 +887,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.47.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.48.0...main
+[0.48.0]: https://github.com/wormation/wormation/compare/v0.47.0...v0.48.0
 [0.47.0]: https://github.com/wormation/wormation/compare/v0.46.0...v0.47.0
 [0.46.0]: https://github.com/wormation/wormation/compare/v0.45.0...v0.46.0
 [0.45.0]: https://github.com/wormation/wormation/compare/v0.44.0...v0.45.0
