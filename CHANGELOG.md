@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-19
+
 ### Added
 
 - HTTP Request v2 returns the parsed body directly and turns each element of a JSON response array into a separate item. Select **Raw data (full response)** to keep `status`, `headers`, and `body` together. Existing HTTP Request nodes keep their saved behavior.
@@ -899,7 +901,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.48.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.49.0...main
+[0.49.0]: https://github.com/wormation/wormation/compare/v0.48.0...v0.49.0
 [0.48.0]: https://github.com/wormation/wormation/compare/v0.47.0...v0.48.0
 [0.47.0]: https://github.com/wormation/wormation/compare/v0.46.0...v0.47.0
 [0.46.0]: https://github.com/wormation/wormation/compare/v0.45.0...v0.46.0
