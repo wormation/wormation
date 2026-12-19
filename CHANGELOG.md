@@ -6,16 +6,21 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.47.0] - 2026-12-19
+
 ### Changed
 
-- Plugin nodes show their connection first in both inspector sizes. Node and
-  credential forms display field help, required markers and inline errors.
-  Unsupported controls keep their saved values and show a diagnostic.
+- Plugin nodes show their connection first in the sidebar and expanded inspector.
+  Forms built with plugin SDK 0.3.0 and hand-written schemas display field help,
+  required markers and inline errors. Unsupported controls keep their saved
+  values and show a diagnostic.
 
 ### Fixed
 
-- Editing a plugin Service URL now sends the changed destination and requires
-  the secret again. Only administrators see credential creation actions.
+- Changing a plugin credential's Service URL now saves the new destination
+  and requires you to re-enter the secret.
+- Only administrators see credential creation actions in the picker.
+- Plugin select fields preserve explicitly defined empty options.
 
 ## [0.46.0] - 2026-12-18
 
@@ -867,7 +872,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.46.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.47.0...main
+[0.47.0]: https://github.com/wormation/wormation/compare/v0.46.0...v0.47.0
 [0.46.0]: https://github.com/wormation/wormation/compare/v0.45.0...v0.46.0
 [0.45.0]: https://github.com/wormation/wormation/compare/v0.44.0...v0.45.0
 [0.44.0]: https://github.com/wormation/wormation/compare/v0.43.0...v0.44.0
