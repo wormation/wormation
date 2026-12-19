@@ -94,7 +94,7 @@ impl Node for Wait {
             }
             tokio::time::sleep(duration).await;
         }
-        Ok(NodeResult::main(ctx.take_main()))
+        Ok(NodeResult::main(ctx.pass_through_main()))
     }
 }
 

@@ -162,6 +162,13 @@ createServer(async (request, response) => {
     response.writeHead(404, { 'Content-Type': 'text/plain' }).end('private upstream response body')
     return
   }
+  if (request.method === 'GET' && request.url === '/currentmeasurement.json') {
+    response.writeHead(200, { 'Content-Type': 'application/json' }).end(`{
+      "timestamp":"2026-12-19T23:00:00+01:00", "value":125.0,
+      "stateMnwMhw":"normal", "stateNswHsw":"normal"
+    }`)
+    return
+  }
   if (request.method === 'GET' && request.url === '/prices') {
     response.writeHead(200, { 'Content-Type': 'application/json' })
       .end(JSON.stringify([[{ 'unit.price': 12.5 }], [{ 'unit.price': 23.75 }]]))

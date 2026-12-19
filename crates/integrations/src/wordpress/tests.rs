@@ -127,8 +127,16 @@ async fn finds_bounded_pages_and_reads_posts_through_a_fixed_typed_subflow() {
             let schema = json!({"inputSchema":{
                 "type":"object", "properties":{"id":{"type":"integer"}}
             }});
+            let items = wormation_triggers::input::Input::Json
+                .items(&argument, 1024 * 1024)
+                .unwrap();
             let NodeResult::Output(inputs) = trigger
-                .execute(context(&schema, &argument, PortItems::new(), credential))
+                .execute(context(
+                    &schema,
+                    &argument,
+                    PortItems::from([(MAIN.into(), items)]),
+                    credential,
+                ))
                 .await?
             else {
                 panic!("expected subflow inputs")

@@ -2,6 +2,14 @@
 
 Import these flow bundles using **Flows → Import JSON** or **Environments → Flow bundles → Import bundle**.
 
+## Webhook array
+
+Import [11 · Webhook v2 order list](fixtures/11-webhook-array-v2.json) on a versioned installation.
+Select **Listen for test event** and POST `[{"id":7},{"id":9}]` as JSON to the one-use URL.
+**Use raw data** is checked. Edit Fields maps two orders and Aggregate returns one response:
+`{"items":[{"order":7,"index":0},{"order":9,"index":1}]}`.
+To test with the checkbox off, change the order expression to `{{ $json.body.id }}` and listen again.
+
 ## Map Fields
 
 After activating versioned nodes, import [49 · Normalize a contact](fixtures/49-map-fields-v2.json).

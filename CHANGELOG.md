@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- HTTP Request v2 returns the parsed body directly and turns each element of a JSON response array into a separate item. Select **Raw data (full response)** to keep `status`, `headers`, and `body` together. Existing HTTP Request nodes keep their saved behavior.
+- Webhook v2 and Kafka Trigger v2 process JSON arrays one item at a time in one run. Webhook’s **Use raw data** checkbox passes each parsed body element directly to downstream steps. Existing flows keep their saved trigger behavior.
+- Expression previews on recorded data use the selected item's position, input list and available links to earlier nodes.
+- Schedule sends `scheduledLocal` with the UTC offset alongside the planned and actual UTC times. Manual Schedule runs with empty input generate a tick at launch.
+- Debug from Executions opens the trigger's recorded data. Compare the original event with the items delivered to the next step, including RSS stories and webhook requests.
+
+### Fixed
+
+- RSS, File, IMAP, MQTT and Kafka triggers at v2 keep every item in manually supplied arrays that mix objects and scalars.
+
 ## [0.48.0] - 2026-12-19
 
 ### Changed

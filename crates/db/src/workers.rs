@@ -12,6 +12,16 @@ pub async fn supports_plugin_credentials(pool: &PgPool) -> Result<bool> {
     supports(pool, PLUGIN_CREDENTIALS).await
 }
 
+/// Check the whole insertion catalog against one snapshot of the live fleet.
+pub async fn supported_capabilities(pool: &PgPool, capabilities: &[String]) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT capability FROM unnest($1::text[]) AS requested(capability)
+         CROSS JOIN worker_registrations w
+         WHERE NOT w.stopped AND w.last_seen_at >= now() - make_interval(secs=>$2)
+         GROUP BY capability HAVING bool_and(coalesce(capability = ANY(w.node_capabilities), false))",
+    ).bind(capabilities).bind(ONLINE_SECONDS).fetch_all(pool).await?)
+}
+
 pub async fn supports(pool: &PgPool, capability: &str) -> Result<bool> {
     Ok(sqlx::query_scalar(
         "SELECT coalesce(bool_and(coalesce($1 = ANY(node_capabilities), false)), false)

@@ -121,8 +121,9 @@ function openInput() {
 }
 
 function openRecordedData() {
-  if (props.nodeType?.trigger) tab.value = 'recorded-output'
-  else if (!props.recordedWiringMatches) tab.value = 'recorded-input'
+  // A manual RSS read can fetch a story even when the run input was empty.
+  if (props.nodeType?.type === 'trigger.rss') tab.value = 'recorded-output'
+  else if (props.nodeType?.trigger || !props.recordedWiringMatches) tab.value = 'recorded-input'
   else openInput()
 }
 
@@ -594,7 +595,7 @@ const usage = computed(() => {
             Output
           </TabsTrigger>
           <TabsTrigger
-            v-if="recordedRunId && !recordedWiringMatches"
+            v-if="recordedRunId && (nodeType?.trigger || !recordedWiringMatches)"
             value="recorded-input"
           >
             <LogIn aria-hidden="true" />
@@ -728,7 +729,7 @@ const usage = computed(() => {
           />
         </TabsContent>
         <TabsContent
-          v-if="recordedRunId && !recordedWiringMatches"
+          v-if="recordedRunId && (nodeType?.trigger || !recordedWiringMatches)"
           value="recorded-input"
         >
           <RunDataPanel
@@ -736,6 +737,7 @@ const usage = computed(() => {
             :node-id="nodeId"
             side="input"
             version="recorded"
+            :is-trigger="nodeType?.trigger"
           />
         </TabsContent>
         <TabsContent

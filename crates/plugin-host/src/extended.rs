@@ -998,12 +998,12 @@ fn output(
             .transpose()?;
         match row {
             types::Outcome::Failure(error) => {
-                let ((_, index), item) = parent.expect("failure has a source");
+                let (origin, item) = parent.expect("failure has a source");
                 let message = bounded(error.message);
                 remaining = remaining
                     .checked_sub(item.to_string().len() + message.len())
                     .ok_or_else(|| trap("output limit exceeded"))?;
-                ctx.item_error(&mut errors, index, item, message)?;
+                ctx.item_error_from(&mut errors, origin, item, message)?;
             }
             types::Outcome::Item(item) => {
                 if !ports.contains(&item.port) {

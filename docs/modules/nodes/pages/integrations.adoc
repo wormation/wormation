@@ -29,9 +29,10 @@ flowchart TD
 
 * *Call an API:* put *HTTP Request* after *Start*, configure a read-only request,
   and use xref:development:interactive-execution.adoc[Execute] to inspect the result.
-  The node sends one request per incoming item and emits `status`, `headers`, and `body`.
-  For a JSON response such as `{"id":42}`, a downstream *Edit Fields* node can
-  map `+{{ $json.body.id }}+` into an `id` field.
+  The node sends one request per incoming item. For a JSON response such as
+  `{"id":42}`, a downstream *Edit Fields* node can map `+{{ $json.id }}+` in v2.
+  With xref:nodes:nodes.adoc#http-response[Raw data (full response)] or v1,
+  use `+{{ $json.body.id }}+`.
   Use a xref:setup:credentials.adoc#_use_an_http_credential[saved HTTP credential] if the API requires one.
 * *Receive events:* use the xref:nodes:triggers.adoc[Webhook trigger] when a service pushes events to you,
   or use one of the <<_event_sources,built-in event sources>> to poll or subscribe.

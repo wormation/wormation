@@ -3,8 +3,8 @@
 use async_trait::async_trait;
 
 use super::descriptor;
-use crate::util::{schema, to_items};
-use crate::{MAIN, Node, NodeContext, NodeDescriptor, NodeError, NodeResult};
+use crate::util::schema;
+use crate::{Node, NodeContext, NodeDescriptor, NodeError, NodeResult};
 
 /// The flow's entry point: emits the run input as items. Manual runs from
 /// the editor, `StartRun` and webhooks all start here.
@@ -27,8 +27,8 @@ impl Node for Start {
         }
     }
 
-    async fn execute(&self, ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
-        Ok(NodeResult::main(to_items(ctx.run.input.clone())))
+    async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
+        Ok(NodeResult::main(ctx.take_main()))
     }
 }
 
@@ -49,15 +49,7 @@ impl Node for NoOp {
     }
 
     async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
-        let items = ctx.take_main();
-        let mut sources = ctx.output_sources();
-        if sources.track() {
-            for index in 0..items.len() {
-                sources.record(MAIN, (0, index), None);
-            }
-        }
-        ctx.record_sources(sources);
-        Ok(NodeResult::main(items))
+        Ok(NodeResult::main(ctx.pass_through_main()))
     }
 }
 
@@ -269,7 +261,7 @@ impl Node for Log {
     }
 
     async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
-        let items = ctx.take_main();
+        let items = ctx.pass_through_main();
         tracing::info!(
             node = ctx.node_id,
             run = ctx.run.run_id,
@@ -364,7 +356,7 @@ mod tests {
         let ctx = NodeContext {
             node_id: "s",
             config: &config,
-            inputs: PortItems::new(),
+            inputs: PortItems::from([("main".into(), input.as_array().unwrap().clone())]),
             run: RunInfo {
                 timezone: chrono_tz::UTC,
                 tenant_id: None,

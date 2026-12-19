@@ -8,14 +8,19 @@ use wormation_nodes::Registry;
 
 use crate::{Error, Result};
 
-const GATED: [&str; 3] = [
-    "core.mapFields",
-    wormation_engine::internal_table::KIND,
-    wormation_engine::LOOP_KIND,
-];
+fn gated_kinds() -> impl Iterator<Item = &'static str> {
+    [
+        "core.http",
+        "core.mapFields",
+        wormation_engine::internal_table::KIND,
+        wormation_engine::LOOP_KIND,
+    ]
+    .into_iter()
+    .chain(wormation_triggers::input::VERSIONED)
+}
 
 pub async fn supports_v2(pool: &PgPool, kind: &str) -> Result<bool> {
-    Ok(!GATED.contains(&kind)
+    Ok(!gated_kinds().any(|k| k == kind)
         || wormation_db::workers::supports(pool, &format!("{kind}@2")).await?)
 }
 
@@ -24,12 +29,12 @@ pub async fn gate_catalog(
     pool: &PgPool,
     nodes: &mut [(wormation_nodes::NodeDescriptor, Option<u32>, bool)],
 ) -> Result<Vec<&'static str>> {
-    let mut gated = vec![];
-    for kind in GATED {
-        if !supports_v2(pool, kind).await? {
-            gated.push(kind);
-        }
-    }
+    let capabilities: Vec<_> = gated_kinds().map(|kind| format!("{kind}@2")).collect();
+    let supported = wormation_db::workers::supported_capabilities(pool, &capabilities).await?;
+    let gated: Vec<_> = gated_kinds()
+        .zip(capabilities)
+        .filter_map(|(kind, capability)| (!supported.contains(&capability)).then_some(kind))
+        .collect();
     for (descriptor, version, default) in nodes {
         if gated.contains(&descriptor.kind.as_ref()) {
             *default = *version == Some(1);
@@ -116,7 +121,7 @@ pub async fn save_or_import(
         .definition
         .nodes
         .iter()
-        .any(|n| GATED.contains(&n.kind.as_str()) && n.behavior_version == Some(2))
+        .any(|n| n.behavior_version == Some(2) && gated_kinds().any(|kind| n.kind == kind))
     {
         require_capabilities(pool, flow.definition).await?;
     }
@@ -246,7 +251,7 @@ pub fn default_definition() -> FlowDefinition {
     }
 }
 
-pub(crate) async fn require_capabilities(pool: &PgPool, definition: &FlowDefinition) -> Result<()> {
+pub async fn require_capabilities(pool: &PgPool, definition: &FlowDefinition) -> Result<()> {
     let pins: Vec<_> = definition
         .nodes
         .iter()
@@ -525,7 +530,7 @@ pub async fn apply_for_workers(
     updates: Vec<Patch>,
 ) -> Result<()> {
     let mut gated = vec![];
-    for kind in GATED {
+    for kind in gated_kinds() {
         if registry.versioned_writes()
             && updates
                 .iter()

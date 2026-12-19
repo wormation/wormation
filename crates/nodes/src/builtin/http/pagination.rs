@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::io::{self, Write};
 use std::time::Duration;
 
 use reqwest::{Method, Request, Url, header};
@@ -8,7 +7,10 @@ use serde_json::{Value, json};
 use wormation_credentials::Resolved;
 use wormation_expr::Scope;
 
-use super::{BodyType, Config as RequestConfig, HttpRequest, MAX_RESPONSE_BYTES, http_auth};
+use super::{
+    BodyType, Config as RequestConfig, HttpRequest, MAX_ITEMS, MAX_RESPONSE_BYTES, OutputBudget,
+    http_auth,
+};
 use crate::{NodeError, util::schema};
 
 #[cfg(test)]
@@ -17,7 +19,6 @@ mod tests;
 const DEFAULT_PAGES: usize = 10;
 const MAX_PAGES: usize = 100;
 const DEFAULT_ITEMS: usize = 10_000;
-const MAX_ITEMS: usize = 100_000;
 const MAX_URL_BYTES: usize = 8192;
 
 #[derive(Debug, Deserialize)]
@@ -141,7 +142,10 @@ impl Budget {
             pages_left: config.pagination_max_pages,
             items_left: config.pagination_max_items,
             bytes_left: config.pagination_max_bytes,
-            output: OutputBudget(MAX_RESPONSE_BYTES),
+            output: OutputBudget {
+                remaining: MAX_RESPONSE_BYTES,
+                message: "HTTP pagination exceeded the serialized output byte limit",
+            },
         }
     }
 
@@ -161,23 +165,6 @@ impl Budget {
             .items_left
             .checked_sub(items)
             .ok_or("HTTP pagination exceeded the item budget")?;
-        Ok(())
-    }
-}
-
-/// Count serialized output without making a second copy, including overhead
-/// from redaction, JSON escaping, and the per-input response envelope.
-struct OutputBudget(usize);
-
-impl Write for OutputBudget {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0 = self.0.checked_sub(bytes.len()).ok_or_else(|| {
-            io::Error::other("HTTP pagination exceeded the serialized output byte limit")
-        })?;
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
 }
@@ -241,22 +228,19 @@ impl HttpRequest {
                 if let Some(redactor) = &redactor {
                     item = http_auth::redact_json(redactor, item);
                 }
-                budget
-                    .output
-                    .write_all(b",")
-                    .map_err(|error| error.to_string())?;
-                serde_json::to_writer(&mut budget.output, &item)
-                    .map_err(|error| error.to_string())?;
+                budget.output.charge(&item, true)?;
                 items.push(item);
             }
-            if first.is_none() {
+            if !cfg.body_only && first.is_none() {
                 response.body = Value::Null;
-                let metadata = response.output(credential);
-                serde_json::to_writer(&mut budget.output, &metadata)
-                    .map_err(|error| error.to_string())?;
+                let metadata = response.output(credential, false);
+                budget.output.charge(&metadata, false)?;
                 first = Some(metadata);
             }
             let Some(url) = next else {
+                if cfg.body_only {
+                    return Ok(Value::Array(items));
+                }
                 let mut output = first.expect("the first page was read");
                 output["body"] = Value::Array(items);
                 return Ok(output);

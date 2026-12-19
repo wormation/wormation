@@ -280,7 +280,7 @@ async fn installed_plugin_protocol(pool: PgPool) {
     let run = start(&pool, flow(json!({}), OnError::Stop), input.clone()).await;
     assert!(matches!(execute(run).await.unwrap(),Outcome::Failed(e) if e.contains("item 1")));
     let mut invalid = flow(json!({}), OnError::Stop);
-    for count in [1, 15, 16, 31, 1024, 1025] {
+    for count in [1, 10, 15, 16, 31, 1024, 1025] {
         let run = start(
             &pool,
             flow(json!({"value":"{{ $itemIndex }}"}), OnError::Stop),

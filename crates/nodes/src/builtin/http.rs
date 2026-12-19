@@ -1,5 +1,6 @@
 //! HTTP Request: single requests and opt-in pagination.
 
+use std::io::{self, Write};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,6 +26,37 @@ mod pagination;
 
 /// Responses above this size fail the item instead of exhausting memory.
 const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
+const MAX_ITEMS: usize = 100_000;
+
+/// Count serialized output without a second copy, including escaping and redaction.
+struct OutputBudget {
+    remaining: usize,
+    message: &'static str,
+}
+
+impl OutputBudget {
+    fn charge(&mut self, value: &Value, comma: bool) -> Result<(), String> {
+        if comma {
+            self.write_all(b",").map_err(|error| error.to_string())?;
+        }
+        serde_json::to_writer(self, value).map_err(|error| error.to_string())
+    }
+}
+
+impl Write for OutputBudget {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.remaining = self
+            .remaining
+            .checked_sub(bytes.len())
+            .ok_or_else(|| io::Error::other(self.message))?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// How much of an error body is quoted in the error message.
 const ERROR_BODY_PREVIEW: usize = 500;
 const CREDENTIAL_FIELD: CredentialField = CredentialField {
@@ -71,7 +103,9 @@ impl HttpOptions {
     }
 }
 
+#[derive(Clone)]
 pub struct HttpRequest {
+    body_by_default: bool,
     client: reqwest::Client,
     authenticated_client: reqwest::Client,
     options: HttpOptions,
@@ -81,6 +115,7 @@ pub struct HttpRequest {
 impl HttpRequest {
     pub fn new(options: &HttpOptions, binary: Option<Arc<dyn BinaryStore>>) -> Self {
         Self {
+            body_by_default: false,
             client: options
                 .client_builder()
                 .redirect(reqwest::redirect::Policy::limited(5))
@@ -91,11 +126,29 @@ impl HttpRequest {
             binary,
         }
     }
+
+    pub(super) fn v2(mut self) -> Self {
+        self.body_by_default = true;
+        self
+    }
+
+    fn body_only(&self, config: &Value) -> Result<bool, String> {
+        if !self.body_by_default {
+            return Ok(false);
+        }
+        match config.get("useRawData") {
+            None => Ok(true),
+            Some(Value::Bool(raw)) => Ok(!raw),
+            _ => Err("Raw data (full response) must be a boolean".into()),
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Config {
+    #[serde(skip)]
+    body_only: bool,
     #[serde(default)]
     batching: Batching,
     batch_size: Option<usize>,
@@ -364,6 +417,13 @@ impl Node for HttpRequest {
                 &["false"],
             ),
         ];
+        if self.body_by_default {
+            fields.push(json!({
+                "name":"useRawData", "label":"Raw data (full response)", "type":"boolean",
+                "widget":"checkbox", "default":false, "runtimeExpression":false,
+                "description":"Include status, headers and body in one item per request. Leave unchecked to return the parsed body and split top-level arrays into items. Binary downloads always include metadata."
+            }));
+        }
         fields.extend(pagination::fields());
         fields.push(schema::select(
             "batching",
@@ -418,6 +478,7 @@ impl Node for HttpRequest {
     }
 
     fn check_config(&self, value: &Value) -> Result<(), String> {
+        self.body_only(value)?;
         if value.get("batching").is_some() {
             config::<Config>(value)
                 .and_then(|cfg| cfg.schedule(0))
@@ -466,7 +527,8 @@ impl Node for HttpRequest {
     }
 
     async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
-        let cfg: Config = config(ctx.config)?;
+        let mut cfg: Config = config(ctx.config)?;
+        cfg.body_only = self.body_only(ctx.config).map_err(NodeError::Config)?;
         cfg.pagination.validate(&cfg)?;
         let method: reqwest::Method = cfg
             .method
@@ -501,8 +563,13 @@ impl Node for HttpRequest {
         let items = ctx.take_main();
         let scope = ctx.scope();
         let schedule = cfg.schedule(items.len())?;
+        let mut sources = ctx.output_sources();
         let budget = tokio::sync::Mutex::new(pagination::Budget::new(&cfg.pagination));
         let mut out = Vec::with_capacity(items.len());
+        let mut output_budget = OutputBudget {
+            remaining: 16 * 1024 * 1024 - 2, // array delimiters
+            message: "HTTP Request body output exceeds 16 MiB",
+        };
         let mut errors = Vec::new();
         for (batch, chunk) in items.chunks(schedule.size).enumerate() {
             schedule.before_batch(batch, &ctx).await?;
@@ -547,7 +614,25 @@ impl Node for HttpRequest {
                 next = pending.next() => next,
             } {
                 match result {
-                    Ok(result) => out.push(result),
+                    Ok(result) if cfg.body_only => {
+                        let rows = wormation_triggers::input::into_items(result);
+                        if out.len().saturating_add(rows.len()) > MAX_ITEMS {
+                            return Err(NodeError::Execution(
+                                "HTTP Request is limited to 100,000 body items".into(),
+                            ));
+                        }
+                        for row in rows {
+                            output_budget
+                                .charge(&row, !out.is_empty())
+                                .map_err(NodeError::Execution)?;
+                            sources.record(MAIN, (0, i), None);
+                            out.push(row);
+                        }
+                    }
+                    Ok(result) => {
+                        sources.record(MAIN, (0, i), None);
+                        out.push(result);
+                    }
                     Err(error) => {
                         let error = match &credential {
                             Some(auth) => auth.secrets.redact(&error),
@@ -558,6 +643,7 @@ impl Node for HttpRequest {
                 }
             }
         }
+        ctx.record_sources(sources);
         Ok(NodeResult::with_errors(
             PortItems::from([(MAIN.into(), out)]),
             errors,
@@ -579,7 +665,7 @@ impl HttpRequest {
         let response = self
             .fetch(cfg, request, credential, &mut bytes_left)
             .await?;
-        Ok(response.output(credential))
+        Ok(response.output(credential, cfg.body_only))
     }
 
     fn client(&self, restricted: bool) -> &reqwest::Client {
@@ -858,12 +944,16 @@ struct Response {
 }
 
 impl Response {
-    fn output(self, credential: Option<&Resolved>) -> Value {
-        let output = Value::Object(Map::from_iter([
-            ("status".into(), Value::from(self.status)),
-            ("headers".into(), Value::Object(self.headers)),
-            ("body".into(), self.body),
-        ]));
+    fn output(self, credential: Option<&Resolved>, body_only: bool) -> Value {
+        let output = if body_only {
+            self.body
+        } else {
+            Value::Object(Map::from_iter([
+                ("status".into(), Value::from(self.status)),
+                ("headers".into(), Value::Object(self.headers)),
+                ("body".into(), self.body),
+            ]))
+        };
         match credential.map(|auth| {
             auth.secrets
                 .redactor(&[self.encoded.as_deref().map_or("", String::as_str)])
@@ -1169,6 +1259,70 @@ mod tests {
 
     fn node() -> HttpRequest {
         HttpRequest::new(&HttpOptions::default(), None)
+    }
+
+    #[tokio::test]
+    async fn v2_emits_parsed_body_items_or_a_single_full_response() {
+        let base = server().await;
+        let http = node().v2();
+        let gauge = json!({
+            "timestamp":"2026-12-19T23:00:00+01:00", "value":125.0,
+            "stateMnwMhw":"normal", "stateNswHsw":"normal"
+        });
+        for (body, expected) in [
+            (gauge.clone(), json!([gauge])),
+            (
+                json!({"body":[1,2],"headers":{}, "status":7}),
+                json!([{"body":[1,2],"headers":{}, "status":7}]),
+            ),
+            (
+                json!([{"id":1},2,null,[3]]),
+                json!([{"id":1},{"value":2},{"value":null},{"value":[3]}]),
+            ),
+            (json!([]), json!([])),
+            (json!(null), json!([{}])),
+            (json!(false), json!([{"value":false}])),
+        ] {
+            let mut cfg = json!({"method":"POST", "url":format!("{base}/echo"),
+                "bodyType":"raw", "body":body.to_string(), "responseFormat":"json"});
+            let run = async |config: &Value| {
+                port(
+                    http.execute(ctx(config, vec![json!({})])).await.unwrap(),
+                    MAIN,
+                )
+            };
+            assert_eq!(Value::Array(run(&cfg).await), expected);
+            cfg["useRawData"] = json!(true);
+            let rows = run(&cfg).await;
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["body"], body);
+            assert_eq!(rows[0]["status"], 200);
+            assert!(rows[0]["headers"].is_object());
+        }
+        assert!(http.check_config(&json!({"useRawData":"false"})).is_err());
+        let mut cfg = json!({"url":format!("{base}/fail")});
+        assert!(http.execute(ctx(&cfg, vec![json!({})])).await.is_err());
+        cfg["failOnError"] = json!(false);
+        assert_eq!(
+            port(
+                http.execute(ctx(&cfg, vec![json!({})])).await.unwrap(),
+                MAIN
+            ),
+            [json!({"value":"upstream down"})]
+        );
+    }
+
+    #[test]
+    fn body_output_budget_counts_escaped_values_and_separators() {
+        let item = json!({"value":"\n"});
+        let mut budget = OutputBudget {
+            remaining: item.to_string().len() * 2 + 1,
+            message: "limit",
+        };
+        budget.charge(&item, false).unwrap();
+        budget.charge(&item, true).unwrap();
+        assert_eq!(budget.remaining, 0);
+        assert!(budget.charge(&item, true).is_err());
     }
 
     #[tokio::test]

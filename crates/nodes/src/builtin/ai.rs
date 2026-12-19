@@ -248,8 +248,8 @@ impl Node for Ai {
         let mut output = PortItems::new();
         let mut errors = Vec::new();
         let mut usage = Usage::default();
+        let mut lineage = ctx.output_sources();
         if self.kind == Kind::Embed {
-            let mut lineage = ctx.output_sources();
             // Bound batches independently of the size of the node's input.
             for (batch_index, batch) in items.chunks(32).enumerate() {
                 let mut inputs = Vec::new();
@@ -341,13 +341,17 @@ impl Node for Ai {
                 Ok((MAIN.into(), json!({"text": reply.text, "usage": reply.usage})))
             }.await;
             match result {
-                Ok((port, item)) => output.entry(port).or_default().push(item),
+                Ok((port, item)) => {
+                    lineage.record(&port, (0, index), None);
+                    output.entry(port).or_default().push(item);
+                }
                 Err(error) => record_error(&ctx, &mut errors, index, item, error),
             }
             if !ctx.collect_item_errors && !errors.is_empty() {
                 break;
             }
         }
+        ctx.record_sources(lineage);
         Ok(NodeResult::Ai {
             output,
             errors,
@@ -377,6 +381,7 @@ fn record_error(
         errors.push(crate::ItemError {
             item: item.clone(),
             error: failure.to_string(),
+            origin: Some((0, index)),
         });
     }
 }

@@ -569,6 +569,7 @@ impl Node for DateTime {
         let scope = ctx.scope();
         let mut output = Vec::with_capacity(items.len());
         let mut errors = Vec::new();
+        let mut sources = ctx.output_sources();
         for (index, item) in items.iter().enumerate() {
             match render_string(&cfg.source, &scope.item(item, &items, index))
                 .and_then(|text| cfg.transform(&text, scope.timezone))
@@ -576,11 +577,13 @@ impl Node for DateTime {
                 Ok(date) => {
                     let mut value = item.as_object().cloned().unwrap_or_default();
                     set_path(&mut value, cfg.output_field.trim(), date);
+                    sources.record(MAIN, (0, index), None);
                     output.push(Value::Object(value));
                 }
                 Err(error) => ctx.item_error(&mut errors, index, item, error)?,
             }
         }
+        ctx.record_sources(sources);
         Ok(NodeResult::with_errors(
             PortItems::from([(MAIN.into(), output)]),
             errors,

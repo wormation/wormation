@@ -69,6 +69,10 @@ onUnmounted(() => activeRequest?.abort())
 
 const key = (s: DataSource) => JSON.stringify([s.nodeId, s.port, s.toPort])
 const sourceLabel = (s: DataSource) => {
+  if (props.side === 'input' && props.isTrigger) {
+    if (s.port === 'event') return 'Original event ($run.input)'
+    return `Trigger input (${s.itemCount} ${s.itemCount === 1n ? 'item' : 'items'})`
+  }
   const name = upstreamNodes?.value.find(({ value }) => value === s.nodeId)?.label
   const source = name && name !== s.nodeId ? `${name} (${s.nodeId})` : s.nodeId
   const parts = props.side === 'input' ? [source, s.port !== MAIN ? s.port : ''] : [s.port]
@@ -135,6 +139,13 @@ async function load() {
 watch(
   [() => props.runId, () => props.nodeId, () => props.side, () => props.localSources],
   () => {
+    // A different recording can reuse this panel while its first page loads.
+    items.value = []
+    sources.value = []
+    total.value = 0
+    status.value = ''
+    dataDiscarded.value = false
+    search.value = ''
     showValues.value = false
     selectedKey.value = ''
     offset.value = Math.floor((highlighted.value ?? 0) / PAGE) * PAGE
@@ -242,10 +253,10 @@ const tableRows = computed(() => visibleItems.value.map(({ item, index }) => ({
     </p>
 
     <p
-      v-if="side === 'input' && isTrigger"
+      v-if="side === 'input' && isTrigger && !loading && !loadError && !dataDiscarded && !sources.length"
       class="muted"
     >
-      Trigger nodes have no input; their output is the run input.
+      No input was recorded for this trigger.
     </p>
     <p
       v-else-if="!mappingOnly && !status && !loading"

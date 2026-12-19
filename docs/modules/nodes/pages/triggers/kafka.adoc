@@ -10,7 +10,7 @@ Outputs:: `main`
 
 Reads one configured topic partition from the earliest retained offset; stores the offset in PostgreSQL as runs are queued.
 
-
+Behavior v2 splits a JSON array in `payload` into one item per element, keeping the record metadata. Legacy and v1 nodes keep one item per record.
 
 == Options
 

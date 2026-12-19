@@ -7,12 +7,12 @@ use wormation_triggers::{
 };
 
 use super::descriptor;
-use crate::util::{KeyValue, config, schema, to_items};
+use crate::util::{KeyValue, config, schema};
 use crate::{
     CredentialField, MAIN, Node, NodeContext, NodeDescriptor, NodeError, NodeResult, PortItems,
 };
 
-pub struct Webhook;
+pub struct Webhook(pub u32);
 pub struct GitHubIssues;
 pub struct StravaActivity;
 pub struct Cron;
@@ -50,8 +50,8 @@ impl Node for StravaActivity {
             .map_err(|error| error.to_string())
     }
 
-    async fn execute(&self, ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
-        Ok(NodeResult::main(to_items(ctx.run.input.clone())))
+    async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
+        Ok(NodeResult::main(ctx.take_main()))
     }
 }
 
@@ -90,8 +90,8 @@ impl Node for GitHubIssues {
             .map_err(|error| error.to_string())
     }
 
-    async fn execute(&self, ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
-        Ok(NodeResult::main(to_items(ctx.run.input.clone())))
+    async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
+        Ok(NodeResult::main(ctx.take_main()))
     }
 }
 
@@ -112,8 +112,8 @@ impl Node for ErrorTrigger {
         }
     }
 
-    async fn execute(&self, ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
-        Ok(NodeResult::main(to_items(ctx.run.input.clone())))
+    async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
+        Ok(NodeResult::main(ctx.take_main()))
     }
 }
 
@@ -126,7 +126,7 @@ const WEBHOOK_AUTH: CredentialField = CredentialField {
 #[async_trait]
 impl Node for Webhook {
     fn descriptor(&self) -> NodeDescriptor {
-        NodeDescriptor {
+        let mut node = NodeDescriptor {
             inputs: vec![],
             trigger: true,
             credentials: &[WEBHOOK_AUTH],
@@ -180,7 +180,21 @@ impl Node for Webhook {
                     ),
                 ]),
             )
+        };
+        if self.0 == 2 {
+            node.config_schema["fields"].as_array_mut().expect("form fields").insert(2, json!({
+                "name":"useRawData","label":"Use raw data","type":"boolean","widget":"checkbox","default":false,
+                "description":"Pass the request body directly to the next node. Each element of a JSON array becomes a separate item. Request details remain available in $run.input."
+            }));
         }
+        node
+    }
+
+    fn check_config(&self, config: &Value) -> Result<(), String> {
+        if self.0 == 2 && config.get("useRawData").is_some_and(|v| !v.is_boolean()) {
+            return Err("Use raw data must be a boolean".into());
+        }
+        Ok(())
     }
 
     fn credential_fields(&self, config: &Value) -> &'static [CredentialField] {
@@ -194,8 +208,8 @@ impl Node for Webhook {
         }
     }
 
-    async fn execute(&self, ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
-        Ok(NodeResult::main(to_items(ctx.run.input.clone())))
+    async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
+        Ok(NodeResult::main(ctx.take_main()))
     }
 }
 
@@ -233,8 +247,8 @@ impl Node for Cron {
         }
     }
 
-    async fn execute(&self, ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
-        Ok(NodeResult::main(to_items(ctx.run.input.clone())))
+    async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
+        Ok(NodeResult::main(ctx.take_main()))
     }
 }
 
@@ -294,7 +308,7 @@ impl Node for Respond {
                 "response status must be between 200 and 599".into(),
             ));
         }
-        let items = ctx.take_main();
+        let items = ctx.pass_through_main();
         let first = items.first().cloned().unwrap_or(Value::Null);
         let scope = ctx.scope();
         let item = scope.item(&first, &items, 0);

@@ -2,13 +2,21 @@ import { readFile } from 'node:fs/promises'
 
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { create, toBinary } from '@bufbuild/protobuf'
-import { Code } from '@connectrpc/connect'
+import { Code, createClient } from '@connectrpc/connect'
+import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { ChatResponseSchema, GetAssistantSettingsResponseSchema } from '../src/gen/wormation/v1/assistant_pb'
-import { ListExpressionFunctionsResponseSchema } from '../src/gen/wormation/v1/flow_pb'
+import { FlowService, ListExpressionFunctionsResponseSchema } from '../src/gen/wormation/v1/flow_pb'
 import { grpcError, grpcSuccess } from './grpc'
+import { createTestTransport } from './transport'
 
 const flowName = 'Browser smoke flow'
 const fixtureUrl = 'http://127.0.0.1:18382/items'
+
+async function useFullResponse(page: Page) {
+  if (process.env.E2E_VERSIONED !== '0') {
+    await page.getByRole('checkbox', { name: 'Raw data (full response)' }).check()
+  }
+}
 
 function node(page: Page, name: string) {
   return page.getByRole('region', { name: 'Flow canvas' })
@@ -34,6 +42,74 @@ async function inspectOutput(page: Page) {
   await expect(page.getByRole('cell', { name: 'fixture-row-25', exact: true })).toBeVisible()
 }
 
+test('HTTP Request returns one Worms measurement row and can retain the full response', async ({ page }) => {
+  test.skip(process.env.E2E_VERSIONED === '0', 'Requires behavior versions')
+  await page.goto('/')
+  await page.getByLabel('Email', { exact: true }).fill('smoke@example.test')
+  await page.getByLabel('Password', { exact: true }).fill('browser-smoke-password')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await page.getByRole('button', { name: 'New flow', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Flow name' }).fill('Worms water level')
+  await addAfter(page, 'Start', 'HTTP Request')
+  await page.getByLabel('URL', { exact: true }).fill('http://127.0.0.1:18382/currentmeasurement.json')
+  const raw = page.getByRole('checkbox', { name: 'Raw data (full response)' })
+  await expect(raw).not.toBeChecked()
+  const execute = page.getByRole('button', { name: 'Execute', exact: true })
+  const output = page.getByRole('tabpanel', { name: 'Output', exact: true })
+  await execute.click()
+  await page.getByRole('tab', { name: 'Output', exact: true }).click()
+  await expect(output.getByTitle('Copy value', { exact: true })).toHaveText('125')
+  await expect(output.getByTitle('Copy timestamp')).toHaveText('2026-12-19T23:00:00+01:00')
+  for (const key of ['stateMnwMhw', 'stateNswHsw']) {
+    await expect(output.getByTitle(`Copy ${key}`)).toHaveText('normal')
+  }
+  await expect(output.locator('tbody tr')).toHaveCount(1)
+  await expect(output.getByRole('columnheader')).toHaveCount(5) // row number and four fields
+  await page.getByRole('tab', { name: 'Parameters', exact: true }).click()
+  await raw.check()
+  await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
+  await page.reload()
+  await node(page, 'HTTP Request').locator('.node-tile').dblclick()
+  await expect(raw).toBeChecked()
+  await execute.click()
+  await page.getByRole('tab', { name: 'Output', exact: true }).click()
+  await expect(output.getByTitle('Copy status')).toHaveText('200')
+  await expect(output.getByTitle('Copy headers')).toBeVisible()
+  await expect(output.getByTitle('Copy body')).toContainText('125')
+})
+
+test('HTTP Request upgrade exposes individual response items downstream', async ({ page, baseURL }) => {
+  test.skip(process.env.E2E_VERSIONED === '0', 'Requires behavior versions')
+  const transport = createTestTransport(baseURL ?? '')
+  const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
+  const { token } = await createClient(AuthService, transport).login(account)
+  const { flow } = await createClient(FlowService, transport).saveFlow({ flow: {
+    name: 'HTTP upgrade',
+    nodes: [
+      { id: 'start', type: 'trigger.start' },
+      { id: 'request', type: 'core.http', x: 300, configJson: JSON.stringify({ url: fixtureUrl }) },
+      { id: 'next', type: 'core.noop', x: 600 },
+    ],
+    edges: [{ from: 'start', to: 'request' }, { from: 'request', to: 'next' }],
+  } }, { headers: { Authorization: `Bearer ${token}` } })
+  if (!flow) throw new Error('Missing HTTP upgrade fixture')
+  await page.goto(`/flows/${flow.id}`)
+  await page.getByLabel('Email', { exact: true }).fill(account.email)
+  await page.getByLabel('Password', { exact: true }).fill(account.password)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await node(page, 'HTTP Request').locator('.node-tile').dblclick()
+  await page.getByText('Preview upgrade to v2').click()
+  await expect(page.getByText(/HTTP Request will return the parsed body directly/)).toBeVisible()
+  await page.getByRole('button', { name: 'Upgrade draft' }).click()
+  await expect(page.getByRole('checkbox', { name: 'Raw data (full response)' })).not.toBeChecked()
+  await page.getByRole('button', { name: 'Execute', exact: true }).click()
+  await node(page, 'No Operation').locator('.node-tile').dblclick()
+  await page.getByRole('tab', { name: 'Output', exact: true }).click()
+  await expect(page.getByText('1–20 of 25')).toBeVisible()
+  await expect(page.getByRole('cell', { name: 'fixture-row-1', exact: true })).toBeVisible()
+})
+
 test('build, run, stop and inspect an unsaved workflow', async ({ page }) => {
   await page.goto('/')
   await page.getByLabel('Email', { exact: true }).fill('smoke@example.test')
@@ -45,6 +121,7 @@ test('build, run, stop and inspect an unsaved workflow', async ({ page }) => {
   await page.getByRole('textbox', { name: 'Flow name' }).fill(flowName)
   await addAfter(page, 'Start', 'HTTP Request')
   await page.getByLabel('URL', { exact: true }).fill(fixtureUrl)
+  await useFullResponse(page)
   await addAfter(page, 'HTTP Request', 'Split Out')
   await page.getByLabel('Array field', { exact: true }).fill('body')
   await addAfter(page, 'Split Out', 'If')
@@ -110,6 +187,7 @@ test('dragging a field into Edit Fields saves a per-item expression', async ({ p
   await page.getByRole('textbox', { name: 'Flow name' }).fill('Price mapping')
   await addAfter(page, 'Start', 'HTTP Request')
   await page.getByLabel('URL', { exact: true }).fill('http://127.0.0.1:18382/prices')
+  await useFullResponse(page)
   await addAfter(page, 'HTTP Request', 'Split Out')
   await page.getByLabel('Array field', { exact: true }).fill('body')
   await page.getByLabel('Output field (defaults to the array field)', { exact: true }).fill('items')
@@ -320,6 +398,10 @@ test('select a recorded execution and pause at breakpoints with Execute', async 
   await history.getByRole('link', { name: 'Open in overview' }).click()
   await page.getByRole('link', { name: /^Debug execution of Recorded data test draft,/ }).first().click()
   await expect(page.getByText('Execute will use this run’s recorded trigger output.')).toBeVisible()
+  const recordedInput = page.getByRole('tabpanel', { name: 'Recorded input', exact: true })
+  await expect(recordedInput.getByRole('cell', { name: 'fresh editor input' })).toBeVisible()
+  await page.getByRole('tab', { name: 'Recorded output', exact: true }).click()
+  await expect(page.getByRole('tabpanel', { name: 'Recorded output' }).getByRole('cell', { name: 'fresh editor input' })).toBeVisible()
 })
 
 test('save an empty-success setting and run the next node', async ({ page }) => {
@@ -660,6 +742,7 @@ test('load upstream input, complete an expression and test just the open node', 
   await page.getByRole('button', { name: 'New flow', exact: true }).click()
   await addAfter(page, 'Start', 'HTTP Request')
   await page.getByLabel('URL', { exact: true }).fill(fixtureUrl)
+  await useFullResponse(page)
   await addAfter(page, 'HTTP Request', 'Edit Fields')
   await addAfter(page, 'Edit Fields', 'No Operation')
   await node(page, 'Edit Fields').locator('.node-tile').dblclick()

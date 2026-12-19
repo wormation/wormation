@@ -119,6 +119,7 @@ async fn binding<'a>(pool: &PgPool, tenant: Uuid, draft: &Draft<'a>) -> Result<B
     let draft_key = Sha256::digest(
         serde_json::to_vec(&json!({
             "flow":draft.flow,"trigger":node.id,"kind":node.kind,"config":node.config,
+            "behaviorVersion":node.behavior_version,
             "environment":settings.environment, "timezone":settings.timezone,
         }))
         .expect("draft key inputs serialize"),
@@ -366,7 +367,7 @@ pub async fn load_package_items(
         timezone: draft.settings.and_then(|s| s.timezone),
         ..Default::default()
     };
-    match load(
+    let loaded = load(
         pool,
         caller,
         Draft {
@@ -376,13 +377,8 @@ pub async fn load_package_items(
         target,
         id,
     )
-    .await?
-    .input
-    {
-        input @ Value::Object(_) => Ok(vec![input]),
-        Value::Array(items) => Ok(items),
-        _ => Err(Error::Invalid(
-            "sample must be an object or array of items".into(),
-        )),
-    }
+    .await?;
+    wormation_triggers::input::Input::Json
+        .items(&loaded.input, sample::MAX_BYTES)
+        .map_err(Error::Invalid)
 }

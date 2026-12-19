@@ -15,6 +15,37 @@ pub struct InputPort {
     pub lineage: Option<Json<Vec<ItemLineage>>>,
 }
 
+/// Read just the selected row for the editor, including its direct origin.
+pub async fn preview_row(
+    pool: &PgPool,
+    tenant: Uuid,
+    run: Uuid,
+    node: &str,
+    port: &str,
+    index: i32,
+) -> Result<ItemLineage> {
+    let row: Option<Json<ItemLineage>> = sqlx::query_scalar(
+        "SELECT coalesce(lineage -> $5::int, '{}'::jsonb) FROM node_run_outputs
+         WHERE tenant_id = $1 AND run_id = $2 AND node_id = $3 AND port = $4
+           AND $5 >= 0 AND $5 < item_count",
+    )
+    .bind(tenant)
+    .bind(run)
+    .bind(node)
+    .bind(port)
+    .bind(index)
+    .fetch_optional(pool)
+    .await?;
+    let Some(Json(mut row)) = row else {
+        return Ok(ItemLineage::new());
+    };
+    row.insert(
+        node.into(),
+        Some(wormation_expr::ItemOrigin(port.into(), index as usize)),
+    );
+    Ok(row)
+}
+
 /// Read metadata in the same saved-edge order as `queue::input_items`.
 pub async fn input_ports(
     pool: &PgPool,

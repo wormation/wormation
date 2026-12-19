@@ -58,6 +58,7 @@ test('capture and map one webhook request before explicitly loading the selected
   const path = await input.locator('code').textContent()
   if (!path) throw new Error('Expected a capture URL')
   const url = new URL(path, baseURL)
+  url.search = '?tag=first&tag=second'
   const headers = { 'x-sample-key': 'sample-secret', Cookie: 'sample=secret' }
   expect((await page.request.get(url.href)).status()).toBe(405)
   expect((await page.request.post(url.href, { data: { orderNumber: 41 } })).status()).toBe(401)
@@ -80,6 +81,16 @@ test('capture and map one webhook request before explicitly loading the selected
   if (!loaded) throw new Error('Expected the explicit input load')
   const { state } = await runs.getRun({ runId: loaded.id }, caller)
   expect(state?.nodes.filter(({ status }) => status === 'succeeded').map(({ nodeId }) => nodeId).sort()).toEqual(['transform', 'web'])
+  const event = await runs.getNodeData({ runId: loaded.id, nodeId: 'web', side: DataSide.INPUT }, caller)
+  expect(JSON.parse(event.itemsJson)).toMatchObject([{
+    method: 'POST', query: { tag: ['first', 'second'] }, body: { orderNumber: 42 },
+  }])
+  expect(event.itemsJson).not.toContain('sample-secret')
+  expect(event.itemsJson).not.toContain('sample=secret')
+  const delivered = await runs.getNodeData({ runId: loaded.id, nodeId: 'transform', side: DataSide.INPUT }, caller)
+  expect(delivered.itemsJson).toBe(event.itemsJson)
+  const inactive = await runs.getNodeData({ runId: loaded.id, nodeId: 'start', side: DataSide.INPUT }, caller)
+  expect(inactive.itemsJson).toBe('[]')
   const { itemsJson } = await runs.getNodeData({ runId: loaded.id, nodeId: 'target', side: DataSide.INPUT }, caller)
   expect(JSON.parse(itemsJson)).toEqual([{ constant: 'ok' }])
   const { resultJson } = await flows.previewExpression({
@@ -93,7 +104,7 @@ test('capture and map one webhook request before explicitly loading the selected
   await expect(page.getByRole('button', { name: 'Test this node' })).toBeDisabled()
   await input.getByRole('button', { name: 'Paste example' }).click()
   await input.getByLabel('Example JSON').fill('[{"first":1},{"second":2}]')
-  await expect(input.getByRole('button', { name: /second.*2/ })).toHaveAttribute('title', '$("start").item.json.second')
+  await expect(input.getByRole('button', { name: /second.*2/ })).toHaveAttribute('title', '$("start").linked().second')
   await input.getByRole('button', { name: 'Use example' }).click()
   await expect(input.getByText('Example values', { exact: false }).first()).toBeVisible()
   expect((await runs.listRuns({ flowId }, caller)).runs).toHaveLength(1)

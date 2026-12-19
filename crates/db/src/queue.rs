@@ -25,6 +25,7 @@ pub struct ClaimedRun {
     pub tenant_id: Uuid,
     pub flow_id: Uuid,
     pub input: Json<Value>,
+    pub legacy_webhook_input: bool,
     pub definition: Json<FlowDefinition>,
     pub attempts: i32,
     pub trace_parent: Option<String>,
@@ -128,7 +129,7 @@ pub async fn enqueue<'e>(
          "INSERT INTO runs (tenant_id, flow_id, trigger, mode, input, definition, trace_parent, data_policy,
                             trigger_node, response_mode, response_until, settings, stop_node, flow_version, variables,
                             trace_detail, stop_before_target, history_run_id, history_node_id, history_test,
-                            breakpoint_nodes, internal_table_access, internal_table_actor, pinned_input)
+                            breakpoint_nodes, internal_table_access, internal_table_actor, pinned_input, legacy_webhook_input)
           SELECT f.tenant_id, f.id, $3, $4,
                    CASE WHEN $16::uuid IS NULL THEN $5 ELSE
                        (SELECT input FROM runs WHERE tenant_id = f.tenant_id AND flow_id = f.id AND id = $16)
@@ -143,7 +144,10 @@ pub async fn enqueue<'e>(
                      rustmation_variables(f.tenant_id, effective.settings), $14, $15, $16, $17,
                      $16::uuid IS NOT NULL AND $12::text IS NOT NULL, $18,
                      CASE WHEN $4 = 'manual' THEN $19 WHEN $6::jsonb IS NULL THEN coalesce(p.internal_table_access, 0) ELSE 0 END,
-                     CASE WHEN $4 = 'manual' THEN $20 WHEN $6::jsonb IS NULL THEN p.internal_table_actor END, $21
+                      CASE WHEN $4 = 'manual' THEN $20 WHEN $6::jsonb IS NULL THEN p.internal_table_actor END, $21,
+                      CASE WHEN $16::uuid IS NULL THEN $3 = 'webhook' AND $8::text IS NULL
+                           ELSE (SELECT legacy_webhook_input FROM runs WHERE tenant_id = f.tenant_id AND flow_id = f.id AND id = $16)
+                      END
            FROM (SELECT * FROM flows WHERE tenant_id = $1 AND id = $2 AND package_name IS NULL
                    AND archive_id IS NULL FOR SHARE) f
            LEFT JOIN tenant_settings s ON s.tenant_id = f.tenant_id
@@ -188,7 +192,7 @@ macro_rules! claim_sql {
                 run_after = least(run_after, now()),
                 awaiting_node = NULL, awaiting_attempt = NULL
          WHERE ", $predicate, "
-           RETURNING id, tenant_id, flow_id, input, definition, attempts, trace_parent, trigger_node, stop_node, stop_before_target, mode,
+           RETURNING id, tenant_id, flow_id, input, legacy_webhook_input, definition, attempts, trace_parent, trigger_node, stop_node, stop_before_target, mode,
                       settings, variables, started_at, heartbeat_at AS claimed_at, trace_detail, parallel_nodes, awaited_by_parent,
                        package_test_entry, history_test, pinned_input, breakpoint_nodes, internal_table_access,
                       response_mode IS NOT NULL AS response_expected,
@@ -631,7 +635,7 @@ pub async fn retry_authorized(
     let run: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO runs (tenant_id, flow_id, trigger, mode, input, definition,
                             trace_parent, data_policy, trigger_node, settings, retry_of, stop_node, flow_version, variables,
-                            trace_detail, stop_before_target, internal_table_access, internal_table_actor, pinned_input)
+                            trace_detail, stop_before_target, internal_table_access, internal_table_actor, pinned_input, legacy_webhook_input)
          SELECT r.tenant_id, r.flow_id, r.trigger, 'manual', r.input,
                 CASE WHEN $3 THEN f.definition ELSE r.definition END, $4, 'full',
                 CASE WHEN $3 AND r.definition <> f.definition THEN NULL ELSE r.trigger_node END,
@@ -639,7 +643,7 @@ pub async fn retry_authorized(
                  CASE WHEN $3 AND r.definition <> f.definition THEN NULL ELSE r.stop_node END,
                  CASE WHEN $3 THEN f.draft_version ELSE r.flow_version END,
                  CASE WHEN $3 THEN rustmation_variables(r.tenant_id, f.settings) ELSE r.variables END,
-                 r.trace_detail, r.stop_before_target, $5, $6, r.pinned_input
+                 r.trace_detail, r.stop_before_target, $5, $6, r.pinned_input, r.legacy_webhook_input
          FROM runs r JOIN flows f ON f.tenant_id = r.tenant_id AND f.id = r.flow_id
          WHERE r.tenant_id = $1 AND r.id = $2
            AND (NOT $3 OR NOT ($7 OR r.stop_before_target) OR (

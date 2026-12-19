@@ -47,6 +47,7 @@ pub struct RunSummary {
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct RunRow {
+    pub legacy_webhook_input: bool,
     #[sqlx(flatten)]
     pub summary: RunSummary,
     pub definition: Json<FlowDefinition>,
@@ -75,7 +76,7 @@ pub async fn get(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> Result<Option<RunR
     Ok(sqlx::query_as(concat!(
         "SELECT ",
         summary_columns!(),
-        ", r.definition, r.settings, r.variables, r.stop_node, r.stop_before_target, r.pinned_input, r.trace_detail
+        ", r.definition, r.settings, r.variables, r.stop_node, r.stop_before_target, r.pinned_input, r.trace_detail, r.legacy_webhook_input
           FROM runs r JOIN flows f ON f.tenant_id = r.tenant_id AND f.id = r.flow_id
          WHERE r.tenant_id = $1 AND r.id = $2"
     ))
@@ -437,6 +438,70 @@ pub struct OutputPage {
     pub offset: i64,
     pub limit: i64,
     pub max_item_bytes: Option<i32>,
+}
+
+/// Page the selected trigger's effective input independently of pins and output.
+/// Apply the same one-level conversion as `Input::items` only to requested rows.
+pub async fn trigger_input_page(
+    pool: &PgPool,
+    tenant: Uuid,
+    run: Uuid,
+    mode: wormation_triggers::input::Input,
+    original: bool,
+    page: OutputPage,
+) -> Result<(i64, bool, Value)> {
+    // The run can finish between fetching its summary and reading this page.
+    // Failed or pending runs may contain an event that never passed the
+    // worker's expansion check. Bound repeated metadata before constructing it.
+    const MAX_REPEATED_BYTES: i64 = 16 * 1024 * 1024;
+    let row: Option<(i32, bool, Json<Value>)> = sqlx::query_as(
+        "WITH event AS MATERIALIZED (
+             SELECT input, coalesce(input -> $6::text, input) AS payload
+             FROM runs WHERE tenant_id = $1 AND id = $2
+               AND (status IN ('queued', 'running', 'waiting') OR data_policy = 'full'
+                    OR (data_policy = 'on_error' AND status <> 'succeeded'))
+         ), batch AS MATERIALIZED (
+             SELECT input, payload, jsonb_typeof(payload) = 'array' AS multiple,
+                    CASE WHEN jsonb_typeof(payload) = 'array' THEN jsonb_array_length(payload) ELSE 1 END AS total,
+                    CASE WHEN $7 AND jsonb_typeof(input) = 'object' AND jsonb_typeof(payload) = 'array'
+                         THEN input - $6::text END AS metadata
+             FROM event
+         ), bounded AS MATERIALIZED (
+             SELECT batch.*, octet_length(metadata::text) AS metadata_bytes FROM batch
+         )
+         SELECT total, jsonb_typeof(input) <> 'object' OR metadata IS NOT NULL OR ($6::text IS NOT NULL AND NOT $7),
+                (SELECT coalesce(jsonb_agg(
+                    CASE WHEN NOT $8 AND metadata_bytes * (i - $3 + 1) > $9::bigint
+                         THEN jsonb_build_object('truncated', true, 'reason', 'page metadata limit')
+                         WHEN $5::integer IS NOT NULL AND octet_length(e::text) > $5
+                         THEN jsonb_build_object('truncated', true, 'serialized_bytes', octet_length(e::text))
+                         ELSE e END ORDER BY i), '[]'::jsonb)
+                 FROM generate_series($3::bigint, least(CASE WHEN $8 THEN 1 ELSE total END, $4::bigint)-1) AS t(i)
+                 CROSS JOIN LATERAL (SELECT CASE WHEN multiple THEN payload -> i::int ELSE payload END AS element) part
+                 CROSS JOIN LATERAL (SELECT CASE
+                     WHEN $8 THEN input
+                     WHEN metadata IS NOT NULL THEN metadata || jsonb_build_object($6::text, element)
+                     WHEN $7 AND jsonb_typeof(input) = 'object' THEN input
+                     WHEN NOT multiple AND element = 'null'::jsonb THEN '{}'::jsonb
+                     WHEN jsonb_typeof(element) = 'object' THEN element
+                     ELSE jsonb_build_object('value', element) END AS e) item)
+         FROM bounded",
+    )
+    .bind(tenant)
+    .bind(run)
+    .bind(page.offset)
+    .bind(page.offset.saturating_add(page.limit))
+    .bind(page.max_item_bytes)
+    .bind(mode.field())
+    .bind(matches!(mode, wormation_triggers::input::Input::Split(_)))
+    .bind(original)
+    .bind(MAX_REPEATED_BYTES)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map_or_else(
+        || (0, false, serde_json::json!([])),
+        |(total, distinct, items)| (total.into(), distinct, items.0),
+    ))
 }
 
 /// A page of a node's output port. `None` if the port has no items.

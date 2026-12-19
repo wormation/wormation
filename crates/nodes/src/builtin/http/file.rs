@@ -57,7 +57,7 @@ impl<'a> Transfer<'a> {
             let response = node
                 .fetch(cfg, request, credential, &mut bytes_left)
                 .await?;
-            return Ok(response.output(credential));
+            return Ok(response.output(credential, cfg.body_only));
         }
 
         let (response, encoded) = node.send(cfg, request, credential).await?;

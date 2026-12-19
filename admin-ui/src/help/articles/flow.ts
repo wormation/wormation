@@ -51,6 +51,7 @@ export default {
       steps: [
         'Add Schedule. Under Guided, choose Weekly, select Weekdays and set At to 09:00. Search Time zone for Berlin and choose Europe/Berlin. Check the sentence before saving.',
         'Minute intervals start on the hour. Monthly schedules skip months without the chosen day. After downtime, Catch up once queues a single missed run; Skip waits for the next one.',
+        'Use scheduledLocal for the planned time with its UTC offset. Compare scheduledAt and triggeredAt to see how late the run started. Execute with empty input creates a tick for the current time.',
         'Use Advanced (cron) for custom patterns or seconds. If Guided cannot reproduce a schedule exactly, choose Replace with preset only when you want to start over.',
       ],
       paragraphs: ['Date & Time and Google Calendar use the same search. Type new york and press Enter to select America/New_York. Escape keeps the current value. For Calendar create and update, you can clear the optional zone or use an expression.'],
@@ -267,7 +268,7 @@ export default {
       title: 'Read an XML sitemap',
       id: 'parse-xml-sitemap',
       steps: [
-        'Connect HTTP Request to Format Parser. Choose XML and Values, then set Text to the expression {{ $json.body }}.',
+        'In HTTP Request, choose Text as the response format. Connect Format Parser, choose XML and Values, and set Text to {{ $json.value }}. For v1 or Raw data (full response), use {{ $json.body }}.',
         'Inspect Output for urlset and its xmlns declarations. Repeated url elements become an array. Inside a url, one xhtml:link is an object and repeated links are an array in document order. If there are no links, the key is absent.',
         'Connect Split Out and choose Load input. Drag url from Input → Fields into Array field, or enter urlset.url in Plain mode. Set Output field to url to read the location of each emitted item as $json.url.loc.',
         'Read rel, hreflang, and href directly on each link. Use bracket notation for names with a colon, such as ["xhtml:link"]. If you need to write the XML back with its attributes and element order, select DOM tree in both Format Parser and Write Document.',
@@ -428,6 +429,8 @@ export default {
       id: 'trigger-input',
       steps: [
         'Open a trigger or the Input pane of a downstream node and find Trigger input. If several triggers reach the node, choose the route you want to test.',
+        'Webhook v2 splits a JSON array into one item per element in the same run. For ten orders, Edit Fields processes ten items. Read each ID with {{ $json.body.id }} or check Use raw data and use {{ $json.id }}. The full request remains available in $run.input. Choose Original event on the Input tab to inspect it.',
+        'Kafka Trigger v2 splits array payloads and keeps record details on each item. Upgrade existing triggers in a draft and test downstream actions before publishing. Use Split Out for an array inside an item. Aggregate collects the list, and steps configured to run once still run once.',
         'Click or drag a declared field into a parameter. Generate or paste an example to explore its values, or use the available action to capture a real event, read one from the source, or choose a retained execution.',
         'Inspect the sample and any new fields in the mapper. Use Clear to discard it or choose another example or capture to replace it. A sample is tied to this trigger and environment and expires after 15 minutes.',
         'Choose Load input to run the upstream steps with the selected sample. Those steps can have side effects, and execution stops before the selected node. Then choose Test this node to reuse the compatible upstream input.',
@@ -691,6 +694,16 @@ export default {
         'Add Screen Text before the model. In Screening rules, enter a JSON array with rule IDs and field paths. For example, [{"id":"case","field":"text","action":"redact","pattern":"case-[0-9]+"}] replaces ticket references with [REDACTED].',
         'Connect Pass and Redacted to the model, and set its input to the screened field, for example $json.item.text. Blocked outputs contain only the matching rule IDs.',
         'Test with a clean item, a match, and a blocked item. Earlier steps or execution history can still contain the original text. Screening rules cannot reliably detect all prompt injection.',
+      ],
+    },
+    {
+      title: 'Read an HTTP response',
+      id: 'http-response',
+      steps: [
+        'Add HTTP Request, enter the URL and choose Execute. Open Output. In v2 a JSON object such as {"value":125} gives you one row. Read the measurement in the next step with {{ $json.value }}.',
+        'A top-level array of ten records gives you ten rows. An empty array gives you none. Follow next page links also returns individual records. Use Split Out for an array inside a field, such as results.',
+        'Select Raw data (full response) to keep status, headers and body together in one row per request. Read the same measurement with {{ $json.body.value }}. Binary downloads always keep their metadata and file reference.',
+        'Existing HTTP Request nodes keep the full response. Choose Preview upgrade to switch a draft to v2. Check field mappings and remove any redundant Split Out step before publishing.',
       ],
     },
     {

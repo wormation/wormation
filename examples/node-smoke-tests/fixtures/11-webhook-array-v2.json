@@ -1,0 +1,23 @@
+{
+  "format": 3,
+  "variables": {},
+  "flows": [{
+    "key": "4b87b2a7-6a12-44fa-8a22-f007a4c111b7",
+    "name": "11 · Webhook v2 order list",
+    "credentials": [],
+    "settings": {"tags": ["node-smoke-test"]},
+    "definition": {
+      "nodes": [
+        {"id":"orders","type":"trigger.webhook","behaviorVersion":2,"position":{"x":0,"y":0},"config":{
+          "path":"node-smoke-tests/orders","methods":"POST","useRawData":true,"responseMode":"whenFinished"
+        }},
+        {"id":"map","type":"core.set","position":{"x":240,"y":0},"config":{
+          "keepOnlySet":true,
+          "assignments":[{"name":"order","value":"{{ $json.id }}"},{"name":"index","value":"{{ $itemIndex }}"}]
+        }},
+        {"id":"collect","type":"core.aggregate","position":{"x":480,"y":0},"config":{}}
+      ],
+      "edges":[{"from":"orders","to":"map"},{"from":"map","to":"collect"}]
+    }
+  }]
+}

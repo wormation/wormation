@@ -29,7 +29,10 @@ The input comes from the *Run input* dialog in the editor or the API (`StartRun`
 |`main` → `main`
 |Sends one request per item.
 Configure method, URL, query parameters, headers, body (JSON, form, raw) and a timeout (default 30 s).
-Outputs `{ status, headers, body }`; the body is parsed as JSON when the response is JSON (or when *Response format* is JSON).
+Version 2 returns the parsed body. A JSON object produces one item. A top-level
+array of ten orders produces ten items in order. Read each order with `$json.id`.
+Enable *Raw data (full response)* to return one `{ status, headers, body }` item per
+successful request. See <<http-response,HTTP response items>>.
 Non-2xx responses fail the node unless *Fail on non-2xx status* is off.
 Responses larger than 10 MiB fail the item.
 Enable *Follow next page links* to collect items from a paginated JSON API.
@@ -369,6 +372,31 @@ This does not change how keys are matched. The output ports carry:
 The first three ports preserve left-input order. *Right only* preserves right-input order.
 An input that resolves without items is treated as an empty dataset.
 
+[#http-response]
+== HTTP response items
+
+Set *Response format* to *Auto-detect* for APIs that declare JSON, or *JSON*
+to require valid JSON. For example, a GET of the
+https://www.pegelonline.wsv.de/webservices/rest-api/v2/stations/WORMS/W/currentmeasurement.json[Worms water level]
+returns one measurement. In v2, the output table shows one row with `timestamp`,
+`value`, `stateMnwMhw` and `stateNswHsw`. Use `{{ $json.value }}` in the next step.
+
+An empty array produces zero items. Only the outer array is split. For
+`{"results":[{"id":1},{"id":2}]}`, use *Split Out* on `results`. Text and
+other scalar values use the `value` field. A JSON `null` body gives one empty
+object. A null or nested array inside a list stays under `value`. Body output
+is limited to 100,000 items and 16 MiB per node execution. The worker's
+configured output limit also applies.
+
+With *Raw data (full response)* checked, read `{{ $json.body.value }}` and
+`{{ $json.status }}`. A response array stays in `body`. Credential redaction
+applies in both modes. Binary downloads always return file metadata.
+
+Unversioned and v1 nodes keep the full response. Once all live workers support
+v2, choose *Preview upgrade* to update a draft. Review `$json.body` references
+and *Split Out* steps before publishing, especially if downstream actions
+write data.
+
 == HTTP pagination
 
 Enable *Follow next page links* on a GET request with no body. Set *Next link*
@@ -378,9 +406,9 @@ pointer selects the entire JSON array. A missing, null, or blank next link ends
 the request, even if a page has zero items. A non-string next link or a missing
 or non-array items value fails the input item.
 
-The node returns one response per input item. Its `status` and `headers` come
-from the first page; `body` contains the collected array in page order. Use
-*Split Out* on `body` to process the collected items individually.
+Version 2 emits the collected items in page order. With *Raw data (full response)*
+or v1, each input produces one response. Its `status` and `headers` come from
+the first page and `body` contains the collected array.
 
 Relative links resolve against the current page URL. The configured query
 parameters apply to the first request only; subsequent requests follow the
@@ -524,6 +552,8 @@ anchor:document-markdown[]
 such as `main > article.newsletter h1`. Choose *Text*, *Outer HTML*, or *Attribute*.
 The node returns a `matches` array in document order. No matches gives `[]`; an
 element missing the requested attribute yields `null`.
+For text from HTTP Request v2, set *HTML* to `{{ $json.value }}` or enable
+*Raw data (full response)* on the request to use the default mapping.
 
 For links, set *Source URL* to the page's actual URL. Extracted `href` and `src`
 attributes then resolve relative to it; invalid or unsupported URLs yield
@@ -800,7 +830,8 @@ anchor:parser-nodes[]
 
 Select a *Source format* and set *Text* to a document or map a string such as `{{ $json.body }}` from an upstream item.
 To pass a document containing literal expression delimiters such as `{{ name }}`, map it from an item so the document itself is read verbatim.
-For HTTP responses, set HTTP Request's *Response format* to *Text*.
+For HTTP responses, set HTTP Request's *Response format* to *Text* and map
+`{{ $json.value }}` in v2 or `{{ $json.body }}` for a full response.
 The default *Structured value* emits the parsed value itself as one item, in input order. An array stays one item.
 Use `{{ $json }}` for the whole value or map a field directly, for example `{{ $json.order }}`.
 

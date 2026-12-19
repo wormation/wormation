@@ -418,6 +418,7 @@ impl Node for Agent {
         };
         let mut output = Vec::new();
         let mut errors = Vec::new();
+        let mut sources = ctx.output_sources();
         for (index, item) in items.iter().enumerate() {
             let scope = ctx.scope().item(item, &items, index);
             let prompt = wormation_expr::render_string(
@@ -434,10 +435,14 @@ impl Node for Agent {
             }
             match session.run(&ctx, index, &system, prompt, &key).await {
                 Ok(ItemResult::Waiting) => return Ok(NodeResult::Parked),
-                Ok(ItemResult::Done(value)) => output.push(value),
+                Ok(ItemResult::Done(value)) => {
+                    sources.record(crate::MAIN, (0, index), None);
+                    output.push(value);
+                }
                 Err(error) => ctx.item_error(&mut errors, index, item, error)?,
             }
         }
+        ctx.record_sources(sources);
         Ok(NodeResult::with_errors(
             crate::PortItems::from([(crate::MAIN.into(), output)]),
             errors,

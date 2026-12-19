@@ -408,16 +408,31 @@ pub async fn start_authorized(
         ..queue::Start::new("manual", queue::RunMode::Manual)
     };
     let (Some(source_id), Some(source), Some(mut tx)) = (source_id, source, tx) else {
-        return queue::enqueue(
-            pool,
-            tenant,
-            input.flow,
-            start,
-            input.input,
-            Some(definition),
-        )
-        .await?
-        .ok_or(Error::NotFound("flow"));
+        // Snapshot a manual tick once so $run.input, retries and the trigger agree.
+        let tick;
+        let run_input = if trigger.kind == wormation_triggers::CRON
+            && trigger.pin_data.is_empty()
+            && plan
+                .as_ref()
+                .is_none_or(|p| p.steps.contains(trigger.id.as_str()))
+            && (input.input.is_null() || input.input.as_object().is_some_and(|o| o.is_empty()))
+        {
+            let mut cron = wormation_triggers::Cron::parse(&trigger.config)
+                .map_err(|error| Error::Invalid(error.to_string()))?;
+            if cron.timezone.is_none() {
+                cron.timezone = Some(settings.draft_timezone(pool, tenant).await?.name().into());
+            }
+            let now = Utc::now();
+            tick = cron
+                .input(now, now)
+                .map_err(|error| Error::Invalid(error.to_string()))?;
+            &tick
+        } else {
+            input.input
+        };
+        return queue::enqueue(pool, tenant, input.flow, start, run_input, Some(definition))
+            .await?
+            .ok_or(Error::NotFound("flow"));
     };
     let (Some(mut path), Some(target)) = (path, reuse_target) else {
         return Err(Error::Invalid(
@@ -941,6 +956,59 @@ pub async fn node_data(
     let states = queue::node_states(pool, tenant, page.run).await?;
     let state_of = |id: &str| states.iter().find(|state| state.node_id == id);
     let count = |id: &str, port: &str| state_of(id).map_or(0, |state| state.count(port));
+
+    // Only the selected root received the event. Other roots have no incoming edges.
+    if matches!(page.side, Side::Input)
+        && !data_discarded
+        && registry.is_trigger(&node.kind)
+        && run.summary.trigger_node.as_deref().map_or_else(
+            || {
+                state_of(page.node)
+                    .is_some_and(|state| state.status == wormation_db::RunStatus::Succeeded)
+            },
+            |id| id == page.node,
+        )
+    {
+        let mode = wormation_triggers::input::Input::for_node(node, run.legacy_webhook_input);
+        let original = page.port == "event";
+        let (total, distinct, items) = store::trigger_input_page(
+            pool,
+            tenant,
+            page.run,
+            mode,
+            original,
+            store::OutputPage {
+                offset: page.offset,
+                limit: page.limit,
+                max_item_bytes: page.max_item_bytes,
+            },
+        )
+        .await?;
+        let mut sources = vec![Source {
+            node_id: node.id.clone(),
+            port: "input".into(),
+            to_port: String::new(),
+            item_count: total,
+        }];
+        if distinct {
+            sources.push(Source {
+                node_id: node.id.clone(),
+                port: "event".into(),
+                to_port: String::new(),
+                item_count: 1,
+            });
+        }
+        let selected = sources[usize::from(original && distinct)].clone();
+        return Ok(NodeData {
+            sources,
+            total: selected.item_count,
+            selected: Some(selected),
+            items,
+            node_state: states.into_iter().find(|state| state.node_id == node.id),
+            data_discarded,
+            node_disabled: node.disabled,
+        });
+    }
 
     let sources: Vec<Source> = match page.side {
         Side::Input => definition

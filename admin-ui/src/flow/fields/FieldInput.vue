@@ -69,6 +69,15 @@ function setTimezone(value: string) {
     class="h-8"
     @update:model-value="setNumber"
   />
+  <input
+    v-else-if="field.type === 'boolean' && field.widget === 'checkbox'"
+    v-bind="control"
+    :id="inputId"
+    v-model="model"
+    type="checkbox"
+    class="size-4 accent-primary"
+    :disabled="readonly"
+  >
   <Switch
     v-else-if="field.type === 'boolean'"
     v-bind="control"

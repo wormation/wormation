@@ -9,7 +9,7 @@ use wormation_triggers::{
 use super::descriptor;
 use crate::{
     Node, NodeContext, NodeDescriptor, NodeError, NodeResult,
-    util::{KeyValue, config, schema, to_items},
+    util::{KeyValue, config, schema},
 };
 
 fn dynamic_selector(value: &Value) -> Result<&str, String> {
@@ -218,10 +218,10 @@ impl Node for Start {
         }
     }
 
-    async fn execute(&self, ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
+    async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
         let trigger = subflow::Trigger::parse(ctx.config)
             .map_err(|err| NodeError::Config(err.to_string()))?;
-        let items = to_items(ctx.run.input.clone());
+        let items = ctx.take_main();
         for (index, item) in items.iter().enumerate() {
             trigger
                 .validate_item(item)

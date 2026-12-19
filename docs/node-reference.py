@@ -61,9 +61,11 @@ details = {
     'core.internal_table': 'Select Rows returns one batch on `main`. Enable Paginate results in v2 for `page` metadata. Legacy reads always paginate. See xref:development:internal-tables.adoc[].',
     'core.log': 'Legacy v1 logs item content. Version 2 omits it unless explicitly enabled. Both pass items through.',
     'core.note': 'Canvas annotation only. The worker does not execute this node.',
+    'core.http': 'Behavior v2 returns the parsed body directly. Top-level JSON arrays and paginated collections produce one item per element. Enable *Raw data (full response)* to keep `status`, `headers` and `body` together, as in v1. Binary downloads always include metadata.',
     'ai.classify': 'Each configured category adds an output; unmatched items go to other.',
     'ai.extract': 'Supply an object schema and check the returned fields. See xref:tutorials:extract.adoc[] for a failure check.',
-    'trigger.webhook': 'Use a single-use test listener before publishing. See xref:nodes:triggers.adoc#_webhook[authentication and response limits] and xref:tutorials:echo.adoc[].',
+    'trigger.webhook': 'Behavior v2 splits a JSON array body into ordered items. Read each order with `$json.body.id`, or enable *Use raw data* and read `$json.id`. Legacy and v1 nodes keep one request item. See xref:nodes:triggers.adoc#_webhook[authentication and response limits] and xref:tutorials:echo.adoc[].',
+    'trigger.kafka': 'Behavior v2 splits a JSON array in `payload` into one item per element, keeping the record metadata. Legacy and v1 nodes keep one item per record.',
 }
 for db in ('postgres', 'mariadb', 'mysql'):
     details['integration.' + db] = 'Select Rows with pagination adds a `page` output. Version 2 also supports Row Exists with `true` and `false` outputs. See xref:nodes:integrations.adoc#database-nodes[database settings].'

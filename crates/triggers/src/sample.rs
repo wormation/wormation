@@ -120,6 +120,7 @@ pub fn contract(kind: &str) -> Option<Contract> {
         CRON => (
             vec![
                 field("scheduledAt", String),
+                field("scheduledLocal", String).optional(),
                 field("triggeredAt", String),
                 field("timezone", String),
             ],
@@ -292,7 +293,7 @@ pub fn example_in_zone(
                 .next_after(now)
                 .map_err(|error| error.to_string())?
                 .ok_or("the draft schedule has no future occurrence")?;
-            cron.input(next, next)
+            cron.input(next, next).map_err(|error| error.to_string())?
         }
         ERROR => {
             let run = Uuid::new_v4();
@@ -339,19 +340,17 @@ pub fn example_in_zone(
 
 pub fn validate_example(kind: &str, config: &Value, value: &Value) -> Result<(), String> {
     let contract = draft_contract(kind, config)?.ok_or("this trigger does not provide samples")?;
-    if contract.item_input {
-        let items = match value {
-            Value::Object(_) => std::slice::from_ref(value),
-            Value::Array(items) if items.iter().all(Value::is_object) => items.as_slice(),
-            _ => return Err("provide a JSON object or array of objects".into()),
-        };
-        if kind == subflow::KIND {
-            let schema = subflow::Trigger::parse(config).map_err(|error| error.to_string())?;
-            for item in items {
-                schema
-                    .validate_item(item)
-                    .map_err(|error| error.to_string())?;
-            }
+    // Start accepts arbitrary JSON and normalizes it at the worker boundary.
+    if kind == MANUAL {
+        return Ok(());
+    }
+    if kind == subflow::KIND {
+        let schema = subflow::Trigger::parse(config).map_err(|error| error.to_string())?;
+        let items = crate::input::Input::Json.items(value, MAX_BYTES)?;
+        for (index, item) in items.iter().enumerate() {
+            schema
+                .validate_item(item)
+                .map_err(|error| format!("item {index}: {error}"))?;
         }
         return Ok(());
     }
@@ -427,6 +426,7 @@ mod tests {
             example_in_zone(CRON, &json!({"expression":"0 12 * * *"}), now, zone).unwrap();
         assert_eq!(inherited["timezone"], "Europe/Berlin");
         assert_eq!(inherited["scheduledAt"], "2026-12-13T11:00:00Z");
+        assert_eq!(inherited["scheduledLocal"], "2026-12-13T12:00:00+01:00");
         let fixed = example_in_zone(
             CRON,
             &json!({"expression":"0 12 * * *","timezone":"UTC"}),
@@ -449,8 +449,14 @@ mod tests {
         )
         .unwrap();
         assert!(validate_example(subflow::KIND, &config, &json!({"priority":"bad"})).is_err());
+        assert!(
+            validate_example(subflow::KIND, &config, &json!([sample, 2]))
+                .unwrap_err()
+                .starts_with("item 1:")
+        );
+        assert!(validate_example(subflow::KIND, &json!({}), &json!([1, null, {"id":2}])).is_ok());
         assert!(validate_example(MANUAL, &json!({}), &json!([{"id":1},{"id":2}])).is_ok());
-        assert!(validate_example(MANUAL, &json!({}), &json!([1])).is_err());
+        assert!(validate_example(MANUAL, &json!({}), &json!([1, null, {"id":2}])).is_ok());
     }
 
     #[test]

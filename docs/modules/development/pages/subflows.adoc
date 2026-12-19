@@ -158,8 +158,10 @@ override. Keep the seed, filters and request settings unchanged.
 
 For HTTP or GraphQL, use a single response on `main` and bind an existing
 query parameter (`query.after`) or scalar variable (`variables.page.cursor`).
-For example, continue on `{{ $json.body.more }}` and pass
-`{{ $json.body.after }}`. A Split Out step can process the same response.
+For HTTP Request v2 with a JSON object, continue on `{{ $json.more }}` and
+pass `{{ $json.after }}`. For a full HTTP response or GraphQL, use
+`{{ $json.body.more }}` and `{{ $json.body.after }}`. A Split Out step can
+process a list inside the same response.
 Missing or multiple control items, repeated tokens, non-advancing offsets
 and non-boolean conditions fail the loop.
 

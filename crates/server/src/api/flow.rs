@@ -1102,6 +1102,9 @@ impl FlowService for FlowApi {
             .collect();
         let registry = self.state.tenant_nodes(tenant, Some(&kinds)).await?;
         application::validate(&registry, &definition).map_err(app_err)?;
+        application::require_capabilities(&self.state.pool, &definition)
+            .await
+            .map_err(app_err)?;
         wormation_app::internal_tables::check_execution(
             &self.state.pool,
             tenant,

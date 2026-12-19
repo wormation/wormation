@@ -18,7 +18,8 @@ export default {
     {
       title: 'Debug with recorded trigger data',
       paragraphs: [
-        'If you can edit a standalone flow, choose Debug on a finished run to load its recorded trigger output into the editor. Choose Execute when you are ready to replay it.',
+        'If you can edit a standalone flow, choose Debug on a finished run. Recorded input shows the items the trigger received. Select Original event ($run.input) when available to see the complete request. Recorded output shows the items passed to the next node. RSS opens on the output so you can see the story even if you ran it with empty input.',
+        'Choose Execute when you are ready to replay the recorded output. To inspect without editing, choose Open, then open the trigger and select Input or Output.',
         'Debug is hidden when the trigger output is unavailable. Keep data on error discards output after successful runs. To debug future successes, choose Keep all data in the flow settings before they run. This cannot restore discarded output.',
       ],
     },

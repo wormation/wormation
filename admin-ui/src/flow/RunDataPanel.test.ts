@@ -24,6 +24,21 @@ const recorded = create(GetNodeDataResponseSchema, {
   sources: [source], selected: source, itemsJson: '[{"name":"recorded"}]', total: 100n, status: 'succeeded',
 })
 
+test('switching trigger recordings clears the old event even if the new run is unavailable', async () => {
+  vi.mocked(runClient.getNodeData).mockResolvedValueOnce(recorded).mockRejectedValueOnce(new Error('Run deleted'))
+  const panel = mount(RunDataPanel, {
+    props: { version: 'recorded', runId: 'old', nodeId: 'start', side: 'input', isTrigger: true }, global,
+  })
+  await flushPromises()
+  expect(panel.text()).toContain('Trigger input (100 items)')
+  expect(panel.text()).toContain('recorded')
+  await panel.setProps({ runId: 'new' })
+  await flushPromises()
+  expect(panel.text()).toContain('Run deleted')
+  expect(panel.text()).not.toContain('recorded')
+  expect(panel.text()).not.toContain('100 items')
+})
+
 test('multi-port capture uses the recorded source and expires when the run switches', async () => {
   vi.mocked(runClient.getNodeData).mockResolvedValue(recorded)
   const panel = mount(RunDataPanel, {

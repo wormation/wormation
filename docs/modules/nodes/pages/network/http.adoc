@@ -10,7 +10,7 @@ Outputs:: `main`
 
 Configurable method, URL, query, headers, body, and timeout; optional saved credential; JSON, text, or binary responses; supports following next-page links in JSON APIs.
 
-
+Behavior v2 returns the parsed body directly. Top-level JSON arrays and paginated collections produce one item per element. Enable *Raw data (full response)* to keep `status`, `headers` and `body` together, as in v1. Binary downloads always include metadata.
 
 == Options
 
@@ -31,6 +31,7 @@ Configurable method, URL, query, headers, body, and timeout; optional saved cred
 |Response format |`responseFormat` |select |`"auto"`; `"auto"`, `"json"`, `"text"`, `"binary"`
 |Timeout (seconds) |`timeoutSecs` |number |`30`
 |Fail on non-2xx status |`failOnError` |boolean |`true`
+|Raw data (full response) |`useRawData` |boolean |`false`
 |Follow next page links |`paginate` |boolean |`false`
 |Next link (JSON pointer) |`paginationNext` |string |`"/next"`
 |Items (JSON pointer) |`paginationItems` |string |`"/results"`

@@ -180,16 +180,18 @@ input, using the original output port and item index rather than the current pos
 For example, after filtering products, sorting them, or splitting each product
 into variants, `{{ $('products').linked().sku }}` still reads the original
 product SKU. Edit Fields, No Operation, If, Filter, Switch, Sort, Split Out,
-Merge, Compare Datasets, and disabled-node pass-through carry those links
-forward. Compare Datasets links `equal` and `changed` rows to both inputs and
+Merge, Compare Datasets, HTTP Request, Log, Wait and disabled-node pass-through
+carry those links forward. An item forwarded by *Continue* or *Error Output*
+retains its link when the node reports the failed input row.
+Compare Datasets links `equal` and `changed` rows to both inputs and
 unmatched rows to the input that produced them.
 
 When two branches bring the same source item together, it counts as one link.
 If they bring two different items from the requested node, `.linked()` reports
 ambiguous ancestry. It reports unavailable ancestry when no link was preserved,
 such as across an unsupported node, pinned output, or an older checkpoint from a
-run that recorded no links. The editor preview has no linked-item context; run
-the node to evaluate the reference using actual inputs.
+run that recorded no links. If you add a reference to an indirect predecessor,
+load input again to record its links.
 
 The worker reads only literal node IDs named by the current node's expressions.
 Positional reads have a combined 1 MiB budget and at most 16 referenced nodes.
@@ -234,9 +236,10 @@ separately from the plain values:
 
 Use the braces button to expand the editor and preview the result on the server. With input
 loaded, the preview uses the first item on the selected input source's current page and
-identifies that sample. Without input data it uses an empty object. In a preview,
-`$input.first()` and `$input.last()` refer to the same sampled item; test the node to see
-results that depend on the complete input, the item position, or linked-item ancestry.
+identifies that sample. Without input data it uses an empty object. For recorded
+input, `$itemIndex` includes earlier connections to the same port, and `.linked()`
+uses the sampled row's recorded ancestry. `$input` reads the whole port up to
+1 MiB and 10,000 downstream items. Test the node to evaluate larger inputs.
 
 == Function reference
 

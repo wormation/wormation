@@ -12,6 +12,17 @@ The trigger node is taken from the graph the run executed, so later edits do not
 name in the overview. The source describes how the run started, such as a webhook or schedule.
 Older runs with no recorded node show *Unknown trigger node*.
 
+Choose *Open*, open the trigger and select *Input* to see its ordered input items.
+When the input has been split or wrapped, select *Original event ($run.input)* to inspect the complete event.
+If repeated request or record metadata exceeds 16 MiB on one input page, later rows show
+`truncated` and `page metadata limit`. Inspect the original event or request a smaller page.
+*Output* shows the items delivered to the next step. For example, a manual RSS
+run can start with `{}` and output the latest story.
+For editable standalone flows with retained trigger output, *Debug* opens
+the trigger in the draft with *Recorded input* and *Recorded output* tabs.
+Inspection does not start a run. *Execute* reuses the recorded output.
+To inspect successful production runs, select *Keep all data* before they run.
+
 *All matching executions* includes expired snapshots and runs on later pages.
 *Available snapshots* lists only executions whose details still exist.
 Success rate divides succeeded runs by succeeded plus failed runs. Average elapsed duration

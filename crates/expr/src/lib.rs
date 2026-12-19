@@ -67,6 +67,8 @@ pub struct Scope<'a> {
     /// All items of the node's input.
     pub input: &'a [Value],
     pub item_index: usize,
+    /// Index of the first supplied lineage row in a paged expression preview.
+    pub lineage_offset: usize,
     pub run_id: &'a str,
     pub run_input: &'a Value,
     pub variables: &'a Value,
@@ -85,6 +87,7 @@ impl<'a> Scope<'a> {
             json: &NULL,
             input: &[],
             item_index: 0,
+            lineage_offset: 0,
             run_id,
             run_input,
             variables: &NULL,
@@ -121,13 +124,17 @@ impl<'a> Scope<'a> {
     fn linked_item(&self, id: &str) -> Result<&'a Value, ExprError> {
         let unavailable =
             || ExprError::Evaluation(format!("linked item from node `{id}` is unavailable"));
-        if self.input.get(self.item_index).is_none() {
+        let index = self
+            .item_index
+            .checked_sub(self.lineage_offset)
+            .ok_or_else(unavailable)?;
+        if self.input.get(index).is_none() {
             return Err(unavailable());
         }
         let linked = self.linked_items.ok_or_else(unavailable)?;
         let origin = linked
             .lineage
-            .get(self.item_index)
+            .get(index)
             .and_then(|row| row.get(id))
             .ok_or_else(unavailable)?;
         let ItemOrigin(port, index) = origin.as_ref().ok_or_else(|| {

@@ -71,6 +71,7 @@ struct Execution<'a> {
     flow: Uuid,
     deadline: Option<DateTime<Utc>>,
     info: RunInfo<'a>,
+    legacy_webhook_input: bool,
     credentials: &'a dyn CredentialResolver,
     parallel_cancel: Option<CancellationToken>,
     trace_clock: Option<trace::Clock>,
@@ -159,6 +160,7 @@ pub async fn run(
         }
     }
     let mut execution = Execution {
+        legacy_webhook_input: run.legacy_webhook_input,
         definition,
         preview_loops,
         pool,
@@ -522,6 +524,7 @@ impl Execution<'_> {
                 "worker lost during a node invocation; its result is unknown and it was not repeated".into(),
             ));
         }
+        let trigger = edges.is_empty() && self.registry.is_trigger(&node.kind);
         let bound_parameters = !pinned && wormation_nodes::has_parameter_expressions(&node.config);
         let references = if pinned {
             Default::default()
@@ -588,6 +591,13 @@ impl Execution<'_> {
 
             let inputs = if pinned {
                 PortItems::new()
+            } else if trigger {
+                let mode =
+                    wormation_triggers::input::Input::for_node(node, self.legacy_webhook_input);
+                match mode.items(self.info.input, self.limits.max_node_output_bytes) {
+                    Ok(items) => PortItems::from([(MAIN.into(), items)]),
+                    Err(error) => return Ok(Step::Failed(error)),
+                }
             } else {
                 let input_start = trace.begin();
                 let inputs = self
@@ -977,6 +987,7 @@ impl Execution<'_> {
                         .map(|item| ItemError {
                             item,
                             error: error.clone(),
+                            origin: None,
                         })
                         .collect();
                 }
@@ -984,6 +995,17 @@ impl Execution<'_> {
             let error_count = i32::try_from(errors.len())
                 .unwrap_or(i32::MAX)
                 .max(i32::from(summary.is_some()));
+            if !inputs_lineage.is_empty()
+                && !errors.is_empty()
+                && implementation.forwards_failed_input()
+            {
+                let port = if node.settings.on_error == OnError::ErrorOutput {
+                    ERROR_PORT
+                } else {
+                    MAIN
+                };
+                lineage::append_errors(&mut parents, port, &output, &errors);
+            }
             match node.settings.on_error {
                 OnError::Continue
                     if !errors.is_empty() && implementation.forwards_failed_input() =>
@@ -998,6 +1020,7 @@ impl Execution<'_> {
                         errors.push(ItemError {
                             item: Value::Null,
                             error: summary.clone().unwrap_or_default(),
+                            origin: None,
                         });
                     }
                     output.entry(ERROR_PORT.into()).or_default().extend(
@@ -1205,6 +1228,11 @@ fn serialize(
     let mut total = 0usize;
     let mut out = Vec::with_capacity(ports.len());
     for (port, items) in ports {
+        if let Some(index) = items.iter().position(|row| !row.is_object()) {
+            return Err(format!(
+                "output port `{port}` item {index} must be a JSON object"
+            ));
+        }
         let json = serde_json::to_string(&items).map_err(|error| error.to_string())?;
         total += json.len();
         if total > max_output_bytes {

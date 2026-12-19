@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use wormation_engine::Edge;
 use wormation_expr::{ItemLineage, ItemOrigin};
-use wormation_nodes::{PortItems, PortParents};
+use wormation_nodes::{ItemError, ItemParents, PortItems, PortParents};
 
 use super::Execution;
 
@@ -58,6 +58,27 @@ pub(super) fn referenced_ports<'a>(
         .collect()
 }
 
+/// Collected errors are appended after successes. A node may omit ancestry
+/// for its successes, so leave those positions empty instead of shifting links.
+pub(super) fn append_errors(
+    parents: &mut PortParents,
+    port: &str,
+    output: &PortItems,
+    errors: &[ItemError],
+) {
+    if errors.iter().all(|error| error.origin.is_none()) {
+        return;
+    }
+    let rows = parents.entry(port.into()).or_default();
+    let unknown = || ItemParents::Many(Box::default());
+    rows.resize_with(output.get(port).map_or(0, Vec::len), unknown);
+    rows.extend(
+        errors
+            .iter()
+            .map(|error| error.origin.map_or_else(unknown, ItemParents::One)),
+    );
+}
+
 pub(super) fn serialize(
     inputs: &InputLineage,
     input_ports: &[String],
@@ -84,8 +105,6 @@ pub(super) fn serialize(
         let mut json = Vec::new();
         json.push(b'[');
         let mut nonempty = false;
-        // The worker can append error items after a node's successful rows.
-        // Those items don't have a mapping; never shift the original ordinals.
         for index in 0..items.len() {
             if index != 0 {
                 json.push(b',');

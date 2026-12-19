@@ -408,7 +408,7 @@ function applyExpanded() {
             ? undefined : graphql && field.name === 'baseUrl' ? 'Endpoint' : field.label || field.name"
           :inline="field.type === 'boolean' && !field.runtimeType"
           :required="plugin && field.required"
-          :description="plugin && typeof field.description === 'string' ? field.description : undefined"
+          :description="(plugin || field.widget === 'checkbox') && typeof field.description === 'string' ? field.description : undefined"
           :error="fieldError(field)"
           @leave="touched.add(field.name)"
         >

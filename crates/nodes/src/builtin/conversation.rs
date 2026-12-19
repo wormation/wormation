@@ -4,7 +4,7 @@ use wormation_expr::render;
 use wormation_triggers::{CONVERSATION, CONVERSATION_REPLY};
 
 use super::descriptor;
-use crate::util::{schema, to_items};
+use crate::util::schema;
 use crate::{Node, NodeContext, NodeDescriptor, NodeError, NodeResult};
 
 const REPLY_EXPRESSION: &str = "{{ $json.text }}";
@@ -28,8 +28,8 @@ impl Node for Conversation {
         }
     }
 
-    async fn execute(&self, ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
-        Ok(NodeResult::main(to_items(ctx.run.input.clone())))
+    async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
+        Ok(NodeResult::main(ctx.take_main()))
     }
 }
 

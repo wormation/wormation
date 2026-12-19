@@ -109,6 +109,8 @@ pub struct LineageContext<'a> {
 pub struct ItemError {
     pub item: Value,
     pub error: String,
+    /// Input port ordinal and row index, when the failed row may be forwarded.
+    pub origin: Option<InputItem>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -239,6 +241,19 @@ impl NodeContext<'_> {
         self.inputs.remove(MAIN_PORT).unwrap_or_default()
     }
 
+    /// For nodes that return every main input unchanged, in input order.
+    fn pass_through_main(&mut self) -> Items {
+        let items = self.take_main();
+        let mut sources = self.output_sources();
+        if sources.track() {
+            for index in 0..items.len() {
+                sources.record(MAIN_PORT, (0, index), None);
+            }
+            self.record_sources(sources);
+        }
+        items
+    }
+
     pub fn scope(&self) -> wormation_expr::Scope<'_> {
         let mut scope = wormation_expr::Scope::bare(self.run.run_id, self.run.input);
         scope.node_outputs = self.node_outputs;
@@ -265,13 +280,24 @@ impl NodeContext<'_> {
         item: &Value,
         error: impl std::fmt::Display,
     ) -> Result<(), NodeError> {
-        let error = NodeError::item(index, error);
+        self.item_error_from(errors, (0, index), item, error)
+    }
+
+    pub fn item_error_from(
+        &self,
+        errors: &mut Vec<ItemError>,
+        origin: InputItem,
+        item: &Value,
+        error: impl std::fmt::Display,
+    ) -> Result<(), NodeError> {
+        let error = NodeError::item(origin.1, error);
         if !self.collect_item_errors {
             return Err(error);
         }
         errors.push(ItemError {
             item: item.clone(),
             error: error.to_string(),
+            origin: item.is_object().then_some(origin),
         });
         Ok(())
     }
@@ -449,8 +475,11 @@ impl Registry {
             if version == 0 || versions.contains_key(&version) {
                 return Err(format!("invalid or duplicate `{kind}` behavior v{version}"));
             }
-            if descriptor.trigger
-                || versions[&1].descriptor().trigger
+            let trigger = versions[&1].descriptor().trigger;
+            if descriptor.trigger != trigger
+                || (trigger
+                    && (version != 2
+                        || !wormation_triggers::input::VERSIONED.contains(&kind.as_ref())))
                 || matches!(
                     kind.as_ref(),
                     "core.wait"

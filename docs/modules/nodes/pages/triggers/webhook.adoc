@@ -10,7 +10,7 @@ Outputs:: `main`
 
 Configurable path and methods; optional authentication and rate limit; exposes request body, query, and headers; supports immediate, completion-based, and explicit replies.
 
-Use a single-use test listener before publishing. See xref:nodes:triggers.adoc#_webhook[authentication and response limits] and xref:tutorials:echo.adoc[].
+Behavior v2 splits a JSON array body into ordered items. Read each order with `$json.body.id`, or enable *Use raw data* and read `$json.id`. Legacy and v1 nodes keep one request item. See xref:nodes:triggers.adoc#_webhook[authentication and response limits] and xref:tutorials:echo.adoc[].
 
 == Options
 
@@ -19,6 +19,7 @@ Use a single-use test listener before publishing. See xref:nodes:triggers.adoc#_
 |Field |Key |Control |Editor default or choices
 |Path |`path` |string |—
 |Methods (comma-separated) |`methods` |string |`"POST"`
+|Use raw data |`useRawData` |boolean |`false`
 |Authentication |`auth` |select |`"none"`; `"none"`, `"credential"`
 |Credential |`credential` |credential |—
 |Respond |`responseMode` |select |`"immediately"`; `"immediately"`, `"whenFinished"`, `"respond"`

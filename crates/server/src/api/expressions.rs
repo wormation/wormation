@@ -3,10 +3,10 @@ use tonic::Status;
 use wormation_db::{
     PgPool, Uuid,
     internal_tables::{Kind, validate_temporal},
-    runs,
+    queue, runs,
 };
 use wormation_expr::{
-    FUNCTIONS, Scope, date_formats, is_direct_clock, is_template, referenced_nodes,
+    FUNCTIONS, Scope, date_formats, is_direct_clock, is_template, node_references,
 };
 
 use super::{db_err, parse_id, pb};
@@ -76,6 +76,8 @@ pub async fn preview(
     let mut run_input = Value::Null;
     let mut run_zone = None;
     let mut sample = json!({});
+    let mut batch = None;
+    let needs_batch = request.expression.contains("$input");
     let mut has_sample = !request.draft_item_json.is_empty();
     if !request.draft_item_json.is_empty() {
         if request.draft_item_json.len() > 1024 * 1024
@@ -92,6 +94,9 @@ pub async fn preview(
             .ok_or_else(|| Status::invalid_argument("Expected a draft item object"))?;
     }
     let mut outputs = None;
+    let mut origin = None;
+    let mut linked = None;
+    let mut index = 0;
     let variables;
     let templated = is_template(&request.expression);
     if request.sample.is_some() && request.run_id.is_empty() {
@@ -106,21 +111,66 @@ pub async fn preview(
         let definition = &run.definition.0;
         run_zone = Some(run.settings.run_timezone().map_err(db_err)?);
         variables = run.variables.0;
-        if definition.node(&request.node_id).is_none() {
-            return Err(Status::not_found("node not found in this run"));
-        }
-        run_input = runs::preview_run_input(pool, tenant, id)
+        let node = definition
+            .node(&request.node_id)
+            .ok_or_else(|| Status::not_found("node not found in this run"))?;
+        let recorded = runs::preview_run_input(pool, tenant, id)
             .await
-            .map_err(db_err)?
-            .map_or(Value::Null, |value| value.0);
-        if let Some(selected) = request.sample.as_ref() {
-            if !definition.incoming(&request.node_id).any(|edge| {
-                edge.from == selected.source_node_id && edge.from_port == selected.source_port
+            .map_err(db_err)?;
+        let has_event = recorded.is_some()
+            && !run
+                .summary
+                .data_policy
+                .outputs_discarded(run.summary.status);
+        run_input = recorded.map_or(Value::Null, |value| value.0);
+        if run.summary.trigger_node.as_deref() == Some(request.node_id.as_str()) {
+            let selected = request.sample.as_ref();
+            index = selected.map_or(0, |s| s.offset);
+            if selected.is_some_and(|s| {
+                s.source_node_id != request.node_id
+                    || !matches!(s.source_port.as_str(), "input" | "event")
             }) {
+                return Err(Status::invalid_argument("select a recorded trigger input"));
+            }
+            let mode = wormation_triggers::input::Input::for_node(node, run.legacy_webhook_input);
+            let original = selected.is_some_and(|s| s.source_port == "event");
+            let (_, _, mut page) = runs::trigger_input_page(
+                pool,
+                tenant,
+                id,
+                mode,
+                original,
+                runs::OutputPage {
+                    offset: i64::from(index),
+                    limit: 1,
+                    max_item_bytes: Some(1024 * 1024),
+                },
+            )
+            .await
+            .map_err(db_err)?;
+            if let Some(item) = page.as_array_mut().and_then(Vec::pop) {
+                sample = item;
+                has_sample = true;
+            }
+            if needs_batch && !original {
+                if !has_event {
+                    return Err(Status::failed_precondition(
+                        "trigger input was discarded or exceeded 1 MiB",
+                    ));
+                }
+                batch = Some(
+                    mode.items(&run_input, 1024 * 1024)
+                        .map_err(|_| Status::resource_exhausted("input preview exceeds 1 MiB"))?,
+                );
+            }
+        } else if let Some(selected) = request.sample.as_ref() {
+            let Some(edge) = definition.incoming(&request.node_id).find(|edge| {
+                edge.from == selected.source_node_id && edge.from_port == selected.source_port
+            }) else {
                 return Err(Status::invalid_argument(
                     "sample must be from a connected input port",
                 ));
-            }
+            };
             if run
                 .summary
                 .data_policy
@@ -130,6 +180,8 @@ pub async fn preview(
             }
             let offset = i32::try_from(selected.offset)
                 .map_err(|_| Status::invalid_argument("input sample offset is too large"))?;
+            index = selected.offset;
+            origin = Some((edge, offset));
             sample = runs::preview_item(
                 pool,
                 tenant,
@@ -143,12 +195,6 @@ pub async fn preview(
             .ok_or_else(|| Status::not_found("input sample was missing or exceeded 1 MiB"))?
             .0;
             has_sample = true;
-        } else if request.node_id == run.summary.trigger_node.unwrap_or_default() {
-            has_sample = !run_input.is_null() && run_input.as_array().is_none_or(|a| !a.is_empty());
-            sample = match &run_input {
-                Value::Array(values) => values.first().cloned().unwrap_or_else(|| json!({})),
-                value => value.clone(),
-            };
         } else {
             for edge in definition.incoming(&request.node_id) {
                 if let Some(item) =
@@ -157,9 +203,55 @@ pub async fn preview(
                         .map_err(db_err)?
                 {
                     sample = item.0;
+                    origin = Some((edge, 0));
                     has_sample = true;
                     break;
                 }
+            }
+        }
+        if let Some((target, _)) = origin {
+            // A source offset is local to that edge. At execution other
+            // incoming edges on this same port precede it in graph order.
+            let edges: Vec<_> = definition
+                .incoming(&request.node_id)
+                .filter(|edge| edge.to_port == target.to_port)
+                .collect();
+            let preceding = edges
+                .iter()
+                .take_while(|edge| edge.from != target.from || edge.from_port != target.from_port)
+                .count();
+            if preceding > 0 {
+                let states = queue::node_states(pool, tenant, id).await.map_err(db_err)?;
+                for edge in &edges[..preceding] {
+                    if let Some(state) = states.iter().find(|state| state.node_id == edge.from) {
+                        index = index.saturating_add(state.count(&edge.from_port) as u32);
+                    }
+                }
+            }
+            if needs_batch {
+                let input = queue::input_batch(
+                    pool,
+                    tenant,
+                    id,
+                    &edges,
+                    queue::BatchWindow {
+                        offset: 0,
+                        limit: 10_000,
+                        byte_limit: 1024 * 1024,
+                    },
+                )
+                .await
+                .map_err(db_err)?;
+                batch = Some(
+                    input
+                        .items
+                        .filter(|items| items.len() as i64 == input.total)
+                        .ok_or_else(|| {
+                            Status::resource_exhausted(
+                                "input preview exceeds 1 MiB or 10,000 items",
+                            )
+                        })?,
+                );
             }
         }
         let source = if templated {
@@ -167,8 +259,37 @@ pub async fn preview(
         } else {
             format!("{{{{ {} }}}}", request.expression)
         };
+        let references = node_references(&Value::String(source));
+        if !references.linked.is_empty()
+            && let Some((edge, offset)) = origin
+        {
+            let row = wormation_db::lineage::preview_row(
+                pool,
+                tenant,
+                id,
+                &edge.from,
+                &edge.from_port,
+                offset,
+            )
+            .await
+            .map_err(db_err)?;
+            let ports = row
+                .iter()
+                .filter_map(|(node, origin)| {
+                    let origin = origin.as_ref()?;
+                    references
+                        .linked
+                        .contains(node)
+                        .then_some((node.as_str(), origin.0.as_str()))
+                })
+                .collect();
+            let values = wormation_db::lineage::outputs(pool, tenant, id, ports)
+                .await
+                .map_err(db_err)?;
+            linked = Some(([row], values));
+        }
         outputs = Some(
-            runs::expression_outputs(pool, tenant, id, referenced_nodes(&Value::String(source)))
+            runs::expression_outputs(pool, tenant, id, references.positional)
                 .await
                 .map_err(db_err)?,
         );
@@ -181,8 +302,14 @@ pub async fn preview(
         .await
         .map_err(super::app_err)?;
     }
-    let items = [sample];
-    let mut scope = Scope::bare(&request.run_id, &run_input).item(&items[0], &items, 0);
+    let items = batch
+        .as_deref()
+        .unwrap_or_else(|| std::slice::from_ref(&sample));
+    let mut scope = Scope::bare(&request.run_id, &run_input).item(&sample, items, index as usize);
+    scope.lineage_offset = scope.item_index;
+    scope.linked_items = linked
+        .as_ref()
+        .map(|(lineage, outputs)| wormation_expr::LinkedItems { lineage, outputs });
     scope.node_outputs = outputs.as_ref();
     scope.variables = &variables;
     scope.timezone = match (request.timezone.as_deref(), run_zone) {

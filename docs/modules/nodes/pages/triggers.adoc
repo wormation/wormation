@@ -11,7 +11,20 @@ version updates those registrations; switching *Active* off removes them.
 Open *Trigger input* on the trigger itself or in a downstream node's *Input* pane.
 Select the route if multiple triggers reach the node. Click or drag a declared field into an expression, or complete its path in the expression editor.
 Single-event fields use `$run.input`, which still refers to the original event after an upstream step changes `$json`.
-Start and Sub-flow can emit several items, so their mappings reference the trigger's item using `$("node-id").item.json`.
+For multi-item triggers the mapper uses `$("node-id").linked()` to follow an item through steps that preserve its origin.
+On the next step you can use `$json` directly. `$itemIndex` starts at zero and `$input` contains the list on that input port.
+
+An array of ten orders gives Edit Fields ten items. HTTP Request can then send one request for each order.
+Aggregate collects the ten items into a single list. Nodes with a *Once* mode and whole-node parameter
+bindings can use the first item for the entire batch. Use a per-item template for values that change between orders.
+Arrays inside an order stay intact. Use *Split Out* to process a nested array such as `lines`.
+
+Start accepts a single object or an array. A scalar becomes an item with a `value` field.
+A top-level `null` starts with one empty object. Inside a list, `null` and nested arrays retain their value under `value`.
+An empty list produces zero items. Kafka Trigger v2 also splits a JSON array in `payload`,
+keeping the topic, partition, offset and other record metadata on each item within the same run.
+RSS, File, IMAP, MQTT and Kafka v2 apply the same conversion to manually supplied lists,
+including lists that mix objects and scalars. Their v1 versions drop a mixed list.
 
 * *Paste example* previews the shape of your JSON as you edit it. *Use example* validates and selects it. *Generate example* uses the trigger's contract, including the draft input schema for Sub-flow or the next occurrence for Schedule.
 * *Capture one request* accepts one valid Webhook request on a temporary URL, with the draft's method and authentication checks and the same header exclusions as production.
@@ -31,9 +44,22 @@ The gRPC flow service and MCP expose the same actions. Preparing or loading a sa
 . For a protected webhook, create a *Webhook Bearer*, *Webhook Basic*, or *Webhook Header* credential and select it on the node.
 . Save the draft, publish it, and switch on *Active*. Copy the production URL from the node panel.
 
-The request produces one item with `headers`, `query`, `body`, `method`, and `path`.
+Webhook v2 starts one run per request. A JSON array in the request body produces one item per element, in order.
+For example, post `[{"id":7},{"id":9}]` and map the two orders as follows:
+
+* With *Use raw data* off (default), read `$json.body.id`. Each item carries `headers`, `query`, `method`, `path` and its own `body`.
+* With *Use raw data* on, read `$json.id`. Only the parsed body supplies the items. Text and scalar bodies use `$json.value`; an empty body or JSON `null` yields one empty object.
+
+In either mode `$run.input.body` contains the entire parsed request body. `[]` sends no items to the next step.
+An existing v1 Webhook or Kafka Trigger keeps a single item for the entire request or record.
+Choose *Preview upgrade* in a draft and test any downstream writes before publishing.
+New versions become available when xref:development:versioning.adoc[node behavior versions]
+are enabled and all live workers support them.
 JSON is parsed, UTF-8 text stays text, and empty bodies become `null`. Repeated header and query values become arrays.
 Authentication headers and cookies are omitted. `WORMATION_WEBHOOK_MAX_BODY_BYTES` sets the body limit (10 MiB by default).
+The worker checks the size of the full item list against `WORMATION_MAX_NODE_OUTPUT_BYTES`
+(16 MiB by default) before delivery. Repeated headers and query data count toward that
+limit for every wrapped item. Use raw data if you only need the body on each item.
 
 Choose a response mode:
 
@@ -42,6 +68,7 @@ When finished:: Returns the first output item from the last successful node, or 
 Using Respond to Webhook:: The first *Respond to Webhook* node to run supplies the status, headers, and body. The caller receives the response even if the flow continues.
 
 The waiting modes return `202` if the configured timeout passes. A flow that fails before producing a response, or finishes without reaching a required Respond node, returns `502`.
+For `[]` with no downstream work, *When finished* returns `200` with JSON `null`; *Using Respond to Webhook* returns `502` because Respond was skipped.
 The response payload is temporary; the normal execution data policy still determines which node data remains available.
 
 Use *Listen for test event* to test an unsaved draft. The test URL expires after two minutes or one accepted request, and the resulting execution keeps its data for inspection.
@@ -86,7 +113,24 @@ asks before resetting the expression. Changing zone preserves the local time.
 
 Each schedule fires once across server replicas. After an interruption, *Catch up once* queues one run for the oldest missed occurrence and skips the other missed occurrences. *Skip* waits for the next occurrence.
 
-The trigger outputs `scheduledAt`, `triggeredAt`, and `timezone`.
+Each tick sends one item to the next node. `scheduledAt` is the planned
+occurrence in UTC. `scheduledLocal` represents the same instant in `timezone`
+with its UTC offset. `triggeredAt` is when the scheduler fired in UTC, which
+can be later during catch-up. For example:
+
+[source,json]
+----
+{
+  "scheduledAt": "2026-12-19T20:20:45Z",
+  "scheduledLocal": "2026-12-19T21:20:45+01:00",
+  "triggeredAt": "2026-12-19T20:20:46Z",
+  "timezone": "Europe/Berlin"
+}
+----
+
+With `{}` or `null` as manual input, *Execute* uses the current instant
+for both times and leaves the published schedule unchanged. Supply your own
+event to replay it unchanged. *Generate example* previews the next occurrence.
 
 == Strava Activity Trigger
 

@@ -674,7 +674,7 @@ pub async fn fire_due(pool: &PgPool) -> Result<usize> {
         if cron.missed == Missed::CatchUpOnce
             || now - row.next_fire_at < chrono::Duration::seconds(2)
         {
-            let input = cron.input(row.next_fire_at, now);
+            let input = cron.input(row.next_fire_at, now)?;
             let start = queue::Start {
                 node: Some(&row.node_id),
                 ..queue::Start::new("cron", queue::RunMode::Trigger)

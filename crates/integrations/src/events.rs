@@ -23,7 +23,9 @@ use super::rss::{ReadMode, RssClient};
 
 const MAX_FILE_ENTRIES: usize = 1_000;
 
+#[derive(Clone)]
 struct Trigger {
+    legacy: bool,
     kind: &'static str,
     title: &'static str,
     icon: &'static str,
@@ -47,14 +49,25 @@ pub fn register(registry: &mut Registry) {
         (KAFKA, "Kafka Trigger", "brand:kafka", "topic", "Topic"),
         (MQTT, "MQTT Trigger", "brand:mqtt", "topic", "Topic"),
     ] {
-        registry.register(Arc::new(Trigger {
+        let trigger = Trigger {
+            legacy: true,
             kind,
             title,
             icon,
             field,
             label,
             rss: rss.clone(),
-        }));
+        };
+        registry.register(Arc::new(trigger.clone()));
+        registry
+            .register_version(
+                2,
+                Arc::new(Trigger {
+                    legacy: false,
+                    ..trigger
+                }),
+            )
+            .expect("event trigger v2");
     }
 }
 
@@ -113,7 +126,7 @@ impl Node for Trigger {
         }
     }
 
-    async fn execute(&self, ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
+    async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
         if self.kind == RSS
             && ctx.run.manual
             && (ctx.run.input.is_null()
@@ -127,12 +140,19 @@ impl Node for Trigger {
                 .ok_or_else(|| NodeError::Execution("feed contains no entries".into()))?;
             return Ok(NodeResult::main(vec![latest]));
         }
-        let items = match ctx.run.input {
-            item @ Value::Object(_) => vec![item.clone()],
-            Value::Array(items) if items.iter().all(Value::is_object) => items.clone(),
-            _ => Vec::new(),
-        };
-        Ok(NodeResult::main(items))
+        // Historical event nodes ignored non-object manual inputs, including
+        // mixed lists. Preserve that output only on v1 snapshots.
+        if self.legacy
+            && !ctx.run.input.is_object()
+            && !ctx
+                .run
+                .input
+                .as_array()
+                .is_some_and(|rows| rows.iter().all(Value::is_object))
+        {
+            return Ok(NodeResult::main(Vec::new()));
+        }
+        Ok(NodeResult::main(ctx.take_main()))
     }
 }
 
@@ -626,18 +646,11 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn manual_rss_without_sample_fetches_only_the_newest_entry() {
-        let feed = r#"<rss version="2.0"><channel>
-            <title>Example</title><link>https://example.com/</link><description>Example feed</description>
-            <item><guid>older</guid><title>Older</title><pubDate>Mon, 7 Dec 2026 10:00:00 GMT</pubDate></item>
-            <item><guid>newest</guid><title>Newest</title><pubDate>Wed, 9 Dec 2026 10:00:00 GMT</pubDate></item>
-            <item><guid>undated</guid><title>Undated</title></item>
-        </channel></rss>"#;
+    async fn serve_feeds(feeds: [&'static str; 2]) -> (Value, tokio::task::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let config = json!({"url": format!("http://{}/feed", listener.local_addr().unwrap())});
         let server = tokio::spawn(async move {
-            for _ in 0..2 {
+            for feed in feeds {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut request = [0; 1024];
                 assert!(socket.read(&mut request).await.unwrap() > 0);
@@ -648,7 +661,79 @@ mod tests {
                 socket.write_all(response.as_bytes()).await.unwrap();
             }
         });
+        (config, server)
+    }
+
+    #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+    #[ignore = "needs Postgres (just test-db)"]
+    async fn rss_polls_enqueue_one_normalized_event_per_unseen_story(pool: PgPool) {
+        use wormation_db::{DEFAULT_TENANT_ID, flows};
+
+        let (config, server) = serve_feeds([
+            r#"<rss version="2.0"><channel><title>News</title>
+               <item><guid>old</guid><title>First</title></item></channel></rss>"#,
+            r#"<rss version="2.0"><channel><title>News</title>
+               <item><guid>new</guid><title>Breaking</title><link>https://example.org/news</link>
+               <description>Details</description><pubDate>Sat, 19 Dec 2026 12:00:00 GMT</pubDate></item>
+               <item><guid>old</guid><title>Edited</title></item></channel></rss>"#,
+        ]).await;
+        let tenant = DEFAULT_TENANT_ID;
+        let definition = serde_json::from_value(json!({
+            "nodes":[{"id":"news","type":RSS,"config":config}]
+        }))
+        .unwrap();
+        let flow = flows::save(
+            &pool,
+            tenant,
+            flows::Save {
+                id: None,
+                name: "News",
+                definition: &definition,
+                enabled: true,
+                settings: None,
+                credentials: &[],
+                registrations: &wormation_triggers::registrations(&definition).unwrap(),
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let rss = RssClient::with_policy(HttpOptions::default());
+        for _ in 0..2 {
+            sqlx::query("UPDATE trigger_registrations SET next_fire_at = now() WHERE tenant_id = $1 AND flow_id = $2")
+                .bind(tenant).bind(flow.id).execute(&pool).await.unwrap();
+            let claim = event_triggers::claim(&pool).await.unwrap().unwrap();
+            poll(&pool, &rss, None, claim, |_, _| async {
+                panic!("unexpected credential")
+            })
+            .await;
+        }
+        server.await.unwrap();
+        let events: Vec<Value> = sqlx::query_scalar(
+            "SELECT input FROM runs WHERE tenant_id = $1 AND flow_id = $2 AND trigger_node = 'news' ORDER BY input->>'title'",
+        ).bind(tenant).bind(flow.id).fetch_all(&pool).await.unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[1]["title"], "First");
+        assert_eq!(
+            events[0],
+            json!({
+                "id":"new", "title":"Breaking", "links":["https://example.org/news"],
+                "summary":"Details", "published":"2026-12-19T12:00:00Z", "updated":"2026-12-19T12:00:00Z",
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn manual_rss_without_sample_fetches_only_the_newest_entry() {
+        let feed = r#"<rss version="2.0"><channel>
+            <title>Example</title><link>https://example.com/</link><description>Example feed</description>
+            <item><guid>older</guid><title>Older</title><pubDate>Mon, 7 Dec 2026 10:00:00 GMT</pubDate></item>
+            <item><guid>newest</guid><title>Newest</title><pubDate>Wed, 9 Dec 2026 10:00:00 GMT</pubDate></item>
+            <item><guid>undated</guid><title>Undated</title></item>
+        </channel></rss>"#;
+        let (config, server) = serve_feeds([feed, feed]).await;
         let trigger = Trigger {
+            legacy: false,
             kind: RSS,
             title: "RSS Feed",
             icon: "rss",
@@ -661,7 +746,7 @@ mod tests {
         let context = |manual, input| NodeContext {
             node_id: "rss",
             config: &config,
-            inputs: Default::default(),
+            inputs: wormation_nodes::PortItems::from([("main".into(), vec![Value::clone(input)])]),
             run: RunInfo {
                 timezone: Default::default(),
                 run_id: "run",

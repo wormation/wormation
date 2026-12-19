@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use crate::NodeError;
 
@@ -12,23 +12,6 @@ pub fn config<T: DeserializeOwned + Default>(value: &Value) -> Result<T, NodeErr
         return Ok(T::default());
     }
     serde_json::from_value(value.clone()).map_err(|e| NodeError::Config(e.to_string()))
-}
-
-/// Turns arbitrary JSON into items: an array yields its elements, an object
-/// one item, `null` one empty item. Non-object values are wrapped as
-/// `{ "value": … }`.
-pub fn to_items(value: Value) -> Vec<Value> {
-    fn wrap(v: Value) -> Value {
-        match v {
-            Value::Object(_) => v,
-            other => json!({ "value": other }),
-        }
-    }
-    match value {
-        Value::Array(items) => items.into_iter().map(wrap).collect(),
-        Value::Null => vec![json!({})],
-        other => vec![wrap(other)],
-    }
 }
 
 /// Reads a dot path (`a.b.0.c`) from a value.
@@ -104,16 +87,7 @@ pub mod schema {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn items_from_json() {
-        assert_eq!(
-            to_items(json!([{ "a": 1 }, 2])),
-            vec![json!({ "a": 1 }), json!({ "value": 2 })]
-        );
-        assert_eq!(to_items(Value::Null), vec![json!({})]);
-        assert_eq!(to_items(json!({ "a": 1 })), vec![json!({ "a": 1 })]);
-    }
+    use serde_json::json;
 
     #[test]
     fn paths() {

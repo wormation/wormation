@@ -43,7 +43,7 @@ export type Field = {
   required?: boolean
   description?: string
   placeholder?: string
-  widget?: 'timezone'
+  widget?: 'timezone' | 'checkbox'
   clearable?: boolean
   expression?: boolean
   mapArrayPath?: boolean

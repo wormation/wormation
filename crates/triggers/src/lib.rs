@@ -10,6 +10,7 @@ use wormation_engine::FlowDefinition;
 pub mod discord_approval;
 pub mod event;
 pub mod github;
+pub mod input;
 pub mod package;
 pub mod sample;
 pub mod strava;
@@ -241,13 +242,15 @@ impl Cron {
             _ => return Err(Error::CronFields),
         };
         let schedule = cron::Schedule::from_str(&expression).map_err(|_| Error::Cron)?;
-        let timezone = self
-            .timezone
+        Ok((schedule, self.zone()?))
+    }
+
+    fn zone(&self) -> Result<Tz, Error> {
+        self.timezone
             .as_deref()
             .unwrap_or("UTC")
             .parse()
-            .map_err(|_| Error::TimeZone)?;
-        Ok((schedule, timezone))
+            .map_err(|_| Error::TimeZone)
     }
 
     pub fn next_after(&self, time: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, Error> {
@@ -258,8 +261,18 @@ impl Cron {
             .map(|next| next.to_utc()))
     }
 
-    pub fn input(&self, scheduled: DateTime<Utc>, triggered: DateTime<Utc>) -> Value {
-        serde_json::json!({"scheduledAt": scheduled, "triggeredAt": triggered, "timezone": self.timezone.as_deref().unwrap_or("UTC")})
+    pub fn input(
+        &self,
+        scheduled: DateTime<Utc>,
+        triggered: DateTime<Utc>,
+    ) -> Result<Value, Error> {
+        let zone = self.zone()?;
+        Ok(serde_json::json!({
+            "scheduledAt": scheduled,
+            "scheduledLocal": scheduled.with_timezone(&zone).to_rfc3339(),
+            "triggeredAt": triggered,
+            "timezone": zone.name(),
+        }))
     }
 }
 

@@ -87,6 +87,21 @@ async fn collects_bookmarks_in_order_from_relative_and_absolute_links() {
         output[0]["body"],
         json!([{"url": "/one"}, {"url": "/two"}, {"url": "/three"}, {"url": "/four"}])
     );
+    let v2 = request().v2();
+    let rows = port(
+        v2.execute(ctx(&cfg, vec![input.clone()])).await.unwrap(),
+        "main",
+    );
+    assert_eq!(Value::Array(rows), output[0]["body"]);
+    let mut raw = cfg.clone();
+    raw["useRawData"] = json!(true);
+    let rows = port(
+        v2.execute(ctx(&raw, vec![input.clone()])).await.unwrap(),
+        "main",
+    );
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["headers"]["x-bookmark-source"], "first");
+    assert_eq!(rows[0]["body"], output[0]["body"]);
 
     let mut context = ctx(&cfg, vec![input.clone(), input.clone()]);
     context.collect_item_errors = true;
@@ -175,6 +190,20 @@ async fn reapplies_auth_on_same_origin_and_never_sends_cross_origin_links_or_red
     assert_eq!(data[0]["body"][0]["id"], 1);
     assert_eq!(data[0]["body"][1]["id"], 2);
     assert!(!data[0].to_string().contains("fixture-page-auth"));
+    for paginate in [false, true] {
+        let cfg = json!({"url":format!("{base}/last"),"paginate":paginate,
+            "authMode":"credential","credential":Uuid::nil()});
+        let mut context = ctx(&cfg, vec![json!({})]);
+        context.credentials = &credentials;
+        let rows = port(request().v2().execute(context).await.unwrap(), "main");
+        assert!(!rows[0].to_string().contains("fixture-page-auth"));
+        let item = if paginate {
+            &rows[0]
+        } else {
+            &rows[0]["results"][0]
+        };
+        assert_eq!(item["id"], 2);
+    }
     let error = run("cross", true).await.unwrap_err();
     assert!(error.to_string().contains("original origin"), "{error}");
     for authenticated in [false, true] {

@@ -26,6 +26,7 @@ mod postiz;
 mod screen_text;
 mod serial_batches;
 mod ssh_command;
+mod trigger_delivery;
 mod workflow_git;
 mod workflow_state;
 mod workspace;

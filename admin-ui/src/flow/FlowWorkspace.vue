@@ -1713,6 +1713,15 @@ async function upgradeBehavior(pluginType?: string, samples: unknown[] = []) {
   if (data.type === LOOP && version === 2) config = { ...config, mode: 'forEach' }
   let preview = list ? 'Enable Paginate results to preserve the cursor and page output.'
     : data.type === LOOP ? 'Keep For each and all existing batch options.' : ''
+  if (version === 2 && (data.type === 'trigger.webhook' || data.type === 'trigger.kafka')) {
+    const field = data.type === 'trigger.webhook' ? 'body' : 'payload'
+    preview = `Each element of a JSON array in ${field} becomes an item. Downstream actions may run multiple times. An empty array sends no items.`
+    if (data.type === 'trigger.webhook') config = { ...config, useRawData: false }
+  }
+  if (version === 2 && data.type === 'core.http') {
+    config = { ...config, useRawData: false }
+    preview = 'HTTP Request will return the parsed body directly. Each array element becomes an item. Review downstream expressions and Split Out steps, or enable Raw data (full response) to keep status, headers and body. Binary downloads keep their metadata.'
+  }
   const zone = timezone.value
   if (mapping) {
     try {
@@ -2142,11 +2151,8 @@ function attachRecorded(source: RecordedData) {
   }
   recorded.value = source
   backToEditor()
-  if (source.selection === 'execution') {
-    // Keep the current node open when a live run is paused or still executing.
-    if (!runBusy.value) selectedId.value = undefined
-    return
-  }
+  // Keep the current node open when a live run is paused or still executing.
+  if (source.selection === 'execution' && runBusy.value) return
   openNodeDetails(source.nodeId)
   void nextTick(() => {
     if (selectedId.value !== source.nodeId || recorded.value !== source) return
@@ -2541,7 +2547,7 @@ const sampleSource = computed<SampleTrigger | undefined>((previous) => {
   if (previous?.id === node.id && previous.kind === kind && previous.config === config
     && previous.label === label && previous.contract === type.triggerInput && previous.pinned === pinned) return previous
   return {
-    id: node.id, kind, label, contract: type.triggerInput, config, pinned,
+    id: node.id, kind, label, contract: type.triggerInput, config, pinned, behaviorVersion: type.behaviorVersion,
   }
 })
 
@@ -2557,7 +2563,7 @@ function sampleScopeKey(id: string) {
   const node = nodes.value.find((node) => node.id === id)
   if (!node?.data || node.data.disabled || readonly.value) return
   const environment = packageName.value ? memberSamples.value.environment : flowSettings.value.environment
-  return JSON.stringify([props.id, node.id, node.data.type, node.data.config, environment, timezone.value.effective])
+  return JSON.stringify([props.id, node.id, node.data.type, node.data.behaviorVersion, node.data.config, environment, timezone.value.effective])
 }
 
 function sampleWiring(target: string) {

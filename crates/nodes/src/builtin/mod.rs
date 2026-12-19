@@ -51,7 +51,10 @@ pub fn register(registry: &mut Registry, options: &BuiltinOptions) {
     registry.register(Arc::new(conversation::Reply));
     registry.register(Arc::new(workspace::WorkspaceFiles));
     registry.register(Arc::new(workflow_git::WorkflowGit));
-    registry.register(Arc::new(triggers::Webhook));
+    registry.register(Arc::new(triggers::Webhook(1)));
+    registry
+        .register_version(2, Arc::new(triggers::Webhook(2)))
+        .expect("Webhook v2");
     registry.register(Arc::new(triggers::GitHubIssues));
     registry.register(Arc::new(triggers::StravaActivity));
     registry.register(Arc::new(triggers::Cron));
@@ -111,10 +114,11 @@ pub fn register(registry: &mut Registry, options: &BuiltinOptions) {
         .expect("Internal Table v2");
     registry.register(Arc::new(wait::Wait));
     registry.register(Arc::new(approval::Approval));
-    registry.register(Arc::new(http::HttpRequest::new(
-        &options.http,
-        options.binary_store.clone(),
-    )));
+    let http = http::HttpRequest::new(&options.http, options.binary_store.clone());
+    registry.register(Arc::new(http.clone()));
+    registry
+        .register_version(2, Arc::new(http.v2()))
+        .expect("HTTP Request v2");
     registry.register(Arc::new(text_file::TextFile(options.binary_store.clone())));
     registry.register(Arc::new(file_conversion::FileConversion(
         options.binary_store.clone(),

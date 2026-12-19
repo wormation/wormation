@@ -10,6 +10,7 @@ import { readInputSchema } from './fields/subflowInputSchema'
 export interface SampleTrigger {
   id: string
   kind: string
+  behaviorVersion?: number
   label: string
   contract: TriggerInputContract
   config: Record<string, unknown>
@@ -28,9 +29,31 @@ function parse(text?: string): unknown {
   }
 }
 
+function item(value: unknown): object {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : { value }
+}
+
+function sampleItems(input: unknown, field: 'body' | 'payload' | undefined, raw: boolean): unknown[] {
+  if (input === undefined) return []
+  if (field && input !== null && typeof input === 'object' && !Array.isArray(input)) {
+    const value: unknown = Object.getOwnPropertyDescriptor(input, field)?.value
+    if (value !== undefined) {
+      if (raw) return sampleItems(value, undefined, false)
+      // Avoid copying large headers into every preview row.
+      if (Array.isArray(value)) return value.slice(0, 120).map(element => ({ ...input, [field]: element }))
+    }
+  }
+  if (Array.isArray(input)) return input.slice(0, 120).map(item)
+  return [input === null ? {} : item(input)]
+}
+
 export function mappingFields(trigger: SampleTrigger, input: unknown): TriggerMappingField[] {
-  const root = trigger.contract.itemInput ? `$(${JSON.stringify(trigger.id)}).item.json` : '$run.input'
-  const declared: DataField[] = trigger.contract.fields.map(({ path, valueType, required, nullable, description }) => ({
+  const field = trigger.behaviorVersion !== 2 ? undefined
+    : trigger.kind === 'trigger.webhook' ? 'body' : trigger.kind === 'trigger.kafka' ? 'payload' : undefined
+  const raw = field === 'body' && trigger.config.useRawData === true
+  const perItem = trigger.contract.itemInput || field !== undefined
+  const root = perItem ? `$(${JSON.stringify(trigger.id)}).linked()` : '$run.input'
+  const declared: DataField[] = (raw ? [] : trigger.contract.fields).map(({ path, valueType, required, nullable, description }) => ({
     path: root + path.map(fieldSegment).join(''),
     label: path.at(-1) ?? '',
     depth: path.length - 1,
@@ -51,11 +74,7 @@ export function mappingFields(trigger: SampleTrigger, input: unknown): TriggerMa
       }
     }
   }
-  const captured = dataFields(
-    trigger.contract.itemInput && Array.isArray(input) ? input : [input],
-    true,
-    root,
-  )
+  const captured = dataFields(perItem ? sampleItems(input, field, raw) : [input], true, root)
   const fields = new Map<string, TriggerMappingField>(
     declared.map((field) => [field.path, { ...field, declared: true }]),
   )
