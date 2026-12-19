@@ -236,6 +236,10 @@ async function link() {
       <div class="flex flex-wrap items-center gap-2">
         <strong>{{ item.package }}</strong>
         <span class="rounded bg-muted px-2 text-xs">Dev</span>
+        <span
+          v-if="item.compileStatus === 'compiling'"
+          class="rounded bg-warning/20 px-2 text-xs text-foreground"
+        >Compiling</span>
         <code :title="item.digest">{{ item.digest.slice(0, 12) }}</code>
         <span class="mr-auto text-muted-foreground">{{ new Date(item.lastBuiltAt).toLocaleString() }}</span>
         <template v-if="manage">
@@ -265,6 +269,19 @@ async function link() {
       </p>
       <p v-if="item.approvedHosts.length">
         Approved hosts: {{ item.approvedHosts.join(', ') }}
+      </p>
+      <p
+        v-if="item.compileStatus === 'compiling' && item.compileMessage"
+        class="text-xs text-muted-foreground"
+      >
+        {{ item.compileMessage }}
+      </p>
+      <p
+        v-else-if="item.compileStatus === 'failed' && item.compileMessage"
+        role="alert"
+        class="text-xs text-destructive"
+      >
+        {{ item.compileMessage }}
       </p>
       <pre
         v-if="item.lastError"

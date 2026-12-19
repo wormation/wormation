@@ -567,10 +567,36 @@ async fn execute(
             .iter()
             .map(|node| node.kind.as_str())
             .collect();
-        let registry = plugins
+        let registry = match plugins
             .for_claim(claim)
-            .registry(pool, run.tenant_id, registry, Some(&kinds))
-            .await?;
+            .registry_for_run(pool, run.tenant_id, registry, Some(&kinds))
+            .await?
+        {
+            wormation_plugin_host::tenant::RunRegistry::Ready(registry) => registry,
+            wormation_plugin_host::tenant::RunRegistry::Compiling {
+                kinds,
+                packages,
+                message,
+            } => {
+                let waiting_node = run
+                    .definition
+                    .0
+                    .nodes
+                    .iter()
+                    .find(|node| kinds.contains(&node.kind))
+                    .map(|node| node.id.as_str());
+                let pkg_list = packages.into_iter().collect::<Vec<_>>().join(", ");
+                let reason = format!("Waiting for plugin {pkg_list} to compile: {message}");
+                if let Some(node_id) = waiting_node {
+                    let delay = chrono::Duration::seconds(i64::from(run.attempts.clamp(1, 5)));
+                    let until = chrono::Utc::now() + delay;
+                    queue::node_delayed(pool, claim, node_id, until, Some(&reason), true).await?;
+                    tracing::info!(%run_id, node_id, %reason, "run waiting for plugin compilation");
+                    return Ok(Outcome::Suspended);
+                }
+                anyhow::bail!("{reason}");
+            }
+        };
         executor::run(pool, &registry, limits, run, &credentials).await
     }
     .await

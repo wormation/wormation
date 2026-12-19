@@ -130,4 +130,18 @@ impl crate::AppState {
                 Status::failed_precondition("could not load tenant plugin versions")
             })
     }
+
+    async fn tenant_nodes_nonblocking(
+        &self,
+        tenant: Uuid,
+        only: Option<&std::collections::HashSet<&str>>,
+    ) -> Result<wormation_nodes::Registry, Status> {
+        self.plugins
+            .registry_nonblocking(&self.pool, tenant, &self.registry, only)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, %tenant, "could not load tenant plugin versions");
+                Status::failed_precondition("could not load tenant plugin versions")
+            })
+    }
 }

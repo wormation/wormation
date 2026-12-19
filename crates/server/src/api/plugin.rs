@@ -460,6 +460,8 @@ impl PluginService for PluginApi {
         &self,
         req: Request<pb::GetServerInfoRequest>,
     ) -> Result<Response<pb::GetServerInfoResponse>, Status> {
+        use wormation_plugin_host::tenant::CompileState;
+
         let tenant = auth::principal(&req)?.tenant_id;
         let enabled = dev_links_enabled();
         let builds = if enabled {
@@ -467,6 +469,19 @@ impl PluginService for PluginApi {
                 .await
                 .map_err(db_err)?
                 .into_iter()
+                .map(|(package, revision)| {
+                    let digest = revision
+                        .split_once(':')
+                        .and_then(|(hex_digest, _)| hex::decode(hex_digest).ok())
+                        .and_then(|bytes| <[u8; 32]>::try_from(bytes.as_slice()).ok());
+                    let value = match digest.map(|d| self.0.plugins.compile_state(d)) {
+                        Some(CompileState::Ready) | None => revision,
+                        Some(CompileState::Compiling { .. }) => format!("{revision}:compiling"),
+                        Some(CompileState::Failed { .. }) => format!("{revision}:failed"),
+                        Some(CompileState::Idle) => format!("{revision}:pending"),
+                    };
+                    (package, value)
+                })
                 .collect()
         } else {
             Default::default()
@@ -474,6 +489,7 @@ impl PluginService for PluginApi {
         Ok(Response::new(pb::GetServerInfoResponse {
             plugin_dev_links_enabled: enabled,
             builds,
+            compiling: self.0.plugins.is_compiling(),
         }))
     }
 
@@ -481,22 +497,38 @@ impl PluginService for PluginApi {
         &self,
         req: Request<pb::ListDevPluginsRequest>,
     ) -> Result<Response<pb::ListDevPluginsResponse>, Status> {
+        use wormation_plugin_host::tenant::CompileState;
+
         require_dev_links()?;
         let (tenant, _) = caller(&req)?;
         let links = wormation_db::plugins_dev::list(&self.0.pool, tenant)
             .await
             .map_err(db_err)?
             .into_iter()
-            .map(|l| pb::DevPlugin {
-                package: l.package,
-                path: l.path,
-                component_path: l.component_path,
-                digest: hex::encode(l.digest),
-                last_built_at: l.last_built_at.to_rfc3339(),
-                last_checked_at: l.last_checked_at.to_rfc3339(),
-                last_error: l.last_error.unwrap_or_default(),
-                failed_digest: l.failed_digest.map(hex::encode).unwrap_or_default(),
-                approved_hosts: l.approved_hosts,
+            .map(|l| {
+                let (compile_status, compile_message) =
+                    match <[u8; 32]>::try_from(l.digest.as_slice()) {
+                        Ok(digest) => match self.0.plugins.compile_state(digest) {
+                            CompileState::Ready => ("ready", "Component loaded.".to_owned()),
+                            CompileState::Compiling { message } => ("compiling", message),
+                            CompileState::Failed { message } => ("failed", message),
+                            CompileState::Idle => ("", String::new()),
+                        },
+                        Err(_) => ("", String::new()),
+                    };
+                pb::DevPlugin {
+                    package: l.package,
+                    path: l.path,
+                    component_path: l.component_path,
+                    digest: hex::encode(l.digest),
+                    last_built_at: l.last_built_at.to_rfc3339(),
+                    last_checked_at: l.last_checked_at.to_rfc3339(),
+                    last_error: l.last_error.unwrap_or_default(),
+                    failed_digest: l.failed_digest.map(hex::encode).unwrap_or_default(),
+                    approved_hosts: l.approved_hosts,
+                    compile_status: compile_status.to_owned(),
+                    compile_message,
+                }
             })
             .collect();
         Ok(Response::new(pb::ListDevPluginsResponse { links }))

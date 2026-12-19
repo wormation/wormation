@@ -37,23 +37,57 @@ watch(() => auth.user, (user, _, cleanup) => {
   const controller = new AbortController()
   let timer: number | undefined
   let previous: Record<string, string> | undefined
+  let previousCompiling = false
+  let keepPolling = false
+  function parseBuild(revision: string) {
+    const [sha = '', epoch = '', state = 'ready'] = revision.split(':')
+    const normalized = state === 'pending' || state === 'compiling' || state === 'failed' ? state : 'ready'
+    return { key: `${sha}:${epoch}`, sha, state: normalized }
+  }
   async function checkCatalog() {
     try {
-      const { pluginDevLinksEnabled, builds } = await pluginClient.getServerInfo({}, { signal: controller.signal })
+      const { pluginDevLinksEnabled, builds, compiling } = await pluginClient.getServerInfo({}, { signal: controller.signal })
       if (controller.signal.aborted) return
       flows.devLinksEnabled = pluginDevLinksEnabled
+      flows.pluginsCompiling = compiling
+      flows.compilingPackages = new Set(
+        Object.entries(builds)
+          .filter(([, revision]) => {
+            const state = parseBuild(revision).state
+            return state === 'pending' || state === 'compiling'
+          })
+          .map(([id]) => id),
+      )
+      keepPolling = pluginDevLinksEnabled || compiling
+      let shouldReload = previousCompiling && !compiling
+      const readyToasts: string[] = []
       if (previous) {
-        const changed = Object.entries(builds).filter(([id, revision]) => previous?.[id] !== revision)
-        if (changed.length || Object.keys(previous).some(id => !(id in builds))) {
+        const removed = Object.keys(previous).some(id => !(id in builds))
+        if (removed) shouldReload = true
+        for (const [id, revision] of Object.entries(builds)) {
+          const prevRaw = previous[id]
+          if (prevRaw === revision) continue
+          const next = parseBuild(revision)
+          const prev = prevRaw === undefined ? undefined : parseBuild(prevRaw)
+          if (next.state === 'ready') {
+            shouldReload = true
+            const verb = prev && prev.sha === next.sha && prev.state !== 'ready' ? 'Loaded' : 'Rebuilt'
+            readyToasts.push(`${verb} ${id} (sha ${next.sha.slice(0, 6)})`)
+          } else if (next.state === 'pending' && prev?.key !== next.key) {
+            shouldReload = true
+          }
+        }
+        if (shouldReload) {
           await flows.loadNodeTypes(true)
-          for (const [id, revision] of changed) toast.success(`Rebuilt ${id} (sha ${revision.slice(0, 6)})`)
+          for (const message of readyToasts) toast.success(message)
         }
       }
       previous = builds
+      previousCompiling = compiling
     } catch {
       // Retry transient failures only on development installations.
     } finally {
-      if (!controller.signal.aborted && flows.devLinksEnabled) timer = window.setTimeout(checkCatalog, 400)
+      if (!controller.signal.aborted && keepPolling) timer = window.setTimeout(checkCatalog, 400)
     }
   }
   void checkCatalog()

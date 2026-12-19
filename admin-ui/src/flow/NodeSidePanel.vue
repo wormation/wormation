@@ -36,6 +36,7 @@ const props = defineProps<{
   warning?: string
   scheduleError?: string
   nodeType?: NodeType
+  compiling?: boolean
   latestVersion?: number
   pluginVersions?: { type: string; version: string }[]
   config: Config
@@ -675,6 +676,7 @@ const usage = computed(() => {
             :input-count="inputCount"
             :node-id="nodeId"
             :node-type="nodeType"
+            :compiling="compiling"
             :config="config"
             :readonly="readonly"
             :run-id="mappedHistory ?? runId"

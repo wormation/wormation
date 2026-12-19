@@ -28,11 +28,34 @@ export const useFlowStore = defineStore('flows', () => {
   }
 
   const devLinksEnabled = ref(false)
+  const pluginsCompiling = ref(false)
+  const compilingPackages = ref<Set<string>>(new Set())
+  function isPluginCompiling(type?: string) {
+    if (!type) return false
+    if (type.startsWith('devlink.')) {
+      const pkg = type.slice('devlink.'.length).split('.')[0]
+      return !!pkg && compilingPackages.value.has(pkg)
+    }
+    return type.startsWith('tenantpkg.') && pluginsCompiling.value
+  }
   async function loadNodeTypes(force = false) {
     if (force || nodeTypes.value.length === 0) {
       descriptors.value = (await flowClient.listNodeTypes({ includeBehaviorVersions: true })).types
     }
   }
 
-  return { flows, descriptors, nodeTypes, typeMap, resolve, loading, load, loadNodeTypes, devLinksEnabled }
+  return {
+    flows,
+    descriptors,
+    nodeTypes,
+    typeMap,
+    resolve,
+    loading,
+    load,
+    loadNodeTypes,
+    devLinksEnabled,
+    pluginsCompiling,
+    compilingPackages,
+    isPluginCompiling,
+  }
 })

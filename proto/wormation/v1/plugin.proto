@@ -35,6 +35,8 @@ message GetServerInfoResponse {
   bool plugin_dev_links_enabled = 1;
   // Tenant catalog revisions, without filesystem or diagnostic information.
   map<string, string> builds = 2;
+  // True while any plugin component is compiling in the background.
+  bool compiling = 3;
 }
 message BrowseDevPluginDirectoriesRequest {
   string path = 1;
@@ -74,6 +76,9 @@ message DevPlugin {
   string failed_digest = 7;
   repeated string approved_hosts = 8;
   string last_checked_at = 9;
+  // "" | "compiling" | "ready" | "failed"
+  string compile_status = 10;
+  string compile_message = 11;
 }
 
 message PluginVersion {

@@ -873,7 +873,7 @@ impl FlowService for FlowApi {
         req: Request<pb::ListNodeTypesRequest>,
     ) -> Result<Response<pb::ListNodeTypesResponse>, Status> {
         let tenant = auth::tenant(&req)?;
-        let registry = self.state.tenant_nodes(tenant, None).await?;
+        let registry = self.state.tenant_nodes_nonblocking(tenant, None).await?;
         Ok(Response::new(pb::ListNodeTypesResponse {
             types: if req.get_ref().include_behavior_versions && registry.versioned_writes() {
                 let mut descriptors = registry.versioned_descriptors();

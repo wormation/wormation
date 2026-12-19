@@ -41,7 +41,7 @@ const DocumentFlow = defineAsyncComponent(() => import('./fields/DocumentFlow.vu
 const MappingEditor = defineAsyncComponent(() => import('./fields/MappingEditor.vue'))
 const StickyNoteEditor = defineAsyncComponent(() => import('./fields/StickyNoteEditor.vue'))
 const documentOpen = ref(false)
-const props = defineProps<{ nodeId: string; nodeType?: NodeType; config: Config; readonly?: boolean; runId?: string; workflowChatInput?: boolean; inputCount?: number; scheduleError?: string }>()
+const props = defineProps<{ nodeId: string; nodeType?: NodeType; compiling?: boolean; config: Config; readonly?: boolean; runId?: string; workflowChatInput?: boolean; inputCount?: number; scheduleError?: string }>()
 const emit = defineEmits<{ 'update:config': [Config]; 'flush-note': []; 'use-inline-loop': [] }>()
 
 const loops = inject(loopContext, undefined)
@@ -310,7 +310,9 @@ function applyExpanded() {
     </p>
     <Alert v-if="!nodeType">
       <TriangleAlert />
-      <AlertDescription>Unknown or disabled node type.</AlertDescription>
+      <AlertDescription>
+        {{ compiling ? 'Plugin is compiling in the background. This node will be available shortly.' : 'Unknown or disabled node type.' }}
+      </AlertDescription>
     </Alert>
     <StickyNoteEditor
       v-if="!showJson && nodeType?.type === 'core.note'"

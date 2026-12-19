@@ -34,6 +34,7 @@ const target = computed(() => quickAdd?.connectTarget.value?.nodeId === props.id
 const showStub = (port: string) => !!quickAdd?.enabled.value && !quickAdd.connectedOutputs.value.has(outputKey(props.id, port))
 
 const type = computed(() => flows.resolve(props.data))
+const compiling = computed(() => !type.value && flows.isPluginCompiling(props.data.type))
 const name = computed(() => {
   if (props.data.name) return props.data.name
   if (props.data.type === 'core.executeFlow' && props.data.config.mode === 'batches') return 'Loop over items'
@@ -75,7 +76,7 @@ watch(
     class="rm-node canvas-node-colors group/canvas-node"
     :style="isNote ? note.style : { '--node-accent': accent }"
     :title="isNote ? id : undefined"
-    :class="[status && `is-${status}`, { selected, trigger: type?.trigger, unknown: !type, note: isNote, 'is-disabled': data.disabled, 'connect-target': target?.valid, 'connect-invalid': target && !target.valid }]"
+    :class="[status && `is-${status}`, { selected, trigger: type?.trigger, unknown: !type && !compiling, compiling, note: isNote, 'is-disabled': data.disabled, 'connect-target': target?.valid, 'connect-invalid': target && !target.valid }]"
   >
     <template v-if="isNote && !readonly">
       <NodeResizer
@@ -317,6 +318,9 @@ watch(
 }
 .unknown {
   --node-status: var(--node-warning);
+}
+.compiling {
+  --node-status: var(--info);
 }
 .is-running {
   --node-status: var(--info);

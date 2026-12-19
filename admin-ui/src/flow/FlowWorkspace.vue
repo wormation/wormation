@@ -3582,6 +3582,7 @@ async function copyLocal() {
       :warning="nodeWarnings.get(selected.id)"
       :schedule-error="scheduleFailure?.id === selected.id && scheduleFailure.config === JSON.stringify(selected.data.config) ? scheduleFailure.message : undefined"
       :node-type="store.resolve(selected.data)"
+      :compiling="store.isPluginCompiling(selected.data.type)"
       :latest-version="store.typeMap.get(selected.data.type)?.behaviorVersion"
       :plugin-versions="pluginVersions"
       :config="selected.data.config"

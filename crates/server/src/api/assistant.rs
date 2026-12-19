@@ -351,7 +351,7 @@ impl AssistantService for AssistantApi {
             } else {
                 None
             };
-            let registry = self.state.tenant_nodes(tenant, None).await?;
+            let registry = self.state.tenant_nodes_nonblocking(tenant, None).await?;
             let prompt = if matches!(purpose, Purpose::PluginUpgrade) {
                 let pins = input
                     .upgrades

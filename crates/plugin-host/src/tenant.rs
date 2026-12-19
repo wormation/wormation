@@ -1,8 +1,9 @@
 //! Tenant packages are immutable. The editor saves the qualified kind rather
 //! than a floating version, so the worker can resolve it from a run snapshot.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use ed25519_dalek::{Signature, VerifyingKey};
@@ -18,6 +19,11 @@ use super::{Compiled, ComponentNode, Limits, Runtime, icon, valid_identifier};
 const PREFIX: &str = "tenantpkg.";
 const MAX_UPLOAD_BYTES: usize = 24 * 1024 * 1024;
 const CACHE_ENTRIES: usize = 16;
+const FAILED_COOLDOWN: Duration = Duration::from_secs(30);
+const COMPILE_MSG_WAITING: &str = "Waiting for the worker’s compiler.";
+const COMPILE_MSG_COMPILING: &str =
+    "Compiling the component with Wasmtime and loading node descriptors.";
+const COMPILE_MSG_LOADED: &str = "Component loaded.";
 const CREDENTIAL_FIELDS: &[CredentialField] = &[CredentialField {
     field: "credential",
     types: HTTP_CREDENTIALS,
@@ -1006,6 +1012,93 @@ fn qualify(package: &str, version: &str, digest: &[u8], kind: &str) -> String {
     format!("{PREFIX}{package}.{kind}@{version}:{}", hex::encode(digest))
 }
 
+fn compiler_permits() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| (n.get() / 2).clamp(1, 4))
+        .unwrap_or(2)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CompileState {
+    Idle,
+    Compiling { message: String },
+    Ready,
+    Failed { message: String },
+}
+
+pub enum RunRegistry {
+    Ready(Registry),
+    Compiling {
+        kinds: BTreeSet<String>,
+        packages: BTreeSet<String>,
+        message: String,
+    },
+}
+
+#[derive(Clone)]
+struct CompileSlot {
+    message: String,
+    done: tokio::sync::watch::Receiver<Option<Result<Loaded, String>>>,
+}
+
+struct CompileGuard {
+    cache: Arc<Mutex<Cache>>,
+    digest: Fingerprint,
+    sender: Option<tokio::sync::watch::Sender<Option<Result<Loaded, String>>>>,
+}
+
+impl CompileGuard {
+    fn finish(mut self, result: Result<Loaded, String>) {
+        if let Some(sender) = self.sender.take() {
+            if let Ok(mut cache) = self.cache.lock() {
+                if cache
+                    .compiling
+                    .get(&self.digest)
+                    .is_some_and(|slot| slot.done.same_channel(&sender.subscribe()))
+                {
+                    cache.compiling.remove(&self.digest);
+                }
+                match &result {
+                    Ok((_, compiled)) => {
+                        cache.failed.retain(|(d, _, _)| *d != self.digest);
+                        cache.compiled.retain(|(d, _)| *d != self.digest);
+                        if cache.compiled.len() >= CACHE_ENTRIES {
+                            cache.compiled.pop_front();
+                        }
+                        cache.compiled.push_back((self.digest, compiled.clone()));
+                    }
+                    Err(message) => {
+                        cache.failed.retain(|(d, _, _)| *d != self.digest);
+                        if cache.failed.len() >= CACHE_ENTRIES {
+                            cache.failed.pop_front();
+                        }
+                        cache
+                            .failed
+                            .push_back((self.digest, message.clone(), Instant::now()));
+                    }
+                }
+            }
+            let _ = sender.send(Some(result));
+        }
+    }
+}
+
+impl Drop for CompileGuard {
+    fn drop(&mut self) {
+        if let Some(sender) = self.sender.take() {
+            if let Ok(mut cache) = self.cache.lock()
+                && cache
+                    .compiling
+                    .get(&self.digest)
+                    .is_some_and(|slot| slot.done.same_channel(&sender.subscribe()))
+            {
+                cache.compiling.remove(&self.digest);
+            }
+            let _ = sender.send(Some(Err("plugin compiler stopped".into())));
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Catalog {
     claim: Option<wormation_db::queue::Claim>,
@@ -1022,7 +1115,7 @@ impl Default for Catalog {
             dev_network: None,
             progress: None,
             cache: Arc::new(Mutex::new(Cache::default())),
-            compiler: Arc::new(tokio::sync::Semaphore::new(1)),
+            compiler: Arc::new(tokio::sync::Semaphore::new(compiler_permits())),
         }
     }
 }
@@ -1031,6 +1124,8 @@ impl Default for Catalog {
 struct Cache {
     runtime: Option<Arc<Runtime>>,
     compiled: VecDeque<(Fingerprint, Arc<Compiled>)>,
+    compiling: HashMap<Fingerprint, CompileSlot>,
+    failed: VecDeque<(Fingerprint, String, Instant)>,
 }
 
 impl Catalog {
@@ -1146,57 +1241,295 @@ impl Catalog {
         Ok(touch(&mut cache, digest))
     }
 
-    async fn compile(&self, digest: Fingerprint, bytes: Arc<[u8]>) -> Result<Loaded> {
-        if let Some(compiled) = self.cached(digest)? {
-            self.report("Reusing the compiled component from memory.");
-            return Ok(compiled);
-        }
-        if self.compiler.available_permits() == 0 {
-            self.report("Waiting for the worker’s compiler.");
-        }
-        let permit = self.compiler.clone().acquire_owned().await?;
-        if let Some(compiled) = self.cached(digest)? {
-            self.report("Reusing the compiled component from memory.");
-            return Ok(compiled);
-        }
-        let catalog = self.clone();
-        tokio::task::spawn_blocking(move || {
-            let _permit = permit;
-            let runtime = {
-                let mut cache = catalog
-                    .cache
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("plugin cache poisoned"))?;
-                match &cache.runtime {
-                    Some(runtime) => runtime.clone(),
-                    None => {
-                        let runtime = Runtime::new(
-                            Limits::default(),
-                            HttpOptions {
-                                deny_private_networks: true,
-                            },
-                            None,
-                        )?;
-                        cache.runtime = Some(runtime.clone());
-                        runtime
-                    }
-                }
+    pub fn compile_state(&self, digest: Fingerprint) -> CompileState {
+        let Ok(cache) = self.cache.lock() else {
+            return CompileState::Failed {
+                message: "plugin cache poisoned".into(),
             };
-            catalog.report("Compiling the component with Wasmtime and loading node descriptors.");
-            let compiled = Arc::new(runtime.compile(&bytes)?);
-            catalog.report("Component loaded.");
-            let mut cache = catalog
+        };
+        if cache.runtime.is_some() && cache.compiled.iter().any(|(d, _)| *d == digest) {
+            return CompileState::Ready;
+        }
+        if let Some(slot) = cache.compiling.get(&digest) {
+            return CompileState::Compiling {
+                message: slot.message.clone(),
+            };
+        }
+        if let Some((_, message, at)) = cache.failed.iter().find(|(d, _, _)| *d == digest)
+            && at.elapsed() < FAILED_COOLDOWN
+        {
+            return CompileState::Failed {
+                message: message.clone(),
+            };
+        }
+        CompileState::Idle
+    }
+
+    pub fn is_compiling(&self) -> bool {
+        self.cache
+            .lock()
+            .is_ok_and(|cache| !cache.compiling.is_empty())
+    }
+
+    fn set_slot_message(
+        cache: &Mutex<Cache>,
+        digest: Fingerprint,
+        done: &tokio::sync::watch::Receiver<Option<Result<Loaded, String>>>,
+        message: &str,
+    ) {
+        if let Ok(mut cache) = cache.lock()
+            && let Some(slot) = cache.compiling.get_mut(&digest)
+            && slot.done.same_channel(done)
+        {
+            slot.message = message.to_owned();
+        }
+    }
+
+    /// Ensures a single background compile task is running for `digest`.
+    fn ensure_compiling(
+        &self,
+        digest: Fingerprint,
+        bytes: Arc<[u8]>,
+        clear_failed: bool,
+    ) -> Result<StartCompile> {
+        let (sender, receiver) = {
+            let mut cache = self
                 .cache
                 .lock()
                 .map_err(|_| anyhow::anyhow!("plugin cache poisoned"))?;
-            if cache.compiled.len() >= CACHE_ENTRIES {
-                cache.compiled.pop_front();
+            if let Some(loaded) = touch(&mut cache, digest) {
+                return Ok(StartCompile::Ready(loaded));
             }
-            cache.compiled.push_back((digest, compiled.clone()));
-            Ok((runtime, compiled))
-        })
-        .await
-        .context("plugin compiler stopped")?
+            if let Some(slot) = cache.compiling.get(&digest) {
+                return Ok(StartCompile::InFlight(slot.clone()));
+            }
+            if clear_failed {
+                cache.failed.retain(|(d, _, _)| *d != digest);
+            } else if let Some((_, message, at)) =
+                cache.failed.iter().find(|(d, _, _)| *d == digest)
+                && at.elapsed() < FAILED_COOLDOWN
+            {
+                return Ok(StartCompile::Failed(message.clone()));
+            } else {
+                cache.failed.retain(|(d, _, _)| *d != digest);
+            }
+            let message = if self.compiler.available_permits() == 0 {
+                COMPILE_MSG_WAITING
+            } else {
+                COMPILE_MSG_COMPILING
+            };
+            let (sender, receiver) = tokio::sync::watch::channel(None);
+            let slot = CompileSlot {
+                message: message.to_owned(),
+                done: receiver.clone(),
+            };
+            cache.compiling.insert(digest, slot);
+            (sender, receiver)
+        };
+        let initial_message = if self.compiler.available_permits() == 0 {
+            COMPILE_MSG_WAITING
+        } else {
+            COMPILE_MSG_COMPILING
+        };
+        let cache = self.cache.clone();
+        let compiler = self.compiler.clone();
+        let progress = self.progress.clone();
+        let done_check = receiver.clone();
+        let guard = CompileGuard {
+            cache: cache.clone(),
+            digest,
+            sender: Some(sender),
+        };
+        tokio::spawn(async move {
+            let report = |msg: &str| {
+                Self::set_slot_message(&cache, digest, &done_check, msg);
+                if let Some(report) = &progress {
+                    report(msg.to_owned());
+                }
+            };
+            if compiler.available_permits() == 0 {
+                report(COMPILE_MSG_WAITING);
+            }
+            let permit = match compiler.acquire_owned().await {
+                Ok(permit) => permit,
+                Err(_) => {
+                    guard.finish(Err("plugin compiler closed".into()));
+                    return;
+                }
+            };
+            report(COMPILE_MSG_COMPILING);
+            let cache_for_task = cache.clone();
+            let progress_for_task = progress.clone();
+            let done_for_task = done_check.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                let runtime = {
+                    let mut cache = cache_for_task
+                        .lock()
+                        .map_err(|_| "plugin cache poisoned".to_owned())?;
+                    match &cache.runtime {
+                        Some(runtime) => runtime.clone(),
+                        None => {
+                            let runtime = Runtime::new(
+                                Limits::default(),
+                                HttpOptions {
+                                    deny_private_networks: true,
+                                },
+                                None,
+                            )
+                            .map_err(|e| format!("{e:#}"))?;
+                            cache.runtime = Some(runtime.clone());
+                            runtime
+                        }
+                    }
+                };
+                let compiled = Arc::new(runtime.compile(&bytes).map_err(|e| format!("{e:#}"))?);
+                Self::set_slot_message(&cache_for_task, digest, &done_for_task, COMPILE_MSG_LOADED);
+                if let Some(report) = &progress_for_task {
+                    report(COMPILE_MSG_LOADED.to_owned());
+                }
+                Ok::<_, String>((runtime, compiled))
+            })
+            .await;
+            match result {
+                Ok(res) => guard.finish(res),
+                Err(_) => guard.finish(Err("plugin compiler stopped".into())),
+            }
+        });
+        Ok(StartCompile::InFlight(CompileSlot {
+            message: initial_message.to_owned(),
+            done: receiver,
+        }))
+    }
+
+    async fn compile(&self, digest: Fingerprint, bytes: Arc<[u8]>) -> Result<Loaded> {
+        match self.ensure_compiling(digest, bytes, true)? {
+            StartCompile::Ready(loaded) => {
+                self.report("Reusing the compiled component from memory.");
+                Ok(loaded)
+            }
+            StartCompile::InFlight(mut slot) => {
+                self.report(slot.message);
+                let result = slot
+                    .done
+                    .wait_for(Option::is_some)
+                    .await
+                    .context("plugin compiler stopped")?
+                    .clone()
+                    .unwrap_or_else(|| Err("plugin compiler stopped".into()));
+                result.map_err(anyhow::Error::msg)
+            }
+            StartCompile::Failed(message) => Err(anyhow::Error::msg(message)),
+        }
+    }
+
+    async fn load_versions(
+        pool: &PgPool,
+        tenant: Uuid,
+        only: Option<&HashSet<&str>>,
+    ) -> Result<Vec<plugins::Version>> {
+        if only.is_some_and(|kinds| kinds.iter().all(|kind| !kind.starts_with("devlink."))) {
+            Ok(plugins::list(pool, tenant).await?)
+        } else {
+            Ok(wormation_db::plugins_dev::runtime_versions(pool, tenant).await?)
+        }
+    }
+
+    async fn fetch_component(
+        pool: &PgPool,
+        tenant: Uuid,
+        version: &plugins::Version,
+        digest: Fingerprint,
+    ) -> Result<Option<Vec<u8>>> {
+        if version.version == "dev" {
+            Ok(
+                wormation_db::plugins_dev::component(pool, tenant, version.installation, &digest)
+                    .await?,
+            )
+        } else {
+            Ok(
+                plugins::component(pool, tenant, &version.package, &version.version, &digest)
+                    .await?,
+            )
+        }
+    }
+
+    fn register_version(
+        &self,
+        registry: &mut Registry,
+        pool: &PgPool,
+        tenant: Uuid,
+        version: &plugins::Version,
+        digest: Fingerprint,
+        (runtime, compiled): Loaded,
+    ) -> Result<()> {
+        let dev = version.version == "dev";
+        let hosts = Arc::new(
+            version
+                .approved_hosts
+                .iter()
+                .cloned()
+                .collect::<HashSet<_>>(),
+        );
+        let nodes = compiled
+            .descriptors
+            .iter()
+            .map(|descriptor| {
+                let guest_kind = descriptor.kind.to_string();
+                let mut descriptor = descriptor.clone();
+                descriptor.kind = if dev {
+                    descriptor.config_schema["devDigest"] = json!(hex::encode(digest));
+                    format!("devlink.{}.{guest_kind}", version.package)
+                } else {
+                    qualify(&version.package, &version.version, &digest, &guest_kind)
+                }
+                .into();
+                descriptor.display_name =
+                    format!("{} · {}", descriptor.display_name, version.version).into();
+                let binding = bind_credential(pool, tenant, version, &guest_kind, &mut descriptor);
+                attach_icon(&version.icons, &mut descriptor);
+                if version.allow_credential {
+                    let required = compiled
+                        .policies
+                        .get(&guest_kind)
+                        .is_some_and(|p| p.requires.contains("required-http-credential"));
+                    descriptor.credentials = if let Some(forge) = compiled
+                        .policies
+                        .get(&guest_kind)
+                        .and_then(super::extended::Policy::forge)
+                        .filter(|_| !dev)
+                    {
+                        forge.fields
+                    } else if required {
+                        &[CredentialField {
+                            field: "credential",
+                            types: HTTP_CREDENTIALS,
+                            required: true,
+                        }]
+                    } else {
+                        CREDENTIAL_FIELDS
+                    };
+                    if let Some(fields) = descriptor.config_schema["fields"].as_array_mut() {
+                        fields.retain(|field| field["name"] != "credential");
+                        fields.push(json!({"name":"credential","label":"HTTP credential","type":"credential","required":required}));
+                    }
+                }
+                Arc::new(ComponentNode {
+                    policy: compiled.policies.get(&guest_kind).cloned(),
+                    claim: self.claim,
+                    installation: (!dev).then(|| (pool.clone(), tenant, version.installation)),
+                    dev_network: if dev { self.dev_network.clone() } else { None },
+                    guest_kind,
+                    descriptor,
+                    component: compiled.instance.clone(),
+                    runtime: runtime.clone(),
+                    hosts: hosts.clone(),
+                    credential: version.allow_credential,
+                    binding,
+                }) as Arc<dyn Node>
+            })
+            .collect();
+        registry.register_all(nodes).map_err(anyhow::Error::msg)
     }
 
     /// Snapshot of enabled plugins scoped to this tenant. Grant checks always
@@ -1212,14 +1545,7 @@ impl Catalog {
         if only.is_some_and(|kinds| !kinds.iter().any(|kind| needs_catalog(kind))) {
             return Ok(registry);
         }
-        let versions =
-            if only.is_some_and(|kinds| kinds.iter().all(|kind| !kind.starts_with("devlink."))) {
-                plugins::list(pool, tenant).await?
-            } else {
-                wormation_db::plugins_dev::runtime_versions(pool, tenant).await?
-            };
-        for version in versions {
-            let dev = version.version == "dev";
+        for version in Self::load_versions(pool, tenant, only).await? {
             if !version.enabled
                 || only.is_some_and(|only| {
                     !version
@@ -1235,77 +1561,173 @@ impl Catalog {
                 .as_slice()
                 .try_into()
                 .context("invalid stored plugin digest")?;
-            let (runtime, compiled) = match self.cached(digest)? {
+            let loaded = match self.cached(digest)? {
                 Some(cached) => cached,
                 None => {
-                    let bytes = if dev {
-                        wormation_db::plugins_dev::component(
-                            pool,
-                            tenant,
-                            version.installation,
-                            &digest,
-                        )
-                        .await?
-                    } else {
-                        plugins::component(
-                            pool,
-                            tenant,
-                            &version.package,
-                            &version.version,
-                            &digest,
-                        )
-                        .await?
-                    };
-                    let Some(bytes) = bytes else {
+                    let Some(bytes) = Self::fetch_component(pool, tenant, &version, digest).await?
+                    else {
                         continue;
                     };
                     self.compile(digest, bytes.into()).await?
                 }
             };
-            let hosts = Arc::new(
-                version
-                    .approved_hosts
-                    .iter()
-                    .cloned()
-                    .collect::<HashSet<_>>(),
-            );
-            let nodes = compiled.descriptors.iter().map(|descriptor| {
-                let guest_kind = descriptor.kind.to_string();
-                let mut descriptor = descriptor.clone();
-                descriptor.kind = if dev {
-                    descriptor.config_schema["devDigest"] = json!(hex::encode(digest));
-                    format!("devlink.{}.{guest_kind}", version.package)
-                } else {
-                    qualify(&version.package, &version.version, &digest, &guest_kind)
-                }.into();
-                descriptor.display_name = format!("{} · {}", descriptor.display_name, version.version).into();
-                let binding = bind_credential(pool,tenant,&version,&guest_kind,&mut descriptor);
-                attach_icon(&version.icons, &mut descriptor);
-                if version.allow_credential {
-                    let required = compiled.policies.get(&guest_kind).is_some_and(|p|p.requires.contains("required-http-credential"));
-                    descriptor.credentials = if let Some(forge) = compiled.policies.get(&guest_kind).and_then(super::extended::Policy::forge).filter(|_| !dev) {
-                        forge.fields
-                    } else if required {
-                        &[CredentialField {field:"credential", types:HTTP_CREDENTIALS, required:true}]
-                    } else { CREDENTIAL_FIELDS };
-                    if let Some(fields) = descriptor.config_schema["fields"].as_array_mut() {
-                        fields.retain(|field| field["name"] != "credential");
-                        fields.push(json!({"name":"credential","label":"HTTP credential","type":"credential","required":required}));
-                    }
-                }
-                Arc::new(ComponentNode {
-                    policy: compiled.policies.get(&guest_kind).cloned(),
-                    claim: self.claim,
-                    installation: (!dev).then(|| (pool.clone(),tenant,version.installation)),
-                    dev_network: if dev { self.dev_network.clone() } else { None },
-                    guest_kind, descriptor, component: compiled.instance.clone(), runtime: runtime.clone(),
-                    hosts: hosts.clone(), credential: version.allow_credential, binding,
-                }) as Arc<dyn Node>
-            }).collect();
-            registry.register_all(nodes).map_err(anyhow::Error::msg)?;
+            self.register_version(&mut registry, pool, tenant, &version, digest, loaded)?;
         }
         Ok(registry)
     }
+
+    /// Non-blocking snapshot for read paths such as `ListNodeTypes`. Uncompiled
+    /// components are scheduled for background compilation and omitted until ready.
+    pub async fn registry_nonblocking(
+        &self,
+        pool: &PgPool,
+        tenant: Uuid,
+        base: &Registry,
+        only: Option<&HashSet<&str>>,
+    ) -> Result<Registry> {
+        let mut registry = base.clone();
+        if only.is_some_and(|kinds| !kinds.iter().any(|kind| needs_catalog(kind))) {
+            return Ok(registry);
+        }
+        for version in Self::load_versions(pool, tenant, only).await? {
+            if !version.enabled
+                || only.is_some_and(|only| {
+                    !version
+                        .kinds
+                        .iter()
+                        .any(|kind| only.contains(kind.as_str()))
+                })
+            {
+                continue;
+            }
+            let digest: Fingerprint = version
+                .digest
+                .as_slice()
+                .try_into()
+                .context("invalid stored plugin digest")?;
+            let loaded = match self.cached(digest)? {
+                Some(cached) => cached,
+                None => match self.compile_state(digest) {
+                    CompileState::Compiling { .. } | CompileState::Failed { .. } => continue,
+                    CompileState::Ready => continue,
+                    CompileState::Idle => {
+                        let Some(bytes) =
+                            Self::fetch_component(pool, tenant, &version, digest).await?
+                        else {
+                            continue;
+                        };
+                        match self.ensure_compiling(digest, bytes.into(), false)? {
+                            StartCompile::Ready(cached) => cached,
+                            StartCompile::InFlight(_) | StartCompile::Failed(_) => continue,
+                        }
+                    }
+                },
+            };
+            self.register_version(&mut registry, pool, tenant, &version, digest, loaded)?;
+        }
+        Ok(registry)
+    }
+
+    /// Non-blocking snapshot for worker runs. Schedules background compilation
+    /// for all uncompiled components required by the run and reports them so
+    /// the worker can suspend with a visible waiting status.
+    pub async fn registry_for_run(
+        &self,
+        pool: &PgPool,
+        tenant: Uuid,
+        base: &Registry,
+        only: Option<&HashSet<&str>>,
+    ) -> Result<RunRegistry> {
+        let mut registry = base.clone();
+        if only.is_some_and(|kinds| !kinds.iter().any(|kind| needs_catalog(kind))) {
+            return Ok(RunRegistry::Ready(registry));
+        }
+        let mut pending_kinds = BTreeSet::new();
+        let mut pending_packages = BTreeSet::new();
+        let mut pending_message = String::new();
+        for version in Self::load_versions(pool, tenant, only).await? {
+            if !version.enabled
+                || only.is_some_and(|only| {
+                    !version
+                        .kinds
+                        .iter()
+                        .any(|kind| only.contains(kind.as_str()))
+                })
+            {
+                continue;
+            }
+            let digest: Fingerprint = version
+                .digest
+                .as_slice()
+                .try_into()
+                .context("invalid stored plugin digest")?;
+            let loaded = match self.cached(digest)? {
+                Some(cached) => cached,
+                None => match self.compile_state(digest) {
+                    CompileState::Compiling { message } => {
+                        pending_packages.insert(version.package.clone());
+                        if pending_message.is_empty() {
+                            pending_message = message;
+                        }
+                        for kind in &version.kinds {
+                            if only.is_none_or(|only| only.contains(kind.as_str())) {
+                                pending_kinds.insert(kind.clone());
+                            }
+                        }
+                        continue;
+                    }
+                    CompileState::Failed { message } => {
+                        anyhow::bail!("failed to compile plugin {}: {message}", version.package);
+                    }
+                    CompileState::Ready | CompileState::Idle => {
+                        let Some(bytes) =
+                            Self::fetch_component(pool, tenant, &version, digest).await?
+                        else {
+                            continue;
+                        };
+                        match self.ensure_compiling(digest, bytes.into(), false)? {
+                            StartCompile::Ready(cached) => cached,
+                            StartCompile::InFlight(slot) => {
+                                pending_packages.insert(version.package.clone());
+                                if pending_message.is_empty() {
+                                    pending_message = slot.message;
+                                }
+                                for kind in &version.kinds {
+                                    if only.is_none_or(|only| only.contains(kind.as_str())) {
+                                        pending_kinds.insert(kind.clone());
+                                    }
+                                }
+                                continue;
+                            }
+                            StartCompile::Failed(message) => {
+                                anyhow::bail!(
+                                    "failed to compile plugin {}: {message}",
+                                    version.package
+                                );
+                            }
+                        }
+                    }
+                },
+            };
+            if pending_packages.is_empty() {
+                self.register_version(&mut registry, pool, tenant, &version, digest, loaded)?;
+            }
+        }
+        if !pending_packages.is_empty() {
+            return Ok(RunRegistry::Compiling {
+                kinds: pending_kinds,
+                packages: pending_packages,
+                message: pending_message,
+            });
+        }
+        Ok(RunRegistry::Ready(registry))
+    }
+}
+
+enum StartCompile {
+    Ready(Loaded),
+    InFlight(CompileSlot),
+    Failed(String),
 }
 
 /// Key in a plugin descriptor's config schema that carries the glyph of a
@@ -1416,4 +1838,137 @@ fn touch(cache: &mut Cache, digest: Fingerprint) -> Option<Loaded> {
     let compiled = entry.1.clone();
     cache.compiled.push_back(entry);
     Some((runtime, compiled))
+}
+
+#[cfg(test)]
+mod async_compile_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn invalid_component_records_failed_state_without_wedging_catalog() {
+        let catalog = Catalog::default();
+        let bytes: Arc<[u8]> = b"not valid wasm".as_slice().into();
+        let digest: Fingerprint = Sha256::digest(&bytes).into();
+
+        assert_eq!(catalog.compile_state(digest), CompileState::Idle);
+        assert!(!catalog.is_compiling());
+
+        let first = catalog
+            .ensure_compiling(digest, bytes.clone(), false)
+            .unwrap();
+        assert!(matches!(first, StartCompile::InFlight(_)));
+
+        // Wait for the background compile to fail.
+        let mut rx = match first {
+            StartCompile::InFlight(slot) => slot.done,
+            _ => unreachable!(),
+        };
+        let outcome = rx.wait_for(Option::is_some).await.unwrap().clone().unwrap();
+        assert!(outcome.is_err());
+
+        // Catalog is not wedged, and repeated non-blocking checks hit cooldown.
+        assert!(!catalog.is_compiling());
+        assert!(matches!(
+            catalog.compile_state(digest),
+            CompileState::Failed { .. }
+        ));
+        assert!(matches!(
+            catalog
+                .ensure_compiling(digest, bytes.clone(), false)
+                .unwrap(),
+            StartCompile::Failed(_)
+        ));
+        assert_eq!(catalog.compiler.available_permits(), compiler_permits());
+
+        // Explicit compile clears the failed cooldown and re-attempts.
+        let retry = catalog.compile(digest, bytes).await;
+        assert!(retry.is_err());
+        assert!(!catalog.is_compiling());
+        assert_eq!(catalog.compiler.available_permits(), compiler_permits());
+    }
+
+    #[tokio::test]
+    async fn compile_guard_drop_clears_inflight_slot() {
+        let cache = Arc::new(Mutex::new(Cache::default()));
+        let digest = [9u8; 32];
+        let (sender, receiver) = tokio::sync::watch::channel(None);
+        {
+            let mut locked = cache.lock().unwrap();
+            locked.compiling.insert(
+                digest,
+                CompileSlot {
+                    message: COMPILE_MSG_COMPILING.into(),
+                    done: receiver.clone(),
+                },
+            );
+        }
+        let guard = CompileGuard {
+            cache: cache.clone(),
+            digest,
+            sender: Some(sender),
+        };
+        drop(guard);
+
+        assert!(!cache.lock().unwrap().compiling.contains_key(&digest));
+        let mut rx = receiver;
+        let result = rx.wait_for(Option::is_some).await.unwrap().clone().unwrap();
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn hello_javascript_compiles_in_background_with_single_flight() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../_plugins/plugin-hello-javascript/plugin.wasm");
+        let Ok(raw) = std::fs::read(&path) else {
+            eprintln!("skipping fixture test: {} not found", path.display());
+            return;
+        };
+        let bytes: Arc<[u8]> = raw.into();
+        let digest: Fingerprint = Sha256::digest(&bytes).into();
+        let catalog = Catalog::default();
+
+        let t0 = Instant::now();
+        let first = catalog
+            .ensure_compiling(digest, bytes.clone(), false)
+            .unwrap();
+        let start_elapsed = t0.elapsed();
+        assert!(
+            start_elapsed < Duration::from_secs(1),
+            "background schedule took {start_elapsed:?}"
+        );
+        let mut rx = match first {
+            StartCompile::InFlight(slot) => slot.done,
+            StartCompile::Ready(_) => return,
+            StartCompile::Failed(err) => panic!("unexpected immediate failure: {err}"),
+        };
+        assert!(catalog.is_compiling());
+        assert!(matches!(
+            catalog.compile_state(digest),
+            CompileState::Compiling { .. }
+        ));
+
+        // Second request shares the exact same in-flight channel (single-flight).
+        let second = catalog
+            .ensure_compiling(digest, bytes.clone(), false)
+            .unwrap();
+        match second {
+            StartCompile::InFlight(slot) => assert!(slot.done.same_channel(&rx)),
+            StartCompile::Ready(_) => {}
+            StartCompile::Failed(err) => panic!("unexpected failure: {err}"),
+        }
+
+        let outcome = rx.wait_for(Option::is_some).await.unwrap().clone().unwrap();
+        let compile_elapsed = t0.elapsed();
+        let (_, compiled) = outcome.expect("hello-javascript should compile");
+        assert!(!compiled.descriptors.is_empty());
+        assert!(!catalog.is_compiling());
+        assert_eq!(catalog.compile_state(digest), CompileState::Ready);
+
+        let warm_t0 = Instant::now();
+        assert!(catalog.cached(digest).unwrap().is_some());
+        let warm_elapsed = warm_t0.elapsed();
+        eprintln!(
+            "MEASURED plugin-hello-javascript: schedule={start_elapsed:?}, background_compile={compile_elapsed:?}, warm_cache={warm_elapsed:?}"
+        );
+    }
 }

@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- Uncompiled plugin components compile in the background instead of blocking
+  the node palette or hanging runs. The editor refreshes automatically when
+  compilation finishes, **Linked directories** shows a **Compiling** status,
+  and runs needing an uncompiled component wait visibly with a retry delay.
+
 ### Fixed
 
 - You can change TLS mode on a saved MQTT credential without relinking flows.
