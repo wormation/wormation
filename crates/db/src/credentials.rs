@@ -303,6 +303,8 @@ pub async fn update_sources(
 ) -> Result<Option<Metadata>> {
     let mut tx = pool.begin().await?;
     let managed = crate::secret_managers::bind(&mut tx, address.tenant, changes.managed).await?;
+    // Recheck anonymous MQTT edits atomically in case a password was added
+    // after the API validated the transport change.
     let update = sqlx::query_as(concat!(
         "UPDATE credentials SET name = coalesce(nullif($3, ''), name),
               key_id = CASE WHEN sealed_fields = '{}'::jsonb THEN $4 ELSE key_id END,
@@ -321,6 +323,9 @@ pub async fn update_sources(
                updated_at = clock_timestamp()
           WHERE tenant_id = $1 AND id = $2
             AND (key_id = $4 OR $5 = '{}'::jsonb OR sealed_fields = '{}'::jsonb)
+            AND (type <> 'mqtt' OR NOT ($6::jsonb ? 'tls') OR $5::jsonb ? 'password'
+                 OR (sealed_fields = '{}' AND external_fields = '{}' AND managed_fields = '{}'
+                     AND $8::jsonb = '{}' AND $9::jsonb = '{}'))
          RETURNING ",
         meta_columns!()
     ))

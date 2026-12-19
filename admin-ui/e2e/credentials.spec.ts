@@ -214,6 +214,39 @@ test('browse credential folders, follow saved flow references, and read Credenti
   }
 })
 
+test('edit MQTT TLS on the saved credential without reusing its password', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('Expected the Playwright base URL')
+  const transport = createTestTransport(baseURL)
+  const { token } = await createClient(AuthService, transport).login(admin)
+  const options = { headers: { Authorization: `Bearer ${token}` } }
+  const client = createClient(CredentialService, transport)
+  const { credential } = await client.createCredential({
+    name: 'MQTT transport test', type: 'mqtt',
+    fields: { host: 'broker.example.test', port: '1883', protocolVersion: '3.1', username: 'reader', password: 'fixture-only' },
+  }, options)
+  if (!credential) throw new Error('Expected a saved MQTT credential')
+  await signIn(page)
+  await page.getByRole('button', { name: 'MQTT', exact: true }).click()
+  await page.getByRole('button', { name: 'Actions for credential MQTT transport test' }).click()
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit credential' })
+  await expect(dialog.getByLabel('Host', { exact: true })).toBeDisabled()
+  await expect(dialog.getByLabel('Port', { exact: true })).toBeDisabled()
+  const tls = dialog.locator('#credential-tls')
+  await expect(tls).toContainText('Verify certificate and hostname')
+  await tls.click()
+  await page.getByRole('option', { name: 'Disable TLS (unencrypted)' }).click()
+  await dialog.getByRole('button', { name: 'Test connection' }).click()
+  await expect(dialog.getByRole('status')).toContainText('re-enter the password')
+  await dialog.getByLabel('Password', { exact: true }).fill('fresh-fixture-only')
+  await dialog.getByRole('button', { name: 'Save credential' }).click()
+  await expect(dialog).toBeHidden()
+  const { credentials } = await client.listCredentials({}, options)
+  expect(credentials.find(c => c.id === credential.id)?.publicMeta).toMatchObject({
+    host: 'broker.example.test', port: '1883', protocolVersion: '3.1', tls: 'disable',
+  })
+})
+
 test('test connections before saving and while editing a credential', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('Expected the Playwright base URL')
   await signIn(page)

@@ -511,6 +511,12 @@ impl CredentialType {
                 if self.id == "postgres" && field.name == "tls" {
                     PostgresTls::parse(Some(value))?;
                 }
+                if self.id == "mqtt"
+                    && field.name == "tls"
+                    && !matches!(value, "" | "verify-full" | "disable")
+                {
+                    return Err(Error::InvalidMqttTls);
+                }
                 if field.name == MQTT_PROTOCOL_VERSION {
                     MqttVersion::parse(Some(value))?;
                 }

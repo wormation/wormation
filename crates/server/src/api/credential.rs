@@ -86,6 +86,54 @@ impl<'a> Kind<'a> {
         }
     }
 
+    fn check_edit(
+        &self,
+        incoming: &mut credentials::PublicMeta,
+        current: &credentials::Metadata,
+        secrets: &SecretFields,
+        sources: &wormation_credentials::ExternalFields,
+    ) -> Result<(), Status> {
+        let saved = &current.public_meta.0;
+        // MQTT permits anonymous connections. Never reuse a saved password or
+        // secret reference when switching the transport, even for a draft test.
+        let mqtt_tls = if self.id == "mqtt" {
+            fn mode(value: &str) -> &str {
+                if value.is_empty() {
+                    "verify-full"
+                } else {
+                    value
+                }
+            }
+            incoming
+                .remove("tls")
+                .filter(|tls| mode(tls) != mode(saved.get("tls").map_or("", String::as_str)))
+        } else {
+            None
+        };
+        let reentered = self
+            .required_secrets()
+            .iter()
+            .all(|f| secrets.get(f).is_some());
+        check_fixed_fields(self.id, incoming, saved, secrets, reentered)?;
+        if let Some(tls) = mqtt_tls {
+            let anonymous = !current.has_sealed_fields
+                && current.external_fields.0.is_empty()
+                && current.managed_fields.0.is_empty()
+                && sources.is_empty()
+                && incoming
+                    .get("username")
+                    .or_else(|| saved.get("username"))
+                    .is_none_or(String::is_empty);
+            if !anonymous && secrets.get("password").is_none() {
+                return Err(Status::invalid_argument(
+                    "re-enter the password in Wormation to change MQTT TLS mode",
+                ));
+            }
+            incoming.insert("tls".into(), tls);
+        }
+        Ok(())
+    }
+
     fn split_with_options(
         &self,
         fields: credentials::PublicMeta,
@@ -643,17 +691,7 @@ impl CredentialService for CredentialApi {
             }));
         }
         let verifier = inbound_verifier(&kind, &secrets, &public_meta).await?;
-        let reentered = kind
-            .required_secrets()
-            .iter()
-            .all(|f| secrets.get(f).is_some());
-        check_fixed_fields(
-            kind.id,
-            &public_meta,
-            &current.public_meta.0,
-            &secrets,
-            reentered,
-        )?;
+        kind.check_edit(&mut public_meta, &current, &secrets, &sources)?;
         // An SFTP test may have pinned a key since we read the credential.
         public_meta.remove("fingerprint");
         let sealed_fields = key
@@ -845,18 +883,17 @@ impl CredentialService for CredentialApi {
                 current.as_ref().is_some_and(|c| c.oauth_app_id.is_some()),
             )
             .map_err(invalid_field)?;
-        if let Some(existing) = &current {
-            let reentered = kind
-                .required_secrets()
-                .iter()
-                .all(|f| secrets.get(f).is_some());
-            check_fixed_fields(
-                kind.id,
-                &public_meta,
-                &existing.public_meta.0,
-                &secrets,
-                reentered,
-            )?;
+        let mut credential_id = current.as_ref().map(|existing| existing.id);
+        if let Some(existing) = current {
+            kind.check_edit(&mut public_meta, &existing, &secrets, &sources)?;
+            if kind.id == "mqtt" && public_meta.contains_key("tls") {
+                // Snapshot the destination so an anonymous draft cannot pick
+                // up a password added between enqueue and execution.
+                let mut snapshot = existing.public_meta.0;
+                snapshot.extend(public_meta);
+                public_meta = snapshot;
+                credential_id = None;
+            }
             public_meta.remove("fingerprint");
         } else {
             apply_preset_id(&mut public_meta, kind.id, input.preset_id.as_deref())?;
@@ -878,16 +915,9 @@ impl CredentialService for CredentialApi {
             managed_fields: managed,
             probe: None,
         };
-        credential_jobs::draft_test(
-            pool,
-            tenant,
-            current.as_ref().map(|existing| existing.id),
-            id,
-            &draft_meta,
-            &payload,
-        )
-        .await
-        .map_err(db_err)?;
+        credential_jobs::draft_test(pool, tenant, credential_id, id, &draft_meta, &payload)
+            .await
+            .map_err(db_err)?;
         Ok(Response::new(pb::TestDraftCredentialResponse {
             job_id: id.to_string(),
         }))
@@ -2083,6 +2113,119 @@ mod tests {
             },
             key,
         )
+    }
+
+    #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+    #[ignore = "needs Postgres (just test-db)"]
+    async fn mqtt_tls_edits_never_reuse_passwords(pool: PgPool) {
+        let (api, principal, _) = draft_api(&pool).await;
+        fn req<T>(body: T, p: &auth::Principal) -> Request<T> {
+            let mut r = Request::new(body);
+            r.extensions_mut().insert(p.clone());
+            r
+        }
+        let saved = api
+            .create_credential(req(
+                pb::CreateCredentialRequest {
+                    name: "Broker".into(),
+                    r#type: "mqtt".into(),
+                    fields: HashMap::from([
+                        ("host".into(), "broker.example".into()),
+                        ("port".into(), "1883".into()),
+                    ]),
+                    ..Default::default()
+                },
+                &principal,
+            ))
+            .await
+            .unwrap()
+            .into_inner()
+            .credential
+            .unwrap();
+        let update = |fields: &[(&str, &str)]| {
+            req(
+                pb::UpdateCredentialRequest {
+                    id: saved.id.clone(),
+                    fields: fields.iter().map(|&(k, v)| (k.into(), v.into())).collect(),
+                    ..Default::default()
+                },
+                &principal,
+            )
+        };
+        let draft = |tls: &str| {
+            req(
+                pb::TestDraftCredentialRequest {
+                    credential_id: Some(saved.id.clone()),
+                    r#type: "mqtt".into(),
+                    fields: HashMap::from([("tls".into(), tls.into())]),
+                    ..Default::default()
+                },
+                &principal,
+            )
+        };
+
+        api.test_draft_credential(draft("disable")).await.unwrap();
+        let job = credential_jobs::claim(&pool).await.unwrap().unwrap();
+        assert_eq!(job.credential_id, None);
+        let meta = job.draft_meta.unwrap().0.public_meta;
+        assert_eq!(meta["tls"], "disable");
+        assert_eq!(meta["host"], "broker.example");
+        api.update_credential(update(&[("tls", "disable")]))
+            .await
+            .unwrap();
+        api.update_credential(update(&[("username", "reader"), ("password", "original")]))
+            .await
+            .unwrap();
+        api.update_credential(update(&[("tls", "disable")]))
+            .await
+            .unwrap();
+        assert_eq!(
+            api.test_draft_credential(draft("verify-full"))
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::InvalidArgument
+        );
+        for fields in [
+            vec![("tls", ""), ("password", "")],
+            vec![("tls", "verify-full"), ("username", "")],
+            vec![("tls", "require"), ("password", "fresh")],
+            vec![
+                ("tls", "verify-full"),
+                ("password", "fresh"),
+                ("host", "other.example"),
+            ],
+            vec![
+                ("tls", "verify-full"),
+                ("password", "fresh"),
+                ("port", "8883"),
+            ],
+        ] {
+            assert_eq!(
+                api.update_credential(update(&fields))
+                    .await
+                    .unwrap_err()
+                    .code(),
+                tonic::Code::InvalidArgument
+            );
+        }
+        let updated = api
+            .update_credential(update(&[("tls", "verify-full"), ("password", "fresh")]))
+            .await
+            .unwrap()
+            .into_inner()
+            .credential
+            .unwrap();
+        assert_eq!(updated.id, saved.id);
+        assert_eq!(updated.public_meta["tls"], "verify-full");
+        assert_eq!(updated.public_meta["port"], "1883");
+        assert_eq!(
+            api.test_draft_credential(draft("disable"))
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::InvalidArgument
+        );
     }
 
     #[sqlx::test(migrator = "wormation_db::MIGRATOR")]

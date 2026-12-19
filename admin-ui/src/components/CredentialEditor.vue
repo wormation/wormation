@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { formatTime } from '@/flow/runview'
-import { CredentialOAuthStatus, type Credential, type CredentialPreset, type CredentialType, type OAuthApp, type SftpHostKeyApproval } from '@/gen/wormation/v1/credential_pb'
+import { CredentialOAuthStatus, CredentialSecretStorage, type Credential, type CredentialPreset, type CredentialType, type OAuthApp, type SftpHostKeyApproval } from '@/gen/wormation/v1/credential_pb'
 import { nodeIcon } from '@/lib/icons'
 import { forgeDefaults, forgeIcon, forgeProviders } from '@/lib/forgeCredentials'
 import { statusStyle } from '@/lib/status'
@@ -91,8 +91,13 @@ const tlsModes = computed(() => {
     ? [verify, { value: 'require', label: 'Encrypt without verification' }, disable]
     : [verify, disable]
 })
-const postgresTlsChanged = computed(() => typeId.value === 'postgres' && !!activeCredential.value
+const editableTls = computed(() => typeId.value === 'postgres' || typeId.value === 'mqtt')
+const tlsChanged = computed(() => editableTls.value && !!activeCredential.value
   && (values.value.tls || 'verify-full') !== (activeCredential.value.publicMeta.tls || 'verify-full'))
+const tlsNeedsPassword = computed(() => tlsChanged.value && (
+  typeId.value === 'postgres' || activeCredential.value?.secretStorage !== CredentialSecretStorage.NONE
+  || !!values.value.username?.trim() || sources.value.password === 'external' || sources.value.password === 'managed'
+))
 const tokenAuthMethods = [
   { value: 'post', label: 'POST body (default)' },
   { value: 'basic', label: 'HTTP Basic header' },
@@ -160,6 +165,7 @@ const serviceUrlChanged = computed(() => {
 
 function required(field: CredentialField) {
   const saved = activeCredential.value
+  if (field.name === 'password' && tlsNeedsPassword.value) return true
   if (sources.value[field.name] === 'external' || sources.value[field.name] === 'managed') return true
   if (saved?.managedFields[field.name] || saved?.externalFields[field.name]) return true
   return field.required && (!field.secret || !saved || replacingSecrets.value || !!serviceUrlChanged.value)
@@ -447,12 +453,12 @@ async function copyRedirectUri() {
 
 function buildDraftPayload() {
   const credential = activeCredential.value
-  if (postgresTlsChanged.value && (sources.value.password === 'external' || sources.value.password === 'managed' || !values.value.password)) {
-    throw new Error('Re-enter the password in Wormation to change PostgreSQL TLS mode.')
+  if (tlsNeedsPassword.value && (sources.value.password === 'external' || sources.value.password === 'managed' || !values.value.password)) {
+    throw new Error('Choose Stored in Wormation and re-enter the password to change TLS mode.')
   }
   const fields = Object.fromEntries(editableFields.value.flatMap((field) => {
     if (usingOAuthApp.value && (field.name === 'clientId' || field.name === 'clientSecret')) return []
-    if (credential && fixedFields.has(field.name) && !(field.name === 'tls' && postgresTlsChanged.value)
+    if (credential && fixedFields.has(field.name) && !(field.name === 'tls' && tlsChanged.value)
       && !(field.name === 'origin' && serviceUrlChanged.value)) return []
     if (sources.value[field.name] === 'external' || sources.value[field.name] === 'managed') return []
     const value = values.value[field.name]
@@ -1013,7 +1019,7 @@ async function submit() {
             :id="`credential-${field.name}`"
             :model-value="values.tls || defaultTlsMode"
             :options="tlsModes"
-            :disabled="!!activeCredential && typeId !== 'postgres'"
+            :disabled="!!activeCredential && !editableTls"
             @update:model-value="setFieldValue(field.name, $event || defaultTlsMode)"
           />
           <SimpleSelect
@@ -1060,7 +1066,7 @@ async function submit() {
             :autocomplete="field.secret ? 'new-password' : 'off'"
             :required="required(field) && !(selected?.pluginPackage && field.defaultValue && values[field.name] === undefined)"
             :disabled="(!!activeCredential && fixedFields.has(field.name) && !(field.name === 'origin' && selected?.pluginPackage)) || (lockBaseUrl && field.name === 'baseUrl')"
-            :placeholder="field.secret && serviceUrlChanged ? 'Re-enter the secret to change the Service URL' : field.placeholder ? field.placeholder : field.name === 'origin' && selected?.pluginAnyHost ? 'https://api.example.com' : field.name === 'origin' && selected?.pluginHosts.length ? `https://${selected.pluginHosts[0]}` : field.name === 'password' && postgresTlsChanged ? 'Re-enter password to change TLS mode' : activeCredential && field.secret && !replacingSecrets ? 'Leave blank to keep current value' : field.defaultValue || undefined"
+            :placeholder="field.secret && serviceUrlChanged ? 'Re-enter the secret to change the Service URL' : field.placeholder ? field.placeholder : field.name === 'origin' && selected?.pluginAnyHost ? 'https://api.example.com' : field.name === 'origin' && selected?.pluginHosts.length ? `https://${selected.pluginHosts[0]}` : field.name === 'password' && tlsNeedsPassword ? 'Re-enter password to change TLS mode' : activeCredential && field.secret && !replacingSecrets ? 'Leave blank to keep current value' : field.defaultValue || undefined"
             @update:model-value="setFieldValue(field.name, String($event))"
           />
           <span
@@ -1070,10 +1076,10 @@ async function submit() {
             To change the Service URL, enter the secrets again.
           </span>
           <span
-            v-if="field.name === 'tls' && postgresTlsChanged"
+            v-if="field.name === 'tls' && tlsNeedsPassword"
             class="text-xs font-normal text-muted-foreground"
           >
-            Re-enter the password in Wormation before testing or saving this change.
+            Choose Stored in Wormation and re-enter the password before testing or saving this change.
           </span>
           <span
             v-if="field.name === 'fingerprint' && !values[field.name]"
@@ -1092,7 +1098,7 @@ async function submit() {
             v-else-if="field.name === 'tls' && typeId === 'mqtt'"
             class="text-xs font-normal text-muted-foreground"
           >
-            Verified TLS is the default even on port 1883. For a plain TCP listener, choose Disable TLS when creating the credential.
+            {{ values.tls === 'disable' ? 'Passwords and messages travel unencrypted. Use only on a trusted network.' : 'Verified TLS is the default even on port 1883. For a plain TCP listener, choose Disable TLS.' }}
           </span>
         </FormFieldRow>
 

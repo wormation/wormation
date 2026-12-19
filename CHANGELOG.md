@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Fixed
+
+- You can change TLS mode on a saved MQTT credential without relinking flows.
+  Password-protected connections require the password again before testing or saving.
+
 ## [0.47.0] - 2026-12-19
 
 ### Changed
