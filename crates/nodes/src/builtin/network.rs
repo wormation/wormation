@@ -466,7 +466,13 @@ impl Node for Diagnostics {
                 _=ctx.cancellation.cancelled()=>return Err(error("network check cancelled")),
                 result=self.run(&c,&g)=>result.map_err(error)?,
             };
-            item["network"] = json!({"operation":ctx.config.get("operation").cloned().unwrap_or(json!("dns")),"target":g.host,"ok":status=="success","status":status,"checkedAt":at,"durationMs":start.elapsed().as_millis() as u64,"details":details});
+            item["operation"] = ctx.config.get("operation").cloned().unwrap_or(json!("dns"));
+            item["target"] = json!(g.host);
+            item["ok"] = json!(status == "success");
+            item["status"] = json!(status);
+            item["checkedAt"] = json!(at);
+            item["durationMs"] = json!(start.elapsed().as_millis() as u64);
+            item["details"] = details;
             sources.record(MAIN, (0, i), None);
         }
         ctx.record_sources(sources);

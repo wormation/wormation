@@ -69,7 +69,8 @@ async fn public_checks_filter_every_address_and_respect_exceptions() {
             .unwrap(),
         MAIN,
     );
-    assert_eq!(output[0]["network"]["status"], "refused");
+    assert_eq!(output[0]["status"], "refused");
+    assert!(output[0].get("network").is_none());
     let p = NetworkPolicy::parse(
         r#"{"mode":"public","targets":[{"host":"localhost","operation":"tcp","port":443}]}"#,
     )
@@ -84,7 +85,7 @@ async fn preflight_policy_and_order() {
     let number = tcp.local_addr().unwrap().port();
     let mut n = node(json!({"targets":[{"host":"127.0.0.1","operation":"tcp","port":number}]}));
     let cfg = json!({"operation":"tcp","target":"{{ $json.host }}","port":number});
-    let allowed = json!({"host":"127.0.0.1","network":"old","key":1});
+    let allowed = json!({"host":"127.0.0.1","status":"old","key":1});
     for bad in [
         "https://service.test",
         "service.test:80",
@@ -118,16 +119,17 @@ async fn preflight_policy_and_order() {
     );
     for (i, item) in items.iter().enumerate() {
         assert_eq!(item["key"], i + 1);
-        assert_eq!(item["network"]["details"]["open"], true);
-        assert!(item["network"]["durationMs"].is_u64())
+        assert_eq!(item["details"]["open"], true);
+        assert!(item["durationMs"].is_u64());
+        assert_eq!(item["status"], "success")
     }
     drop(tcp);
     let closed = port(
         n.execute(ctx(&cfg, vec![allowed.clone()])).await.unwrap(),
         MAIN,
     );
-    assert_eq!(closed[0]["network"]["details"]["open"], false);
-    assert_eq!(closed[0]["network"]["status"], "refused");
+    assert_eq!(closed[0]["details"]["open"], false);
+    assert_eq!(closed[0]["status"], "refused");
     n.restrict = true;
     assert!(n.execute(ctx(&cfg, vec![allowed])).await.is_err());
     assert!(
@@ -152,9 +154,9 @@ async fn tcp_socket_timeout_is_not_unreachable() {
     });
     let cfg = json!({"operation":"tcp","target":"127.0.0.1","port":443});
     let output = port(n.execute(ctx(&cfg, vec![json!({})])).await.unwrap(), MAIN);
-    assert_eq!(output[0]["network"]["status"], "timeout");
-    assert_eq!(output[0]["network"]["ok"], false);
-    assert_eq!(output[0]["network"]["details"], json!({"open":null}));
+    assert_eq!(output[0]["status"], "timeout");
+    assert_eq!(output[0]["ok"], false);
+    assert_eq!(output[0]["details"], json!({"open":null}));
 }
 
 #[tokio::test(start_paused = true)]
@@ -163,7 +165,7 @@ async fn tcp_deadline_expires_during_connect() {
     n.connect_override = Some(|_| Box::pin(std::future::pending()));
     let cfg = json!({"operation":"tcp","target":"127.0.0.1","port":443,"timeout":2});
     let output = port(n.execute(ctx(&cfg, vec![json!({})])).await.unwrap(), MAIN);
-    let result = &output[0]["network"];
+    let result = &output[0];
     assert_eq!(result["status"], "timeout");
     assert_eq!(result["ok"], false);
     assert_eq!(result["details"], json!({"open":null}));
@@ -199,10 +201,7 @@ async fn public_dns_rejects_mixed_answers() {
         if mixed {
             assert!(matches!(result, Err(NodeError::Execution(message)) if message == DENIED));
         } else {
-            assert_eq!(
-                port(result.unwrap(), MAIN)[0]["network"]["status"],
-                "success"
-            );
+            assert_eq!(port(result.unwrap(), MAIN)[0]["status"], "success");
         }
     }
 }
@@ -244,10 +243,10 @@ async fn dns_answers_timeout_and_cancellation() {
             continue;
         }
         let output = port(result.unwrap(), MAIN);
-        assert_eq!(output[0]["network"]["status"], status);
+        assert_eq!(output[0]["status"], status);
         if status == "success" {
             assert_eq!(
-                output[0]["network"]["details"]["records"][0],
+                output[0]["details"]["records"][0],
                 json!({"value":"mx.example.test","ttl":60,"preference":5})
             )
         }
@@ -264,7 +263,7 @@ async fn dns_answers_timeout_and_cancellation() {
     });
     assert!(result.is_err());
     let result = port(n.execute(ctx(&cfg, vec![json!({})])).await.unwrap(), MAIN);
-    assert_eq!(result[0]["network"]["status"], "timeout");
+    assert_eq!(result[0]["status"], "timeout");
 }
 
 #[tokio::test]

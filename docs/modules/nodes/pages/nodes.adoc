@@ -988,8 +988,8 @@ Only Ping and TCP accept IP literals. The timeout covers resolution and the
 check (1–15 seconds, default 5). A worker runs at most eight checks concurrently.
 One execution accepts up to ten items, in order, and bounds replies to 64 KiB.
 
-The node preserves input fields and replaces `network`. Branch on `network.ok`
-or `network.status`. Only `success` sets `ok` to true. Each item includes
+The node preserves input fields and adds the check result directly to each item.
+Branch on `ok` or `status`. Only `success` sets `ok` to true. Each item includes
 `operation`, `target`, UTC `checkedAt`, `durationMs` and `details`.
 
 * *DNS lookup* returns `recordType` and up to 50 `records` with `value`,
@@ -1003,7 +1003,7 @@ or `network.status`. Only `success` sets `ok` to true. Each item includes
   or WHOIS fallback. Results include `domain`, `registrar`, `statuses`,
   `registeredAt` and `expiresAt`; missing dates are null. A 404 is `not_found`.
 * *SSL/TLS check* validates trust and hostname with SNI (default port 443).
-  Check `network.details.expiresSoon` even on success. The window defaults
+  Check `details.expiresSoon` even on success. The window defaults
   to 30 days (0–365). Results include `valid`, `issuer`, `notBefore`,
   `notAfter` and `daysRemaining`. Invalid certificates fail verification
   with `invalid_certificate`, without an insecure retry.

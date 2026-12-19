@@ -13,8 +13,8 @@
         {"id":"tls","type":"core.network","behaviorVersion":1,"name":"Check tls","position":{"x":260,"y":0},"config":{"operation":"tls","target":"localhost","port":18475}},
         {"id":"tcp","type":"core.network","behaviorVersion":1,"name":"Check tcp","position":{"x":260,"y":150},"config":{"operation":"tcp","target":"127.0.0.1","port":18475}},
         {"id":"rdap","type":"core.network","behaviorVersion":1,"name":"Check rdap","position":{"x":260,"y":300},"config":{"operation":"rdap","target":"example.test"}},
-        {"id":"expires","type":"core.if","name":"Expiring soon?","position":{"x":520,"y":0},"config":{"conditions":{"conditions":[{"left":"{{ $json.network.details.expiresSoon }}","operator":"isTrue"}]}}},
-        {"id":"refused","type":"core.if","name":"Explicit refusal?","position":{"x":520,"y":160},"config":{"conditions":{"conditions":[{"left":"{{ $json.network.status }}","operator":"equals","right":"refused"}]}}},
+        {"id":"expires","type":"core.if","name":"Expiring soon?","position":{"x":520,"y":0},"config":{"conditions":{"conditions":[{"left":"{{ $json.details.expiresSoon }}","operator":"isTrue"}]}}},
+        {"id":"refused","type":"core.if","name":"Explicit refusal?","position":{"x":520,"y":160},"config":{"conditions":{"conditions":[{"left":"{{ $json.status }}","operator":"equals","right":"refused"}]}}},
         {"id":"renew","type":"core.noop","name":"Review renewal","position":{"x":780,"y":0},"config":{}},
         {"id":"closed","type":"core.noop","name":"Confirmed closed","position":{"x":780,"y":160},"config":{}}
       ],

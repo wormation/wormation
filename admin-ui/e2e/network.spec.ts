@@ -91,12 +91,12 @@ test('save, reopen and run approved Network Diagnostics v1 checks', async ({ pag
       const items: unknown = JSON.parse(itemsJson)
       // Some hosts silently drop even local ICMP echo. A missing reply is data.
       if (id === 'ping' && itemsJson.includes('"timeout"')) {
-        expect(items).toMatchObject([{ network: { operation: id, status: 'timeout', ok: false, details: { reachable: false } } }])
+        expect(items).toMatchObject([{ operation: id, status: 'timeout', ok: false, details: { reachable: false } }])
       } else {
-        expect(items).toMatchObject([{ network: { operation: id, status: 'success', ok: true } }])
+        expect(items).toMatchObject([{ operation: id, status: 'success', ok: true }])
       }
-      if (id === 'dns') expect(items).toMatchObject([{ network: { details: { recordType: 'AAAA', records: [{ value: '::1' }] } } }])
-      if (id === 'tls') expect(items).toMatchObject([{ network: { details: { expiresSoon: false } } }])
+      if (id === 'dns') expect(items).toMatchObject([{ details: { recordType: 'AAAA', records: [{ value: '::1' }] } }])
+      if (id === 'tls') expect(items).toMatchObject([{ details: { expiresSoon: false } }])
     }
   } finally {
     dns.close()

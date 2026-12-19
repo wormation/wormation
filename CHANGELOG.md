@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- Network Diagnostics adds `operation`, `target`, `ok`, `status`, `checkedAt`, `durationMs` and `details` directly to each item instead of nesting them under `network`.
+
 ## [0.49.0] - 2026-12-19
 
 ### Added
