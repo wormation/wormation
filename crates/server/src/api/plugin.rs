@@ -19,6 +19,7 @@ pub struct PluginApi(AppState);
 async fn require_protected_workers(
     pool: &wormation_db::PgPool,
     scoped: bool,
+    signing: bool,
 ) -> Result<(), Status> {
     use wormation_db::workers;
     if !workers::supports(pool, workers::PROTECTED_HTTP)
@@ -26,6 +27,10 @@ async fn require_protected_workers(
         .map_err(db_err)?
         || (scoped
             && !workers::supports(pool, workers::PROTECTED_FORGEJO)
+                .await
+                .map_err(db_err)?)
+        || (signing
+            && !workers::supports(pool, workers::FORGEJO_SIGNING)
                 .await
                 .map_err(db_err)?)
     {
@@ -590,7 +595,12 @@ impl PluginService for PluginApi {
                 "Action does not match the installed kind",
             ));
         }
-        require_protected_workers(&self.0.pool, profile.is_array()).await?;
+        require_protected_workers(
+            &self.0.pool,
+            profile.is_array(),
+            input.action.starts_with("activitypub"),
+        )
+        .await?;
         let t = input
             .target
             .ok_or_else(|| Status::invalid_argument("Choose a concrete target"))?;
@@ -1650,7 +1660,11 @@ impl PluginService for PluginApi {
                     .iter()
                     .any(|op| op.approved && op.operation.starts_with("protected-"))
             {
-                require_protected_workers(&self.0.pool, scoped).await?;
+                let signing = version
+                    .operation_requests
+                    .values()
+                    .any(|ops| ops.contains(wormation_plugin_host::protected::SIGN));
+                require_protected_workers(&self.0.pool, scoped, signing).await?;
             }
         }
         let mut grants = plugins::Operations::new();

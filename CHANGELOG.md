@@ -10,7 +10,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Protected Forgejo actions now support scoped runner enrollment, administrator
   issuance, confidential OAuth clients, account and organization secrets,
-  passwords, hooks and transfers.
+  passwords, hooks, transfers, GPG verification and time-limited job reads.
+  A separate grant enables worker-signed Forgejo federation requests.
   Separate read grants return selected metadata and omit credential fragments.
 
 - Forgejo draft upgrades infer the resource for legacy operations and preserve

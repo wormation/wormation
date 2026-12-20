@@ -706,8 +706,9 @@ async function reloadPlugins(removed: boolean) {
               <span v-else-if="op.operation === 'protected-input'">Send a bound secret to an approved target</span>
               <span v-else-if="op.operation === 'protected-forgejo-v2'">Allow scoped Forgejo actions on upgraded workers</span>
               <span v-else-if="op.operation === 'protected-read'">Read approved public fields without returning secret data</span>
+              <span v-else-if="op.operation === 'protected-forgejo-sign'">Sign approved federation requests as a dedicated Forgejo actor</span>
               <span v-else-if="op.operation === 'protected-capture'">Seal a newly issued token into an empty destination</span>
-              <span v-else-if="op.operation === 'protected-consume'">Use an issued credential for the approved account check or runner declaration</span>
+              <span v-else-if="op.operation === 'protected-consume'">Use a sealed credential for the approved verification or runner operation</span>
               <span v-else-if="op.operation.startsWith('lookup:repositories:')">Search Forgejo repositories · GET /api/v1/repos/search → data[].full_name</span>
               <span v-else-if="op.operation.startsWith('lookup:branches:')">Read Forgejo branches · GET /api/v1/repos/{owner}/{repo}/branches → name</span>
               <span v-else-if="op.operation.startsWith('lookup:labels:') || op.operation.startsWith('lookup:labelIds:')">Read Forgejo labels · GET /api/v1/repos/{owner}/{repo}/labels → {{ op.operation.startsWith('lookup:labels:') ? 'name' : 'name and ID' }}</span>

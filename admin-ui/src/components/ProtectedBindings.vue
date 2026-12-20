@@ -48,6 +48,9 @@ const action = computed(() => profile.value?.action ?? '')
 const matches = (pattern: RegExp) => computed(() => pattern.test(action.value))
 const needsInput = matches(/Secret$|^exchange$|(?:Create|Edit)(?:Git)?Hook$|^admin(?:Create|Edit)User$|^repo(?:AddPushMirror|Migrate)$|^userVerifyGPGKey$/)
 const gpg = matches(/^(getVerificationToken|userVerifyGPGKey)$/)
+const federation = matches(/^activitypub/)
+const subject = matches(/^activitypub(Person|Repository)/)
+const activity = matches(/^activitypubPersonActivity/)
 const runner = matches(/^declare/)
 const usesRepo = matches(/^repo|Repo(?:Secret|Runner)$/)
 const usesOrg = matches(/^org|Org(?:Secret|Runner)$/)
@@ -60,12 +63,17 @@ const capture = matches(/^register|^enroll|RegistrationToken$|^exchange$|^userCr
 const authType = computed(() => {
   if (['userCreateToken', 'userGetTokens', 'exchange'].includes(action.value)) return 'httpBasic'
   if (runner.value) return 'forgejoRunner'
+  if (federation.value) return 'forgejoActor'
   if (action.value === 'getActionsRun') return 'forgejoJob'
   if (action.value === 'verifyOAuthClient') return 'forgejoOAuthClient'
   if (action.value.startsWith('enroll')) return 'forgejoRegistration'
   return 'forgejoApi'
 })
 const effect = computed(() => {
+  if (action.value === 'activitypubPersonInbox') return 'Sign a Follow request as the selected actor and send it to this user.'
+  if (action.value === 'activitypubRepositoryInbox') return 'Sign a Like request as the selected actor to star this repository.'
+  if (action.value === 'activitypubInstanceActorInbox') return 'Sign an Announce request for the receiving instance actor. Forgejo acknowledges it without further action.'
+  if (federation.value) return 'Sign this read as the selected actor. Return public identifiers only.'
   if (action.value === 'getActionsRun') return 'Read only the current run ID. Access expires 15 minutes after the connection was created.'
   if (action.value === 'getVerificationToken') return 'Seal the current challenge for this account and key ID. Sign the challenge separately outside Wormation.'
   if (action.value === 'userVerifyGPGKey') return 'Compare the protected proof with the sealed challenge and submit the detached signature to Forgejo.'
@@ -239,6 +247,22 @@ async function retire(binding: ProtectedBinding) {
             v-model="baseUrl"
             required
             placeholder="https://git.example/forge"
+          /></label>
+          <label v-if="federation">Signing actor URL<Input
+            v-model="endpoint"
+            type="url"
+            required
+            placeholder="https://sender.example/api/v1/activitypub/user-id/1"
+          /></label>
+          <label v-if="subject">{{ action.startsWith('activitypubPerson') ? 'Receiving user ID' : 'Receiving repository ID' }}<Input
+            v-model="account"
+            required
+            pattern="[1-9][0-9]*"
+          /></label>
+          <label v-if="activity">Activity ID<Input
+            v-model="name"
+            required
+            pattern="[1-9][0-9]*"
           /></label>
           <template v-if="usesRepo || usesOrg">
             <label>{{ usesOrg ? 'Organization' : 'Owner' }}<Input

@@ -193,7 +193,7 @@ pub async fn load_sealed(
         "SELECT ",
         meta_columns!(),
         ", sealed_fields FROM credentials WHERE tenant_id = $1 AND id = $2
-         AND (protected_only OR type IN ('protectedValue','forgejoJob')) = $3"
+         AND (protected_only OR type IN ('protectedValue','forgejoJob','forgejoActor')) = $3"
     ))
     .bind(address.tenant)
     .bind(address.credential)

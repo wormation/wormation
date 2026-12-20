@@ -187,6 +187,7 @@ impl Policy {
             protected::CAPTURE,
             protected::CONSUME,
             protected::READ,
+            protected::SIGN,
         ]
         .iter()
         .any(|op| self.requires.contains(*op))
@@ -205,6 +206,7 @@ impl Policy {
                     | protected::CONSUME
                     | protected::SCOPED
                     | protected::READ
+                    | protected::SIGN
                     | super::transfer::FORM
                     | super::transfer::RAW
                     | "binary-download"

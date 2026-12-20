@@ -209,6 +209,16 @@ also requires its own input, capture, consume or `protected-read` grant.
   connection and the same key ID to `userVerifyGPGKey`. The worker compares
   the challenge before sending the detached signature and key ID. Forgejo
   verifies the signature. A changed challenge requires a fresh capture.
+* For federation, grant `protected-forgejo-sign` separately. Approve both
+  the receiving server and the actor's server. Use a dedicated `forgejoActor`
+  with the receiver's HTTPS root, the actor's HTTPS user URL ending in
+  `/api/v1/activitypub/user-id/<id>` and an RSA key (base64 PKCS#8 DER)
+  matching the actor's published `#main-key`. Verify ownership first.
+  Bind the same actor URL and the receiving repository, user or activity ID.
+  Reads return only public identifiers and types. The worker signs the
+  exact GET or the fixed Announce, Like or Follow POST using RSA-SHA256.
+  Forgejo 17.0.4 serves both instance and repository outboxes via GET.
+  Upgrade all workers to `host:forgejo-signing-v1` before activation.
 
 The worker records dispatch before sending. While a request runs, the
 binding shows *uncertain*. Refresh after completion. For a lost reply,

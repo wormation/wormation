@@ -8,6 +8,7 @@ pub const PLUGIN_CREDENTIALS: &str = "host:plugin-credentials-v1";
 pub const PLUGIN_REUSE: &str = "host:plugin-credential-reuse-v1";
 pub const PROTECTED_HTTP: &str = "host:protected-http-v1";
 pub const PROTECTED_FORGEJO: &str = "host:protected-forgejo-v2";
+pub const FORGEJO_SIGNING: &str = "host:forgejo-signing-v1";
 
 /// Both dispatch backends may assign a run to any live worker.
 pub async fn supports_plugin_credentials(pool: &PgPool) -> Result<bool> {

@@ -296,6 +296,86 @@ impl Network {
 }
 
 impl Prepared {
+    /// Only called after a closed federation profile has reconstructed and
+    /// matched the target, actor and body. Never available through WIT.
+    pub(super) fn sign_forgejo(&mut self, auth: &Resolved) -> Result<()> {
+        use super::protected::DENIED;
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use ring::{
+            rand::SystemRandom,
+            signature::{RSA_PKCS1_SHA256, RsaKeyPair},
+        };
+        use sha2::{Digest, Sha256};
+        use zeroize::Zeroizing;
+        let req = &mut self.request;
+        let url = req.url();
+        ensure!(
+            auth.kind == "forgejoActor"
+                && url.scheme() == "https"
+                && url.query().is_none()
+                && url.path().contains("/api/v1/activitypub/")
+                && matches!(*req.method(), Method::GET | Method::POST),
+            DENIED
+        );
+        let actor = auth
+            .public
+            .get("actor")
+            .ok_or_else(|| anyhow::anyhow!(DENIED))?;
+        let encoded = auth
+            .secrets
+            .get("privateKey")
+            .ok_or_else(|| anyhow::anyhow!(DENIED))?;
+        let der = Zeroizing::new(
+            STANDARD
+                .decode(encoded)
+                .map_err(|_| anyhow::anyhow!(DENIED))?,
+        );
+        let key = RsaKeyPair::from_pkcs8(&der).map_err(|_| anyhow::anyhow!(DENIED))?;
+        let host = url
+            .origin()
+            .ascii_serialization()
+            .trim_start_matches("https://")
+            .to_owned();
+        let date = chrono::Utc::now()
+            .format("%a, %d %b %Y %H:%M:%S GMT")
+            .to_string();
+        let mut message = format!(
+            "(request-target): {} {}\ndate: {date}\nhost: {host}",
+            req.method().as_str().to_ascii_lowercase(),
+            url.path()
+        );
+        let mut names = "(request-target) date host";
+        if req.method() == Method::POST {
+            let body = req
+                .body()
+                .and_then(reqwest::Body::as_bytes)
+                .ok_or_else(|| anyhow::anyhow!(DENIED))?;
+            let digest = format!("SHA-256={}", STANDARD.encode(Sha256::digest(body)));
+            message.push_str(&format!("\ndigest: {digest}"));
+            names = "(request-target) date host digest";
+            req.headers_mut().insert("digest", digest.parse()?);
+        }
+        let mut sig = Zeroizing::new(vec![0; key.public().modulus_len()]);
+        key.sign(
+            &RSA_PKCS1_SHA256,
+            &SystemRandom::new(),
+            message.as_bytes(),
+            &mut sig,
+        )
+        .map_err(|_| anyhow::anyhow!(DENIED))?;
+        let mut signature = Zeroizing::new(format!(
+            "keyId=\"{actor}#main-key\",algorithm=\"rsa-sha256\",headers=\"{names}\",signature=\""
+        ));
+        STANDARD.encode_string(&*sig, &mut signature);
+        signature.push('"');
+        let mut header = header::HeaderValue::from_str(&signature)?;
+        header.set_sensitive(true);
+        req.headers_mut().insert("signature", header);
+        req.headers_mut().insert(header::DATE, date.parse()?);
+        req.headers_mut().insert(header::HOST, host.parse()?);
+        Ok(())
+    }
+
     pub(super) fn runner(&mut self, auth: &Resolved) -> Result<()> {
         ensure!(
             auth.kind == "forgejoRunner"

@@ -2,6 +2,8 @@
 use super::*;
 use Op::*;
 use Scope::*;
+mod federation;
+use federation::Route;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scope {
@@ -40,6 +42,7 @@ enum Op {
     Job,
     Challenge,
     VerifyKey,
+    Federation(Route),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,6 +54,7 @@ pub(crate) struct Profile {
 impl Profile {
     pub fn parse(name: &str) -> Option<Self> {
         let (scope, op) = match name {
+            n if n.starts_with("activitypub") => (User, Federation(Route::parse(n)?)),
             "getActionsRun" => (User, Job),
             "getVerificationToken" => (User, Challenge),
             "userVerifyGPGKey" => (User, VerifyKey),
@@ -109,6 +113,7 @@ impl Profile {
 
     pub fn auth(self) -> &'static str {
         match (self.scope, self.op) {
+            (_, Federation(_)) => "forgejoActor",
             (_, Job) => "forgejoJob",
             (User, Tokens) => "httpBasic",
             (_, Declare) => "forgejoRunner",
@@ -139,6 +144,13 @@ impl Profile {
             Job => "job",
             Challenge => "challenge",
             VerifyKey => "proof",
+            Federation(route) => {
+                if route.read() {
+                    "actorRead"
+                } else {
+                    "inbox"
+                }
+            }
         }
     }
     pub fn input(self) -> bool {
@@ -169,10 +181,22 @@ impl Profile {
         )
     }
     pub fn read(self) -> bool {
+        if let Federation(route) = self.op {
+            return route.read();
+        }
         matches!(
             self.op,
             Tokens | Hooks | Hook | GitHooks | GitHook | Mirrors | Mirror | Job
         )
+    }
+    pub fn signing(self) -> bool {
+        matches!(self.op, Federation(_))
+    }
+    pub fn activity(self, t: &Target) -> Value {
+        match self.op {
+            Federation(route) => route.body(t),
+            _ => Value::Null,
+        }
     }
     pub fn consume(self) -> bool {
         matches!(self.op, Declare | Enroll | CheckClient | VerifyKey)
@@ -211,7 +235,13 @@ impl Profile {
     pub fn endpoint(self) -> bool {
         matches!(
             self.op,
-            CreateHook | EditHook | AddMirror | Migrate | CreateClient | UpdateClient
+            CreateHook
+                | EditHook
+                | AddMirror
+                | Migrate
+                | CreateClient
+                | UpdateClient
+                | Federation(_)
         )
     }
     fn scope_name(self) -> &'static str {
@@ -284,7 +314,9 @@ impl Profile {
             DENIED
         );
         ensure!(
-            if self.op == UpdateClient {
+            if self.signing() {
+                true
+            } else if self.op == UpdateClient {
                 account
                     .parse::<i64>()
                     .is_ok_and(|n| n > 0 && n.to_string() == *account)
@@ -365,6 +397,7 @@ impl Profile {
                 Issue | Register | Declare | Enroll | RegistrationToken | LegacyToken | Mirror
                 | CreateClient | UpdateClient | CheckClient => identifier(name),
                 Hook | EditHook => id(),
+                Federation(_) => true, // Validated with the concrete route.
                 Challenge | VerifyKey =>
                     name.len() == 16
                         && name
@@ -387,6 +420,7 @@ impl Profile {
             );
         }
         let (method, url, public) = match self.op {
+            Federation(route) => return route.request(t, meta, host),
             Job => ("GET", format!("{root}/actions/run"), Value::Null),
             Challenge => ("GET", format!("{scope}/gpg_key_token"), Value::Null),
             VerifyKey => (
@@ -539,6 +573,9 @@ struct Record {
 impl Profile {
     pub fn rows(self, t: &Target, status: u16, body: &[u8]) -> Result<Vec<Value>> {
         ensure!(status == 200, DENIED);
+        if let Federation(route) = self.op {
+            return route.rows(t, body);
+        }
         let many = matches!(self.op, Tokens | Hooks | GitHooks | Mirrors);
         let records: Vec<Record> = if many {
             serde_json::from_slice(body)?
@@ -608,6 +645,7 @@ impl Profile {
         body: &[u8],
     ) -> Result<(Value, Option<SecretFields>)> {
         match self.op {
+            Federation(route) => route.receipt(status, body),
             Secret => super::project(Action::UpdateRepoSecret, status, body, t),
             Register => super::project(Action::RegisterRepoRunner, status, body, t),
             Issue => super::project(Action::UserCreateToken, status, body, t),

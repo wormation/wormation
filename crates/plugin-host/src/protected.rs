@@ -19,6 +19,7 @@ pub const CAPTURE: &str = "protected-capture";
 pub const CONSUME: &str = "protected-consume";
 pub const SCOPED: &str = "protected-forgejo-v2";
 pub const READ: &str = "protected-read";
+pub const SIGN: &str = "protected-forgejo-sign";
 pub const DENIED: &str =
     "Protected request denied. Check the selected binding, target and permissions.";
 pub const UNCERTAIN: &str = "Protected write outcome unknown. Ask an administrator to check or revoke the remote effect and reconcile the binding before retrying.";
@@ -90,7 +91,13 @@ impl Action {
         }
     }
     pub(super) fn fields(self) -> &'static [CredentialField] {
-        if self.auth() == "forgejoJob" {
+        if self.auth() == "forgejoActor" {
+            &[CredentialField {
+                field: "credential",
+                types: &["forgejoActor"],
+                required: true,
+            }]
+        } else if self.auth() == "forgejoJob" {
             &[CredentialField {
                 field: "credential",
                 types: &["forgejoJob"],
@@ -131,6 +138,9 @@ impl Action {
     pub(super) fn requirements(self, requires: &mut BTreeSet<String>) {
         if let Self::Scoped(p) = self {
             requires.insert(SCOPED.into());
+            if p.signing() {
+                requires.insert(SIGN.into());
+            }
             if p.read() {
                 requires.insert(READ.into());
             }
@@ -623,6 +633,12 @@ pub(super) async fn dispatch(
         DENIED
     );
     let mut body = request.public;
+    let signing = matches!(action,Action::Scoped(p) if p.signing());
+    if let Action::Scoped(p) = action
+        && signing
+    {
+        body = p.activity(&target);
+    }
     if auth.kind == "forgejoJob" {
         ensure!(
             request.method == "GET"
@@ -731,8 +747,15 @@ pub(super) async fn dispatch(
         ));
         req.body = Some(b"token=wormation-validation".to_vec());
     } else if !body.is_null() {
-        req.headers
-            .push(("content-type".into(), "application/json".into()));
+        req.headers.push((
+            "content-type".into(),
+            if signing {
+                "application/activity+json"
+            } else {
+                "application/json"
+            }
+            .into(),
+        ));
         req.body = Some(serde_json::to_vec(&body)?);
     }
     let dispatch = db::Dispatch {
@@ -754,7 +777,7 @@ pub(super) async fn dispatch(
         .prepare(
             &allowed,
             req,
-            (!runner && !enroll && !check_client).then_some(&auth),
+            (!runner && !enroll && !check_client && !signing).then_some(&auth),
             None,
         )
         .map_err(anyhow::Error::msg)?;
@@ -766,6 +789,9 @@ pub(super) async fn dispatch(
     }
     if check_client {
         prepared.introspect(&auth)?;
+    }
+    if signing {
+        prepared.sign_forgejo(&auth)?;
     }
     let read = matches!(action,Action::Scoped(p) if p.read());
     if read {
@@ -795,6 +821,11 @@ pub(super) async fn dispatch(
                             m.trim() == "text/plain"
                         } else {
                             m.trim().eq_ignore_ascii_case("application/json")
+                                || (signing
+                                    && matches!(
+                                        m.trim(),
+                                        "application/activity+json" | "application/ld+json"
+                                    ))
                                 || (status == 201 && action.input() && m.trim() == "text/plain")
                         }),
                 DENIED

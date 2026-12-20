@@ -9225,6 +9225,7 @@ dependencies = [
  "http-body-util",
  "mime",
  "reqwest",
+ "ring",
  "roxmltree",
  "semver",
  "serde",
