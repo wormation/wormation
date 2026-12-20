@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Installed plugins can upload one input file as a named form part or a
+  raw POST body. Review each format under **Manage capabilities**. Existing
+  Google Drive uploads keep their current permission and wire format.
+
 ## [0.52.0] - 2026-12-20
 
 ### Added

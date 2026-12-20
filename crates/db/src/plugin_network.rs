@@ -93,7 +93,9 @@ pub async fn active_invocation<'e>(
            AND r.id=$3 AND r.attempts=$4 AND r.status='running' AND NOT r.cancel_requested
            AND $5=ANY(v.kinds) AND ($6::text IS NULL OR
              (jsonb_typeof(v.operation_grants -> $5::text)='array'
-              AND (v.operation_grants -> $5::text) ? $6))
+              AND (v.operation_grants -> $5::text) ? $6
+              AND ($6 NOT IN ('binary-upload-form-data','binary-upload-raw') OR
+                   (v.operation_grants -> $5::text) ? 'binary-upload')))
            FOR SHARE OF r,v)",
     )
     .bind(tenant)

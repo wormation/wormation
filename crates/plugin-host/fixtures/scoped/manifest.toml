@@ -10,7 +10,7 @@ requires = ["binary-download"]
 
 [execution."test.upload"]
 automatic_retry = false
-requires = ["binary-upload"]
+requires = ["binary-upload", "binary-upload-form-data", "binary-upload-raw"]
 
 [execution."test.notify"]
 automatic_retry = false

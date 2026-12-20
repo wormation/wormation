@@ -205,6 +205,8 @@ async fn installed_operations_use_the_claim_and_resume_once(pool: PgPool) {
         panic!()
     };
     assert_eq!(v.operation_requests.len(), 3);
+    let upload_kind = v.kinds.iter().find(|k| k.contains("test.upload")).unwrap();
+    assert_eq!(v.operation_requests[upload_kind].len(), 3);
     let recipe = v.credential_recipes.keys().next().unwrap();
     plugins::activate(
         &pool,
@@ -335,6 +337,46 @@ async fn installed_operations_use_the_claim_and_resume_once(pool: PgPool) {
     invoke("test.upload", file.clone(), json!({}))
         .await
         .unwrap();
+    let grants = async |attempt, operation| {
+        wormation_db::plugin_network::active_invocation(
+            &pool,
+            TENANT,
+            v.installation,
+            queue::Claim { attempt, ..claim },
+            upload_kind,
+            Some(operation),
+        )
+        .await
+        .unwrap()
+    };
+    assert!(grants(claim.attempt, "binary-upload-raw").await);
+    assert!(!grants(claim.attempt + 1, "binary-upload-raw").await);
+    for grant in [
+        "binary-upload",
+        "binary-upload-raw",
+        "binary-upload-form-data",
+    ] {
+        sqlx::query("UPDATE plugin_versions SET operation_grants=jsonb_set(operation_requests, ARRAY[$3::text], (operation_requests -> $3::text) - $4::text) WHERE tenant_id=$1 AND installation=$2")
+            .bind(TENANT).bind(v.installation).bind(upload_kind).bind(grant).execute(&pool).await.unwrap();
+        assert!(
+            !grants(
+                claim.attempt,
+                if grant == "binary-upload" {
+                    "binary-upload-raw"
+                } else {
+                    grant
+                }
+            )
+            .await
+        );
+        assert!(
+            invoke("test.upload", file.clone(), json!({"mode":"raw"}))
+                .await
+                .is_err()
+        );
+    }
+    sqlx::query("UPDATE plugin_versions SET operation_grants=operation_requests WHERE tenant_id=$1 AND installation=$2")
+        .bind(TENANT).bind(v.installation).execute(&pool).await.unwrap();
     let mut invalid = notify.clone();
     invalid["approvalNodeId"] = json!("start");
     assert!(invoke("test.notify", json!({}), invalid).await.is_err());

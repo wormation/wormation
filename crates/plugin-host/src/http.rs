@@ -160,6 +160,7 @@ impl Network {
             }
             builder = builder.header(name, value);
         }
+        let new_upload = upload.as_ref().is_some_and(|body| body.grant.is_some());
         if let Some(upload) = upload {
             builder = builder
                 .header(header::CONTENT_TYPE, upload.content_type)
@@ -188,7 +189,13 @@ impl Network {
         }
         let response = wormation_observability::http_client::execute(client, request, true)
             .await
-            .map_err(HttpOptions::plugin_error)?;
+            .map_err(|error| {
+                if new_upload {
+                    "upload outcome unknown; check destination before retrying".to_owned()
+                } else {
+                    HttpOptions::plugin_error(error)
+                }
+            })?;
         Ok((response, encoded))
     }
 

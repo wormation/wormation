@@ -695,6 +695,8 @@ async function reloadPlugins(removed: boolean) {
                 :value="index"
               >
               <span class="break-all">{{ op.operation }} · {{ op.kind }}</span>
+              <span v-if="op.operation === 'binary-upload-form-data'">Send one named file in a form</span>
+              <span v-else-if="op.operation === 'binary-upload-raw'">Send the file as the entire request body</span>
             </label>
           </fieldset>
           <label

@@ -189,6 +189,8 @@ impl Policy {
             matches!(
                 *op,
                 "binary-upload"
+                    | super::transfer::FORM
+                    | super::transfer::RAW
                     | "binary-download"
                     | "approval"
                     | "http-alternative"
@@ -196,6 +198,28 @@ impl Policy {
             ) || FORGES.iter().any(|f| f.operation == *op)
         })
     }
+}
+
+fn upload_requirements(schema: &Value, requires: &mut BTreeSet<String>) -> anyhow::Result<()> {
+    let Some(formats) = schema.get("uploadFormats") else {
+        return Ok(());
+    };
+    let Some(formats) = formats.as_array() else {
+        anyhow::bail!("uploadFormats must be an array")
+    };
+    ensure!(
+        requires.contains("binary-upload") && !formats.is_empty(),
+        "uploadFormats needs binary-upload and at least one format"
+    );
+    for format in formats {
+        let grant = match format.as_str() {
+            Some("form-data") => super::transfer::FORM,
+            Some("raw") => super::transfer::RAW,
+            _ => anyhow::bail!("unknown upload format"),
+        };
+        ensure!(requires.insert(grant.into()), "duplicate upload format");
+    }
+    Ok(())
 }
 
 fn forge_requirement(schema: &Value, requires: &mut BTreeSet<String>) -> anyhow::Result<()> {
@@ -259,6 +283,7 @@ pub(super) fn descriptors(
         // The manifest must match this component opt-in exactly. Older
         // adapters derive no such requirement and reject the package.
         let schema = serde_json::from_str::<Value>(&d.config_schema)?;
+        upload_requirements(&schema, &mut requires)?;
         if schema["requiredHttpCredential"] == true {
             ensure!(
                 requires.contains("http"),
@@ -547,11 +572,12 @@ impl host::Host for Call {
         let id = binary_id
             .parse::<Uuid>()
             .map_err(|_| "invalid binary reference")?;
-        if self
-            .require("binary-upload")?
-            .files
-            .get(&(origin.port, origin.index))
-            != Some(&id)
+        if origin.port != "main"
+            || self
+                .require("binary-upload")?
+                .files
+                .get(&(origin.port, origin.index))
+                != Some(&id)
         {
             return Err("upload requires the selected input item's binary reference".into());
         }
@@ -616,10 +642,20 @@ impl Call {
             || req.body.is_some()
             || (upload.is_some()
                 && (req.method != "POST"
-                    || req
-                        .headers
-                        .iter()
-                        .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))))
+                    || req.headers.iter().any(|(name, _)| {
+                        matches!(
+                            name.to_ascii_lowercase().as_str(),
+                            "content-type"
+                                | "content-disposition"
+                                | "content-encoding"
+                                | "content-range"
+                                | "content-length"
+                                | "transfer-encoding"
+                                | "trailer"
+                                | "te"
+                                | "expect"
+                        )
+                    })))
             || (upload.is_none() && (req.method != "GET" || req.max_response_bytes == 0))
         {
             return Err("invalid binary transfer or request limit reached".into());
@@ -629,7 +665,7 @@ impl Call {
             .deadline
             .saturating_duration_since(Instant::now())
             .min(Duration::from_millis(req.timeout_ms.into()));
-        let pending = &mut self.extended.as_mut().unwrap().pending;
+        let execution = self.extended.as_mut().unwrap();
         let transfer = async {
             let run = access.authorize(Some(operation)).await?;
             let body = match upload {
@@ -638,7 +674,11 @@ impl Call {
                 ),
                 None => None,
             };
-            let (network, hosts) = access.refresh(hosts, Some(operation)).await?;
+            let grant = body.as_ref().and_then(|b| b.grant).unwrap_or(operation);
+            if !execution.policy.requires.contains(grant) {
+                return Err("undeclared upload format".into());
+            }
+            let (network, hosts) = access.refresh(hosts, Some(grant)).await?;
             let request = super::host::HttpRequest {
                 method: req.method,
                 url: req.url,
@@ -646,6 +686,13 @@ impl Call {
                 body: None,
             };
             let credential = credential.as_deref();
+            let upload_error = |error: String| {
+                if matches!(grant, super::transfer::FORM | super::transfer::RAW) {
+                    format!("upload outcome unknown; check destination before retrying: {error}")
+                } else {
+                    error
+                }
+            };
             let (response, encoded) = network.send(&hosts, request, credential, body).await?;
             if operation == "binary-upload" {
                 let reply = super::http::Network::read_response(
@@ -654,7 +701,8 @@ impl Call {
                     encoded,
                     Some(req.max_response_bytes.min(65536) as usize),
                 )
-                .await?;
+                .await
+                .map_err(upload_error)?;
                 return Ok(host::HttpResponse {
                     status: reply.status,
                     headers: reply.headers,
@@ -677,7 +725,8 @@ impl Call {
             if let Some(value) = encoded.as_ref() {
                 secrets.push(value.as_str())
             }
-            let reference = pending
+            let reference = execution
+                .pending
                 .download(
                     &access.pool,
                     access.tenant,
@@ -1094,6 +1143,28 @@ fn output(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn upload_formats_require_explicit_nonduplicated_opt_in() {
+        let schema = json!({"uploadFormats":["form-data","raw"]});
+        assert!(upload_requirements(&schema, &mut BTreeSet::new()).is_err());
+        let mut grants = BTreeSet::from(["binary-upload".to_owned()]);
+        for bad in [
+            json!(null),
+            json!([]),
+            json!("raw"),
+            json!(["raw", "raw"]),
+            json!(["file"]),
+        ] {
+            assert!(
+                upload_requirements(&json!({"uploadFormats":bad}), &mut grants.clone()).is_err()
+            );
+        }
+        upload_requirements(&json!({}), &mut grants).unwrap();
+        assert_eq!(grants.len(), 1);
+        upload_requirements(&schema, &mut grants).unwrap();
+        assert!(grants.contains("binary-upload-form-data") && grants.contains("binary-upload-raw"));
+    }
 
     #[test]
     fn forge_grants_are_explicit_and_never_union_providers() {

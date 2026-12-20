@@ -7,16 +7,133 @@ use wormation_db::{PgPool, Uuid, binary};
 use wormation_nodes::NodeResult;
 
 pub(super) struct Upload {
+    pub grant: Option<&'static str>,
     pub content_type: String,
     pub length: u64,
     pub body: reqwest::Body,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct Metadata {
-    media_type: String,
-    metadata: Value,
+#[serde(untagged, deny_unknown_fields, rename_all_fields = "camelCase")]
+enum Metadata {
+    Related {
+        media_type: String,
+        metadata: Value,
+    },
+    Form {
+        format: Form,
+        field: String,
+        filename: String,
+        media_type: String,
+    },
+    Raw {
+        format: Raw,
+        media_type: String,
+    },
+}
+
+// Separate shapes reject duplicate keys and mixed or null fields. Keep
+// the original untagged Drive contract independent of new format validation.
+#[derive(Deserialize)]
+enum Form {
+    #[serde(rename = "form-data")]
+    FormData,
+}
+
+#[derive(Deserialize)]
+enum Raw {
+    #[serde(rename = "raw")]
+    Raw,
+}
+
+pub(super) const FORM: &str = "binary-upload-form-data";
+pub(super) const RAW: &str = "binary-upload-raw";
+
+struct Framing {
+    grant: Option<&'static str>,
+    content_type: String,
+    prefix: String,
+    suffix: String,
+}
+
+fn framing(json: &str) -> Result<Framing, String> {
+    if json.len() > 65536 {
+        return Err("upload metadata too large".into());
+    }
+    let data: Metadata = serde_json::from_str(json).map_err(|_| "invalid multipart metadata")?;
+    let media = match &data {
+        Metadata::Related { media_type, .. }
+        | Metadata::Form { media_type, .. }
+        | Metadata::Raw { media_type, .. } => media_type,
+    };
+    if media.contains(char::is_control) {
+        return Err("invalid multipart metadata".into());
+    }
+    let mime: mime::Mime = media.parse().map_err(|_| "invalid upload media type")?;
+    if !matches!(data, Metadata::Related { .. })
+        && (mime.type_() == mime::STAR
+            || mime.subtype() == mime::STAR
+            || media.contains(',')
+            || mime.get_param("boundary").is_some())
+    {
+        return Err("invalid upload media type".into());
+    }
+    let boundary = format!("wormation-{}", Uuid::new_v4().simple());
+    let (grant, subtype, headers) = match data {
+        Metadata::Related { metadata, .. } => {
+            if !metadata.is_object() {
+                return Err("invalid multipart metadata".into());
+            }
+            (
+                None,
+                "related",
+                format!(
+                    "Content-Type: application/json; charset=UTF-8\r\n\r\n{metadata}\r\n--{boundary}"
+                ),
+            )
+        }
+        Metadata::Form {
+            format: Form::FormData,
+            field,
+            filename,
+            ..
+        } => {
+            if !(1..=64).contains(&field.len())
+                || !field
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+                || !(1..=255).contains(&filename.len())
+                || matches!(filename.as_str(), "." | "..")
+                || filename.contains(['"', '/', '\\'])
+                || filename.contains(char::is_control)
+            {
+                return Err("invalid upload field or filename".into());
+            }
+            (
+                Some(FORM),
+                "form-data",
+                format!(
+                    "Content-Disposition: form-data; name=\"{field}\"; filename=\"{filename}\""
+                ),
+            )
+        }
+        Metadata::Raw {
+            format: Raw::Raw, ..
+        } => {
+            return Ok(Framing {
+                grant: Some(RAW),
+                content_type: mime.to_string(),
+                prefix: String::new(),
+                suffix: String::new(),
+            });
+        }
+    };
+    Ok(Framing {
+        grant,
+        content_type: format!("multipart/{subtype}; boundary={boundary}"),
+        prefix: format!("--{boundary}\r\n{headers}\r\nContent-Type: {mime}\r\n\r\n"),
+        suffix: format!("\r\n--{boundary}--\r\n"),
+    })
 }
 
 pub(super) async fn upload(
@@ -26,19 +143,12 @@ pub(super) async fn upload(
     id: Uuid,
     json: &str,
 ) -> Result<Upload, String> {
-    if json.len() > 65536 {
-        return Err("upload metadata too large".into());
-    }
-    let Metadata {
-        media_type,
-        metadata,
-    } = serde_json::from_str(json).map_err(|_| "invalid multipart metadata")?;
-    if !metadata.is_object() || media_type.contains(char::is_control) {
-        return Err("invalid multipart metadata".into());
-    }
-    let mime: mime::Mime = media_type
-        .parse()
-        .map_err(|_| "invalid upload media type")?;
+    let Framing {
+        grant,
+        content_type,
+        prefix,
+        suffix,
+    } = framing(json)?;
     let size = binary::size_in_run(pool, tenant, run, id)
         .await
         .map_err(|_| "could not check binary reference")?
@@ -46,15 +156,10 @@ pub(super) async fn upload(
     if !(0..=5_000_000).contains(&size) {
         return Err("upload exceeds 5,000,000 bytes".into());
     }
-    let boundary = format!("wormation-{}", Uuid::new_v4().simple());
-    let prefix = format!(
-        "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{metadata}\r\n--{boundary}\r\nContent-Type: {mime}\r\n\r\n"
-    );
-    let suffix = format!("\r\n--{boundary}--\r\n");
     let length = size as u64 + prefix.len() as u64 + suffix.len() as u64;
     let pool = pool.clone();
     let stream = async_stream::stream! {
-        yield Ok::<_,std::io::Error>(Bytes::from(prefix));
+        if !prefix.is_empty() { yield Ok::<_,std::io::Error>(Bytes::from(prefix)); }
         let mut chunks=binary::chunks(&pool,tenant,id);
         let mut remaining=size;
         loop {
@@ -67,12 +172,13 @@ pub(super) async fn upload(
                 _ => { yield Err(std::io::Error::other("binary source interrupted"));return; }
             }
         }
-        yield Ok(Bytes::from(suffix));
+        if !suffix.is_empty() { yield Ok(Bytes::from(suffix)); }
     };
     Ok(Upload {
         body: reqwest::Body::wrap_stream(stream),
         length,
-        content_type: format!("multipart/related; boundary={boundary}"),
+        grant,
+        content_type,
     })
 }
 
@@ -197,6 +303,68 @@ fn reflected(tail: &mut Vec<u8>, bytes: &[u8], secrets: &[&str]) -> bool {
     }
     tail.drain(..tail.len().saturating_sub(max - 1));
     false
+}
+
+#[test]
+fn upload_metadata_is_unambiguous_and_bounded() {
+    use serde_json::json;
+    let form = json!({"format":"form-data","mediaType":"text/plain","field":"a_2-","filename":"Résumé 例.txt"});
+    let wire = framing(&form.to_string()).unwrap();
+    assert_eq!(wire.grant, Some(FORM));
+    assert!(
+        wire.prefix
+            .contains("name=\"a_2-\"; filename=\"Résumé 例.txt\"")
+    );
+    let raw = r#"{"format":"raw","mediaType":"application/octet-stream"}"#;
+    let wire = framing(raw).unwrap();
+    assert_eq!(wire.grant, Some(RAW));
+    assert!(wire.prefix.is_empty() && wire.suffix.is_empty());
+    let mut padded = raw.to_owned() + &" ".repeat(65536 - raw.len());
+    assert!(framing(&padded).is_ok());
+    padded.push(' ');
+    assert!(framing(&padded).is_err());
+    for (key, values) in [
+        (
+            "filename",
+            vec![
+                "",
+                ".",
+                "..",
+                "a/b",
+                "a\\b",
+                "a\"b",
+                "a\r\n",
+                "a\0",
+                &"é".repeat(128),
+            ],
+        ),
+        ("field", vec!["", "x:y", "a b", "é", &"x".repeat(65)]),
+        (
+            "mediaType",
+            vec![
+                "",
+                "*/*",
+                "text/plain, text/html",
+                "text/plain\n",
+                "multipart/form-data; boundary=a",
+            ],
+        ),
+        ("format", vec!["raw", "related", "unknown"]),
+    ] {
+        for value in values {
+            let mut bad = form.clone();
+            bad[key] = json!(value);
+            assert!(framing(&bad.to_string()).is_err(), "{bad}");
+        }
+    }
+    for invalid in [
+        r#"{"format":"raw","mediaType":"text/plain","metadata":{}}"#,
+        r#"{"format":"raw","mediaType":"text/plain","filename":null}"#,
+        r#"{"format":"raw","format":"raw","mediaType":"text/plain"}"#,
+        r#"{"format":"raw","mediaType":"text/plain","mediaType":"text/html"}"#,
+    ] {
+        assert!(framing(invalid).is_err());
+    }
 }
 
 #[test]
@@ -362,6 +530,15 @@ async fn scoped_streams_commit_only_referenced_files(pool: PgPool) {
         assert!(upload(&pool, tenant, owner, id, meta).await.is_err());
     }
     let upload_body = upload(&pool, TENANT, run, id, meta).await.unwrap();
+    let interrupted = upload(
+        &pool,
+        TENANT,
+        run,
+        id,
+        r#"{"format":"raw","mediaType":"text/plain"}"#,
+    )
+    .await
+    .unwrap();
     let body = upload_body.body.collect().await.unwrap().to_bytes();
     assert_eq!(body.len() as u64, upload_body.length);
     let start = body.iter().position(|b| *b == 0xff).unwrap();
@@ -374,6 +551,13 @@ async fn scoped_streams_commit_only_referenced_files(pool: PgPool) {
         Sha256::digest(&body[start..start + data.len()]),
         Sha256::digest(&data)
     );
+    sqlx::query("DELETE FROM binary_chunks WHERE tenant_id=$1 AND object_id=$2")
+        .bind(TENANT)
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(interrupted.body.collect().await.is_err());
     let mut orphan = Pending::default();
     let value: Value = serde_json::from_str(
         &orphan

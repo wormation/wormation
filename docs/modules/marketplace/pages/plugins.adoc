@@ -85,6 +85,36 @@ run. `binary-upload` lets it send files referenced by its input items to an
 approved destination. Check the destination and account before granting either
 permission. Each checkbox applies to one node in this installation.
 
+Drive uses `binary-upload` alone for `multipart/related`. With protocol
+0.3.0, installed nodes can request two additional permissions:
+`binary-upload-form-data` sends one named part and `binary-upload-raw`
+sends the entire file as the body. Approve each requested format separately.
+Upgrade the packer, server and all workers before enabling these packages.
+
+Declare `uploadFormats: ["form-data", "raw"]` in the descriptor schema and
+include both corresponding operations alongside `binary-upload` in that
+kind's manifest `requires`. Omit unused formats in both places. Disable
+automatic retries and batch mode. Call `upload` with a POST, no body or
+framing headers, the original `main` item index and its `binary.id`.
+Use one of these JSON strings for the metadata (up to 64 KiB):
+
+[source,json]
+----
+{"format":"form-data","field":"attachment","filename":"Résumé.txt","mediaType":"text/plain"}
+----
+
+[source,json]
+----
+{"format":"raw","mediaType":"application/octet-stream"}
+----
+
+Use 1–64 ASCII letters, digits, underscores or hyphens for the field.
+The quoted filename is a UTF-8 basename (1–255 bytes); omit path separators,
+double quotes, controls and dot segments. The worker streams 0–5,000,000
+bytes per file and limits replies to 64 KiB, subject to lower request
+limits. Stay within 16 calls per invocation. After a lost reply check for
+the file at the destination before retrying.
+
 `approval` lets a node send buttons for an Approval in the same run.
 Check the notification destination and account separately from ordinary
 bot access. Only the linked approver can decide a pending request.

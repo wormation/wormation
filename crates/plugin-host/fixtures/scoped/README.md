@@ -19,6 +19,16 @@ is intercepted after credential application. For the two integration pilots
 build both sibling plugins and set `WORMATION_PILOT_DIR="$PWD/../_plugins"`
 when running `just test-db`.
 
+To check the wire format, build the debug server, the component above and
+the test worker from the same **committed** source. From the core root run:
+
+```sh
+just target-check
+python3 crates/plugin-host/fixtures/mock_worker.py
+python3 crates/plugin-host/fixtures/uploads.py
+E2E_UPLOAD_BUNDLE="$PWD/target/scoped/scoped.wormation-plugin" just test-e2e plugin-uploads
+```
+
 Run `python3 crates/plugin-host/fixtures/private_tls.py` separately from
 `just test-db` (both use the same SQLx database). The installed Postiz guest
 must pass private IP, port, account and service path checks before the test

@@ -9,10 +9,14 @@ impl api::exports::wormation::node::node::Guest for Scoped {
                 kind:kind.into(),display_name:kind.into(),description:"Exercise a scoped host operation".into(),
                 category:"Examples".into(),icon:"file".into(),inputs:vec!["main".into()],outputs:vec!["main".into()],
                 dynamic_outputs:false,automatic_retry:kind=="test.download",requires:vec![cap],
-                config_schema:json!({"fields":[
+                config_schema:if kind == "test.upload" {
+                    json!({"uploadFormats":["form-data","raw"],"fields":[
+                        {"name":"mode","type":"string","label":"Test case"}
+                    ]}).to_string()
+                } else { json!({"fields":[
                     {"name":"approvalNodeId","type":"string","label":"Approval","runtimeExpression":false},
                     {"name":"channelId","type":"string","label":"Channel","runtimeExpression":false}
-                ]}).to_string()
+                ]}).to_string() }
             }).collect()
     }
 
@@ -21,11 +25,11 @@ impl api::exports::wormation::node::node::Guest for Scoped {
     }
 
     fn execute(kind: String, ctx: Context) -> Result<NodeResult, NodeError> {
-        let origin = Source {
+        let mut origin = Source {
             port: "main".into(),
             index: 0,
         };
-        let req = host::HttpRequest {
+        let mut req = host::HttpRequest {
             method: if kind == "test.download" {
                 "GET"
             } else {
@@ -46,12 +50,19 @@ impl api::exports::wormation::node::node::Guest for Scoped {
             "test.upload" => {
                 let items: Value = serde_json::from_str(&ctx.inputs[0].items).unwrap();
                 let id = items[0]["binary"]["id"].as_str().unwrap();
-                let reply = host::upload(
-                    &req,
-                    &origin,
-                    id,
-                    r#"{"mediaType":"application/octet-stream","metadata":{"name":"fixture.bin"}}"#,
-                )
+                let config: Value = serde_json::from_str(&ctx.config).unwrap();
+                let mut meta = json!({"format":"raw","mediaType":"application/octet-stream"});
+                match config["mode"].as_str() {
+                    None => meta = json!({"mediaType":"application/octet-stream","metadata":{"name":"fixture.bin"}}),
+                    Some("form-data") => meta = json!({"format":"form-data","field":"attachment","filename":"Résumé 例.bin","mediaType":"application/octet-stream"}),
+                    Some("wrong-index") => origin.index = 1,
+                    Some("wrong-origin") => req.url = "https://other.example/file".into(),
+                    Some("header") => req.headers.push(("Content-Disposition".into(),"inline".into())),
+                    Some("invalid") => meta["filename"] = json!("extra"),
+                    Some("short-reply") => req.max_response_bytes = 3,
+                    _ => {}
+                }
+                let reply = host::upload(&req, &origin, id, &meta.to_string())
                 .map_err(NodeError::Execution)?;
                 json!({"status":reply.status}).to_string()
             }
