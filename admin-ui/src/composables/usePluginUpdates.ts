@@ -30,6 +30,16 @@ function compare(a: Version, b: Version): number {
   return left.length - right.length
 }
 
+export function upgradeTargets(source: PluginVersion, installed: PluginVersion[]) {
+  const current = parse(source.version)
+  if (!current) return []
+  return installed.flatMap(plugin => {
+    const version = parse(plugin.version)
+    if (plugin.package !== source.package || plugin.credentialProvider || !version || compare(version, current) <= 0) return []
+    return [{ plugin, version, stable: !version.pre.length && !plugin.origin?.prerelease }]
+  }).sort((a, b) => compare(b.version, a.version))
+}
+
 function record(map: Maxima, id: string, version: Version) {
   const previous = map.get(id)
   if (!previous || compare(version, previous) > 0) map.set(id, version)

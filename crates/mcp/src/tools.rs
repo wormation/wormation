@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use wormation_app::{
     credential_inventory, database_catalog, environments, flow_directory, flows, internal_tables,
-    mcp_workflows, packages, run_trace, runs, search, trigger_samples,
+    mcp_workflows, packages, plugin_upgrade, run_trace, runs, search, trigger_samples,
 };
 use wormation_auth::Scope;
 use wormation_db::{
@@ -2947,6 +2947,64 @@ impl Mcp {
     }
 
     #[tool(
+        description = "List visible flows for an exact package, version and digest. Package members require flows:write. Totals cannot establish removal safety. Follow next using after and installation. For node details supply flow_id and page node_offset by 100.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_plugin_upgrade_flows(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<plugin_upgrade::Inventory>,
+    ) -> Tool {
+        let id = tenant(&parts, Scope::FlowsRead)?;
+        let members = tenant(&parts, Scope::FlowsWrite).is_ok();
+        output(json!(
+            plugin_upgrade::inventory(&self.pool, id, input, members)
+                .await
+                .map_err(app_error)?
+        ))
+    }
+
+    #[tool(
+        description = "Admin only. Inspect exact plugin installation, current blockers and retained history before removal.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn inspect_plugin_removal(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(pin): Parameters<plugin_upgrade::Pin>,
+    ) -> Tool {
+        let id = tenant(&parts, Scope::Admin)?;
+        let c = plugin_upgrade::inspect(&self.pool, id, &pin)
+            .await
+            .map_err(app_error)?;
+        output(
+            json!({"installation":c.installation,"blocked":c.blocked(),"draft_nodes":c.draft_nodes,
+            "published_nodes":c.published_nodes,"package_nodes":c.package_nodes,"pending_nodes":c.pending_nodes,
+            "historical_nodes":c.historical_nodes,"dependent_packages":c.dependent_packages,"dependent_credentials":c.dependent_credentials}),
+        )
+    }
+
+    #[tool(
+        description = "Admin only. Remove one unused installation after explicit confirmation and inspection. History may require reinstallation for rollback. Never forces removal.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn remove_unused_plugin(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<plugin_upgrade::RemoveUnused>,
+    ) -> Tool {
+        let id = tenant(&parts, Scope::Admin)?;
+        plugin_upgrade::remove_unused(&self.pool, id, input)
+            .await
+            .map_err(app_error)?;
+        output(json!({"removed":true}))
+    }
+
+    #[tool(
         description = "Review installed plugin upgrades for a saved draft. Empty selection lists candidates. Select exact source and target pins from one release. Test downstream behavior before publication.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -2955,7 +3013,23 @@ impl Mcp {
         Extension(parts): Extension<Parts>,
         Parameters(input): Parameters<wormation_app::plugin_upgrade::Request>,
     ) -> Tool {
+        let members = tenant(&parts, Scope::FlowsWrite).is_ok();
         let tenant = tenant(&parts, Scope::FlowsRead)?;
+        if !members
+            && wormation_db::packages::membership(
+                &self.pool,
+                tenant,
+                Uuid::parse_str(&input.flow_id)
+                    .map_err(|_| ErrorData::invalid_params("invalid flow", None))?,
+            )
+            .await
+            .map_err(|e| app_error(e.into()))?
+            .is_some()
+        {
+            return Err(app_error(wormation_app::Error::Permission(
+                "package member inspection requires flow write access",
+            )));
+        }
         let registry = self.tenant_nodes(tenant).await?;
         output(json!(
             wormation_app::plugin_upgrade::review(&self.pool, &registry, tenant, input, None, None)

@@ -49,6 +49,14 @@ the edit. Applying a suggestion does not enqueue a run or register a trigger.
 
 == Ask about a plugin upgrade
 
+From *Plugins → Installed → Upgrade assistant*, select *Use Flow Assistant
+for unresolved fields* before preparing migrations. Wormation first checks
+each draft against the target. For drafts needing input, the model receives
+only schema field names and types. Each accepted move copies the existing
+value locally and repeats validation. No suggestion can publish a flow,
+approve a credential or remove a plugin. If the model is unavailable,
+continue with manual review in the editor.
+
 In *Review plugin upgrades*, select nodes and choose *Ask Flow Assistant*.
 This request uses field names and types rather than draft values, expressions
 or run data. Check that the fields have the same meaning before accepting a

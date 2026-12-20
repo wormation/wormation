@@ -9,7 +9,8 @@ import { FlowSchema, type Flow, type PluginUpgradeCandidate, type ReviewPluginUp
 import { useFlowStore } from '@/stores/flows'
 import { toast } from 'vue-sonner'
 import { parseConfig } from './convert'
-import { mappings, type Mapping } from './upgradeMappings'
+import PluginUpgradeDiagnostic from './PluginUpgradeDiagnostic.vue'
+import { mappings, safeUpgradeField, type Mapping } from './upgradeMappings'
 
 const props = defineProps<{
   initial: { id?: string, target?: string }
@@ -93,10 +94,7 @@ async function review(apply=false){
   emit('close')
 }
 function safeField(kind:string,name:string){
-  const descriptor=store.typeMap.get(kind)
-  if(!descriptor || !/^[\w.-]{1,96}$/.test(name) || ['credential','constructor','prototype','__proto__'].includes(name) || descriptor.credentials.some(c=>c.field===name))return false
-  const fields:unknown=parseConfig(descriptor.configSchemaJson).fields
-  return Array.isArray(fields) && fields.some((f:unknown)=>typeof f==='object' && f!==null && 'name' in f && f.name===name && 'type' in f && f.type!=='credential' && f.type!=='password')
+  return safeUpgradeField(store.typeMap.get(kind), name)
 }
 async function ask(){
   current()
@@ -196,18 +194,11 @@ function accept(id:string,from:string,to:string){
             />
           </label>
         </section>
-        <div
+        <PluginUpgradeDiagnostic
           v-for="d in preview?.diagnostics"
           :key="d.nodeId"
-        >
-          <strong>{{ d.nodeId }} · {{ d.status }}</strong>
-          <p
-            v-for="line in [...d.reasons,...d.changes]"
-            :key="line"
-          >
-            {{ line }}
-          </p>
-        </div>
+          :diagnostic="d"
+        />
         <aside
           v-if="answer"
           class="space-y-2 border-l-2 pl-3"

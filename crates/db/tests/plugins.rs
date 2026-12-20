@@ -176,6 +176,31 @@ async fn removal_pages_match_the_locked_check(pool: PgPool) {
     assert!(page(tenant, true, pin, None).await.unwrap().0.is_empty());
     assert_eq!(summary(false).await.dependent_credentials, 27);
     assert_eq!(page(tenant, false, pin, None).await.unwrap().0.len(), 26);
+    let worker = Uuid::new_v4();
+    use wormation_db::workers;
+    workers::heartbeat(&pool, worker, "reuse", "test", None, "test", None)
+        .await
+        .unwrap();
+    workers::report_capabilities(&pool, worker, &[workers::PLUGIN_REUSE.into()])
+        .await
+        .unwrap();
+    assert!(
+        plugins::remove(
+            &pool,
+            tenant,
+            "shop",
+            "1.0.0",
+            Some(old.installation),
+            true,
+            0
+        )
+        .await
+        .unwrap()
+    );
+    let shared: i64 = sqlx::query_scalar(
+        "SELECT count(DISTINCT id) FROM active_plugin_credentials WHERE tenant_id=$1 AND installation=$2",
+    ).bind(tenant).bind(target.installation).fetch_one(&pool).await.unwrap();
+    assert_eq!(shared, 27);
 }
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
@@ -379,10 +404,119 @@ async fn dev_links_fence_tenants_stale_builds_and_disabled_workers(pool: PgPool)
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn upgrade_inventory_is_scoped_to_the_installation_and_pages_exports(pool: PgPool) {
+    use wormation_db::flows;
+    let other: Uuid = sqlx::query_scalar(
+        "INSERT INTO tenants(slug, name) VALUES ('another','Another') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    for (tenant, foreign, count) in [
+        (DEFAULT_TENANT_ID, other, 101),
+        (other, DEFAULT_TENANT_ID, 2),
+    ] {
+        let mut nodes = Vec::new();
+        for (version, byte) in [("1.0.0", 1u8), ("2.0.0", 2)] {
+            let digest = [byte; 32];
+            let hex = format!("{byte:02x}").repeat(32);
+            let kinds = ["lookup", "create"]
+                .map(|export| format!("tenantpkg.demo.demo.{export}@{version}:{hex}"));
+            plugins::upload(
+                &pool,
+                tenant,
+                plugins::Upload {
+                    package: "demo",
+                    version,
+                    digest: &digest,
+                    kinds: &kinds,
+                    hosts: &[],
+                    recipes: Default::default(),
+                    tenant_hosts: false,
+                    hosts_from_credentials: false,
+                    credential: false,
+                    component: b"fixture",
+                    icon: "",
+                    icons: serde_json::json!({}),
+                },
+            )
+            .await
+            .unwrap();
+            let size = if byte == 1 { count } else { 1 };
+            for i in 0..size {
+                nodes.push(serde_json::json!({"id":format!("{byte}-{i:03}"),"type":kinds[i%2],"disabled":true}));
+            }
+        }
+        let definition = serde_json::from_value(serde_json::json!({"nodes":nodes})).unwrap();
+        let row = flows::save(
+            &pool,
+            tenant,
+            flows::Save {
+                id: None,
+                name: "Inventory",
+                definition: &definition,
+                enabled: false,
+                settings: None,
+                credentials: &[],
+                registrations: &[],
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let id = plugins::installation_for_pin(&pool, tenant, "demo", "1.0.0", &"01".repeat(32))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            plugins::installation_for_pin(&pool, tenant, "demo", "1.0.0", &"02".repeat(32))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            plugins::upgrade_flows(&pool, foreign, id, Default::default())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let totals = plugins::usage(&pool, tenant).await.unwrap();
+        assert_eq!(totals[&id], (count as i64, 1));
+        for offset in [0, 100] {
+            let page = plugins::upgrade_flows(
+                &pool,
+                tenant,
+                id,
+                plugins::UpgradeQuery {
+                    flow: Some(row.id),
+                    node_offset: offset,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!((page.total_nodes, page.total_flows), totals[&id]);
+            let placements = &page.flows[0].nodes;
+            assert_eq!(
+                placements.len(),
+                count.saturating_sub(offset as usize).min(100)
+            );
+            for (i, node) in placements.iter().enumerate() {
+                assert_eq!(node.id, format!("1-{:03}", offset as usize + i));
+                assert!(node.disabled && node.draft && !node.published);
+            }
+        }
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn retirement_rechecks_exact_pins_and_preserves_history(pool: PgPool) {
     use wormation_db::flows;
     let tenant = DEFAULT_TENANT_ID;
     let kind = "tenantpkg.demo.demo.node@1.0.0:fixture";
+    let other_kind = "tenantpkg.demo.demo.other@1.0.0:fixture";
     plugins::upload(
         &pool,
         tenant,
@@ -390,7 +524,7 @@ async fn retirement_rechecks_exact_pins_and_preserves_history(pool: PgPool) {
             package: "demo",
             version: "1.0.0",
             digest: &[1; 32],
-            kinds: &[kind.into()],
+            kinds: &[kind.into(), other_kind.into()],
             hosts: &[],
             recipes: Default::default(),
             tenant_hosts: false,
@@ -419,7 +553,7 @@ async fn retirement_rechecks_exact_pins_and_preserves_history(pool: PgPool) {
     .unwrap()
     .unwrap();
     let pinned = serde_json::from_value(serde_json::json!({"nodes":[
-        {"id":"a","type":kind},{"id":"b","type":kind}
+        {"id":"a","type":kind,"name":"Lookup","disabled":true},{"id":"b","type":other_kind}
     ]}))
     .unwrap();
     let empty = serde_json::from_value(serde_json::json!({"nodes":[]})).unwrap();
@@ -442,6 +576,35 @@ async fn retirement_rechecks_exact_pins_and_preserves_history(pool: PgPool) {
     let remove = |id, ack| plugins::remove(&pool, tenant, "demo", "1.0.0", Some(id), ack, 0);
     let force = |id, ack, count| plugins::remove(&pool, tenant, "demo", "1.0.0", id, ack, count);
     let row = save(None, &pinned, true).await.unwrap().unwrap();
+    let detail = async || {
+        plugins::upgrade_flows(
+            &pool,
+            tenant,
+            v.installation,
+            plugins::UpgradeQuery {
+                flow: Some(row.id),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    };
+    let page = detail().await;
+    assert_eq!(
+        (page.total_nodes, page.total_flows, page.published_flows),
+        (2, 1, 1)
+    );
+    let node = &page.flows[0].nodes[0];
+    assert!(node.draft && node.published && node.disabled && node.published_disabled);
+    assert_eq!(node.name, "Lookup");
+    assert_eq!(page.flows[0].nodes[1].source, other_kind);
+    assert!(
+        plugins::upgrade_flows(&pool, Uuid::new_v4(), v.installation, Default::default())
+            .await
+            .unwrap()
+            .is_none()
+    );
     assert!(
         !force(Some(v.installation), true, 2).await.unwrap(),
         "published"
@@ -451,6 +614,9 @@ async fn retirement_rechecks_exact_pins_and_preserves_history(pool: PgPool) {
         (2, 1)
     );
     save(Some(row.id), &empty, false).await.unwrap().unwrap();
+    let page = detail().await;
+    assert_eq!(page.flows[0].draft_nodes, 0);
+    assert!(page.flows[0].nodes.iter().all(|n| !n.draft && n.published));
     assert_eq!(
         plugins::usage(&pool, tenant).await.unwrap()[&v.installation],
         (2, 1)
@@ -471,7 +637,78 @@ async fn retirement_rechecks_exact_pins_and_preserves_history(pool: PgPool) {
         "history requires review"
     );
     assert!(!remove(Uuid::new_v4(), true).await.unwrap(), "stale review");
+    // Only the immutable package artifact still references this version.
+    let release: Uuid = sqlx::query_scalar(
+        "INSERT INTO flow_package_releases
+           (tenant_id,name,version,digest,major,minor,patch,summary,artifact,environment,variables)
+         VALUES ($1,'demo','1.0.0','fixture',1,0,0,'{}',$2,'default','{}') RETURNING id",
+    )
+    .bind(tenant)
+    .bind(serde_json::json!({"members":[{"definition":pinned}]}).to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!remove(v.installation, true).await.unwrap());
+    sqlx::query("DELETE FROM flow_package_releases WHERE tenant_id=$1 AND id=$2")
+        .bind(tenant)
+        .bind(release)
+        .execute(&pool)
+        .await
+        .unwrap();
     save(Some(row.id), &pinned, false).await.unwrap().unwrap();
+    let mut additional = Vec::new();
+    for _ in 0..25 {
+        additional.push(save(None, &pinned, false).await.unwrap().unwrap().id);
+    }
+    let first = plugins::upgrade_flows(
+        &pool,
+        tenant,
+        v.installation,
+        plugins::UpgradeQuery {
+            search: "pLuGin".into(),
+            filter: "draft".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        (first.flows.len(), first.total_flows, first.total_nodes),
+        (25, 26, 52)
+    );
+    assert!(first.flows.iter().all(|f| f.nodes.is_empty()));
+    let last = plugins::upgrade_flows(
+        &pool,
+        tenant,
+        v.installation,
+        plugins::UpgradeQuery {
+            after: first.next,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(last.flows.len(), 1);
+    assert!(last.flows[0].id > first.next.unwrap());
+    let filtered = plugins::upgrade_flows(
+        &pool,
+        tenant,
+        v.installation,
+        plugins::UpgradeQuery {
+            filter: "published".into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(filtered.flows.is_empty());
+    assert_eq!(filtered.total_flows, 26);
+    for id in additional {
+        save(Some(id), &empty, false).await.unwrap().unwrap();
+    }
     assert!(!remove(v.installation, true).await.unwrap());
     assert!(!force(None, true, 2).await.unwrap());
     assert!(!force(Some(v.installation), false, 2).await.unwrap());

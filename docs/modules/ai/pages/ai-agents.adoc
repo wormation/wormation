@@ -302,12 +302,29 @@ settings. Starters are available even without a curated workflow example.
 
 === Upgrade plugin nodes
 
+With `flows:read`, call `list_plugin_upgrade_flows` with `pin` containing
+`package`, `version` and the component `digest` from the exact node type.
+Pass the returned `installation` with `after` set to `next` for the next
+page of 25 flows. Use `search` for a literal name fragment or `filter` for
+`draft`, `published` or `archived`. Supply `flow_id` without `after` for
+node details and increment `node_offset` by 100 until `placements` is reached.
+Totals cover visible flows. Without `flows:write`, they exclude package members.
+Use removal inspection to check all dependencies even if the list is empty.
+New delegated tools need consent.
+
 Call `review_plugin_upgrade` with `flow_id` and `draft_version`. Repeat with
 a `selection` containing `node_id`, exact `source` and `target` types and
 optionally the complete target `config` per node. Review diagnostics with
 the author. Pass the same `request` and returned `review` digest to
 `apply_plugin_upgrade` with flow read/write and credential read scopes.
 A stale review requires a new preview. The result is a saved draft.
+
+After separate testing and publication, an admin token can call
+`inspect_plugin_removal` with `package`, `version` and `digest`.
+Only after explicit approval and a clear inspection, call `remove_unused_plugin`
+with that `pin`, the inspected `installation` and `confirm: true`. Retained
+history requires `acknowledge_history: true`; rollback may need the exact
+artifact and grants again. Neither tool is available to delegated OAuth clients.
 
 == Run and debug a flow
 

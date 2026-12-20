@@ -29,6 +29,7 @@ pub(super) fn requirements(name: &str) -> Option<(&'static str, Vec<Scope>)> {
         | "preview_mapping"
         | "preview_document"
         | "review_plugin_upgrade"
+        | "list_plugin_upgrade_flows"
         | "get_event_trigger_health"
         | "preview_flow_purge"
         | "get_retention"

@@ -2,7 +2,8 @@ use prost::Message;
 use sha2::{Digest, Sha256};
 use tonic::{Request, Response, Status};
 use wormation_app::{
-    flow_directory as directory, flows as application, workflow_archive as archive,
+    flow_directory as directory, flows as application, plugin_upgrade as upgrade,
+    workflow_archive as archive,
 };
 use wormation_auth::Scope;
 use wormation_db::triggers;
@@ -32,6 +33,26 @@ impl FlowApi {
 
 fn optional_id(value: &str) -> Result<Option<Uuid>, Status> {
     (!value.is_empty()).then(|| parse_id(value)).transpose()
+}
+
+fn upgrade_selection(
+    items: Vec<pb::PluginUpgradeSelection>,
+) -> Result<Vec<upgrade::Selection>, Status> {
+    items
+        .into_iter()
+        .map(|item| {
+            Ok(upgrade::Selection {
+                node_id: item.node_id,
+                source: item.source,
+                target: item.target,
+                config: item
+                    .config_json
+                    .map(|s| serde_json::from_str(&s))
+                    .transpose()
+                    .map_err(|_| Status::invalid_argument("invalid target config"))?,
+            })
+        })
+        .collect()
 }
 
 fn version_view(value: i32) -> Result<directory::VersionView, Status> {
@@ -782,33 +803,138 @@ impl FlowService for FlowApi {
         }))
     }
 
+    async fn list_plugin_upgrade_flows(
+        &self,
+        req: Request<pb::ListPluginUpgradeFlowsRequest>,
+    ) -> Result<Response<pb::ListPluginUpgradeFlowsResponse>, Status> {
+        let principal = auth::require_scope(&req, Scope::FlowsRead)?;
+        let tenant = principal.tenant_id;
+        let members = principal.allows(Scope::FlowsWrite);
+        let r = req.into_inner();
+        let optional = |s: String| (!s.is_empty()).then_some(s);
+        let page = upgrade::inventory(
+            &self.state.pool,
+            tenant,
+            upgrade::Inventory {
+                pin: upgrade::Pin {
+                    package: r.package,
+                    version: r.version,
+                    digest: r.digest,
+                },
+                installation: optional(r.installation),
+                after: optional(r.after),
+                flow_id: optional(r.flow_id),
+                search: r.search,
+                filter: r.filter,
+                node_offset: r.node_offset,
+            },
+            members,
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::ListPluginUpgradeFlowsResponse {
+            installation: page.installation.to_string(),
+            total_flows: page.total_flows as u64,
+            total_nodes: page.total_nodes as u64,
+            published_flows: page.published_flows as u64,
+            next: page.next.map(|id| id.to_string()).unwrap_or_default(),
+            flows: page
+                .flows
+                .into_iter()
+                .map(|f| pb::PluginUpgradeFlow {
+                    id: f.id.to_string(),
+                    name: f.name,
+                    folder: f.folder,
+                    draft_version: f.draft_version,
+                    published_version: f.published_version.unwrap_or_default(),
+                    archived: f.archived,
+                    snapshot: f.snapshot,
+                    draft_nodes: f.draft_nodes,
+                    published_nodes: f.published_nodes,
+                    placements: f.placements,
+                    nodes: f
+                        .nodes
+                        .into_iter()
+                        .map(|n| pb::PluginUpgradePlacement {
+                            id: n.id,
+                            name: n.name,
+                            source: n.source,
+                            draft: n.draft,
+                            published: n.published,
+                            disabled: n.disabled,
+                            published_disabled: n.published_disabled,
+                            published_name: n.published_name,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }))
+    }
+
+    async fn apply_plugin_upgrade(
+        &self,
+        req: Request<pb::ApplyPluginUpgradeRequest>,
+    ) -> Result<Response<pb::ApplyPluginUpgradeResponse>, Status> {
+        super::require_behavior_client(&req, self.state.registry.versioned_writes())?;
+        auth::require_scope(&req, Scope::FlowsRead)?;
+        auth::require_scope(&req, Scope::CredentialsRead)?;
+        let caller = auth::require_scope(&req, Scope::FlowsWrite)?;
+        let tenant = caller.tenant_id;
+        let authority = caller.internal_table_authority();
+        let input = req.into_inner();
+        let registry = self.state.tenant_nodes_nonblocking(tenant, None).await?;
+        let result = upgrade::review(
+            &self.state.pool,
+            &registry,
+            tenant,
+            upgrade::Request {
+                flow_id: input.flow_id,
+                draft_version: input.draft_version,
+                selection: upgrade_selection(input.selection)?,
+            },
+            None,
+            Some((authority, input.review)),
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::ApplyPluginUpgradeResponse {
+            draft_version: result
+                .saved_version
+                .ok_or_else(|| Status::internal("missing saved revision"))?,
+        }))
+    }
+
     async fn review_plugin_upgrade(
         &self,
         req: Request<pb::ReviewPluginUpgradeRequest>,
     ) -> Result<Response<pb::ReviewPluginUpgradeResponse>, Status> {
-        use wormation_app::plugin_upgrade as upgrade;
         super::require_behavior_client(&req, self.state.registry.versioned_writes())?;
-        let tenant = auth::require_scope(&req, Scope::FlowsRead)?.tenant_id;
+        let principal = auth::require_scope(&req, Scope::FlowsRead)?;
+        let tenant = principal.tenant_id;
+        let members = principal.allows(Scope::FlowsWrite);
         let input = req.into_inner();
         let flow = input
             .flow
             .ok_or_else(|| Status::invalid_argument("flow required"))?;
-        let definition = definition_from_pb(&flow)?;
-        let mut selection = Vec::new();
-        for item in input.selection {
-            let config = item
-                .config_json
-                .map(|s| serde_json::from_str(&s))
-                .transpose()
-                .map_err(|_| Status::invalid_argument("invalid target config"))?;
-            selection.push(upgrade::Selection {
-                node_id: item.node_id,
-                source: item.source,
-                target: item.target,
-                config,
-            });
+        if !members
+            && wormation_db::packages::membership(&self.state.pool, tenant, parse_id(&flow.id)?)
+                .await
+                .map_err(db_err)?
+                .is_some()
+        {
+            return Err(Status::permission_denied(
+                "package member inspection requires flow write access",
+            ));
         }
-        let registry = self.state.tenant_nodes(tenant, None).await?;
+        let definition = (!input.saved_draft)
+            .then(|| definition_from_pb(&flow))
+            .transpose()?;
+        let selection = upgrade_selection(input.selection)?;
+        let registry = if input.saved_draft {
+            self.state.tenant_nodes_nonblocking(tenant, None).await?
+        } else {
+            self.state.tenant_nodes(tenant, None).await?
+        };
         let result = upgrade::review(
             &self.state.pool,
             &registry,
@@ -818,7 +944,7 @@ impl FlowService for FlowApi {
                 draft_version: flow.draft_version,
                 selection,
             },
-            Some(definition),
+            definition,
             None,
         )
         .await

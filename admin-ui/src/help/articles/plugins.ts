@@ -3,6 +3,13 @@ import type { GuideArticle } from '../topics'
 export default {
   intro: 'Install and manage versioned WASM packages that add node types to the current tenant.',
   sections: [
+    { title: 'Upgrade a plugin across flows', steps: [
+      'On Installed, choose Upgrade assistant on the outdated version. Expand Nodes to see draft and published uses, including disabled nodes. Archived flows and package releases are read-only.',
+      'Install and enable the replacement alongside the old version. Verify its origin, digest and grants. Choose up to 25 drafts on the current page or select individual nodes (100 per draft).',
+      'Choose Prepare migrations. Optional Flow Assistant suggestions use schema field names and types. Review each proposed move. For other corrections, open the editor, save your changes and close it before preparing again.',
+      'Apply to selected drafts saves each ready draft separately. Check the results, test downstream expressions and publish each flow when ready. Restore an earlier revision in Versions if needed.',
+      'Return to Upgrade assistant and choose Check again, then Check removal. Wait for old runs and resolve remaining dependencies. Keep installed if you need rollback, or confirm Remove unused version after reviewing the history warning.',
+    ] },
     { title: 'Enter a raw API token', paragraphs: ['When a plugin asks for a raw token, paste only the secret. The worker adds the configured prefix, such as Token, for connection tests and node requests. If an upgrade changes the prefix, create a new credential for that version.'] },
     { title: 'Browse development projects', paragraphs: ['For a project tree mounted at /projects on the development server, set WORMATION_PLUGIN_DEV_BROWSE_ROOTS=/projects. In Add plugin directory choose Browse…, open a folder, then Use this directory. Escape cancels browsing. Only Save directory links the project. You can always type the server path instead.'] },
     { title: 'Why services are plugins', paragraphs: ['Integrations with specific services such as GitHub, Slack or Google Sheets are not part of the base installation. Install them from the Marketplace for the tenants that need them. This keeps the platform small. When a service changes its API, install the new plugin version without waiting for a Wormation upgrade. Saved flows keep their version until you replace the node in a draft and publish it.'] },

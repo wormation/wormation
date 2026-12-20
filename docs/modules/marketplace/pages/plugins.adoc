@@ -358,14 +358,43 @@ needs, then select *Enable*. For a walkthrough with sample inputs and expected
 outputs, see xref:tutorials:plugin-tutorial.adoc[].
 
 A saved flow refers to the package version and the component digest. To upgrade,
-install and enable the new version, then replace the node in the draft and reconnect
-it. Enabling another version does not change saved flows. Disabling a version stops
+install and enable the new version alongside the old one, then review the draft
+changes. Enabling another version does not change saved flows. Disabling a version stops
 new use of that version, including by flows that still refer to it.
 
 An operator can require Ed25519 signatures by setting `WORMATION_PLUGIN_SIGNING_KEY`
 to a hex public key on the server. Authors can add `--signing-key <seed-file>` to
 `plugin pack`. The signature covers the manifest and component digest. The server
 rejects unsigned bundles when a trusted key is configured.
+
+== Upgrade across flows
+
+On *Plugins → Installed*, choose *Upgrade assistant* on the outdated version.
+The totals count a node shared by the draft and publication once. Use *Filter*
+to find published uses even after a draft has moved on. Expand *Nodes* for
+individual placements. Archived flows and package release snapshots are read-only.
+
+. Check the target version, digest and origin. Select a prerelease explicitly.
+  If necessary, install and enable the target and approve credential reuse in
+  *Manage capabilities*. Keep the source enabled.
+. Select up to 25 drafts on one page, or individual nodes (up to 100 per
+  draft). Filtering or paging clears the selection. Choose *Prepare migrations*.
+  Preparation leaves all drafts unchanged. If enabled, the Flow assistant can
+  suggest field moves. Accept or reject each one. Open the editor to fix a
+  missing credential, required value or disconnected port.
+. Close open editors before applying. Choose *Apply to selected drafts*.
+  Each ready flow gets one new draft revision. A conflict skips that flow;
+  check the results before retrying. Stopping leaves completed saves in place.
+. Test each draft, including downstream expressions. For example, a GitHub
+  issue number may now be at `$json.number` instead of `$json.body.number`.
+  Publish separately when ready. To undo, restore the previous revision in
+  *Versions* while the old artifact and grants remain available.
+. Return to the old version and choose *Check again*, then *Check removal*.
+  Resolve every current reference, including unpublished drafts, published
+  flows, package releases, pending runs, dependent packages and credentials.
+  The assistant never forces removal. If only history remains, acknowledge
+  that replay or rollback can require reinstallation and renewed approval
+  before choosing *Remove unused version*. Choose *Keep installed* to defer.
 
 == Review pinned nodes after enabling a release
 

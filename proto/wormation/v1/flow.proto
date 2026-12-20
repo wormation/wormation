@@ -32,6 +32,8 @@ service FlowService {
   rpc ClearNodeDedupData(ClearNodeDedupDataRequest) returns (ClearNodeDedupDataResponse);
   rpc ReviewPluginReplacement(ReviewPluginReplacementRequest) returns (ReviewPluginReplacementResponse);
   rpc ReviewPluginUpgrade(ReviewPluginUpgradeRequest) returns (ReviewPluginUpgradeResponse);
+  rpc ListPluginUpgradeFlows(ListPluginUpgradeFlowsRequest) returns (ListPluginUpgradeFlowsResponse);
+  rpc ApplyPluginUpgrade(ApplyPluginUpgradeRequest) returns (ApplyPluginUpgradeResponse);
   // Compatibility alias for ArchiveFlow.
   rpc DeleteFlow(DeleteFlowRequest) returns (DeleteFlowResponse);
   rpc ArchiveFlow(ArchiveFlowRequest) returns (ArchiveFlowResponse);
@@ -864,6 +866,61 @@ message ClearNodeDedupDataResponse {
 message ReviewPluginUpgradeRequest {
   Flow flow = 1;
   repeated PluginUpgradeSelection selection = 2;
+  // Use only flow.id and flow.draft_version; review the stored definition.
+  bool saved_draft = 3;
+}
+message ListPluginUpgradeFlowsRequest {
+  string package = 1;
+  string version = 2;
+  string digest = 3;
+  string installation = 4;
+  string after = 5;
+  string search = 6;
+  // Empty, draft, published or archived.
+  string filter = 7;
+  // Request one flow with up to 100 node placements.
+  string flow_id = 8;
+  uint32 node_offset = 9;
+}
+message PluginUpgradePlacement {
+  string id = 1;
+  string name = 2;
+  string source = 3;
+  bool draft = 4;
+  bool published = 5;
+  bool disabled = 6;
+  bool published_disabled = 7;
+  string published_name = 8;
+}
+message PluginUpgradeFlow {
+  string id = 1;
+  string name = 2;
+  repeated string folder = 3;
+  int64 draft_version = 4;
+  int64 published_version = 5;
+  bool archived = 6;
+  bool snapshot = 7;
+  uint64 draft_nodes = 8;
+  uint64 published_nodes = 9;
+  uint64 placements = 10;
+  repeated PluginUpgradePlacement nodes = 11;
+}
+message ListPluginUpgradeFlowsResponse {
+  string installation = 1;
+  repeated PluginUpgradeFlow flows = 2;
+  string next = 3;
+  uint64 total_flows = 4;
+  uint64 total_nodes = 5;
+  uint64 published_flows = 6;
+}
+message ApplyPluginUpgradeRequest {
+  string flow_id = 1;
+  int64 draft_version = 2;
+  repeated PluginUpgradeSelection selection = 3;
+  string review = 4;
+}
+message ApplyPluginUpgradeResponse {
+  int64 draft_version = 1;
 }
 message PluginUpgradeSelection {
   string node_id = 1;

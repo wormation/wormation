@@ -384,6 +384,9 @@ async fn oauth_management(pool: PgPool) {
     for name in [
         "preview_internal_table_import",
         "import_internal_table_rows",
+        "list_plugin_upgrade_flows",
+        "inspect_plugin_removal",
+        "remove_unused_plugin",
     ] {
         assert!(!advertised.tools.iter().any(|tool| tool.name == name));
         let denied = first.call_tool(tool(name, json!({

@@ -147,6 +147,20 @@ pub async fn save_version(
     save_or_import(pool, registry, tenant, flow, edit, false).await
 }
 
+pub(crate) async fn require_draft_capabilities(
+    pool: &PgPool,
+    definition: &FlowDefinition,
+) -> Result<()> {
+    if definition
+        .nodes
+        .iter()
+        .any(|n| n.behavior_version == Some(2) && gated_kinds().any(|kind| n.kind == kind))
+    {
+        require_capabilities(pool, definition).await?;
+    }
+    Ok(())
+}
+
 pub async fn save_or_import(
     pool: &PgPool,
     registry: &Registry,
@@ -156,14 +170,7 @@ pub async fn save_or_import(
     import_draft: bool,
 ) -> Result<store::FlowRow> {
     let authority = edit.table_authority;
-    if flow
-        .definition
-        .nodes
-        .iter()
-        .any(|n| n.behavior_version == Some(2) && gated_kinds().any(|kind| n.kind == kind))
-    {
-        require_capabilities(pool, flow.definition).await?;
-    }
+    require_draft_capabilities(pool, flow.definition).await?;
     crate::internal_tables::require_author(flow.definition, authority.access)?;
     edit.table_authority.access = if flow.id.is_none() && flow.enabled {
         crate::internal_tables::check_execution(pool, tenant, flow.definition, authority.access)

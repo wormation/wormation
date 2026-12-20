@@ -1373,16 +1373,17 @@ impl PluginService for PluginApi {
     ) -> Result<Response<pb::InspectPluginRemovalResponse>, Status> {
         let tenant = auth::require_scope(&req, Scope::Admin)?.tenant_id;
         let req = req.into_inner();
-        let reuse =
-            wormation_db::workers::supports(&self.0.pool, wormation_db::workers::PLUGIN_REUSE)
-                .await
-                .map_err(db_err)?;
-        let mut db = self.0.pool.acquire().await.map_err(super::database_error)?;
-        let check = plugins::inspect_removal(&mut db, tenant, &req.package, &req.version, reuse)
-            .await
-            .map_err(db_err)?
-            .filter(|c| hex::encode(&c.digest) == req.digest)
-            .ok_or_else(|| Status::failed_precondition("installation changed; reload plugins"))?;
+        let check = wormation_app::plugin_upgrade::inspect(
+            &self.0.pool,
+            tenant,
+            &wormation_app::plugin_upgrade::Pin {
+                package: req.package,
+                version: req.version,
+                digest: req.digest,
+            },
+        )
+        .await
+        .map_err(super::app_err)?;
         Ok(Response::new(pb::InspectPluginRemovalResponse {
             installation: check.installation.to_string(),
             draft_nodes: check.draft_nodes as u64,

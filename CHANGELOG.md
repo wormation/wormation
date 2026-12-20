@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Plugins → Installed → Upgrade assistant** lists affected flows, prepares
+  draft migrations with optional AI field mappings and checks whether the old
+  version can be removed. MCP clients can list usage and authorized admin
+  tokens can inspect and confirm removal of unused installations.
 - Remove Duplicates nodes using **Across runs** now have a **Clear data** button in the flow editor. It shows the live key count and clears every state generation and both test and live keys after confirmation, freeing node and tenant quota immediately. The same operation is available through `FlowService.ClearNodeDedupData` and the `clear_node_dedup_data` MCP tool.
 
 ### Changed

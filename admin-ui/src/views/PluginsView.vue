@@ -13,12 +13,15 @@ import PluginProgress from '@/components/PluginProgress.vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import PluginRemoval from '@/components/PluginRemoval.vue'
+import PluginUpgradeAssistant from '@/components/PluginUpgradeAssistant.vue'
 import type { PluginCredentialCandidate, PluginCredentialRequest, PluginVersion } from '@/gen/wormation/v1/plugin_pb'
 import { useFlowStore } from '@/stores/flows'
 import PluginMarketplace from '@/components/PluginMarketplace.vue'
 import DevPluginLinks from '@/components/DevPluginLinks.vue'
 
 const removing = ref<PluginVersion>()
+const upgrading = ref<PluginVersion>()
+const unusedOnly = ref(false)
 const removalPin = ref('')
 const flowStore = useFlowStore()
 const plugins = ref<PluginVersion[]>([])
@@ -153,6 +156,7 @@ async function load() {
 }
 
 watch(tenant, () => {
+  upgrading.value = removing.value = undefined
   catalog.value = undefined
   plugins.value = []
   loading.value = true
@@ -239,14 +243,20 @@ async function activate(enabled: boolean) {
     })
     editOpen.value = false
     if (plugin.credentialProvider) toast.success('Provider approvals saved.')
-    else if (enabled) toast.success(`${plugin.package} enabled. Existing nodes stay pinned. Choose Review plugin upgrades in the flow editor.`)
+    else if (enabled) toast.success(`${plugin.package} enabled. Existing nodes stay pinned. Choose Upgrade assistant on the previous version or review upgrades in the flow editor.`)
   })
 }
 
-function remove(plugin: PluginVersion) {
-  removalPin.value = ''
+function remove(plugin: PluginVersion, unused = false) {
+  unusedOnly.value = unused
+  removalPin.value = unused ? plugin.installation : ''
   removing.value = plugin
   error.value = ''
+}
+function installNewer(plugin: PluginVersion) {
+  upgrading.value = undefined
+  if (plugin.origin) marketplace.value?.updates(plugin.origin)
+  else tab.value = 'Marketplace'
 }
 async function reloadPlugins(removed: boolean) {
   if (removed && removing.value) toast.success(`Removed ${removing.value.package} ${removing.value.version}`)
@@ -383,6 +393,16 @@ async function reloadPlugins(removed: boolean) {
             </div>
           </div>
           <div class="flex flex-wrap items-center gap-1.5">
+            <Button
+              v-if="update.reasons && !plugin.credentialProvider"
+              size="sm"
+              variant="outline"
+              :disabled="busy"
+              :aria-label="`Upgrade assistant for ${plugin.package} ${plugin.version}`"
+              @click="upgrading = plugin"
+            >
+              Upgrade assistant
+            </Button>
             <Button
               size="sm"
               variant="outline"
@@ -562,9 +582,20 @@ async function reloadPlugins(removed: boolean) {
         </details>
       </li>
     </ul>
+    <PluginUpgradeAssistant
+      v-if="upgrading"
+      :source="upgrading"
+      :installed="plugins"
+      @close="upgrading = undefined"
+      @refresh="load"
+      @install="installNewer(upgrading)"
+      @manage="upgrading = undefined; open($event)"
+      @cleanup="remove(upgrading, true); upgrading = undefined"
+    />
     <PluginRemoval
       v-if="removing && !editOpen"
       v-model:installation="removalPin"
+      :unused-only="unusedOnly"
       :plugin="removing"
       :installed="plugins"
       @manage="open"

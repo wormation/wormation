@@ -112,6 +112,17 @@ impl Viewer {
     }
 }
 
+pub async fn has_viewers(db: &mut sqlx::PgConnection, tenant: Uuid, flow: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM flow_presence
+         WHERE tenant_id=$1 AND flow_id=$2 AND expires_at>now())",
+    )
+    .bind(tenant)
+    .bind(flow)
+    .fetch_one(db)
+    .await?)
+}
+
 pub async fn purge(pool: &PgPool) -> Result<u64> {
     Ok(sqlx::query(
         "DELETE FROM flow_presence p USING (

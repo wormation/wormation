@@ -1,4 +1,4 @@
-//! Review exact installed artifacts without invoking guest execution or saving a draft.
+//! Inventory, review and explicitly apply upgrades without invoking guest execution.
 use crate::{Error, Result, flows};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -12,6 +12,132 @@ use wormation_db::{
 };
 use wormation_engine::{FlowDefinition, NodeCatalog};
 use wormation_nodes::Registry;
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Pin {
+    pub package: String,
+    pub version: String,
+    pub digest: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Inventory {
+    pub pin: Pin,
+    pub installation: Option<String>,
+    pub after: Option<String>,
+    pub flow_id: Option<String>,
+    #[serde(default)]
+    pub node_offset: u32,
+    #[serde(default)]
+    pub search: String,
+    /// Empty, draft, published or archived.
+    #[serde(default)]
+    pub filter: String,
+}
+
+fn parse_id(value: &str) -> Result<Uuid> {
+    Uuid::parse_str(value).map_err(|_| Error::Invalid("invalid identifier".into()))
+}
+
+const CHANGED: &str = "installation changed; reload plugins";
+
+pub async fn inventory(
+    pool: &PgPool,
+    tenant: Uuid,
+    input: Inventory,
+    include_members: bool,
+) -> Result<plugins::UpgradePage> {
+    if input.search.len() > 512
+        || !matches!(
+            input.filter.as_str(),
+            "" | "draft" | "published" | "archived"
+        )
+        || (input.flow_id.is_none() && input.node_offset > 0)
+        || (input.flow_id.is_some() && input.after.is_some())
+    {
+        return Err(Error::Invalid("invalid flow filter or cursor".into()));
+    }
+    let installation = plugins::installation_for_pin(
+        pool,
+        tenant,
+        &input.pin.package,
+        &input.pin.version,
+        &input.pin.digest,
+    )
+    .await?
+    .ok_or(Error::Conflict(CHANGED))?;
+    if input
+        .installation
+        .is_some_and(|s| s != installation.to_string())
+    {
+        return Err(Error::Conflict(CHANGED));
+    }
+    plugins::upgrade_flows(
+        pool,
+        tenant,
+        installation,
+        plugins::UpgradeQuery {
+            after: input.after.as_deref().map(parse_id).transpose()?,
+            flow: input.flow_id.as_deref().map(parse_id).transpose()?,
+            node_offset: input.node_offset,
+            search: input.search,
+            filter: input.filter,
+            include_members,
+        },
+    )
+    .await?
+    .ok_or(Error::Conflict(CHANGED))
+}
+
+pub async fn inspect(pool: &PgPool, tenant: Uuid, pin: &Pin) -> Result<plugins::Removal> {
+    use wormation_db::workers;
+    let reuse = workers::supports(pool, workers::PLUGIN_REUSE).await?;
+    let mut db = pool.acquire().await?;
+    plugins::inspect_removal(&mut db, tenant, &pin.package, &pin.version, reuse)
+        .await?
+        .filter(|c| hex::encode(&c.digest) == pin.digest)
+        .ok_or(Error::Conflict(CHANGED))
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RemoveUnused {
+    pub pin: Pin,
+    pub installation: String,
+    pub confirm: bool,
+    #[serde(default)]
+    pub acknowledge_history: bool,
+}
+
+pub async fn remove_unused(pool: &PgPool, tenant: Uuid, input: RemoveUnused) -> Result<()> {
+    if !input.confirm {
+        return Err(Error::Invalid(
+            "explicit removal confirmation required".into(),
+        ));
+    }
+    let id = parse_id(&input.installation)?;
+    let check = inspect(pool, tenant, &input.pin).await?;
+    if check.installation != id
+        || check.blocked()
+        || !plugins::remove(
+            pool,
+            tenant,
+            &input.pin.package,
+            &input.pin.version,
+            Some(id),
+            input.acknowledge_history,
+            0,
+        )
+        .await?
+    {
+        return Err(Error::Conflict(
+            "check usage, installation and history again",
+        ));
+    }
+    Ok(())
+}
 
 #[derive(Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -64,6 +190,8 @@ pub struct Preview {
     pub diagnostics: Vec<Diagnostic>,
     pub patch: Vec<Selection>,
     pub review: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved_version: Option<i64>,
 }
 
 fn invalid() -> Error {
@@ -304,6 +432,9 @@ pub async fn review(
         return Err(invalid());
     }
     let mut definition = local.unwrap_or(row.definition.0);
+    if apply.is_some() {
+        flows::require_draft_capabilities(pool, &definition).await?;
+    }
     let mut tx = pool.begin().await?;
     let catalog = plugins::review_catalog(&mut tx, tenant).await?;
     let mut result = Preview {
@@ -507,7 +638,14 @@ pub async fn review(
         }
         crate::internal_tables::require_author(&definition, authority.access)?;
         authority.access = Default::default();
-        store::save_in(
+        // A live editor may have unsaved changes. Local editor upgrades go
+        // through its own undo/save path and never enter this branch.
+        if wormation_db::flow_watch::has_viewers(&mut tx, tenant, id).await? {
+            return Err(Error::Conflict(
+                "draft open in an editor; close it and review again",
+            ));
+        }
+        let saved = store::save_in(
             &mut tx,
             tenant,
             store::Save {
@@ -532,6 +670,7 @@ pub async fn review(
         .await?
         .ok_or(Error::Conflict("draft changed; review again"))?;
         tx.commit().await?;
+        result.saved_version = Some(saved.draft_version);
         result.review.clear();
     }
     Ok(result)

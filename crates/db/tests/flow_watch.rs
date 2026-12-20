@@ -121,6 +121,13 @@ async fn flow_watch_partitions_and_atomic_saves(pool: PgPool) {
         };
         assert!(wrong.read(&pool, true).await.unwrap().is_none());
         viewer.renew(&pool).await.unwrap();
+        let busy = async |owner| {
+            flow_watch::has_viewers(&mut pool.acquire().await.unwrap(), owner, flow.id)
+                .await
+                .unwrap()
+        };
+        assert!(busy(tenant).await);
+        assert!(!busy(wrong.tenant).await);
         assert_eq!(
             tokio::time::timeout(wait(), rx.recv())
                 .await
@@ -169,6 +176,7 @@ async fn flow_watch_partitions_and_atomic_saves(pool: PgPool) {
                 .viewers
                 .is_empty()
         );
+        assert!(!busy(tenant).await);
         assert_eq!(flow_watch::purge(&pool).await.unwrap(), 1);
         for _ in 0..3 {
             assert_eq!(

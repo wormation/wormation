@@ -150,7 +150,11 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.CredentialService/GetDatabaseCatalog" => {
             session && scoped(Scope::CredentialsRead) && scoped(Scope::FlowsWrite)
         }
-        "/wormation.v1.FlowService/ListFlows"
+        "/wormation.v1.FlowService/ApplyPluginUpgrade" => {
+            scoped(Scope::FlowsRead) && scoped(Scope::FlowsWrite) && scoped(Scope::CredentialsRead)
+        }
+        "/wormation.v1.FlowService/ListPluginUpgradeFlows"
+        | "/wormation.v1.FlowService/ListFlows"
         | "/wormation.v1.FlowPackageService/ListPackageReleases"
         | "/wormation.v1.FlowPackageService/ListLibraryPackages"
         | "/wormation.v1.FlowService/ListFlowFolders"
@@ -545,6 +549,32 @@ mod tests {
         headers.insert("host", HeaderValue::from_static("example.test"));
         headers.insert("origin", HeaderValue::from_static("https://example.test"));
         assert!(!local_setup_request(&headers));
+    }
+
+    #[test]
+    fn saved_plugin_upgrades_require_review_and_authoring_scopes() {
+        let list = "/wormation.v1.FlowService/ListPluginUpgradeFlows";
+        let apply = "/wormation.v1.FlowService/ApplyPluginUpgrade";
+        let mut caller = Principal {
+            user_id: Some(Uuid::new_v4()),
+            tenant_id: Uuid::new_v4(),
+            email: "editor@example.test".into(),
+            display_name: "Editor".into(),
+            api_token: None,
+            role: Role::Editor,
+            super_admin: false,
+        };
+        let scopes = [Scope::FlowsRead, Scope::FlowsWrite, Scope::CredentialsRead];
+        for missing in scopes.into_iter().map(Some).chain([None]) {
+            caller.api_token = Some(ApiToken {
+                id: Uuid::new_v4(),
+                scopes: scopes.into_iter().filter(|s| Some(*s) != missing).collect(),
+            });
+            assert_eq!(permitted(list, &caller), missing != Some(Scope::FlowsRead));
+            assert_eq!(permitted(apply, &caller), missing.is_none());
+        }
+        caller.role = Role::Viewer;
+        assert!(!permitted(apply, &caller));
     }
 
     #[test]

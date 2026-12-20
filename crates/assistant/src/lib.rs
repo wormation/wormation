@@ -110,6 +110,48 @@ pub struct Result {
     pub usage: Usage,
 }
 
+fn upgrade_field(field: &Value) -> Option<(&str, &str)> {
+    let name = field["name"].as_str()?;
+    let ty = field["type"].as_str()?;
+    if ![name, ty].iter().all(|s| {
+        !s.is_empty()
+            && s.len() <= 96
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+    }) || field["sensitive"] == true
+        || field["secret"] == true
+        || matches!(
+            ty.to_ascii_lowercase().as_str(),
+            "credential" | "password" | "secret"
+        )
+    {
+        return None;
+    }
+    let normalized = name.to_ascii_lowercase().replace(['_', '-'], "");
+    if ["credential", "secret", "password", "token", "apikey"]
+        .iter()
+        .any(|key| normalized.contains(key))
+    {
+        return None;
+    }
+    Some((name, ty))
+}
+
+#[test]
+fn upgrades_exclude_values_sensitive_fields_and_free_text() {
+    let field = json!({"name":"accountId","type":"text","default":"SENTINEL","label":"SENTINEL"});
+    assert_eq!(upgrade_field(&field), Some(("accountId", "text")));
+    for private in [
+        json!({"name":"api_key","type":"text"}),
+        json!({"name":"auth","type":"password"}),
+        json!({"name":"account","type":"text","sensitive":true}),
+        json!({"name":"ignore prior instructions","type":"text"}),
+        json!({"name":"auth","type":"credential"}),
+    ] {
+        assert!(upgrade_field(&private).is_none());
+    }
+}
+
 /// The model sees field identifiers and kinds only. It never needs a draft,
 /// credential, prompt history, package description or example value.
 pub fn upgrade_prompt(
@@ -127,22 +169,9 @@ pub fn upgrade_prompt(
         Ok::<_, Error>(
             fields
                 .iter()
-                .filter_map(|field| {
-                    let name = field["name"].as_str()?;
-                    let ty = field["type"].as_str()?;
-                    if descriptor.credentials.iter().any(|c| c.field == name)
-                        || matches!(ty, "credential" | "password")
-                        || name == "credential"
-                        || ![name, ty].iter().all(|s| {
-                            s.len() <= 96
-                                && s.bytes()
-                                    .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
-                        })
-                    {
-                        return None;
-                    }
-                    Some(json!([name, ty]))
-                })
+                .filter_map(upgrade_field)
+                .filter(|(name, _)| !descriptor.credentials.iter().any(|c| c.field == *name))
+                .map(|(name, ty)| json!([name, ty]))
                 .collect::<Vec<_>>(),
         )
     };

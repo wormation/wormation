@@ -6,7 +6,7 @@ import {
   FetchPluginResponseSchema, GetPluginFetchResponseSchema, ListPluginSourcesResponseSchema,
   PluginVersionSchema, type GetPluginFetchResponse,
 } from '@/gen/wormation/v1/plugin_pb'
-import { usePluginUpdates } from './usePluginUpdates'
+import { upgradeTargets, usePluginUpdates } from './usePluginUpdates'
 
 vi.mock('@/api/client', () => ({ pluginClient: { fetchPlugin: vi.fn(), getPluginFetch: vi.fn() } }))
 const fetch = vi.mocked(pluginClient.fetchPlugin)
@@ -34,6 +34,18 @@ function setup() {
 afterEach(() => {
   vi.useRealTimers()
   vi.resetAllMocks()
+})
+
+it('offers only newer node releases in SemVer order and marks prereleases for explicit selection', () => {
+  const targets = upgradeTargets(upload('1.9.0'), [
+    upload('1.10.0'), upload('1.9.0+build'), upload('1.8.0'), upload('2.0.0-rc.3'), upload('2.0.0-rc.11'),
+    repo('3.0.0', 'a', true),
+    create(PluginVersionSchema, { package: 'demo', version: '4.0.0', credentialProvider: true }),
+    create(PluginVersionSchema, { package: 'another', version: '4.0.0' }),
+  ])
+  expect(targets.map(t => [t.plugin.version, t.stable])).toEqual([
+    ['3.0.0', false], ['2.0.0-rc.11', false], ['2.0.0-rc.3', false], ['1.10.0', true],
+  ])
 })
 
 it('counts disabled uploads by precedence, ignores build metadata and recomputes on removal', async () => {

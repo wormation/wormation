@@ -1,8 +1,20 @@
-import type { PluginUpgradeSelection } from '@/gen/wormation/v1/flow_pb'
+import type { NodeType, PluginUpgradeSelection } from '@/gen/wormation/v1/flow_pb'
 import { parseConfig } from './convert'
 
 type Pin = Pick<PluginUpgradeSelection, 'nodeId' | 'source' | 'target'>
 export type Mapping = { id: string, from: string, to: string }
+
+export function safeUpgradeField(descriptor: NodeType | undefined, name: string) {
+  if (!descriptor || !/^[\w.-]{1,96}$/.test(name) ||
+      /credential|secret|password|token|apikey|^(constructor|prototype|proto)$/i.test(name.replace(/[_-]/g, '')) ||
+      descriptor.credentials.some(c => c.field === name)) return false
+  const fields: unknown = parseConfig(descriptor.configSchemaJson).fields
+  return Array.isArray(fields) && fields.some((f: unknown) =>
+    typeof f === 'object' && f !== null && 'name' in f && f.name === name &&
+    'type' in f && typeof f.type === 'string' && /^[\w.-]{1,96}$/.test(f.type) &&
+    !['credential', 'password', 'secret'].includes(f.type.toLowerCase()) &&
+    !('secret' in f && f.secret) && !('sensitive' in f && f.sensitive))
+}
 
 export function mappings(
   response: string, selection: readonly Pin[], edits: ReadonlyMap<string, string>,
@@ -17,6 +29,7 @@ export function mappings(
         !('index' in entry) || !('from' in entry) || !('to' in entry)) continue
     const { index, from, to } = entry
     if (typeof index !== 'number' || typeof from !== 'string' || typeof to !== 'string') continue
+    if (!Number.isInteger(index)) continue
     const item = selection[index]
     if (!item || !allowed(item.source, from) || !allowed(item.target, to)) continue
     const config = parseConfig(edits.get(item.nodeId) ?? '')

@@ -9,7 +9,7 @@ import {
   type PluginRemovalCredential, type PluginVersion, type PluginReuseTarget,
 } from '@/gen/wormation/v1/plugin_pb'
 
-const props = defineProps<{ plugin: PluginVersion; installed: PluginVersion[] }>()
+const props = defineProps<{ plugin: PluginVersion; installed: PluginVersion[]; unusedOnly?: boolean }>()
 const emit = defineEmits<{ close: []; removed: []; manage: [plugin: PluginVersion]; reload: [] }>()
 const installation = defineModel<string>('installation', { required: true })
 const identity = { package: props.plugin.package, version: props.plugin.version }
@@ -43,7 +43,9 @@ const groups = computed(() => {
   ].filter(g => g.count)
 })
 const blocked = computed(() => groups.value.length > 0)
-const draftsOnly = computed(() => !!check.value?.draftNodes && groups.value.length === 1)
+const draftsOnly = computed(() => !props.unusedOnly && !!check.value?.draftNodes && groups.value.length === 1)
+const historyAccepted = ref(false)
+const needsAcknowledgement = computed(() => props.unusedOnly && !!check.value?.historicalNodes && !historyAccepted.value)
 const acceptMissingNodes = ref(false)
 function stale() {
   changed.value = true
@@ -81,6 +83,7 @@ async function details() {
 async function inspect() {
   const current = ++generation
   acceptMissingNodes.value = false
+  historyAccepted.value = false
   check.value = undefined
   rows.value = []
   next.value = detailError.value = failure.value = ''
@@ -99,13 +102,13 @@ async function inspect() {
   }
 }
 async function remove() {
-  if (!check.value || deleting.value || failure.value) return
+  if (!check.value || deleting.value || failure.value || needsAcknowledgement.value) return
   if (blocked.value && !(draftsOnly.value && acceptMissingNodes.value)) return
   deleting.value = true
   try {
     await pluginClient.deletePlugin({
       ...identity, installation: installation.value, acknowledgeHistory: check.value.historicalNodes > 0n,
-      forceDraftNodes: check.value.draftNodes,
+      forceDraftNodes: props.unusedOnly ? 0n : check.value.draftNodes,
     })
     emit('removed')
   } catch (err) {
@@ -137,6 +140,12 @@ onUnmounted(() => generation++)
         </DialogDescription>
       </DialogHeader>
       <div class="min-h-0 space-y-3 overflow-y-auto text-sm wrap-anywhere">
+        <p
+          v-if="unusedOnly"
+          class="font-mono text-xs"
+        >
+          SHA-256: {{ pin.digest }}
+        </p>
         <div
           v-for="group in groups"
           :key="group.title"
@@ -214,6 +223,17 @@ onUnmounted(() => generation++)
           Restoring those revisions or retrying those runs requires reinstalling the exact package.
         </p>
         <label
+          v-if="unusedOnly && check?.historicalNodes && !blocked"
+          class="flex items-start gap-2"
+        >
+          <input
+            v-model="historyAccepted"
+            type="checkbox"
+            :disabled="deleting"
+          >
+          I understand that rollback or replay may require reinstalling this exact version and restoring its grants.
+        </label>
+        <label
           v-if="draftsOnly && !failure"
           class="flex items-start gap-2 border-t pt-3"
         >
@@ -232,7 +252,7 @@ onUnmounted(() => generation++)
           :disabled="deleting"
           @click="emit('close')"
         >
-          Close
+          {{ unusedOnly ? 'Keep installed' : 'Close' }}
         </Button>
         <Button
           v-if="changed"
@@ -250,10 +270,10 @@ onUnmounted(() => generation++)
         <Button
           v-else
           variant="destructive"
-          :disabled="deleting"
+          :disabled="deleting || needsAcknowledgement"
           @click="remove"
         >
-          Remove
+          {{ unusedOnly ? 'Remove unused version' : 'Remove' }}
         </Button>
         <Button
           v-if="draftsOnly && !failure"

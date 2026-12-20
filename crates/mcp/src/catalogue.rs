@@ -50,6 +50,16 @@ impl ServerHandler for Mcp {
                 .get::<wormation_auth::Principal>()
                 .ok_or_else(|| ErrorData::invalid_request("authentication required", None))?;
             tools.retain(|t| policy.permits(principal, &t.name));
+        } else {
+            // Legacy/manual connections have no per-tool allowlist. Keep
+            // these administrative actions out of discovery without admin.
+            let admin = tenant(parts, Scope::Admin).is_ok();
+            let read = tenant(parts, Scope::FlowsRead).is_ok();
+            tools.retain(|t| match t.name.as_ref() {
+                "inspect_plugin_removal" | "remove_unused_plugin" => admin,
+                "list_plugin_upgrade_flows" => read,
+                _ => true,
+            });
         }
         Ok(rmcp::model::ListToolsResult::with_all_items(tools))
     }

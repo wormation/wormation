@@ -555,6 +555,8 @@ onMounted(async () => {
     runInput.value = localStorage.getItem(inputKey()) ?? '{}'
     await openExecutionFromRoute()
     if (route.query.retention === '1' && !packageName.value) await openSettings()
+    const focus = route.query.focusNode
+    if (typeof focus === 'string' && nodes.value.some(node => node.id === focus)) openNodeDetails(focus)
   } catch (err) {
     loadError.value = errorMessage(err)
   }

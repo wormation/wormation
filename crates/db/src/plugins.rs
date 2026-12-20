@@ -99,29 +99,40 @@ pub async fn review_catalog(
     .await?)
 }
 
+// Both Installed and upgrade inventory must count the same placements. A
+// published revision equal to the draft needs only one pass over its nodes.
+macro_rules! current_plugin_flows {
+    () => {
+        "WITH current_flows AS (
+           SELECT id,definition,true AS draft, published_version=draft_version AS published
+           FROM flows WHERE tenant_id=$1
+           UNION ALL
+           SELECT f.id,v.definition,false,true FROM flows f JOIN flow_versions v
+             ON v.tenant_id=f.tenant_id AND v.flow_id=f.id AND v.version=f.published_version
+           WHERE f.tenant_id=$1 AND f.published_version<>f.draft_version
+         ), placements AS (
+           SELECT f.id,node->>'id' AS node_id,node->>'type' AS kind,draft,published,
+                  node->>'name' AS name,(node->>'disabled')='true' AS disabled
+           FROM current_flows f
+           CROSS JOIN LATERAL jsonb_array_elements(f.definition->'nodes') node
+           WHERE node->>'type' LIKE 'tenantpkg.%'
+         ) "
+    };
+}
+
 /// Count a placement once when the same node is in the draft and publication.
 /// A draft switching versions still counts for its new and old pins separately.
 pub async fn usage(
     pool: &PgPool,
     tenant: Uuid,
 ) -> Result<std::collections::HashMap<Uuid, (i64, i64)>> {
-    let rows = sqlx::query_as::<_, (Uuid, i64, i64)>(
-        "WITH current_flows AS (
-           SELECT id,definition FROM flows WHERE tenant_id=$1
-           UNION ALL
-           SELECT f.id,v.definition FROM flows f JOIN flow_versions v
-             ON v.tenant_id=f.tenant_id AND v.flow_id=f.id AND v.version=f.published_version
-           WHERE f.tenant_id=$1 AND f.published_version<>f.draft_version
-         ), placements AS (
-           SELECT DISTINCT f.id,node->>'id' AS node_id,node->>'type' AS kind
-           FROM current_flows f
-           CROSS JOIN LATERAL jsonb_array_elements(f.definition->'nodes') node
-           WHERE node->>'type' LIKE 'tenantpkg.%'
-         )
-         SELECT p.installation,count(*),count(DISTINCT n.id)
-         FROM placements n JOIN plugin_versions p ON p.tenant_id=$1 AND n.kind=ANY(p.kinds)
+    let rows = sqlx::query_as::<_, (Uuid, i64, i64)>(concat!(
+        current_plugin_flows!(),
+        "SELECT p.installation,count(*),count(DISTINCT n.id)
+         FROM (SELECT DISTINCT id,node_id,kind FROM placements) n
+         JOIN plugin_versions p ON p.tenant_id=$1 AND n.kind=ANY(p.kinds)
          GROUP BY p.installation",
-    )
+    ))
     .bind(tenant)
     .fetch_all(pool)
     .await?;
@@ -129,6 +140,134 @@ pub async fn usage(
         .into_iter()
         .map(|(id, nodes, flows)| (id, (nodes, flows)))
         .collect())
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Placement {
+    pub id: String,
+    pub name: String,
+    pub source: String,
+    pub draft: bool,
+    pub published: bool,
+    pub disabled: bool,
+    pub published_disabled: bool,
+    pub published_name: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct UpgradeFlow {
+    pub id: Uuid,
+    pub name: String,
+    pub folder: Vec<String>,
+    pub draft_version: i64,
+    pub published_version: Option<i64>,
+    pub archived: bool,
+    pub snapshot: bool,
+    pub draft_nodes: u64,
+    pub published_nodes: u64,
+    pub placements: u64,
+    pub nodes: Vec<Placement>,
+}
+
+#[derive(sqlx::FromRow, serde::Serialize)]
+pub struct UpgradePage {
+    pub installation: Uuid,
+    pub total_flows: i64,
+    pub total_nodes: i64,
+    pub published_flows: i64,
+    #[sqlx(json)]
+    pub flows: Vec<UpgradeFlow>,
+    #[sqlx(default)]
+    pub next: Option<Uuid>,
+}
+
+#[derive(Default)]
+pub struct UpgradeQuery {
+    pub after: Option<Uuid>,
+    pub flow: Option<Uuid>,
+    pub node_offset: u32,
+    pub search: String,
+    pub filter: String,
+    pub include_members: bool,
+}
+
+pub async fn installation_for_pin(
+    pool: &PgPool,
+    tenant: Uuid,
+    package: &str,
+    version: &str,
+    digest: &str,
+) -> Result<Option<Uuid>> {
+    Ok(sqlx::query_scalar(
+        "SELECT installation FROM plugin_versions
+         WHERE tenant_id=$1 AND package=$2 AND version=$3 AND encode(digest,'hex')=$4",
+    )
+    .bind(tenant)
+    .bind(package)
+    .bind(version)
+    .bind(digest)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// One statement gives totals and page the same view, including empty pages.
+/// Only expand node metadata for a single explicitly requested flow.
+pub async fn upgrade_flows(
+    pool: &PgPool,
+    tenant: Uuid,
+    installation: Uuid,
+    q: UpgradeQuery,
+) -> Result<Option<UpgradePage>> {
+    let mut page = sqlx::query_as::<_, UpgradePage>(concat!(
+        current_plugin_flows!(),
+        ", pin AS (SELECT installation,kinds FROM plugin_versions
+                   WHERE tenant_id=$1 AND installation=$2),
+         matched AS (
+           SELECT n.id, n.node_id, n.kind AS source, bool_or(draft) AS draft,
+             coalesce(bool_or(published),false) AS published,
+             coalesce(max(name) FILTER (WHERE draft),'') AS name,
+             coalesce(max(name) FILTER (WHERE published),'') AS published_name,
+             coalesce(bool_or(disabled) FILTER (WHERE draft),false) AS disabled,
+             coalesce(bool_or(disabled) FILTER (WHERE published),false) AS published_disabled
+           FROM placements n JOIN pin ON n.kind=ANY(pin.kinds)
+           GROUP BY n.id,n.node_id,n.kind
+         ), counts AS (
+           SELECT id,count(*) placements,count(*) FILTER (WHERE draft) draft_nodes,
+                  count(*) FILTER (WHERE published) published_nodes
+           FROM matched GROUP BY id
+         ), visible AS (
+           SELECT c.*,f.name,f.folder_id,f.draft_version,f.published_version,
+                  f.archive_id IS NOT NULL archived,f.package_release_id IS NOT NULL snapshot
+           FROM counts c JOIN flows f ON f.tenant_id=$1 AND f.id=c.id
+           WHERE $3 OR f.package_name IS NULL
+         ), page AS (
+           SELECT * FROM visible
+           WHERE ($4::uuid IS NULL OR id>$4) AND ($5::uuid IS NULL OR id=$5)
+             AND strpos(lower(name),lower($6))>0
+             AND ($7='' OR ($7='draft' AND draft_nodes>0)
+                  OR ($7='published' AND published_nodes>0) OR ($7='archived' AND archived))
+           ORDER BY id LIMIT 26
+         ), details AS (
+           SELECT node_id id,source,draft,published,name,published_name,disabled,published_disabled
+           FROM matched WHERE id=$5 ORDER BY node_id,source LIMIT 100 OFFSET $8
+         )
+         SELECT installation, (SELECT count(*) FROM visible) total_flows,
+           (SELECT count(*) FROM visible WHERE published_nodes>0) published_flows,
+           (SELECT coalesce(sum(placements),0)::bigint FROM visible) total_nodes,
+           coalesce((SELECT jsonb_agg(to_jsonb(p) || jsonb_build_object(
+             'folder',coalesce(d.path,'{}'),'nodes',coalesce((SELECT jsonb_agg(details ORDER BY id,source) FROM details),'[]'))
+             ORDER BY p.id)
+             FROM page p LEFT JOIN rustmation_folder_tree($1) d ON d.id=p.folder_id),'[]') flows
+         FROM pin"
+    )).bind(tenant).bind(installation).bind(q.include_members).bind(q.after).bind(q.flow)
+      .bind(q.search).bind(q.filter).bind(i64::from(q.node_offset)).fetch_optional(pool).await?;
+    if let Some(p) = &mut page
+        && p.flows.len() > 25
+    {
+        p.flows.truncate(25);
+        p.next = p.flows.last().map(|f| f.id);
+    }
+    Ok(page)
 }
 
 pub async fn lock(
