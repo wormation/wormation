@@ -6,11 +6,18 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-20
+
 ### Added
 
-- **Remove Duplicates** supports **Only when value changes** to track the last
-  value across runs, with optional forwarding of the first value. In **Across
-  runs**, set expiry to `0` to remember every distinct key until cleared.
+- **Remove Duplicates → Only when value changes** compares each item with
+  the previous value, including across runs. For `A, A, B, A`, the node
+  forwards `B, A`. Enable **Forward first value** to also send the initial `A`.
+- **Remove Duplicates → Across runs** accepts an expiry of `0` to remember
+  each distinct key until cleared. For `A, A, B, A`, the node forwards `A, B`.
+  The default expiry remains one hour.
+- **Clear data** resets both stored keys and previous values across all
+  generations and both test and live runs.
 
 ## [0.50.0] - 2026-12-20
 
@@ -925,7 +932,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.50.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.51.0...main
+[0.51.0]: https://github.com/wormation/wormation/compare/v0.50.0...v0.51.0
 [0.50.0]: https://github.com/wormation/wormation/compare/v0.49.0...v0.50.0
 [0.49.0]: https://github.com/wormation/wormation/compare/v0.48.0...v0.49.0
 [0.48.0]: https://github.com/wormation/wormation/compare/v0.47.0...v0.48.0
