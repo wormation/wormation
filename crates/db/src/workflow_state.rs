@@ -111,6 +111,45 @@ pub async fn claim_keys(
     }
 }
 
+/// Number of live keys stored for one flow node across every state generation
+/// and both execution modes.
+pub async fn count_keys(pool: &PgPool, tenant: Uuid, flow: Uuid, node: &str) -> Result<u64> {
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workflow_dedup_keys
+         WHERE tenant_id = $1 AND flow_id = $2 AND node_id = $3
+             AND expires_at > statement_timestamp()",
+    )
+    .bind(tenant)
+    .bind(flow)
+    .bind(node)
+    .fetch_one(pool)
+    .await?;
+    Ok(u64::try_from(count).unwrap_or_default())
+}
+
+/// Delete every stored key for one flow node, including expired rows, every
+/// state generation and both execution modes. Takes the same tenant advisory
+/// lock as `claim_keys` so the clear serializes with in-flight claims.
+pub async fn clear_keys(pool: &PgPool, tenant: Uuid, flow: Uuid, node: &str) -> Result<u64> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('rustmation.workflow_dedup:' || $1::uuid::text, 0))")
+        .bind(tenant)
+        .execute(&mut *tx)
+        .await?;
+    let deleted = sqlx::query(
+        "DELETE FROM workflow_dedup_keys
+         WHERE tenant_id = $1 AND flow_id = $2 AND node_id = $3",
+    )
+    .bind(tenant)
+    .bind(flow)
+    .bind(node)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    tx.commit().await?;
+    Ok(deleted)
+}
+
 pub async fn prune_expired(pool: &PgPool, limit: i64) -> Result<u64> {
     Ok(sqlx::query(
         "WITH expired AS MATERIALIZED (

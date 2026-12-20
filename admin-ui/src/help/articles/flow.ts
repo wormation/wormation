@@ -321,6 +321,15 @@ export default {
       ],
     },
     {
+      title: 'Clear Remove Duplicates across-run data',
+      id: 'clear-deduplicate-data',
+      steps: [
+        'Open a Remove Duplicates node and choose Across runs. Map a stable key such as {{ $json.alertId }}. Stored keys belong to this flow, node, state generation and run mode (test or live).',
+        'Choose Clear data. The confirmation shows the live key count and names the flow and node. Confirm to delete every stored generation for both test and live runs; Cancel changes nothing.',
+        'Clearing frees node and tenant quota immediately and lets repeated items pass again. A run already in progress may process some items again, so check any external side effects. The draft does not need a reload.',
+      ],
+    },
+    {
       title: 'Remember a cursor or flag across runs',
       steps: [
         'Add Variable and choose Manage variables, or open Flow settings → Variables. Test runs and Live runs are separate. This flow shares values across revisions; Tenant shares them with all workflows. Values appear in run history. Do not store secrets.',

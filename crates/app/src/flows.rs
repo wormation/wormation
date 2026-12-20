@@ -49,6 +49,45 @@ pub async fn get(pool: &PgPool, tenant: Uuid, id: Uuid) -> Result<store::FlowRow
         .ok_or(Error::NotFound("flow"))
 }
 
+fn require_dedup_node<'a>(flow: &'a store::FlowRow, node_id: &str) -> Result<&'a Node> {
+    let node = flow
+        .definition
+        .0
+        .node(node_id)
+        .ok_or_else(|| Error::Invalid(format!("node `{node_id}` not found")))?;
+    if node.kind != "core.deduplicate" {
+        return Err(Error::Invalid(
+            "only Remove Duplicates nodes have deduplication data".into(),
+        ));
+    }
+    Ok(node)
+}
+
+/// Count live across-run Remove Duplicates keys for a flow node.
+pub async fn count_node_dedup_data(
+    pool: &PgPool,
+    tenant: Uuid,
+    flow: Uuid,
+    node: &str,
+) -> Result<u64> {
+    let row = get(pool, tenant, flow).await?;
+    require_dedup_node(&row, node)?;
+    Ok(wormation_db::workflow_state::count_keys(pool, tenant, flow, node).await?)
+}
+
+/// Clear all across-run Remove Duplicates keys for a flow node, returning the
+/// number of deleted rows.
+pub async fn clear_node_dedup_data(
+    pool: &PgPool,
+    tenant: Uuid,
+    flow: Uuid,
+    node: &str,
+) -> Result<u64> {
+    let row = get(pool, tenant, flow).await?;
+    require_dedup_node(&row, node)?;
+    Ok(wormation_db::workflow_state::clear_keys(pool, tenant, flow, node).await?)
+}
+
 pub struct TriggerStatus {
     pub active: bool,
     pub registrations: Vec<triggers::SavedTrigger>,

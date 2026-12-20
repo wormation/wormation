@@ -8,7 +8,7 @@ import SqlField from './SqlField.vue'
 import { identifier } from './sql'
 
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({}) }))
-vi.mock('@/api/client', () => ({ credentialClient: { beginDatabaseCatalog: vi.fn() } }))
+vi.mock('@/api/client', () => ({ credentialClient: { beginDatabaseCatalog: vi.fn() }, flowClient: { countNodeDedupData: vi.fn(), clearNodeDedupData: vi.fn() }, errorMessage: String }))
 enableAutoUnmount(afterEach)
 
 for (const [kind, dialect] of [['postgres', 'PostgreSQL'], ['mysql', 'MySQL'], ['mariadb', 'MariaDB']] as const) {

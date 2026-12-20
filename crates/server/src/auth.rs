@@ -196,6 +196,8 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.FlowPackageService/DeprecatePackage"
         | "/wormation.v1.FlowPackageService/DeletePackageRelease"
         | "/wormation.v1.FlowService/SaveFlow"
+        | "/wormation.v1.FlowService/CountNodeDedupData"
+        | "/wormation.v1.FlowService/ClearNodeDedupData"
         | "/wormation.v1.FlowService/ReviewPluginReplacement"
         | "/wormation.v1.FlowService/SaveFlowFolder"
         | "/wormation.v1.FlowService/DeleteFlowFolder"
@@ -640,6 +642,31 @@ mod tests {
         assert!(!permitted(flows, &principal));
         assert!(!permitted(tables, &principal));
         assert!(permitted(update, &principal));
+    }
+
+    #[test]
+    fn clearing_node_dedup_data_requires_flow_write() {
+        let paths = [
+            "/wormation.v1.FlowService/CountNodeDedupData",
+            "/wormation.v1.FlowService/ClearNodeDedupData",
+        ];
+        let mut principal = Principal {
+            user_id: Some(Uuid::new_v4()),
+            tenant_id: Uuid::new_v4(),
+            email: "viewer@example.test".into(),
+            display_name: "Viewer".into(),
+            api_token: None,
+            role: Role::Viewer,
+            super_admin: false,
+        };
+        assert!(paths.iter().all(|path| !permitted(path, &principal)));
+        principal.api_token = Some(ApiToken {
+            id: Uuid::new_v4(),
+            scopes: [Scope::FlowsWrite].into(),
+        });
+        assert!(paths.iter().all(|path| !permitted(path, &principal)));
+        principal.role = Role::Editor;
+        assert!(paths.iter().all(|path| permitted(path, &principal)));
     }
 
     #[test]

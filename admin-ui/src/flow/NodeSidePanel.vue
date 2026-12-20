@@ -676,6 +676,7 @@ const usage = computed(() => {
             :schedule-error="scheduleError"
             :input-count="inputCount"
             :node-id="nodeId"
+            :node-name="name"
             :node-type="nodeType"
             :compiling="compiling"
             :config="config"

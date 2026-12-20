@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Remove Duplicates nodes using **Across runs** now have a **Clear data** button in the flow editor. It shows the live key count and clears every state generation and both test and live keys after confirmation, freeing node and tenant quota immediately. The same operation is available through `FlowService.ClearNodeDedupData` and the `clear_node_dedup_data` MCP tool.
+
 ### Changed
 
 - Network Diagnostics adds `operation`, `target`, `ok`, `status`, `checkedAt`, `durationMs` and `details` directly to each item instead of nesting them under `network`.

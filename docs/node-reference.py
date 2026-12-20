@@ -60,6 +60,7 @@ details = {
     'core.merge': 'Input count determines the numbered inputs. See xref:nodes:nodes.adoc#merge-inputs[merge strategies].',
     'core.internal_table': 'Select Rows returns one batch on `main`. Enable Paginate results in v2 for `page` metadata. Legacy reads always paginate. See xref:development:internal-tables.adoc[].',
     'core.log': 'Legacy v1 logs item content. Version 2 omits it unless explicitly enabled. Both pass items through.',
+    'core.deduplicate': 'Across-run keys are scoped by node, generation and execution mode. See xref:nodes:nodes.adoc#_remove_duplicates_across_runs[expiry, quotas and Clear data].',
     'core.note': 'Canvas annotation only. The worker does not execute this node.',
     'core.http': 'Behavior v2 returns the parsed body directly. Top-level JSON arrays and paginated collections produce one item per element. Enable *Raw data (full response)* to keep `status`, `headers` and `body` together, as in v1. Binary downloads always include metadata.',
     'ai.classify': 'Each configured category adds an output; unmatched items go to other.',

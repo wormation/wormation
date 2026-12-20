@@ -1676,6 +1676,71 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         .unwrap();
     assert_eq!(fetched["nodes"][1]["config"], mixed);
 
+    let dedup = writer_client
+        .call_tool(tool(
+            "create_flow",
+            json!({
+                "name": "Dedup fixture",
+                "operations": [{"op":"add_node","type":"core.deduplicate","id":"suppress","after":"start",
+                    "config":{"scope":"acrossRuns","key":"{{ $json.alert }}","ttlSeconds":3600,"stateGeneration":1}}]
+            }),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let dedup_id: Uuid = dedup["id"].as_str().unwrap().parse().unwrap();
+    sqlx::query(
+        "INSERT INTO workflow_dedup_keys (tenant_id, flow_id, node_id, manual, generation, digest, expires_at)
+         VALUES ($1, $2, 'suppress', false, 1, sha256(convert_to('mcp', 'UTF8')), now() + interval '1 hour')",
+    )
+    .bind(owner.tenant_id)
+    .bind(dedup_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(
+        reader_client
+            .call_tool(tool(
+                "clear_node_dedup_data",
+                json!({"flow_id": dedup["id"], "node_id": "suppress"}),
+            ))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("flows:write")
+    );
+    assert!(
+        writer_client
+            .call_tool(tool(
+                "clear_node_dedup_data",
+                json!({"flow_id": dedup["id"], "node_id": "start"}),
+            ))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Remove Duplicates")
+    );
+    let cleared = writer_client
+        .call_tool(tool(
+            "clear_node_dedup_data",
+            json!({"flow_id": dedup["id"], "node_id": "suppress"}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(cleared["deleted_keys"], 1);
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workflow_dedup_keys WHERE tenant_id = $1 AND flow_id = $2",
+    )
+    .bind(owner.tenant_id)
+    .bind(dedup_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining, 0);
+
     // A personal token loses run access immediately after its owner's role changes.
     let set_role = |role: &str| {
         sqlx::query("UPDATE memberships SET role = $3 WHERE tenant_id = $1 AND user_id = $2")
@@ -1689,6 +1754,14 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         .await
         .unwrap_err();
     assert!(denied.to_string().contains("runs:execute"));
+    let denied = writer_client
+        .call_tool(tool(
+            "clear_node_dedup_data",
+            json!({"flow_id": dedup["id"], "node_id": "suppress"}),
+        ))
+        .await
+        .unwrap_err();
+    assert!(denied.to_string().contains("flows:write"));
     set_role("owner").execute(&pool).await.unwrap();
     assert!(
         wormation_db::api_tokens::list(&pool, owner.tenant_id, owner.user_id.unwrap(), false)

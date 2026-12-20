@@ -28,6 +28,8 @@ service FlowService {
   // Creates an empty flow that already contains a Start node.
   rpc CreateFlow(CreateFlowRequest) returns (CreateFlowResponse);
   rpc SaveFlow(SaveFlowRequest) returns (SaveFlowResponse);
+  rpc CountNodeDedupData(CountNodeDedupDataRequest) returns (CountNodeDedupDataResponse);
+  rpc ClearNodeDedupData(ClearNodeDedupDataRequest) returns (ClearNodeDedupDataResponse);
   rpc ReviewPluginReplacement(ReviewPluginReplacementRequest) returns (ReviewPluginReplacementResponse);
   rpc ReviewPluginUpgrade(ReviewPluginUpgradeRequest) returns (ReviewPluginUpgradeResponse);
   // Compatibility alias for ArchiveFlow.
@@ -837,6 +839,26 @@ message SaveFlowRequest {
 message SaveFlowResponse {
   Flow flow = 1;
   repeated string warnings = 2;
+}
+
+message CountNodeDedupDataRequest {
+  string flow_id = 1;
+  string node_id = 2;
+}
+
+message CountNodeDedupDataResponse {
+  // Live (not yet expired) keys across every state generation and run mode.
+  uint64 live_keys = 1;
+}
+
+message ClearNodeDedupDataRequest {
+  string flow_id = 1;
+  string node_id = 2;
+}
+
+message ClearNodeDedupDataResponse {
+  // Rows deleted across every state generation and run mode, including expired rows.
+  uint64 deleted_keys = 1;
 }
 
 message ReviewPluginUpgradeRequest {

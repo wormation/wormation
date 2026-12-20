@@ -13,7 +13,7 @@ import { editorFields, missingValue, type Field } from './schema'
 
 const auth = vi.hoisted(() => ({ administrator: true }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
-vi.mock('@/api/client', () => ({ credentialClient: { listCredentials: vi.fn() } }))
+vi.mock('@/api/client', () => ({ credentialClient: { listCredentials: vi.fn() }, flowClient: { countNodeDedupData: vi.fn(), clearNodeDedupData: vi.fn() }, errorMessage: String }))
 enableAutoUnmount(afterEach)
 beforeEach(() => {
   auth.administrator = true

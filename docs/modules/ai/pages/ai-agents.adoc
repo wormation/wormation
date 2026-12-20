@@ -225,6 +225,11 @@ number. To change the draft, ask the agent to read the current revision
 and rename it to Inventory review. A draft edit leaves the published
 version unchanged.
 
+To reset across-run Remove Duplicates state for one node, call the
+`clear_node_dedup_data` MCP tool with `flow_id` and `node_id`. It requires
+`flows:write` and deletes every state generation and both test and live keys,
+the same operation as **Clear data** in the node editor.
+
 === Build or edit a graph
 
 . Call `get_flow_authoring_guide` for example arguments. Search

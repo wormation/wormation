@@ -45,6 +45,7 @@ pub(super) fn requirements(name: &str) -> Option<(&'static str, Vec<Scope>)> {
         | "delete_flow_folder"
         | "update_flow_tags"
         | "update_flow_icon"
+        | "clear_node_dedup_data"
         | "set_workflow_variable"
         | "delete_workflow_variable"
         | "list_environments"

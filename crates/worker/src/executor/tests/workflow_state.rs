@@ -832,6 +832,188 @@ async fn dedup_quotas_fail_a_claim_without_evicting_active_keys(pool: PgPool) {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn dedup_clear_resets_runs_across_modes_and_generations(pool: PgPool) {
+    let tenant = DEFAULT_TENANT_ID;
+    let flow = save(&pool, tenant, &alert_flow(1)).await;
+    let input = json!([{"alert": "same"}]);
+    let item = json!({"alert": "same"});
+    for mode in [RunMode::Trigger, RunMode::Manual] {
+        assert_eq!(
+            run_on(&pool, "worker", tenant, flow, mode, &input)
+                .await
+                .as_slice(),
+            std::slice::from_ref(&item)
+        );
+        assert!(
+            run_on(&pool, "worker", tenant, flow, mode, &input)
+                .await
+                .is_empty()
+        );
+    }
+    sqlx::query(
+        "INSERT INTO workflow_dedup_keys
+             (tenant_id, flow_id, node_id, manual, generation, digest, expires_at)
+         VALUES
+             ($1, $2, 'suppress', false, 2, sha256(convert_to('second-generation', 'UTF8')), now() + interval '1 hour'),
+             ($1, $2, 'suppress', true, 1, sha256(convert_to('expired', 'UTF8')), now() - interval '1 second')",
+    )
+    .bind(tenant)
+    .bind(flow)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        wormation_app::flows::count_node_dedup_data(&pool, tenant, flow, "suppress")
+            .await
+            .unwrap(),
+        3
+    );
+    assert_eq!(
+        wormation_app::flows::clear_node_dedup_data(&pool, tenant, flow, "suppress")
+            .await
+            .unwrap(),
+        4
+    );
+    assert_eq!(
+        wormation_app::flows::count_node_dedup_data(&pool, tenant, flow, "suppress")
+            .await
+            .unwrap(),
+        0
+    );
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workflow_dedup_keys WHERE tenant_id = $1 AND flow_id = $2",
+    )
+    .bind(tenant)
+    .bind(flow)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, 0);
+    for mode in [RunMode::Trigger, RunMode::Manual] {
+        assert_eq!(
+            run_on(&pool, "worker", tenant, flow, mode, &input)
+                .await
+                .as_slice(),
+            std::slice::from_ref(&item)
+        );
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn dedup_clear_frees_node_quota(pool: PgPool) {
+    let tenant = DEFAULT_TENANT_ID;
+    let flow = save(&pool, tenant, &alert_flow(1)).await;
+    sqlx::query(
+        "INSERT INTO workflow_dedup_keys (tenant_id, flow_id, node_id, manual, generation, digest, expires_at)
+         SELECT $1, $2, 'suppress', false, 1, sha256(convert_to(i::text, 'UTF8')), now() + interval '1 hour'
+         FROM generate_series(1::bigint, $3) i",
+    )
+    .bind(tenant)
+    .bind(flow)
+    .bind(workflow_state::NODE_KEY_LIMIT)
+    .execute(&pool)
+    .await
+    .unwrap();
+    enqueue(
+        &pool,
+        tenant,
+        flow,
+        RunMode::Trigger,
+        &json!([{"alert": "blocked"}]),
+    )
+    .await;
+    let first = queue::claim_next(&pool, "worker").await.unwrap().unwrap();
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    assert!(matches!(
+        run_once(&pool, &registry, LIMITS, first).await,
+        Outcome::Failed(error) if error.contains("10000 keys for this node")
+    ));
+
+    assert_eq!(
+        wormation_app::flows::clear_node_dedup_data(&pool, tenant, flow, "suppress")
+            .await
+            .unwrap(),
+        workflow_state::NODE_KEY_LIMIT as u64
+    );
+    let accepted = run_on(
+        &pool,
+        "worker",
+        tenant,
+        flow,
+        RunMode::Trigger,
+        &json!([{"alert": "new"}]),
+    )
+    .await;
+    assert_eq!(accepted, [json!({"alert": "new"})]);
+    assert_eq!(
+        wormation_app::flows::count_node_dedup_data(&pool, tenant, flow, "suppress")
+            .await
+            .unwrap(),
+        1
+    );
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn dedup_clear_serializes_with_in_flight_claim(pool: PgPool) {
+    let tenant = DEFAULT_TENANT_ID;
+    let flow = save(&pool, tenant, &alert_flow(1)).await;
+    let id = enqueue(&pool, tenant, flow, RunMode::Trigger, &json!({})).await;
+    let run = queue::claim_next(&pool, "worker").await.unwrap().unwrap();
+    assert_eq!(run.id, id);
+    let claim = run.claim();
+    let mut tx = pool.begin().await.unwrap();
+    assert!(matches!(
+        workflow_state::claim_keys(
+            &mut tx,
+            workflow_state::DedupScope {
+                tenant,
+                flow,
+                claim,
+                node: "suppress",
+                generation: 1,
+            },
+            3600,
+            &["\"locked\"".into()],
+        )
+        .await
+        .unwrap(),
+        workflow_state::DedupClaim::Accepted(positions) if positions == [0]
+    ));
+    let mut clearing = tokio::spawn({
+        let pool = pool.clone();
+        async move { wormation_db::workflow_state::clear_keys(&pool, tenant, flow, "suppress").await }
+    });
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(200), &mut clearing)
+            .await
+            .is_err(),
+        "the clear must wait for the claim transaction's advisory lock"
+    );
+    tx.commit().await.unwrap();
+    let deleted = tokio::time::timeout(std::time::Duration::from_secs(5), clearing)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(deleted, 1);
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workflow_dedup_keys WHERE tenant_id = $1 AND flow_id = $2",
+    )
+    .bind(tenant)
+    .bind(flow)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining, 0);
+    queue::finish(&pool, claim, RunStatus::Cancelled, None)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn failed_output_checkpoint_rolls_back_accepted_keys(pool: PgPool) {
     let tenant = DEFAULT_TENANT_ID;
     let mut definition = alert_flow(1);

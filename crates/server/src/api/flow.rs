@@ -623,6 +623,42 @@ impl FlowService for FlowApi {
         }))
     }
 
+    async fn count_node_dedup_data(
+        &self,
+        req: Request<pb::CountNodeDedupDataRequest>,
+    ) -> Result<Response<pb::CountNodeDedupDataResponse>, Status> {
+        let principal = auth::require_scope(&req, Scope::FlowsWrite)?;
+        let input = req.get_ref();
+        let live_keys = application::count_node_dedup_data(
+            &self.state.pool,
+            principal.tenant_id,
+            parse_id(&input.flow_id)?,
+            &input.node_id,
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::CountNodeDedupDataResponse { live_keys }))
+    }
+
+    async fn clear_node_dedup_data(
+        &self,
+        req: Request<pb::ClearNodeDedupDataRequest>,
+    ) -> Result<Response<pb::ClearNodeDedupDataResponse>, Status> {
+        let principal = auth::require_scope(&req, Scope::FlowsWrite)?;
+        let input = req.get_ref();
+        let deleted_keys = application::clear_node_dedup_data(
+            &self.state.pool,
+            principal.tenant_id,
+            parse_id(&input.flow_id)?,
+            &input.node_id,
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::ClearNodeDedupDataResponse {
+            deleted_keys,
+        }))
+    }
+
     async fn delete_flow(
         &self,
         req: Request<pb::DeleteFlowRequest>,

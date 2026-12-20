@@ -10,7 +10,7 @@ Outputs:: `main`
 
 Keeps the first occurrence; compares a field or whole item in the current run; across-run mode uses a mapped key with an expiry.
 
-
+Across-run keys are scoped by node, generation and execution mode. See xref:nodes:nodes.adoc#_remove_duplicates_across_runs[expiry, quotas and Clear data].
 
 == Options
 

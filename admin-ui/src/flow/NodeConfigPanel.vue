@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Maximize2, TriangleAlert } from '@lucide/vue'
 import { computed, defineAsyncComponent, inject, nextTick, ref, watch } from 'vue'
+import { toast } from 'vue-sonner'
 import FormFieldRow from '@/components/FormFieldRow.vue'
 import NodeEditorDialog from './NodeEditorDialog.vue'
 import { mappingContext } from './fields/mapping'
@@ -9,6 +10,8 @@ import { changeMode, loopContext, loopFields } from './iteration'
 import JsonTextarea from '@/components/JsonTextarea.vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { errorMessage, flowClient } from '@/api/client'
+import { useConfirm } from '@/composables/useConfirm'
 import { ModelListPurpose, type Credential } from '@/gen/wormation/v1/credential_pb'
 import { forgeProviders } from '@/lib/forgeCredentials'
 import type { NodeType } from '@/gen/wormation/v1/flow_pb'
@@ -41,8 +44,9 @@ const DocumentFlow = defineAsyncComponent(() => import('./fields/DocumentFlow.vu
 const MappingEditor = defineAsyncComponent(() => import('./fields/MappingEditor.vue'))
 const StickyNoteEditor = defineAsyncComponent(() => import('./fields/StickyNoteEditor.vue'))
 const documentOpen = ref(false)
-const props = defineProps<{ nodeId: string; nodeType?: NodeType; compiling?: boolean; config: Config; readonly?: boolean; runId?: string; workflowChatInput?: boolean; inputCount?: number; scheduleError?: string }>()
+const props = defineProps<{ nodeId: string; nodeName?: string; nodeType?: NodeType; compiling?: boolean; config: Config; readonly?: boolean; runId?: string; workflowChatInput?: boolean; inputCount?: number; scheduleError?: string }>()
 const emit = defineEmits<{ 'update:config': [Config]; 'flush-note': []; 'use-inline-loop': [] }>()
+const confirm = useConfirm()
 
 const loops = inject(loopContext, undefined)
 const loopV2 = computed(() => props.nodeType?.type === 'core.loop' && props.nodeType.behaviorVersion === 2)
@@ -248,6 +252,32 @@ watch(
   { immediate: true },
 )
 const context = inject(mappingContext, undefined)
+const dedupAcrossRuns = computed(() => props.nodeType?.type === 'core.deduplicate' && value('scope') === 'acrossRuns')
+const clearingDedup = ref(false)
+async function clearDedupData() {
+  const flowId = context?.value.flowId
+  if (!flowId || props.readonly || clearingDedup.value) return
+  clearingDedup.value = true
+  try {
+    const { liveKeys } = await flowClient.countNodeDedupData({ flowId, nodeId: props.nodeId })
+    const flow = context?.value.flowName?.trim() || 'This flow'
+    const node = props.nodeName?.trim() || props.nodeId
+    const live = BigInt(liveKeys)
+    if (!await confirm({
+      title: 'Clear Remove Duplicates data?',
+      message: `Delete ${live.toLocaleString()} live ${live === 1n ? 'key' : 'keys'} stored across runs for node “${node}” in “${flow}”? This clears every state generation and both test and live runs. A run already in progress may process items again. Deleted keys free quota immediately.`,
+      confirmLabel: 'Clear data',
+      destructive: true,
+    })) return
+    const { deletedKeys } = await flowClient.clearNodeDedupData({ flowId, nodeId: props.nodeId })
+    const deleted = BigInt(deletedKeys)
+    toast.success(`Cleared ${deleted.toLocaleString()} stored ${deleted === 1n ? 'key' : 'keys'}.`)
+  } catch (error) {
+    toast.error(errorMessage(error))
+  } finally {
+    clearingDedup.value = false
+  }
+}
 const expanded = ref(false)
 const editingJson = ref(false)
 const buffer = ref('')
@@ -803,6 +833,23 @@ function applyExpanded() {
             @apply="set(field.name, $event)"
           />
         </FormFieldRow>
+        <div
+          v-if="dedupAcrossRuns && !readonly"
+          class="grid justify-items-start gap-1"
+        >
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            :disabled="clearingDedup"
+            @click="clearDedupData"
+          >
+            Clear data
+          </Button>
+          <p class="text-xs text-muted-foreground">
+            Deletes stored keys across every state generation and both test and live runs.
+          </p>
+        </div>
       </template>
       <template v-else>
         <JsonTextarea

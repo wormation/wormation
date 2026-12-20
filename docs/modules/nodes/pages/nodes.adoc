@@ -620,6 +620,17 @@ The limits are 10,000 live keys per node, generation, and mode, and 100,000
 per tenant across keyspaces. A new claim over either quota fails the node;
 it does not evict an active key.
 
+To remove all stored keys for a node immediately, open the *Remove Duplicates*
+node in the flow editor with *Scope* set to *Across runs* and choose *Clear
+data*. The confirmation names the flow and node and shows the number of live
+keys. Clearing deletes every state generation and both manual and triggered
+keys, including generations used by other published versions, so it resets
+test and production runs together and frees node and tenant quota at once.
+The clear serializes with in-flight claims, but a run that already claimed
+keys before the clear may process some items again. API clients can call
+`FlowService.ClearNodeDedupData`; MCP clients can use
+`clear_node_dedup_data` with `flow_id` and `node_id`.
+
 The worker commits accepted keys with the node output. A worker reclaim
 reuses the committed checkpoint, and a retry that resumes from completed
 nodes can reuse that output. A retry from the beginning checks the keys

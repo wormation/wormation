@@ -906,6 +906,12 @@ struct CreateFlow {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct DedupNode {
+    flow_id: String,
+    node_id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct PatchFlow {
     id: String,
     /// Pass draft_version from get_flow to reject edits based on an outdated draft.
@@ -2595,6 +2601,27 @@ impl Mcp {
             .await
             .map_err(app_error)?;
         output(json!({"deleted": true}))
+    }
+
+    #[tool(
+        description = "Delete all stored across-run Remove Duplicates keys for a flow node, including every state generation and both test and live runs. Frees node and tenant quota immediately. A run already in progress may process some items again.",
+        annotations(
+            destructive_hint = true,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn clear_node_dedup_data(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<DedupNode>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::FlowsWrite)?;
+        let deleted_keys =
+            flows::clear_node_dedup_data(&self.pool, tenant, id(&input.flow_id)?, &input.node_id)
+                .await
+                .map_err(app_error)?;
+        output(json!({"deleted_keys": deleted_keys}))
     }
 
     #[tool(
