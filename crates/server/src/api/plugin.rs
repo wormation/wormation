@@ -469,6 +469,51 @@ fn installed(result: plugins::UploadResult) -> Result<pb::PluginVersion, Status>
 
 #[tonic::async_trait]
 impl PluginService for PluginApi {
+    async fn lookup_plugin_choices(
+        &self,
+        req: Request<pb::LookupPluginChoicesRequest>,
+    ) -> Result<Response<pb::LookupPluginChoicesResponse>, Status> {
+        use wormation_plugin_host::lookups;
+        let principal = auth::require_scope(&req, Scope::CredentialsRead)?;
+        auth::require_scope(&req, Scope::FlowsWrite)?;
+        let caller = wormation_db::plugin_choices::Caller {
+            tenant: principal.tenant_id,
+            user: principal
+                .session_user()
+                .ok_or_else(|| Status::permission_denied("Editor session required"))?,
+            token: None,
+        };
+        let input = req.into_inner();
+        let request = lookups::Request {
+            flow: parse_id(&input.flow_id)?,
+            kind: input.kind,
+            field: input.field,
+            credential: parse_id(&input.credential_id)?,
+            parents: input.parents.into_iter().collect(),
+            search: input.search,
+            continuation: (!input.continuation.is_empty())
+                .then(|| parse_id(&input.continuation))
+                .transpose()?,
+        };
+        let page = lookups::lookup(&self.0.pool, caller, request)
+            .await
+            .map_err(Status::failed_precondition)?;
+        Ok(Response::new(pb::LookupPluginChoicesResponse {
+            choices: page
+                .choices
+                .into_iter()
+                .map(|ch| pb::PluginChoice {
+                    label: ch.label,
+                    value: ch.value,
+                })
+                .collect(),
+            continuation: page
+                .continuation
+                .map(|id| id.to_string())
+                .unwrap_or_default(),
+        }))
+    }
+
     async fn list_protected_bindings(
         &self,
         req: Request<pb::ListProtectedBindingsRequest>,

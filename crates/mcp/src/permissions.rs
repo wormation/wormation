@@ -83,6 +83,7 @@ pub(super) fn requirements(name: &str) -> Option<(&'static str, Vec<Scope>)> {
             ("Credentials", vec![CredentialsRead, FlowsRead, FlowsWrite])
         }
         "browse_remote_directory"
+        | "lookup_plugin_choices"
         | "begin_database_catalog"
         | "get_database_catalog"
         | "discover_mcp_tools" => ("Credentials", vec![CredentialsRead, FlowsWrite]),

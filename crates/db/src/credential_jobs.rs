@@ -316,7 +316,7 @@ pub async fn status(pool: &PgPool, tenant: Uuid, id: Uuid) -> Result<Option<Stat
                      ELSE error
                  END AS error,
                   models, sftp_host_key_fingerprint
-          FROM credential_jobs WHERE tenant_id = $1 AND id = $2 AND kind NOT IN ('database_catalog','mcp_tools')",
+          FROM credential_jobs WHERE tenant_id = $1 AND id = $2 AND kind NOT IN ('database_catalog','mcp_tools','plugin_choices')",
     ).bind(tenant).bind(id).fetch_optional(pool).await?)
 }
 
@@ -331,7 +331,8 @@ pub async fn claim(pool: &PgPool) -> Result<Option<Job>> {
          WHERE id = (
              SELECT id FROM credential_jobs
               WHERE (status = 'queued' OR (status = 'running' AND started_at < now() - interval '90 seconds' AND attempts < 3))
-                AND (kind NOT IN ('database_catalog','mcp_tools','draft_test') OR expires_at > now())
+                AND (kind NOT IN ('database_catalog','mcp_tools','draft_test','plugin_choices') OR expires_at > now())
+                AND (kind <> 'plugin_choices' OR attempts=0)
              ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1
          )
           RETURNING id, tenant_id, credential_id, kind, attempts, redirect_uri, sealed_payload,
@@ -421,7 +422,7 @@ pub async fn prune(pool: &PgPool) -> Result<()> {
         "DELETE FROM credential_jobs j USING (
              SELECT tenant_id, id FROM credential_jobs
               WHERE (status = 'awaiting_callback' AND expires_at < now() - interval '1 hour')
-                  OR (kind IN ('database_catalog','mcp_tools','draft_test') AND expires_at < now())
+                  OR (kind IN ('database_catalog','mcp_tools','draft_test','plugin_choices') AND expires_at < now())
                 OR finished_at < now() - interval '1 day'
              ORDER BY expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED
          ) old WHERE j.tenant_id = old.tenant_id AND j.id = old.id",

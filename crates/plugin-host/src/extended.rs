@@ -204,7 +204,8 @@ impl Policy {
                     | "approval"
                     | "http-alternative"
                     | "signed-response"
-            ) || FORGES.iter().any(|f| f.operation == *op)
+            ) || op.starts_with("lookup:")
+                || FORGES.iter().any(|f| f.operation == *op)
         })
     }
 }
@@ -301,6 +302,7 @@ pub(super) fn descriptors(
             requires.insert("required-http-credential".into());
         }
         forge_requirement(&schema, &mut requires)?;
+        super::lookups::requirements(&schema, &mut requires)?;
         if schema["signedResponse"] == true {
             ensure!(
                 !d.automatic_retry

@@ -55,6 +55,9 @@ async fn execute(
     network: &HttpOptions,
     http: &reqwest::Client,
 ) -> Result<(), String> {
+    if job.kind == "plugin_choices" {
+        return wormation_plugin_host::lookups::execute(resolver.pool, job, resolver).await;
+    }
     if job.kind == "draft_test" {
         let draft = job
             .draft_meta

@@ -398,6 +398,16 @@ impl Manifest {
         // `required` must agree for all bindings of a kind.
         let mut bound = HashSet::new();
         for (kind, policy) in &self.execution {
+            if policy.requires.iter().any(|op| op.starts_with("lookup:")) {
+                ensure!(
+                    self.http_credential
+                        && !self
+                            .credential_bindings
+                            .iter()
+                            .any(|b| b.kinds.contains(kind)),
+                    "choice lookups require a native HTTP connection"
+                );
+            }
             if policy.requires.contains("signed-response") {
                 let mut bindings = self
                     .credential_bindings

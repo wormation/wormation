@@ -145,7 +145,8 @@ fn permitted(path: &str, principal: &Principal) -> bool {
                 && scoped(Scope::FlowsWrite)
                 && scoped(Scope::RunsExecute)
         }
-        "/wormation.v1.CredentialService/BeginDatabaseCatalog"
+        "/wormation.v1.PluginService/LookupPluginChoices"
+        | "/wormation.v1.CredentialService/BeginDatabaseCatalog"
         | "/wormation.v1.CredentialService/BrowseRemoteDirectory"
         | "/wormation.v1.CredentialService/GetDatabaseCatalog" => {
             session && scoped(Scope::CredentialsRead) && scoped(Scope::FlowsWrite)
@@ -740,6 +741,7 @@ mod tests {
     #[test]
     fn database_catalog_requires_an_editor_session() {
         let paths = [
+            "/wormation.v1.PluginService/LookupPluginChoices",
             "/wormation.v1.CredentialService/BeginDatabaseCatalog",
             "/wormation.v1.CredentialService/BrowseRemoteDirectory",
             "/wormation.v1.CredentialService/GetDatabaseCatalog",

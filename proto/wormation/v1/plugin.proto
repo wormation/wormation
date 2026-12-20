@@ -5,6 +5,7 @@ package wormation.v1;
 import "wormation/v1/flow.proto";
 
 service PluginService {
+  rpc LookupPluginChoices(LookupPluginChoicesRequest) returns (LookupPluginChoicesResponse);
   rpc ListProtectedBindings(ListProtectedBindingsRequest) returns (ListProtectedBindingsResponse);
   rpc ApproveProtectedBinding(ApproveProtectedBindingRequest) returns (ApproveProtectedBindingResponse);
   rpc RetireProtectedBinding(RetireProtectedBindingRequest) returns (RetireProtectedBindingResponse);
@@ -35,6 +36,24 @@ service PluginService {
   rpc DeletePlugin(DeletePluginRequest) returns (DeletePluginResponse);
   rpc InspectPluginRemoval(InspectPluginRemovalRequest) returns (InspectPluginRemovalResponse);
   rpc ListPluginRemovalCredentials(ListPluginRemovalCredentialsRequest) returns (ListPluginRemovalCredentialsResponse);
+}
+
+message LookupPluginChoicesRequest {
+  string flow_id = 1;
+  string kind = 2;
+  string field = 3;
+  string credential_id = 4;
+  map<string, string> parents = 5;
+  string search = 6;
+  string continuation = 7;
+}
+message PluginChoice {
+  string label = 1;
+  string value = 2;
+}
+message LookupPluginChoicesResponse {
+  repeated PluginChoice choices = 1;
+  string continuation = 2;
 }
 
 message ProtectedTarget {

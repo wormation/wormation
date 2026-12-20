@@ -33,6 +33,7 @@ mod extended;
 mod http;
 pub mod icon;
 pub mod installer;
+pub mod lookups;
 mod notification;
 #[cfg(test)]
 mod pilots;
@@ -772,7 +773,8 @@ impl Node for ComponentNode {
             for operation in policy.operations() {
                 // This optional grant is checked only when the selected ID
                 // is a native HTTP credential, never for a provider account.
-                if operation == "http-alternative"
+                if operation.starts_with("lookup:")
+                    || operation == "http-alternative"
                     || (operation == "signed-response" && !response::selected(ctx.config))
                 {
                     continue;

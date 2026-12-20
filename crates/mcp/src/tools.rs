@@ -790,6 +790,20 @@ struct BeginGraphqlSchema {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct LookupPluginChoices {
+    flow_id: String,
+    /// Full installed kind, including the version and component digest.
+    kind: String,
+    field: String,
+    credential_id: String,
+    /// Only the declared literal parent (owner/repository), if required.
+    parents: Option<std::collections::BTreeMap<String, String>>,
+    search: Option<String>,
+    continuation: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct BeginDatabaseCatalog {
     credential_id: String,
     /// Omit this and relation to list PostgreSQL schemas or MySQL/MariaDB databases.
@@ -3993,6 +4007,47 @@ impl Mcp {
                 .await
                 .map_err(app_error)?
         ))
+    }
+
+    #[tool(
+        description = "Explicitly fetch a page of private field choices using a saved connection and the installed node's approved GET. Ask before looking up values. Manual entry remains available.",
+        annotations(read_only_hint = true, open_world_hint = true)
+    )]
+    async fn lookup_plugin_choices(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<LookupPluginChoices>,
+    ) -> Tool {
+        use wormation_plugin_host::lookups;
+        crate::permissions::require_tool(&parts, "lookup_plugin_choices")?;
+        let tenant_id = tenant(&parts, Scope::FlowsWrite)?;
+        tenant(&parts, Scope::CredentialsRead)?;
+        let caller = wormation_db::plugin_choices::Caller {
+            tenant: tenant_id,
+            user: actor(&parts)
+                .ok_or_else(|| ErrorData::invalid_request("User account required", None))?,
+            token: Some(
+                parts
+                    .extensions
+                    .get::<wormation_auth::Principal>()
+                    .and_then(|p| p.api_token.as_ref())
+                    .ok_or_else(|| ErrorData::invalid_request("Token required", None))?
+                    .id,
+            ),
+        };
+        let request = lookups::Request {
+            flow: id(&input.flow_id)?,
+            kind: input.kind,
+            field: input.field,
+            credential: id(&input.credential_id)?,
+            parents: input.parents.unwrap_or_default(),
+            search: input.search.unwrap_or_default(),
+            continuation: input.continuation.as_deref().map(id).transpose()?,
+        };
+        let page = lookups::lookup(&self.pool, caller, request)
+            .await
+            .map_err(|message| ErrorData::invalid_params(message, None))?;
+        output(json!(page))
     }
 
     #[tool(
