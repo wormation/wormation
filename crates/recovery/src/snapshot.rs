@@ -141,6 +141,7 @@ pub const TABLES: &[&str] = &[
     "flow_package_entries",
     "flow_credentials",
     "workflow_variables",
+    "workflow_dedup_keys",
     "trigger_registrations",
     "git_sync_config",
     "mcp_workflow_endpoints",

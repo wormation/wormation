@@ -110,6 +110,17 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
     .execute(&mut *seed)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO workflow_dedup_keys
+             (tenant_id, flow_id, node_id, manual, generation, digest, expires_at)
+         VALUES ($1, $2, 'suppress', false, 2,
+             sha256(convert_to('suppress-alert', 'UTF8')), now() + interval '1 hour')",
+    )
+    .bind(TENANT)
+    .bind(flow)
+    .execute(&mut *seed)
+    .await
+    .unwrap();
     seed.commit().await.unwrap();
     sqlx::query("INSERT INTO plugin_versions(tenant_id,package,version,digest,kinds,requested_hosts,approved_hosts,enabled,component)
         VALUES($1,'example','1.0.0',sha256('fixture'::bytea),'{example.test}','{example.test}','{example.test}',true,'fixture')")
@@ -182,6 +193,20 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         .bind(restored).fetch_one(&pool).await.unwrap();
     assert_ne!(id, flow);
     assert!(!enabled);
+    let dedup_restored: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+             SELECT 1 FROM workflow_dedup_keys
+             WHERE tenant_id = $1 AND flow_id = $2 AND node_id = 'suppress'
+                 AND NOT manual AND generation = 2
+                 AND digest = sha256(convert_to('suppress-alert', 'UTF8'))
+         )",
+    )
+    .bind(restored)
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(dedup_restored);
     let zones: (String, String, String) = sqlx::query_as(
         "SELECT t.timezone, v.settings->>'timezone', v.published_timezone
          FROM flow_versions v JOIN tenants t ON t.id=v.tenant_id

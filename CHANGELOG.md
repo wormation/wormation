@@ -14,6 +14,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Network Diagnostics adds `operation`, `target`, `ok`, `status`, `checkedAt`, `durationMs` and `details` directly to each item instead of nesting them under `network`.
 
+### Fixed
+
+- Tenant backup and restore preserves across-run Remove Duplicates keys, so repeating events remain suppressed after restoring a tenant.
+
 ## [0.49.0] - 2026-12-19
 
 ### Added
