@@ -6,6 +6,7 @@ const ONLINE_SECONDS: i32 = 30;
 
 pub const PLUGIN_CREDENTIALS: &str = "host:plugin-credentials-v1";
 pub const PLUGIN_REUSE: &str = "host:plugin-credential-reuse-v1";
+pub const PROTECTED_HTTP: &str = "host:protected-http-v1";
 
 /// Both dispatch backends may assign a run to any live worker.
 pub async fn supports_plugin_credentials(pool: &PgPool) -> Result<bool> {

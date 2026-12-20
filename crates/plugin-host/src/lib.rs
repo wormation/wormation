@@ -618,8 +618,16 @@ impl Node for ComponentNode {
     fn check_config_with_bindings(
         &self,
         config: &Value,
-        _bindings: &serde_json::Map<String, Value>,
+        bindings: &serde_json::Map<String, Value>,
     ) -> Result<(), String> {
+        if !bindings.is_empty()
+            && self
+                .policy
+                .as_ref()
+                .is_some_and(extended::Policy::protected)
+        {
+            return Err(protected::DENIED.into());
+        }
         self.check_config(config)
     }
     fn check_config(&self, config: &Value) -> Result<(), String> {

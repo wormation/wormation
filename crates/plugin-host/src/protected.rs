@@ -260,6 +260,13 @@ pub async fn approve(pool: &PgPool, tenant: Uuid, actor: Uuid, review: Review) -
     Ok(binding.id)
 }
 
+/// Catalogue access alone does not grant access to connection or binding IDs.
+pub fn restrict_catalog(schema: &mut Value, can_read_credentials: bool) {
+    if !can_read_credentials && schema.get("protectedHttp").is_some() {
+        attach(schema, &[]);
+    }
+}
+
 pub(super) fn attach(schema: &mut Value, bindings: &[Binding]) {
     let options = bindings
         .iter()
@@ -470,6 +477,7 @@ pub(super) async fn dispatch(
         req.body = Some(serde_json::to_vec(&body)?);
     }
     let dispatch = db::Dispatch {
+        host: &request.host,
         tenant: *tenant,
         binding,
         claim,
@@ -478,7 +486,7 @@ pub(super) async fn dispatch(
         source_revision: revision,
     };
     let network = Network::scoped(ranges);
-    let allowed = HashSet::from([request.host]);
+    let allowed = HashSet::from([request.host.clone()]);
     dispatch.begin(pool).await?;
     let result = async {
         let (mut response, _) = network

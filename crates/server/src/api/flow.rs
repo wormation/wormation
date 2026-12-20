@@ -1036,6 +1036,11 @@ impl FlowService for FlowApi {
     ) -> Result<Response<pb::ListNodeTypesResponse>, Status> {
         let tenant = auth::tenant(&req)?;
         let registry = self.state.tenant_nodes_nonblocking(tenant, None).await?;
+        let can_read = auth::principal(&req)?.allows(Scope::CredentialsRead);
+        let describe = |mut d: wormation_nodes::NodeDescriptor| {
+            wormation_plugin_host::protected::restrict_catalog(&mut d.config_schema, can_read);
+            node_type_to_pb(d)
+        };
         Ok(Response::new(pb::ListNodeTypesResponse {
             types: if req.get_ref().include_behavior_versions && registry.versioned_writes() {
                 let mut descriptors = registry.versioned_descriptors();
@@ -1046,7 +1051,7 @@ impl FlowService for FlowApi {
                     .into_iter()
                     .map(|(d, version, default)| {
                         let gated = gated.contains(&d.kind.as_ref());
-                        let mut ty = node_type_to_pb(d);
+                        let mut ty = describe(d);
                         ty.behavior_version = version;
                         ty.insertion_default = default && ty.replacement.is_empty();
                         ty.deprecated = !ty.replacement.is_empty() || (!default && !gated);
@@ -1054,11 +1059,7 @@ impl FlowService for FlowApi {
                     })
                     .collect()
             } else {
-                registry
-                    .descriptors()
-                    .into_iter()
-                    .map(node_type_to_pb)
-                    .collect()
+                registry.descriptors().into_iter().map(describe).collect()
             },
         }))
     }

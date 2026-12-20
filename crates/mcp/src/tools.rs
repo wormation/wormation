@@ -2138,6 +2138,7 @@ impl Mcp {
                 &query.r#type,
                 query.behavior_version,
                 query.config.as_ref(),
+                crate::tenant(&parts, Scope::CredentialsRead).is_ok(),
             )
             .await?;
         if let Some(config) = query.config
@@ -4092,6 +4093,7 @@ impl Mcp {
         kind: &str,
         version: Option<u32>,
         config: Option<&Value>,
+        can_read_credentials: bool,
     ) -> Result<Value, ErrorData> {
         let only = [kind].into_iter().collect();
         let registry = self
@@ -4106,6 +4108,10 @@ impl Mcp {
             ErrorData::invalid_params(format!("node type `{kind}` is unavailable"), None)
         })?;
         let mut descriptor = node.descriptor().with_parameters();
+        wormation_plugin_host::protected::restrict_catalog(
+            &mut descriptor.config_schema,
+            can_read_credentials,
+        );
         if let Some(config) = config {
             if matches!(kind, "core.internal_table" | "core.loop") {
                 node.check_config(config)

@@ -16,6 +16,19 @@ use crate::{AppState, auth};
 
 pub struct PluginApi(AppState);
 
+async fn require_protected_workers(pool: &wormation_db::PgPool) -> Result<(), Status> {
+    use wormation_db::workers;
+    if !workers::supports(pool, workers::PROTECTED_HTTP)
+        .await
+        .map_err(db_err)?
+    {
+        return Err(Status::failed_precondition(
+            "Start a worker and upgrade all live workers before approving protected HTTP",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn dev_links_enabled() -> bool {
     #[cfg(all(feature = "plugin-dev-links", debug_assertions))]
     return wormation_plugin_host::dev::enabled();
@@ -501,6 +514,7 @@ impl PluginService for PluginApi {
         use wormation_plugin_host::protected::{self, Review, Target};
         let principal = auth::require_scope(&req, Scope::Admin)?;
         auth::require_scope(&req, Scope::CredentialsRead)?;
+        require_protected_workers(&self.0.pool).await?;
         let (tenant, actor) = (principal.tenant_id, principal.user_id);
         let input = req.into_inner();
         let installation = parse_id(&input.installation)?;
@@ -1568,6 +1582,14 @@ impl PluginService for PluginApi {
             ));
         }
         let mut grants = plugins::Operations::new();
+        if req.enabled
+            && req
+                .operations
+                .iter()
+                .any(|op| op.approved && op.operation.starts_with("protected-"))
+        {
+            require_protected_workers(&self.0.pool).await?;
+        }
         for op in req.operations.into_iter().filter(|op| op.approved) {
             grants.entry(op.kind).or_default().insert(op.operation);
         }

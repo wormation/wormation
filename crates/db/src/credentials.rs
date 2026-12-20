@@ -391,7 +391,7 @@ pub async fn replace_secrets(
                 managed_fields = managed_fields - ARRAY(SELECT jsonb_object_keys($5)),
                                 oauth_authorized_at = NULL,
                                 updated_at = clock_timestamp()
-         WHERE tenant_id = $1 AND id = $2 AND updated_at = $3 AND key_id <> $4
+         WHERE tenant_id = $1 AND id = $2 AND updated_at = $3 AND key_id <> $4 AND NOT protected_only
          RETURNING ",
         meta_columns!()
     ))
@@ -430,7 +430,7 @@ pub async fn store_tokens<'e>(
         "UPDATE credentials SET key_id = $4, sealed_fields = sealed_fields || $5,
                                 updated_at = clock_timestamp()
          WHERE tenant_id = $1 AND id = $2 AND updated_at = $3
-           AND (key_id = $4 OR sealed_fields = '{}'::jsonb)",
+           AND NOT protected_only AND (key_id = $4 OR sealed_fields = '{}'::jsonb)",
     )
     .bind(address.tenant)
     .bind(address.credential)

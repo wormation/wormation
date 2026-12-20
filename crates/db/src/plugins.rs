@@ -538,7 +538,10 @@ impl Removal {
 macro_rules! blocking_credentials {
     () => {
         " FROM credentials c WHERE c.tenant_id = $1 AND
-           (c.provider_installation=p.installation OR (
+           (EXISTS (SELECT FROM plugin_http_bindings b WHERE b.tenant_id=$1
+                 AND b.installation=p.installation AND b.state <> 'retired'
+                 AND c.id IN (b.auth,b.source,b.destination))
+           OR c.provider_installation=p.installation OR (
            (p.credential_recipes ? c.type OR
              (EXISTS (
                SELECT FROM plugin_credential_links l WHERE l.tenant_id=$1

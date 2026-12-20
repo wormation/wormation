@@ -152,7 +152,15 @@ impl ServerHandler for Mcp {
             require_tool(parts(&context)?, "describe_node_type")?;
             (
                 "application/json",
-                self.node_type(tenant, kind, None, None).await?.to_string(),
+                self.node_type(
+                    tenant,
+                    kind,
+                    None,
+                    None,
+                    crate::tenant(parts(&context)?, Scope::CredentialsRead).is_ok(),
+                )
+                .await?
+                .to_string(),
             )
         } else if let Some(flow) = uri.strip_prefix(FLOW) {
             require_tool(parts(&context)?, "get_flow")?;

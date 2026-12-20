@@ -84,6 +84,7 @@ pub async fn approve(
          AND allow_credential AND $3=ANY(kinds) AND $4=ANY(approved_hosts)
          AND (NOT $5 OR operation_grants->$3::text ? 'protected-input')
          AND (NOT $6 OR operation_grants->$3::text ? 'protected-capture')
+         AND ($5 OR $6 OR operation_grants->$3::text ? 'protected-consume')
          FOR UPDATE",
     )
     .bind(tenant)
@@ -110,8 +111,9 @@ pub async fn approve(
     let auth = sqlx::query("UPDATE credentials SET protected_only=true
         WHERE tenant_id=$1 AND id=$2 AND type=$3 AND public_meta=$4
         AND (protected_only OR NOT EXISTS (SELECT FROM flow_credentials WHERE tenant_id=$1 AND credential_id=$2))
-        AND NOT EXISTS (SELECT FROM plugin_http_bindings WHERE tenant_id=$1 AND destination=$2 AND state <> 'filled')")
-        .bind(tenant).bind(b.auth).bind(approval.auth_type).bind(Json(approval.auth_public))
+        AND NOT EXISTS (SELECT FROM plugin_http_bindings WHERE tenant_id=$1 AND destination=$2
+                          AND (state <> 'filled' OR $5 <> 'verifyToken'))")
+        .bind(tenant).bind(b.auth).bind(approval.auth_type).bind(Json(approval.auth_public)).bind(&b.action)
         .execute(&mut *tx).await?;
     if auth.rows_affected() != 1 {
         return Err(DbError::InvalidCredentialReference);
@@ -166,6 +168,7 @@ pub async fn retire(
 }
 
 pub struct Dispatch<'a> {
+    pub host: &'a str,
     pub tenant: Uuid,
     pub binding: &'a Binding,
     pub claim: Claim,
@@ -180,7 +183,7 @@ impl Dispatch<'_> {
         for operation in [
             b.source.map(|_| "protected-input"),
             b.destination.map(|_| "protected-capture"),
-            Some("protected-consume").filter(|_| b.source.is_none() && b.destination.is_none()),
+            (b.source.is_none() && b.destination.is_none()).then_some("protected-consume"),
         ]
         .into_iter()
         .flatten()
@@ -204,9 +207,10 @@ impl Dispatch<'_> {
             WHERE b.tenant_id=$1 AND b.id=$2 AND b.kind=$3 AND b.installation=$4 AND v.allow_credential
             AND b.action=$5 AND b.target=$6 AND b.auth=$7 AND a.protected_only
             AND b.source IS NOT DISTINCT FROM $8 AND b.destination IS NOT DISTINCT FROM $9
+            AND $10=ANY(v.approved_hosts)
             FOR UPDATE OF b")
             .bind(self.tenant).bind(b.id).bind(&b.kind).bind(b.installation).bind(&b.action).bind(&b.target)
-            .bind(b.auth).bind(b.source).bind(b.destination)
+            .bind(b.auth).bind(b.source).bind(b.destination).bind(self.host)
             .fetch_optional(&mut **tx).await?.ok_or(DbError::InvalidCredentialReference)?;
         Ok(())
     }
