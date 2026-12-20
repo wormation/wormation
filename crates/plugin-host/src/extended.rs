@@ -1,8 +1,9 @@
 //! Exact 0.3 adapter. The compiled component carries policy, never tenant state.
+use super::protected;
 use super::{
     Call, CallMode, ComponentNode, MAX_INPUT_BYTES, bindings::Instance, trap, validate_ports,
 };
-use anyhow::ensure;
+use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -180,6 +181,11 @@ const FORGES: &[Forge] = &[
 ];
 
 impl Policy {
+    pub(super) fn protected(&self) -> bool {
+        [protected::INPUT, protected::CAPTURE, protected::CONSUME]
+            .iter()
+            .any(|op| self.requires.contains(*op))
+    }
     pub(super) fn forge(&self) -> Option<&'static Forge> {
         FORGES.iter().find(|f| self.requires.contains(f.operation))
     }
@@ -189,6 +195,9 @@ impl Policy {
             matches!(
                 *op,
                 "binary-upload"
+                    | protected::INPUT
+                    | protected::CAPTURE
+                    | protected::CONSUME
                     | super::transfer::FORM
                     | super::transfer::RAW
                     | "binary-download"
@@ -349,6 +358,24 @@ pub(super) fn descriptors(
             );
             requires.insert("random-hex".into());
         }
+        if let Some(action) = schema.get("protectedHttp") {
+            ensure!(
+                !d.automatic_retry
+                    && !d.dynamic_outputs
+                    && d.inputs == ["main"]
+                    && d.outputs == ["main"]
+                    && requires
+                        == BTreeSet::from([
+                            "http".to_owned(),
+                            "required-http-credential".to_owned()
+                        ])
+                    && schema.as_object().is_some_and(|m| m.len() == 3)
+                    && schema["fields"] == serde_json::json!([]),
+                "protected HTTP requires an isolated, non-retryable kind and host-owned fields"
+            );
+            protected::Action::parse(action.as_str().context("expected protected HTTP action")?)?
+                .requirements(&mut requires);
+        }
         policies.insert(
             d.kind.clone(),
             Policy {
@@ -377,6 +404,13 @@ struct Render {
     reply: oneshot::Sender<Result<String, String>>,
 }
 
+struct ProtectedRequest {
+    request: host::HttpRequest,
+    item: i32,
+    timeout: Duration,
+    reply: oneshot::Sender<Result<host::HttpResponse, String>>,
+}
+
 #[cfg(test)]
 tokio::task_local! {
     pub(super) static TEST_CLOCK_MS: i64;
@@ -387,6 +421,7 @@ pub(super) struct Execution {
     clock_ms: Option<i64>,
     policy: Policy,
     render: mpsc::Sender<Render>,
+    transfer: mpsc::Sender<ProtectedRequest>,
     window: Option<std::ops::Range<usize>>,
     random_used: BTreeSet<u32>,
     paging: Option<PageBudget>,
@@ -415,6 +450,12 @@ impl PageBudget {
             (false, _) => 1,
         };
         Ok((self.start + per_item * self.items).min(1024))
+    }
+}
+
+impl Execution {
+    pub(super) fn protected(&self) -> bool {
+        self.policy.protected()
     }
 }
 
@@ -499,6 +540,28 @@ impl host::Host for Call {
         result.blocking_recv().map_err(|_| "execution stopped")?
     }
     fn http_fetch(&mut self, req: host::HttpRequest) -> Result<host::HttpResponse, String> {
+        if self.require("http")?.protected() {
+            if self.requests >= self.request_limit {
+                return Err(protected::DENIED.into());
+            }
+            let item = i32::from(self.requests);
+            self.requests += 1;
+            let timeout = self
+                .deadline
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(req.timeout_ms.into()));
+            let (reply, rx) = oneshot::channel();
+            self.require("http")?
+                .transfer
+                .blocking_send(ProtectedRequest {
+                    request: req,
+                    item,
+                    timeout,
+                    reply,
+                })
+                .map_err(|_| protected::DENIED)?;
+            return rx.blocking_recv().map_err(|_| protected::UNCERTAIN)?;
+        }
         if self.require("http")?.prompt.is_some() {
             let CallMode::Execute {
                 runtime,
@@ -841,6 +904,16 @@ pub(super) async fn execute(
         ));
     }
     let total = main.len();
+    let protected = policy.protected();
+    if protected
+        && (node.installation.is_none()
+            || total == 0
+            || ctx.inputs.len() != 1
+            || ctx.resumed
+            || (policy.requires.contains(protected::CAPTURE) && total != 1))
+    {
+        return Err(NodeError::Config(protected::DENIED.into()));
+    }
     let mut bytes = config.len();
     let mut windows = Vec::new();
     for offset in (0..if batch { total.max(1) } else { 1 }).step_by(WINDOW) {
@@ -881,6 +954,7 @@ pub(super) async fn execute(
     // Keep borrowed scope, upstream outputs and credentials on this side of
     // the blocking Wasmtime task. Only one render can be outstanding.
     let (sender, mut receiver) = mpsc::channel(1);
+    let (transfer, mut requests) = mpsc::channel(1);
     let mut files = BTreeMap::new();
     if policy.requires.contains("binary-upload") {
         for (port, items) in &ctx.inputs {
@@ -910,6 +984,7 @@ pub(super) async fn execute(
         pending: Default::default(),
         policy: policy.clone(),
         render: sender,
+        transfer,
         window: None,
         random_used: BTreeSet::new(),
         paging: policy.requires.contains("paged-reads").then(|| PageBudget {
@@ -934,6 +1009,15 @@ pub(super) async fn execute(
         };
         store.data_mut().mode = call;
         store.data_mut().extended = Some(execution);
+        if protected {
+            let state = store.data_mut();
+            state.request_limit = state
+                .request_limit
+                .min(total.try_into().unwrap_or(u16::MAX));
+            if usize::from(state.request_limit) != total {
+                return Err(NodeError::Config(protected::DENIED.into()));
+            }
+        }
         store.data_mut().deadline = Instant::now() + runtime.execution.timeout;
         store.set_fuel(runtime.execution.fuel).map_err(trap)?;
         let mut rows = Vec::new();
@@ -1024,11 +1108,65 @@ pub(super) async fn execute(
         }
         Ok((ports, types::NodeResult::Output(rows), Default::default()))
     });
+    let mut receipts = Vec::new();
+    let mut failure = None;
+    if protected {
+        while let Some(ProtectedRequest {
+            request: req,
+            item,
+            timeout,
+            reply,
+        }) = requests.recv().await
+        {
+            if failure.is_some() {
+                let _ = reply.send(Err(protected::DENIED.into()));
+                continue;
+            }
+            let request = super::host::HttpRequest {
+                method: req.method,
+                url: req.url,
+                headers: req.headers,
+                body: req.body,
+            };
+            let send =
+                protected::dispatch(node, &ctx, item, request, req.max_response_bytes as usize);
+            let result = tokio::select! {
+                biased;
+                _=ctx.cancellation.cancelled()=>Err(protected::UNCERTAIN),
+                result=tokio::time::timeout(timeout,send)=>match result {
+                    Ok(Ok((status,receipt)))=>{
+                        let body=receipt.to_string().into_bytes();
+                        receipts.push(types::Outcome::Item(types::OutputItem{port:"main".into(),item:receipt.to_string(),
+                            origin:Some(types::Source{port:"main".into(),index:item as u32})}));
+                        Ok(host::HttpResponse{status,body,headers:vec![]})
+                    }
+                    Ok(Err(e)) if e.to_string()!=protected::UNCERTAIN=>Err(protected::DENIED),
+                    _=>Err(protected::UNCERTAIN),
+                }
+            };
+            if let Err(message) = result {
+                failure = Some(message);
+            }
+            let _ = reply.send(result.map_err(str::to_owned));
+        }
+    }
     while let Some(request) = receiver.recv().await {
         let value = render(node, &ctx, &request);
         let _ = request.reply.send(value);
     }
-    let (ports, result, pending) = task.await.map_err(trap)??;
+    let finished = task.await.map_err(trap)?;
+    if let Some(message) = failure {
+        return Err(NodeError::Execution(message.into()));
+    }
+    let (ports, result, pending) = finished?;
+    let result = if protected {
+        if receipts.len() != total {
+            return Err(NodeError::Execution(protected::DENIED.into()));
+        }
+        types::NodeResult::Output(receipts)
+    } else {
+        result
+    };
     let output = match result {
         types::NodeResult::Suspend(time) => Ok(NodeResult::Suspend {
             until: chrono::DateTime::parse_from_rfc3339(&time)

@@ -11,9 +11,9 @@ import tempfile
 import integration as api
 
 
-def build():
-    ref = Path(__file__).with_suffix("")
-    dest = Path("target/choices").resolve()
+def build(fixture="choices", required="dependent-choices"):
+    ref = Path(__file__).with_name(fixture)
+    dest = Path("target", fixture).resolve()
     dest.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(dir=dest) as work:
         root = Path(work)
@@ -23,7 +23,7 @@ def build():
         shutil.copyfile(ref / "guest.rs", root / "guest.rs")
         (root / "Cargo.toml").write_text(f"""
 [package]
-name = "choices"
+name = "{fixture}"
 version = "1.0.0"
 edition = "2024"
 [lib]
@@ -37,14 +37,14 @@ wormation-plugin-sdk = {{ path = "{name}", features = ["guest-v3", "forms"] }}
         subprocess.run(["cargo", "build", "--release", "--target", "wasm32-unknown-unknown",
                         "--target-dir", dest], cwd=root, check=True)
         component = root / "plugin.wasm"
-        subprocess.run(["wasm-tools", "component", "new", dest / "wasm32-unknown-unknown/release/choices.wasm",
+        subprocess.run(["wasm-tools", "component", "new", dest / f"wasm32-unknown-unknown/release/{fixture}.wasm",
                         "-o", component], check=True)
-        print("Choice component", hashlib.sha256(component.read_bytes()).hexdigest())
-        bundle = root / "choices.wormation-plugin"
+        print(fixture, "component", hashlib.sha256(component.read_bytes()).hexdigest())
+        bundle = root / f"{fixture}.wormation-plugin"
         args = ["plugin", "pack", "--component", component, "--output", bundle, "--manifest"]
         manifest = ref / "manifest.toml"
         mismatch = root / "missing.toml"
-        mismatch.write_text(manifest.read_text().replace(', "dependent-choices"', ''))
+        mismatch.write_text(manifest.read_text().replace(f', "{required}"', ''))
         rejected = subprocess.run([api.SERVER, *args, mismatch], capture_output=True, text=True)
         assert rejected.returncode and "execution policies" in rejected.stderr, rejected
         subprocess.run([api.SERVER, *args, manifest], check=True)

@@ -67,6 +67,15 @@ pub enum ResolveError {
 #[async_trait::async_trait]
 pub trait CredentialResolver: Send + Sync {
     async fn resolve(&self, id: Uuid) -> Result<Resolved, ResolveError>;
+
+    /// Dedicated HTTP bindings are unavailable to ordinary credential resolution.
+    async fn protected(&self, _binding: Uuid, _id: Uuid) -> Result<Resolved, ResolveError> {
+        Err(ResolveError::Unavailable)
+    }
+
+    fn capture_key(&self) -> Option<SealKey> {
+        None
+    }
 }
 
 pub struct NoCredentials;

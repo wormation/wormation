@@ -456,6 +456,133 @@ fn installed(result: plugins::UploadResult) -> Result<pb::PluginVersion, Status>
 
 #[tonic::async_trait]
 impl PluginService for PluginApi {
+    async fn list_protected_bindings(
+        &self,
+        req: Request<pb::ListProtectedBindingsRequest>,
+    ) -> Result<Response<pb::ListProtectedBindingsResponse>, Status> {
+        let tenant = auth::require_scope(&req, Scope::Admin)?.tenant_id;
+        auth::require_scope(&req, Scope::CredentialsRead)?;
+        let installation = parse_id(&req.get_ref().installation)?;
+        let bindings = wormation_db::protected_http::list(&self.0.pool, tenant, installation)
+            .await
+            .map_err(db_err)?
+            .into_iter()
+            .map(|b| {
+                let t: wormation_plugin_host::protected::Target = serde_json::from_value(b.target)
+                    .map_err(|_| Status::internal("Protected target unavailable"))?;
+                Ok(pb::ProtectedBinding {
+                    id: b.id.to_string(),
+                    kind: b.kind,
+                    action: b.action,
+                    credential: b.auth.to_string(),
+                    source: b.source.map(|id| id.to_string()).unwrap_or_default(),
+                    destination: b.destination.map(|id| id.to_string()).unwrap_or_default(),
+                    state: b.state,
+                    target: Some(pb::ProtectedTarget {
+                        base_url: t.base_url,
+                        owner: t.owner,
+                        repo: t.repo,
+                        account: t.account,
+                        name: t.name,
+                        scopes: t.scopes,
+                    }),
+                })
+            })
+            .collect::<Result<_, Status>>()?;
+        Ok(Response::new(pb::ListProtectedBindingsResponse {
+            bindings,
+        }))
+    }
+
+    async fn approve_protected_binding(
+        &self,
+        req: Request<pb::ApproveProtectedBindingRequest>,
+    ) -> Result<Response<pb::ApproveProtectedBindingResponse>, Status> {
+        use wormation_plugin_host::protected::{self, Review, Target};
+        let principal = auth::require_scope(&req, Scope::Admin)?;
+        auth::require_scope(&req, Scope::CredentialsRead)?;
+        let (tenant, actor) = (principal.tenant_id, principal.user_id);
+        let input = req.into_inner();
+        let installation = parse_id(&input.installation)?;
+        let only = std::collections::HashSet::from([input.kind.as_str()]);
+        let registry = self
+            .0
+            .plugins
+            .registry(&self.0.pool, tenant, &self.0.registry, Some(&only))
+            .await
+            .map_err(|_| Status::failed_precondition("Plugin unavailable"))?;
+        let node = registry
+            .get(&input.kind)
+            .ok_or_else(|| Status::failed_precondition("Enable this plugin version first"))?;
+        if node.descriptor().config_schema["protectedHttp"] != input.action
+            || input.action.is_empty()
+        {
+            return Err(Status::invalid_argument(
+                "Action does not match the installed kind",
+            ));
+        }
+        let t = input
+            .target
+            .ok_or_else(|| Status::invalid_argument("Choose a concrete target"))?;
+        let id = protected::approve(
+            &self.0.pool,
+            tenant,
+            actor.ok_or_else(|| Status::permission_denied("Sign in as a tenant administrator"))?,
+            Review {
+                installation,
+                kind: input.kind,
+                action: input.action,
+                auth: parse_id(&input.credential)?,
+                source: (!input.source.is_empty())
+                    .then(|| parse_id(&input.source))
+                    .transpose()?,
+                target: Target {
+                    base_url: t.base_url,
+                    owner: t.owner,
+                    repo: t.repo,
+                    account: t.account,
+                    name: t.name,
+                    scopes: t.scopes,
+                },
+            },
+        )
+        .await
+        .map_err(|_| {
+            Status::failed_precondition(
+                "Check the dedicated connection, protected input, target and installation grants",
+            )
+        })?;
+        Ok(Response::new(pb::ApproveProtectedBindingResponse {
+            id: id.to_string(),
+        }))
+    }
+
+    async fn retire_protected_binding(
+        &self,
+        req: Request<pb::RetireProtectedBindingRequest>,
+    ) -> Result<Response<pb::RetireProtectedBindingResponse>, Status> {
+        let principal = auth::require_scope(&req, Scope::Admin)?;
+        auth::require_scope(&req, Scope::CredentialsRead)?;
+        let input = req.get_ref();
+        if !wormation_db::protected_http::retire(
+            &self.0.pool,
+            principal.tenant_id,
+            principal
+                .user_id
+                .ok_or_else(|| Status::permission_denied("Sign in as a tenant administrator"))?,
+            parse_id(&input.id)?,
+            input.reconciled,
+        )
+        .await
+        .map_err(db_err)?
+        {
+            return Err(Status::failed_precondition(
+                "Wait for active requests and reconcile any uncertain write before retiring the binding",
+            ));
+        }
+        Ok(Response::new(pb::RetireProtectedBindingResponse {}))
+    }
+
     async fn get_server_info(
         &self,
         req: Request<pb::GetServerInfoRequest>,

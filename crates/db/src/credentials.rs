@@ -181,13 +181,23 @@ pub async fn get(pool: &PgPool, address: Address) -> Result<Option<Metadata>> {
 }
 
 pub async fn sealed(pool: &PgPool, address: Address) -> Result<Option<Encrypted>> {
+    load_sealed(pool, address, false).await
+}
+
+pub async fn load_sealed(
+    pool: &PgPool,
+    address: Address,
+    protected: bool,
+) -> Result<Option<Encrypted>> {
     Ok(sqlx::query_as(concat!(
         "SELECT ",
         meta_columns!(),
-        ", sealed_fields FROM credentials WHERE tenant_id = $1 AND id = $2"
+        ", sealed_fields FROM credentials WHERE tenant_id = $1 AND id = $2
+         AND (protected_only OR type='protectedValue') = $3"
     ))
     .bind(address.tenant)
     .bind(address.credential)
+    .bind(protected)
     .fetch_optional(pool)
     .await?)
 }
@@ -322,6 +332,7 @@ pub async fn update_sources(
                public_meta = public_meta || $6, inbound_verifier = coalesce($7, inbound_verifier),
                updated_at = clock_timestamp()
           WHERE tenant_id = $1 AND id = $2
+            AND NOT protected_only
             AND (key_id = $4 OR $5 = '{}'::jsonb OR sealed_fields = '{}'::jsonb)
             AND (type <> 'mqtt' OR NOT ($6::jsonb ? 'tls') OR $5::jsonb ? 'password'
                  OR (sealed_fields = '{}' AND external_fields = '{}' AND managed_fields = '{}'
@@ -451,7 +462,9 @@ pub async fn delete(pool: &PgPool, address: Address, force: bool) -> Result<Dele
         return Ok(Delete::NotFound);
     }
     if sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT FROM github_search_settings WHERE tenant_id=$1 AND credential_id=$2)",
+        "SELECT EXISTS(SELECT FROM github_search_settings WHERE tenant_id=$1 AND credential_id=$2)
+            OR EXISTS(SELECT FROM plugin_http_bindings WHERE tenant_id=$1 AND state <> 'retired'
+                         AND $2 IN (auth,source,destination))",
     )
     .bind(address.tenant)
     .bind(address.credential)

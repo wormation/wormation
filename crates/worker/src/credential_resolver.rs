@@ -49,6 +49,28 @@ impl CredentialResolver for Resolver<'_> {
     async fn resolve(&self, id: Uuid) -> Result<Resolved, ResolveError> {
         self.resolve_saved(id, false).await
     }
+
+    async fn protected(&self, binding: Uuid, id: Uuid) -> Result<Resolved, ResolveError> {
+        if !wormation_db::protected_http::permits(self.pool, self.tenant, binding, id)
+            .await
+            .map_err(|_| ResolveError::Load)?
+        {
+            return Err(ResolveError::PluginNotGranted);
+        }
+        self.load_fields(
+            Address {
+                tenant: self.tenant,
+                credential: id,
+            },
+            true,
+        )
+        .await
+        .map(|(_, value)| value)
+    }
+
+    fn capture_key(&self) -> Option<wormation_credentials::SealKey> {
+        self.key.map(OpenKey::public)
+    }
 }
 
 impl Resolver<'_> {
@@ -187,7 +209,15 @@ impl Resolver<'_> {
         &self,
         address: Address,
     ) -> Result<(chrono::DateTime<chrono::Utc>, Resolved), ResolveError> {
-        let encrypted = credentials::sealed(self.pool, address)
+        self.load_fields(address, false).await
+    }
+
+    async fn load_fields(
+        &self,
+        address: Address,
+        protected: bool,
+    ) -> Result<(chrono::DateTime<chrono::Utc>, Resolved), ResolveError> {
+        let encrypted = credentials::load_sealed(self.pool, address, protected)
             .await
             .map_err(|_| ResolveError::Load)?
             .ok_or(ResolveError::NotFound)?;

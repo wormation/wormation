@@ -1,0 +1,22 @@
+id = "protected"
+version = "1.0.0"
+protocol = "0.3.0"
+kinds = ["test.exchange", "test.issue", "test.runner", "test.secret", "test.verify"]
+hosts = ["exchange.example", "git.example"]
+http_credential = true
+
+[execution."test.exchange"]
+automatic_retry = false
+requires = ["http", "required-http-credential", "protected-input", "protected-capture"]
+[execution."test.issue"]
+automatic_retry = false
+requires = ["http", "required-http-credential", "protected-capture"]
+[execution."test.runner"]
+automatic_retry = false
+requires = ["http", "required-http-credential", "protected-capture"]
+[execution."test.secret"]
+automatic_retry = false
+requires = ["http", "required-http-credential", "protected-input"]
+[execution."test.verify"]
+automatic_retry = false
+requires = ["http", "required-http-credential", "protected-consume"]

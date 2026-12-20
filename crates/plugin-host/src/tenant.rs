@@ -228,6 +228,12 @@ impl Manifest {
             "manifest kinds do not match the component exports"
         );
         for d in descriptors {
+            if d.config_schema.get("protectedHttp").is_some() {
+                ensure!(
+                    self.http_credential && self.credential_bindings.is_empty(),
+                    "protected HTTP needs a dedicated connection"
+                );
+            }
             self.check_icon_reference(&d.icon)
                 .with_context(|| format!("icon of {}", d.kind))?;
             if self
@@ -1552,7 +1558,7 @@ impl Catalog {
         }
     }
 
-    fn register_version(
+    async fn register_version(
         &self,
         registry: &mut Registry,
         pool: &PgPool,
@@ -1562,6 +1568,17 @@ impl Catalog {
         (runtime, compiled): Loaded,
     ) -> Result<()> {
         let dev = version.version == "dev";
+        let approvals = if !dev
+            && version.allow_credential
+            && compiled
+                .policies
+                .values()
+                .any(super::extended::Policy::protected)
+        {
+            wormation_db::protected_http::list(pool, tenant, version.installation).await?
+        } else {
+            Vec::new()
+        };
         let hosts = Arc::new(
             version
                 .approved_hosts
@@ -1612,6 +1629,16 @@ impl Catalog {
                         fields.push(json!({"name":"credential","label":"HTTP credential","type":"credential","required":required}));
                     }
                 }
+                let mut protected=Vec::new();
+                if let Some(action)=descriptor.config_schema["protectedHttp"].as_str(){
+                    let policy=&compiled.policies[&guest_kind];
+                    let grants=version.operation_grants.get(descriptor.kind.as_ref());
+                    if policy.operations().all(|op|grants.is_some_and(|g|g.contains(op))) {
+                        protected=approvals.iter().filter(|b|b.kind==descriptor.kind.as_ref() && b.action==action && b.state=="ready").cloned().collect();
+                    }
+                    descriptor.credentials=super::protected::Action::parse(action).expect("validated profile").fields();
+                    super::protected::attach(&mut descriptor.config_schema,&protected);
+                }
                 let reviewed = version.dev_revision.filter(|_| dev).map(|revision| {
                     let policy = compiled.policies.get(&guest_kind);
                     let approved = version
@@ -1632,6 +1659,7 @@ impl Catalog {
                     }
                 });
                 Arc::new(ComponentNode {
+                    protected,
                     policy: compiled.policies.get(&guest_kind).cloned(),
                     claim: self.claim,
                     installation: (!dev).then(|| (pool.clone(), tenant, version.installation)),
@@ -1694,7 +1722,8 @@ impl Catalog {
                     self.compile(digest, bytes.into()).await?
                 }
             };
-            self.register_version(&mut registry, pool, tenant, &version, digest, loaded)?;
+            self.register_version(&mut registry, pool, tenant, &version, digest, loaded)
+                .await?;
         }
         Ok(registry)
     }
@@ -1746,7 +1775,8 @@ impl Catalog {
                     }
                 },
             };
-            self.register_version(&mut registry, pool, tenant, &version, digest, loaded)?;
+            self.register_version(&mut registry, pool, tenant, &version, digest, loaded)
+                .await?;
         }
         Ok(registry)
     }
@@ -1833,7 +1863,8 @@ impl Catalog {
                 },
             };
             if pending_packages.is_empty() {
-                self.register_version(&mut registry, pool, tenant, &version, digest, loaded)?;
+                self.register_version(&mut registry, pool, tenant, &version, digest, loaded)
+                    .await?;
             }
         }
         if !pending_packages.is_empty() {

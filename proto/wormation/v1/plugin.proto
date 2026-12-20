@@ -5,6 +5,9 @@ package wormation.v1;
 import "wormation/v1/flow.proto";
 
 service PluginService {
+  rpc ListProtectedBindings(ListProtectedBindingsRequest) returns (ListProtectedBindingsResponse);
+  rpc ApproveProtectedBinding(ApproveProtectedBindingRequest) returns (ApproveProtectedBindingResponse);
+  rpc RetireProtectedBinding(RetireProtectedBindingRequest) returns (RetireProtectedBindingResponse);
   rpc GetServerInfo(GetServerInfoRequest) returns (GetServerInfoResponse);
   rpc LinkDevPlugin(LinkDevPluginRequest) returns (LinkDevPluginResponse);
   rpc BrowseDevPluginDirectories(BrowseDevPluginDirectoriesRequest) returns (BrowseDevPluginDirectoriesResponse);
@@ -33,6 +36,47 @@ service PluginService {
   rpc InspectPluginRemoval(InspectPluginRemovalRequest) returns (InspectPluginRemovalResponse);
   rpc ListPluginRemovalCredentials(ListPluginRemovalCredentialsRequest) returns (ListPluginRemovalCredentialsResponse);
 }
+
+message ProtectedTarget {
+  string base_url = 1;
+  string owner = 2;
+  string repo = 3;
+  string account = 4;
+  string name = 5;
+  repeated string scopes = 6;
+}
+message ProtectedBinding {
+  string id = 1;
+  string kind = 2;
+  string action = 3;
+  string credential = 4;
+  string source = 5;
+  string destination = 6;
+  string state = 7;
+  ProtectedTarget target = 8;
+}
+message ListProtectedBindingsRequest {
+  string installation = 1;
+}
+message ListProtectedBindingsResponse {
+  repeated ProtectedBinding bindings = 1;
+}
+message ApproveProtectedBindingRequest {
+  string installation = 1;
+  string kind = 2;
+  string credential = 3;
+  string source = 4;
+  ProtectedTarget target = 5;
+  string action = 6;
+}
+message ApproveProtectedBindingResponse {
+  string id = 1;
+}
+message RetireProtectedBindingRequest {
+  string id = 1;
+  bool reconciled = 2;
+}
+message RetireProtectedBindingResponse {}
 
 message GetServerInfoRequest {}
 message GetServerInfoResponse {

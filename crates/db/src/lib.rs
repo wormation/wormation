@@ -35,6 +35,7 @@ pub mod plugin_links;
 pub mod plugin_network;
 pub mod plugins;
 pub mod plugins_dev;
+pub mod protected_http;
 pub mod published_fleet;
 pub mod queue;
 pub mod recovery;

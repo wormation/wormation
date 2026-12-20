@@ -120,6 +120,11 @@ pub struct CredentialType {
 
 pub const TYPES: &[CredentialType] = &[
     CredentialType {
+        id: "protectedValue",
+        label: "Protected request value",
+        fields: &[field("value", "Secret value", true, true)],
+    },
+    CredentialType {
         id: "webhookUrl",
         label: "Webhook URL",
         fields: &[field("url", "Webhook URL", true, true)],

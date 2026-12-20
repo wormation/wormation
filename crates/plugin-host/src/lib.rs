@@ -36,6 +36,7 @@ pub mod installer;
 mod notification;
 #[cfg(test)]
 mod pilots;
+pub mod protected;
 mod response;
 mod telemetry;
 pub mod tenant;
@@ -176,6 +177,10 @@ impl Runtime {
     ) -> Result<()> {
         let compiled = self.compile(bytes)?;
         validate_forms(&compiled.descriptors)?;
+        ensure!(
+            !compiled.policies.values().any(extended::Policy::protected),
+            "protected HTTP requires installation"
+        );
         let nodes = compiled
             .descriptors
             .into_iter()
@@ -187,6 +192,7 @@ impl Runtime {
                         .unwrap_or_default(),
                 );
                 Arc::new(ComponentNode {
+                    protected: Vec::new(),
                     policy: compiled.policies.get(descriptor.kind.as_ref()).cloned(),
                     guest_kind: descriptor.kind.to_string(),
                     descriptor,
@@ -231,6 +237,13 @@ impl Runtime {
             .map(validate_descriptor)
             .collect::<Result<Vec<_>>>()?;
         for descriptor in &descriptors {
+            ensure!(
+                descriptor.config_schema.get("protectedHttp").is_none()
+                    || policies
+                        .get(descriptor.kind.as_ref())
+                        .is_some_and(extended::Policy::protected),
+                "protected HTTP requires protocol 0.3.0"
+            );
             if choices::validate(&descriptor.config_schema)? {
                 let policy = policies
                     .get_mut(descriptor.kind.as_ref())
@@ -283,6 +296,7 @@ impl Runtime {
         descriptor.kind = "core.code".into();
         registry
             .register_all(vec![Arc::new(ComponentNode {
+                protected: Vec::new(),
                 policy: None,
                 guest_kind: "builtin.code".into(),
                 descriptor,
@@ -386,6 +400,13 @@ impl host::Host for Call {
     }
 
     fn http_fetch(&mut self, request: host::HttpRequest) -> Result<host::HttpResponse, String> {
+        if self
+            .extended
+            .as_ref()
+            .is_some_and(extended::Execution::protected)
+        {
+            return Err(protected::DENIED.into());
+        }
         let CallMode::Execute {
             network,
             hosts,
@@ -496,6 +517,7 @@ struct DevAuthority {
 }
 
 struct ComponentNode {
+    protected: Vec<wormation_db::protected_http::Binding>,
     policy: Option<extended::Policy>,
     installation: Option<(wormation_db::PgPool, wormation_db::Uuid, wormation_db::Uuid)>,
     claim: Option<wormation_db::queue::Claim>,
@@ -569,6 +591,20 @@ impl ComponentNode {
 
 #[async_trait]
 impl Node for ComponentNode {
+    fn additional_credentials(
+        &self,
+        config: &Value,
+    ) -> Result<Vec<wormation_credentials::Reference>, String> {
+        if self
+            .policy
+            .as_ref()
+            .is_some_and(extended::Policy::protected)
+        {
+            return protected::selected(self, config).map(protected::references);
+        }
+        Ok(Vec::new())
+    }
+
     fn allows_automatic_retry(&self) -> bool {
         self.policy
             .as_ref()
@@ -587,6 +623,13 @@ impl Node for ComponentNode {
         self.check_config(config)
     }
     fn check_config(&self, config: &Value) -> Result<(), String> {
+        if self
+            .policy
+            .as_ref()
+            .is_some_and(extended::Policy::protected)
+        {
+            protected::selected(self, config)?;
+        }
         if self
             .policy
             .as_ref()
@@ -744,7 +787,13 @@ impl Node for ComponentNode {
         let mut http_alternative = false;
         // Public connection data for exposed plugin credential types.
         let mut connection = None;
-        let credential = if self.credential || self.binding.is_some() {
+        let protected = self
+            .policy
+            .as_ref()
+            .is_some_and(extended::Policy::protected);
+        let credential = if protected {
+            None
+        } else if self.credential || self.binding.is_some() {
             match ctx
                 .config
                 .get("credential")
@@ -947,7 +996,14 @@ impl Node for ComponentNode {
             credential,
             runtime: tokio::runtime::Handle::current(),
         };
-        let config = self.guest_config(ctx.config, connection);
+        let config = if protected {
+            protected::selected(self, ctx.config)
+                .map_err(NodeError::Config)?
+                .target
+                .to_string()
+        } else {
+            self.guest_config(ctx.config, connection)
+        };
         if let Some(policy) = &self.policy {
             return extended::execute(self, policy, ctx, config, call).await;
         }
