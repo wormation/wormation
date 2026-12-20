@@ -1640,13 +1640,13 @@ impl Catalog {
                     }
                 }
                 let mut protected=Vec::new();
-                if let Some(action)=descriptor.config_schema["protectedHttp"].as_str(){
+                if let Some(action)=descriptor.config_schema.get("protectedHttp"){
                     let policy=&compiled.policies[&guest_kind];
                     let grants=version.operation_grants.get(descriptor.kind.as_ref());
                     if policy.operations().all(|op|grants.is_some_and(|g|g.contains(op))) {
-                        protected=approvals.iter().filter(|b|b.kind==descriptor.kind.as_ref() && b.action==action && b.state=="ready").cloned().collect();
+                        protected=approvals.iter().filter(|b|b.kind==descriptor.kind.as_ref() && super::protected::allows(action,&b.action) && b.state=="ready").cloned().collect();
                     }
-                    descriptor.credentials=super::protected::Action::parse(action).expect("validated profile").fields();
+                    descriptor.credentials=super::protected::profile(action).expect("validated profile").fields();
                     super::protected::attach(&mut descriptor.config_schema,&protected);
                 }
                 let reviewed = version.dev_revision.filter(|_| dev).map(|revision| {

@@ -16,11 +16,18 @@ use crate::{AppState, auth};
 
 pub struct PluginApi(AppState);
 
-async fn require_protected_workers(pool: &wormation_db::PgPool) -> Result<(), Status> {
+async fn require_protected_workers(
+    pool: &wormation_db::PgPool,
+    scoped: bool,
+) -> Result<(), Status> {
     use wormation_db::workers;
     if !workers::supports(pool, workers::PROTECTED_HTTP)
         .await
         .map_err(db_err)?
+        || (scoped
+            && !workers::supports(pool, workers::PROTECTED_FORGEJO)
+                .await
+                .map_err(db_err)?)
     {
         return Err(Status::failed_precondition(
             "Start a worker and upgrade all live workers before approving protected HTTP",
@@ -543,6 +550,10 @@ impl PluginService for PluginApi {
                         account: t.account,
                         name: t.name,
                         scopes: t.scopes,
+                        page: t.page,
+                        limit: t.limit,
+                        email: t.email,
+                        endpoint: t.endpoint,
                     }),
                 })
             })
@@ -559,7 +570,6 @@ impl PluginService for PluginApi {
         use wormation_plugin_host::protected::{self, Review, Target};
         let principal = auth::require_scope(&req, Scope::Admin)?;
         auth::require_scope(&req, Scope::CredentialsRead)?;
-        require_protected_workers(&self.0.pool).await?;
         let (tenant, actor) = (principal.tenant_id, principal.user_id);
         let input = req.into_inner();
         let installation = parse_id(&input.installation)?;
@@ -573,13 +583,13 @@ impl PluginService for PluginApi {
         let node = registry
             .get(&input.kind)
             .ok_or_else(|| Status::failed_precondition("Enable this plugin version first"))?;
-        if node.descriptor().config_schema["protectedHttp"] != input.action
-            || input.action.is_empty()
-        {
+        let profile = &node.descriptor().config_schema["protectedHttp"];
+        if !protected::allows(profile, &input.action) {
             return Err(Status::invalid_argument(
                 "Action does not match the installed kind",
             ));
         }
+        require_protected_workers(&self.0.pool, profile.is_array()).await?;
         let t = input
             .target
             .ok_or_else(|| Status::invalid_argument("Choose a concrete target"))?;
@@ -602,6 +612,10 @@ impl PluginService for PluginApi {
                     account: t.account,
                     name: t.name,
                     scopes: t.scopes,
+                    page: t.page,
+                    limit: t.limit,
+                    email: t.email,
+                    endpoint: t.endpoint,
                 },
             },
         )
@@ -1609,32 +1623,35 @@ impl PluginService for PluginApi {
             return Err(Status::invalid_argument("approve up to 32 hosts"));
         }
         if req.enabled
-            && plugins::list(&self.0.pool, tenant)
+            && let Some(version) = plugins::list(&self.0.pool, tenant)
                 .await
                 .map_err(db_err)?
                 .iter()
-                .any(|v| {
-                    v.package == req.package
-                        && v.version == req.version
-                        && !v.credential_recipes.is_empty()
-                })
-            && !wormation_db::workers::supports_plugin_credentials(&self.0.pool)
-                .await
-                .map_err(db_err)?
+                .find(|v| v.package == req.package && v.version == req.version)
         {
-            return Err(Status::failed_precondition(
-                "start a worker and upgrade all live workers to support plugin credentials before enabling this version",
-            ));
+            if !version.credential_recipes.is_empty()
+                && !wormation_db::workers::supports_plugin_credentials(&self.0.pool)
+                    .await
+                    .map_err(db_err)?
+            {
+                return Err(Status::failed_precondition(
+                    "start a worker and upgrade all live workers to support plugin credentials before enabling this version",
+                ));
+            }
+            let scoped = version
+                .operation_requests
+                .values()
+                .any(|ops| ops.contains(wormation_plugin_host::protected::SCOPED));
+            if scoped
+                || req
+                    .operations
+                    .iter()
+                    .any(|op| op.approved && op.operation.starts_with("protected-"))
+            {
+                require_protected_workers(&self.0.pool, scoped).await?;
+            }
         }
         let mut grants = plugins::Operations::new();
-        if req.enabled
-            && req
-                .operations
-                .iter()
-                .any(|op| op.approved && op.operation.starts_with("protected-"))
-        {
-            require_protected_workers(&self.0.pool).await?;
-        }
         for op in req.operations.into_iter().filter(|op| op.approved) {
             grants.entry(op.kind).or_default().insert(op.operation);
         }

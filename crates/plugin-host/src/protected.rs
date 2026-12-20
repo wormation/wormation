@@ -11,48 +11,92 @@ use wormation_db::{
     protected_http::{self as db, Binding},
 };
 use wormation_nodes::{CredentialField, NodeContext};
+mod scoped;
+use scoped::Profile;
 
 pub const INPUT: &str = "protected-input";
 pub const CAPTURE: &str = "protected-capture";
 pub const CONSUME: &str = "protected-consume";
+pub const SCOPED: &str = "protected-forgejo-v2";
+pub const READ: &str = "protected-read";
 pub const DENIED: &str =
     "Protected request denied. Check the selected binding, target and permissions.";
 pub const UNCERTAIN: &str = "Protected write outcome unknown. Ask an administrator to check or revoke the remote effect and reconcile the binding before retrying.";
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Action {
+pub(super) enum Action {
     UpdateRepoSecret,
     UserCreateToken,
     RegisterRepoRunner,
     DeclareRepoRunner,
     VerifyToken,
     Exchange,
+    #[serde(skip)]
+    Scoped(Profile),
+}
+
+pub fn allows(profile: &Value, name: &str) -> bool {
+    !name.is_empty()
+        && (profile == name
+            || profile
+                .as_array()
+                .is_some_and(|list| list.iter().any(|a| a == name)))
+}
+
+pub(super) fn profile(value: &Value) -> Result<Action> {
+    if let Some(name) = value.as_str() {
+        return Ok(serde_json::from_value(json!(name))?);
+    }
+    let list = value.as_array().context(DENIED)?;
+    ensure!((1..=16).contains(&list.len()), DENIED);
+    let mut names = BTreeSet::new();
+    let first = Profile::parse(list[0].as_str().context(DENIED)?).context(DENIED)?;
+    for item in list {
+        let name = item.as_str().context(DENIED)?;
+        let p = Profile::parse(name).context(DENIED)?;
+        ensure!(
+            names.insert(name) && p.group() == first.group() && p.auth() == first.auth(),
+            DENIED
+        );
+    }
+    Ok(Action::Scoped(first))
 }
 
 impl Action {
     pub fn parse(name: &str) -> Result<Self> {
+        if let Some(p) = Profile::parse(name) {
+            return Ok(Self::Scoped(p));
+        }
         Ok(serde_json::from_value(json!(name))?)
     }
 
     fn input(self) -> bool {
         matches!(self, Self::UpdateRepoSecret | Self::Exchange)
+            || matches!(self,Self::Scoped(p) if p.input())
     }
     fn capture(self) -> bool {
         matches!(
             self,
             Self::UserCreateToken | Self::RegisterRepoRunner | Self::Exchange
-        )
+        ) || matches!(self,Self::Scoped(p) if p.capture())
     }
     fn auth(self) -> &'static str {
         match self {
             Self::UserCreateToken | Self::Exchange => "httpBasic",
             Self::DeclareRepoRunner => "forgejoRunner",
+            Self::Scoped(p) => p.auth(),
             _ => "forgejoApi",
         }
     }
     pub(super) fn fields(self) -> &'static [CredentialField] {
-        if self == Self::DeclareRepoRunner {
+        if self.auth() == "forgejoRegistration" {
+            &[CredentialField {
+                field: "credential",
+                types: &["forgejoRegistration"],
+                required: true,
+            }]
+        } else if self.auth() == "forgejoRunner" {
             &[CredentialField {
                 field: "credential",
                 types: &["forgejoRunner"],
@@ -73,6 +117,15 @@ impl Action {
         }
     }
     pub(super) fn requirements(self, requires: &mut BTreeSet<String>) {
+        if let Self::Scoped(p) = self {
+            requires.insert(SCOPED.into());
+            if p.read() {
+                requires.insert(READ.into());
+            }
+            if p.consume() {
+                requires.insert(CONSUME.into());
+            }
+        }
         if self.input() {
             requires.insert(INPUT.into());
         }
@@ -82,6 +135,11 @@ impl Action {
         if matches!(self, Self::VerifyToken | Self::DeclareRepoRunner) {
             requires.insert(CONSUME.into());
         }
+    }
+    fn operations(self) -> Vec<String> {
+        let mut grants = BTreeSet::new();
+        self.requirements(&mut grants);
+        grants.into_iter().collect()
     }
 }
 
@@ -101,6 +159,37 @@ pub struct Target {
     pub name: String,
     #[serde(default)]
     pub scopes: Vec<String>,
+    #[serde(default)]
+    pub page: u32,
+    #[serde(default)]
+    pub limit: u32,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub endpoint: String,
+}
+
+fn valid_scopes(scopes: &[String]) -> Result<()> {
+    ensure!(
+        (1..=16).contains(&scopes.len())
+            && scopes.iter().all(|s| matches!(
+                s.split_once(':'),
+                Some((
+                    "read" | "write",
+                    "user"
+                        | "repository"
+                        | "issue"
+                        | "organization"
+                        | "package"
+                        | "notification"
+                        | "misc"
+                        | "activitypub"
+                ))
+            ))
+            && scopes.iter().collect::<BTreeSet<_>>().len() == scopes.len(),
+        DENIED
+    );
+    Ok(())
 }
 
 fn identifier(text: &str) -> bool {
@@ -120,6 +209,9 @@ struct Request {
 }
 
 impl Target {
+    fn remote(&self) -> Option<&str> {
+        self.endpoint.strip_prefix("https://")?.split('/').next()
+    }
     fn request(&self, action: Action, meta: &PublicMeta) -> Result<Request> {
         let base = forge::root(&self.base_url).context(DENIED)?;
         ensure!(base == self.base_url && !base.ends_with("/api/v1"), DENIED);
@@ -133,6 +225,13 @@ impl Target {
                 DENIED
             );
         }
+        if let Action::Scoped(p) = action {
+            return p.request(self, meta, &format!("{base}/api/v1"), host);
+        }
+        ensure!(
+            self.email.is_empty() && self.endpoint.is_empty() && self.page == 0 && self.limit == 0,
+            DENIED
+        );
         if matches!(
             action,
             Action::UpdateRepoSecret | Action::RegisterRepoRunner | Action::DeclareRepoRunner
@@ -177,27 +276,8 @@ impl Target {
                 )
             }
             Action::UserCreateToken => {
-                ensure!(
-                    identifier(&self.account)
-                        && identifier(name)
-                        && (1..=16).contains(&self.scopes.len())
-                        && self.scopes.iter().all(|s| matches!(
-                            s.split_once(':'),
-                            Some((
-                                "read" | "write",
-                                "user"
-                                    | "repository"
-                                    | "issue"
-                                    | "organization"
-                                    | "package"
-                                    | "notification"
-                                    | "misc"
-                                    | "activitypub"
-                            ))
-                        ))
-                        && self.scopes.iter().collect::<BTreeSet<_>>().len() == self.scopes.len(),
-                    DENIED
-                );
+                ensure!(identifier(&self.account) && identifier(name), DENIED);
+                valid_scopes(&self.scopes)?;
                 (
                     "POST",
                     format!("{root}/users/{}/tokens", self.account),
@@ -216,6 +296,7 @@ impl Target {
                 );
                 ("POST", format!("{base}/exchange"), json!({}))
             }
+            Action::Scoped(_) => unreachable!(),
         };
         Ok(Request {
             method,
@@ -250,7 +331,9 @@ pub async fn approve(pool: &PgPool, tenant: Uuid, actor: Uuid, review: Review) -
     ensure!(meta.kind == action.auth(), DENIED);
     let request = review.target.request(action, &meta.public_meta)?;
     let mut dest = PublicMeta::from([("baseUrl".to_owned(), review.target.base_url.clone())]);
-    let kind = if action == Action::RegisterRepoRunner {
+    let kind = if let Action::Scoped(p) = action {
+        p.destination(&review.target, &mut dest)
+    } else if action == Action::RegisterRepoRunner {
         dest.insert("owner".into(), review.target.owner.clone());
         dest.insert("repo".into(), review.target.repo.clone());
         dest.insert("name".into(), review.target.name.clone());
@@ -263,7 +346,7 @@ pub async fn approve(pool: &PgPool, tenant: Uuid, actor: Uuid, review: Review) -
         installation: review.installation,
         kind: review.kind,
         action: review.action,
-        target: serde_json::to_value(review.target)?,
+        target: serde_json::to_value(&review.target)?,
         auth: review.auth,
         source: review.source,
         destination: action.capture().then(Uuid::new_v4),
@@ -274,6 +357,13 @@ pub async fn approve(pool: &PgPool, tenant: Uuid, actor: Uuid, review: Review) -
         tenant,
         actor,
         db::Approval {
+            operations: &action.operations(),
+            issuers: match action {
+                Action::DeclareRepoRunner => &["registerRepoRunner", "enrollRepoRunner"],
+                Action::Scoped(p) => p.issuers(),
+                _ => &[],
+            },
+            endpoint: review.target.remote(),
             binding: &binding,
             auth_type: action.auth(),
             auth_public: &meta.public_meta,
@@ -297,12 +387,22 @@ pub(super) fn attach(schema: &mut Value, bindings: &[Binding]) {
         .iter()
         .map(|b| {
             let t = &b.target;
-            let scope = ["baseUrl", "owner", "repo", "account", "name"]
-                .into_iter()
-                .filter_map(|k| t[k].as_str().filter(|s| !s.is_empty()))
-                .collect::<Vec<_>>()
-                .join("/");
-            let label = format!("{} · {} · {} · {}", b.action, scope, t["scopes"], b.id);
+            let scope = [
+                "baseUrl", "owner", "repo", "account", "name", "email", "endpoint",
+            ]
+            .into_iter()
+            .filter_map(|k| t[k].as_str().filter(|s| !s.is_empty()))
+            .collect::<Vec<_>>()
+            .join("/");
+            let paging = if t["page"].as_u64().unwrap_or(0) + t["limit"].as_u64().unwrap_or(0) > 0 {
+                format!(" · page {} limit {}", t["page"], t["limit"])
+            } else {
+                String::new()
+            };
+            let label = format!(
+                "{} · {} · {}{} · {}",
+                b.action, scope, t["scopes"], paging, b.id
+            );
             json!({"value":b.id,"label":label,"credential":b.auth})
         })
         .collect::<Vec<_>>();
@@ -341,7 +441,11 @@ pub(super) fn references(binding: &Binding) -> Vec<Reference> {
     if let Some(id) = binding.destination {
         refs.push(Reference {
             id,
-            allowed_types: vec!["forgejoApi".into(), "forgejoRunner".into()],
+            allowed_types: vec![
+                "forgejoApi".into(),
+                "forgejoRunner".into(),
+                "forgejoRegistration".into(),
+            ],
         });
     }
     refs
@@ -362,6 +466,9 @@ fn project(
     body: &[u8],
     target: &Target,
 ) -> Result<(Value, Option<SecretFields>)> {
+    if let Action::Scoped(p) = action {
+        return p.project(target, status, body);
+    }
     if action == Action::UpdateRepoSecret {
         ensure!(matches!(status, 201 | 204) && body.is_empty(), UNCERTAIN);
         return Ok((json!({"status":status,"target":target.name}), None));
@@ -417,13 +524,19 @@ fn declared(status: u16, body: &[u8], auth: &SecretFields) -> Result<Value> {
     Ok(json!({"id":id,"declared":true}))
 }
 
+pub(super) struct ResultItems {
+    pub status: u16,
+    pub receipt: Value,
+    pub rows: Vec<Value>,
+}
+
 pub(super) async fn dispatch(
     node: &ComponentNode,
     ctx: &NodeContext<'_>,
     item: i32,
     req: HttpRequest,
     limit: usize,
-) -> Result<(u16, Value)> {
+) -> Result<ResultItems> {
     let binding = selected(node, ctx.config).map_err(anyhow::Error::msg)?;
     let (pool, tenant, installation) = node.installation.as_ref().context(DENIED)?;
     let action = Action::parse(&binding.action)?;
@@ -453,25 +566,21 @@ pub(super) async fn dispatch(
         DENIED
     );
     let claim = node.claim.context(DENIED)?;
-    let op = if action.input() {
-        INPUT
-    } else if action.capture() {
-        CAPTURE
-    } else {
-        CONSUME
-    };
-    ensure!(
-        wormation_db::plugin_network::active_invocation(
-            pool,
-            *tenant,
-            *installation,
-            claim,
-            &binding.kind,
-            Some(op)
-        )
-        .await?,
-        DENIED
-    );
+    let operations = action.operations();
+    for op in &operations {
+        ensure!(
+            wormation_db::plugin_network::active_invocation(
+                pool,
+                *tenant,
+                *installation,
+                claim,
+                &binding.kind,
+                Some(op)
+            )
+            .await?,
+            DENIED
+        );
+    }
     let auth = ctx.credentials.protected(binding.id, binding.auth).await?;
     ensure!(
         auth.kind == action.auth() && auth.public == meta.public_meta.0,
@@ -494,13 +603,21 @@ pub(super) async fn dispatch(
         );
         let value = ctx.credentials.protected(binding.id, id).await?;
         ensure!(value.kind == "protectedValue", DENIED);
-        body["data"] = json!(
+        let field = match action {
+            Action::Scoped(p) => p.input_field(&mut body),
+            _ => &mut body["data"],
+        };
+        *field = json!(
             value
                 .secrets
                 .get("value")
                 .filter(|v| !v.is_empty() && v.len() <= 65536)
                 .context(DENIED)?
         );
+    }
+    let enroll = matches!(action,Action::Scoped(p) if p.enroll());
+    if enroll {
+        body["token"] = json!(auth.secrets.get("token").context(DENIED)?);
     }
     let key = if action.capture() {
         Some(ctx.credentials.capture_key().context(DENIED)?)
@@ -518,6 +635,12 @@ pub(super) async fn dispatch(
     .await?
     .context(DENIED)?;
     ensure!(hosts.contains(&request.host), DENIED);
+    if let Some(remote) = target.remote() {
+        ensure!(
+            hosts.iter().any(|host| host == remote) && node.hosts.contains(remote),
+            DENIED
+        );
+    }
     let mut req = HttpRequest {
         method: req.method,
         url: req.url,
@@ -530,6 +653,8 @@ pub(super) async fn dispatch(
         req.body = Some(serde_json::to_vec(&body)?);
     }
     let dispatch = db::Dispatch {
+        operations: &operations,
+        endpoint: target.remote(),
         host: &request.host,
         tenant: *tenant,
         binding,
@@ -540,14 +665,23 @@ pub(super) async fn dispatch(
     };
     let network = Network::scoped(ranges);
     let allowed = HashSet::from([request.host.clone()]);
-    let runner = action == Action::DeclareRepoRunner;
+    let runner =
+        action == Action::DeclareRepoRunner || matches!(action,Action::Scoped(p) if p.declare());
     let mut prepared = network
-        .prepare(&allowed, req, (!runner).then_some(&auth), None)
+        .prepare(&allowed, req, (!runner && !enroll).then_some(&auth), None)
         .map_err(anyhow::Error::msg)?;
     if runner {
         prepared.runner(&auth)?;
     }
-    dispatch.begin(pool).await?;
+    if enroll {
+        prepared.enroll()?;
+    }
+    let read = matches!(action,Action::Scoped(p) if p.read());
+    if read {
+        dispatch.check_read(pool, false).await?;
+    } else {
+        dispatch.begin(pool).await?;
+    }
     let result = async {
         let (mut response, _) = Network::dispatch(prepared)
             .await
@@ -557,6 +691,18 @@ pub(super) async fn dispatch(
             UNCERTAIN
         );
         let status = response.status().as_u16();
+        if matches!(action, Action::Scoped(_)) && !matches!(status, 204) {
+            ensure!(
+                response.headers().get_all("content-type").iter().count() == 1
+                    && response.headers()["content-type"]
+                        .to_str()?
+                        .split(';')
+                        .next()
+                        .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json")
+                            || (status == 201 && action.input() && m.trim() == "text/plain")),
+                DENIED
+            );
+        }
         let mut bytes = zeroize::Zeroizing::new(Vec::new());
         while let Some(chunk) = response.chunk().await? {
             ensure!(
@@ -564,6 +710,17 @@ pub(super) async fn dispatch(
                 UNCERTAIN
             );
             bytes.extend_from_slice(&chunk);
+        }
+        if let Action::Scoped(p) = action
+            && p.read()
+        {
+            let rows = p.rows(&target, status, &bytes)?;
+            dispatch.check_read(pool, true).await?;
+            return Ok(ResultItems {
+                status,
+                receipt: json!({"completed":true}),
+                rows,
+            });
         }
         let (receipt, fields) = if runner {
             (declared(status, &bytes, &auth.secrets)?, None)
@@ -586,8 +743,108 @@ pub(super) async fn dispatch(
             None
         };
         dispatch.finish(pool, &receipt, sealed).await?;
-        Ok::<_, anyhow::Error>((status, receipt))
+        Ok::<_, anyhow::Error>(ResultItems {
+            status,
+            rows: vec![receipt.clone()],
+            receipt,
+        })
     }
     .await;
-    result.map_err(|_| anyhow::anyhow!(UNCERTAIN))
+    result.map_err(|_| anyhow::anyhow!(if read { DENIED } else { UNCERTAIN }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target() -> Target {
+        serde_json::from_value(json!({"baseUrl":"https://git.example.org/forge"})).unwrap()
+    }
+
+    #[test]
+    fn closed_profiles_keep_legacy_grants_and_separate_auth_and_effects() {
+        assert_eq!(
+            profile(&json!("updateRepoSecret")).unwrap().operations(),
+            ["protected-input"]
+        );
+        for invalid in [
+            json!("updateUserSecret"),
+            json!(["updateRepoSecret"]),
+            json!([]),
+            json!(["userGetTokens", "adminListUserAccessTokens"]),
+            json!(["repoListHooks", "repoCreateHook"]),
+            json!(["repoGetHook", "repoGetHook"]),
+            json!(["unknown"]),
+        ] {
+            assert!(profile(&invalid).is_err());
+        }
+        let list = json!(["repoListHooks", "adminGetHook"]);
+        assert!(allows(&list, "adminGetHook") && !allows(&list, "userGetHook"));
+        assert_eq!(profile(&list).unwrap().operations(), [SCOPED, READ]);
+        let enroll = profile(&json!(["enrollUserRunner"])).unwrap();
+        assert_eq!(enroll.operations(), [CAPTURE, CONSUME, SCOPED]);
+    }
+
+    #[test]
+    fn only_approved_scopes_and_endpoints_are_valid() {
+        let mut t = target();
+        let mut meta = PublicMeta::from([("baseUrl".to_owned(), t.base_url.clone())]);
+        t.owner = "team".into();
+        t.name = "builder".into();
+        let org = Profile::parse("orgGetRunnerRegistrationToken").unwrap();
+        org.destination(&t, &mut meta);
+        assert!(
+            t.request(Action::parse("enrollOrgRunner").unwrap(), &meta)
+                .is_ok()
+        );
+        t.owner.clear();
+        assert!(
+            t.request(Action::parse("enrollUserRunner").unwrap(), &meta)
+                .is_err()
+        );
+        t.name.clear();
+        let create = Action::parse("userCreateHook").unwrap();
+        for bad in [
+            "https://user:pass@example.org",
+            "http://example.org",
+            "https://example.org?token=x",
+            "https://127.0.0.1/hook",
+            "https://example.org/../hook",
+        ] {
+            t.endpoint = bad.into();
+            assert!(t.request(create, &meta).is_err());
+        }
+        t.endpoint = "https://example.org/hook".into();
+        assert!(t.request(create, &meta).is_ok());
+        t.page = 1;
+        assert!(t.request(create, &meta).is_err());
+    }
+
+    #[test]
+    fn projection_validates_details_and_preserves_order_duplicates_and_empty_lists() {
+        let t = target();
+        let p = Profile::parse("userGetTokens").unwrap();
+        let rows=p.rows(&t,200,br#"[{"id":2,"token_last_eight":"sensitive","name":"sensitive"},{"id":1},{"id":1}]"#).unwrap();
+        assert_eq!(
+            rows,
+            json!([{"id":2},{"id":1},{"id":1}])
+                .as_array()
+                .unwrap()
+                .clone()
+        );
+        assert!(p.rows(&t, 200, b"[]").unwrap().is_empty());
+        for body in [
+            b"{}".as_slice(),
+            br#"[{"id":1,"id":2}]"#,
+            br#"[{"id":0}]"#,
+            br#"[{"id":1},{}]"#,
+        ] {
+            assert!(p.rows(&t, 200, body).is_err());
+        }
+        assert!(p.rows(&t, 403, b"[]").is_err());
+        let p = Profile::parse("adminGetHook").unwrap();
+        let mut t = t;
+        t.name = "1".into();
+        assert!(p.rows(&t, 200, br#"{"id":2,"active":false}"#).is_err());
+    }
 }

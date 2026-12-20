@@ -169,6 +169,31 @@ administrator must sign in to review the installation and create a binding.
 |`declareRepoRunner` |Issued runner |Declare the same runner with version `wormation` and clear its labels. Returns `id` and `declared`. This action does not start a runner or claim tasks.
 |===
 
+=== Scoped Forgejo actions
+
+The `protected-forgejo-v2` grant requires every live worker to advertise
+`host:protected-forgejo-v2`. A signed `protectedHttp` array groups compatible
+actions. The administrator chooses exactly one per binding. Every action
+also requires its own input, capture, consume or `protected-read` grant.
+
+* Approve one page per read (up to 50 requested entries; zero uses server
+  defaults). The worker returns items in order. Token lists expose IDs only.
+  Webhooks expose ID and active state, Git hooks expose name and active state,
+  and mirrors expose remote name and synchronization state. Empty pages
+  produce zero items. The guest receives only a completion receipt.
+* Use separate protected values for account passwords, Actions secrets,
+  Git hook scripts, webhook secrets and remote Git passwords. Account
+  changes require a password change at next login. Git hooks execute code
+  on the server. Approve only reviewed scripts. Webhooks are saved disabled.
+* Approve both hosts for an import, mirror or webhook. Enter a public HTTPS
+  endpoint without credentials, query, fragment or redirect. Restrict outbound
+  access on the Forgejo server too: it performs the remote transfers. Imports
+  create private repositories. Mirrors push to the remote every eight hours.
+* Administrator-issued tokens must include `read:user` or `write:user` for
+  verification. A captured runner registration token can enroll only the
+  approved runner name and scope. Enrollment also needs capture permission.
+  Declare the resulting runner using its matching scope and connection.
+
 The worker records dispatch before sending. While a request runs, the
 binding shows *uncertain*. Refresh after completion. For a lost reply,
 cancellation or unexpected result, inspect the service first. Revoke a

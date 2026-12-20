@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Protected Forgejo actions now support scoped runner enrollment, administrator
+  issuance, account and organization secrets, passwords, hooks and transfers.
+  Separate read grants return selected metadata and omit credential fragments.
+
 - Forgejo draft upgrades infer the resource for legacy operations and preserve
   existing JSON bodies. Review flags unsupported query names and retry settings.
 - Installed plugin fields can offer optional repository, branch, label and

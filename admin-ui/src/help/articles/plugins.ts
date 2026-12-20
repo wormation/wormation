@@ -15,6 +15,9 @@ export default {
     { title: 'Approve a protected HTTP action', steps: [
       'Under Manage capabilities, approve the exact host, connection and requested operations. Use a dedicated account. After approval, ordinary nodes and connection tests cannot use that account.',
       'Open Protected HTTP bindings. Choose the action and connection. For a secret update, select a separate Protected request value. Check the service root, repository, account, scopes and name before approving. Issuance reserves a fresh destination.',
+      'For scoped Forgejo actions, upgrade every worker and approve the scoped operation. A protected read returns public fields for one approved page. Token lists return IDs only. Hook and mirror reads omit scripts, URLs, credentials and errors.',
+      'Use separate protected values for passwords, webhook secrets and Git hook code. Approve both HTTPS hosts before configuring a webhook, mirror or import. Check the remote path, repository and account. A push mirror transfers repository contents repeatedly. A Git hook runs code on the server.',
+      'Use the captured registration credential to enroll the named runner in the same scope. Use the resulting runner credential for declaration. Each step needs its own binding.',
       'In the flow, select the connection, choose the approved target and confirm it. Changing the target clears confirmation. Only public receipt fields reach the next node.',
       'For an uncertain result, refresh after the run ends. Check the service and revoke any unwanted credential. Choose Reconcile to retire the binding. Approve a fresh destination before another issuance.',
     ] },

@@ -64,6 +64,9 @@ async fn audit(
 }
 
 pub struct Approval<'a> {
+    pub operations: &'a [String],
+    pub issuers: &'a [&'a str],
+    pub endpoint: Option<&'a str>,
     pub binding: &'a Binding,
     pub auth_type: &'a str,
     pub auth_public: &'a PublicMeta,
@@ -82,17 +85,16 @@ pub async fn approve(
     let digest: Vec<u8> = sqlx::query_scalar(
         "SELECT digest FROM plugin_versions WHERE tenant_id=$1 AND installation=$2 AND enabled
          AND allow_credential AND $3=ANY(kinds) AND $4=ANY(approved_hosts)
-         AND (NOT $5 OR operation_grants->$3::text ? 'protected-input')
-         AND (NOT $6 OR operation_grants->$3::text ? 'protected-capture')
-         AND ($5 OR $6 OR operation_grants->$3::text ? 'protected-consume')
+         AND cardinality($5::text[]) > 0 AND operation_grants->$3::text ?& $5
+         AND ($6::text IS NULL OR $6=ANY(approved_hosts))
          FOR UPDATE",
     )
     .bind(tenant)
     .bind(b.installation)
     .bind(&b.kind)
     .bind(approval.host)
-    .bind(b.source.is_some())
-    .bind(b.destination.is_some())
+    .bind(approval.operations)
+    .bind(approval.endpoint)
     .fetch_optional(&mut *tx)
     .await?
     .ok_or(DbError::InvalidCredentialReference)?;
@@ -112,10 +114,11 @@ pub async fn approve(
         WHERE tenant_id=$1 AND id=$2 AND type=$3 AND public_meta=$4
         AND (protected_only OR NOT EXISTS (SELECT FROM flow_credentials WHERE tenant_id=$1 AND credential_id=$2))
         AND NOT EXISTS (SELECT FROM plugin_http_bindings WHERE tenant_id=$1 AND destination=$2
-                          AND (state <> 'filled' OR $5 NOT IN ('verifyToken','declareRepoRunner')))
-        AND ($5 <> 'declareRepoRunner' OR EXISTS (SELECT FROM plugin_http_bindings WHERE tenant_id=$1
-            AND destination=$2 AND state='filled' AND action='registerRepoRunner'))")
+                          AND (state <> 'filled' OR ($5 <> 'verifyToken' AND NOT action=ANY($6))))
+        AND (cardinality($6::text[])=0 OR EXISTS (SELECT FROM plugin_http_bindings WHERE tenant_id=$1
+            AND destination=$2 AND state='filled' AND action=ANY($6)))")
         .bind(tenant).bind(b.auth).bind(approval.auth_type).bind(Json(approval.auth_public)).bind(&b.action)
+        .bind(approval.issuers)
         .execute(&mut *tx).await?;
     if auth.rows_affected() != 1 {
         return Err(DbError::InvalidCredentialReference);
@@ -170,6 +173,8 @@ pub async fn retire(
 }
 
 pub struct Dispatch<'a> {
+    pub operations: &'a [String],
+    pub endpoint: Option<&'a str>,
     pub host: &'a str,
     pub tenant: Uuid,
     pub binding: &'a Binding,
@@ -182,14 +187,10 @@ pub struct Dispatch<'a> {
 impl Dispatch<'_> {
     async fn fence(&self, tx: &mut Transaction<'_, Postgres>) -> Result<()> {
         let b = self.binding;
-        for operation in [
-            b.source.map(|_| "protected-input"),
-            b.destination.map(|_| "protected-capture"),
-            (b.source.is_none() && b.destination.is_none()).then_some("protected-consume"),
-        ]
-        .into_iter()
-        .flatten()
-        {
+        if self.operations.is_empty() {
+            return Err(DbError::InvalidCredentialReference);
+        }
+        for operation in self.operations {
             if !plugin_network::active_invocation(
                 &mut **tx,
                 self.tenant,
@@ -209,11 +210,35 @@ impl Dispatch<'_> {
             WHERE b.tenant_id=$1 AND b.id=$2 AND b.kind=$3 AND b.installation=$4 AND v.allow_credential
             AND b.action=$5 AND b.target=$6 AND b.auth=$7 AND a.protected_only
             AND b.source IS NOT DISTINCT FROM $8 AND b.destination IS NOT DISTINCT FROM $9
-            AND $10=ANY(v.approved_hosts)
+             AND $10=ANY(v.approved_hosts)
+             AND ($11::text IS NULL OR $11=ANY(v.approved_hosts))
+             AND NOT EXISTS (SELECT FROM plugin_http_bindings issuer WHERE issuer.tenant_id=b.tenant_id
+                 AND issuer.destination=b.auth AND issuer.state <> 'filled')
             FOR UPDATE OF b")
             .bind(self.tenant).bind(b.id).bind(&b.kind).bind(b.installation).bind(&b.action).bind(&b.target)
-            .bind(b.auth).bind(b.source).bind(b.destination).bind(self.host)
+            .bind(b.auth).bind(b.source).bind(b.destination).bind(self.host).bind(self.endpoint)
             .fetch_optional(&mut **tx).await?.ok_or(DbError::InvalidCredentialReference)?;
+        Ok(())
+    }
+
+    /// Idempotent projections never reserve a destination or leave a write
+    /// in doubt. Check the same claim, binding and grants on both sides.
+    pub async fn check_read(&self, pool: &PgPool, completed: bool) -> Result<()> {
+        let mut tx = pool.begin().await?;
+        self.fence(&mut tx).await?;
+        let b = self.binding;
+        sqlx::query_scalar::<_,Uuid>("SELECT id FROM plugin_http_bindings
+            WHERE tenant_id=$1 AND id=$2 AND state='ready' AND source IS NULL AND destination IS NULL")
+            .bind(self.tenant).bind(b.id).fetch_optional(&mut *tx).await?.ok_or(DbError::InvalidCredentialReference)?;
+        audit(
+            &mut tx,
+            self.tenant,
+            b.id,
+            None,
+            if completed { "projected" } else { "reading" },
+        )
+        .await?;
+        tx.commit().await?;
         Ok(())
     }
 

@@ -1013,10 +1013,19 @@ impl Node for ComponentNode {
             runtime: tokio::runtime::Handle::current(),
         };
         let config = if protected {
-            protected::selected(self, ctx.config)
-                .map_err(NodeError::Config)?
-                .target
-                .to_string()
+            let binding = protected::selected(self, ctx.config).map_err(NodeError::Config)?;
+            let mut target = binding.target.clone();
+            if self.descriptor.config_schema["protectedHttp"].is_array() {
+                target["action"] = serde_json::json!(binding.action);
+            } else if let Some(fields) = target.as_object_mut() {
+                fields.retain(|key, _| {
+                    matches!(
+                        key.as_str(),
+                        "baseUrl" | "repo" | "owner" | "account" | "name" | "scopes"
+                    )
+                });
+            }
+            target.to_string()
         } else {
             self.guest_config(ctx.config, connection)
         };

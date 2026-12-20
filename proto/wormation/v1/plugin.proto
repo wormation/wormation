@@ -63,6 +63,10 @@ message ProtectedTarget {
   string account = 4;
   string name = 5;
   repeated string scopes = 6;
+  uint32 page = 7;
+  uint32 limit = 8;
+  string email = 9;
+  string endpoint = 10;
 }
 message ProtectedBinding {
   string id = 1;

@@ -321,6 +321,20 @@ impl Prepared {
         );
         Ok(())
     }
+    pub(super) fn enroll(&mut self) -> Result<()> {
+        ensure!(
+            self.request
+                .url()
+                .path()
+                .ends_with("/api/actions/runner.v1.RunnerService/Register"),
+            "invalid runner registration"
+        );
+        self.request.headers_mut().insert(
+            "connect-protocol-version",
+            header::HeaderValue::from_static("1"),
+        );
+        Ok(())
+    }
 }
 
 pub fn parse_allowlist(value: &str) -> Result<BTreeMap<String, HashSet<String>>> {

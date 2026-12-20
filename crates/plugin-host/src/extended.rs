@@ -3,7 +3,7 @@ use super::protected;
 use super::{
     Call, CallMode, ComponentNode, MAX_INPUT_BYTES, bindings::Instance, trap, validate_ports,
 };
-use anyhow::{Context, ensure};
+use anyhow::ensure;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -182,9 +182,14 @@ const FORGES: &[Forge] = &[
 
 impl Policy {
     pub(super) fn protected(&self) -> bool {
-        [protected::INPUT, protected::CAPTURE, protected::CONSUME]
-            .iter()
-            .any(|op| self.requires.contains(*op))
+        [
+            protected::INPUT,
+            protected::CAPTURE,
+            protected::CONSUME,
+            protected::READ,
+        ]
+        .iter()
+        .any(|op| self.requires.contains(*op))
     }
     pub(super) fn forge(&self) -> Option<&'static Forge> {
         FORGES.iter().find(|f| self.requires.contains(f.operation))
@@ -198,6 +203,8 @@ impl Policy {
                     | protected::INPUT
                     | protected::CAPTURE
                     | protected::CONSUME
+                    | protected::SCOPED
+                    | protected::READ
                     | super::transfer::FORM
                     | super::transfer::RAW
                     | "binary-download"
@@ -375,8 +382,7 @@ pub(super) fn descriptors(
                     && schema["fields"] == serde_json::json!([]),
                 "protected HTTP requires an isolated, non-retryable kind and host-owned fields"
             );
-            protected::Action::parse(action.as_str().context("expected protected HTTP action")?)?
-                .requirements(&mut requires);
+            protected::profile(action)?.requirements(&mut requires);
         }
         policies.insert(
             d.kind.clone(),
@@ -1111,6 +1117,12 @@ pub(super) async fn execute(
         Ok((ports, types::NodeResult::Output(rows), Default::default()))
     });
     let mut receipts = Vec::new();
+    let mut completed = 0;
+    let timeout_error = if policy.requires.contains(protected::READ) {
+        protected::DENIED
+    } else {
+        protected::UNCERTAIN
+    };
     let mut failure = None;
     if protected {
         while let Some(ProtectedRequest {
@@ -1134,16 +1146,17 @@ pub(super) async fn execute(
                 protected::dispatch(node, &ctx, item, request, req.max_response_bytes as usize);
             let result = tokio::select! {
                 biased;
-                _=ctx.cancellation.cancelled()=>Err(protected::UNCERTAIN),
+                _=ctx.cancellation.cancelled()=>Err(timeout_error),
                 result=tokio::time::timeout(timeout,send)=>match result {
-                    Ok(Ok((status,receipt)))=>{
+                    Ok(Ok(protected::ResultItems{status,receipt,rows}))=>{
+                        completed+=1;
                         let body=receipt.to_string().into_bytes();
-                        receipts.push(types::Outcome::Item(types::OutputItem{port:"main".into(),item:receipt.to_string(),
-                            origin:Some(types::Source{port:"main".into(),index:item as u32})}));
+                        receipts.extend(rows.into_iter().map(|row|types::Outcome::Item(types::OutputItem{port:"main".into(),item:row.to_string(),
+                            origin:Some(types::Source{port:"main".into(),index:item as u32})})));
                         Ok(host::HttpResponse{status,body,headers:vec![]})
                     }
                     Ok(Err(e)) if e.to_string()!=protected::UNCERTAIN=>Err(protected::DENIED),
-                    _=>Err(protected::UNCERTAIN),
+                    _=>Err(timeout_error),
                 }
             };
             if let Err(message) = result {
@@ -1162,7 +1175,7 @@ pub(super) async fn execute(
     }
     let (ports, result, pending) = finished?;
     let result = if protected {
-        if receipts.len() != total {
+        if completed != total {
             return Err(NodeError::Execution(protected::DENIED.into()));
         }
         types::NodeResult::Output(receipts)

@@ -40,6 +40,7 @@ pub async fn report(
     capabilities.push(workers::PLUGIN_CREDENTIALS.into());
     capabilities.push(workers::PLUGIN_REUSE.into());
     capabilities.push(workers::PROTECTED_HTTP.into());
+    capabilities.push(workers::PROTECTED_FORGEJO.into());
     for version in [
         wormation_db::LEGACY_PLUGIN_PROTOCOL,
         wormation_db::PLUGIN_PROTOCOL,
