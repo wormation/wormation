@@ -47,7 +47,7 @@ impl Execution<'_> {
                     node: &node.id,
                     generation: batch.generation,
                 },
-                batch.ttl_seconds,
+                batch.policy,
                 &batch.keys,
             ) => result?,
         };

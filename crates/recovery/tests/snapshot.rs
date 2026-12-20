@@ -114,7 +114,16 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         "INSERT INTO workflow_dedup_keys
              (tenant_id, flow_id, node_id, manual, generation, digest, expires_at)
          VALUES ($1, $2, 'suppress', false, 2,
-             sha256(convert_to('suppress-alert', 'UTF8')), now() + interval '1 hour')",
+             sha256(convert_to('suppress-alert', 'UTF8')), 'infinity')",
+    )
+    .bind(TENANT)
+    .bind(flow)
+    .execute(&mut *seed)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO workflow_dedup_baselines (tenant_id, flow_id, node_id, manual, generation, digest)
+         VALUES ($1, $2, 'suppress', false, 2, sha256(convert_to('last', 'UTF8')))",
     )
     .bind(TENANT)
     .bind(flow)
@@ -199,6 +208,11 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
              WHERE tenant_id = $1 AND flow_id = $2 AND node_id = 'suppress'
                  AND NOT manual AND generation = 2
                  AND digest = sha256(convert_to('suppress-alert', 'UTF8'))
+                 AND expires_at = 'infinity'
+         ) AND EXISTS (
+             SELECT 1 FROM workflow_dedup_baselines
+             WHERE tenant_id = $1 AND flow_id = $2 AND node_id = 'suppress'
+                 AND NOT manual AND generation = 2 AND digest = sha256(convert_to('last', 'UTF8'))
          )",
     )
     .bind(restored)

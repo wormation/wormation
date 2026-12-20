@@ -252,7 +252,11 @@ watch(
   { immediate: true },
 )
 const context = inject(mappingContext, undefined)
-const dedupAcrossRuns = computed(() => props.nodeType?.type === 'core.deduplicate' && value('scope') === 'acrossRuns')
+const storedDedupScope = computed(() => {
+  if (props.nodeType?.type !== 'core.deduplicate') return undefined
+  const scope = value('scope')
+  return scope === 'acrossRuns' || scope === 'valueChanges' ? scope : undefined
+})
 const clearingDedup = ref(false)
 async function clearDedupData() {
   const flowId = context?.value.flowId
@@ -265,7 +269,7 @@ async function clearDedupData() {
     const live = BigInt(liveKeys)
     if (!await confirm({
       title: 'Clear Remove Duplicates data?',
-      message: `Delete ${live.toLocaleString()} live ${live === 1n ? 'key' : 'keys'} stored across runs for node “${node}” in “${flow}”? This clears every state generation and both test and live runs. A run already in progress may process items again. Deleted keys free quota immediately.`,
+      message: `Delete ${live.toLocaleString()} live ${live === 1n ? 'key' : 'keys'} stored across runs for node “${node}” in “${flow}”? This clears all keys and previous values for every state generation and both test and live runs. A run already in progress may process items again. Deleted keys free quota immediately.`,
       confirmLabel: 'Clear data',
       destructive: true,
     })) return
@@ -834,9 +838,20 @@ function applyExpanded() {
           />
         </FormFieldRow>
         <div
-          v-if="dedupAcrossRuns && !readonly"
+          v-if="storedDedupScope && !readonly"
           class="grid justify-items-start gap-1"
         >
+          <p class="text-xs text-muted-foreground">
+            <template v-if="storedDedupScope === 'valueChanges'">
+              Compares each item with the previous value, including across runs. The first value sets the baseline unless you forward it.
+            </template>
+            <template v-else-if="value('ttlSeconds') === 0">
+              Each distinct key uses quota until cleared. Returning to a previous value is a duplicate.
+            </template>
+            <template v-else>
+              Expiry starts when a key first passes. Repeated items do not extend it.
+            </template>
+          </p>
           <Button
             type="button"
             size="sm"
@@ -847,7 +862,7 @@ function applyExpanded() {
             Clear data
           </Button>
           <p class="text-xs text-muted-foreground">
-            Deletes stored keys across every state generation and both test and live runs.
+            Deletes keys and previous values across every state generation and both test and live runs.
           </p>
         </div>
       </template>

@@ -1,4 +1,5 @@
 use sqlx::{Postgres, Transaction};
+use wormation_engine::state::DedupPolicy;
 
 use crate::{PgPool, Result, Uuid, queue::Claim};
 
@@ -20,12 +21,12 @@ pub enum DedupClaim {
     LostClaim,
 }
 
-/// Claim first occurrences, returning their zero-based input positions. The
+/// Claim first occurrences or transitions, returning zero-based positions. The
 /// caller commits the node's output in this same transaction.
 pub async fn claim_keys(
     tx: &mut Transaction<'_, Postgres>,
     scope: DedupScope<'_>,
-    ttl_seconds: i32,
+    policy: DedupPolicy,
     keys: &[String],
 ) -> Result<DedupClaim> {
     // The tenant lock serializes quota accounting across its node scopes. Lock
@@ -62,6 +63,12 @@ pub async fn claim_keys(
         .bind(scope.tenant)
         .execute(&mut **tx)
         .await?;
+    let ttl_seconds = match policy {
+        DedupPolicy::AcrossRuns { ttl_seconds } => ttl_seconds,
+        DedupPolicy::ValueChanges { forward_first } => {
+            return claim_changes(tx, scope, manual, forward_first, keys).await;
+        }
+    };
     let (positions, node_full, tenant_full): (Vec<i32>, bool, bool) = sqlx::query_as(
         "WITH candidates AS (
              SELECT sha256(convert_to(key, 'UTF8')) AS digest, (min(ordinal) - 1)::int AS position
@@ -77,14 +84,17 @@ pub async fn claim_keys(
              SELECT CASE WHEN count(*) = 0 THEN false ELSE count(*) + (
                  SELECT count(*) FROM workflow_dedup_keys WHERE tenant_id = $1 AND flow_id = $2
                      AND node_id = $3 AND manual = $4 AND generation = $5
-             ) > $8 END AS node_full,
+             ) + (SELECT count(*) FROM workflow_dedup_baselines WHERE tenant_id = $1 AND flow_id = $2
+                     AND node_id = $3 AND manual = $4 AND generation = $5) > $8 END AS node_full,
              CASE WHEN count(*) = 0 THEN false ELSE count(*) + (
                  SELECT count(*) FROM workflow_dedup_keys WHERE tenant_id = $1
-             ) > $9 END AS tenant_full
+             ) + (SELECT count(*) FROM workflow_dedup_baselines WHERE tenant_id = $1) > $9 END AS tenant_full
              FROM fresh
          ), written AS (
              INSERT INTO workflow_dedup_keys (tenant_id, flow_id, node_id, manual, generation, digest, expires_at)
-             SELECT $1, $2, $3, $4, $5, f.digest, statement_timestamp() + make_interval(secs => $7)
+             SELECT $1, $2, $3, $4, $5, f.digest,
+                    CASE WHEN $7::float8 = 0 THEN 'infinity'::timestamptz
+                         ELSE statement_timestamp() + make_interval(secs => $7) END
              FROM fresh f CROSS JOIN budget b WHERE NOT b.node_full AND NOT b.tenant_full
              RETURNING digest
          )
@@ -111,13 +121,79 @@ pub async fn claim_keys(
     }
 }
 
+/// The caller holds the same tenant lock as distinct-key claims and Clear data.
+/// Only the boundary values need to reach PostgreSQL. Within a batch we can
+/// compare the serialized scalar keys directly, including returns to an old key.
+async fn claim_changes(
+    tx: &mut Transaction<'_, Postgres>,
+    scope: DedupScope<'_>,
+    manual: bool,
+    forward_first: bool,
+    keys: &[String],
+) -> Result<DedupClaim> {
+    let (Some(first), Some(last)) = (keys.first(), keys.last()) else {
+        return Ok(DedupClaim::Accepted(Vec::new()));
+    };
+    let (changed, node_full, tenant_full): (Option<bool>, bool, bool) = sqlx::query_as(
+        "WITH previous AS MATERIALIZED (
+             SELECT digest FROM workflow_dedup_baselines WHERE tenant_id=$1 AND flow_id=$2
+                 AND node_id=$3 AND manual=$4 AND generation=$5
+         ), budget AS (
+             SELECT CASE WHEN EXISTS (SELECT FROM previous) THEN false ELSE
+                 (SELECT count(*) FROM workflow_dedup_keys WHERE tenant_id=$1 AND flow_id=$2
+                     AND node_id=$3 AND manual=$4 AND generation=$5) >= $8 END AS node_full,
+                 CASE WHEN EXISTS (SELECT FROM previous) THEN false ELSE
+                 (SELECT count(*) FROM workflow_dedup_keys WHERE tenant_id=$1) +
+                 (SELECT count(*) FROM workflow_dedup_baselines WHERE tenant_id=$1) >= $9 END AS tenant_full
+         ), written AS (
+             INSERT INTO workflow_dedup_baselines (tenant_id, flow_id, node_id, manual, generation, digest)
+             SELECT $1, $2, $3, $4, $5, sha256(convert_to($7, 'UTF8'))
+             FROM budget WHERE NOT node_full AND NOT tenant_full
+             ON CONFLICT (tenant_id, flow_id, node_id, manual, generation)
+             DO UPDATE SET digest = excluded.digest
+             WHERE workflow_dedup_baselines.digest <> excluded.digest
+         )
+         SELECT (SELECT digest <> sha256(convert_to($6, 'UTF8')) FROM previous),
+                node_full, tenant_full FROM budget",
+    )
+    .bind(scope.tenant)
+    .bind(scope.flow)
+    .bind(scope.node)
+    .bind(manual)
+    .bind(scope.generation)
+    .bind(first)
+    .bind(last)
+    .bind(NODE_KEY_LIMIT)
+    .bind(TENANT_KEY_LIMIT)
+    .fetch_one(&mut **tx)
+    .await?;
+    if node_full {
+        return Ok(DedupClaim::NodeQuota);
+    }
+    if tenant_full {
+        return Ok(DedupClaim::TenantQuota);
+    }
+    let mut positions = Vec::new();
+    if changed.unwrap_or(forward_first) {
+        positions.push(0);
+    }
+    for (index, pair) in keys.windows(2).enumerate() {
+        if pair[0] != pair[1] {
+            positions.push((index + 1) as i32);
+        }
+    }
+    Ok(DedupClaim::Accepted(positions))
+}
+
 /// Number of live keys stored for one flow node across every state generation
 /// and both execution modes.
 pub async fn count_keys(pool: &PgPool, tenant: Uuid, flow: Uuid, node: &str) -> Result<u64> {
     let count: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM workflow_dedup_keys
-         WHERE tenant_id = $1 AND flow_id = $2 AND node_id = $3
-             AND expires_at > statement_timestamp()",
+        "SELECT (SELECT count(*) FROM workflow_dedup_keys
+                 WHERE tenant_id = $1 AND flow_id = $2 AND node_id = $3
+                     AND expires_at > statement_timestamp())
+              + (SELECT count(*) FROM workflow_dedup_baselines
+                 WHERE tenant_id = $1 AND flow_id = $2 AND node_id = $3)",
     )
     .bind(tenant)
     .bind(flow)
@@ -146,8 +222,18 @@ pub async fn clear_keys(pool: &PgPool, tenant: Uuid, flow: Uuid, node: &str) -> 
     .execute(&mut *tx)
     .await?
     .rows_affected();
+    let baselines = sqlx::query(
+        "DELETE FROM workflow_dedup_baselines
+         WHERE tenant_id = $1 AND flow_id = $2 AND node_id = $3",
+    )
+    .bind(tenant)
+    .bind(flow)
+    .bind(node)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
     tx.commit().await?;
-    Ok(deleted)
+    Ok(deleted + baselines)
 }
 
 pub async fn prune_expired(pool: &PgPool, limit: i64) -> Result<u64> {

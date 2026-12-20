@@ -120,7 +120,7 @@ Disabled by default, see xref:setup:security.adoc[].
 
 |Remove Duplicates (`core.deduplicate`)
 |`main` → `main`
-|Keeps the first item with each distinct field value. An empty field compares whole items.
+|Compare a field or whole items in one run. Across runs, xref:nodes:nodes.adoc#_remove_duplicates_across_runs[remember distinct keys or detect changes to a value].
 
 |Date & Time (`core.dateTime`)
 |`main` → `main`
@@ -600,31 +600,41 @@ paging, permissions and how editor tests handle writes.
 
 == Remove Duplicates across runs
 
-*Remove Duplicates* defaults to *Current run*. To suppress repeated alerts
-across executions, choose *Across runs* and map a stable key, for example
-`{{ $json.alertId }}`. The key must evaluate to a non-empty string, number,
-or boolean of at most 1,024 encoded bytes. The node forwards the first item
-for each new key, in input order. Keys are type-sensitive: `42` and `"42"`
-are distinct.
+*Remove Duplicates* defaults to *Current run*. For state that survives across
+executions, choose a scope and set *Key expression* to a non-empty string,
+number or boolean of at most 1,024 encoded bytes. Keys are type-sensitive:
+`42` and `"42"` are distinct.
 
-Set *Expiry* from 1 second to 30 days (default 1 hour). A repeat does not
-extend the expiry. The next occurrence after expiry can pass again, even if
-the previous execution's data has already been deleted.
+* *Across runs* forwards the first item for each distinct key, for example
+  `{{ $json.alertId }}`. Set *Expiry* to `0` to remember every key until
+  cleared, or choose 1 second to 30 days (default 1 hour). A repeat does
+  not extend the expiry. Changing expiry affects newly accepted keys only.
+  With zero expiry, `A, A, B, A` forwards `A, B`.
+* *Only when value changes* compares each item with the immediately preceding
+  value in input order, starting with the last value from the previous run.
+  For an IP monitor, use `{{ $json.ip }}`. The first value sets a silent
+  baseline. `A, A, B, A` forwards `B, A`. Enable *Forward first value* to
+  also forward the initial `A` after setup or reset. This scope keeps one
+  value indefinitely. Use a separate node for each independent stream.
+  Concurrent batches are compared in the order they acquire the state lock.
 
-Keys belong to a tenant, flow, node ID, and *State generation*. Manual runs
-and triggered runs use separate keyspaces. To reset suppression, choose an
+The two scopes keep independent state per tenant, flow, node ID and
+*State generation*. Manual and triggered runs are separate. Deleting run
+history leaves this state intact. To reset suppression, choose an
 unused generation (normally increment it) and publish the change for
-triggered runs. Older generations remain until expiry; deleting the flow
-removes all its state. Each execution accepts at most 10,000 input items.
+triggered runs. Older generations still use quota until cleared or expired.
+Clear permanent state before removing the node. Deleting the flow removes
+all its state. Each execution accepts at most 10,000 input items.
 The limits are 10,000 live keys per node, generation, and mode, and 100,000
-per tenant across keyspaces. A new claim over either quota fails the node;
+per tenant across keyspaces. A baseline counts as one key.
+A new claim over either quota fails the node;
 it does not evict an active key.
 
 To remove all stored keys for a node immediately, open the *Remove Duplicates*
-node in the flow editor with *Scope* set to *Across runs* and choose *Clear
+node with either persistent scope selected and choose *Clear
 data*. The confirmation names the flow and node and shows the number of live
-keys. Clearing deletes every state generation and both manual and triggered
-keys, including generations used by other published versions, so it resets
+keys. Clearing deletes keys and baselines for both scopes, all generations
+and both run modes, including generations used by other published versions, so it resets
 test and production runs together and frees node and tenant quota at once.
 The clear serializes with in-flight claims, but a run that already claimed
 keys before the clear may process some items again. API clients can call
@@ -634,7 +644,7 @@ keys before the clear may process some items again. API clients can call
 The worker commits accepted keys with the node output. A worker reclaim
 reuses the committed checkpoint, and a retry that resumes from completed
 nodes can reuse that output. A retry from the beginning checks the keys
-again. Across-run mode requires *On error* set to *Stop the run* and
+again. Both persistent scopes require *On error* set to *Stop the run* and
 *Retry on failure* off. If a downstream operation fails after the claim,
 the key stays claimed; use the downstream service's idempotency key when
 you need protection against repeating an external operation.

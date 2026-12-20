@@ -5,6 +5,7 @@ use chrono::{Datelike, Timelike};
 use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use wormation_engine::state::DedupPolicy;
 use wormation_expr::{compare, date, format_date, render, render_string, shift_days};
 
 use super::descriptor;
@@ -323,6 +324,7 @@ struct DedupConfig {
     scope: DedupScope,
     key: String,
     ttl_seconds: i32,
+    forward_first: bool,
     state_generation: i32,
 }
 
@@ -332,6 +334,7 @@ enum DedupScope {
     #[default]
     CurrentRun,
     AcrossRuns,
+    ValueChanges,
 }
 
 impl Default for DedupConfig {
@@ -341,6 +344,7 @@ impl Default for DedupConfig {
             scope: DedupScope::CurrentRun,
             key: String::new(),
             ttl_seconds: 3600,
+            forward_first: false,
             state_generation: 1,
         }
     }
@@ -349,15 +353,22 @@ impl Default for DedupConfig {
 impl DedupConfig {
     fn parse(value: &Value) -> Result<Self, NodeError> {
         let config: Self = config(value)?;
-        if matches!(config.scope, DedupScope::AcrossRuns) {
+        if !matches!(config.scope, DedupScope::CurrentRun) {
             if config.key.trim().is_empty() {
                 return Err(NodeError::Config("provide a key expression".into()));
             }
-            if !(1..=30 * 24 * 3600).contains(&config.ttl_seconds) || config.state_generation < 1 {
+            if config.state_generation < 1 {
                 return Err(NodeError::Config(
-                    "expiry must be between 1 second and 30 days and state generation must be positive".into(),
+                    "state generation must be positive".into(),
                 ));
             }
+        }
+        if matches!(config.scope, DedupScope::AcrossRuns)
+            && !(0..=30 * 24 * 3600).contains(&config.ttl_seconds)
+        {
+            return Err(NodeError::Config(
+                "expiry must be 0 (never) or between 1 second and 30 days".into(),
+            ));
         }
         Ok(config)
     }
@@ -370,13 +381,17 @@ impl Node for Deduplicate {
             "core.deduplicate",
             "Remove Duplicates",
             "Data",
-            "Keep the first item for each distinct value within a run or across runs.",
+            "Keep distinct items or forward changes to the previous value across runs.",
             "copy-minus",
             schema::form(vec![
                 schema::select(
                     "scope",
                     "Scope",
-                    &[("currentRun", "Current run"), ("acrossRuns", "Across runs")],
+                    &[
+                        ("currentRun", "Current run"),
+                        ("acrossRuns", "Across runs"),
+                        ("valueChanges", "Only when value changes"),
+                    ],
                     "currentRun",
                 ),
                 schema::show_if(
@@ -387,11 +402,11 @@ impl Node for Deduplicate {
                 schema::show_if(
                     schema::with(text("key", "Key expression", ""), "expression", json!(true)),
                     "scope",
-                    &["acrossRuns"],
+                    &["acrossRuns", "valueChanges"],
                 ),
                 schema::show_if(
                     schema::with(
-                        schema::field("ttlSeconds", "Expiry (seconds)", "number"),
+                        schema::field("ttlSeconds", "Expiry (seconds, 0 = never)", "number"),
                         "default",
                         json!(3600),
                     ),
@@ -400,12 +415,21 @@ impl Node for Deduplicate {
                 ),
                 schema::show_if(
                     schema::with(
+                        schema::field("forwardFirst", "Forward first value", "boolean"),
+                        "default",
+                        json!(false),
+                    ),
+                    "scope",
+                    &["valueChanges"],
+                ),
+                schema::show_if(
+                    schema::with(
                         schema::field("stateGeneration", "State generation", "number"),
                         "default",
                         json!(1),
                     ),
                     "scope",
-                    &["acrossRuns"],
+                    &["acrossRuns", "valueChanges"],
                 ),
             ]),
         )
@@ -420,14 +444,29 @@ impl Node for Deduplicate {
     async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
         let cfg = DedupConfig::parse(ctx.config)?;
         let mut items = ctx.take_main();
-        if matches!(cfg.scope, DedupScope::AcrossRuns) {
-            if items.len() > 10_000 {
-                return Err(NodeError::Execution(
-                    "across-run deduplication handles at most 10,000 items per execution".into(),
-                ));
+        let policy = match cfg.scope {
+            DedupScope::CurrentRun => {
+                let mut seen = HashSet::new();
+                items.retain(|item| seen.insert(field(item, cfg.field.trim()).to_string()));
+                return Ok(NodeResult::main(items));
             }
-            let scope = ctx.scope();
-            let keys = items.iter().enumerate().map(|(index, item)| {
+            DedupScope::AcrossRuns => DedupPolicy::AcrossRuns {
+                ttl_seconds: cfg.ttl_seconds,
+            },
+            DedupScope::ValueChanges => DedupPolicy::ValueChanges {
+                forward_first: cfg.forward_first,
+            },
+        };
+        if items.len() > 10_000 {
+            return Err(NodeError::Execution(
+                "across-run deduplication handles at most 10,000 items per execution".into(),
+            ));
+        }
+        let scope = ctx.scope();
+        let keys = items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
                 let value = render(&cfg.key, &scope.item(item, &items, index))
                     .map_err(|error| NodeError::item(index, error))?;
                 let valid = match &value {
@@ -437,20 +476,20 @@ impl Node for Deduplicate {
                 };
                 let key = value.to_string();
                 if !valid || key.len() > 1024 {
-                    return Err(NodeError::item(index, "deduplication key must be a non-empty scalar of at most 1,024 encoded bytes"));
+                    return Err(NodeError::item(
+                        index,
+                        "deduplication key must be a non-empty scalar of at most 1,024 encoded bytes",
+                    ));
                 }
                 Ok(key)
-            }).collect::<Result<Vec<_>, _>>()?;
-            return Ok(NodeResult::Deduplicate(DedupBatch {
-                keys,
-                items,
-                ttl_seconds: cfg.ttl_seconds,
-                generation: cfg.state_generation,
-            }));
-        }
-        let mut seen = HashSet::new();
-        items.retain(|item| seen.insert(field(item, cfg.field.trim()).to_string()));
-        Ok(NodeResult::main(items))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(NodeResult::Deduplicate(DedupBatch {
+            keys,
+            items,
+            policy,
+            generation: cfg.state_generation,
+        }))
     }
 }
 
@@ -619,6 +658,47 @@ mod tests {
                 Err(NodeError::Config(_))
             ));
         }
+    }
+
+    #[tokio::test]
+    async fn dedup_persistent_policies_and_bounds() {
+        let mut config = json!({"scope":"acrossRuns", "key":"{{ $json.ip }}"});
+        assert_eq!(DedupConfig::parse(&config).unwrap().ttl_seconds, 3600);
+        for seconds in [0, 1, 2_592_000] {
+            config["ttlSeconds"] = json!(seconds);
+            assert!(Deduplicate.check_config(&config).is_ok());
+        }
+        for seconds in [json!(-1), json!(2_592_001), json!(0.5)] {
+            config["ttlSeconds"] = seconds;
+            assert!(Deduplicate.check_config(&config).is_err());
+        }
+        let mut config = json!({"scope":"valueChanges","key":"{{ $json.ip }}"});
+        let items = vec![json!({"ip":42}), json!({"ip":"42"})];
+        let NodeResult::Deduplicate(batch) =
+            Deduplicate.execute(ctx(&config, items)).await.unwrap()
+        else {
+            panic!("expected persistent state")
+        };
+        assert_eq!(
+            batch.policy,
+            DedupPolicy::ValueChanges {
+                forward_first: false
+            }
+        );
+        assert_ne!(batch.keys[0], batch.keys[1]);
+        assert!(
+            Deduplicate
+                .execute(ctx(&config, vec![json!({"ip":""})]))
+                .await
+                .is_err()
+        );
+        config["stateGeneration"] = json!(0);
+        assert!(Deduplicate.check_config(&config).is_err());
+        assert!(
+            Deduplicate
+                .check_config(&json!({"scope":"valueChanges"}))
+                .is_err()
+        );
     }
 
     #[tokio::test]

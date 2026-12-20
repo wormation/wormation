@@ -8,7 +8,7 @@ use wormation_db::{
     retention::{DataPolicy, FlowSettings},
     runs, workflow_state,
 };
-use wormation_engine::state::{Condition, Operation, Stack, Variable};
+use wormation_engine::state::{Condition, DedupPolicy, Operation, Stack, Variable};
 use wormation_engine::{Edge, FlowDefinition, Node};
 use wormation_nodes::{BuiltinOptions, MAIN, Registry};
 
@@ -469,6 +469,125 @@ fn alert_flow(generation: i32) -> FlowDefinition {
     }
 }
 
+fn change_flow(forward_first: bool) -> FlowDefinition {
+    let mut definition = alert_flow(1);
+    definition.nodes[1].config["scope"] = json!("valueChanges");
+    definition.nodes[1].config["forwardFirst"] = json!(forward_first);
+    definition
+}
+
+#[test]
+fn change_detection_requires_stop_on_error() {
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    let mut definition = change_flow(false);
+    definition.nodes[1].settings.on_error = wormation_engine::OnError::Continue;
+    assert!(definition.validate(&registry).is_err());
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn dedup_never_expires_and_changes_track_an_independent_last_value(pool: PgPool) {
+    let tenant = DEFAULT_TENANT_ID;
+    let mut definition = alert_flow(1);
+    definition.nodes[1].config["ttlSeconds"] = json!(0);
+    let flow = save(&pool, tenant, &definition).await;
+    let a = json!({"alert":"A"});
+    let b = json!({"alert":"B"});
+    let input = json!([a, a, b, b, a]);
+    let live = RunMode::Trigger;
+    assert_eq!(
+        run_on(&pool, "worker", tenant, flow, live, &input).await,
+        [a.clone(), b.clone()]
+    );
+    let permanent: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workflow_dedup_keys WHERE tenant_id=$1 AND flow_id=$2
+         AND expires_at='infinity'",
+    )
+    .bind(tenant)
+    .bind(flow)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(permanent, 2);
+    assert_eq!(workflow_state::prune_expired(&pool, 100).await.unwrap(), 0);
+
+    // Same flow and node, different scope. The first A establishes the baseline.
+    let changes = change_flow(false);
+    for (mode, batch, expected) in [
+        (live, input.clone(), vec![b.clone(), a.clone()]),
+        (live, json!([a]), vec![]),
+        (RunMode::Manual, json!([b]), vec![]),
+        (live, json!([b, b]), vec![b.clone()]),
+        (live, json!([b, a]), vec![a.clone()]),
+    ] {
+        queue::enqueue(
+            &pool,
+            tenant,
+            flow,
+            Start::new("alert", mode),
+            &batch,
+            Some(&changes),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let run = queue::claim_next(&pool, "worker").await.unwrap().unwrap();
+        assert_eq!(finish(&pool, run).await, expected);
+    }
+    assert!(
+        run_on(&pool, "worker", tenant, flow, live, &input)
+            .await
+            .is_empty()
+    );
+    assert_eq!(
+        workflow_state::count_keys(&pool, tenant, flow, "suppress")
+            .await
+            .unwrap(),
+        4
+    );
+    assert_eq!(
+        workflow_state::clear_keys(&pool, tenant, flow, "suppress")
+            .await
+            .unwrap(),
+        4
+    );
+    assert_eq!(
+        workflow_state::count_keys(&pool, tenant, flow, "suppress")
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        run_on(&pool, "worker", tenant, flow, live, &input).await,
+        [a, b]
+    );
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn dedup_changes_forward_first_once_across_workers_and_reset_on_clear(pool: PgPool) {
+    let tenant = DEFAULT_TENANT_ID;
+    let flow = save(&pool, tenant, &change_flow(true)).await;
+    let input = json!([{"alert":1},{"alert":1}]);
+    for _ in 0..2 {
+        enqueue(&pool, tenant, flow, RunMode::Trigger, &input).await;
+    }
+    let a = queue::claim_next(&pool, "a").await.unwrap().unwrap();
+    let b = queue::claim_next(&pool, "b").await.unwrap().unwrap();
+    let (a, b) = tokio::join!(finish(&pool, a), finish(&pool, b));
+    assert_eq!([a, b].concat(), [input[0].clone()]);
+    assert_eq!(
+        wormation_app::flows::clear_node_dedup_data(&pool, tenant, flow, "suppress")
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        run_on(&pool, "c", tenant, flow, RunMode::Trigger, &input).await,
+        [input[0].clone()]
+    );
+}
+
 async fn save(pool: &PgPool, tenant: Uuid, definition: &FlowDefinition) -> Uuid {
     let settings = FlowSettings {
         data_policy: Some(DataPolicy::None),
@@ -725,7 +844,7 @@ async fn dedup_state_isolated_by_tenant_flow_node_mode_and_generation_and_expire
                 node: "suppress",
                 generation: 1,
             },
-            3600,
+            DedupPolicy::AcrossRuns { ttl_seconds: 3600 },
             &["\"forged\"".into()],
         )
         .await
@@ -755,6 +874,16 @@ async fn dedup_state_isolated_by_tenant_flow_node_mode_and_generation_and_expire
 async fn dedup_quotas_fail_a_claim_without_evicting_active_keys(pool: PgPool) {
     let tenant = DEFAULT_TENANT_ID;
     let flow = save(&pool, tenant, &alert_flow(1)).await;
+    // One slot in the same generation belongs to the last-value baseline.
+    sqlx::query(
+        "INSERT INTO workflow_dedup_baselines (tenant_id,flow_id,node_id,manual,generation,digest)
+         VALUES ($1,$2,'suppress',false,1,sha256('old'::bytea))",
+    )
+    .bind(tenant)
+    .bind(flow)
+    .execute(&pool)
+    .await
+    .unwrap();
     sqlx::query(
         "INSERT INTO workflow_dedup_keys (tenant_id, flow_id, node_id, manual, generation, digest, expires_at)
          SELECT $1, $2, 'suppress', false, 1, sha256(convert_to(i::text, 'UTF8')), now() + interval '1 hour'
@@ -762,7 +891,7 @@ async fn dedup_quotas_fail_a_claim_without_evicting_active_keys(pool: PgPool) {
     )
     .bind(tenant)
     .bind(flow)
-    .bind(workflow_state::NODE_KEY_LIMIT)
+    .bind(workflow_state::NODE_KEY_LIMIT - 1)
     .execute(&pool)
     .await
     .unwrap();
@@ -827,7 +956,35 @@ async fn dedup_quotas_fail_a_claim_without_evicting_active_keys(pool: PgPool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(count, workflow_state::TENANT_KEY_LIMIT);
+    assert_eq!(count, workflow_state::TENANT_KEY_LIMIT - 1);
+
+    // At capacity, replacing the existing baseline still works, while
+    // a new generation would consume another slot.
+    for generation in [1, 2] {
+        let mut changes = change_flow(false);
+        changes.nodes[1].config["stateGeneration"] = json!(generation);
+        let item = json!({"alert":"changed"});
+        queue::enqueue(
+            &pool,
+            tenant,
+            flow,
+            Start::new("alert", RunMode::Trigger),
+            &json!([item]),
+            Some(&changes),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let run = queue::claim_next(&pool, "worker").await.unwrap().unwrap();
+        if generation == 1 {
+            assert_eq!(finish(&pool, run).await, [item]);
+        } else {
+            assert!(matches!(
+                run_once(&pool, &registry, LIMITS, run).await,
+                Outcome::Failed(error) if error.contains("tenant limit of 100000 keys")
+            ));
+        }
+    }
 }
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
@@ -974,7 +1131,7 @@ async fn dedup_clear_serializes_with_in_flight_claim(pool: PgPool) {
                 node: "suppress",
                 generation: 1,
             },
-            3600,
+            DedupPolicy::AcrossRuns { ttl_seconds: 3600 },
             &["\"locked\"".into()],
         )
         .await
@@ -1015,8 +1172,13 @@ async fn dedup_clear_serializes_with_in_flight_claim(pool: PgPool) {
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
 async fn failed_output_checkpoint_rolls_back_accepted_keys(pool: PgPool) {
+    for definition in [alert_flow(1), change_flow(true)] {
+        assert_checkpoint_rollback(&pool, definition).await;
+    }
+}
+
+async fn assert_checkpoint_rollback(pool: &PgPool, mut definition: FlowDefinition) {
     let tenant = DEFAULT_TENANT_ID;
-    let mut definition = alert_flow(1);
     definition.edges.clear();
     for id in ["first", "second"] {
         definition.nodes.push(node(
@@ -1030,9 +1192,9 @@ async fn failed_output_checkpoint_rolls_back_accepted_keys(pool: PgPool) {
         definition.edges.push(Edge::new("start", id));
         definition.edges.push(Edge::new(id, "suppress"));
     }
-    let flow = save(&pool, tenant, &definition).await;
-    let id = enqueue(&pool, tenant, flow, RunMode::Trigger, &json!({})).await;
-    let run = queue::claim_next(&pool, "worker").await.unwrap().unwrap();
+    let flow = save(pool, tenant, &definition).await;
+    let id = enqueue(pool, tenant, flow, RunMode::Trigger, &json!({})).await;
+    let run = queue::claim_next(pool, "worker").await.unwrap().unwrap();
     assert_eq!(run.id, id);
     let token = run.claim();
     let registry = Registry::with_builtins(&BuiltinOptions::default());
@@ -1040,26 +1202,21 @@ async fn failed_output_checkpoint_rolls_back_accepted_keys(pool: PgPool) {
         max_node_output_bytes: 150,
         ..LIMITS
     };
-    let Outcome::Failed(error) = run_once(&pool, &registry, tiny, run).await else {
+    let Outcome::Failed(error) = run_once(pool, &registry, tiny, run).await else {
         panic!("expected failed output checkpoint");
     };
     assert!(
         error.contains("`suppress`") && error.contains("larger than the limit"),
         "{error}"
     );
-    let keys: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM workflow_dedup_keys WHERE tenant_id = $1 AND flow_id = $2",
-    )
-    .bind(tenant)
-    .bind(flow)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(keys, 0);
-    queue::finish(&pool, token, RunStatus::Failed, Some(&error))
+    let keys = workflow_state::count_keys(pool, tenant, flow, "suppress")
         .await
         .unwrap();
-    let recovered = run_on(&pool, "worker", tenant, flow, RunMode::Trigger, &json!({})).await;
+    assert_eq!(keys, 0);
+    queue::finish(pool, token, RunStatus::Failed, Some(&error))
+        .await
+        .unwrap();
+    let recovered = run_on(pool, "worker", tenant, flow, RunMode::Trigger, &json!({})).await;
     assert_eq!(
         recovered
             .iter()

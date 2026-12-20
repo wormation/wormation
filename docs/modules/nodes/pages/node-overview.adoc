@@ -287,7 +287,7 @@ files in the current run.
 |*Remove Duplicates* +
 `core.deduplicate`
 |Suppress repeated records within a run or repeated events across runs.
-|Keeps the first occurrence; compares a field or whole item in the current run; across-run mode uses a mapped key with an expiry.
+|Compare items in one run, remember distinct keys across runs with optional expiry, or forward changes to the previous value.
 
 |*Sort* +
 `core.sort`

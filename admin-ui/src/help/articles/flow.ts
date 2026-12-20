@@ -321,10 +321,12 @@ export default {
       ],
     },
     {
-      title: 'Clear Remove Duplicates across-run data',
+      title: 'Remember keys, detect changes and clear Remove Duplicates data',
       id: 'clear-deduplicate-data',
       steps: [
-        'Open a Remove Duplicates node and choose Across runs. Map a stable key such as {{ $json.alertId }}. Stored keys belong to this flow, node, state generation and run mode (test or live).',
+        'Choose Across runs to keep one item per distinct key such as {{ $json.alertId }}. Expiry starts on first acceptance and defaults to 3,600 seconds. Set it to 0 to remember every key until cleared. A, B, A then forwards A and B.',
+        'Choose Only when value changes to monitor a single value such as {{ $json.ip }}. The first item sets a baseline silently unless you enable Forward first value. A, A, B, A forwards B and the final A. Items are compared in order, even within a run.',
+        'The two scopes store data separately for each flow, node, state generation and run mode (test or live). Changing expiry affects new keys only. Clear permanent data before removing the node to free quota.',
         'Choose Clear data. The confirmation shows the live key count and names the flow and node. Confirm to delete every stored generation for both test and live runs; Cancel changes nothing.',
         'Clearing frees node and tenant quota immediately and lets repeated items pass again. A run already in progress may process some items again, so check any external side effects. The draft does not need a reload.',
       ],

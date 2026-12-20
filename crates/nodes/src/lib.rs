@@ -118,7 +118,7 @@ pub struct DedupBatch {
     /// One serialized scalar key for each item, in the same order.
     pub keys: Vec<String>,
     pub items: Items,
-    pub ttl_seconds: i32,
+    pub policy: wormation_engine::state::DedupPolicy,
     pub generation: i32,
 }
 
@@ -712,7 +712,10 @@ impl NodeCatalog for Registry {
             return Err("serial batches use the On failed batch policy; keep On error set to Stop and disable Retry on failure".into());
         }
         if node.kind == "core.deduplicate"
-            && node.config["scope"] == "acrossRuns"
+            && matches!(
+                node.config["scope"].as_str(),
+                Some("acrossRuns" | "valueChanges")
+            )
             && (node.settings.retry.is_some()
                 || node.settings.on_error != wormation_engine::OnError::Stop)
         {

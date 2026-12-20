@@ -80,8 +80,11 @@ it('clears across-run data only after confirmation and hides the action for curr
     configSchemaJson: JSON.stringify({ fields: [
       { name: 'scope', label: 'Scope', type: 'select', default: 'currentRun', options: [
         { value: 'currentRun', label: 'Current run' }, { value: 'acrossRuns', label: 'Across runs' },
+        { value: 'valueChanges', label: 'Only when value changes' },
       ] },
-      { name: 'key', label: 'Key expression', type: 'string', showIf: { scope: ['acrossRuns'] } },
+      { name: 'key', label: 'Key expression', type: 'string', showIf: { scope: ['acrossRuns', 'valueChanges'] } },
+      { name: 'ttlSeconds', label: 'Expiry (seconds, 0 = never)', type: 'number', default: 3600, showIf: { scope: ['acrossRuns'] } },
+      { name: 'forwardFirst', label: 'Forward first value', type: 'boolean', default: false, showIf: { scope: ['valueChanges'] } },
     ] }),
   })
   const wrapper = mount(NodeConfigPanel, {
@@ -107,6 +110,10 @@ it('clears across-run data only after confirmation and hides the action for curr
   }
   expect(wrapper.findAll('button').some(button => button.text() === 'Clear data')).toBe(false)
   await wrapper.setProps({ config: { scope: 'acrossRuns', key: '{{ $json.alert }}' } })
+  expect(wrapper.text()).toContain('Expiry starts')
+  await wrapper.setProps({ config: { scope: 'acrossRuns', ttlSeconds: 0 } })
+  expect(wrapper.text()).toContain('Returning to a previous value is a duplicate')
+  expect(wrapper.text()).not.toContain('Forward first value')
   await click('Clear data')
   expect(flowClient.countNodeDedupData).toHaveBeenCalledWith({
     flowId: '11111111-1111-1111-1111-111111111111',
@@ -121,6 +128,10 @@ it('clears across-run data only after confirmation and hides the action for curr
   settleConfirm(false)
   await flushPromises()
   expect(flowClient.clearNodeDedupData).not.toHaveBeenCalled()
+  await wrapper.setProps({ config: { scope: 'valueChanges', key: '{{ $json.ip }}' } })
+  expect(wrapper.text()).toContain('Forward first value')
+  expect(wrapper.text()).toContain('Key expression')
+  expect(wrapper.text()).not.toContain('Expiry (seconds')
   await click('Clear data')
   settleConfirm(true)
   await flushPromises()

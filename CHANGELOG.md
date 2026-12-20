@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- **Remove Duplicates** supports **Only when value changes** to track the last
+  value across runs, with optional forwarding of the first value. In **Across
+  runs**, set expiry to `0` to remember every distinct key until cleared.
+
 ## [0.50.0] - 2026-12-20
 
 ### Added

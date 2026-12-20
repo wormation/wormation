@@ -2604,7 +2604,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Delete all stored across-run Remove Duplicates keys for a flow node, including every state generation and both test and live runs. Frees node and tenant quota immediately. A run already in progress may process some items again.",
+        description = "Delete all stored Remove Duplicates keys and change detection baselines for a flow node, including every state generation and both test and live runs. Frees node and tenant quota immediately. A run already in progress may process some items again.",
         annotations(
             destructive_hint = true,
             idempotent_hint = true,
