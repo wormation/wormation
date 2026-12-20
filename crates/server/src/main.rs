@@ -319,24 +319,32 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     path,
                     component_path,
                     host,
+                    confirm,
                 },
         }) => {
             use wormation_plugin_host::dev;
             let id = wormation_db::users::tenant_by_slug(&pool, &tenant)
                 .await?
                 .context("tenant not found")?;
-            let digest = dev::link(
-                &Default::default(),
-                &pool,
-                id,
-                dev::Source {
-                    path,
-                    component: component_path,
-                    hosts: host,
-                    actor: None,
-                },
-            )
-            .await?;
+            let catalog = wormation_plugin_host::tenant::Catalog::default();
+            let source = || dev::Source {
+                path: path.clone(),
+                component: component_path.clone(),
+                hosts: host.clone(),
+                actor: None,
+                confirmation: confirm.clone(),
+            };
+            if confirm.is_none() {
+                let preview = dev::preview(&catalog, &pool, id, source()).await?;
+                if !preview.confirmation.is_empty() {
+                    println!("{}", serde_json::to_string_pretty(&preview)?);
+                    anyhow::bail!(
+                        "review the access above, then link again with --confirm {}",
+                        preview.confirmation
+                    );
+                }
+            }
+            let digest = dev::link(&catalog, &pool, id, source()).await?;
             println!("Linked build {digest}");
             Ok(())
         }

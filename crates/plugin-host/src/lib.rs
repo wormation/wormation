@@ -26,6 +26,7 @@ mod bindings;
 pub mod cli;
 #[cfg(all(feature = "plugin-dev-links", debug_assertions))]
 pub mod dev;
+pub mod dev_policy;
 pub mod directories;
 mod extended;
 mod http;
@@ -191,6 +192,7 @@ impl Runtime {
                     component: compiled.instance.clone(),
                     runtime: self.clone(),
                     dev_network: None,
+                    dev: None,
                     installation: None,
                     claim: None,
                     hosts,
@@ -278,6 +280,7 @@ impl Runtime {
                 component: compiled.instance,
                 runtime: self.clone(),
                 dev_network: None,
+                dev: None,
                 installation: None,
                 claim: None,
                 hosts: Arc::new(hosts),
@@ -470,11 +473,26 @@ struct GrantedBinding {
     approved: bool,
 }
 
+/// The reviewed link revision and digest this registry loaded. Execution
+/// verifies both against the live link and the run's admission binding.
+#[derive(Clone)]
+struct DevAuthority {
+    pool: wormation_db::PgPool,
+    tenant: wormation_db::Uuid,
+    installation: wormation_db::Uuid,
+    revision: wormation_db::Uuid,
+    digest: [u8; 32],
+    /// Why the compiled build no longer matches its reviewed policy.
+    mismatch: Option<String>,
+}
+
 struct ComponentNode {
     policy: Option<extended::Policy>,
     installation: Option<(wormation_db::PgPool, wormation_db::Uuid, wormation_db::Uuid)>,
     claim: Option<wormation_db::queue::Claim>,
     dev_network: Option<http::Network>,
+    /// Plan 313: authority of a reviewed protocol 0.3 development build.
+    dev: Option<DevAuthority>,
     guest_kind: String,
     descriptor: NodeDescriptor,
     component: PreparedPlugin,
@@ -617,6 +635,42 @@ impl Node for ComponentNode {
         let descriptor = self.descriptor.clone();
         let guest_kind = self.guest_kind.clone();
         self.check_config(ctx.config).map_err(NodeError::Config)?;
+        if let Some(dev) = &self.dev {
+            // Check before credentials are resolved or the guest runs,
+            // including after compilation waits, retries and resume.
+            if ctx.run.tenant_id != Some(dev.tenant) {
+                return Err(NodeError::Config("plugin tenant mismatch".into()));
+            }
+            if let Some(mismatch) = &dev.mismatch {
+                return Err(NodeError::Execution(mismatch.clone()));
+            }
+            let policy = self.policy.as_ref().ok_or_else(|| {
+                NodeError::Execution("development build has no execution policy".into())
+            })?;
+            if let Some(denied) = policy.requires.iter().find(|r| !dev_policy::allowed(r)) {
+                return Err(NodeError::Config(format!(
+                    "{denied} requires an installed package; use Upload package"
+                )));
+            }
+            if self
+                .claim
+                .is_some_and(|claim| ctx.run.run_id != claim.id.to_string())
+            {
+                return Err(NodeError::Execution(
+                    "plugin invocation no longer active".into(),
+                ));
+            }
+            extended::dev_authority(
+                &dev.pool,
+                dev.tenant,
+                dev.installation,
+                (dev.revision, dev.digest),
+                self.claim,
+                &descriptor.kind,
+            )
+            .await
+            .map_err(NodeError::Execution)?;
+        }
         if let Some((pool, tenant, installation)) = &self.installation
             && let Some(policy) = &self.policy
         {
@@ -804,35 +858,65 @@ impl Node for ComponentNode {
                     })?;
             Arc::make_mut(&mut hosts).retain(|host| approved.contains(host));
             http::Network::scoped(ranges)
+        } else if let Some(dev) = &self.dev {
+            // Private addresses need the tenant network allowlist, even if
+            // this worker would permit them for other development links.
+            let (approved, ranges) = wormation_db::plugins_dev::for_request(
+                &dev.pool,
+                dev.tenant,
+                dev.installation,
+                dev.revision,
+                None,
+                None,
+            )
+            .await
+            .map_err(|_| NodeError::Execution("could not load plugin network policy".into()))?
+            .ok_or_else(|| NodeError::Execution(wormation_nodes::DEV_BUILD_CHANGED.into()))?;
+            Arc::make_mut(&mut hosts).retain(|host| approved.contains(host));
+            http::Network::scoped(ranges)
         } else {
             self.dev_network
                 .clone()
                 .unwrap_or_else(|| runtime.http.clone())
         };
-        let access = self
+        let authority = self
             .installation
             .as_ref()
-            .filter(|_| self.policy.is_some())
-            .map(|(pool, tenant, installation)| {
-                Box::new(extended::Access {
-                    pool: pool.clone(),
-                    tenant: *tenant,
-                    installation: *installation,
-                    claim: self.claim,
-                    kind: descriptor.kind.to_string(),
-                    credential: credential
-                        .as_ref()
-                        .and_then(|_| ctx.config["credential"].as_str()?.parse().ok()),
-                    recipe: recipe_id,
-                    http_alternative,
-                    forge_operation: self
-                        .policy
-                        .as_ref()
-                        .and_then(extended::Policy::forge)
-                        .map(|f| f.operation),
-                    credential_host: credential_host.clone(),
+            .map(|(pool, tenant, installation)| (pool, *tenant, *installation, None))
+            .or_else(|| {
+                self.dev.as_ref().map(|d| {
+                    (
+                        &d.pool,
+                        d.tenant,
+                        d.installation,
+                        Some((d.revision, d.digest)),
+                    )
                 })
             });
+        let access =
+            authority
+                .filter(|_| self.policy.is_some())
+                .map(|(pool, tenant, installation, dev)| {
+                    Box::new(extended::Access {
+                        pool: pool.clone(),
+                        tenant,
+                        installation,
+                        dev,
+                        claim: self.claim,
+                        kind: descriptor.kind.to_string(),
+                        credential: credential
+                            .as_ref()
+                            .and_then(|_| ctx.config["credential"].as_str()?.parse().ok()),
+                        recipe: recipe_id,
+                        http_alternative,
+                        forge_operation: self
+                            .policy
+                            .as_ref()
+                            .and_then(extended::Policy::forge)
+                            .map(|f| f.operation),
+                        credential_host: credential_host.clone(),
+                    })
+                });
         if let Some(host) = credential_host {
             Arc::make_mut(&mut hosts).insert(host);
         }

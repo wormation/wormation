@@ -13,6 +13,11 @@ pub struct Version {
     pub operation_grants: Operations,
     #[sqlx(default)]
     pub provider_pin: Option<String>,
+    /// Plan 313: revision and reviewed policy of a protocol 0.3 development link.
+    #[sqlx(default)]
+    pub dev_revision: Option<Uuid>,
+    #[sqlx(default)]
+    pub dev_policy: Option<serde_json::Value>,
     pub installation: Uuid,
     pub signer: Option<String>,
     #[sqlx(json)]

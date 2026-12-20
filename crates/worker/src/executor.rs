@@ -962,7 +962,11 @@ impl Execution<'_> {
                 if let Some(delay) = node
                     .settings
                     .retry
-                    .filter(|_| allows_retry && !error.starts_with("state.conflict:"))
+                    .filter(|_| {
+                        allows_retry
+                            && !error.starts_with("state.conflict:")
+                            && !error.contains(wormation_nodes::DEV_BUILD_CHANGED)
+                    })
                     .and_then(|retry| retry.delay_after(attempt))
                 {
                     let until = Utc::now() + chrono::Duration::from_std(delay)?;

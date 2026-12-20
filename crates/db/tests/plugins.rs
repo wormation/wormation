@@ -309,6 +309,8 @@ async fn dev_links_have_no_count_limit(pool: PgPool) {
                 component_path: "plugin.wasm",
                 extra_hosts: &[],
                 actor: None,
+                policy: None,
+                revision: None,
             },
             None,
         )
@@ -352,6 +354,8 @@ async fn dev_links_fence_tenants_stale_builds_and_disabled_workers(pool: PgPool)
         component_path: "plugin.wasm",
         extra_hosts: &[],
         actor: None,
+        policy: None,
+        revision: None,
     };
     assert!(dev::publish(&pool, tenant, build(), None).await.unwrap());
     assert!(!dev::publish(&pool, tenant, build(), None).await.unwrap());
@@ -1404,4 +1408,324 @@ async fn package_icons_round_trip(pool: PgPool) {
     let listed = plugins::list(&pool, t).await.unwrap();
     assert_eq!(listed[0].icon, "plugin:vash");
     assert_eq!(listed[0].icons, icons);
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn reviewed_dev_builds_bind_runs_and_fence_changes(pool: PgPool) {
+    use serde_json::json;
+    use wormation_db::{flows, plugins_dev as dev, plugins_dev::Authority, queue};
+    let options = (*pool.connect_options()).clone();
+    let pool = wormation_db::pool_options(4)
+        .connect_with(options.clone())
+        .await
+        .unwrap();
+    let tenant = DEFAULT_TENANT_ID;
+    sqlx::query("SELECT activate_node_behavior_versions()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("SELECT activate_plugin_protocol_v3()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    dev::configure(&pool, true).await.unwrap();
+    let kinds = ["devlink.shop.shop.api".to_string()];
+    let hosts = ["api.example.com".to_string()];
+    let policy = json!({"protocol":"0.3.0","kinds":{"shop.api":{"automatic_retry":false,"requires":["http"]}}});
+    let build =
+        |digest: &'static [u8; 32], policy: Option<&'static serde_json::Value>| dev::Build {
+            upload: plugins::Upload {
+                recipes: Default::default(),
+                package: "shop",
+                version: "dev",
+                digest,
+                kinds: &kinds,
+                hosts: &hosts,
+                tenant_hosts: false,
+                hosts_from_credentials: false,
+                credential: false,
+                component: b"wasm",
+                icon: "",
+                icons: json!({}),
+            },
+            manifest: json!({"id":"shop","protocol":"0.3.0","hosts":hosts}),
+            root: "/plugins/shop",
+            path: "/plugins/shop",
+            component_path: "plugin.wasm",
+            extra_hosts: &[],
+            actor: None,
+            policy,
+            revision: None,
+        };
+    let policy: &'static serde_json::Value = Box::leak(Box::new(policy));
+    // A 0.3 link can never be stored without a reviewed policy.
+    assert!(
+        dev::publish(&pool, tenant, build(&[1; 32], None), None)
+            .await
+            .is_err()
+    );
+    assert!(
+        dev::publish(&pool, tenant, build(&[1; 32], Some(policy)), None)
+            .await
+            .unwrap()
+    );
+    let first = dev::list(&pool, tenant).await.unwrap().remove(0);
+    assert_eq!(first.protocol(), Some("0.3.0"));
+    let versions = dev::runtime_versions(&pool, tenant).await.unwrap();
+    assert_eq!(versions[0].dev_revision, Some(first.revision));
+
+    let flow = flows::save(
+        &pool,
+        tenant,
+        flows::Save {
+            id: None,
+            name: "dev",
+            definition: &Default::default(),
+            enabled: true,
+            settings: None,
+            credentials: &[],
+            registrations: &[],
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .id;
+    let definition = serde_json::from_value(json!({"nodes":[
+        {"id":"start","type":"trigger.start"},{"id":"step","type":"devlink.shop.shop.api"}]}))
+    .unwrap();
+    let enqueue = async || {
+        queue::enqueue(
+            &pool,
+            tenant,
+            flow,
+            queue::Start::new("manual", queue::RunMode::Manual),
+            &json!([]),
+            Some(&definition),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    };
+    let bound = async |run: Uuid| -> serde_json::Value {
+        sqlx::query_scalar("SELECT dev_builds FROM runs WHERE tenant_id=$1 AND id=$2")
+            .bind(tenant)
+            .bind(run)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let stale = enqueue().await;
+    let binding = bound(stale).await;
+    assert_eq!(
+        binding[first.installation.to_string()]["revision"],
+        first.revision.to_string()
+    );
+    assert_eq!(
+        binding[first.installation.to_string()]["digest"],
+        "01".repeat(32)
+    );
+    // Callers cannot rebind a run, and runs without dev kinds stay unbound.
+    assert!(
+        sqlx::query("UPDATE runs SET dev_builds='{}' WHERE tenant_id=$1 AND id=$2")
+            .bind(tenant)
+            .bind(stale)
+            .execute(&pool)
+            .await
+            .is_err()
+    );
+
+    // A replica without plan 313 checks cannot claim bound work on any path.
+    {
+        use sqlx::Connection;
+        let mut old = sqlx::PgConnection::connect_with(&options).await.unwrap();
+        for set in [
+            "SET wormation.behavior_epoch = '1'",
+            "SET wormation.plugin_protocol = '0.3.0'",
+        ] {
+            sqlx::query(set).execute(&mut old).await.unwrap();
+        }
+        let error = sqlx::query("UPDATE runs SET status='running' WHERE tenant_id=$1 AND id=$2")
+            .bind(tenant)
+            .bind(stale)
+            .execute(&mut old)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("upgraded Wormation worker"), "{error}");
+    }
+
+    // A rebuild rotates the revision. Queued work admitted before it stops.
+    assert!(
+        dev::publish(&pool, tenant, build(&[2; 32], Some(policy)), Some(&first))
+            .await
+            .unwrap()
+    );
+    let second = dev::list(&pool, tenant).await.unwrap().remove(0);
+    assert_ne!(second.revision, first.revision);
+    let claim = async |run: Uuid| {
+        let mut tx = pool.begin().await.unwrap();
+        let claimed = queue::claim_by_id(&mut tx, "w", tenant, run)
+            .await
+            .unwrap()
+            .unwrap();
+        tx.commit().await.unwrap();
+        claimed.claim()
+    };
+    let old_claim = claim(stale).await;
+    let check = async |claim, revision, digest: &[u8]| {
+        dev::authority(
+            &pool,
+            tenant,
+            second.installation,
+            revision,
+            digest,
+            claim,
+            "devlink.shop.shop.api",
+        )
+        .await
+        .unwrap()
+    };
+    assert_eq!(
+        check(old_claim, first.revision, &[1; 32]).await,
+        Authority::Changed
+    );
+    assert_eq!(
+        check(old_claim, second.revision, &[2; 32]).await,
+        Authority::Changed
+    );
+    let fresh = enqueue().await;
+    let fresh_claim = claim(fresh).await;
+    assert_eq!(
+        check(fresh_claim, second.revision, &[2; 32]).await,
+        Authority::Active
+    );
+    assert_eq!(
+        check(fresh_claim, second.revision, &[1; 32]).await,
+        Authority::Changed
+    );
+    let lost = queue::Claim {
+        id: fresh,
+        attempt: fresh_claim.attempt + 1,
+    };
+    assert_eq!(
+        check(lost, second.revision, &[2; 32]).await,
+        Authority::Claim
+    );
+    assert!(
+        dev::for_request(
+            &pool,
+            tenant,
+            second.installation,
+            second.revision,
+            None,
+            None
+        )
+        .await
+        .unwrap()
+        .is_some_and(|(hosts, _)| hosts == ["api.example.com"])
+    );
+    assert!(
+        dev::for_request(
+            &pool,
+            tenant,
+            second.installation,
+            first.revision,
+            None,
+            None
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
+
+    // A policy change waits for review without replacing the active build.
+    let changes = ["Host added: other.example".to_string()];
+    let pending = dev::Pending {
+        digest: &[3; 32],
+        policy: &json!({}),
+        changes: &changes,
+        token: "token-a",
+    };
+    assert!(dev::pending(&pool, tenant, &second, pending).await.unwrap());
+    assert!(
+        !dev::decline(&pool, tenant, "shop", "token-b")
+            .await
+            .unwrap()
+    );
+    assert!(
+        dev::decline(&pool, tenant, "shop", "token-a")
+            .await
+            .unwrap()
+    );
+    let reviewed = dev::list(&pool, tenant).await.unwrap().remove(0);
+    assert_eq!(reviewed.revision, second.revision);
+    assert_eq!(reviewed.digest, vec![2; 32]);
+    assert!(reviewed.pending_declined && reviewed.pending_changes == changes);
+    // Approving against a stale revision is refused.
+    let mut approve = build(&[3; 32], Some(policy));
+    approve.revision = Some(first.revision);
+    assert!(
+        !dev::publish(&pool, tenant, approve, Some(&reviewed))
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        check(fresh_claim, second.revision, &[2; 32]).await,
+        Authority::Active
+    );
+
+    // Reverting to the active files clears the review without a new revision.
+    let reviewed = dev::list(&pool, tenant).await.unwrap().remove(0);
+    assert!(dev::settled(&pool, tenant, &reviewed).await.unwrap());
+    let settled = dev::list(&pool, tenant).await.unwrap().remove(0);
+    assert_eq!(settled.revision, second.revision);
+    assert!(settled.pending_token.is_none() && !settled.pending_declined);
+    assert!(!dev::settled(&pool, tenant, &reviewed).await.unwrap());
+    // Unlink and relink of identical bytes is a different build identity.
+    assert!(dev::unlink(&pool, tenant, "shop").await.unwrap());
+    assert_eq!(
+        check(fresh_claim, second.revision, &[2; 32]).await,
+        Authority::Changed
+    );
+    assert!(
+        dev::publish(&pool, tenant, build(&[2; 32], Some(policy)), None)
+            .await
+            .unwrap()
+    );
+    let relinked = dev::list(&pool, tenant).await.unwrap().remove(0);
+    assert_eq!(
+        dev::authority(
+            &pool,
+            tenant,
+            relinked.installation,
+            relinked.revision,
+            &[2; 32],
+            fresh_claim,
+            "devlink.shop.shop.api",
+        )
+        .await
+        .unwrap(),
+        Authority::Changed
+    );
+    // Disabling links withdraws access immediately.
+    let last = enqueue().await;
+    let last_claim = claim(last).await;
+    let authority = async || {
+        dev::authority(
+            &pool,
+            tenant,
+            relinked.installation,
+            relinked.revision,
+            &[2; 32],
+            last_claim,
+            "devlink.shop.shop.api",
+        )
+        .await
+        .unwrap()
+    };
+    assert_eq!(authority().await, Authority::Active);
+    dev::configure(&pool, false).await.unwrap();
+    assert_eq!(authority().await, Authority::Changed);
 }

@@ -1,4 +1,5 @@
 //! Development-only filesystem access. Workers use only the published snapshot.
+pub use crate::dev_policy::{CredentialAccess, KindAccess, Outcome, Preview};
 use crate::{
     cli, icon,
     tenant::{Catalog, MAX_HOSTS, MAX_ICONS, MAX_MANIFEST, Manifest, valid_host},
@@ -103,6 +104,8 @@ pub struct Source {
     pub component: String,
     pub hosts: Vec<String>,
     pub actor: Option<Uuid>,
+    /// Review confirmation from a preview. Required for protocol 0.3.0.
+    pub confirmation: Option<String>,
 }
 
 struct Files {
@@ -194,28 +197,44 @@ fn load(
     )))
 }
 
-async fn publish(
+/// A validated build and the permission set it would run with.
+struct Candidate {
+    manifest: Manifest,
+    digest: [u8; 32],
+    qualified_kinds: Vec<String>,
+    hosts: Vec<String>,
+    extra: Vec<String>,
+    /// Canonical policy and review token, for protocol 0.3.0 only.
+    review: Option<(serde_json::Value, String)>,
+}
+
+async fn candidate(
     catalog: &Catalog,
     pool: &PgPool,
     tenant: Uuid,
-    source: Source,
-    files: Files,
+    requested_hosts: Vec<String>,
+    files: &Files,
     old: Option<&Link>,
-) -> Result<String> {
+) -> Result<Candidate> {
+    let manifest = serde_json::from_value(serde_json::to_value(&files.manifest)?)?;
     let prepared = catalog
-        .prepare_build(files.manifest, files.bytes.clone(), true)
+        .prepare_build(manifest, files.bytes.clone(), true)
         .await?;
     let m = prepared.manifest;
     ensure!(
         old.is_none_or(|l| l.package == m.id),
         "manifest ID changed; unlink before changing package"
     );
+    ensure!(
+        old.is_none_or(|l| l.protocol() == m.protocol.as_deref()),
+        "plugin protocol changed; unlink the project and link it again"
+    );
     let mut hosts = m.hosts.clone();
     let extra = if m.tenant_hosts {
-        source.hosts
+        requested_hosts
     } else {
         ensure!(
-            old.is_some() || source.hosts.is_empty(),
+            old.is_some() || requested_hosts.is_empty(),
             "manifest does not request tenant_hosts"
         );
         vec![]
@@ -223,8 +242,108 @@ async fn publish(
     ensure!(extra.iter().all(|h| valid_host(h)), "invalid tenant host");
     hosts.extend(extra.iter().cloned());
     ensure!(hosts.len() <= MAX_HOSTS, "too many hosts");
+    let review = if m.protocol.is_some() {
+        // Linking must never activate the protocol.
+        ensure!(
+            wormation_db::plugin_protocol_v3(pool).await?,
+            "Plugin protocol 0.3.0 is not active. Open Workers → Update protocol, then link the project again."
+        );
+        let policy = crate::dev_policy::canonical(&m, &extra);
+        let token = crate::dev_policy::token(
+            tenant,
+            &files.root,
+            old.map(|l| l.revision),
+            &prepared.digest,
+            &serde_json::to_vec(&m)?,
+            &policy,
+        );
+        Some((policy, token))
+    } else {
+        None
+    };
+    Ok(Candidate {
+        manifest: m,
+        digest: prepared.digest,
+        qualified_kinds: prepared.qualified_kinds,
+        hosts: hosts.into_iter().collect(),
+        extra,
+        review,
+    })
+}
+
+async fn publish(
+    catalog: &Catalog,
+    pool: &PgPool,
+    tenant: Uuid,
+    source: Source,
+    files: Files,
+    old: Option<&Link>,
+) -> Result<Outcome> {
+    let c = candidate(catalog, pool, tenant, source.hosts, &files, old).await?;
+    let m = &c.manifest;
+    let mut approval = None;
+    if let Some((policy, token)) = &c.review {
+        if let Some(old) = old
+            && old.approved_policy.as_ref() == Some(policy)
+            && old.digest == c.digest
+            && old.manifest == serde_json::to_value(m)?
+        {
+            // Identical to the active build: never invalidate admitted runs.
+            ensure!(
+                db::settled(pool, tenant, old).await?,
+                "link exists or changed concurrently"
+            );
+            return Ok(Outcome::Published(hex::encode(c.digest)));
+        }
+        let confirmed = source.confirmation.as_deref() == Some(token.as_str());
+        match old.and_then(|l| l.approved_policy.as_ref()) {
+            // A code-only rebuild within the reviewed policy.
+            Some(approved) if approved == policy && !confirmed => {}
+            _ if confirmed => approval = old.map(|l| l.revision).or(Some(Uuid::nil())),
+            None => {
+                ensure!(
+                    source.confirmation.is_none(),
+                    "The project changed during review. Preview it again."
+                );
+                anyhow::bail!(
+                    "Review this protocol 0.3.0 project before linking it: preview it, then confirm the shown access."
+                )
+            }
+            Some(approved) => {
+                let old = old.expect("approved link");
+                let changes = crate::dev_policy::changes(approved, policy);
+                let same = old.pending_token.as_deref() == Some(token.as_str());
+                if !same
+                    && !db::pending(
+                        pool,
+                        tenant,
+                        old,
+                        db::Pending {
+                            digest: &c.digest,
+                            policy,
+                            changes: &changes,
+                            token,
+                        },
+                    )
+                    .await?
+                {
+                    anyhow::bail!("link exists or changed concurrently");
+                }
+                ensure!(
+                    source.confirmation.is_none(),
+                    "The project changed during review. Review the new changes."
+                );
+                return Ok(Outcome::Review {
+                    active: hex::encode(&old.digest),
+                    pending: hex::encode(c.digest),
+                    changes,
+                    declined: same && old.pending_declined,
+                });
+            }
+        }
+    }
     let recipes = m
-        .recipes(&prepared.digest)
+        .recipes(&c.digest)
         .into_values()
         .map(|r| {
             let hash = wormation_db::plugin_links::fingerprint(
@@ -247,9 +366,9 @@ async fn publish(
         recipes,
         package: &m.id,
         version: "dev",
-        digest: &prepared.digest,
-        kinds: &prepared.qualified_kinds,
-        hosts: &hosts.into_iter().collect::<Vec<_>>(),
+        digest: &c.digest,
+        kinds: &c.qualified_kinds,
+        hosts: &c.hosts,
         tenant_hosts: m.tenant_hosts,
         hosts_from_credentials: m.hosts_from_credentials,
         credential: m.http_credential,
@@ -259,18 +378,81 @@ async fn publish(
     };
     let build = db::Build {
         upload,
-        manifest: serde_json::to_value(&m)?,
+        manifest: serde_json::to_value(m)?,
         root: &files.root,
         path: &files.path,
         component_path: &files.component,
-        extra_hosts: &extra,
+        extra_hosts: &c.extra,
         actor: source.actor,
+        policy: c.review.as_ref().map(|(policy, _)| policy),
+        revision: approval.filter(|r| !r.is_nil()),
     };
     ensure!(
         db::publish(pool, tenant, build, old).await?,
         "link exists or changed concurrently"
     );
-    Ok(hex::encode(prepared.digest))
+    Ok(Outcome::Published(hex::encode(c.digest)))
+}
+
+/// Validate the project without storing anything. Cancel leaves the
+/// catalog unchanged.
+pub async fn preview(
+    catalog: &Catalog,
+    pool: &PgPool,
+    tenant: Uuid,
+    source: Source,
+) -> Result<Preview> {
+    ensure!(enabled(), "development plugin links disabled");
+    let path = source.path.clone();
+    let component = source.component.clone();
+    let (files, _) =
+        tokio::task::spawn_blocking(move || load(&path, None, &component, None, &mut None))
+            .await??
+            .context("no build")?;
+    let c = candidate(catalog, pool, tenant, source.hosts, &files, None).await?;
+    let m = &c.manifest;
+    Ok(Preview {
+        package: m.id.clone(),
+        version: m.version.clone(),
+        protocol: m.protocol.clone().unwrap_or_else(|| "0.2.0".into()),
+        digest: hex::encode(c.digest),
+        kinds: m
+            .kinds
+            .iter()
+            .map(|kind| KindAccess {
+                kind: kind.clone(),
+                requires: m
+                    .execution
+                    .get(kind)
+                    .map(|p| p.requires.iter().cloned().collect())
+                    .unwrap_or_default(),
+                automatic_retry: m.execution.get(kind).is_none_or(|p| p.automatic_retry),
+            })
+            .collect(),
+        hosts: m.hosts.iter().cloned().collect(),
+        tenant_hosts: c.extra.clone(),
+        hosts_from_credentials: m.hosts_from_credentials,
+        http_credential: m.http_credential,
+        credentials: m
+            .credential_types
+            .iter()
+            .map(|d| {
+                let bound = m
+                    .credential_bindings
+                    .iter()
+                    .filter(|b| b.local_id == d.id)
+                    .collect::<Vec<_>>();
+                CredentialAccess {
+                    id: d.id.clone(),
+                    label: d.label.clone(),
+                    origin: d.origin.clone().unwrap_or_default(),
+                    kinds: bound.iter().flat_map(|b| b.kinds.iter().cloned()).collect(),
+                    required: bound.iter().any(|b| b.required),
+                }
+            })
+            .collect(),
+        confirmation: c.review.map(|(_, token)| token).unwrap_or_default(),
+    })
 }
 
 pub async fn link(
@@ -286,7 +468,10 @@ pub async fn link(
         tokio::task::spawn_blocking(move || load(&path, None, &component, None, &mut None))
             .await??
             .context("no build")?;
-    publish(catalog, pool, tenant, source, files, None).await
+    match publish(catalog, pool, tenant, source, files, None).await? {
+        Outcome::Published(digest) => Ok(digest),
+        Outcome::Review { .. } => anyhow::bail!("review required"),
+    }
 }
 
 async fn check(
@@ -296,7 +481,8 @@ async fn check(
     old: &Link,
     stamps: &mut HashMap<Uuid, Stamp>,
     force: bool,
-) -> Result<String> {
+    approval: Option<(String, Uuid)>,
+) -> Result<Outcome> {
     let path = old.path.clone();
     let root = old.root.clone();
     let component = old.component_path.clone();
@@ -312,23 +498,26 @@ async fn check(
         .await?;
         digest = failed;
         let Some((files, stamp)) = loaded? else {
-            return Ok(hex::encode(&old.digest));
+            return Ok(Outcome::Published(hex::encode(&old.digest)));
         };
         let hash = Sha256::digest(&files.bytes).to_vec();
         digest = Some(hash.clone());
         if !force
             && old.last_error.is_none()
+            && old.pending_token.is_none()
             && hash == old.digest
             && serde_json::to_value(&files.manifest)? == old.manifest
         {
             stamps.insert(old.installation, stamp);
-            return Ok(hex::encode(hash));
+            return Ok(Outcome::Published(hex::encode(hash)));
         }
+        let (confirmation, actor) = approval.unzip();
         let source = Source {
             path: old.path.clone(),
             component: old.component_path.clone(),
             hosts: old.extra_hosts.clone(),
-            actor: None,
+            actor,
+            confirmation,
         };
         attempted = Some(stamp.clone());
         let build = publish(catalog, pool, tenant, source, files, Some(old)).await?;
@@ -351,19 +540,77 @@ async fn check(
     result
 }
 
+async fn find(pool: &PgPool, tenant: Uuid, package: &str) -> Result<Link> {
+    db::list(pool, tenant)
+        .await?
+        .into_iter()
+        .find(|l| l.package == package)
+        .context("plugin not linked")
+}
+
 pub async fn reload(
     catalog: &Catalog,
     pool: &PgPool,
     tenant: Uuid,
     package: &str,
+) -> Result<Outcome> {
+    ensure!(enabled(), "development plugin links disabled");
+    let link = find(pool, tenant, package).await?;
+    check(
+        catalog,
+        pool,
+        tenant,
+        &link,
+        &mut HashMap::new(),
+        true,
+        None,
+    )
+    .await
+}
+
+/// Approve a pending change. The files are read again: if they changed
+/// during review, the new candidate needs its own review.
+pub async fn approve(
+    catalog: &Catalog,
+    pool: &PgPool,
+    tenant: Uuid,
+    package: &str,
+    confirmation: &str,
+    actor: Uuid,
 ) -> Result<String> {
     ensure!(enabled(), "development plugin links disabled");
-    let link = db::list(pool, tenant)
-        .await?
-        .into_iter()
-        .find(|l| l.package == package)
-        .context("plugin not linked")?;
-    check(catalog, pool, tenant, &link, &mut HashMap::new(), true).await
+    let link = find(pool, tenant, package).await?;
+    ensure!(
+        link.pending_token.as_deref() == Some(confirmation),
+        "This review is out of date. Review the current changes."
+    );
+    let approval = Some((confirmation.to_owned(), actor));
+    match check(
+        catalog,
+        pool,
+        tenant,
+        &link,
+        &mut HashMap::new(),
+        true,
+        approval,
+    )
+    .await?
+    {
+        Outcome::Published(digest) => Ok(digest),
+        Outcome::Review { .. } => {
+            anyhow::bail!("The project changed during review. Review the new changes.")
+        }
+    }
+}
+
+/// Keep the active build and stop offering these files.
+pub async fn decline(pool: &PgPool, tenant: Uuid, package: &str, confirmation: &str) -> Result<()> {
+    ensure!(enabled(), "development plugin links disabled");
+    ensure!(
+        db::decline(pool, tenant, package, confirmation).await?,
+        "This review is out of date. Review the current changes."
+    );
+    Ok(())
 }
 
 pub async fn poll(catalog: Catalog, pool: PgPool) {
@@ -390,7 +637,7 @@ pub async fn poll(catalog: Catalog, pool: PgPool) {
                 for link in db::list(&pool, tenant).await? {
                     active.insert(link.installation);
                     if let Err(error) =
-                        check(&catalog, &pool, tenant, &link, &mut stamps, false).await
+                        check(&catalog, &pool, tenant, &link, &mut stamps, false, None).await
                     {
                         tracing::debug!(%tenant,%error,"plugin reload failed");
                     }

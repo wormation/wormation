@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- **Linked directories** accept protocol 0.3.0 projects after a review of
+  their node kinds, capabilities, retries, destinations and credential access.
+  Rebuilds within that access run automatically under the same `devlink.` node
+  and account. Access changes show **Review changes** and wait for approval
+  while the last approved build keeps running. `PluginService` adds
+  `PreviewDevPlugin` and `ReviewDevPlugin`; MCP adds `list_dev_plugins` and
+  `review_dev_plugin`; `plugin link` takes `--confirm`.
+
+### Security
+
+- Runs record the development build they started with. A node whose build
+  changed, was unlinked or was disabled stops with “Development build changed.
+  Start a new run.” before any further request. Protocol 0.3.0 development
+  requests and credential tests require the tenant network allowlist for
+  private addresses. Workers without these checks cannot claim such runs.
+
 ## [0.51.0] - 2026-12-20
 
 ### Added

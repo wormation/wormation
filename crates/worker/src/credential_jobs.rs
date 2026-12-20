@@ -253,7 +253,17 @@ async fn run_connection_test(
         let options = HttpOptions {
             deny_private_networks: true,
         };
-        let ranges = if credential.kind.starts_with("plugin:devlink.") {
+        // Protocol 0.2 links keep their original public-only tests. Reviewed
+        // 0.3 links follow the tenant network allowlist like their requests.
+        let ranges = if credential.kind.starts_with("plugin:devlink.")
+            && !wormation_db::plugins_dev::reviewed_type(
+                resolver.pool,
+                resolver.tenant,
+                &credential.kind,
+            )
+            .await
+            .map_err(|_| "could not check plugin network policy")?
+        {
             Vec::new()
         } else {
             wormation_db::plugin_network::enabled(resolver.pool, resolver.tenant)

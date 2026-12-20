@@ -11,6 +11,10 @@ service PluginService {
   rpc UnlinkDevPlugin(UnlinkDevPluginRequest) returns (UnlinkDevPluginResponse);
   rpc ReloadDevPlugin(ReloadDevPluginRequest) returns (ReloadDevPluginResponse);
   rpc ListDevPlugins(ListDevPluginsRequest) returns (ListDevPluginsResponse);
+  // Plan 313: validate a project and show the access it would run with.
+  rpc PreviewDevPlugin(PreviewDevPluginRequest) returns (PreviewDevPluginResponse);
+  // Plan 313: approve or decline a rebuild that changes the reviewed policy.
+  rpc ReviewDevPlugin(ReviewDevPluginRequest) returns (ReviewDevPluginResponse);
   rpc ListPluginCredentials(ListPluginCredentialsRequest) returns (ListPluginCredentialsResponse);
   rpc SaveMarketplaceInstance(SaveMarketplaceInstanceRequest) returns (SaveMarketplaceInstanceResponse);
   rpc RemoveMarketplaceInstance(RemoveMarketplaceInstanceRequest) returns (RemoveMarketplaceInstanceResponse);
@@ -54,12 +58,68 @@ message LinkDevPluginRequest {
   string path = 1;
   string component_path = 2;
   repeated string tenant_hosts = 3;
+  // Confirmation from PreviewDevPlugin. Required for protocol 0.3.0
+  // projects; never inferred, so older clients cannot link them.
+  string confirmation = 4;
 }
-message LinkDevPluginResponse {}
+message LinkDevPluginResponse {
+  string digest = 1;
+}
+message DevPluginKindAccess {
+  string kind = 1;
+  repeated string requires = 2;
+  bool automatic_retry = 3;
+}
+message DevPluginCredentialAccess {
+  string id = 1;
+  string label = 2;
+  string origin = 3;
+  repeated string kinds = 4;
+  bool required = 5;
+}
+message PreviewDevPluginRequest {
+  string path = 1;
+  string component_path = 2;
+  repeated string tenant_hosts = 3;
+}
+message PreviewDevPluginResponse {
+  string package = 1;
+  string version = 2;
+  string protocol = 3;
+  string digest = 4;
+  repeated DevPluginKindAccess kinds = 5;
+  repeated string hosts = 6;
+  repeated string tenant_hosts = 7;
+  bool hosts_from_credentials = 8;
+  bool http_credential = 9;
+  repeated DevPluginCredentialAccess credentials = 10;
+  // Empty when no review is needed (protocol 0.2.0).
+  string confirmation = 11;
+}
+// A rebuild outside the reviewed policy. The active build keeps running.
+message DevPluginReview {
+  // "pending" | "declined"
+  string status = 1;
+  string pending_digest = 2;
+  repeated string changes = 3;
+  string confirmation = 4;
+}
+message ReviewDevPluginRequest {
+  string package = 1;
+  string confirmation = 2;
+  bool approve = 3;
+}
+message ReviewDevPluginResponse {
+  // Active digest after an approval; empty after a decline.
+  string digest = 1;
+}
 message UnlinkDevPluginRequest { string package = 1; }
 message UnlinkDevPluginResponse {}
 message ReloadDevPluginRequest { string package = 1; }
-message ReloadDevPluginResponse {}
+message ReloadDevPluginResponse {
+  string digest = 1;
+  DevPluginReview review = 2;
+}
 message ListDevPluginsRequest {}
 message ListDevPluginsResponse {
   reserved 1;
@@ -79,6 +139,12 @@ message DevPlugin {
   // "" | "compiling" | "ready" | "failed"
   string compile_status = 10;
   string compile_message = 11;
+  // Empty for protocol 0.2.0 links.
+  string protocol = 12;
+  // Changes on every published build; runs are bound to one revision.
+  string revision = 13;
+  // Review state, separate from compile_status.
+  DevPluginReview review = 14;
 }
 
 message PluginVersion {

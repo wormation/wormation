@@ -1142,7 +1142,12 @@ impl Catalog {
         self
     }
 
-    pub async fn reload_dev(&self, pool: &PgPool, tenant: Uuid, package: &str) -> Result<String> {
+    pub async fn reload_dev(
+        &self,
+        pool: &PgPool,
+        tenant: Uuid,
+        package: &str,
+    ) -> Result<super::dev_policy::Outcome> {
         #[cfg(all(feature = "plugin-dev-links", debug_assertions))]
         return crate::dev::reload(self, pool, tenant, package).await;
         #[cfg(not(all(feature = "plugin-dev-links", debug_assertions)))]
@@ -1151,6 +1156,94 @@ impl Catalog {
             anyhow::bail!("development plugin links disabled")
         }
     }
+
+    /// Plan 313: validate a project for review without storing it.
+    pub async fn preview_dev(
+        &self,
+        pool: &PgPool,
+        tenant: Uuid,
+        path: String,
+        component: String,
+        hosts: Vec<String>,
+    ) -> Result<super::dev_policy::Preview> {
+        #[cfg(all(feature = "plugin-dev-links", debug_assertions))]
+        return crate::dev::preview(
+            self,
+            pool,
+            tenant,
+            crate::dev::Source {
+                path,
+                component,
+                hosts,
+                actor: None,
+                confirmation: None,
+            },
+        )
+        .await;
+        #[cfg(not(all(feature = "plugin-dev-links", debug_assertions)))]
+        {
+            let _ = (pool, tenant, path, component, hosts);
+            anyhow::bail!("development plugin links disabled")
+        }
+    }
+
+    /// Plan 313: link a project, with the confirmation of its review.
+    pub async fn link_dev(
+        &self,
+        pool: &PgPool,
+        tenant: Uuid,
+        actor: Uuid,
+        (path, component, hosts): (String, String, Vec<String>),
+        confirmation: Option<String>,
+    ) -> Result<String> {
+        #[cfg(all(feature = "plugin-dev-links", debug_assertions))]
+        return crate::dev::link(
+            self,
+            pool,
+            tenant,
+            crate::dev::Source {
+                path,
+                component,
+                hosts,
+                actor: Some(actor),
+                confirmation,
+            },
+        )
+        .await;
+        #[cfg(not(all(feature = "plugin-dev-links", debug_assertions)))]
+        {
+            let _ = (pool, tenant, actor, path, component, hosts, confirmation);
+            anyhow::bail!("development plugin links disabled")
+        }
+    }
+
+    /// Plan 313: approve (`true`) or decline a pending policy change.
+    pub async fn review_dev(
+        &self,
+        pool: &PgPool,
+        tenant: Uuid,
+        actor: Uuid,
+        package: &str,
+        confirmation: &str,
+        approve: bool,
+    ) -> Result<Option<String>> {
+        #[cfg(all(feature = "plugin-dev-links", debug_assertions))]
+        return if approve {
+            crate::dev::approve(self, pool, tenant, package, confirmation, actor)
+                .await
+                .map(Some)
+        } else {
+            crate::dev::decline(pool, tenant, package, confirmation)
+                .await
+                .map(|()| None)
+        };
+        #[cfg(not(all(feature = "plugin-dev-links", debug_assertions)))]
+        {
+            let _ = (pool, tenant, actor, package, confirmation, approve);
+            anyhow::bail!("development plugin links disabled")
+        }
+    }
+
     /// Share the compiler and cache, but scope reporting to one preview.
     pub fn with_progress(&self, report: impl Fn(String) + Send + Sync + 'static) -> Self {
         Self {
@@ -1176,6 +1269,11 @@ impl Catalog {
         bytes: Arc<[u8]>,
         dev: bool,
     ) -> Result<Prepared> {
+        if dev && manifest.protocol.is_some() {
+            // Name installed-only access first, even if the manifest would
+            // also fail other checks that only an installed package needs.
+            super::dev_policy::check(&manifest)?;
+        }
         manifest.validate()?;
         ensure!(
             !dev || manifest.provider_pin().is_none(),
@@ -1209,10 +1307,10 @@ impl Catalog {
         let (_, compiled) = self.compile(digest, bytes).await?;
         self.report("Checking node forms and exported kinds against the manifest.");
         manifest.validate_component(&compiled)?;
-        ensure!(
-            !dev || manifest.protocol.is_none(),
-            "protocol 0.3.0 requires an installed package"
-        );
+        if dev && manifest.protocol.is_some() {
+            // Effective requirements also come from the descriptors.
+            super::dev_policy::check_policies(&compiled.policies)?;
+        }
         let kinds = &manifest.kinds;
         self.report(format!("Validated {} node export(s).", kinds.len()));
         let qualified_kinds = kinds
@@ -1514,11 +1612,36 @@ impl Catalog {
                         fields.push(json!({"name":"credential","label":"HTTP credential","type":"credential","required":required}));
                     }
                 }
+                let reviewed = version.dev_revision.filter(|_| dev).map(|revision| {
+                    let policy = compiled.policies.get(&guest_kind);
+                    let approved = version
+                        .dev_policy
+                        .as_ref()
+                        .map(|p| &p["kinds"][guest_kind.as_str()]);
+                    let mismatch = (policy.and_then(|p| serde_json::to_value(p).ok()).as_ref()
+                        != approved
+                        || super::dev_policy::check_policies(&compiled.policies).is_err())
+                    .then(|| "Development build does not match its reviewed policy".to_owned());
+                    super::DevAuthority {
+                        pool: pool.clone(),
+                        tenant,
+                        installation: version.installation,
+                        revision,
+                        digest,
+                        mismatch,
+                    }
+                });
                 Arc::new(ComponentNode {
                     policy: compiled.policies.get(&guest_kind).cloned(),
                     claim: self.claim,
                     installation: (!dev).then(|| (pool.clone(), tenant, version.installation)),
-                    dev_network: if dev { self.dev_network.clone() } else { None },
+                    // Reviewed 0.3 builds use the tenant-scoped network per request.
+                    dev_network: if dev && reviewed.is_none() {
+                        self.dev_network.clone()
+                    } else {
+                        None
+                    },
+                    dev: reviewed,
                     guest_kind,
                     descriptor,
                     component: compiled.instance.clone(),

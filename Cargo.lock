@@ -9112,6 +9112,7 @@ dependencies = [
  "anyhow",
  "axum",
  "chrono",
+ "hex",
  "reqwest",
  "rmcp",
  "schemars 1.2.3",

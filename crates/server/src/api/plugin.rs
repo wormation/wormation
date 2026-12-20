@@ -516,6 +516,12 @@ impl PluginService for PluginApi {
                         },
                         Err(_) => ("", String::new()),
                     };
+                let protocol = l.protocol().unwrap_or_default().to_owned();
+                let revision = l
+                    .approved_policy
+                    .as_ref()
+                    .map(|_| l.revision.to_string())
+                    .unwrap_or_default();
                 pb::DevPlugin {
                     package: l.package,
                     path: l.path,
@@ -528,6 +534,19 @@ impl PluginService for PluginApi {
                     approved_hosts: l.approved_hosts,
                     compile_status: compile_status.to_owned(),
                     compile_message,
+                    protocol,
+                    revision,
+                    review: l.pending_token.map(|token| pb::DevPluginReview {
+                        status: if l.pending_declined {
+                            "declined"
+                        } else {
+                            "pending"
+                        }
+                        .into(),
+                        pending_digest: l.pending_digest.map(hex::encode).unwrap_or_default(),
+                        changes: l.pending_changes,
+                        confirmation: token,
+                    }),
                 }
             })
             .collect();
@@ -560,42 +579,137 @@ impl PluginService for PluginApi {
         req: Request<pb::LinkDevPluginRequest>,
     ) -> Result<Response<pb::LinkDevPluginResponse>, Status> {
         require_dev_links()?;
-        #[cfg(all(feature = "plugin-dev-links", debug_assertions))]
-        {
-            use wormation_plugin_host::dev;
-            let (tenant, actor) = caller(&req)?;
-            let r = req.into_inner();
-            dev::link(
-                &self.0.plugins,
+        let (tenant, actor) = caller(&req)?;
+        let r = req.into_inner();
+        let digest = self
+            .0
+            .plugins
+            .link_dev(
                 &self.0.pool,
                 tenant,
-                dev::Source {
-                    path: r.path,
-                    component: r.component_path,
-                    hosts: r.tenant_hosts,
-                    actor: Some(actor),
-                },
+                actor,
+                (r.path, r.component_path, r.tenant_hosts),
+                Some(r.confirmation).filter(|c| !c.is_empty()),
             )
             .await
             .map_err(|e| Status::invalid_argument(format!("{e:#}")))?;
+        Ok(Response::new(pb::LinkDevPluginResponse { digest }))
+    }
+
+    async fn preview_dev_plugin(
+        &self,
+        req: Request<pb::PreviewDevPluginRequest>,
+    ) -> Result<Response<pb::PreviewDevPluginResponse>, Status> {
+        require_dev_links()?;
+        let (tenant, _) = caller(&req)?;
+        let r = req.into_inner();
+        let p = self
+            .0
+            .plugins
+            .preview_dev(
+                &self.0.pool,
+                tenant,
+                r.path,
+                r.component_path,
+                r.tenant_hosts,
+            )
+            .await
+            .map_err(|e| Status::invalid_argument(format!("{e:#}")))?;
+        Ok(Response::new(pb::PreviewDevPluginResponse {
+            package: p.package,
+            version: p.version,
+            protocol: p.protocol,
+            digest: p.digest,
+            kinds: p
+                .kinds
+                .into_iter()
+                .map(|k| pb::DevPluginKindAccess {
+                    kind: k.kind,
+                    requires: k.requires,
+                    automatic_retry: k.automatic_retry,
+                })
+                .collect(),
+            hosts: p.hosts,
+            tenant_hosts: p.tenant_hosts,
+            hosts_from_credentials: p.hosts_from_credentials,
+            http_credential: p.http_credential,
+            credentials: p
+                .credentials
+                .into_iter()
+                .map(|c| pb::DevPluginCredentialAccess {
+                    id: c.id,
+                    label: c.label,
+                    origin: c.origin,
+                    kinds: c.kinds,
+                    required: c.required,
+                })
+                .collect(),
+            confirmation: p.confirmation,
+        }))
+    }
+
+    async fn review_dev_plugin(
+        &self,
+        req: Request<pb::ReviewDevPluginRequest>,
+    ) -> Result<Response<pb::ReviewDevPluginResponse>, Status> {
+        require_dev_links()?;
+        let (tenant, actor) = caller(&req)?;
+        let r = req.into_inner();
+        if r.confirmation.is_empty() {
+            return Err(Status::invalid_argument("confirmation required"));
         }
-        #[cfg(not(all(feature = "plugin-dev-links", debug_assertions)))]
-        let _ = req;
-        Ok(Response::new(pb::LinkDevPluginResponse {}))
+        let digest = self
+            .0
+            .plugins
+            .review_dev(
+                &self.0.pool,
+                tenant,
+                actor,
+                &r.package,
+                &r.confirmation,
+                r.approve,
+            )
+            .await
+            .map_err(|e| Status::failed_precondition(format!("{e:#}")))?;
+        Ok(Response::new(pb::ReviewDevPluginResponse {
+            digest: digest.unwrap_or_default(),
+        }))
     }
 
     async fn reload_dev_plugin(
         &self,
         req: Request<pb::ReloadDevPluginRequest>,
     ) -> Result<Response<pb::ReloadDevPluginResponse>, Status> {
+        use wormation_plugin_host::dev_policy::Outcome;
         require_dev_links()?;
         let (tenant, _) = caller(&req)?;
-        self.0
+        let outcome = self
+            .0
             .plugins
             .reload_dev(&self.0.pool, tenant, &req.into_inner().package)
             .await
             .map_err(|e| Status::invalid_argument(format!("{e:#}")))?;
-        Ok(Response::new(pb::ReloadDevPluginResponse {}))
+        Ok(Response::new(match outcome {
+            Outcome::Published(digest) => pb::ReloadDevPluginResponse {
+                digest,
+                review: None,
+            },
+            Outcome::Review {
+                active,
+                pending,
+                changes,
+                declined,
+            } => pb::ReloadDevPluginResponse {
+                digest: active,
+                // The confirmation comes from ListDevPlugins, never from reload.
+                review: Some(pb::DevPluginReview {
+                    status: if declined { "declined" } else { "pending" }.into(),
+                    pending_digest: pending,
+                    changes,
+                    confirmation: String::new(),
+                }),
+            },
+        }))
     }
 
     async fn unlink_dev_plugin(

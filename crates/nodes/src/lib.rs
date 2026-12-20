@@ -186,6 +186,10 @@ impl NodeResult {
     }
 }
 
+/// Plan 313: a run met a development build other than the one it was
+/// admitted with. Never retried; earlier effects are never replayed.
+pub const DEV_BUILD_CHANGED: &str = "Development build changed. Start a new run.";
+
 #[derive(Debug, thiserror::Error)]
 pub enum NodeError {
     #[error("invalid config: {0}")]

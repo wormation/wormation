@@ -17,6 +17,9 @@ pub(super) struct Access {
     pub pool: PgPool,
     pub tenant: Uuid,
     pub installation: Uuid,
+    /// Plan 313: revision and digest of a reviewed development build.
+    /// Such builds have no installed package grants.
+    pub dev: Option<(Uuid, [u8; 32])>,
     pub claim: Option<wormation_db::queue::Claim>,
     pub kind: String,
     pub credential: Option<Uuid>,
@@ -26,8 +29,46 @@ pub(super) struct Access {
     pub http_alternative: bool,
 }
 
+/// Live authority of a reviewed development build: the worker claim, the
+/// link revision and digest, and the run's admission binding.
+pub(super) async fn dev_authority(
+    pool: &PgPool,
+    tenant: Uuid,
+    installation: Uuid,
+    (revision, digest): (Uuid, [u8; 32]),
+    claim: Option<wormation_db::queue::Claim>,
+    kind: &str,
+) -> Result<Uuid, String> {
+    use wormation_db::plugins_dev::{Authority, authority};
+    let claim = claim.ok_or("development plugin requires a worker claim")?;
+    match authority(pool, tenant, installation, revision, &digest, claim, kind)
+        .await
+        .map_err(|_| "could not check development plugin authority")?
+    {
+        Authority::Active => Ok(claim.id),
+        Authority::Claim => Err("plugin operation unavailable or invocation expired".into()),
+        Authority::Changed => Err(wormation_nodes::DEV_BUILD_CHANGED.into()),
+    }
+}
+
 impl Access {
     pub async fn authorize(&self, capability: Option<&str>) -> Result<Uuid, String> {
+        if let Some(build) = self.dev {
+            if let Some(capability) = capability {
+                return Err(format!(
+                    "{capability} requires an installed package; use Upload package"
+                ));
+            }
+            return dev_authority(
+                &self.pool,
+                self.tenant,
+                self.installation,
+                build,
+                self.claim,
+                &self.kind,
+            )
+            .await;
+        }
         let claim = self
             .claim
             .ok_or("plugin operation requires a worker claim")?;
@@ -52,17 +93,33 @@ impl Access {
         original: &std::collections::HashSet<String>,
         operation: Option<&str>,
     ) -> Result<(super::http::Network, std::collections::HashSet<String>), String> {
-        let (mut hosts, ranges) = wormation_db::plugin_network::for_request(
-            &self.pool,
-            self.tenant,
-            self.installation,
-            self.credential,
-            self.recipe.as_deref(),
-            self.http_alternative.then_some(self.kind.as_str()),
-        )
-        .await
-        .map_err(|_| "could not check plugin access")?
-        .ok_or("plugin access revoked")?;
+        let grant = match self.dev {
+            // Recheck the exact revision and the selected credential before
+            // every outbound request, including later batch windows.
+            Some((revision, _)) => wormation_db::plugins_dev::for_request(
+                &self.pool,
+                self.tenant,
+                self.installation,
+                revision,
+                self.credential,
+                self.recipe.as_deref(),
+            )
+            .await
+            .map_err(|_| "could not check plugin access")?
+            .ok_or(wormation_nodes::DEV_BUILD_CHANGED)?,
+            None => wormation_db::plugin_network::for_request(
+                &self.pool,
+                self.tenant,
+                self.installation,
+                self.credential,
+                self.recipe.as_deref(),
+                self.http_alternative.then_some(self.kind.as_str()),
+            )
+            .await
+            .map_err(|_| "could not check plugin access")?
+            .ok_or("plugin access revoked")?,
+        };
+        let (mut hosts, ranges) = grant;
         // Preparing a stream or reserving callbacks may have yielded since
         // the first check. Revalidate the operation before transport.
         if let Some(forge) = self.forge_operation {

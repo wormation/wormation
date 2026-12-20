@@ -176,6 +176,10 @@ pub fn pool_options(max_connections: u32) -> PgPoolOptions {
                     .execute(&mut *connection)
                     .await?;
                 sqlx::query("SET wormation.plugin_protocol = '0.3.0'")
+                    .execute(&mut *connection)
+                    .await?;
+                // Plan 313: this replica authorizes development build runs.
+                sqlx::query("SET wormation.plugin_dev_builds = '1'")
                     .execute(connection)
                     .await?;
                 Ok(())
