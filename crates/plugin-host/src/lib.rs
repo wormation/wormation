@@ -1016,6 +1016,9 @@ impl Node for ComponentNode {
             let binding = protected::selected(self, ctx.config).map_err(NodeError::Config)?;
             let mut target = binding.target.clone();
             if self.descriptor.config_schema["protectedHttp"].is_array() {
+                if let Some(fields) = target.as_object_mut() {
+                    fields.remove("challenge");
+                }
                 target["action"] = serde_json::json!(binding.action);
             } else if let Some(fields) = target.as_object_mut() {
                 fields.retain(|key, _| {

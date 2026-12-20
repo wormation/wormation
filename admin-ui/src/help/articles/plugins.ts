@@ -18,6 +18,7 @@ export default {
       'For scoped Forgejo actions, upgrade every worker and approve the scoped operation. A protected read returns public fields for one approved page. Token lists return IDs only. Hook and mirror reads omit scripts, URLs, credentials and errors.',
       'Use separate protected values for passwords, webhook secrets and Git hook code. Approve both HTTPS hosts before configuring a webhook, mirror or import. Check the remote path, repository and account. A push mirror transfers repository contents repeatedly. A Git hook runs code on the server.',
       'Use the captured registration credential to enroll the named runner in the same scope. Use the resulting runner credential for declaration. Each step needs its own binding.',
+      'For confidential OAuth applications, approve a single HTTPS redirect URI. Updating the application can rotate its secret. Use Verify an issued OAuth client to check authentication at the same instance without exposing the client secret.',
       'In the flow, select the connection, choose the approved target and confirm it. Changing the target clears confirmation. Only public receipt fields reach the next node.',
       'For an uncertain result, refresh after the run ends. Check the service and revoke any unwanted credential. Choose Reconcile to retire the binding. Approve a fresh destination before another issuance.',
     ] },

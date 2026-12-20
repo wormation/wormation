@@ -32,8 +32,12 @@ pub async fn list(pool: &PgPool, tenant: Uuid, installation: Uuid) -> Result<Vec
 
 pub async fn permits(pool: &PgPool, tenant: Uuid, binding: Uuid, credential: Uuid) -> Result<bool> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM plugin_http_bindings
-          WHERE tenant_id=$1 AND id=$2 AND state='ready' AND $3 IN (auth,source))",
+        "SELECT EXISTS(SELECT FROM plugin_http_bindings b
+          WHERE tenant_id=$1 AND id=$2 AND state='ready' AND ($3 IN (auth,source) OR
+            (b.action='userVerifyGPGKey' AND b.target->>'challenge'=$3::uuid::text AND EXISTS (
+               SELECT FROM plugin_http_bindings i WHERE i.tenant_id=b.tenant_id AND i.auth=b.auth
+               AND i.destination=$3 AND i.action='getVerificationToken' AND i.state='filled'
+               AND i.target->>'name'=b.target->>'name' AND i.installation=b.installation))))",
     )
     .bind(tenant)
     .bind(binding)
@@ -108,6 +112,21 @@ pub async fn approve(
     .await?;
     if count >= 128 || b.destination.is_some() != approval.destination.is_some() {
         return Err(DbError::InvalidCredentialReference);
+    }
+    if b.action == "userVerifyGPGKey" {
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM plugin_http_bindings
+            WHERE tenant_id=$1 AND installation=$2 AND auth=$3 AND destination::text=$4
+            AND action='getVerificationToken' AND state='filled' AND target->>'name'=$5 FOR SHARE",
+        )
+        .bind(tenant)
+        .bind(b.installation)
+        .bind(b.auth)
+        .bind(b.target["challenge"].as_str())
+        .bind(b.target["name"].as_str())
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(DbError::InvalidCredentialReference)?;
     }
     // Never silently take an ordinary credential away from existing workflows.
     let auth = sqlx::query("UPDATE credentials SET protected_only=true
@@ -214,6 +233,11 @@ impl Dispatch<'_> {
              AND ($11::text IS NULL OR $11=ANY(v.approved_hosts))
              AND NOT EXISTS (SELECT FROM plugin_http_bindings issuer WHERE issuer.tenant_id=b.tenant_id
                  AND issuer.destination=b.auth AND issuer.state <> 'filled')
+             AND (b.action <> 'userVerifyGPGKey' OR EXISTS (
+                SELECT FROM plugin_http_bindings i WHERE i.tenant_id=b.tenant_id AND i.auth=b.auth
+                AND i.destination::text=b.target->>'challenge' AND i.action='getVerificationToken'
+                AND i.state='filled' AND i.target->>'name'=b.target->>'name' AND i.installation=b.installation))
+             AND (b.action <> 'getActionsRun' OR a.created_at > clock_timestamp()-interval '15 minutes')
             FOR UPDATE OF b")
             .bind(self.tenant).bind(b.id).bind(&b.kind).bind(b.installation).bind(&b.action).bind(&b.target)
             .bind(b.auth).bind(b.source).bind(b.destination).bind(self.host).bind(self.endpoint)

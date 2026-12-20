@@ -90,7 +90,19 @@ impl Action {
         }
     }
     pub(super) fn fields(self) -> &'static [CredentialField] {
-        if self.auth() == "forgejoRegistration" {
+        if self.auth() == "forgejoJob" {
+            &[CredentialField {
+                field: "credential",
+                types: &["forgejoJob"],
+                required: true,
+            }]
+        } else if self.auth() == "forgejoOAuthClient" {
+            &[CredentialField {
+                field: "credential",
+                types: &["forgejoOAuthClient"],
+                required: true,
+            }]
+        } else if self.auth() == "forgejoRegistration" {
             &[CredentialField {
                 field: "credential",
                 types: &["forgejoRegistration"],
@@ -167,6 +179,8 @@ pub struct Target {
     pub email: String,
     #[serde(default)]
     pub endpoint: String,
+    #[serde(default)]
+    pub challenge: String,
 }
 
 fn valid_scopes(scopes: &[String]) -> Result<()> {
@@ -229,7 +243,11 @@ impl Target {
             return p.request(self, meta, &format!("{base}/api/v1"), host);
         }
         ensure!(
-            self.email.is_empty() && self.endpoint.is_empty() && self.page == 0 && self.limit == 0,
+            self.email.is_empty()
+                && self.endpoint.is_empty()
+                && self.page == 0
+                && self.limit == 0
+                && self.challenge.is_empty(),
             DENIED
         );
         if matches!(
@@ -329,6 +347,12 @@ pub async fn approve(pool: &PgPool, tenant: Uuid, actor: Uuid, review: Review) -
     .await?
     .context(DENIED)?;
     ensure!(meta.kind == action.auth(), DENIED);
+    if meta.kind == "forgejoJob" {
+        ensure!(
+            meta.created_at > chrono::Utc::now() - chrono::Duration::minutes(15),
+            DENIED
+        );
+    }
     let request = review.target.request(action, &meta.public_meta)?;
     let mut dest = PublicMeta::from([("baseUrl".to_owned(), review.target.base_url.clone())]);
     let kind = if let Action::Scoped(p) = action {
@@ -432,6 +456,16 @@ pub(super) fn selected<'a>(node: &'a ComponentNode, config: &Value) -> Result<&'
 
 pub(super) fn references(binding: &Binding) -> Vec<Reference> {
     let mut refs = vec![];
+    if binding.action == "userVerifyGPGKey"
+        && let Some(id) = binding.target["challenge"]
+            .as_str()
+            .and_then(|v| v.parse().ok())
+    {
+        refs.push(Reference {
+            id,
+            allowed_types: vec!["forgejoGpgChallenge".into()],
+        });
+    }
     if let Some(id) = binding.source {
         refs.push(Reference {
             id,
@@ -445,6 +479,8 @@ pub(super) fn references(binding: &Binding) -> Vec<Reference> {
                 "forgejoApi".into(),
                 "forgejoRunner".into(),
                 "forgejoRegistration".into(),
+                "forgejoOAuthClient".into(),
+                "forgejoGpgChallenge".into(),
             ],
         });
     }
@@ -581,12 +617,23 @@ pub(super) async fn dispatch(
             DENIED
         );
     }
-    let auth = ctx.credentials.protected(binding.id, binding.auth).await?;
+    let mut auth = ctx.credentials.protected(binding.id, binding.auth).await?;
     ensure!(
         auth.kind == action.auth() && auth.public == meta.public_meta.0,
         DENIED
     );
     let mut body = request.public;
+    if auth.kind == "forgejoJob" {
+        ensure!(
+            request.method == "GET"
+                && request.url == format!("{}/api/v1/actions/run", target.base_url)
+                && meta.created_at > chrono::Utc::now() - chrono::Duration::minutes(15),
+            DENIED
+        );
+        // Use the ordinary Forgejo authorization encoding only after the
+        // dedicated credential, origin, age and exact job route have matched.
+        auth.kind = "forgejoApi".into();
+    }
     let mut revision = None;
     if let Some(id) = binding.source {
         revision = Some(
@@ -607,15 +654,45 @@ pub(super) async fn dispatch(
             Action::Scoped(p) => p.input_field(&mut body),
             _ => &mut body["data"],
         };
-        *field = json!(
-            value
-                .secrets
-                .get("value")
-                .filter(|v| !v.is_empty() && v.len() <= 65536)
-                .context(DENIED)?
-        );
+        let input = value
+            .secrets
+            .get("value")
+            .filter(|v| !v.is_empty() && v.len() <= 65536)
+            .context(DENIED)?;
+        *field = if matches!(action,Action::Scoped(p) if p.proof()) {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Proof {
+                challenge: String,
+                armored_signature: String,
+            }
+            let proof: Proof = serde_json::from_str(input)?;
+            let issued = ctx
+                .credentials
+                .protected(binding.id, target.challenge.parse()?)
+                .await?;
+            ensure!(
+                issued.kind == "forgejoGpgChallenge"
+                    && issued.public.get("keyId") == Some(&target.name)
+                    && issued.public.get("baseUrl") == Some(&target.base_url)
+                    && issued.secrets.get("challenge") == Some(&proof.challenge)
+                    && proof
+                        .armored_signature
+                        .starts_with("-----BEGIN PGP SIGNATURE-----")
+                    && proof
+                        .armored_signature
+                        .trim_end()
+                        .ends_with("-----END PGP SIGNATURE-----")
+                    && !proof.armored_signature.contains(&proof.challenge),
+                DENIED
+            );
+            json!(proof.armored_signature)
+        } else {
+            json!(input)
+        };
     }
     let enroll = matches!(action,Action::Scoped(p) if p.enroll());
+    let check_client = matches!(action,Action::Scoped(p) if p.check_client());
     if enroll {
         body["token"] = json!(auth.secrets.get("token").context(DENIED)?);
     }
@@ -647,7 +724,13 @@ pub(super) async fn dispatch(
         headers: vec![],
         body: None,
     };
-    if !body.is_null() {
+    if check_client {
+        req.headers.push((
+            "content-type".into(),
+            "application/x-www-form-urlencoded".into(),
+        ));
+        req.body = Some(b"token=wormation-validation".to_vec());
+    } else if !body.is_null() {
         req.headers
             .push(("content-type".into(), "application/json".into()));
         req.body = Some(serde_json::to_vec(&body)?);
@@ -668,13 +751,21 @@ pub(super) async fn dispatch(
     let runner =
         action == Action::DeclareRepoRunner || matches!(action,Action::Scoped(p) if p.declare());
     let mut prepared = network
-        .prepare(&allowed, req, (!runner && !enroll).then_some(&auth), None)
+        .prepare(
+            &allowed,
+            req,
+            (!runner && !enroll && !check_client).then_some(&auth),
+            None,
+        )
         .map_err(anyhow::Error::msg)?;
     if runner {
         prepared.runner(&auth)?;
     }
     if enroll {
         prepared.enroll()?;
+    }
+    if check_client {
+        prepared.introspect(&auth)?;
     }
     let read = matches!(action,Action::Scoped(p) if p.read());
     if read {
@@ -687,7 +778,9 @@ pub(super) async fn dispatch(
             .await
             .map_err(anyhow::Error::msg)?;
         ensure!(
-            !response.headers().contains_key("sha1") && !response.headers().contains_key("token"),
+            ["sha1", "token", "client_secret", "client_id"]
+                .iter()
+                .all(|key| !response.headers().contains_key(*key)),
             UNCERTAIN
         );
         let status = response.status().as_u16();
@@ -698,8 +791,12 @@ pub(super) async fn dispatch(
                         .to_str()?
                         .split(';')
                         .next()
-                        .is_some_and(|m| m.trim().eq_ignore_ascii_case("application/json")
-                            || (status == 201 && action.input() && m.trim() == "text/plain")),
+                        .is_some_and(|m| if matches!(action,Action::Scoped(p) if p.challenge()) {
+                            m.trim() == "text/plain"
+                        } else {
+                            m.trim().eq_ignore_ascii_case("application/json")
+                                || (status == 201 && action.input() && m.trim() == "text/plain")
+                        }),
                 DENIED
             );
         }

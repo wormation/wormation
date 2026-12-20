@@ -193,6 +193,22 @@ also requires its own input, capture, consume or `protected-read` grant.
   verification. A captured runner registration token can enroll only the
   approved runner name and scope. Enrollment also needs capture permission.
   Declare the resulting runner using its matching scope and connection.
+* Create or update a confidential OAuth application with one approved
+  HTTPS redirect URI. Both operations seal the client ID and secret.
+  Bind `verifyOAuthClient` to that destination and application name to
+  authenticate at `/login/oauth/introspect` with a fixed inactive token.
+  Success returns only `authenticated: true`.
+* Read the current Actions run ID with a dedicated `forgejoJob` credential.
+  Supply the automatic job token and exact service root. The worker denies
+  the read 15 minutes after credential creation or when Forgejo expires it.
+* Capture the current GPG challenge for a registered key using its 16-digit
+  uppercase hexadecimal ID. Obtain the same challenge directly from Forgejo
+  as the same user and sign its bytes externally without adding a newline.
+  Store a JSON object containing `challenge` and `armored_signature` in
+  a protected input. Bind that input, the captured destination, the original
+  connection and the same key ID to `userVerifyGPGKey`. The worker compares
+  the challenge before sending the detached signature and key ID. Forgejo
+  verifies the signature. A changed challenge requires a fresh capture.
 
 The worker records dispatch before sending. While a request runs, the
 binding shows *uncertain*. Refresh after completion. For a lost reply,

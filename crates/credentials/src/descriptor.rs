@@ -120,6 +120,14 @@ pub struct CredentialType {
 
 pub const TYPES: &[CredentialType] = &[
     CredentialType {
+        id: "forgejoJob",
+        label: "Forgejo Actions job (15 minutes)",
+        fields: &[
+            field("baseUrl", "HTTPS base URL", false, true),
+            field("token", "Automatic job token", true, true),
+        ],
+    },
+    CredentialType {
         id: "protectedValue",
         label: "Protected request value",
         fields: &[field("value", "Secret value", true, true)],
@@ -506,7 +514,10 @@ impl CredentialType {
                 return Err(Error::RequiredField(field.name));
             } else {
                 let value = value.trim();
-                if field.name == "baseUrl" && crate::forge::Provider::from_kind(self.id).is_some() {
+                if field.name == "baseUrl"
+                    && (self.id == "forgejoJob"
+                        || crate::forge::Provider::from_kind(self.id).is_some())
+                {
                     public.insert(
                         name,
                         crate::forge::root(value).ok_or(Error::InvalidUrl("baseUrl"))?,

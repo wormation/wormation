@@ -29,6 +29,7 @@ const page = ref(0)
 const limit = ref(0)
 const email = ref('')
 const endpoint = ref('')
+const challenge = ref<string>()
 const profiles = computed(() => props.plugin.kinds.flatMap(value => {
   const descriptor = flows.typeMap.get(value)
   if (!descriptor) return []
@@ -45,23 +46,31 @@ const profiles = computed(() => props.plugin.kinds.flatMap(value => {
 const profile = computed(() => profiles.value.find(p => p.value === selected.value))
 const action = computed(() => profile.value?.action ?? '')
 const matches = (pattern: RegExp) => computed(() => pattern.test(action.value))
-const needsInput = matches(/Secret$|^exchange$|(?:Create|Edit)(?:Git)?Hook$|^admin(?:Create|Edit)User$|^repo(?:AddPushMirror|Migrate)$/)
+const needsInput = matches(/Secret$|^exchange$|(?:Create|Edit)(?:Git)?Hook$|^admin(?:Create|Edit)User$|^repo(?:AddPushMirror|Migrate)$|^userVerifyGPGKey$/)
+const gpg = matches(/^(getVerificationToken|userVerifyGPGKey)$/)
 const runner = matches(/^declare/)
 const usesRepo = matches(/^repo|Repo(?:Secret|Runner)$/)
 const usesOrg = matches(/^org|Org(?:Secret|Runner)$/)
 const token = matches(/^(userCreateToken|adminCreateUserAccessToken)$/)
-const usesAccount = matches(/^(userCreateToken|userGetTokens|adminListUserAccessTokens|adminCreateUserAccessToken|adminCreateUser|adminEditUser|repoMigrate|repoAddPushMirror)$/)
-const needsName = matches(/Secret$|Runner$|RegistrationToken$|(?:Get|Edit)(?:Git)?Hook$|ByRemoteName$/)
+const usesAccount = matches(/^(userCreateToken|userGetTokens|adminListUserAccessTokens|adminCreateUserAccessToken|adminCreateUser|adminEditUser|repoMigrate|repoAddPushMirror|userUpdateOAuth2Application)$/)
+const needsName = matches(/Secret$|Runner$|RegistrationToken$|(?:Get|Edit)(?:Git)?Hook$|ByRemoteName$|OAuth2Application$|^verifyOAuthClient$/)
 const paged = matches(/Tokens$|ListHooks$|ListPushMirrors$/)
-const remote = matches(/(?:Create|Edit)Hook$|^repo(?:Migrate|AddPushMirror)$/)
-const capture = matches(/^register|^enroll|RegistrationToken$|^exchange$|^userCreateToken$|^adminCreateUserAccessToken$/)
+const remote = matches(/(?:Create|Edit)Hook$|^repo(?:Migrate|AddPushMirror)$|OAuth2Application$/)
+const capture = matches(/^register|^enroll|RegistrationToken$|^exchange$|^userCreateToken$|^adminCreateUserAccessToken$|OAuth2Application$|^getVerificationToken$/)
 const authType = computed(() => {
   if (['userCreateToken', 'userGetTokens', 'exchange'].includes(action.value)) return 'httpBasic'
   if (runner.value) return 'forgejoRunner'
+  if (action.value === 'getActionsRun') return 'forgejoJob'
+  if (action.value === 'verifyOAuthClient') return 'forgejoOAuthClient'
   if (action.value.startsWith('enroll')) return 'forgejoRegistration'
   return 'forgejoApi'
 })
 const effect = computed(() => {
+  if (action.value === 'getActionsRun') return 'Read only the current run ID. Access expires 15 minutes after the connection was created.'
+  if (action.value === 'getVerificationToken') return 'Seal the current challenge for this account and key ID. Sign the challenge separately outside Wormation.'
+  if (action.value === 'userVerifyGPGKey') return 'Compare the protected proof with the sealed challenge and submit the detached signature to Forgejo.'
+  if (action.value === 'verifyOAuthClient') return 'Check client authentication using a fixed inactive token at the introspection endpoint.'
+  if (action.value.endsWith('OAuth2Application')) return 'Save a confidential client with one redirect URI. Updating the client may rotate its secret.'
   if (action.value === 'repoEditGitHook') return 'Replace the server-side Git hook script. Only approve trusted code.'
   if (/^admin(Create|Edit)User$/.test(action.value)) return 'Set an account password and require a change at login.'
   if (action.value === 'repoMigrate') return 'Import a private repository from this source.'
@@ -74,7 +83,7 @@ const effect = computed(() => {
 })
 const prefix = computed(() => `protected-${props.plugin.installation}`)
 watch(selected, () => {
-  credential.value = source.value = undefined
+  credential.value = source.value = challenge.value = undefined
   owner.value = repo.value = account.value = name.value = baseUrl.value = ''
   scopes.value = 'read:user'
   page.value = limit.value = 0
@@ -98,13 +107,14 @@ watch(open, value => { if (value) void refresh() })
 async function approve() {
   if (!profile.value || !credential.value) return
   const target = {
+    challenge: challenge.value ?? '',
     baseUrl: baseUrl.value, name: name.value, owner: owner.value, repo: repo.value, account: account.value,
     scopes: token.value ? scopes.value.split(',').map(s => s.trim()) : [],
     email: email.value, endpoint: endpoint.value, page: Number(page.value), limit: Number(limit.value),
   }
   const request = { installation: props.plugin.installation, kind: profile.value.kind, action: action.value,
     credential: credential.value, source: source.value ?? '', target }
-  const summary = [target.baseUrl, target.owner, target.repo, target.account, target.name, target.email, target.endpoint,
+  const summary = [target.baseUrl, target.owner, target.repo, target.account, target.name, target.email, target.endpoint, target.challenge,
     paged.value ? `Page ${target.page || 1}, limit ${target.limit || 'server default'}` : ''].filter(Boolean).join(' · ')
   if (!await confirm({ title: `Approve ${request.action}?`, confirmLabel: 'Approve binding',
     message: `${summary} ${target.scopes.join(', ')}. ${effect.value} This connection becomes dedicated to protected actions. Ordinary nodes and connection tests will lose access.` })) return
@@ -146,6 +156,9 @@ async function retire(binding: ProtectedBinding) {
         <strong>{{ row.action }} · {{ row.state }}</strong>
         <p>{{ row.target?.baseUrl }} / {{ row.target?.owner }} {{ row.target?.repo }} {{ row.target?.account }} {{ row.target?.name }} {{ row.target?.scopes.join(', ') }}</p>
         <p>{{ row.target?.email }} {{ row.target?.endpoint }}</p>
+        <p v-if="row.target?.challenge">
+          Challenge: {{ row.target.challenge }}
+        </p>
         <p v-if="row.target?.page || row.target?.limit">
           Page {{ row.target?.page || 1 }}, limit {{ row.target?.limit || 'server default' }}
         </p>
@@ -209,6 +222,19 @@ async function retire(binding: ProtectedBinding) {
               :types="['protectedValue']"
             />
           </template>
+          <template v-if="action === 'userVerifyGPGKey'">
+            <label :for="`${prefix}-challenge`">Captured challenge</label>
+            <CredentialPicker
+              v-model="challenge"
+              :input-id="`${prefix}-challenge`"
+              :types="['forgejoGpgChallenge']"
+            />
+          </template>
+          <label v-if="gpg">GPG key ID (16 uppercase hexadecimal digits)<Input
+            v-model="name"
+            required
+            pattern="[0-9A-F]{16}"
+          /></label>
           <label>Service root<Input
             v-model="baseUrl"
             required
@@ -225,7 +251,7 @@ async function retire(binding: ProtectedBinding) {
             /></label>
           </template>
           <template v-if="usesAccount">
-            <label>Account<Input
+            <label>{{ action === 'userUpdateOAuth2Application' ? 'Application ID' : 'Account' }}<Input
               v-model="account"
               required
             /></label>
@@ -243,7 +269,7 @@ async function retire(binding: ProtectedBinding) {
             type="email"
             required
           /></label>
-          <label v-if="remote">Approved HTTPS endpoint without credentials or query<Input
+          <label v-if="remote">{{ action.endsWith('OAuth2Application') ? 'Approved HTTPS redirect URI' : 'Approved HTTPS endpoint without credentials or query' }}<Input
             v-model="endpoint"
             type="url"
             required
@@ -268,7 +294,7 @@ async function retire(binding: ProtectedBinding) {
           </p>
           <Button
             type="submit"
-            :disabled="busy || !credential || (needsInput && !source)"
+            :disabled="busy || !credential || (needsInput && !source) || (action === 'userVerifyGPGKey' && !challenge)"
           >
             Review binding
           </Button>

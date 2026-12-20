@@ -34,6 +34,12 @@ enum Op {
     Mirror,
     AddMirror,
     Migrate,
+    CreateClient,
+    UpdateClient,
+    CheckClient,
+    Job,
+    Challenge,
+    VerifyKey,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -45,6 +51,12 @@ pub(crate) struct Profile {
 impl Profile {
     pub fn parse(name: &str) -> Option<Self> {
         let (scope, op) = match name {
+            "getActionsRun" => (User, Job),
+            "getVerificationToken" => (User, Challenge),
+            "userVerifyGPGKey" => (User, VerifyKey),
+            "userCreateOAuth2Application" => (User, CreateClient),
+            "userUpdateOAuth2Application" => (User, UpdateClient),
+            "verifyOAuthClient" => (User, CheckClient),
             "updateUserSecret" => (User, Secret),
             "updateOrgSecret" => (Org, Secret),
             "adminCreateUserAccessToken" => (Admin, Issue),
@@ -97,9 +109,11 @@ impl Profile {
 
     pub fn auth(self) -> &'static str {
         match (self.scope, self.op) {
+            (_, Job) => "forgejoJob",
             (User, Tokens) => "httpBasic",
             (_, Declare) => "forgejoRunner",
             (_, Enroll) => "forgejoRegistration",
+            (_, CheckClient) => "forgejoOAuthClient",
             _ => "forgejoApi",
         }
     }
@@ -120,6 +134,11 @@ impl Profile {
             Mirrors | Mirror => "mirrors",
             AddMirror => "mirror",
             Migrate => "import",
+            CreateClient | UpdateClient => "oauth",
+            CheckClient => "introspect",
+            Job => "job",
+            Challenge => "challenge",
+            VerifyKey => "proof",
         }
     }
     pub fn input(self) -> bool {
@@ -133,22 +152,39 @@ impl Profile {
                 | EditAccount
                 | AddMirror
                 | Migrate
+                | VerifyKey
         )
     }
     pub fn capture(self) -> bool {
         matches!(
             self.op,
-            Issue | Register | RegistrationToken | LegacyToken | Enroll
+            Issue
+                | Register
+                | RegistrationToken
+                | LegacyToken
+                | Enroll
+                | CreateClient
+                | UpdateClient
+                | Challenge
         )
     }
     pub fn read(self) -> bool {
         matches!(
             self.op,
-            Tokens | Hooks | Hook | GitHooks | GitHook | Mirrors | Mirror
+            Tokens | Hooks | Hook | GitHooks | GitHook | Mirrors | Mirror | Job
         )
     }
     pub fn consume(self) -> bool {
-        matches!(self.op, Declare | Enroll)
+        matches!(self.op, Declare | Enroll | CheckClient | VerifyKey)
+    }
+    pub fn challenge(self) -> bool {
+        self.op == Challenge
+    }
+    pub fn proof(self) -> bool {
+        self.op == VerifyKey
+    }
+    pub fn check_client(self) -> bool {
+        self.op == CheckClient
     }
     pub fn declare(self) -> bool {
         self.op == Declare
@@ -158,6 +194,7 @@ impl Profile {
     }
     pub fn issuers(self) -> &'static [&'static str] {
         match (self.op, self.scope) {
+            (CheckClient, _) => &["userCreateOAuth2Application", "userUpdateOAuth2Application"],
             (Declare, User) => &["registerUserRunner", "enrollUserRunner"],
             (Declare, Org) => &["registerOrgRunner", "enrollOrgRunner"],
             (Declare, Admin) => &["registerAdminRunner", "enrollAdminRunner"],
@@ -172,7 +209,10 @@ impl Profile {
         }
     }
     pub fn endpoint(self) -> bool {
-        matches!(self.op, CreateHook | EditHook | AddMirror | Migrate)
+        matches!(
+            self.op,
+            CreateHook | EditHook | AddMirror | Migrate | CreateClient | UpdateClient
+        )
     }
     fn scope_name(self) -> &'static str {
         match self.scope {
@@ -183,6 +223,15 @@ impl Profile {
         }
     }
     pub fn destination(self, t: &Target, meta: &mut PublicMeta) -> &'static str {
+        if self.challenge() {
+            meta.insert("keyId".into(), t.name.clone());
+            return "forgejoGpgChallenge";
+        }
+        if matches!(self.op, CreateClient | UpdateClient) {
+            meta.insert("name".into(), t.name.clone());
+            meta.insert("redirectUri".into(), t.endpoint.clone());
+            return "forgejoOAuthClient";
+        }
         if self.op == Issue {
             meta.insert("account".into(), t.account.clone());
             meta.insert("scopes".into(), t.scopes.join(","));
@@ -209,6 +258,16 @@ impl Profile {
         let name = &t.name;
         let account = &t.account;
         ensure!(
+            if self.proof() {
+                t.challenge
+                    .parse::<Uuid>()
+                    .is_ok_and(|v| v.to_string() == t.challenge)
+            } else {
+                t.challenge.is_empty()
+            },
+            DENIED
+        );
+        ensure!(
             if self.scope == Repo || self.scope == Org {
                 identifier(&t.owner)
             } else {
@@ -225,7 +284,11 @@ impl Profile {
             DENIED
         );
         ensure!(
-            if matches!(
+            if self.op == UpdateClient {
+                account
+                    .parse::<i64>()
+                    .is_ok_and(|n| n > 0 && n.to_string() == *account)
+            } else if matches!(
                 self.op,
                 Issue | Tokens | CreateAccount | EditAccount | AddMirror | Migrate
             ) {
@@ -299,15 +362,22 @@ impl Profile {
                         && name
                             .bytes()
                             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'),
-                Issue | Register | Declare | Enroll | RegistrationToken | LegacyToken | Mirror =>
-                    identifier(name),
+                Issue | Register | Declare | Enroll | RegistrationToken | LegacyToken | Mirror
+                | CreateClient | UpdateClient | CheckClient => identifier(name),
                 Hook | EditHook => id(),
+                Challenge | VerifyKey =>
+                    name.len() == 16
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_lowercase()),
                 GitHook | EditGitHook => git_name(name),
                 _ => name.is_empty(),
             },
             DENIED
         );
-        if self.consume() {
+        if self.check_client() {
+            ensure!(meta.get("name") == Some(name), DENIED);
+        } else if self.consume() && !self.proof() {
             ensure!(
                 meta.get("scope").map(String::as_str) == Some(self.scope_name())
                     && meta.get("owner") == Some(&t.owner)
@@ -317,6 +387,31 @@ impl Profile {
             );
         }
         let (method, url, public) = match self.op {
+            Job => ("GET", format!("{root}/actions/run"), Value::Null),
+            Challenge => ("GET", format!("{scope}/gpg_key_token"), Value::Null),
+            VerifyKey => (
+                "POST",
+                format!("{scope}/gpg_key_verify"),
+                json!({"key_id":name}),
+            ),
+            CreateClient | UpdateClient => {
+                let body =
+                    json!({"name":name,"confidential_client":true,"redirect_uris":[t.endpoint]});
+                if self.op == CreateClient {
+                    ("POST", format!("{scope}/applications/oauth2"), body)
+                } else {
+                    (
+                        "PATCH",
+                        format!("{scope}/applications/oauth2/{account}"),
+                        body,
+                    )
+                }
+            }
+            CheckClient => (
+                "POST",
+                format!("{}/login/oauth/introspect", t.base_url),
+                Value::Null,
+            ),
             Secret => ("PUT", format!("{scope}/actions/secrets/{name}"), json!({})),
             Issue => {
                 valid_scopes(&t.scopes)?;
@@ -412,6 +507,7 @@ impl Profile {
         match self.op {
             CreateHook | EditHook => &mut body["config"]["secret"],
             EditGitHook => &mut body["content"],
+            VerifyKey => &mut body["armored_signature"],
             CreateAccount | EditAccount => &mut body["password"],
             AddMirror => &mut body["remote_password"],
             Migrate => &mut body["auth_password"],
@@ -459,6 +555,7 @@ impl Profile {
     fn record(self, t: &Target, r: Record) -> Result<Value> {
         let id = || r.id.filter(|id| *id > 0).context(DENIED);
         Ok(match self.op {
+            Job => json!({"id":id()?}),
             Tokens => json!({"id":id()?}),
             Hook | Hooks | CreateHook | EditHook => {
                 let id = id()?;
@@ -514,6 +611,81 @@ impl Profile {
             Secret => super::project(Action::UpdateRepoSecret, status, body, t),
             Register => super::project(Action::RegisterRepoRunner, status, body, t),
             Issue => super::project(Action::UserCreateToken, status, body, t),
+            Challenge => {
+                ensure!(
+                    status == 200 && body.len() == 64 && body.iter().all(u8::is_ascii_graphic),
+                    UNCERTAIN
+                );
+                Ok((
+                    json!({"captured":true}),
+                    Some(SecretFields::from_strings(
+                        [("challenge".into(), std::str::from_utf8(body)?.to_owned())].into(),
+                    )),
+                ))
+            }
+            VerifyKey => {
+                #[derive(Deserialize)]
+                struct Key {
+                    id: i64,
+                    key_id: String,
+                    verified: bool,
+                }
+                ensure!(matches!(status, 200 | 201), UNCERTAIN);
+                let key: Key = serde_json::from_slice(body)?;
+                ensure!(
+                    key.id > 0 && key.key_id == t.name && key.verified,
+                    UNCERTAIN
+                );
+                Ok((json!({"id":key.id,"verified":true}), None))
+            }
+            CreateClient | UpdateClient => {
+                #[derive(Deserialize)]
+                struct Application {
+                    id: i64,
+                    name: String,
+                    confidential_client: bool,
+                    redirect_uris: Vec<String>,
+                    client_id: String,
+                    client_secret: String,
+                }
+                ensure!(
+                    status == if self.op == CreateClient { 201 } else { 200 },
+                    UNCERTAIN
+                );
+                let app: Application = serde_json::from_slice(body)?;
+                ensure!(
+                    app.id > 0
+                        && (self.op == CreateClient || app.id.to_string() == t.account)
+                        && app.name == t.name
+                        && app.confidential_client
+                        && app.redirect_uris == [t.endpoint.as_str()]
+                        && identifier(&app.client_id)
+                        && (1..=4096).contains(&app.client_secret.len())
+                        && app.client_secret.bytes().all(|b| b.is_ascii_graphic()),
+                    UNCERTAIN
+                );
+                Ok((
+                    json!({"id":app.id,"captured":true}),
+                    Some(SecretFields::from_strings(
+                        [
+                            ("clientId".into(), app.client_id),
+                            ("clientSecret".into(), app.client_secret),
+                        ]
+                        .into(),
+                    )),
+                ))
+            }
+            CheckClient => {
+                #[derive(Deserialize)]
+                struct Introspection {
+                    active: bool,
+                }
+                ensure!(
+                    status == 200 && !serde_json::from_slice::<Introspection>(body)?.active,
+                    UNCERTAIN
+                );
+                Ok((json!({"authenticated":true}), None))
+            }
             RegistrationToken | LegacyToken => {
                 #[derive(Deserialize)]
                 #[serde(deny_unknown_fields)]

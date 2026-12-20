@@ -67,6 +67,7 @@ message ProtectedTarget {
   uint32 limit = 8;
   string email = 9;
   string endpoint = 10;
+  string challenge = 11;
 }
 message ProtectedBinding {
   string id = 1;

@@ -321,6 +321,37 @@ impl Prepared {
         );
         Ok(())
     }
+    pub(super) fn introspect(&mut self, auth: &Resolved) -> Result<()> {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        use zeroize::Zeroizing;
+        ensure!(
+            auth.kind == "forgejoOAuthClient"
+                && self
+                    .request
+                    .url()
+                    .path()
+                    .ends_with("/login/oauth/introspect"),
+            "invalid OAuth client action"
+        );
+        let id = auth
+            .secrets
+            .get("clientId")
+            .ok_or_else(|| anyhow::anyhow!("missing client ID"))?;
+        let secret = auth
+            .secrets
+            .get("clientSecret")
+            .ok_or_else(|| anyhow::anyhow!("missing client secret"))?;
+        let raw = Zeroizing::new(format!("{id}:{secret}"));
+        let mut encoded = Zeroizing::new(String::from("Basic "));
+        STANDARD.encode_string(raw.as_bytes(), &mut encoded);
+        let mut value = header::HeaderValue::from_str(&encoded)?;
+        value.set_sensitive(true);
+        self.request
+            .headers_mut()
+            .insert(header::AUTHORIZATION, value);
+        Ok(())
+    }
+
     pub(super) fn enroll(&mut self) -> Result<()> {
         ensure!(
             self.request

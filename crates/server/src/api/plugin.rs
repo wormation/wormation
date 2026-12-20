@@ -554,6 +554,7 @@ impl PluginService for PluginApi {
                         limit: t.limit,
                         email: t.email,
                         endpoint: t.endpoint,
+                        challenge: t.challenge,
                     }),
                 })
             })
@@ -616,6 +617,7 @@ impl PluginService for PluginApi {
                     limit: t.limit,
                     email: t.email,
                     endpoint: t.endpoint,
+                    challenge: t.challenge,
                 },
             },
         )
