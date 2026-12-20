@@ -37,9 +37,10 @@ fn defaults(fields: &[Value], provided: Option<&Value>) -> Value {
         };
         let choice = provided.and_then(|p| p.get(key)).filter(|value| {
             (field["type"] == "boolean" && value.is_boolean())
-                || field["options"]
-                    .as_array()
-                    .is_some_and(|opts| opts.iter().any(|o| o["value"] == **value))
+                || field["options"].as_array().is_some_and(|opts| {
+                    opts.iter()
+                        .any(|o| o["value"] == **value && o["disabled"] != true)
+                })
         });
         if let Some(value) = choice
             .or_else(|| field.get("initial").filter(|v| !v.is_null()))
@@ -52,7 +53,10 @@ fn defaults(fields: &[Value], provided: Option<&Value>) -> Value {
 }
 
 pub fn build(node: &dyn Node, provided: Option<&Value>) -> Value {
-    let descriptor = node.descriptor();
+    let mut descriptor = node.descriptor();
+    if let Some(config) = provided {
+        wormation_plugin_host::choices::filter(&mut descriptor.config_schema, config);
+    }
     let fields = descriptor.config_schema["fields"]
         .as_array()
         .map(Vec::as_slice)
@@ -92,6 +96,26 @@ pub fn build(node: &dyn Node, provided: Option<&Value>) -> Value {
         "review_fields":review,"credentials":credentials,"inputs":inputs,"outputs":outputs,
         "operation":{"op":"add_node","id":"integration1","type":descriptor.kind,"config":config}
     })
+}
+
+#[test]
+fn narrow_operations_before_copying_a_starter_choice() {
+    let mut schema = json!({"fields":[
+        {"name":"resource","options":[{"value":"issues"},{"value":"pulls"}]},
+        {"name":"operation","dependsOn":"resource","default":"close",
+         "options":[{"value":"close","parents":["issues"]},{"value":"merge","parents":["pulls"]}]}
+    ]});
+    let provided = json!({"resource":"pulls","operation":"close"});
+    wormation_plugin_host::choices::filter(&mut schema, &provided);
+    let fields = schema["fields"].as_array().unwrap();
+    assert_eq!(
+        defaults(fields, Some(&provided)),
+        json!({"resource":"pulls"})
+    );
+    assert_eq!(
+        fields[1]["options"],
+        json!([{"value":"merge","parents":["pulls"]}])
+    );
 }
 
 #[test]

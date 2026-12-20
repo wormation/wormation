@@ -1,0 +1,9 @@
+id = "choices"
+version = "1.0.0"
+protocol = "0.3.0"
+kinds = ["fixture.choices"]
+hosts = ["choices.example"]
+
+[execution."fixture.choices"]
+automatic_retry = false
+requires = ["http", "dependent-choices"]

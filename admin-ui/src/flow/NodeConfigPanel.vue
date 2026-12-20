@@ -31,7 +31,7 @@ import DatabaseCatalogPicker from './fields/DatabaseCatalogPicker.vue'
 import DatabaseSelectField from './fields/DatabaseSelectField.vue'
 import DatabaseWriteField from './fields/DatabaseWriteField.vue'
 import CredentialPicker from '@/components/CredentialPicker.vue'
-import { type Config, type Field, editorFields, fields, inputPorts, isPlugin, isVisible, missingValue, needsPluginApproval, parameterExpression, setParameterExpression } from './schema'
+import { type Config, type Field, changeChoice, editorFields, fields, filteredField, inputPorts, isPlugin, isVisible, missingValue, needsPluginApproval, parameterExpression, setParameterExpression } from './schema'
 import { conversationSessionKey } from './workflowChat'
 
 const JavascriptField = defineAsyncComponent(() => import('./fields/JavascriptField.vue'))
@@ -71,6 +71,11 @@ const touched = ref(new Set<string>())
 watch([() => props.nodeId, () => props.nodeType?.type], () => touched.value.clear())
 
 function fieldError(field: Field) {
+  const selection = value(field.name)
+  if (plugin.value && (field.dependsOn || all.value.some(f => f.dependsOn === field.name))
+    && selection != null && !field.options?.some(o => !o.disabled && o.value === selection)) {
+    return `Saved ${field.label} is unavailable. Choose a valid option.`
+  }
   if (plugin.value && !props.readonly && touched.value.has(field.name) && missingValue(field, value(field.name), props.config)) {
     return `${field.label || field.name} is required.`
   }
@@ -101,13 +106,15 @@ const visible = computed(() => all.value
   .filter((f) => f.type !== 'subflowMapping' && isVisible(f, visibilityConfig.value, all.value))
   .map((field) => isMerge.value && field.name === 'branch'
     ? { ...field, options: field.options?.slice(0, inputPorts(props.nodeType, props.config).length) }
-    : field))
+    : plugin.value ? filteredField(field, props.config, all.value) : field))
 
 function value(name: string) {
   if (props.nodeType?.type === 'core.network' && name === 'port' && props.config.operation === 'tls') {
     return props.config.port ?? 443
   }
-  const configured = props.config[name] ?? all.value.find((f) => f.name === name)?.default
+  const spec = all.value.find(f => f.name === name)
+  if (spec?.dependsOn && props.config[name] === null) return undefined
+  const configured = props.config[name] ?? spec?.default
   if (isMerge.value && (name === 'inputCount' || name === 'combineInputCount' || name === 'branch')
     && (typeof configured === 'number' || (typeof configured === 'string' && /^\d+$/.test(configured)))) {
     return String(Number(configured))
@@ -137,6 +144,14 @@ const batchPreview = computed(() => {
 })
 
 function set(name: string, v: unknown) {
+  if (plugin.value && v !== value(name) && all.value.some(f => f.dependsOn === name || f.confirmationFor === name)) {
+    const next = changeChoice(all.value, props.config, name, v)
+    for (const field of all.value) {
+      if (field.dependsOn && next[field.name] === null) touched.value.add(field.name)
+    }
+    emit('update:config', next)
+    return
+  }
   if (loopV2.value && name === 'mode' && v !== value(name)) {
     emit('update:config', changeMode(props.config, v, source.value))
     return

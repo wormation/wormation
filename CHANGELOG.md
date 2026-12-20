@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Plugin forms can search choices locally and filter operations by resource.
+  The editor preserves shared inputs and asks for a new operation if the
+  current one no longer applies. MCP discovery supports the same filter.
 - Installed plugins can upload one input file as a named form part or a
   raw POST body. Review each format under **Manage capabilities**. Existing
   Google Drive uploads keep their current permission and wire format.

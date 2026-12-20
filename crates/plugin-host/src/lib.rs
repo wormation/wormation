@@ -23,6 +23,7 @@ use wormation_nodes::{
 };
 
 mod bindings;
+pub mod choices;
 pub mod cli;
 #[cfg(all(feature = "plugin-dev-links", debug_assertions))]
 pub mod dev;
@@ -229,6 +230,14 @@ impl Runtime {
             .into_iter()
             .map(validate_descriptor)
             .collect::<Result<Vec<_>>>()?;
+        for descriptor in &descriptors {
+            if choices::validate(&descriptor.config_schema)? {
+                let policy = policies
+                    .get_mut(descriptor.kind.as_ref())
+                    .context("dependent choices require protocol 0.3.0")?;
+                policy.requires.insert(choices::REQUIREMENT.into());
+            }
+        }
         let unique: HashSet<_> = descriptors
             .iter()
             .map(|descriptor| &descriptor.kind)
@@ -578,6 +587,13 @@ impl Node for ComponentNode {
         self.check_config(config)
     }
     fn check_config(&self, config: &Value) -> Result<(), String> {
+        if self
+            .policy
+            .as_ref()
+            .is_some_and(|p| p.requires.contains(choices::REQUIREMENT))
+        {
+            choices::check(&self.descriptor.config_schema, config)?;
+        }
         if self
             .policy
             .as_ref()

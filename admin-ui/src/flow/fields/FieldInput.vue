@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { AriaAttributes } from 'vue'
 import SimpleSelect from '@/components/SimpleSelect.vue'
+import SearchableSelect from './SearchableSelect.vue'
 import TimezoneSelect from '@/components/TimezoneSelect.vue'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
@@ -85,6 +86,16 @@ function setTimezone(value: string) {
     :disabled="readonly"
     :model-value="!!model"
     @update:model-value="model = $event"
+  />
+  <SearchableSelect
+    v-else-if="field.type === 'select' && field.searchable"
+    v-bind="control"
+    :id="inputId"
+    v-model="model"
+    :label="field.label"
+    :disabled="readonly"
+    :placeholder="field.placeholder"
+    :options="field.options ?? []"
   />
   <SimpleSelect
     v-else-if="field.type === 'select'"

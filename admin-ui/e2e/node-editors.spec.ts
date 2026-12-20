@@ -255,6 +255,64 @@ test('expanded plugin credential picker keeps its selection', async ({ page, bas
   }])
 })
 
+test('dependent plugin choices in the sidebar and expanded inspector', async ({ page, baseURL }) => {
+  const path = process.env.E2E_CHOICES_BUNDLE
+  test.skip(!path, 'Build the choice fixture and set E2E_CHOICES_BUNDLE')
+  if (!baseURL || !path) throw new Error('Missing fixture')
+  const transport = createTestTransport(baseURL)
+  const { token } = await createClient(AuthService, transport).login(account)
+  const caller = { headers: { Authorization: `Bearer ${token}` } }
+  const plugins = createClient(PluginService, transport)
+  const data: unknown = JSON.parse(readFileSync(path, 'utf8'))
+  if (!data || typeof data !== 'object' || !('manifest' in data) || !('component' in data)
+    || typeof data.component !== 'string') throw new Error('Invalid plugin bundle')
+  const { plugin } = await plugins.uploadPlugin({
+    manifestJson: JSON.stringify(data.manifest), component: Buffer.from(data.component, 'base64'),
+  }, caller)
+  const kind = plugin?.kinds[0]
+  if (!plugin || !kind) throw new Error('Missing plugin descriptor')
+  await plugins.setPluginActivation({
+    package: plugin.package, version: plugin.version, enabled: true, hosts: plugin.requestedHosts,
+  }, caller)
+  const config = { resource: 'issues', operation: 'listIssues', branch: 'feature/a' }
+  await expect(createClient(FlowService, transport).saveFlow({ flow: {
+    name: 'Invalid choices', nodes: [{ id: 'start', type: 'trigger.start', configJson: '{}' },
+      { id: 'edit', type: kind, configJson: JSON.stringify({ ...config, operation: 'listPulls' }) }],
+    edges: [{ from: 'start', to: 'edit' }],
+  } }, caller)).rejects.toThrow(/valid operation/)
+  const node = await open(page, baseURL, kind, 'Choice fixture', config)
+  const resource = page.locator('#edit-resource')
+  const operation = page.locator('#edit-operation')
+  await resource.press('Tab')
+  await expect(operation).toBeFocused()
+  await operation.press('Enter')
+  const search = page.getByLabel('Search Operation', { exact: true })
+  await search.fill('PR')
+  await expect(page.getByText('No matching options')).toBeVisible()
+  await search.press('Escape')
+  await expect(operation).toHaveText('List issues')
+  await resource.press('Enter')
+  const query = page.getByLabel('Search Resource', { exact: true })
+  await query.fill('pull')
+  await query.press('ArrowDown')
+  await query.press('Enter')
+  await expect(operation).toHaveText('Select…')
+  await expect(page.locator('#edit-branch')).toHaveValue('feature/a')
+  await page.getByRole('button', { name: 'Expand node details' }).press('Enter')
+  await operation.press('Enter')
+  await expect(search).toHaveValue('')
+  await search.fill('PR list')
+  await search.press('ArrowDown')
+  await search.press('Enter')
+  await expect(operation).toHaveText('List pull requests')
+  await page.getByRole('button', { name: 'Restore sidebar' }).click()
+  await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Save draft*', exact: true })).toBeHidden()
+  await page.reload()
+  await node.dblclick()
+  await expect(operation).toHaveText('List pull requests')
+})
+
 // Pass locally packed github.wormation-plugin and gitlab.wormation-plugin in one directory.
 for (const service of ['github', 'gitlab']) {
   test(`keyboard plugin form: ${service} list and create issues`, async ({ page, baseURL }) => {

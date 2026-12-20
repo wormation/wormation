@@ -77,6 +77,31 @@ To roll back a package, restore a previous workflow revision. Keep compatible
 workers and package versions for queued and suspended runs. A host downgrade
 requires restoring the consistent pre-activation backup.
 
+== Search plugin choices
+
+Open a searchable list in the sidebar or expanded node details. Type words
+from its label, stored value or aliases in any order. Search ignores case
+and works offline. Use the arrow keys and Enter to select a result or
+Escape to cancel. Closing the list resets the search.
+
+Choose *Resource* first. Changing it keeps compatible operations and shared
+inputs. If the operation clears, select one explicitly and review its inputs.
+Reopening a saved draft leaves unavailable selections in place for repair.
+For MCP, pass the resource in `describe_node_type.config` to see its operations.
+
+Plugin authors can set `searchable: true` on a select and supply up to eight
+`aliases` per option (64 UTF-8 bytes each). For dependent choices, declare
+the parent first and set `runtimeExpression: false` on both selects.
+Set `dependsOn: "resource"` on Operation and list the allowed resource
+values under `parents` on every option. Use `confirmationFor: "operation"`
+on a confirmation field to clear it when the operation changes. Always
+verify the specific action and confirmation in the guest before writing.
+
+Include `dependent-choices` in the kind's protocol 0.3.0 `requires` list.
+Upgrade the packer, verifier, server, workers and editor together. Older
+hosts reject the new requirement. Search alone can use a plain select
+in older editors. The server and worker check each dependent selection.
+
 == Review file transfers and notifications
 
 Open the installed version's permissions and review *Node permissions*.

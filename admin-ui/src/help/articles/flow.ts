@@ -8,6 +8,7 @@ export default {
       steps: [
         'Open the node. If it uses a connection, choose a saved credential at the top. Anonymous is available for optional connections. Administrators can use + to create a credential or the pencil to edit it.',
         'Choose a resource and operation when offered. Fill in the fields marked * and read the help below each control. Changing the operation can hide fields without clearing their values.',
+        'In a searchable list, type words in any order. Use the arrow keys and Enter to choose, or Escape to cancel. Search runs locally. If you change Resource, choose a new Operation when the old one no longer applies. Replace any unavailable saved selection before testing.',
         'For query parameters, add a row for each name and value. Keep repeated names in the order the service expects. Use Test this node to check the active fields. Testing can perform external actions.',
       ],
       paragraphs: ['If the selected credential is unavailable, choose a replacement or ask an administrator to review the plugin version’s access. Expanding node details keeps the same fields and connection.'],

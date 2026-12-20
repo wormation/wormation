@@ -4114,6 +4114,7 @@ impl Mcp {
             descriptor.inputs = node.input_ports(config);
             descriptor.outputs = node.output_ports(config);
             descriptor.credentials = node.credential_fields(config);
+            wormation_plugin_host::choices::filter(&mut descriptor.config_schema, config);
         }
         let mut output = serde_json::to_value(&descriptor).map_err(|_| {
             ErrorData::internal_error("node descriptor could not be serialized", None)

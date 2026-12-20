@@ -23,6 +23,7 @@ pub const ALLOWED: &[&str] = &[
     "paged-reads",
     "extended-pages",
     "random-hex",
+    crate::choices::REQUIREMENT,
 ];
 
 const UPLOAD: &str = "Use Upload package to install it as a tenant package";

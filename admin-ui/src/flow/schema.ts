@@ -33,6 +33,14 @@ export type FieldType =
   | 'databaseWrite'
   | 'databaseArguments'
 
+export type Choice = {
+  value: string
+  label: string
+  disabled?: boolean
+  parents?: string[]
+  aliases?: string[]
+}
+
 export type Field = {
   name: string
   label: string
@@ -48,7 +56,10 @@ export type Field = {
   expression?: boolean
   mapArrayPath?: boolean
   runtimeType?: RuntimeParameterType
-  options?: { value: string; label: string }[]
+  options?: Choice[]
+  searchable?: boolean
+  dependsOn?: string
+  confirmationFor?: string
   operators?: WorkflowOperator[]
   generators?: FakerGenerator[]
   maxFields?: number
@@ -141,6 +152,44 @@ export function needsPluginApproval(type?: NodeType) {
   }
 }
 
+export function searchChoices(options: Choice[], query: string) {
+  const words = query.trim().toLowerCase().split(/\s+/)
+  return options.filter(option => {
+    const text = [option.label, option.value, ...(option.aliases ?? [])].join(' ').toLowerCase()
+    return words.every(word => text.includes(word))
+  })
+}
+
+export function filteredField(field: Field, config: Config, all: Field[]): Field {
+  if (!field.dependsOn) return field
+  const parent = field.dependsOn in config ? config[field.dependsOn] : all.find(f => f.name === field.dependsOn)?.default
+  const options = field.options?.filter(o => typeof parent === 'string' && o.parents?.includes(parent))
+  return { ...field, options, required: true }
+}
+
+/** Call only for a deliberate user edit. A null selection suppresses defaults until repaired. */
+export function changeChoice(all: Field[], config: Config, name: string, value: unknown) {
+  let next = setParameterExpression({ ...config, [name]: value }, name)
+  const changed = new Set([name])
+  // Parents precede children in a validated descriptor.
+  for (const field of all) {
+    if (!field.dependsOn || !changed.has(field.dependsOn)) continue
+    const selected = field.name in next ? next[field.name] : field.default
+    const { options } = filteredField(field, next, all)
+    if (!options?.some(o => !o.disabled && o.value === selected)) {
+      next = setParameterExpression({ ...next, [field.name]: null }, field.name)
+      changed.add(field.name)
+    }
+  }
+  for (const field of all) {
+    if (field.confirmationFor && changed.has(field.confirmationFor)) {
+      next = setParameterExpression(next, field.name)
+      delete next[field.name]
+    }
+  }
+  return next
+}
+
 export function missingValue(field: Field, value: unknown, config: Config) {
   if (!field.required || parameterExpression(config, field.name) !== undefined) return false
   if (field.type === 'select' && field.options?.some(option => option.value === value)) return false
@@ -167,8 +216,9 @@ export function isVisible(field: Field, config: Config, all: Field[]): boolean {
       return Array.isArray(values) && values.includes(`${resource}.${String(operation)}`)
     }
     if (parameterExpression(config, other) !== undefined) return true
-    const def = all.find((f) => f.name === other)?.default
-    return Array.isArray(values) && values.includes(String(config[other] ?? def ?? ''))
+    const source = all.find(f => f.name === other)
+    if (source?.dependsOn && config[other] === null) return false
+    return Array.isArray(values) && values.includes(String(config[other] ?? source?.default ?? ''))
   })
 }
 
