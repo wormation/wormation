@@ -1,10 +1,13 @@
 id = "protected"
 version = "1.0.0"
 protocol = "0.3.0"
-kinds = ["test.exchange", "test.issue", "test.runner", "test.secret", "test.verify"]
+kinds = ["test.declare", "test.exchange", "test.issue", "test.runner", "test.secret", "test.verify"]
 hosts = ["exchange.example", "git.example"]
 http_credential = true
 
+[execution."test.declare"]
+automatic_retry = false
+requires = ["http", "required-http-credential", "protected-consume"]
 [execution."test.exchange"]
 automatic_retry = false
 requires = ["http", "required-http-credential", "protected-input", "protected-capture"]

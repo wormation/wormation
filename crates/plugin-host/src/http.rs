@@ -30,6 +30,13 @@ pub struct Network {
     body_limit: usize,
 }
 
+pub(super) struct Prepared {
+    client: Client,
+    request: reqwest::Request,
+    encoded: Option<zeroize::Zeroizing<String>>,
+    new_upload: bool,
+}
+
 impl Network {
     pub fn new(options: HttpOptions) -> Self {
         let client = options.authenticated_client();
@@ -84,6 +91,17 @@ impl Network {
         credential: Option<&Resolved>,
         upload: Option<super::transfer::Upload>,
     ) -> Result<(reqwest::Response, Option<zeroize::Zeroizing<String>>), String> {
+        Self::dispatch(self.prepare(hosts, request, credential, upload)?).await
+    }
+
+    /// Validate the complete request before committing a protected dispatch intent.
+    pub(super) fn prepare(
+        &self,
+        hosts: &HashSet<String>,
+        request: HttpRequest,
+        credential: Option<&Resolved>,
+        upload: Option<super::transfer::Upload>,
+    ) -> Result<Prepared, String> {
         let url = Url::parse(&request.url).map_err(|_| "invalid plugin HTTP URL")?;
         let host = url.host_str().ok_or("plugin HTTP URL needs a host")?;
         let approved = if self.tenant_scoped {
@@ -173,6 +191,25 @@ impl Network {
         let encoded = credential
             .map(|credential| apply_http_credential(&mut request, credential))
             .transpose()?;
+        Ok(Prepared {
+            client: client.clone(),
+            request,
+            encoded,
+            new_upload,
+        })
+    }
+
+    pub(super) async fn dispatch(
+        Prepared {
+            client,
+            request,
+            encoded,
+            new_upload,
+        }: Prepared,
+    ) -> Result<(reqwest::Response, Option<zeroize::Zeroizing<String>>), String> {
+        let client = &client;
+        #[cfg(test)]
+        let mut request = request;
         // The private pilot uses a short-lived CA, never the system trust
         // store. Keep the production destination and range checks above.
         #[cfg(test)]
@@ -255,6 +292,34 @@ impl Network {
             headers,
             body,
         })
+    }
+}
+
+impl Prepared {
+    pub(super) fn runner(&mut self, auth: &Resolved) -> Result<()> {
+        ensure!(
+            auth.kind == "forgejoRunner"
+                && self
+                    .request
+                    .url()
+                    .path()
+                    .ends_with("/api/actions/runner.v1.RunnerService/Declare"),
+            "invalid runner action"
+        );
+        for (field, header) in [("uuid", "x-runner-uuid"), ("token", "x-runner-token")] {
+            let mut value = header::HeaderValue::from_str(
+                auth.secrets
+                    .get(field)
+                    .ok_or_else(|| anyhow::anyhow!("missing runner field"))?,
+            )?;
+            value.set_sensitive(true);
+            self.request.headers_mut().insert(header, value);
+        }
+        self.request.headers_mut().insert(
+            "connect-protocol-version",
+            header::HeaderValue::from_static("1"),
+        );
+        Ok(())
     }
 }
 

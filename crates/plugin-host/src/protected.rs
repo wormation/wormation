@@ -25,6 +25,7 @@ pub enum Action {
     UpdateRepoSecret,
     UserCreateToken,
     RegisterRepoRunner,
+    DeclareRepoRunner,
     VerifyToken,
     Exchange,
 }
@@ -46,11 +47,18 @@ impl Action {
     fn auth(self) -> &'static str {
         match self {
             Self::UserCreateToken | Self::Exchange => "httpBasic",
+            Self::DeclareRepoRunner => "forgejoRunner",
             _ => "forgejoApi",
         }
     }
     pub(super) fn fields(self) -> &'static [CredentialField] {
-        if self.auth() == "httpBasic" {
+        if self == Self::DeclareRepoRunner {
+            &[CredentialField {
+                field: "credential",
+                types: &["forgejoRunner"],
+                required: true,
+            }]
+        } else if self.auth() == "httpBasic" {
             &[CredentialField {
                 field: "credential",
                 types: &["httpBasic"],
@@ -71,7 +79,7 @@ impl Action {
         if self.capture() {
             requires.insert(CAPTURE.into());
         }
-        if self == Self::VerifyToken {
+        if matches!(self, Self::VerifyToken | Self::DeclareRepoRunner) {
             requires.insert(CONSUME.into());
         }
     }
@@ -127,7 +135,7 @@ impl Target {
         }
         if matches!(
             action,
-            Action::UpdateRepoSecret | Action::RegisterRepoRunner
+            Action::UpdateRepoSecret | Action::RegisterRepoRunner | Action::DeclareRepoRunner
         ) {
             ensure!(identifier(&self.owner) && identifier(&self.repo), DENIED);
         } else {
@@ -153,6 +161,20 @@ impl Target {
             Action::RegisterRepoRunner => {
                 ensure!(identifier(name), DENIED);
                 ("POST", format!("{repo}/runners"), json!({"name":name}))
+            }
+            Action::DeclareRepoRunner => {
+                ensure!(
+                    meta.get("owner") == Some(&self.owner)
+                        && meta.get("repo") == Some(&self.repo)
+                        && meta.get("name") == Some(name)
+                        && identifier(name),
+                    DENIED
+                );
+                (
+                    "POST",
+                    format!("{base}/api/actions/runner.v1.RunnerService/Declare"),
+                    json!({"version":"wormation","labels":[]}),
+                )
             }
             Action::UserCreateToken => {
                 ensure!(
@@ -227,8 +249,11 @@ pub async fn approve(pool: &PgPool, tenant: Uuid, actor: Uuid, review: Review) -
     .context(DENIED)?;
     ensure!(meta.kind == action.auth(), DENIED);
     let request = review.target.request(action, &meta.public_meta)?;
-    let dest = PublicMeta::from([("baseUrl".to_owned(), review.target.base_url.clone())]);
+    let mut dest = PublicMeta::from([("baseUrl".to_owned(), review.target.base_url.clone())]);
     let kind = if action == Action::RegisterRepoRunner {
+        dest.insert("owner".into(), review.target.owner.clone());
+        dest.insert("repo".into(), review.target.repo.clone());
+        dest.insert("name".into(), review.target.name.clone());
         "forgejoRunner"
     } else {
         "forgejoApi"
@@ -326,6 +351,7 @@ pub(super) fn references(binding: &Binding) -> Vec<Reference> {
 #[derive(Deserialize)]
 struct Issued {
     id: i64,
+    uuid: Option<String>,
     token: Option<String>,
     sha1: Option<String>,
 }
@@ -335,7 +361,7 @@ fn project(
     status: u16,
     body: &[u8],
     target: &Target,
-) -> Result<(Value, Option<String>)> {
+) -> Result<(Value, Option<SecretFields>)> {
     if action == Action::UpdateRepoSecret {
         ensure!(matches!(status, 201 | 204) && body.is_empty(), UNCERTAIN);
         return Ok((json!({"status":status,"target":target.name}), None));
@@ -361,7 +387,34 @@ fn project(
         (1..=4096).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_graphic()),
         UNCERTAIN
     );
-    Ok((json!({"id":data.id,"captured":true}), Some(token)))
+    let mut fields = std::collections::BTreeMap::from([("token".into(), token)]);
+    if action == Action::RegisterRepoRunner {
+        let uuid = data.uuid.context(UNCERTAIN)?;
+        ensure!(uuid.parse::<Uuid>()?.to_string() == uuid, UNCERTAIN);
+        fields.insert("uuid".into(), uuid);
+    }
+    Ok((
+        json!({"id":data.id,"captured":true}),
+        Some(SecretFields::from_strings(fields)),
+    ))
+}
+
+fn declared(status: u16, body: &[u8], auth: &SecretFields) -> Result<Value> {
+    #[derive(Deserialize)]
+    struct Response {
+        runner: Runner,
+    }
+    #[derive(Deserialize)]
+    struct Runner {
+        uuid: String,
+        id: String,
+    }
+    ensure!(status == 200, UNCERTAIN);
+    let runner = serde_json::from_slice::<Response>(body)?.runner;
+    ensure!(auth.get("uuid") == Some(&runner.uuid), UNCERTAIN);
+    let id = runner.id.parse::<i64>()?;
+    ensure!(id > 0, UNCERTAIN);
+    Ok(json!({"id":id,"declared":true}))
 }
 
 pub(super) async fn dispatch(
@@ -487,10 +540,16 @@ pub(super) async fn dispatch(
     };
     let network = Network::scoped(ranges);
     let allowed = HashSet::from([request.host.clone()]);
+    let runner = action == Action::DeclareRepoRunner;
+    let mut prepared = network
+        .prepare(&allowed, req, (!runner).then_some(&auth), None)
+        .map_err(anyhow::Error::msg)?;
+    if runner {
+        prepared.runner(&auth)?;
+    }
     dispatch.begin(pool).await?;
     let result = async {
-        let (mut response, _) = network
-            .send(&allowed, req, Some(&auth), None)
+        let (mut response, _) = Network::dispatch(prepared)
             .await
             .map_err(anyhow::Error::msg)?;
         ensure!(
@@ -506,10 +565,13 @@ pub(super) async fn dispatch(
             );
             bytes.extend_from_slice(&chunk);
         }
-        let (receipt, token) = project(action, status, &bytes, &target)?;
-        let sealed = if let Some(token) = token {
+        let (receipt, fields) = if runner {
+            (declared(status, &bytes, &auth.secrets)?, None)
+        } else {
+            project(action, status, &bytes, &target)?
+        };
+        let sealed = if let Some(fields) = fields {
             let key = key.context(UNCERTAIN)?;
-            let fields = SecretFields::from_strings([("token".into(), token)].into());
             Some((
                 key.id(),
                 key.seal_fields(

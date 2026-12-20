@@ -5,6 +5,7 @@ struct Protected;
 impl api::exports::wormation::node::node::Guest for Protected {
     fn descriptors() -> Vec<Descriptor> {
         [
+            ("declare", "declareRepoRunner"),
             ("exchange", "exchange"),
             ("issue", "userCreateToken"),
             ("runner", "registerRepoRunner"),
@@ -40,6 +41,11 @@ impl api::exports::wormation::node::node::Guest for Protected {
         let name = config["name"].as_str().unwrap();
         let root = config["baseUrl"].as_str().unwrap();
         let (method, path, body) = match kind.as_str() {
+            "test.declare" => (
+                "POST",
+                "/api/actions/runner.v1.RunnerService/Declare".into(),
+                Some(json!({"version":"wormation","labels":[]})),
+            ),
             "test.secret" => (
                 "PUT",
                 format!("/api/v1/repos/team/tools/actions/secrets/{name}"),

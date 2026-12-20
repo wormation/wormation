@@ -49,6 +49,16 @@ def build():
         if text.count(MARKER) != 1:
             raise RuntimeError("Review the current HTTP transport before running fixtures")
         http.write_text(text.replace(MARKER, TRANSPORT))
+        managed = work / "crates/worker/src/managed.rs"
+        text = managed.read_text()
+        marker = """    let mut r = request
+        .timeout(std::time::Duration::from_secs(8))
+        .send()"""
+        if text.count(marker) != 1:
+            raise RuntimeError("Review the managed secret provider transport")
+        managed.write_text(text.replace(marker, """    let (client, request) = request
+        .timeout(std::time::Duration::from_secs(8)).build_split();
+    let mut r = wormation_observability::http_client::execute(&client, request.unwrap(), false)"""))
         oauth = work / "crates/credentials/src/oauth.rs"
         text = oauth.read_text()
         marker = "let mut response = request.send().await.map_err(|_| Error::Transport)?;"

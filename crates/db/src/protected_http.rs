@@ -112,7 +112,9 @@ pub async fn approve(
         WHERE tenant_id=$1 AND id=$2 AND type=$3 AND public_meta=$4
         AND (protected_only OR NOT EXISTS (SELECT FROM flow_credentials WHERE tenant_id=$1 AND credential_id=$2))
         AND NOT EXISTS (SELECT FROM plugin_http_bindings WHERE tenant_id=$1 AND destination=$2
-                          AND (state <> 'filled' OR $5 <> 'verifyToken'))")
+                          AND (state <> 'filled' OR $5 NOT IN ('verifyToken','declareRepoRunner')))
+        AND ($5 <> 'declareRepoRunner' OR EXISTS (SELECT FROM plugin_http_bindings WHERE tenant_id=$1
+            AND destination=$2 AND state='filled' AND action='registerRepoRunner'))")
         .bind(tenant).bind(b.auth).bind(approval.auth_type).bind(Json(approval.auth_public)).bind(&b.action)
         .execute(&mut *tx).await?;
     if auth.rows_affected() != 1 {

@@ -69,7 +69,17 @@ def probe(container):
     runner, headers = call("POST", route + "/runners", {"name": "probe"}, {201})
     assert "token" not in headers and type(runner.get("id")) is int
     assert isinstance(runner["token"], str) and runner["token"] and token != runner["token"]
-    print("JSON-only token locations and scoped token consumption verified")
+    # Declare a newly created runner without claiming a task or installing it.
+    declare = urllib.request.Request(
+        root.removesuffix("/v1") + "/actions/runner.v1.RunnerService/Declare",
+        headers={"X-Runner-UUID": runner["uuid"], "X-Runner-Token": runner["token"],
+                 "Content-Type": "application/json", "Connect-Protocol-Version": "1"},
+        data=b'{"version":"wormation","labels":[]}')
+    with client.open(declare, timeout=10) as response:
+        assert response.status == 200
+        declared = json.load(response)["runner"]
+        assert declared["id"] == str(runner["id"]) and declared["uuid"] == runner["uuid"]
+    print("JSON-only token locations, scoped token consumption and runner declaration verified")
 
 
 if __name__ == "__main__":
