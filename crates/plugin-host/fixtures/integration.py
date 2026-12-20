@@ -194,8 +194,9 @@ def check_second_version(call, bundle, activation, flow_id):
     """Install a fixture-only next version; existing nodes must retain the first pin."""
     data = json.loads(bundle.read_bytes())
     manifest = data["manifest"]
-    assert manifest["version"] == "0.1.0"
-    manifest["version"] = "0.1.1"
+    assert manifest["version"] == activation["version"]
+    prefix, patch = manifest["version"].rsplit(".", 1)
+    manifest["version"] = f"{prefix}.{int(patch) + 1}"
     manifest.pop("signature", None)
     before = call("FlowService/GetFlow", id=flow_id)["flow"]
     second = call("PluginService/UploadPlugin", manifestJson=json.dumps(manifest),
