@@ -2,13 +2,15 @@ import { readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { createClient } from '@connectrpc/connect'
+import { create, toBinary } from '@bufbuild/protobuf'
+import { grpcSuccess } from './grpc'
 import { createTestTransport } from './transport'
 import { expect, test, type Page } from '@playwright/test'
 import { presets } from '../src/appearance/presets'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
 import { FlowService } from '../src/gen/wormation/v1/flow_pb'
-import { PluginService } from '../src/gen/wormation/v1/plugin_pb'
+import { LookupPluginChoicesResponseSchema, PluginService } from '../src/gen/wormation/v1/plugin_pb'
 import { DataSide, RunService } from '../src/gen/wormation/v1/run_pb'
 import { ColorSchemeMode, SystemService } from '../src/gen/wormation/v1/system_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
@@ -348,9 +350,17 @@ test('dependent plugin choices in the sidebar and expanded inspector', async ({ 
   const kind = plugin?.kinds[0]
   if (!plugin || !kind) throw new Error('Missing plugin descriptor')
   await plugins.setPluginActivation({
-    package: plugin.package, version: plugin.version, enabled: true, hosts: plugin.requestedHosts,
+    package: plugin.package, version: plugin.version, installation: plugin.installation,
+    enabled: true, hosts: plugin.requestedHosts, allowCredential: true,
+    operations: [{ kind, operation: 'forgejo-api', approved: true }],
   }, caller)
-  const config = { resource: 'issues', operation: 'listIssues', branch: 'feature/a' }
+  const { credential } = await createClient(CredentialService, transport).createCredential({
+    name: 'Choice account', type: 'forgejoApi', fields: { baseUrl: 'https://choices.example/sub', token: 'browser-choice' },
+  }, caller)
+  if (!credential) throw new Error('Missing fixture account')
+  const config = { resource: 'issues', operation: 'listIssues', repo: 'team/tools', branch: 'feature/a', credential: credential.id }
+  let requests = 0
+  page.on('request', request => { if (request.url().endsWith('/LookupPluginChoices')) requests++ })
   await expect(createClient(FlowService, transport).saveFlow({ flow: {
     name: 'Invalid choices', nodes: [{ id: 'start', type: 'trigger.start', configJson: '{}' },
       { id: 'edit', type: kind, configJson: JSON.stringify({ ...config, operation: 'listPulls' }) }],
@@ -381,12 +391,45 @@ test('dependent plugin choices in the sidebar and expanded inspector', async ({ 
   await search.press('ArrowDown')
   await search.press('Enter')
   await expect(operation).toHaveText('List pull requests')
+  expect(requests).toBe(0)
+  const lookup = page.getByRole('button', { name: 'Look up Branch', exact: true })
+  await lookup.click()
+  await expect(page.getByRole('alert').filter({ hasText: 'lookup approval' })).toBeVisible()
+  await page.locator('#edit-branch').fill('manual')
+  await page.locator('#edit-repo').fill('team/other')
+  await expect(page.locator('#edit-branch')).toHaveValue('manual')
+  await expect(page.getByText('Check this value against the new selection.')).toBeVisible()
   await page.getByRole('button', { name: 'Restore sidebar' }).click()
+  // Keep the worker's network isolated. Exercise delayed browser replies and
+  // paging here; choices.py checks the real worker and authorization paths.
+  let release: () => void = () => {}
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let pageNumber = 0
+  await page.route('**/LookupPluginChoices', async route => {
+    const index = ++pageNumber
+    if (index === 1) await gate
+    const value = index === 1 ? 'stale' : index === 2 ? 'main' : 'feature/b'
+    const response = create(LookupPluginChoicesResponseSchema, {
+      choices: [{ value, label: value }], continuation: index === 2 ? 'next' : '',
+    })
+    await grpcSuccess(route, toBinary(LookupPluginChoicesResponseSchema, response))
+  })
+  await lookup.click()
+  await expect.poll(() => pageNumber).toBe(1)
+  await page.locator('#edit-repo').fill('team/tools')
+  release()
+  await lookup.click()
+  await page.getByRole('button', { name: 'Next page' }).click()
+  await expect(page.getByRole('button', { name: 'stale' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'feature/b' }).click()
+  await expect(page.locator('#edit-branch')).toHaveValue('feature/b')
   await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Save draft*', exact: true })).toBeHidden()
   await page.reload()
   await node.dblclick()
   await expect(operation).toHaveText('List pull requests')
+  await expect(page.locator('#edit-branch')).toHaveValue('feature/b')
+  expect(requests).toBe(4)
 })
 
 // Pass locally packed github.wormation-plugin and gitlab.wormation-plugin in one directory.

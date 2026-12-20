@@ -3,6 +3,11 @@ import type { GuideArticle } from '../topics'
 export default {
   intro: 'Install and manage versioned WASM packages that add node types to the current tenant.',
   sections: [
+    { title: 'Choose a value from a service', steps: [
+      'Under Manage capabilities, review the lookup route, returned fields, host and credential access. Approve only the lookups needed for this version.',
+      'In a saved flow, choose a connection and select Look up beside a field. For branches and labels, enter a repository such as team/tools first. Search filters the current page for those fields.',
+      'Choose a result, request the next page or enter a value manually. Review the value after changing connections or repositories. An expression can stay mapped while lookup is unavailable.',
+    ] },
     { title: 'Approve a protected HTTP action', steps: [
       'Under Manage capabilities, approve the exact host, connection and requested operations. Use a dedicated account. After approval, ordinary nodes and connection tests cannot use that account.',
       'Open Protected HTTP bindings. Choose the action and connection. For a secret update, select a separate Protected request value. Check the service root, repository, account, scopes and name before approving. Issuance reserves a fresh destination.',

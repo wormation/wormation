@@ -102,6 +102,39 @@ Upgrade the packer, verifier, server, workers and editor together. Older
 hosts reject the new requirement. Search alone can use a plain select
 in older editors. The server and worker check each dependent selection.
 
+== Look up a value with a saved connection
+
+Choose a saved connection and open *Look up* beside a text field. For a
+branch or label, enter a literal repository such as `team/tools` first.
+Search or choose *Next page*, then select the value to store. Verify values
+after a connection or repository change. You can always type a value or
+keep an existing mapping. Opening a draft, validating it and executing
+the node never request choices.
+
+Administrators review each GET and the fields it returns in *Manage
+capabilities*. Approve the host and credential separately. A Forgejo API
+connection supplies its installation root, including the subpath. The
+`repositories` profile searches `repos/search` for `data[].full_name`;
+`branches`, `labels` and `labelIds` read a repository's branch names, label
+names or decimal IDs. Branch and label searches filter the current page.
+The `projects` example uses an origin-bound HTTP Bearer connection and
+reads `values[].name` and `id` from `/api/projects`. Only use that profile
+with a service implementing this contract.
+
+Authors set `lookup` on a string field and `lookupParent` to the earlier
+repository field for dependent lookups. Declare the exact requirement,
+for example `lookup:branches:branch:repo`, in the protocol 0.3.0 policy.
+Revoking the lookup preserves manual input and ordinary execution.
+
+For MCP, authorize `lookup_plugin_choices` on the connection with
+`flows:write` and `credentials:read`. Use a personal account. Pass
+`flow_id`, the complete installed `kind`, `field`, `credential_id` and,
+when required, `parents` such as `{"repo":"team/tools"}`. Repeat with
+the same filters and returned `continuation` within two minutes. Each
+action allows one GET, up to 10 seconds, 2 MiB upstream, 25 choices and
+32 KiB of results. Search is limited to 256 UTF-8 bytes. Each user may
+have two requests in flight per tenant and 30 requests per minute.
+
 == Approve a protected HTTP request
 
 Use this feature for an installed node that sends a stored secret or receives

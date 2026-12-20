@@ -24,20 +24,43 @@ impl api::exports::wormation::node::node::Guest for Choices {
             .depends_on("resource")
             .required(true)
             .render(),
-            Field::identifier("branch", "Branch").render(),
+            Field::identifier("repo", "Repository")
+                .lookup("repositories", None)
+                .render(),
+            Field::identifier("branch", "Branch")
+                .lookup("branches", Some("repo"))
+                .render(),
+            Field::text("label", "Label")
+                .lookup("labels", Some("repo"))
+                .render(),
+            Field::text("labelId", "Label ID")
+                .lookup("labelIds", Some("repo"))
+                .render(),
         ];
         vec![Descriptor {
             kind: "fixture.choices".into(),
             display_name: "Choice fixture".into(),
             category: "Examples".into(),
-            description: "Test local search".into(),
+            description: "Test local search and authorized field choices".into(),
             icon: "list".into(),
             inputs: vec!["main".into()],
             outputs: vec!["main".into()],
             dynamic_outputs: false,
             automatic_retry: false,
             requires: vec![Capability::Http],
-            config_schema: schema(json!({"fields": fields})).unwrap().to_string(),
+            config_schema: schema(json!({"fields": fields,"requiredHttpCredential":true,"forgeCredential":"forgejoApi"})).unwrap().to_string(),
+        }, Descriptor {
+            kind: "fixture.projects".into(),
+            display_name: "Project fixture".into(),
+            category: "Examples".into(),
+            description: "Select a project ID".into(),
+            icon: "list".into(),
+            inputs: vec!["main".into()],
+            outputs: vec!["main".into()],
+            dynamic_outputs: false,
+            automatic_retry: false,
+            requires: vec![Capability::Http],
+            config_schema: schema(json!({"fields":[Field::identifier("project","Project").lookup("projects",None).render()]})).unwrap().to_string(),
         }]
     }
 
@@ -45,7 +68,10 @@ impl api::exports::wormation::node::node::Guest for Choices {
         vec!["main".into()]
     }
 
-    fn execute(_: String, ctx: Context) -> Result<NodeResult, NodeError> {
+    fn execute(kind: String, ctx: Context) -> Result<NodeResult, NodeError> {
+        if kind == "fixture.projects" {
+            return Ok(NodeResult::Output(vec![]));
+        }
         let config: Value = serde_json::from_str(&ctx.config).unwrap();
         let action = config["operation"].as_str().unwrap();
         let branch = config["branch"].as_str().unwrap();
@@ -58,7 +84,7 @@ impl api::exports::wormation::node::node::Guest for Choices {
         let response = host::http_fetch(&host::HttpRequest {
             method: "GET".into(),
             url: format!(
-                "https://choices.example/{action}?branch={}",
+                "https://choices.example/sub/api/v1/{action}?branch={}",
                 branch.replace('/', "%2F")
             ),
             headers: vec![],

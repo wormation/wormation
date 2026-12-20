@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Installed plugin fields can offer optional repository, branch, label and
+  project choices through separately approved worker lookups in the editor and MCP.
 - Administrators can bind a protected HTTP action to a dedicated connection,
   an exact target and an approved secret or single-use token destination.
   Flows receive a public receipt. Uncertain writes require reconciliation.

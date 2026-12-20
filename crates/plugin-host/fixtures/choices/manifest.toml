@@ -1,9 +1,14 @@
 id = "choices"
 version = "1.0.0"
 protocol = "0.3.0"
-kinds = ["fixture.choices"]
-hosts = ["choices.example"]
+kinds = ["fixture.choices", "fixture.projects"]
+hosts = ["choices.example", "projects.example"]
+http_credential = true
 
 [execution."fixture.choices"]
 automatic_retry = false
-requires = ["http", "dependent-choices"]
+requires = ["http", "required-http-credential", "forgejo-api", "dependent-choices", "lookup:repositories:repo", "lookup:branches:branch:repo", "lookup:labels:label:repo", "lookup:labelIds:labelId:repo"]
+
+[execution."fixture.projects"]
+automatic_retry = false
+requires = ["http", "lookup:projects:project"]

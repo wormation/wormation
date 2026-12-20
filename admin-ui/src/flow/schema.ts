@@ -59,6 +59,8 @@ export type Field = {
   runtimeType?: RuntimeParameterType
   options?: Choice[]
   searchable?: boolean
+  lookup?: string
+  lookupParent?: string
   dependsOn?: string
   confirmationFor?: string
   operators?: WorkflowOperator[]

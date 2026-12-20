@@ -33,6 +33,7 @@ import DatabaseWriteField from './fields/DatabaseWriteField.vue'
 import CredentialPicker from '@/components/CredentialPicker.vue'
 import { type Config, type Field, changeChoice, editorFields, fields, filteredField, inputPorts, isPlugin, isVisible, missingValue, needsPluginApproval, parameterExpression, setParameterExpression } from './schema'
 import { conversationSessionKey } from './workflowChat'
+import PluginChoices from './fields/PluginChoices.vue'
 
 const JavascriptField = defineAsyncComponent(() => import('./fields/JavascriptField.vue'))
 const SqlField = defineAsyncComponent(() => import('./fields/SqlField.vue'))
@@ -796,6 +797,16 @@ function applyExpanded() {
               Use inline loop instead
             </Button>
           </div>
+          <PluginChoices
+            v-if="!readonly && nodeType?.type.startsWith('tenantpkg.') && field.type === 'string' && field.lookup"
+            :key="`${nodeId}:${field.name}`"
+            :flow-id="context?.flowId ?? ''"
+            :kind="nodeType.type"
+            :field="field"
+            :config="config"
+            :revision="credentialRevision"
+            @pick="set(field.name, $event)"
+          />
           <p
             v-if="nodeType?.type === 'core.executeFlow' && field.name === 'mode' && config.mode === 'perItem'"
             class="text-xs text-muted-foreground"
