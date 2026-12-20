@@ -804,6 +804,7 @@ function applyExpanded() {
             :kind="nodeType.type"
             :field="field"
             :config="config"
+            :parent-visible="!field.lookupParent || visible.some(candidate => candidate.name === field.lookupParent)"
             :revision="credentialRevision"
             @pick="set(field.name, $event)"
           />

@@ -225,6 +225,120 @@ fn fields(schema: &Value) -> BTreeMap<&str, &Value> {
         .collect()
 }
 
+/// Draft-only conversion of the six legacy Forgejo keys. Never change a
+/// published definition, an existing selection, or the user's retry policy.
+fn forgejo_draft(
+    config: &mut Value,
+    legacy_envelope: bool,
+    retry: bool,
+    diagnostic: &mut Diagnostic,
+) {
+    let Some(fields) = config.as_object_mut() else {
+        return;
+    };
+    let op = fields
+        .get("operation")
+        .map_or("issues", |v| v.as_str().unwrap_or(""));
+    let resource = match op {
+        "issues" | "createIssue" => "issues",
+        "repository" => "repositories",
+        "file" => "code",
+        "pullRequests" | "pullRequest" => "pulls",
+        _ => return,
+    };
+    let create = op == "createIssue";
+    let download = op == "file";
+    if retry {
+        diagnostic
+            .reasons
+            .push("Remove the automatic retry setting and review downstream writes".into());
+    }
+    if let Some(pairs) = fields.get("query").and_then(Value::as_array) {
+        let allowed: &[&str] = match op {
+            "issues" => &[
+                "state",
+                "labels",
+                "q",
+                "type",
+                "milestones",
+                "since",
+                "before",
+                "created_by",
+                "assigned_by",
+                "mentioned_by",
+                "page",
+                "limit",
+                "sort",
+            ],
+            "pullRequests" => &[
+                "state",
+                "sort",
+                "milestone",
+                "labels",
+                "poster",
+                "base",
+                "head",
+                "page",
+                "limit",
+            ],
+            _ => &[],
+        };
+        if pairs.iter().any(|pair| {
+            pair["name"]
+                .as_str()
+                .is_none_or(|key| !allowed.contains(&key))
+        }) {
+            diagnostic
+                .reasons
+                .push("Review unsupported or dynamic query names before upgrading Forgejo".into());
+        }
+    }
+    fields.entry("resource").or_insert(json!(resource));
+    if legacy_envelope && !download {
+        fields.entry("useRawData").or_insert(json!(true));
+    }
+    if create && fields.contains_key("body") {
+        fields.entry("payloadMode").or_insert(json!("json"));
+    }
+    diagnostic
+        .changes
+        .push("Review the Forgejo resource, item counts and fields before publishing".into());
+}
+
+#[test]
+fn legacy_forgejo_review_preserves_drafts_and_flags_unsafe_settings() {
+    for (op, resource) in [
+        ("issues", "issues"),
+        ("createIssue", "issues"),
+        ("pullRequests", "pulls"),
+        ("pullRequest", "pulls"),
+        ("repository", "repositories"),
+        ("file", "code"),
+    ] {
+        let mut d = Diagnostic {
+            node_id: "n".into(),
+            status: String::new(),
+            changes: vec![],
+            reasons: vec![],
+        };
+        let mut config = json!({"operation":op,"body":"{{ $json.payload }}","owner":"team","repository":"tools","number":"42"});
+        let original = config.clone();
+        forgejo_draft(&mut config, true, false, &mut d);
+        assert_eq!(config["resource"], resource);
+        assert_eq!(config["payloadMode"] == "json", op == "createIssue");
+        assert_eq!(config["useRawData"] == true, op != "file");
+        assert!(d.reasons.is_empty());
+        for (key, value) in original.as_object().unwrap() {
+            assert_eq!(config[key], *value)
+        }
+        let mut bad = json!({"query":[{"name":"sudo","value":"x"}]});
+        forgejo_draft(&mut bad, false, true, &mut d);
+        assert_eq!(bad["resource"], "issues");
+        assert!(bad.get("useRawData").is_none());
+        assert_eq!(d.reasons.len(), 2);
+    }
+}
+
 fn compare(old: &Value, new: &Value, config: &Value, d: &mut Diagnostic) {
     let before = fields(old);
     let after = fields(new);
@@ -534,6 +648,20 @@ pub async fn review(
         if let Some(config) = choice.config {
             node.config = config;
         }
+        if source.package == "forgejo"
+            && target.package == "forgejo"
+            && matches!(source.version.as_str(), "0.1.0" | "0.2.0")
+            && target.version == "1.0.0"
+            && guest(source, &choice.source) == Some("forgejo.repository")
+            && guest(target, &choice.target) == Some("forgejo.repository")
+        {
+            forgejo_draft(
+                &mut node.config,
+                source.version == "0.1.0",
+                node.settings.retry.is_some(),
+                &mut d,
+            );
+        }
         compare(&old.config_schema, &new.config_schema, &node.config, &mut d);
         d.status = if d.reasons.is_empty() {
             "Ready"
@@ -547,7 +675,9 @@ pub async fn review(
         let grants = target.operation_grants.get(&node.kind);
         if let Some(requested) = target.operation_requests.get(&node.kind) {
             for operation in requested {
-                if operation != "http-alternative" && !grants.is_some_and(|g| g.contains(operation))
+                if operation != "http-alternative"
+                    && !operation.starts_with("lookup:")
+                    && !grants.is_some_and(|g| g.contains(operation))
                 {
                     d.status = "Blocked".into();
                     d.reasons

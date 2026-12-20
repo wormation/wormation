@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Forgejo draft upgrades infer the resource for legacy operations and preserve
+  existing JSON bodies. Review flags unsupported query names and retry settings.
 - Installed plugin fields can offer optional repository, branch, label and
   project choices through separately approved worker lookups in the editor and MCP.
 - Administrators can bind a protected HTTP action to a dedicated connection,

@@ -333,6 +333,88 @@ test('protected plugin target changes require fresh confirmation and support ret
   await expect(page.locator('body')).not.toContainText('canary-316')
 })
 
+test('guided Forgejo operations preserve the connection and ignore hidden repositories', async ({ page, baseURL }) => {
+  const path = process.env.E2E_FORGEJO_BUNDLE
+  test.skip(!path, 'Set E2E_FORGEJO_BUNDLE to the local guided build')
+  if (!baseURL || !path) throw new Error('Missing fixture')
+  const transport = createTestTransport(baseURL)
+  const { token } = await createClient(AuthService, transport).login(account)
+  const caller = { headers: { Authorization: `Bearer ${token}` } }
+  const plugins = createClient(PluginService, transport)
+  const data: unknown = JSON.parse(readFileSync(path, 'utf8'))
+  if (!data || typeof data !== 'object' || !('manifest' in data) || !('component' in data)
+    || typeof data.component !== 'string') throw new Error('Invalid plugin bundle')
+  const { plugin } = await plugins.uploadPlugin({
+    manifestJson: JSON.stringify(data.manifest), component: Buffer.from(data.component, 'base64'),
+  }, caller)
+  const kind = plugin?.kinds.find(name => name.includes('.forgejo.repository@'))
+  if (!plugin || !kind) throw new Error('Missing Forgejo descriptor')
+  await plugins.setPluginActivation({
+    package: plugin.package, version: plugin.version, installation: plugin.installation,
+    enabled: true, hosts: ['git.example.org'], allowCredential: true,
+    operations: plugin.operations.filter(o => !o.operation.startsWith('lookup:')).map(o => ({ ...o, approved: true })),
+  }, caller)
+  const baseUrl = 'https://git.example.org/forge'
+  const { credential } = await createClient(CredentialService, transport).createCredential({
+    name: 'Guided account', type: 'forgejoApi', fields: { baseUrl, token: 'browser-forge' },
+  }, caller)
+  if (!credential) throw new Error('Missing fixture account')
+  let lookups = 0
+  page.on('request', request => { if (request.url().endsWith('/LookupPluginChoices')) lookups++ })
+  const node = await open(page, baseURL, kind, 'Forgejo', {
+    baseUrl, credential: credential.id, address: 'combined', repo: 'team/tools', resource: 'issues', operation: 'issues',
+  })
+  const choose = async (field: 'Resource' | 'Operation', label: string) => {
+    const control = page.locator(`#edit-${field.toLowerCase()}`)
+    await control.press('Enter')
+    const query = page.getByLabel(`Search ${field}`, { exact: true })
+    await expect(query).toBeFocused()
+    await query.fill(label)
+    await expect(page.getByRole('listbox').getByRole('option')).toHaveText([label])
+    await query.press('ArrowDown')
+    await query.press('Enter')
+    await expect(control).toHaveText(label)
+  }
+  await page.locator('#edit-resource').press('Tab')
+  await expect(page.locator('#edit-operation')).toBeFocused()
+  await expect(page.locator('#edit-repo')).toHaveValue('team/tools')
+  await expect(page.locator('#edit-issueType')).toBeVisible()
+  await expect(page.locator('#edit-state')).toBeVisible()
+  await choose('Operation', 'Create issue')
+  await page.locator('#edit-title').fill('Review {{ $json.title }}')
+  await expect(page.locator('#edit-description')).toBeVisible()
+  await choose('Resource', 'Repositories')
+  await choose('Operation', 'List my repositories')
+  await expect(page.locator('#edit-repo')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Expand node details' }).click()
+  await choose('Resource', 'Pull requests')
+  await choose('Operation', 'List pull requests')
+  await expect(page.locator('#edit-repo')).toHaveValue('team/tools')
+  await choose('Resource', 'Actions')
+  await choose('Operation', 'List workflow runs')
+  await expect(page.locator('#edit-status')).toBeVisible()
+  await choose('Resource', 'Releases')
+  await choose('Operation', 'List release attachments')
+  await page.locator('#edit-releaseId').fill('{{ $json.id }}')
+  await choose('Resource', 'Code')
+  await choose('Operation', 'Download repository file')
+  await page.locator('#edit-filePath').fill('src/guide.md')
+  await expect(page.getByRole('button', { name: 'Look up Branch, tag or commit' })).toBeVisible()
+  await page.locator('#edit-address').click()
+  await page.getByRole('option', { name: 'Owner and repository' }).click()
+  await expect(page.getByText('The parent field is hidden.', { exact: false })).toBeVisible()
+  await page.locator('#edit-owner').fill('team')
+  await page.locator('#edit-repository').fill('tools')
+  await page.getByRole('button', { name: 'Restore sidebar' }).click()
+  await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
+  await page.reload()
+  await node.dblclick()
+  await expect(page.locator('#edit-filePath')).toHaveValue('src/guide.md')
+  await expect(page.getByText('Guided account', { exact: false }).first()).toBeVisible()
+  expect(lookups).toBe(0)
+})
+
 test('dependent plugin choices in the sidebar and expanded inspector', async ({ page, baseURL }) => {
   const path = process.env.E2E_CHOICES_BUNDLE
   test.skip(!path, 'Build the choice fixture and set E2E_CHOICES_BUNDLE')

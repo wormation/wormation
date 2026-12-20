@@ -494,6 +494,13 @@ install and enable the new version alongside the old one, then review the draft
 changes. Enabling another version does not change saved flows. Disabling a version stops
 new use of that version, including by flows that still refer to it.
 
+For a Forgejo draft moving from 0.1.0 or 0.2.0 to 1.0.0, review the resource
+inferred from the previous operation. Create issue keeps an existing body in
+JSON mode. Drafts from 0.1.0 keep the full JSON response so existing expressions
+can still read `$json.body`. Check query names and remove automatic retries
+before upgrading. Optional lookup permissions can stay off when you enter
+identifiers manually. Check the item count before enabling a downstream write.
+
 An operator can require Ed25519 signatures by setting `WORMATION_PLUGIN_SIGNING_KEY`
 to a hex public key on the server. Authors can add `--signing-key <seed-file>` to
 `plugin pack`. The signature covers the manifest and component digest. The server

@@ -11,6 +11,7 @@ const props = defineProps<{
   kind: string
   field: Field
   config: Config
+  parentVisible: boolean
   revision: number
 }>()
 const emit = defineEmits<{ pick: [value: string] }>()
@@ -23,13 +24,14 @@ const search = ref('')
 const credential = computed(() => typeof props.config.credential === 'string' ? props.config.credential : '')
 const parent = computed(() => {
   const key = props.field.lookupParent
-  if (!key || parameterExpression(props.config, key) !== undefined) return ''
+  if (!props.parentVisible || !key || parameterExpression(props.config, key) !== undefined) return ''
   const value = props.config[key]
   return typeof value === 'string' && !value.includes('{{') ? value : ''
 })
 const reason = computed(() => {
   if (!props.flowId) return 'Save this flow before looking up values.'
   if (!credential.value) return 'Select a saved connection or enter a value manually.'
+  if (!props.parentVisible) return 'The parent field is hidden. Enter a value manually or change the input mode.'
   if (props.field.lookupParent && !parent.value) return `Enter a literal ${props.field.lookupParent} to look up choices.`
   if (parameterExpression(props.config, props.field.name) !== undefined) return 'Switch to a fixed value to choose from the service.'
   return ''

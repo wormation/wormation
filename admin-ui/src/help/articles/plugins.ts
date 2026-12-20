@@ -3,6 +3,10 @@ import type { GuideArticle } from '../topics'
 export default {
   intro: 'Install and manage versioned WASM packages that add node types to the current tenant.',
   sections: [
+    { title: 'Review a Forgejo draft upgrade', paragraphs: [
+      'For a 1.0.0 target, review the resource selected for each previous operation, existing issue JSON and the response mode. Resolve unsupported query names and remove automatic retries before publishing. Private field lookups are optional.',
+      'Check the number of items feeding writes and verify the target connection. Keep the previous version enabled for existing runs and rollback.',
+    ] },
     { title: 'Choose a value from a service', steps: [
       'Under Manage capabilities, review the lookup route, returned fields, host and credential access. Approve only the lookups needed for this version.',
       'In a saved flow, choose a connection and select Look up beside a field. For branches and labels, enter a repository such as team/tools first. Search filters the current page for those fields.',
