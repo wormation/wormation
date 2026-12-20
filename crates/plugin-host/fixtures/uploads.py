@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 
 import integration as api
 
@@ -12,12 +13,15 @@ def main():
     bundle = root / "scoped.wormation-plugin"
     manifest = Path("crates/plugin-host/fixtures/scoped/manifest.toml")
     component = root / "plugin.wasm"
-    pack = [api.SERVER, "plugin", "pack", "--component", component, "--output", bundle, "--manifest"]
-    mismatch = root / "mismatch.toml"
-    mismatch.write_text(manifest.read_text().replace(', "binary-upload-raw"', ''))
-    rejected = subprocess.run([*pack, mismatch], capture_output=True, text=True)
-    assert rejected.returncode and "execution policies" in rejected.stderr, rejected
-    subprocess.run([*pack, manifest], check=True)
+    with tempfile.TemporaryDirectory(dir=root) as work:
+        candidate = Path(work) / bundle.name
+        pack = [api.SERVER, "plugin", "pack", "--component", component, "--output", candidate, "--manifest"]
+        mismatch = Path(work) / "mismatch.toml"
+        mismatch.write_text(manifest.read_text().replace(', "binary-upload-raw"', ''))
+        rejected = subprocess.run([*pack, mismatch], capture_output=True, text=True)
+        assert rejected.returncode and "execution policies" in rejected.stderr, rejected
+        subprocess.run([*pack, manifest], check=True)
+        candidate.replace(bundle)
     print("scoped component", hashlib.sha256(component.read_bytes()).hexdigest())
     requests = []
     media = "application/octet-stream"
