@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { createClient } from '@connectrpc/connect'
 import { createTestTransport } from './transport'
@@ -253,6 +254,81 @@ test('expanded plugin credential picker keeps its selection', async ({ page, bas
     exercise: 'inspect-config',
     credential: { type: 'token', origin: 'https://new.example.test', url: 'https://new.example.test', fields: {} },
   }])
+})
+
+test('protected plugin target changes require fresh confirmation and support retirement', async ({ page, baseURL }) => {
+  const path = process.env.E2E_PROTECTED_BUNDLE
+  test.skip(!path, 'Build the protected guest and set E2E_PROTECTED_BUNDLE')
+  if (!baseURL || !path) throw new Error('Missing fixture')
+  const transport = createTestTransport(baseURL)
+  const { token } = await createClient(AuthService, transport).login(account)
+  const caller = { headers: { Authorization: `Bearer ${token}` } }
+  const plugins = createClient(PluginService, transport)
+  const credentials = createClient(CredentialService, transport)
+  const data: unknown = JSON.parse(readFileSync(path, 'utf8'))
+  if (!data || typeof data !== 'object' || !('manifest' in data) || !('component' in data)
+    || typeof data.component !== 'string') throw new Error('Invalid plugin bundle')
+  const { plugin } = await plugins.uploadPlugin({
+    manifestJson: JSON.stringify(data.manifest), component: Buffer.from(data.component, 'base64'),
+  }, caller)
+  const kind = plugin?.kinds.find(k => k.includes('.test.secret@'))
+  if (!plugin || !kind) throw new Error('Missing protected kind')
+  const { installation } = plugin
+  await plugins.setPluginActivation({
+    package: plugin.package, version: plugin.version, installation, enabled: true,
+    allowCredential: true, hosts: plugin.requestedHosts,
+    operations: [{ kind, operation: 'protected-input', approved: true }],
+  }, caller)
+  const baseUrl = 'https://git.example/sub'
+  const auth = await credentials.createCredential({
+    name: 'Dedicated Forgejo', type: 'forgejoApi', fields: { baseUrl, token: 'auth-canary-316' },
+  }, caller)
+  const input = await credentials.createCredential({
+    name: 'Build secret', type: 'protectedValue', fields: { value: 'input-canary-316' },
+  }, caller)
+  const credential = auth.credential?.id
+  const source = input.credential?.id
+  if (!credential || !source) throw new Error('Missing protected references')
+  const bind = (name: string) => plugins.approveProtectedBinding({
+    installation, kind, credential, source, action: 'updateRepoSecret',
+    target: { baseUrl, owner: 'team', repo: 'tools', name },
+  }, caller)
+  const first = await bind('FIRST_KEY')
+  const second = await bind('SECOND_KEY')
+  const node = await open(page, baseURL, kind, 'Protected secret', {
+    credential, binding: first.id, confirm: first.id,
+  })
+  const target = page.locator('#edit-binding')
+  const confirm = page.locator('#edit-confirm')
+  await expect(target).toContainText('FIRST_KEY')
+  await target.click()
+  await page.getByRole('option', { name: /SECOND_KEY/ }).click()
+  await expect(confirm).toHaveText('Select…')
+  await confirm.click()
+  await expect(page.getByRole('option', { name: /FIRST_KEY/ })).toHaveCount(0)
+  await page.getByRole('option', { name: /SECOND_KEY/ }).click()
+  await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Save draft*', exact: true })).toBeHidden()
+  await page.reload()
+  await node.dblclick()
+  await expect(confirm).toContainText(second.id)
+  await expect(page.locator('body')).not.toContainText('canary-316')
+  await page.goto('/plugins')
+  await page.getByRole('button', { name: 'Protected HTTP bindings' }).click()
+  await page.getByText(`Binding: ${first.id}`, { exact: false }).locator('..').getByRole('button', { name: 'Retire' }).click()
+  await page.getByRole('button', { name: 'Retire binding', exact: true }).click()
+  await expect.poll(async () => (await plugins.listProtectedBindings({ installation }, caller)).bindings.map(b => b.id)).toEqual([second.id])
+  // Model the durable state left by a worker that stopped after dispatch.
+  const container = process.env.E2E_POSTGRES
+  if (!container || !/^[0-9a-f-]{36}$/.test(second.id)) throw new Error('Missing isolated test database')
+  execFileSync('docker', ['exec', container, 'psql', '-U', 'wormation', '-d', 'wormation', '-v', 'ON_ERROR_STOP=1',
+    '-c', `UPDATE plugin_http_bindings SET state='uncertain' WHERE id='${second.id}'`])
+  await page.getByRole('button', { name: 'Refresh bindings' }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'remote effect' })).toBeVisible()
+  await page.getByRole('button', { name: 'Reconcile', exact: true }).click()
+  await page.getByRole('button', { name: 'Reconciled, retire binding' }).click()
+  await expect.poll(async () => (await plugins.listProtectedBindings({ installation }, caller)).bindings).toEqual([])
+  await expect(page.locator('body')).not.toContainText('canary-316')
 })
 
 test('dependent plugin choices in the sidebar and expanded inspector', async ({ page, baseURL }) => {

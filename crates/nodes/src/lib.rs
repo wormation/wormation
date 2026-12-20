@@ -381,6 +381,10 @@ pub trait Node: Send + Sync {
 
     fn descriptor(&self) -> NodeDescriptor;
 
+    fn requires_credential_access(&self) -> bool {
+        false
+    }
+
     fn check_config(&self, _config: &Value) -> Result<(), String> {
         Ok(())
     }
@@ -447,6 +451,16 @@ pub struct Registry {
 }
 
 impl Registry {
+    /// Restrict this request's snapshot before graph validation or admission.
+    /// Installed plugin kinds are artifact-pinned and have no built-in versions.
+    pub fn with_credential_access(mut self, allowed: bool) -> Self {
+        if !allowed {
+            self.nodes
+                .retain(|_, node| !node.requires_credential_access());
+        }
+        self
+    }
+
     /// Tenant registries and service clones share the one-way database cutover.
     pub fn enable_versioned_writes(&self) {
         self.versioned_writes.get_or_init(|| ());

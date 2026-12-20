@@ -591,6 +591,12 @@ impl ComponentNode {
 
 #[async_trait]
 impl Node for ComponentNode {
+    fn requires_credential_access(&self) -> bool {
+        self.policy
+            .as_ref()
+            .is_some_and(extended::Policy::protected)
+    }
+
     fn additional_credentials(
         &self,
         config: &Value,

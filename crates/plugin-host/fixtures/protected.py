@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import threading
+import urllib.request
 import uuid
 
 import choices
@@ -27,7 +28,23 @@ def clean(data):
         assert canary not in str(data), "secret escaped protected boundary"
 
 
-def run():
+def describe(call, kind, credentials):
+    scopes = ["flows:read"] + (["credentials:read"] if credentials else [])
+    token = call("AuthService/IssueApiToken", name="Protected review " + str(credentials), scopes=scopes)["token"]
+    body = dict(jsonrpc="2.0", id=1, method="tools/call",
+                params=dict(name="describe_node_type", arguments=dict(type=kind)))
+    req = urllib.request.Request(call.url + "/mcp", json.dumps(body).encode(), {
+        "Authorization": "Bearer " + token, "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18"})
+    with urllib.request.urlopen(req, timeout=15) as response:
+        data = response.read().decode()
+    clean(data)
+    if not data.startswith("{"):
+        data = next(line[5:] for line in data.splitlines() if line.startswith("data:") and "result" in line)
+    return json.loads(data)["result"]["structuredContent"]
+
+
+def run(sdk=None):
     sent = []
     current = SECRET
     reads = []
@@ -77,14 +94,17 @@ def run():
             return 201, {"id": 42, "sha1": ISSUED}, {"sha1": OTHER}
         if request["name"] == "revoked":
             activate("protected-capture")
+        if request["name"] == "cancel":
+            run_id = call.sql("SELECT run_id FROM plugin_http_dispatches ORDER BY dispatched_at DESC LIMIT 1")
+            call("RunService/CancelRun", runId=run_id)
         return 201, {"id": 42, "sha1": ISSUED, "token_last_eight": OTHER}, {"X-Extra": OTHER}
 
     with tempfile.TemporaryFile() as logs:
-        with api.tenant(respond, log=logs) as call:
-            plugin = api.install(call, Path("target/protected/protected.wormation-plugin"))
+        with api.tenant(respond, log=logs, trace=True) as call:
+            plugin = api.install(call, sdk or Path("target/protected/protected.wormation-plugin"))
             installation = plugin["installation"]
             kinds = {key: next(k for k in plugin["kinds"] if "test." + key + "@" in k)
-                     for key in ["secret", "issue", "verify", "exchange", "runner", "declare"]}
+                     for key in (["secret"] if sdk else ["secret", "issue", "verify", "exchange", "runner", "declare"])}
 
             def activate(exclude=""):
                 call("PluginService/SetPluginActivation", installation=installation, enabled=True,
@@ -135,6 +155,20 @@ def run():
                         assert result["status"] == "failed", result
                 assert len(sent) - before == count, sent
 
+            legacy = str(uuid.uuid4())
+            call.sql(f"""SET wormation.behavior_epoch='1'; SET wormation.plugin_protocol='0.3.0';
+                         SET wormation.plugin_dev_builds='1';
+                         INSERT INTO worker_registrations SELECT (jsonb_populate_record(w,
+                         jsonb_build_object('instance_id','{legacy}','worker_id','old-worker',
+                         'node_capabilities',array_remove(node_capabilities,'host:protected-http-v1')))).*
+                         FROM worker_registrations w WHERE NOT stopped LIMIT 1""")
+            try:
+                activate()
+            except RuntimeError as error:
+                assert "upgrade all live workers" in str(error)
+            else:
+                raise AssertionError("Protected grant accepted with incompatible worker")
+            call.sql(f"DELETE FROM worker_registrations WHERE instance_id='{legacy}'")
             activate()
             forge = account("forgejoApi", baseUrl=ROOT, token=PASSWORD)
             basic = account("httpBasic", origin="https://git.example", username="fixture", password=PASSWORD)
@@ -142,6 +176,40 @@ def run():
             repo = dict(owner="team", repo="tools")
             update = bind("secret", "updateRepoSecret", forge, source, name="CI_KEY", **repo)
             invoke("secret", update, {"status": 204, "target": "CI_KEY"})
+            if sdk:
+                print(sdk.name, "installed, secret injected, receipt verified")
+                return
+            for allowed in (False, True):
+                result = describe(call, kinds["secret"], allowed)
+                assert "starter" not in result
+                assert (update["binding"] in str(result)) == allowed
+                assert (forge in str(result)) == allowed
+            flow = call("FlowService/CreateFlow", name="Protected transfer")["flow"]
+            start, = flow["nodes"]
+            step = dict(id="step", type=kinds["secret"], configJson=json.dumps(update))
+            flow.update(nodes=[start, step], edges=[{"from": start["id"], "to": "step"}])
+            saved = call("FlowService/SaveFlow", flow=flow, expectedDraftVersion=flow["draftVersion"])["flow"]
+            clean(saved)
+            clean(call("VersionService/PublishFlow", flowId=flow["id"], expectedDraftVersion=saved["draftVersion"],
+                       expectedPublishedVersion=saved.get("publishedVersion", "0")))
+            bundle = call("VersionService/ExportBundle", flowIds=[flow["id"]])["bundleJson"]
+            clean(bundle)
+            assert update["binding"] in bundle and forge not in bundle
+            foreign = json.loads(bundle.replace(update["binding"], str(uuid.uuid4())))
+            foreign["flows"][0]["key"] = str(uuid.uuid4())
+            denied("VersionService/ImportBundle", bundleJson=json.dumps(foreign))
+            assert len(sent) == 1
+            binding = update["binding"]
+            call.sql(f"UPDATE plugin_http_bindings SET digest=decode(repeat('00',32),'hex') WHERE id='{binding}'")
+            invoke("secret", update, count=0)
+            call.sql(f"""UPDATE plugin_http_bindings b SET digest=v.digest FROM plugin_versions v
+                         WHERE b.id='{binding}' AND b.tenant_id=v.tenant_id AND b.installation=v.installation""")
+            foreign_target = bind("secret", "updateRepoSecret", forge, source, name="CI_KEY", **repo)
+            binding = foreign_target["binding"]
+            other_tenant = str(uuid.uuid4())
+            call.sql(f"INSERT INTO tenants(id,slug,name) VALUES('{other_tenant}','unrelated','Unrelated')")
+            call.sql(f"UPDATE plugin_http_bindings SET tenant_id='{other_tenant}' WHERE id='{binding}'")
+            invoke("secret", foreign_target, count=0)
             for id_ in (forge, source):
                 denied("CredentialService/DeleteCredential", id=id_, force=True)
             denied("PluginService/ApproveProtectedBinding", installation=str(uuid.uuid4()),
@@ -212,7 +280,7 @@ def run():
                 finally:
                     release.set()
                 job.result()
-            for name in ("lost", "malformed", "competing", "revoked"):
+            for name in ("lost", "malformed", "competing", "revoked", "cancel"):
                 bad = issue(name)
                 invoke("issue", bad)
                 if name == "revoked":
@@ -221,7 +289,8 @@ def run():
                 invoke("issue", bad, count=0)
                 denied("PluginService/RetireProtectedBinding", id=bad["binding"])
                 call("PluginService/RetireProtectedBinding", id=bad["binding"], reconciled=True)
-            for table in ("flows", "runs", "node_runs", "node_run_outputs", "credentials",
+            assert int(call.sql("SELECT count(*) FROM run_trace_segments")) > 0
+            for table in ("flows", "runs", "node_runs", "node_run_outputs", "credentials", "run_trace_segments",
                           "plugin_http_dispatches", "plugin_http_audit", "plugin_http_bindings"):
                 clean(call.sql(f"SELECT to_jsonb(t) FROM {table} t"))
         logs.seek(0)
@@ -232,4 +301,12 @@ def run():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", action="store_true")
-    choices.build("protected", "protected-input") if parser.parse_args().build else run()
+    parser.add_argument("--sdk", type=Path, help="directory with the three candidate SDK bundles")
+    args = parser.parse_args()
+    if args.build:
+        choices.build("protected", "protected-input")
+    elif args.sdk:
+        for language in ("rust", "javascript", "python"):
+            run(args.sdk / f"{language}.wormation-plugin")
+    else:
+        run()

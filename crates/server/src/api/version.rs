@@ -325,6 +325,7 @@ impl VersionService for VersionApi {
             .map_err(db_err)?
             .ok_or_else(|| Status::not_found("version not found"))?;
         let registry = self.0.tenant_nodes(tenant, None).await?;
+        let registry = registry.with_credential_access(principal.allows(Scope::CredentialsRead));
         let flow = flows::save_version(
             pool,
             &registry,
@@ -371,6 +372,7 @@ impl VersionService for VersionApi {
             ));
         }
         let registry = self.0.tenant_nodes(tenant, None).await?;
+        let registry = registry.with_credential_access(principal.allows(Scope::CredentialsRead));
         let flow = flows::publish_reviewed(
             pool,
             &registry,
@@ -400,7 +402,10 @@ impl VersionService for VersionApi {
             return Err(Status::aborted("publication changed; reload the flow"));
         }
         let registry = if input.enabled {
-            self.0.tenant_nodes(tenant, None).await?
+            self.0
+                .tenant_nodes(tenant, None)
+                .await?
+                .with_credential_access(principal.allows(Scope::CredentialsRead))
         } else {
             self.0.registry.clone()
         };
@@ -658,6 +663,7 @@ impl VersionService for VersionApi {
         }
         let metadata = credentials::list(pool, tenant).await.map_err(db_err)?;
         let registry = self.0.tenant_nodes(tenant, None).await?;
+        let registry = registry.with_credential_access(caller.allows(Scope::CredentialsRead));
         let imports =
             bundles::prepare_draft_import(bundle.flows, Some(environment), &metadata, &registry)
                 .map_err(app_err)?;

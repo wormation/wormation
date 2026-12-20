@@ -222,6 +222,10 @@ const relationParameter = computed(() => {
 
 function setCredential(name: string, credential?: Credential) {
   const id = credential?.id
+  if (plugin.value && all.value.some(field => field.name === 'binding' && field.options?.some(o => o.credential))) {
+    if (id !== stringValue(name)) emit('update:config', { [name]: id })
+    return
+  }
   if (credential && forgeProviders.some(p => p.type === credential.type)) {
     change({ [name]: id, baseUrl: credential.publicMeta.baseUrl })
     return

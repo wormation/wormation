@@ -355,7 +355,11 @@ impl FlowPackageService for FlowPackageApi {
             .iter()
             .map(|value| parse_id(value))
             .collect::<Result<Vec<_>, _>>()?;
-        let registry = self.0.tenant_nodes(principal.tenant_id, None).await?;
+        let registry = self
+            .0
+            .tenant_nodes(principal.tenant_id, None)
+            .await?
+            .with_credential_access(principal.allows(Scope::CredentialsRead));
         let state = packages::add_members(
             &self.0.pool,
             &registry,
@@ -429,7 +433,11 @@ impl FlowPackageService for FlowPackageApi {
     ) -> Result<Response<pb::PublishPackageResponse>, Status> {
         let principal = auth::require_scope(&req, publish_scope())?.clone();
         let input = req.into_inner();
-        let registry = self.0.tenant_nodes(principal.tenant_id, None).await?;
+        let registry = self
+            .0
+            .tenant_nodes(principal.tenant_id, None)
+            .await?
+            .with_credential_access(principal.allows(Scope::CredentialsRead));
         let published = packages::publish(
             &self.0.pool,
             &registry,
@@ -459,7 +467,11 @@ impl FlowPackageService for FlowPackageApi {
         let draft = input
             .reviewed_draft
             .ok_or_else(|| Status::invalid_argument("review the draft first"))?;
-        let registry = self.0.tenant_nodes(principal.tenant_id, None).await?;
+        let registry = self
+            .0
+            .tenant_nodes(principal.tenant_id, None)
+            .await?
+            .with_credential_access(principal.allows(Scope::CredentialsRead));
         let (run_id, flow_id) = packages::test_draft(
             &self.0.pool,
             &registry,
@@ -520,7 +532,11 @@ impl FlowPackageService for FlowPackageApi {
         let target = input
             .target
             .ok_or_else(|| Status::invalid_argument("select a package member and trigger"))?;
-        let registry = self.0.tenant_nodes(principal.tenant_id, None).await?;
+        let registry = self
+            .0
+            .tenant_nodes(principal.tenant_id, None)
+            .await?
+            .with_credential_access(principal.allows(Scope::CredentialsRead));
         let (run_id, flow_id) = packages::test_member(
             &self.0.pool,
             &registry,
@@ -610,7 +626,11 @@ impl FlowPackageService for FlowPackageApi {
                 ));
             }
         };
-        let registry = self.0.tenant_nodes(tenant, None).await?;
+        let registry = self
+            .0
+            .tenant_nodes(tenant, None)
+            .await?
+            .with_credential_access(principal.allows(Scope::CredentialsRead));
         let run_id = packages::test_member_node(
             &self.0.pool,
             &registry,
@@ -643,7 +663,11 @@ impl FlowPackageService for FlowPackageApi {
     ) -> Result<Response<pb::SeedPackageDraftResponse>, Status> {
         let principal = auth::principal(&req)?;
         let input = req.get_ref();
-        let registry = self.0.tenant_nodes(principal.tenant_id, None).await?;
+        let registry = self
+            .0
+            .tenant_nodes(principal.tenant_id, None)
+            .await?
+            .with_credential_access(principal.allows(Scope::CredentialsRead));
         let state = packages::seed_authorized(
             &self.0.pool,
             &registry,
@@ -698,7 +722,11 @@ impl FlowPackageService for FlowPackageApi {
     ) -> Result<Response<pb::InstallPackageResponse>, Status> {
         let principal = auth::require_scope(&req, publish_scope())?.clone();
         let input = req.into_inner();
-        let registry = self.0.tenant_nodes(principal.tenant_id, None).await?;
+        let registry = self
+            .0
+            .tenant_nodes(principal.tenant_id, None)
+            .await?
+            .with_credential_access(principal.allows(Scope::CredentialsRead));
         let value = packages::install_authorized(
             &self.0.pool,
             &registry,

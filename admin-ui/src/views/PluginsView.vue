@@ -13,6 +13,7 @@ import PluginProgress from '@/components/PluginProgress.vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import PluginRemoval from '@/components/PluginRemoval.vue'
+import ProtectedBindings from '@/components/ProtectedBindings.vue'
 import PluginUpgradeAssistant from '@/components/PluginUpgradeAssistant.vue'
 import type { PluginCredentialCandidate, PluginCredentialRequest, PluginVersion } from '@/gen/wormation/v1/plugin_pb'
 import { useFlowStore } from '@/stores/flows'
@@ -509,6 +510,11 @@ async function reloadPlugins(removed: boolean) {
             class="inline-flex items-center gap-1.5"
           ><ShieldCheck class="size-4" />Verified signature</span>
         </div>
+        <ProtectedBindings
+          v-if="auth.administrator && plugin.operations.some(op => op.operation.startsWith('protected-'))"
+          :key="plugin.installation"
+          :plugin="plugin"
+        />
         <div
           v-if="plugin.credentialUsage"
           class="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-2 text-xs sm:ml-[3.25rem]"
@@ -697,6 +703,9 @@ async function reloadPlugins(removed: boolean) {
               <span class="break-all">{{ op.operation }} · {{ op.kind }}</span>
               <span v-if="op.operation === 'binary-upload-form-data'">Send one named file in a form</span>
               <span v-else-if="op.operation === 'binary-upload-raw'">Send the file as the entire request body</span>
+              <span v-else-if="op.operation === 'protected-input'">Send a bound secret to an approved target</span>
+              <span v-else-if="op.operation === 'protected-capture'">Seal a newly issued token into an empty destination</span>
+              <span v-else-if="op.operation === 'protected-consume'">Use an issued credential for the approved account check or runner declaration</span>
             </label>
           </fieldset>
           <label

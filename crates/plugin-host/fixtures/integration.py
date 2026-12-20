@@ -70,7 +70,7 @@ def service(respond, tls=None):
 
 
 @contextmanager
-def tenant(respond, *, tls=None, discord_application=None, log=None):
+def tenant(respond, *, tls=None, discord_application=None, log=None, trace=False):
     """Run only the isolated worker built by mock_worker.py, never the default worker."""
     revision = (WORKER.parents[1] / "revision").read_text().strip()
     print("Mock transport worker built from", revision)
@@ -86,6 +86,7 @@ def tenant(respond, *, tls=None, discord_application=None, log=None):
         url = f"http://{listen}"
         env["DATABASE_URL"] = f"postgres://postgres:{cutover.PASSWORD}@127.0.0.1:{port}/postgres"
         server_env = dict(env, WORMATION_LISTEN=listen, WORMATION_CREDENTIALS_PUBLIC_KEY=public,
+                          WORMATION_EDITOR_TRACE_DETAIL=str(trace).lower(),
                           WORMATION_PUBLIC_BASE_URL=url,
                           WORMATION_BOOTSTRAP_ADMIN_EMAIL=cutover.EMAIL,
                           WORMATION_BOOTSTRAP_ADMIN_PASSWORD=cutover.PASSWORD)

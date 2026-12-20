@@ -3,6 +3,12 @@ import type { GuideArticle } from '../topics'
 export default {
   intro: 'Install and manage versioned WASM packages that add node types to the current tenant.',
   sections: [
+    { title: 'Approve a protected HTTP action', steps: [
+      'Under Manage capabilities, approve the exact host, connection and requested operations. Use a dedicated account. After approval, ordinary nodes and connection tests cannot use that account.',
+      'Open Protected HTTP bindings. Choose the action and connection. For a secret update, select a separate Protected request value. Check the service root, repository, account, scopes and name before approving. Issuance reserves a fresh destination.',
+      'In the flow, select the connection, choose the approved target and confirm it. Changing the target clears confirmation. Only public receipt fields reach the next node.',
+      'For an uncertain result, refresh after the run ends. Check the service and revoke any unwanted credential. Choose Reconcile to retire the binding. Approve a fresh destination before another issuance.',
+    ] },
     { title: 'Upgrade a plugin across flows', steps: [
       'On Installed, choose Upgrade assistant on the outdated version. Expand Nodes to see draft and published uses, including disabled nodes. Archived flows and package releases are read-only.',
       'Install and enable the replacement alongside the old version. Verify its origin, digest and grants. Choose up to 25 drafts on the current page or select individual nodes (100 per draft).',

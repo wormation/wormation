@@ -102,6 +102,50 @@ Upgrade the packer, verifier, server, workers and editor together. Older
 hosts reject the new requirement. Search alone can use a plain select
 in older editors. The server and worker check each dependent selection.
 
+== Approve a protected HTTP request
+
+Use this feature for an installed node that sends a stored secret or receives
+a newly issued token. Upgrade all servers and workers first. A tenant
+administrator must sign in to review the installation and create a binding.
+
+. Create a dedicated service connection. Approval permanently restricts
+  this credential to protected actions, including after retirement. Use a
+  separate *Protected request value* for a secret payload. Store its `value`
+  locally or select an approved secret manager reference.
+. In *Manage capabilities*, approve the exact host, HTTP credential access
+  and the operations requested for this node. `protected-input` allows
+  sending the selected value. `protected-capture` permits one issuance.
+  `protected-consume` authorizes a separate action using the saved result.
+. Open *Protected HTTP bindings*. Choose the action and connection. Enter
+  the HTTPS service root, including any installation subpath and omitting
+  `/api/v1`. Review the target and effect, then approve. Capture creates a
+  new empty credential. It accepts a single input item.
+. In the editor, choose the dedicated connection and target. Confirm the
+  same target. For MCP, inspect the installed kind with credential read
+  permission. Use the connection ID as `credential` and the selected option
+  ID for both `binding` and `confirm`. A different tenant, version or
+  installation requires new approvals and references.
+
+[cols="1,1,2"]
+|===
+|Profile |Connection |Effect and public receipt
+|`updateRepoSecret` |Forgejo API |Set the named repository Actions secret. Returns `status` and `target`.
+|`userCreateToken` |HTTP Basic |Issue a scoped token for the selected account. Returns `id` and `captured`.
+|`verifyToken` |Forgejo API |Check the account with `GET /user`. Returns `id`. Include `read:user` when issuing a token for this check.
+|`registerRepoRunner` |Forgejo API |Register a named repository runner and seal its UUID and token. Returns `id` and `captured`.
+|`declareRepoRunner` |Issued runner |Declare the same runner with version `wormation` and clear its labels. Returns `id` and `declared`. This action does not start a runner or claim tasks.
+|===
+
+The worker records dispatch before sending. While a request runs, the
+binding shows *uncertain*. Refresh after completion. For a lost reply,
+cancellation or unexpected result, inspect the service first. Revoke a
+new token or runner if needed. Choose *Reconcile* to retire the binding.
+Create a new approval before attempting the write again. A filled destination
+cannot be reused for another issuance. Retire affected bindings before
+removing a version or deleting its credentials. Before rollback, disable
+new runs, drain workers, reconcile outstanding requests and revoke or
+remove dedicated credentials that an older worker could otherwise use.
+
 == Review file transfers and notifications
 
 Open the installed version's permissions and review *Node permissions*.

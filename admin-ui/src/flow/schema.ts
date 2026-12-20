@@ -39,6 +39,7 @@ export type Choice = {
   disabled?: boolean
   parents?: string[]
   aliases?: string[]
+  credential?: string
 }
 
 export type Field = {
@@ -161,6 +162,10 @@ export function searchChoices(options: Choice[], query: string) {
 }
 
 export function filteredField(field: Field, config: Config, all: Field[]): Field {
+  if (field.options?.some(o => o.credential)) {
+    return { ...field, options: field.options.filter(o => o.credential === config.credential
+      && (!field.confirmationFor || config[field.confirmationFor] === o.value)) }
+  }
   if (!field.dependsOn) return field
   const parent = field.dependsOn in config ? config[field.dependsOn] : all.find(f => f.name === field.dependsOn)?.default
   const options = field.options?.filter(o => typeof parent === 'string' && o.parents?.includes(parent))

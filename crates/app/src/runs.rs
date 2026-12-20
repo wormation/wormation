@@ -860,6 +860,7 @@ pub enum RetryFrom {
 
 pub async fn retry(
     pool: &PgPool,
+    registry: &Registry,
     tenant: Uuid,
     run: Uuid,
     from: RetryFrom,
@@ -878,6 +879,9 @@ pub async fn retry(
     let definition = saved
         .as_ref()
         .map_or(&original.definition.0, |row| &row.definition.0);
+    // A retry is a new admission. The original caller's grants may no longer
+    // apply, and a protected destination may already have been filled.
+    flows::validate(registry, definition)?;
     crate::internal_tables::check_execution(pool, tenant, definition, authority.access).await?;
     match queue::retry_authorized(pool, tenant, run, resume, use_saved_definition, authority)
         .await?

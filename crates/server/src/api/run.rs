@@ -309,6 +309,7 @@ impl RunService for RunApi {
         let principal = auth::principal(&req)?;
         let tenant = principal.tenant_id;
         let table_authority = principal.internal_table_authority();
+        let can_use_credentials = principal.allows(wormation_auth::Scope::CredentialsRead);
         let sample_caller = (!req.get_ref().trigger_sample_id.is_empty())
             .then(|| super::trigger_sample::caller(principal))
             .transpose()?;
@@ -350,7 +351,11 @@ impl RunService for RunApi {
                 .map(|node| node.kind.as_str())
                 .collect()
         });
-        let registry = self.state.tenant_nodes(tenant, kinds.as_ref()).await?;
+        let registry = self
+            .state
+            .tenant_nodes(tenant, kinds.as_ref())
+            .await?
+            .with_credential_access(can_use_credentials);
         let draft_settings = req
             .draft
             .as_ref()
@@ -467,6 +472,7 @@ impl RunService for RunApi {
         let principal = auth::principal(&req)?;
         let tenant = principal.tenant_id;
         let table_authority = principal.internal_table_authority();
+        let can_use_credentials = principal.allows(wormation_auth::Scope::CredentialsRead);
         let req = req.into_inner();
         let run = parse_id(&req.run_id)?;
         let from = match pb::RetryFrom::try_from(req.from) {
@@ -474,8 +480,14 @@ impl RunService for RunApi {
             Ok(pb::RetryFrom::FailedNode) => application::RetryFrom::FailedNode,
             Err(_) => return Err(Status::invalid_argument("invalid retry mode")),
         };
+        let registry = self
+            .state
+            .tenant_nodes(tenant, None)
+            .await?
+            .with_credential_access(can_use_credentials);
         let id = application::retry(
             &self.state.pool,
+            &registry,
             tenant,
             run,
             from,

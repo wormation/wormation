@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Administrators can bind a protected HTTP action to a dedicated connection,
+  an exact target and an approved secret or single-use token destination.
+  Flows receive a public receipt. Uncertain writes require reconciliation.
 - Plugin forms can search choices locally and filter operations by resource.
   The editor preserves shared inputs and asks for a new operation if the
   current one no longer applies. MCP discovery supports the same filter.

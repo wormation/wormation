@@ -1273,7 +1273,7 @@ impl Mcp {
                     .iter()
                     .map(|value| id(value))
                     .collect::<Result<Vec<_>, _>>()?;
-                let registry = self.tenant_nodes(tenant).await?;
+                let registry = self.authoring_nodes(tenant, &parts).await?;
                 packages::add_members(
                     &self.pool,
                     &registry,
@@ -1299,7 +1299,7 @@ impl Mcp {
                     .await
             }
             PackageDraftAction::Seed { package, version } => {
-                let registry = self.tenant_nodes(tenant).await?;
+                let registry = self.authoring_nodes(tenant, &parts).await?;
                 packages::seed_authorized(
                     &self.pool,
                     &registry,
@@ -1354,7 +1354,7 @@ impl Mcp {
         };
         let tenant = tenant(&parts, permission)?;
         let bindings = package_bindings(&parts, input.bindings)?;
-        let registry = self.tenant_nodes(tenant).await?;
+        let registry = self.authoring_nodes(tenant, &parts).await?;
         let request = packages::Publish {
             table_access: table_authority(&parts).access,
             package: &input.package,
@@ -1420,7 +1420,7 @@ impl Mcp {
         tenant(&parts, Scope::FlowsWrite)?;
         let tenant = tenant(&parts, Scope::RunsExecute)?;
         let bindings = package_bindings(&parts, input.bindings)?;
-        let registry = self.tenant_nodes(tenant).await?;
+        let registry = self.authoring_nodes(tenant, &parts).await?;
         let (run_id, flow_id) = packages::test_member(
             &self.pool,
             &registry,
@@ -1488,7 +1488,7 @@ impl Mcp {
                 packages::NodeInput::Reuse(id(run_id)?)
             }
         };
-        let registry = self.tenant_nodes(tenant_id).await?;
+        let registry = self.authoring_nodes(tenant_id, &parts).await?;
         let run_id = packages::test_member_node(
             &self.pool,
             &registry,
@@ -1545,7 +1545,7 @@ impl Mcp {
         Parameters(input): Parameters<PackageImport>,
     ) -> Tool {
         let tenant_id = tenant(&parts, Scope::FlowsWrite)?;
-        let registry = self.tenant_nodes(tenant_id).await?;
+        let registry = self.authoring_nodes(tenant_id, &parts).await?;
         if let Some(value) = input.bindings {
             tenant(&parts, wormation_auth::publish_scope())?;
             let bindings = package_bindings(&parts, value)?;
@@ -1982,7 +1982,7 @@ impl Mcp {
                 })
             })
             .collect::<Result<Vec<_>, ErrorData>>()?;
-        let registry = self.tenant_nodes(tenant).await?;
+        let registry = self.authoring_nodes(tenant, &parts).await?;
         let row = mcp_workflows::publish(
             &self.pool,
             &registry,
@@ -2952,7 +2952,7 @@ impl Mcp {
         let tenant = tenant(&parts, Scope::FlowsWrite)?;
         let mut name = input.name;
         let mut definition = flows::default_definition();
-        let registry = self.tenant_nodes(tenant).await?;
+        let registry = self.authoring_nodes(tenant, &parts).await?;
         definition.nodes[0].behavior_version =
             registry.insertion_version(&definition.nodes[0].kind);
         flows::apply_for_workers(
@@ -3010,7 +3010,7 @@ impl Mcp {
         Parameters(input): Parameters<PatchFlow>,
     ) -> Tool {
         let tenant = tenant(&parts, Scope::FlowsWrite)?;
-        let registry = self.tenant_nodes(tenant).await?;
+        let registry = self.authoring_nodes(tenant, &parts).await?;
         let flow = flows::patch(
             &self.pool,
             &registry,
@@ -3208,7 +3208,7 @@ impl Mcp {
                 "the draft or published version changed; review it before publishing",
             )));
         }
-        let registry = self.tenant_nodes(tenant).await?;
+        let registry = self.authoring_nodes(tenant, &parts).await?;
         let flow = flows::publish_reviewed(
             &self.pool,
             &registry,
@@ -3293,7 +3293,7 @@ impl Mcp {
     ) -> Tool {
         let tenant = tenant(&parts, Scope::FlowsRead)?;
         let definition = graph(input.definition)?;
-        let registry = self.tenant_nodes(tenant).await?;
+        let registry = self.authoring_nodes(tenant, &parts).await?;
         flows::validate(&registry, &definition).map_err(app_error)?;
         registry
             .credential_references(&definition)
@@ -3407,7 +3407,7 @@ impl Mcp {
         } else {
             (input.input.unwrap_or_else(|| json!({})), None)
         };
-        let registry = self.tenant_nodes(tenant).await?;
+        let registry = self.authoring_nodes(tenant, &parts).await?;
         let run = runs::start_authorized(
             &self.pool,
             &registry,
@@ -3565,8 +3565,10 @@ impl Mcp {
         Parameters(input): Parameters<RetryRun>,
     ) -> Tool {
         let tenant = tenant(&parts, Scope::RunsExecute)?;
+        let registry = self.authoring_nodes(tenant, &parts).await?;
         let run = runs::retry(
             &self.pool,
+            &registry,
             tenant,
             id(&input.id)?,
             input.from,
@@ -4057,7 +4059,7 @@ impl Mcp {
 
     async fn set_active(&self, parts: &Parts, flow: &str, active: bool) -> Tool {
         let tenant = tenant(parts, Scope::FlowsWrite)?;
-        let registry = self.tenant_nodes(tenant).await?;
+        let registry = self.authoring_nodes(tenant, parts).await?;
         let mut flow = flows::get(&self.pool, tenant, id(flow)?)
             .await
             .map_err(app_error)?;
@@ -4072,6 +4074,17 @@ impl Mcp {
             .await
             .map_err(app_error)?;
         output(flow_info(&flow))
+    }
+
+    async fn authoring_nodes(
+        &self,
+        tenant: Uuid,
+        parts: &Parts,
+    ) -> Result<wormation_nodes::Registry, ErrorData> {
+        Ok(self
+            .tenant_nodes(tenant)
+            .await?
+            .with_credential_access(crate::tenant(parts, Scope::CredentialsRead).is_ok()))
     }
 
     pub(crate) async fn tenant_nodes(
@@ -4145,7 +4158,9 @@ impl Mcp {
                 {"mode":"condition","check":"until","condition":"{{ $json.status == 'done' }}","pauseMs":5000}
             ]);
         }
-        if node.runtime_kind() == "wasm" || kind.starts_with("integration.") {
+        if descriptor.config_schema.get("protectedHttp").is_none()
+            && (node.runtime_kind() == "wasm" || kind.starts_with("integration."))
+        {
             let starter = crate::starter::build(node.as_ref(), config);
             if output.to_string().len() + starter.to_string().len() + 16 < RESPONSE_LIMIT {
                 output["starter"] = starter;

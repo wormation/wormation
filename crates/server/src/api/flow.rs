@@ -572,6 +572,7 @@ impl FlowService for FlowApi {
             .map(|node| node.kind.as_str())
             .collect();
         let registry = self.state.tenant_nodes(tenant, Some(&kinds)).await?;
+        let registry = registry.with_credential_access(principal.allows(Scope::CredentialsRead));
         let id = (!flow.id.is_empty())
             .then(|| parse_id(&flow.id))
             .transpose()?;
