@@ -306,6 +306,13 @@ Check *Source* under each repository in search results and *Versions* to disting
 *Official* identifies repositories owned by the Wormation organization on built-in GitHub or Codeberg (Forgejo).
 It does not verify a release signature. Check the repository, tag and signature separately in the install preview.
 
+When importing an example workflow, use the example for the exact release
+bundle you installed. A local build of the same version can have a different
+component digest and different credential type IDs. For example, the
+https://github.com/wormation/plugin-jira/releases/tag/v0.1.0[Jira Cloud 0.1.0 release notes]
+link to the read-only example for the Marketplace build. Import it as a
+draft and bind your own connection before testing.
+
 In *Admin settings → Plugins → Marketplace*, select GitHub (the default) or a configured instance and search using literal words.
 Discovery uses the self-applied `wormation-plugin` repository topic.
 Check the publisher: the topic is not an endorsement and a tag does not prove which sources produced a binary.

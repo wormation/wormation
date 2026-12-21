@@ -196,8 +196,14 @@ with `required: true`, put persistent help in a plain-text `description` and
 use a `placeholder` for an example. The editor flags missing active inputs on
 blur or test. An unsupported control shows a diagnostic and keeps its value.
 
-https://github.com/wormation/plugin-sdk/releases/tag/v0.3.0[SDK 0.3.0]
-includes optional helpers in `wormation_plugin_sdk::forms` (Rust feature `forms`),
+https://github.com/wormation/plugin-sdk/releases/tag/v0.4.0[SDK 0.4.0]
+adds searchable options, dependent choices and optional connection lookups.
+Keep the existing WIT world when upgrading. Use Wormation 0.53 or later
+for these controls. For remote choices, declare the lookup permission
+for each field and allow manual entry when the lookup is unavailable.
+
+SDK 0.3.0 and later
+include optional helpers in `wormation_plugin_sdk::forms` (Rust feature `forms`),
 `@wormation/plugin-sdk/forms` and `wormation_plugin_sdk.forms`.
 They emit ordinary JSON for either WIT world. Keep hand-written fields when
 using an older SDK. In JavaScript and Python, build and serialize static
