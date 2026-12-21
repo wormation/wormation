@@ -22,6 +22,8 @@ export const kindLabels: Record<Kind, string> = {
   [Kind.RATING]: 'Rating',
   [Kind.COLOR]: 'Color',
   [Kind.SINGLE_SELECT]: 'Single select',
+  [Kind.MULTI_SELECT]: 'Multi-select',
+  [Kind.TAGS]: 'Tags',
   [Kind.URL]: 'URL',
   [Kind.EMAIL]: 'Email',
   [Kind.PHONE]: 'Phone number',
@@ -34,6 +36,7 @@ export const kindLabels: Record<Kind, string> = {
 }
 
 export function indexHint(kind?: Kind) {
+  if (isCollection(kind)) return 'Standard uses GIN for Contains any and Contains all. Unique is unavailable.'
   if (kind === Kind.LINK) return 'Links are indexed automatically.'
   if (kind === Kind.JSON) return 'JSON cannot be indexed.'
   if (isText(kind)) return 'Equals and Unique ignore case. Upsert keys match literally, so a change of case may cause a conflict.'
@@ -92,7 +95,40 @@ export function checkboxIcon(glyph: InternalCheckboxGlyph) {
 
 export function selectOptions(spec: InternalColumnSpec) {
   const settings = spec.settings?.presentation
-  return settings?.case === 'singleSelect' ? settings.value.options : []
+  return settings?.case === 'singleSelect' || settings?.case === 'multiSelect' ? settings.value.options : []
+}
+
+export function isCollection(kind?: Kind) {
+  return kind === Kind.MULTI_SELECT || kind === Kind.TAGS
+}
+
+export function stringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(entry => typeof entry === 'string')
+}
+
+export function collectionEntries(spec: InternalColumnSpec, encoded: string) {
+  const entries: unknown = JSON.parse(encoded || '[]')
+  if (!stringArray(entries)) return []
+  const options = new Map(selectOptions(spec).map(option => [option.key, option]))
+  return entries.map(key => {
+    const option = options.get(key)
+    return { key, color: option?.color, label: option ? option.label + (option.archived ? ' (Archived)' : '') : key }
+  })
+}
+
+export function collectionIssue(spec: InternalColumnSpec, value: unknown, filter = false) {
+  if (!stringArray(value) || value.length > 100) return 'Expected an array of up to 100 strings.'
+  if (filter && !value.length) return 'Choose at least one entry.'
+  const seen = new Set<string>()
+  for (const raw of value) {
+    const key = spec.kind === Kind.TAGS ? raw.trim() : raw
+    if (spec.kind === Kind.TAGS) {
+      if (!key || [...key].length > 100 || /\p{Cc}/u.test(raw)) return 'Use 1–100 characters per tag without controls.'
+    } else if (!selectOptions(spec).some(o => o.key === key)) return 'Unknown multi-select key.'
+    if (seen.has(key)) return 'Duplicate entry.'
+    seen.add(key)
+  }
+  return ''
 }
 
 export function columnKindLabel(spec?: InternalColumnSpec) {
@@ -115,7 +151,13 @@ export function tableFilterOptions(kind: Kind) {
     { value: String(Op.EMPTY), label: 'Is empty' },
     { value: String(Op.NOT_EMPTY), label: 'Is not empty' },
   ]
-  if (kind === Kind.BOOLEAN) {
+  if (isCollection(kind)) {
+    options.push(
+      { value: String(Op.CONTAINS_ANY), label: 'Contains any' },
+      { value: String(Op.CONTAINS_ALL), label: 'Contains all' },
+      { value: String(Op.CONTAINS_NONE), label: 'Contains none' },
+    )
+  } else if (kind === Kind.BOOLEAN) {
     options.push(
       { value: String(Op.IS_TRUE), label: 'Is true' },
       { value: String(Op.IS_FALSE), label: 'Is false' },
@@ -142,17 +184,22 @@ export function tableFilterOptions(kind: Kind) {
 }
 
 export function filterTakesValue(operator: number) {
-  return [Op.EQUAL, Op.CONTAINS, Op.LESS, Op.GREATER, Op.RANGE, Op.STARTS_WITH, Op.ENDS_WITH].includes(operator)
+  return [Op.EQUAL, Op.CONTAINS, Op.LESS, Op.GREATER, Op.RANGE, Op.STARTS_WITH, Op.ENDS_WITH, Op.CONTAINS_ANY, Op.CONTAINS_ALL, Op.CONTAINS_NONE].includes(operator)
 }
 
 export function controlValue(encoded: string | undefined, kind: Kind): string {
   if (encoded === undefined) return ''
+  if (isCollection(kind)) return encoded
   if (kind === Kind.JSON) return encoded
   const value: unknown = JSON.parse(encoded)
   return typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number' ? String(value) : encoded
 }
 
 export function encodeValue(value: string, kind: Kind): string {
+  if (isCollection(kind)) {
+    if (!stringArray(JSON.parse(value || '[]'))) throw new Error('Expected a list of strings.')
+    return value || '[]'
+  }
   if (kind === Kind.JSON) {
     // Validate syntax while preserving the original numeric lexemes.
     JSON.parse(value)

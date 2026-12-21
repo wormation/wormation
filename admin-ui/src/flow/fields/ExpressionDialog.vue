@@ -14,7 +14,7 @@ import type { Suggestion } from './expressionSuggestion'
 import { isBareClock, nowTemplate, type TemporalTarget } from './dateExpressions'
 import { kindLabels } from '@/tables/values'
 
-const props = defineProps<{ value?: string; nodeId: string; runId?: string; asking?: boolean; templateMode?: boolean; selection?: { from: number; to: number }; target?: TemporalTarget; column?: boolean }>()
+const props = defineProps<{ value?: string; nodeId: string; runId?: string; asking?: boolean; templateMode?: boolean; selection?: { from: number; to: number }; target?: TemporalTarget; column?: boolean; previewIssue?: (value: unknown) => string }>()
 const environment = inject(editorEnvironment, ref(''))
 const timezone = useEditorTimezone()
 const previewZone = ref('')
@@ -35,6 +35,7 @@ const preview = computed(() => {
   return change ? source.value.slice(0, change.from) + change.insert + source.value.slice(change.to) : source.value
 })
 const result = ref('')
+const valueIssue = computed(() => result.value && !missingSample.value && props.previewIssue?.(JSON.parse(result.value)))
 const resultType = ref('')
 const range = ref<{ from: number; to: number }>()
 const error = ref('')
@@ -183,6 +184,13 @@ watch([preview, previewRunId, sample, () => props.nodeId, environment, temporalK
           class="text-xs text-muted-foreground"
         >
           {{ hint }}
+        </p>
+        <p
+          v-if="valueIssue"
+          role="status"
+          class="text-sm text-destructive"
+        >
+          {{ valueIssue }}
         </p>
         <p
           v-if="formatWarning"

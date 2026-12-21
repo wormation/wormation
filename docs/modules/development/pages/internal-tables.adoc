@@ -98,6 +98,53 @@ Open *Edit column* in the column's actions to change its settings.
   keep their values and saved filters still match; restore the option to
   assign it again. A key cannot be edited or removed after it is saved.
 
+=== Multi-select and Tags
+
+Use *Multi-select* when a column has predefined options. Choose a label to
+add it. Each option has a stable key, a label and an optional color. Change
+the label or archive an option without rewriting stored rows. An existing row
+can keep or remove an archived key. After removal, restore the option before
+assigning that key again. A filter may include archived keys.
+
+Use *Tags* for free-form text. Enter one tag and press Enter or choose *Add*.
+Tags keep their case. Surrounding whitespace is trimmed. Each tag must have
+1–100 characters without control characters. Both kinds accept up to 100
+distinct entries within the row size limit. Choose an entry to remove it.
+*Clear selections* saves `[]`, displayed as *No selections*. *Clear cell*
+unsets the value, leaving a blank cell. *Is empty* matches only unset cells.
+
+In the API, MCP and workflows, use an array of strings in the desired order.
+For example, `["urgent","red, blue"]` is one field in one item. For
+Multi-select, supply the keys. Use a whole expression such as
+`{{ $json.categories }}` when the input already contains an array.
+For CSV, quote the JSON array and double the inner quotes:
+
+[source]
+----
+Categories,Tags
+"[""hardware"",""accessories""]","[""urgent"",""red, blue""]"
+[],
+----
+
+The last record has an empty list of categories and an unset Tags cell.
+An invalid entry or a duplicate after trimming rejects the import.
+
+Membership filters require at least one entry. *Contains any* (`contains_any`)
+matches at least one requested entry. *Contains all* (`contains_all`) matches
+every requested entry in any order. *Contains none* (`contains_none`) matches
+when no entries overlap, including `[]`. All three skip unset cells.
+*Standard* builds a GIN index that can speed up selective *any* and *all*
+queries. It counts toward the eight-index limit. *Unique* and *Conflict key*
+are unavailable. An upsert can write collections using a different key.
+
+For MCP, use `kind: tags` without settings or supply options for `multi_select`:
+
+[source,json]
+----
+{"name":"Categories","kind":"multi_select","settings":{"type":"multi_select",
+ "options":[{"key":"hardware","label":"Hardware"},{"key":"accessories","label":"Accessories"}]}}
+----
+
 === Exact numbers and elapsed time
 
 Supply plain strings through the API, MCP and workflow expressions, or
@@ -260,7 +307,7 @@ xref:expressions.adoc#date-format-codes[Date format codes].
 For these field types the outputs contain raw values: rating numbers, hex color
 strings, Booleans, and single-select keys. Table icons, option labels, and swatches
 are display settings. List filters can match archived option keys; Create and
-Update reject assignments of archived keys, including from expressions.
+Update reject new assignments of archived keys, including from expressions.
 
 * *Row Exists* (v3) tests each input separately. Set Email equal to `{{ $json.email }}`
   and Active to *Is true*. If X has two active records and Y has none, orders
@@ -378,7 +425,7 @@ views with `ListViews`. For grouped filters, use `ListRowsWithFilterGroup`,
 either kind. Upgrade all servers before saving grouped views. Downgrading the
 server while grouped views are stored is unsupported.
 
-Upgrade the server and every worker before using ratings, colors, checkboxes,
-single-select fields, or field settings. Earlier workers cannot interpret the
+Upgrade the server, Admin UI and every worker together before using new
+field types, settings, indexes or membership filters. Earlier workers cannot interpret the
 new kinds or enforce the settings. Downgrading after using the new kinds is
 unsupported.

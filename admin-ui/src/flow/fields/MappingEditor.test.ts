@@ -196,6 +196,29 @@ test('Insert row adds only selected columns, accepts input drops and omits remov
   expect(wrapper.find('[aria-label="Add column"]').exists()).toBe(false)
 })
 
+test('collection mappings keep array values, validate previews and disable conflict keys', async () => {
+  const { candidates } = matchFields([{ path: ['labels'], type: 'array' }], [{ path: ['labels'], type: 'tags' }], [])
+  expect(candidates[0]?.selected).toBe(true)
+  vi.mocked(tableClient.getTable).mockResolvedValueOnce(create(GetTableResponseSchema, { schema: { columns: [
+    { id: 'a', key: 'labels', spec: { name: 'Labels', kind: InternalColumnKind.TAGS } },
+    { id: 'b', key: 'colors', spec: { name: 'Colors', kind: InternalColumnKind.MULTI_SELECT } },
+  ] } }))
+  const wrapper = mount(InternalTableNodeConfig, {
+    props: { nodeId: 'write', modelValue: { tableId: 'out', operation: 'upsert', values: { a: '{{ $json.labels }}', b: [] } } },
+    global: { stubs: { SimpleSelect: true } },
+  })
+  await flushPromises()
+  await vi.dynamicImportSettled()
+  for (const name of ['Labels', 'Colors']) {
+    expect(wrapper.get(`[aria-label="Conflict key for ${name}"]`).attributes('disabled')).toBeDefined()
+  }
+  const validate = wrapper.getComponent(ExpressionButton).props('previewIssue')
+  expect(validate?.(['a,b', 'c'])).toBe('')
+  expect(validate?.('a,b')).toContain('array')
+  expect(validate?.(['foo', ' foo '])).toContain('Duplicate')
+  wrapper.unmount()
+})
+
 test('upsert accepts mapped conflict keys and works on both sides of Map Fields', async () => {
   const nodes = ['in', 'out'].map(id => ({ id, data: { type: 'core.internal_table', config: { tableId: id, operation: 'upsert' } } }))
   const context = mappingNeighbors('map', nodes, [{ source: 'in', target: 'map' }, { source: 'map', target: 'out' }])

@@ -64,6 +64,9 @@ pub enum FieldSettings {
     SingleSelect {
         options: Vec<SelectOption>,
     },
+    MultiSelect {
+        options: Vec<SelectOption>,
+    },
 }
 
 const fn default_rating_max() -> i32 {
@@ -126,10 +129,8 @@ pub(super) fn validate(
         return Ok(Some(next));
     }
     match (kind, settings.as_mut()) {
-        (Kind::SingleSelect, None) => {
-            return Err(Error::Invalid(
-                "add at least one active single-select option".into(),
-            ));
+        (Kind::SingleSelect | Kind::MultiSelect, None) => {
+            return Err(Error::Invalid("add at least one active option".into()));
         }
         (_, None) => {}
         (Kind::Boolean, Some(FieldSettings::Checkbox { color, .. })) => optional_color(color)?,
@@ -170,7 +171,8 @@ pub(super) fn validate(
                 }
             }
         }
-        (Kind::SingleSelect, Some(FieldSettings::SingleSelect { options })) => {
+        (Kind::SingleSelect, Some(FieldSettings::SingleSelect { options }))
+        | (Kind::MultiSelect, Some(FieldSettings::MultiSelect { options })) => {
             validate_options(options, previous)?
         }
         _ => {
@@ -185,7 +187,7 @@ pub(super) fn validate(
 fn validate_options(options: &mut [SelectOption], previous: Option<&FieldSettings>) -> Result<()> {
     if options.len() > 100 || !options.iter().any(|option| !option.archived) {
         return Err(Error::Invalid(
-            "single select allows up to 100 options and requires at least one active option".into(),
+            "select fields allow up to 100 options and require at least one active option".into(),
         ));
     }
     let mut keys = BTreeSet::new();
@@ -222,7 +224,8 @@ fn validate_options(options: &mut [SelectOption], previous: Option<&FieldSetting
         }
         optional_color(&mut option.color)?;
     }
-    if let Some(FieldSettings::SingleSelect { options }) = previous
+    if let Some(FieldSettings::SingleSelect { options } | FieldSettings::MultiSelect { options }) =
+        previous
         && options
             .iter()
             .any(|option| !keys.contains(option.key.as_str()))

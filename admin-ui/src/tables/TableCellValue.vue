@@ -3,9 +3,10 @@ import { computed } from 'vue'
 
 import { InternalRatingGlyph, type InternalColumnSpec } from '@/gen/wormation/v1/table_pb'
 import TableRatingMarks from '@/tables/TableRatingMarks.vue'
-import { checkboxIcon, controlValue, durationLabel, Kind, selectOptions } from '@/tables/values'
+import { checkboxIcon, collectionEntries, controlValue, durationLabel, isCollection, Kind, selectOptions } from '@/tables/values'
 
 const props = defineProps<{ spec?: InternalColumnSpec; encoded?: string; text: string }>()
+const entries = computed(() => props.spec && props.encoded && isCollection(props.spec.kind) ? collectionEntries(props.spec, props.encoded) : [])
 const presentation = computed(() => props.spec?.settings?.presentation)
 const rating = computed(() => presentation.value?.case === 'rating' ? presentation.value.value : undefined)
 const checkbox = computed(() => presentation.value?.case === 'checkbox' ? presentation.value.value : undefined)
@@ -14,8 +15,26 @@ const option = computed(() => props.spec?.kind === Kind.SINGLE_SELECT && props.e
 </script>
 
 <template>
+  <template v-if="isCollection(spec?.kind)">
+    <span
+      v-if="encoded !== undefined && !entries.length"
+      class="text-muted-foreground"
+    >No selections</span>
+    <span
+      v-for="entry in entries"
+      :key="entry.key"
+      class="me-1 inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs"
+    >
+      <span
+        v-if="entry.color"
+        class="size-2 rounded-full"
+        :style="{ backgroundColor: entry.color }"
+      />
+      {{ entry.label }}
+    </span>
+  </template>
   <span
-    v-if="spec?.kind === Kind.RATING && encoded !== undefined"
+    v-else-if="spec?.kind === Kind.RATING && encoded !== undefined"
     class="inline-flex items-center gap-1"
   >
     <TableRatingMarks

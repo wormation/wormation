@@ -7,7 +7,7 @@ import ColumnExpression from '@/flow/fields/ColumnExpression.vue'
 import { isBareClock, tableTarget } from '@/flow/fields/dateExpressions'
 import type { InternalColumnSpec } from '@/gen/wormation/v1/table_pb'
 import TableValueInput from '@/tables/TableValueInput.vue'
-import { controlValue, encodeValue, Kind, selectOptions } from '@/tables/values'
+import { collectionIssue, controlValue, encodeValue, isCollection, Kind, selectOptions } from '@/tables/values'
 
 const props = defineProps<{ spec: InternalColumnSpec; label: string; value: unknown; required?: boolean; readonly?: boolean; filter?: { nodeId: string; runId?: string } }>()
 const emit = defineEmits<{ change: [value: unknown] }>()
@@ -22,6 +22,7 @@ const archived = computed(() => !props.filter && !expression.value && props.spec
 watch(() => props.value, (value) => {
   if (props.required && value === undefined) return
   expression.value = typeof value === 'string' && (value.includes('{{') || isBareClock(value, target.value))
+  error.value = !expression.value && !props.filter && isCollection(props.spec.kind) ? collectionIssue(props.spec, value) : ''
   raw.value = expression.value && typeof value === 'string'
     ? value : controlValue(value === undefined ? undefined : JSON.stringify(value), props.spec.kind)
 }, { immediate: true })
@@ -71,7 +72,7 @@ function change(value: string) {
       Expression
     </label>
     <div
-      v-if="filter && target && expression"
+      v-if="filter && (target || isCollection(spec.kind)) && expression"
       class="flex min-w-0 flex-wrap items-start gap-1"
     >
       <ColumnExpression
@@ -80,6 +81,7 @@ function change(value: string) {
         :model-value="raw"
         :readonly="readonly"
         :target="target"
+        :preview-issue="isCollection(spec.kind) ? value => collectionIssue(spec, value, true) : undefined"
         :label="label"
         :start-now="startNow"
         @update:model-value="change"

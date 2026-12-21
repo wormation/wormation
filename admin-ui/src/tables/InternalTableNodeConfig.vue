@@ -10,7 +10,7 @@ import { Switch } from '@/components/ui/switch'
 import type { Config } from '@/flow/schema'
 import { allowMapping, DATA_FIELD } from '@/flow/dataMapping'
 import ColumnExpression from '@/flow/fields/ColumnExpression.vue'
-import { columnKindLabel } from '@/tables/values'
+import { collectionIssue, columnKindLabel, isCollection } from '@/tables/values'
 import { isBareClock, nowTemplate, tableTarget } from '@/flow/fields/dateExpressions'
 import { internalBindings, mappingContext } from '@/flow/fields/mapping'
 import type { InternalTable, InternalTableSchema } from '@/gen/wormation/v1/table_pb'
@@ -68,7 +68,9 @@ const mapped = computed(() => columns.value.filter(column => assigned.value.has(
   const target = column.spec && tableTarget(column.spec.kind)
   const expression = typeof value === 'string' && (value.includes('{{') || drafts.value.has(column.id) || isBareClock(value, target))
     ? value : undefined
-  return { column, expression, target }
+  const spec = column.spec
+  const previewIssue = spec && isCollection(spec.kind) ? (value: unknown) => collectionIssue(spec, value) : undefined
+  return { column, expression, target, previewIssue }
 }))
 
 function editExpression(id: string, value: string) {
@@ -148,7 +150,7 @@ function toggleKey(id: string) {
 function setCell(id: string, mode: string | undefined, value?: unknown) {
   const next = { ...cells.value }
   const cleared = clear.value.filter((column) => column !== id)
-  if (mode === 'set') next[id] = value ?? null
+  if (mode === 'set') next[id] = value ?? (isCollection(columns.value.find(column => column.id === id)?.spec?.kind) ? [] : null)
   else delete next[id]
   if (mode === 'clear') cleared.push(id)
   set({
@@ -365,7 +367,7 @@ watch([tableId, () => auth.user?.tenantId], async ([id], _, onCleanup) => {
         </p>
       </div>
       <div
-        v-for="{ column, expression, target } in mapped"
+        v-for="{ column, expression, target, previewIssue } in mapped"
         :key="column.id"
         class="grid min-w-0 gap-1 border-b py-2"
         @dragover="allowMapping($event, !readonly)"
@@ -390,7 +392,7 @@ watch([tableId, () => auth.user?.tenantId], async ([id], _, onCleanup) => {
                 type="checkbox"
                 :aria-label="`Conflict key for ${column.spec.name}`"
                 :checked="keys.includes(column.id)"
-                :disabled="readonly || (!keys.includes(column.id) && !Object.hasOwn(cells, column.id))"
+                :disabled="readonly || (!keys.includes(column.id) && (isCollection(column.spec.kind) || !Object.hasOwn(cells, column.id)))"
                 @change="toggleKey(column.id)"
               >
               Conflict key
@@ -443,6 +445,7 @@ watch([tableId, () => auth.user?.tenantId], async ([id], _, onCleanup) => {
               :label="column.spec.name"
               :model-value="expression"
               :target="target"
+              :preview-issue="previewIssue"
               :start-now="startNow === column.id"
               @update:model-value="editExpression(column.id, $event)"
             />

@@ -95,6 +95,11 @@ pub(super) async fn change(
     let relation = &schema.relation;
     let name = col.index_name();
     let hash = col.kind.hash_index();
+    if col.kind.is_collection() && mode == IndexMode::Unique {
+        return Err(Error::Invalid(
+            "collections do not support unique indexes".into(),
+        ));
+    }
     if matches!(col.kind, Kind::Link | Kind::Json) {
         return Err(Error::Invalid(
             "Link indexes are automatic and JSON indexes are unavailable".into(),
@@ -116,6 +121,9 @@ pub(super) async fn change(
     let key = col.expression();
     let sql = match mode {
         IndexMode::None => return Ok(()),
+        IndexMode::Standard if col.kind.is_collection() => {
+            format!("CREATE INDEX {name} ON {relation} USING gin ({key})")
+        }
         IndexMode::Unique if hash => format!(
             "ALTER TABLE {relation} ADD CONSTRAINT {name} EXCLUDE USING hash (({key}) WITH =)"
         ),

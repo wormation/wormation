@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Tables** now supports Multi-select and Tags. Filter by any, all or none
+  of the entries and add a Standard GIN index for selective membership queries.
+
 - **Tables** stores Decimal and Percentage as exact fixed-scale values and
   Duration in whole milliseconds. Workflows read and write all three as strings.
 

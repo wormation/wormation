@@ -3,7 +3,7 @@ import { computed } from 'vue'
 
 import type { InternalColumnSpec } from '@/gen/wormation/v1/table_pb'
 import TableNodeValue from '@/tables/TableNodeValue.vue'
-import { filterTakesValue, Kind, Op } from '@/tables/values'
+import { collectionIssue, filterTakesValue, isCollection, Kind, Op } from '@/tables/values'
 
 type Operands = { value?: unknown; upper?: unknown }
 const props = defineProps<{
@@ -25,6 +25,7 @@ const problem = computed(() => {
   if (!takesValue.value) return ''
   const { value, upper } = props.operand
   if (value === undefined || (value === null && props.spec.kind !== Kind.JSON)) return 'Enter a value.'
+  if (isCollection(props.spec.kind) && !(typeof value === 'string' && value.includes('{{'))) return collectionIssue(props.spec, value, true)
   if (value === '' && (props.operator === Op.STARTS_WITH || props.operator === Op.ENDS_WITH)) return 'Enter a nonempty prefix or suffix.'
   if (props.operator === Op.RANGE && (upper === undefined || upper === null)) return 'Enter the upper bound.'
   return ''

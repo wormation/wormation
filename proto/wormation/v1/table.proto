@@ -83,6 +83,8 @@ enum InternalColumnKind {
   INTERNAL_COLUMN_KIND_DECIMAL = 23;
   INTERNAL_COLUMN_KIND_PERCENTAGE = 24;
   INTERNAL_COLUMN_KIND_DURATION = 25;
+  INTERNAL_COLUMN_KIND_MULTI_SELECT = 26;
+  INTERNAL_COLUMN_KIND_TAGS = 27;
 }
 
 enum InternalIndexMode {
@@ -154,6 +156,7 @@ message InternalFieldSettings {
     InternalCheckboxSettings checkbox = 3;
     InternalSingleSelectSettings single_select = 4;
     InternalDecimalSettings decimal = 5;
+    InternalSingleSelectSettings multi_select = 6;
   }
 }
 
@@ -295,6 +298,9 @@ enum InternalFilterOperator {
   INTERNAL_FILTER_OPERATOR_RANGE = 9;
   INTERNAL_FILTER_OPERATOR_STARTS_WITH = 10;
   INTERNAL_FILTER_OPERATOR_ENDS_WITH = 11;
+  INTERNAL_FILTER_OPERATOR_CONTAINS_ANY = 12;
+  INTERNAL_FILTER_OPERATOR_CONTAINS_ALL = 13;
+  INTERNAL_FILTER_OPERATOR_CONTAINS_NONE = 14;
 }
 
 message InternalRowFilter {

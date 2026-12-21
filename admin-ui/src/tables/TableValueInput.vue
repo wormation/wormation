@@ -7,7 +7,8 @@ import { Input } from '@/components/ui/input'
 import TableColorInput from '@/tables/TableColorInput.vue'
 import TableLinkPicker from '@/tables/TableLinkPicker.vue'
 import TableRatingMarks from '@/tables/TableRatingMarks.vue'
-import { checkboxIcon, Kind, selectOptions } from '@/tables/values'
+import TableCollectionInput from './TableCollectionInput.vue'
+import { checkboxIcon, isCollection, Kind, selectOptions } from '@/tables/values'
 import { InternalRatingGlyph, type InternalColumnSpec } from '@/gen/wormation/v1/table_pb'
 
 const props = defineProps<{ spec: InternalColumnSpec; label: string; id?: string; disabled?: boolean; linkLabel?: string; filter?: boolean }>()
@@ -39,8 +40,17 @@ const booleans = [{ value: 'false', label: 'No' }, { value: 'true', label: 'Yes'
 </script>
 
 <template>
+  <TableCollectionInput
+    v-if="isCollection(spec.kind)"
+    :id="id"
+    v-model="model"
+    :label="label"
+    :spec="spec"
+    :disabled="disabled"
+    :filter="filter"
+  />
   <TableLinkPicker
-    v-if="spec.kind === Kind.LINK"
+    v-else-if="spec.kind === Kind.LINK"
     v-model="model"
     :table="spec.targetTable"
     :label-column="spec.labelColumn"

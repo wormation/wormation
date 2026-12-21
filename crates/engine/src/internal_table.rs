@@ -254,6 +254,9 @@ pub enum Operator {
     Range,
     StartsWith,
     EndsWith,
+    ContainsAny,
+    ContainsAll,
+    ContainsNone,
 }
 
 impl Operator {

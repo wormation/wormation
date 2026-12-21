@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type { InternalColumn, InternalRow } from '@/gen/wormation/v1/table_pb'
 import TableValueInput from '@/tables/TableValueInput.vue'
-import { controlValue, encodeValue, Kind } from '@/tables/values'
+import { collectionEntries, controlValue, encodeValue, isCollection, Kind } from '@/tables/values'
 
 const props = defineProps<{ table: string; columns: InternalColumn[]; row: InternalRow; readOnly?: boolean }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
@@ -139,7 +139,12 @@ async function reload() {
               v-if="readOnly"
               class="whitespace-pre-wrap break-all text-sm"
             >
-              {{ empty[column.id] ? '—' : values[column.id] }}
+              <template v-if="isCollection(column.spec.kind)">
+                {{ empty[column.id] ? '' : collectionEntries(column.spec, values[column.id] ?? '').map(item => item.label).join(', ') || 'No selections' }}
+              </template>
+              <template v-else>
+                {{ empty[column.id] ? '—' : values[column.id] }}
+              </template>
             </p>
             <TableValueInput
               v-else-if="!empty[column.id]"

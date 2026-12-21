@@ -61,6 +61,8 @@ pub(super) fn kind(input: i32) -> Result<store::Kind, Status> {
         Ok(Rating) => store::Kind::Rating,
         Ok(Color) => store::Kind::Color,
         Ok(SingleSelect) => store::Kind::SingleSelect,
+        Ok(MultiSelect) => store::Kind::MultiSelect,
+        Ok(Tags) => store::Kind::Tags,
         Ok(Url) => store::Kind::Url,
         Ok(Email) => store::Kind::Email,
         Ok(Phone) => store::Kind::Phone,
@@ -93,6 +95,8 @@ fn kind_pb(input: store::Kind) -> i32 {
         Rating => pb::InternalColumnKind::Rating,
         Color => pb::InternalColumnKind::Color,
         SingleSelect => pb::InternalColumnKind::SingleSelect,
+        MultiSelect => pb::InternalColumnKind::MultiSelect,
+        Tags => pb::InternalColumnKind::Tags,
         Url => pb::InternalColumnKind::Url,
         Email => pb::InternalColumnKind::Email,
         Phone => pb::InternalColumnKind::Phone,
@@ -164,6 +168,7 @@ fn schema_pb(schema: store::Schema) -> pb::InternalTableSchema {
 
 fn settings(input: pb::InternalFieldSettings) -> Result<store::FieldSettings, Status> {
     use pb::internal_field_settings::Presentation::*;
+    let multi = matches!(input.presentation, Some(MultiSelect(_)));
     Ok(match input.presentation {
         Some(Decimal(setting)) => store::FieldSettings::Decimal {
             precision: setting.precision.unwrap_or(19),
@@ -202,8 +207,8 @@ fn settings(input: pb::InternalFieldSettings) -> Result<store::FieldSettings, St
                 })
                 .collect(),
         },
-        Some(SingleSelect(setting)) => store::FieldSettings::SingleSelect {
-            options: setting
+        Some(SingleSelect(setting) | MultiSelect(setting)) => {
+            let options = setting
                 .options
                 .into_iter()
                 .map(|option| store::SelectOption {
@@ -212,14 +217,20 @@ fn settings(input: pb::InternalFieldSettings) -> Result<store::FieldSettings, St
                     color: option.color,
                     archived: option.archived,
                 })
-                .collect(),
-        },
+                .collect();
+            if multi {
+                store::FieldSettings::MultiSelect { options }
+            } else {
+                store::FieldSettings::SingleSelect { options }
+            }
+        }
         None => return Err(Status::invalid_argument("select a field settings type")),
     })
 }
 
 fn settings_pb(settings: store::FieldSettings) -> pb::InternalFieldSettings {
     use pb::internal_field_settings::Presentation;
+    let multi = matches!(settings, store::FieldSettings::MultiSelect { .. });
     let presentation = match settings {
         store::FieldSettings::Decimal { precision, scale } => {
             Presentation::Decimal(pb::InternalDecimalSettings {
@@ -261,8 +272,9 @@ fn settings_pb(settings: store::FieldSettings) -> pb::InternalFieldSettings {
                     .collect(),
             })
         }
-        store::FieldSettings::SingleSelect { options } => {
-            Presentation::SingleSelect(pb::InternalSingleSelectSettings {
+        store::FieldSettings::SingleSelect { options }
+        | store::FieldSettings::MultiSelect { options } => {
+            let setting = pb::InternalSingleSelectSettings {
                 options: options
                     .into_iter()
                     .map(|option| pb::InternalSelectOption {
@@ -272,7 +284,12 @@ fn settings_pb(settings: store::FieldSettings) -> pb::InternalFieldSettings {
                         archived: option.archived,
                     })
                     .collect(),
-            })
+            };
+            if multi {
+                Presentation::MultiSelect(setting)
+            } else {
+                Presentation::SingleSelect(setting)
+            }
         }
     };
     pb::InternalFieldSettings {
@@ -318,6 +335,9 @@ fn filter(input: pb::InternalRowFilter) -> Result<store::Filter, Status> {
         Ok(Range) => store::FilterOperator::Range,
         Ok(StartsWith) => store::FilterOperator::StartsWith,
         Ok(EndsWith) => store::FilterOperator::EndsWith,
+        Ok(ContainsAny) => store::FilterOperator::ContainsAny,
+        Ok(ContainsAll) => store::FilterOperator::ContainsAll,
+        Ok(ContainsNone) => store::FilterOperator::ContainsNone,
         _ => return Err(Status::invalid_argument("select a filter operator")),
     };
     Ok(store::Filter {
@@ -352,6 +372,9 @@ fn filter_pb(filter: store::Filter) -> pb::InternalRowFilter {
         Range => pb::InternalFilterOperator::Range,
         StartsWith => pb::InternalFilterOperator::StartsWith,
         EndsWith => pb::InternalFilterOperator::EndsWith,
+        ContainsAny => pb::InternalFilterOperator::ContainsAny,
+        ContainsAll => pb::InternalFilterOperator::ContainsAll,
+        ContainsNone => pb::InternalFilterOperator::ContainsNone,
     };
     pb::InternalRowFilter {
         column_id: filter.column.to_string(),

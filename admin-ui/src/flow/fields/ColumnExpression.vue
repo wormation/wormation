@@ -4,7 +4,7 @@ import type { TemporalTarget } from './dateExpressions'
 import ExpressionButton from './ExpressionButton.vue'
 
 const ExpressionEditor = defineAsyncComponent(() => import('./ExpressionEditor.vue'))
-defineProps<{ nodeId: string; runId?: string; label: string; readonly?: boolean; target?: TemporalTarget; startNow?: boolean }>()
+defineProps<{ nodeId: string; runId?: string; label: string; readonly?: boolean; target?: TemporalTarget; startNow?: boolean; previewIssue?: (value: unknown) => string }>()
 const selection = ref<{ from: number; to: number }>()
 const value = defineModel<string>({ required: true })
 </script>
@@ -31,6 +31,7 @@ const value = defineModel<string>({ required: true })
         :value="value"
         :selection="selection"
         :target="target"
+        :preview-issue="previewIssue"
         column
         template-mode
         @apply="value = $event"

@@ -79,6 +79,91 @@ async fn indexed_tables_restore_across_majors(pool: PgPool) {
     }];
     let row = edit_rows(&mut tx, TENANT, None, &s, &edits).await.unwrap()[0].id;
     tx.commit().await.unwrap();
+    let (catalog, _, _) = linked_table(&pool, "Collections", None).await;
+    let mut collections = schema(&pool, TENANT, catalog).await.unwrap();
+    let options = |archived| {
+        serde_json::from_value(json!({"type":"multi_select","options":[
+            {"key":"old","label":"Original","archived":archived},{"key":"active","label":"Active"}
+        ]}))
+        .unwrap()
+    };
+    for kind in [Kind::MultiSelect, Kind::Tags] {
+        collections = update_schema(
+            &pool,
+            TENANT,
+            None,
+            Some(catalog),
+            Some(collections.table.revision),
+            SchemaEdit::AddColumn {
+                column: ColumnSpec {
+                    name: format!("{kind:?}"),
+                    kind,
+                    length: None,
+                    target_table: None,
+                    label_column: None,
+                    settings: (kind == Kind::MultiSelect).then(|| options(false)),
+                },
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let column_id = collections.columns.last().unwrap().id;
+        collections = update_schema(
+            &pool,
+            TENANT,
+            None,
+            Some(catalog),
+            Some(collections.table.revision),
+            SchemaEdit::SetColumnIndex {
+                column_id,
+                mode: IndexMode::Standard,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    }
+    let multi = collections.columns[1].id;
+    let tags = collections.columns[2].id;
+    let changes = (0..5)
+        .map(|i| RowEdit::Create {
+            cells: CellPatch {
+                values: [
+                    (multi, json!(["old"])),
+                    (
+                        tags,
+                        if i == 0 {
+                            json!([])
+                        } else {
+                            json!(["a,b", "{x}", "\"q\""])
+                        },
+                    ),
+                ]
+                .into(),
+                ..Default::default()
+            },
+        })
+        .collect::<Vec<_>>();
+    let mut tx = pool.begin().await.unwrap();
+    let originals = edit_rows(&mut tx, TENANT, None, &collections, &changes)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    update_schema(
+        &pool,
+        TENANT,
+        None,
+        Some(catalog),
+        Some(collections.table.revision),
+        SchemaEdit::UpdateColumn {
+            column_id: multi,
+            name: "Categories".into(),
+            settings: Some(options(true)),
+        },
+    )
+    .await
+    .unwrap();
     let op = recovery::freeze(&pool, TENANT, owner, &[2; 32], false)
         .await
         .unwrap();
@@ -112,7 +197,13 @@ async fn indexed_tables_restore_across_majors(pool: PgPool) {
     } else {
         (pool.clone(), owner)
     };
-    for variant in ["indexed", "legacy", "duplicates", "rounding"] {
+    for variant in [
+        "indexed",
+        "legacy",
+        "duplicates",
+        "rounding",
+        "invalid-tags",
+    ] {
         let copy = dir.path().join(variant);
         let mut archive =
             wormation_recovery::Archive::create(std::fs::File::create(&copy).unwrap(), &[3; 32])
@@ -125,11 +216,14 @@ async fn indexed_tables_restore_across_majors(pool: PgPool) {
                 if name == "internal_table_columns" && variant == "legacy" {
                     item.as_object_mut().unwrap().remove("index_mode");
                 }
-                if name.starts_with("it_") && variant == "duplicates" {
+                if name == format!("it_{}", catalog.simple()) && variant == "invalid-tags" {
+                    item[format!("c_{}", tags.simple())] = json!(["x", " x"]);
+                }
+                if name == format!("it_{}", table.simple()) && variant == "duplicates" {
                     item[format!("c_{}", s.columns[1].id.simple())] =
                         json!("https://example.org/duplicate");
                 }
-                if name.starts_with("it_") && variant == "rounding" {
+                if name == format!("it_{}", table.simple()) && variant == "rounding" {
                     let decimal = s.columns.iter().find(|c| c.kind == Kind::Decimal).unwrap();
                     item[format!("c_{}", decimal.id.simple())] = json!("1.001");
                 }
@@ -151,12 +245,44 @@ async fn indexed_tables_restore_across_majors(pool: PgPool) {
             },
         )
         .await;
-        if matches!(variant, "duplicates" | "rounding") {
+        if matches!(variant, "duplicates" | "rounding" | "invalid-tags") {
             assert!(result.is_err());
             tx.rollback().await.unwrap();
             continue;
         }
         let target = result.unwrap();
+        let restored_collections = row_schema(&mut tx, target, catalog, false).await.unwrap();
+        for id in [multi, tags] {
+            assert_eq!(
+                restored_collections.column(id).unwrap().index_mode,
+                if variant == "indexed" {
+                    IndexMode::Standard
+                } else {
+                    IndexMode::None
+                }
+            );
+        }
+        let mut query: RowQuery = serde_json::from_value(json!({"limit":2,"filters":[
+            {"column":multi,"operator":"contains_all","value":["old"]},
+            {"column":tags,"operator":"contains_none","value":["missing"]}
+        ]}))
+        .unwrap();
+        let mut found = Vec::new();
+        loop {
+            let page = list_rows(&mut tx, target, &restored_collections, &query, PAGE_BYTES)
+                .await
+                .unwrap();
+            found.extend(page.rows);
+            query.cursor = page.next_cursor;
+            if query.cursor.is_none() {
+                break;
+            }
+        }
+        assert_eq!(found.len(), originals.len());
+        for (r, original) in found.iter().zip(&originals) {
+            assert_eq!(r.id, original.id);
+            assert_eq!(r.values.0, original.values.0);
+        }
         let restored = row_schema(&mut tx, target, table, true).await.unwrap();
         for col in &s.columns {
             let mode = if variant == "legacy" {

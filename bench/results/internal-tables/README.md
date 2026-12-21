@@ -19,6 +19,39 @@ insert measures physical write overhead without application or network batching.
 Local Docker, Alpine images, 2026-12-21. Each pair is baseline → Standard.
 Compare within one PostgreSQL major. Timing includes database round trips.
 
+## Collections (331)
+
+The current fixture adds a Tags column and a fourth index (GIN). Each row
+has one of 1,000 groups and a distinct item tag. The overlap query looks for
+two item tags, while containment requires both a group and an item tag.
+All ten ordered lookups used managed indexes on each major. Both membership
+plans used a bitmap index scan and touched eight blocks, down from 2,205.
+
+| PostgreSQL | Lookup | p95 µs, 50 | p95 µs, 100 |
+|---|---|---:|---:|
+| 17 | Contains any | 11369 → 361 | 11229 → 376 |
+| 17 | Contains all | 8599 → 349 | 8684 → 348 |
+| 18 | Contains any | 9943 → 385 | 10329 → 470 |
+| 18 | Contains all | 7087 → 333 | 7303 → 324 |
+
+Building the four indexes took 280 ms on 17 and 497 ms on 18. They occupied
+23,085,056 bytes on each. Insert throughput in rows/s went from 104,835 to
+78,024 on 17 and from 103,743 to 69,950 on 18.
+
+The distribution matters. In an initial 17 run with only 100 groups, the
+planner estimated 888 matches for a two-item overlap and chose the ordered
+position index, scanning 100,000 rows. With 1,000 groups the literal plan
+used GIN, but a reused generic plan still cost 14,472 µs at p95 for limit 50.
+Membership queries now avoid caching that prepared statement so the planner
+can cost the actual array. The measurements above include replanning.
+PostgreSQL still chooses the access path; common tags and negative filters
+may require a scan.
+
+## Scalar baseline (329)
+
+The following measurements used the original three-column fixture at
+`793f7fce`, before adding the Tags column.
+
 | PostgreSQL | Lookup | p95 µs, 50 | p95 µs, 100 | Shared blocks, 50 / 100 |
 |---|---|---:|---:|---|
 | 17 | URL | 6549 → 272 | 6682 → 271 | 1528 → 2 / 1528 → 2 |

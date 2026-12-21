@@ -18,6 +18,8 @@ const groups = [
       { kind: Kind.BOOLEAN, icon: ToggleLeft, example: 'Yes' },
       { kind: 'checkbox', icon: SquareCheck, example: 'Checked, unchecked, or empty' },
       { kind: Kind.SINGLE_SELECT, icon: ListFilter, example: 'Needs review' },
+      { kind: Kind.MULTI_SELECT, icon: ListFilter, example: 'Hardware, Accessories' },
+      { kind: Kind.TAGS, icon: Tag, example: 'urgent, refund' },
       { kind: Kind.COLOR, icon: Palette, example: '#2468AC' },
     ],
   },

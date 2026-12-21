@@ -51,13 +51,17 @@ pub(super) struct CheckedFilter {
     operator: FilterOperator,
     value: String,
     upper: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    members: Vec<String>,
 }
 
 fn filter_column<'a>(filter: &Filter, schema: &'a Schema) -> Result<&'a Column> {
     use FilterOperator::*;
     let column = schema.column(filter.column)?;
     let available = match filter.operator {
-        Empty | NotEmpty | Equal => true,
+        Empty | NotEmpty => true,
+        Equal => !column.kind.is_collection(),
+        ContainsAny | ContainsAll | ContainsNone => column.kind.is_collection(),
         IsTrue | IsFalse => column.kind == Kind::Boolean,
         Contains | StartsWith | EndsWith => column.kind.is_text(),
         Less | Greater | Range => column.kind.ordered(),
@@ -75,8 +79,7 @@ pub fn validate_filter_fields(filters: &Filters, schema: &Schema) -> Result<()> 
     match filters {
         Filters::Flat(filters) => {
             for (index, filter) in filters.iter().enumerate() {
-                schema
-                    .column(filter.column)
+                filter_column(filter, schema)
                     .map_err(|error| Error::Invalid(format!("filters.{}: {error}", index + 1)))?;
             }
         }
@@ -94,7 +97,17 @@ pub fn validate_filter_fields(filters: &Filters, schema: &Schema) -> Result<()> 
 pub(super) fn check_filter(filter: &Filter, schema: &Schema) -> Result<CheckedFilter> {
     use FilterOperator::*;
     let column = filter_column(filter, schema)?;
-    let filter_value = if filter.operator.takes_value() {
+    let mut members = Vec::new();
+    let filter_value = if column.kind.is_collection() && filter.operator.takes_value() {
+        members = values::members(column, &filter.value, None, true)?;
+        if members.is_empty() {
+            return Err(Error::Invalid(format!(
+                "{}: select at least one entry",
+                column.name
+            )));
+        }
+        String::new()
+    } else if filter.operator.takes_value() {
         values::filter_value(column, &filter.value)?
     } else {
         String::new()
@@ -109,6 +122,7 @@ pub(super) fn check_filter(filter: &Filter, schema: &Schema) -> Result<CheckedFi
         column: column.id,
         operator: filter.operator,
         value: filter_value,
+        members,
         upper: if filter.operator == Range {
             values::filter_value(column, &filter.upper)?
         } else {
@@ -120,6 +134,9 @@ pub(super) fn check_filter(filter: &Filter, schema: &Schema) -> Result<CheckedFi
 pub(super) fn saved_filter(filter: &Filter, schema: &Schema) -> Result<Filter> {
     let checked = check_filter(filter, schema)?;
     let mut filter = filter.clone();
+    if !checked.members.is_empty() {
+        filter.value = Value::from(checked.members);
+    }
     if filter.operator == FilterOperator::Equal && schema.column(filter.column)?.kind == Kind::Color
     {
         filter.value = Value::String(checked.value);
@@ -238,6 +255,22 @@ fn apply_filters(
     Ok(())
 }
 
+// PostgreSQL's generic plan cannot estimate a bound array's selectivity.
+// On ordered pages it can scan the whole position index for two rare tags.
+// Let PostgreSQL cost membership queries with their actual operands.
+fn cache_statement(filters: &Filters<CheckedFilter>) -> bool {
+    fn reusable(group: &FilterGroup<CheckedFilter>) -> bool {
+        group.children().iter().all(|child| match child {
+            FilterClause::Group(nested) => reusable(nested),
+            FilterClause::Condition(condition) => condition.members.is_empty(),
+        })
+    }
+    match filters {
+        Filters::Flat(conditions) => conditions.iter().all(|c| c.members.is_empty()),
+        Filters::Group(group) => reusable(group),
+    }
+}
+
 pub async fn row_exists(
     tx: &mut Transaction<'_, Postgres>,
     tenant: Uuid,
@@ -254,6 +287,7 @@ pub async fn row_exists(
     query.push(" LIMIT 1) AS matches");
     Ok(query
         .build_query_scalar::<i64>()
+        .persistent(cache_statement(&filters))
         .fetch_one(&mut **tx)
         .await?
         > 0)
@@ -337,7 +371,10 @@ pub async fn list_rows(
     query
         .push(" ORDER BY row_position, id LIMIT ")
         .push_bind((limit + 1) as i64);
-    let mut records = query.build_query_as::<Row>().fetch(&mut **tx);
+    let mut records = query
+        .build_query_as::<Row>()
+        .persistent(cache_statement(&filters))
+        .fetch(&mut **tx);
     let mut rows = Vec::new();
     let mut used = 2;
     let mut has_more = false;
@@ -453,6 +490,23 @@ fn apply_filter(query: &mut QueryBuilder<Postgres>, column: &Column, filter: &Ch
     use FilterOperator::*;
     let name = column_sql(column.id);
     match filter.operator {
+        ContainsAny | ContainsAll | ContainsNone => {
+            if filter.operator == ContainsNone {
+                query.push("NOT (");
+            }
+            query
+                .push(name)
+                .push(if filter.operator == ContainsAll {
+                    " @> "
+                } else {
+                    " && "
+                })
+                .push_bind(&filter.members)
+                .push("::text[]");
+            if filter.operator == ContainsNone {
+                query.push(")");
+            }
+        }
         Contains => {
             query
                 .push(format!("strpos(lower({name}), lower("))
@@ -562,10 +616,31 @@ pub async fn append_batch(
     Ok(())
 }
 
+enum Assignment {
+    Clear,
+    Scalar(String),
+    Collection(Vec<String>),
+}
+
+impl Assignment {
+    fn bind(&self, query: &mut QueryBuilder<Postgres>, kind: Kind) {
+        match self {
+            Self::Clear => {
+                query.push("NULL");
+            }
+            Self::Scalar(value) => bind_cast(query, value, kind),
+            Self::Collection(members) => {
+                query.push_bind(members).push("::text[]");
+            }
+        }
+    }
+}
+
 fn assignments<'a>(
     schema: &'a Schema,
     cells: &CellPatch,
-) -> Result<Vec<(&'a Column, Option<String>)>> {
+    previous: Option<&Row>,
+) -> Result<Vec<(&'a Column, Assignment)>> {
     if cells.values.len() + cells.clear.len() > 64 {
         return Err(Error::Invalid(
             "a row allows at most 64 cell changes".into(),
@@ -580,10 +655,20 @@ fn assignments<'a>(
                 column.name
             )));
         }
-        changes.push((column, Some(values::value(column, value)?)));
+        let next = if column.kind.is_collection() {
+            Assignment::Collection(values::members(
+                column,
+                value,
+                previous.and_then(|r| r.values.get(id)),
+                false,
+            )?)
+        } else {
+            Assignment::Scalar(values::value(column, value)?)
+        };
+        changes.push((column, next));
     }
     for id in &cells.clear {
-        changes.push((schema.column(*id)?, None));
+        changes.push((schema.column(*id)?, Assignment::Clear));
     }
     Ok(changes)
 }
@@ -638,6 +723,9 @@ async fn upsert_target(
     query.push_bind(tenant);
     for id in keys {
         let column = schema.column(*id)?;
+        if column.kind.is_collection() {
+            return Err(Error::Invalid("collections cannot be upsert keys".into()));
+        }
         let input = cells
             .values
             .get(id)
@@ -699,7 +787,7 @@ pub async fn edit_rows(
                 if count >= 100_000 {
                     return Err(Error::Limit("a table can have at most 100,000 rows"));
                 }
-                let cells = assignments(schema, cells)?;
+                let cells = assignments(schema, cells, None)?;
                 let mut query =
                     QueryBuilder::new(format!("INSERT INTO {} (tenant_id", schema.relation));
                 for (column, _) in &cells {
@@ -708,11 +796,7 @@ pub async fn edit_rows(
                 query.push(") VALUES (").push_bind(tenant);
                 for (column, value) in &cells {
                     query.push(", ");
-                    if let Some(value) = value {
-                        bind_cast(&mut query, value, column.kind);
-                    } else {
-                        query.push("NULL");
-                    }
+                    value.bind(&mut query, column.kind);
                 }
                 query.push(") RETURNING ").push(row_fields(&schema.columns));
                 let inserted = query.build_query_as::<Row>().fetch_one(&mut **tx).await;
@@ -726,18 +810,25 @@ pub async fn edit_rows(
                 revision,
                 cells,
             } => {
-                let cells = assignments(schema, cells)?;
+                // The catalog write lock also covers the previous selections
+                // for this row, including a preceding upsert in this batch.
+                let previous = if cells.values.keys().any(|id| {
+                    schema
+                        .column(*id)
+                        .is_ok_and(|c| c.kind == Kind::MultiSelect)
+                }) {
+                    Some(get_row(tx, tenant, schema, *id).await?)
+                } else {
+                    None
+                };
+                let cells = assignments(schema, cells, previous.as_ref())?;
                 let mut query = QueryBuilder::new(format!(
                     "UPDATE {} SET revision = revision + 1",
                     schema.relation
                 ));
                 for (column, value) in &cells {
                     query.push(", ").push(column_sql(column.id)).push(" = ");
-                    if let Some(value) = value {
-                        bind_cast(&mut query, value, column.kind);
-                    } else {
-                        query.push("NULL");
-                    }
+                    value.bind(&mut query, column.kind);
                 }
                 add_guard(&mut query, tenant, *id, *revision);
                 query.push(" RETURNING ").push(row_fields(&schema.columns));

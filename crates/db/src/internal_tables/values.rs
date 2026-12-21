@@ -37,9 +37,15 @@ pub enum Kind {
     Decimal,
     Percentage,
     Duration,
+    MultiSelect,
+    Tags,
 }
 
 impl Kind {
+    pub fn is_collection(self) -> bool {
+        matches!(self, Self::MultiSelect | Self::Tags)
+    }
+
     /// Only for a standalone expression clock. Supplied values always go
     /// through `validate_temporal` unchanged, including explicit offsets.
     pub fn clock_value(self, instant: DateTime<Utc>, zone: wormation_expr::Tz) -> Option<Value> {
@@ -91,6 +97,9 @@ impl Kind {
                 format!("numeric({precision},{scale})")
             }
             Self::Duration => format!("bigint CHECK ({column} >= 0)"),
+            Self::MultiSelect | Self::Tags => format!(
+                "text[] COLLATE \"C\" CHECK (cardinality({column}) <= 100 AND array_ndims({column}) <= 1 AND array_position({column}, NULL) IS NULL)"
+            ),
             Self::Url | Self::ExternalId => format!("text CHECK (octet_length({column}) <= 8192)"),
             Self::Varchar => format!("varchar({})", length.unwrap_or(255)),
             _ => self.cast().into(),
@@ -107,6 +116,7 @@ impl Kind {
             Self::Boolean => "boolean",
             Self::Varchar | Self::Text | Self::Color | Self::SingleSelect => "text",
             Self::Json => "jsonb",
+            Self::MultiSelect | Self::Tags => "text[]",
             Self::Date => "date",
             Self::Datetime => "timestamp without time zone",
             Self::Timestamp => "timestamp with time zone",
@@ -140,10 +150,64 @@ pub(super) fn filter_value(column: &Column, input: &Value) -> Result<String> {
     typed_value(column, input, true)
 }
 
+// Writes may retain archived keys from this row only. Filters and archived
+// snapshots can refer to any known key.
+pub(super) fn members(
+    column: &Column,
+    input: &Value,
+    previous: Option<&Value>,
+    allow_archived: bool,
+) -> Result<Vec<String>> {
+    let error = |reason: &str| Error::Invalid(format!("{}: {reason}", column.name));
+    let list = input
+        .as_array()
+        .filter(|v| v.len() <= 100)
+        .ok_or_else(|| error("expected an array of up to 100 strings"))?;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut result = Vec::with_capacity(list.len());
+    for member in list {
+        let raw = member
+            .as_str()
+            .ok_or_else(|| error("every entry must be a string"))?;
+        let value = if column.kind == Kind::Tags {
+            let tag = raw.trim();
+            if raw.chars().any(char::is_control) || !(1..=100).contains(&tag.chars().count()) {
+                return Err(error("tags require 1–100 characters without controls"));
+            }
+            tag
+        } else {
+            let Some(FieldSettings::MultiSelect { options }) = &column.settings else {
+                return Err(error("multi-select options are unavailable"));
+            };
+            let option = options
+                .iter()
+                .find(|o| o.key == raw)
+                .ok_or_else(|| error("unknown multi-select option key"))?;
+            if option.archived
+                && !allow_archived
+                && !previous
+                    .and_then(Value::as_array)
+                    .is_some_and(|v| v.contains(member))
+            {
+                return Err(error("cannot assign an archived option"));
+            }
+            raw
+        };
+        if !seen.insert(value) {
+            return Err(error("duplicate entry"));
+        }
+        result.push(value.to_owned());
+    }
+    Ok(result)
+}
+
 fn typed_value(column: &Column, input: &Value, filter: bool) -> Result<String> {
     let error = |reason: &str| Error::Invalid(format!("{}: {reason}", column.name));
     let string = || input.as_str().ok_or_else(|| error("expected a string"));
     match column.kind {
+        Kind::Tags | Kind::MultiSelect => {
+            Ok(Value::from(members(column, input, None, filter)?).to_string())
+        }
         Kind::Decimal | Kind::Percentage => {
             let (precision, scale) = if column.kind == Kind::Percentage {
                 (19, 6)

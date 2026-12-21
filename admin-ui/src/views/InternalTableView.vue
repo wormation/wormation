@@ -25,7 +25,7 @@ import TableImportDialog from '@/tables/TableImportDialog.vue'
 import TableQuickFilter from '@/tables/TableQuickFilter.vue'
 import TableRowDialog from '@/tables/TableRowDialog.vue'
 import TableSchemaDialog from '@/tables/TableSchemaDialog.vue'
-import { columnKindLabel, controlValue, indexHint, isNumeric, Kind, selectOptions } from '@/tables/values'
+import { collectionEntries, columnKindLabel, controlValue, indexHint, isCollection, isNumeric, Kind, selectOptions } from '@/tables/values'
 
 const props = defineProps<{ id: string }>()
 const auth = useAuthStore()
@@ -354,6 +354,7 @@ function cellValue(row: InternalRow, column: InternalColumn) {
     return encoded === undefined ? 'Empty' : encoded === 'true' ? 'Checked' : 'Unchecked'
   }
   if (encoded === undefined) return '—'
+  if (column.spec && isCollection(column.spec.kind)) return collectionEntries(column.spec, encoded).map(entry => entry.label).join(', ') || 'No selections'
   if (column.spec?.kind === Kind.BOOLEAN) return encoded === 'true' ? 'Yes' : 'No'
   const raw = row.linkLabels[column.id] || controlValue(encoded, column.spec?.kind ?? Kind.UNSPECIFIED)
   if (column.spec?.kind !== Kind.SINGLE_SELECT) return raw
@@ -907,7 +908,7 @@ async function removeRow(row: InternalRow) {
                                   v-for="mode in indexModes"
                                   :key="mode.value"
                                   class="cursor-default rounded-sm py-1.5 ps-2 text-sm text-foreground outline-none data-highlighted:bg-muted data-disabled:opacity-60"
-                                  :disabled="changingIndex || mode.value === column.indexMode"
+                                  :disabled="changingIndex || mode.value === column.indexMode || (mode.value === Mode.UNIQUE && isCollection(column.spec.kind))"
                                   @select="setIndex(column, mode.value)"
                                 >
                                   {{ mode.label }} {{ mode.value === column.indexMode ? '✓' : '' }}

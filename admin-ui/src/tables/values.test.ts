@@ -1,5 +1,25 @@
 import { expect, test } from 'vitest'
-import { contactAction, durationLabel, encodeValue, Kind } from './values'
+import { create } from '@bufbuild/protobuf'
+import { InternalColumnSpecSchema } from '@/gen/wormation/v1/table_pb'
+import { collectionEntries, collectionIssue, contactAction, durationLabel, encodeValue, Kind, Op, tableFilterOptions } from './values'
+
+test('collection operands and previews preserve arrays and distinguish membership from empty cells', () => {
+  const spec = create(InternalColumnSpecSchema, { kind: Kind.TAGS })
+  expect(collectionIssue(spec, [])).toBe('')
+  expect(collectionIssue(spec, [], true)).toContain('at least one')
+  expect(collectionIssue(spec, ['x', ' X '])).toBe('')
+  expect(collectionIssue(spec, [' x ', 'x'])).toContain('Duplicate')
+  expect(collectionIssue(spec, '[1]')).toContain('array')
+  expect(collectionIssue(spec, ['x', null])).toContain('array')
+  const encoded = JSON.stringify(['a,b', 'quote"', '{braces}'])
+  expect(encodeValue(encoded, spec.kind)).toBe(encoded)
+  expect(collectionEntries(spec, encoded).map(entry => entry.label)).toEqual(JSON.parse(encoded))
+  for (const kind of [Kind.MULTI_SELECT, Kind.TAGS]) {
+    expect(tableFilterOptions(kind).map(option => Number(option.value))).toEqual([
+      Op.EMPTY, Op.NOT_EMPTY, Op.CONTAINS_ANY, Op.CONTAINS_ALL, Op.CONTAINS_NONE,
+    ])
+  }
+})
 
 test('exact quantities remain strings and elapsed hours never wrap', () => {
   const decimal = '123456789012345678901234567890123456.78'

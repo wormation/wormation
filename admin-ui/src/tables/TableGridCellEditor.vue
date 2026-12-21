@@ -7,7 +7,7 @@ import { errorMessage, tableClient } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import type { InternalColumnSpec, InternalRow } from '@/gen/wormation/v1/table_pb'
 import TableValueInput from '@/tables/TableValueInput.vue'
-import { controlValue, encodeValue } from '@/tables/values'
+import { controlValue, encodeValue, isCollection } from '@/tables/values'
 
 const props = defineProps<{
   tableId: string
@@ -36,7 +36,7 @@ const abort = new AbortController()
 onBeforeUnmount(() => abort.abort())
 
 function focusValue() {
-  field.value?.querySelector<HTMLElement>('input, textarea, button')?.focus()
+  field.value?.querySelector<HTMLElement>('input, textarea, select, button')?.focus()
 }
 
 onMounted(focusValue)
@@ -52,8 +52,9 @@ async function commit(clear = false): Promise<CommitResult> {
   busy.value = true
   error.value = ''
   try {
-    if (!clear && field.value?.querySelector('input:invalid')) {
-      throw new Error('Enter a valid value for this column.')
+    const invalid = field.value?.querySelector<HTMLInputElement>('input:invalid')
+    if (!clear && invalid) {
+      throw new Error(isCollection(props.spec.kind) ? invalid.title : 'Enter a valid value for this column.')
     }
     if (!clear && !touched.value) return { status: 'unchanged' }
     const updated = clear ? undefined : encodeValue(draft.value, props.spec.kind)
@@ -110,10 +111,14 @@ defineExpose({ commit })
     @keydown.ctrl.enter.prevent="emit('save')"
     @keydown.meta.enter.prevent="emit('save')"
   >
-    <div class="flex min-h-9 items-start">
+    <div
+      class="flex min-h-9 items-start"
+      :class="{ 'flex-col items-stretch': isCollection(spec.kind) }"
+    >
       <fieldset
         ref="field"
-        class="sheet-value min-w-0 flex-1"
+        class="min-w-0 flex-1"
+        :class="isCollection(spec.kind) ? 'w-full' : 'sheet-value'"
         :disabled="busy || missing"
         @keydown.tab="move"
       >

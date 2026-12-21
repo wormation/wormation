@@ -83,6 +83,14 @@ async fn diagnostics_nodes<'a>(
                 Ok(schema) => config
                     .mapped_columns()
                     .find_map(|id| schema.column(id).err())
+                    .or_else(|| {
+                        (config.operation == Operation::Upsert
+                            && config
+                                .keys
+                                .iter()
+                                .any(|id| schema.column(*id).is_ok_and(|c| c.kind.is_collection())))
+                        .then(|| Error::Invalid("collections cannot be upsert keys".into()))
+                    })
                     .or_else(|| store::validate_filter_fields(&config.filters, &schema).err())
                     .map(|error| error.to_string()),
             },

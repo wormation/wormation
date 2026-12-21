@@ -159,11 +159,15 @@ fn convert(column: &Column, raw: &str) -> Result<Value> {
                 .ok_or_else(|| invalid("a finite number"))?,
         ),
         Kind::Boolean => Value::Bool(raw.parse().map_err(|_| invalid("true or false"))?),
-        Kind::Json => serde_json::from_str(raw).map_err(|_| invalid("valid JSON"))?,
+        Kind::Json | Kind::Tags | Kind::MultiSelect => {
+            serde_json::from_str(raw).map_err(|_| invalid("valid JSON"))?
+        }
         _ => Value::String(raw.into()),
     };
     let normalized = store::validate_cell(column, &value)?;
-    Ok(if value.is_string() && column.kind != Kind::Json {
+    Ok(if column.kind.is_collection() {
+        serde_json::from_str(&normalized).map_err(|_| invalid("a JSON array of strings"))?
+    } else if value.is_string() && column.kind != Kind::Json {
         Value::String(normalized)
     } else {
         value

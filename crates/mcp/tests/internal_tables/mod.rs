@@ -63,7 +63,15 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         .find(|tool| tool.name == "list_internal_rows")
         .unwrap();
     let input_schema = serde_json::to_string(&row_list.input_schema).unwrap();
-    for property in ["combinator", "children", "starts_with", "ends_with"] {
+    for property in [
+        "combinator",
+        "children",
+        "starts_with",
+        "ends_with",
+        "contains_any",
+        "contains_all",
+        "contains_none",
+    ] {
         assert!(input_schema.contains(property), "{input_schema}");
     }
 
@@ -420,6 +428,45 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
             revision += 1;
         }
     }
+    let mut filters = vec![];
+    for (kind, settings, entries) in [
+        ("tags", json!(null), json!(["alpha", "a,b"])),
+        (
+            "multi_select",
+            json!({"type":"multi_select","options":[{"key":"red","label":"Red"}]}),
+            json!(["red"]),
+        ),
+    ] {
+        let change = json!({"operation":"add_column","column":{"name":kind,"kind":kind,"settings":settings}});
+        let schema = manager
+            .call_tool(tool(
+                "edit_internal_table",
+                json!({"table_id":table,"revision":revision,"change":change}),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        revision += 1;
+        let id = schema["schema"]["columns"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["id"]
+            .as_str()
+            .unwrap();
+        let change = json!({"operation":"set_column_index","column_id":id,"mode":"standard"});
+        manager
+            .call_tool(tool(
+                "edit_internal_table",
+                json!({"table_id":table,"revision":revision,"change":change}),
+            ))
+            .await
+            .unwrap();
+        revision += 1;
+        filters.push(json!({"column":id,"operator":"contains_all","value":entries}));
+        values[id] = entries;
+    }
     let contact = writer
         .call_tool(tool(
             "edit_internal_row",
@@ -430,6 +477,16 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         .structured_content
         .unwrap();
     assert_eq!(contact["values"], values);
+    let result = reader
+        .call_tool(tool(
+            "list_internal_rows",
+            json!({"table_id":table,"query":{"filters":filters}}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(result["rows"], json!([contact]));
     reader.cancel().await.unwrap();
     manager.cancel().await.unwrap();
     outsider.cancel().await.unwrap();

@@ -817,6 +817,12 @@ async fn configured_table_fields_execute_literal_and_expression_writes_and_group
         ("Score", Kind::Rating, Value::Null),
         ("Color", Kind::Color, Value::Null),
         ("Reviewed", Kind::Boolean, json!({"type":"checkbox"})),
+        ("Labels", Kind::Tags, Value::Null),
+        (
+            "Categories",
+            Kind::MultiSelect,
+            json!({"type":"multi_select","options":[{"key":"hot","label":"Hot"},{"key":"new","label":"New"}]}),
+        ),
         (
             "Status",
             Kind::SingleSelect,
@@ -846,7 +852,7 @@ async fn configured_table_fields_execute_literal_and_expression_writes_and_group
         .unwrap()
         .unwrap();
     }
-    let [score, color, reviewed, status] = <[Uuid; 4]>::try_from(
+    let [score, color, reviewed, tags, categories, status] = <[Uuid; 6]>::try_from(
         table
             .columns
             .iter()
@@ -888,6 +894,8 @@ async fn configured_table_fields_execute_literal_and_expression_writes_and_group
         (score.to_string()):"{{ $json.rating }}",
         (color.to_string()):"{{ $json.accent }}",
         (reviewed.to_string()):false,
+        (tags.to_string()):[" a,b ","urgent"],
+        (categories.to_string()):"{{ $json.categories }}",
         (status.to_string()):"needs_review"
     }}));
     let flow = flows::save_version(
@@ -945,7 +953,7 @@ async fn configured_table_fields_execute_literal_and_expression_writes_and_group
         run
     };
     let made = run(&create, json!([
-        {"rating":4,"accent":"1166aa"},{"rating":3,"accent":"#1166AA"},{"rating":1,"accent":"1166aa"}
+        {"rating":4,"accent":"1166aa","categories":["hot","new"]},{"rating":3,"accent":"#1166AA","categories":["hot","new"]},{"rating":1,"accent":"1166aa","categories":["hot","new"]}
     ])).await;
     let output = queue::port_items(&pool, TENANT, made, "sheet", MAIN)
         .await
@@ -965,6 +973,8 @@ async fn configured_table_fields_execute_literal_and_expression_writes_and_group
                 json!(score),
                 json!("#1166AA"),
                 json!(false),
+                json!(["a,b", "urgent"]),
+                json!(["hot", "new"]),
                 json!("needs_review")
             ]
         );
@@ -1016,13 +1026,22 @@ async fn configured_table_fields_execute_literal_and_expression_writes_and_group
                     {"column":color,"operator":"equal","value":"1166aa"},
                     {"column":status,"operator":"equal","value":"ready"}
                 ]},
-                {"column":reviewed,"operator":"is_false"}
+                {"column":reviewed,"operator":"is_false"},
+                {"combinator":"and","children":[
+                    {"column":categories,"operator":"contains_all","value":"{{ $json.selected }}"},
+                    {"column":tags,"operator":"contains_any","value":["a,b"]},
+                    {"column":tags,"operator":"contains_none","value":["ignored"]}
+                ]}
             ]
         }}),
     );
     let mut cursor = Value::Null;
     for expected in &output[..2] {
-        let page = run(&list, json!({"minimum":2,"cursor":cursor})).await;
+        let page = run(
+            &list,
+            json!({"minimum":2,"cursor":cursor,"selected":["new","hot"]}),
+        )
+        .await;
         assert_eq!(
             queue::port_items(&pool, TENANT, page, "sheet", MAIN)
                 .await
@@ -1040,7 +1059,7 @@ async fn configured_table_fields_execute_literal_and_expression_writes_and_group
     let upsert = graph(
         json!({"tableId":id,"operation":"upsert","keys":[score,color],
         "values":{(score.to_string()):"{{ $json.rating }}",
-                  (color.to_string()):"1166aa",(reviewed.to_string()):true}}),
+                  (color.to_string()):"1166aa",(reviewed.to_string()):true,(tags.to_string()):[]}}),
     );
     let saved = run(&upsert, json!([{"rating":4},{"rating":2},{"rating":2}])).await;
     let rows = queue::port_items(&pool, TENANT, saved, "sheet", MAIN)
@@ -1054,6 +1073,8 @@ async fn configured_table_fields_execute_literal_and_expression_writes_and_group
             json!(4),
             json!("#1166AA"),
             json!(true),
+            json!([]),
+            json!(["hot", "new"]),
             json!("needs_review")
         ]
     );
@@ -1071,7 +1092,10 @@ async fn configured_table_fields_execute_literal_and_expression_writes_and_group
 
     run(
         &create,
-        json!(vec![json!({"rating":3,"accent":"1166aa"}); 47]),
+        json!(vec![
+            json!({"rating":3,"accent":"1166aa","categories":[]});
+            47
+        ]),
     )
     .await;
     let mut read = graph(json!({"tableId":id,"cursor":"{{ 1 + }}"}));

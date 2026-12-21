@@ -26,7 +26,7 @@ function setDecimal(field: 'precision' | 'scale', input: string | number) {
 const rating = computed(() => current.value?.case === 'rating' ? current.value.value : undefined)
 const checkbox = computed(() => current.value?.case === 'checkbox' ? current.value.value : undefined)
 const swatches = computed(() => current.value?.case === 'color' ? current.value.value.swatches : [])
-const options = computed(() => current.value?.case === 'singleSelect' ? current.value.value.options : [])
+const options = computed(() => current.value?.case === 'singleSelect' || current.value?.case === 'multiSelect' ? current.value.value.options : [])
 const locks = ref(options.value.map(({ key }) => props.lockedKeys.has(key)))
 
 const ratingGlyphs = [
@@ -55,7 +55,7 @@ function setSwatches(next: InternalColorSwatch[]) {
 }
 
 function setOptions(next: InternalSelectOption[]) {
-  model.value = create(InternalFieldSettingsSchema, { presentation: { case: 'singleSelect', value: { options: next } } })
+  model.value = create(InternalFieldSettingsSchema, { presentation: { case: props.kind === Kind.MULTI_SELECT ? 'multiSelect' : 'singleSelect', value: { options: next } } })
 }
 
 function move<T>(items: readonly T[], index: number, step: number) {
@@ -118,7 +118,7 @@ function setCheckboxGlyph(value?: string) {
 
 <template>
   <fieldset
-    v-if="[Kind.BOOLEAN, Kind.RATING, Kind.COLOR, Kind.SINGLE_SELECT, Kind.DECIMAL].includes(kind)"
+    v-if="[Kind.BOOLEAN, Kind.RATING, Kind.COLOR, Kind.SINGLE_SELECT, Kind.MULTI_SELECT, Kind.DECIMAL].includes(kind)"
     :disabled="disabled"
     class="space-y-3 rounded-md border p-3"
   >

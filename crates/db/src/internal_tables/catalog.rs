@@ -549,6 +549,8 @@ async fn validate_archive_rows(tx: &mut Transaction<'_, Postgres>, schema: &Sche
             matches!(
                 col.kind,
                 Kind::Url
+                    | Kind::MultiSelect
+                    | Kind::Tags
                     | Kind::Decimal
                     | Kind::Percentage
                     | Kind::Duration
@@ -572,7 +574,12 @@ async fn validate_archive_rows(tx: &mut Transaction<'_, Postgres>, schema: &Sche
     while let Some(row) = rows.try_next().await? {
         for (key, col) in &columns {
             let value = &row[key];
-            if !value.is_null() {
+            if col.kind.is_collection() && !value.is_null() {
+                let normalized = super::values::members(col, value, None, true)?;
+                if *value != serde_json::Value::from(normalized) {
+                    return Err(Error::Invalid("noncanonical collection in backup".into()));
+                }
+            } else if !value.is_null() {
                 super::validate_cell(col, value)?;
             }
         }

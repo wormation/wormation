@@ -106,6 +106,7 @@ export function discover(rows: unknown[]): Field[] {
 
 function family(type: string) {
   const name = type.toLowerCase().split('(')[0] ?? ''
+  if (name === 'multi_select' || name === 'tags') return 'array'
   if (['varchar','text','char','character varying','character','string','longtext'].includes(name)) return 'string'
   if (['int','integer','int4'].includes(name)) return 'integer'
   if (['bool','boolean'].includes(name)) return 'boolean'

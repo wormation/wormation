@@ -103,6 +103,219 @@ async fn indexes_keep_saved_group_pages_and_allow_key_reuse(pool: PgPool) {
     .unwrap();
 }
 
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn collections_keep_legacy_selections_and_paged_membership(pool: PgPool) {
+    let mut s = create(&pool, "Collections").await;
+    let table = s.table.id;
+    s = add(&pool, &s, "Labels", Kind::Tags, None, None).await;
+    let settings = |archived| FieldSettings::MultiSelect {
+        options: vec![
+            SelectOption {
+                key: "red".into(),
+                label: if archived { "Crimson" } else { "Red" }.into(),
+                color: Some("#ff0000".into()),
+                archived,
+            },
+            SelectOption {
+                key: "blue".into(),
+                label: "Blue".into(),
+                color: None,
+                archived: false,
+            },
+        ],
+    };
+    s = alter(
+        &pool,
+        &s,
+        SchemaEdit::AddColumn {
+            column: ColumnSpec {
+                name: "Colors".into(),
+                kind: Kind::MultiSelect,
+                length: None,
+                target_table: None,
+                label_column: None,
+                settings: Some(settings(false)),
+            },
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let tags = s.columns[0].id;
+    let colors = s.columns[1].id;
+    let mut adds = vec![
+        create_row([]),
+        create_row([(tags, json!([])), (colors, json!([]))]),
+    ];
+    adds.extend((0..7).map(|i| {
+        create_row([
+            (
+                tags,
+                if i % 2 == 0 {
+                    json!([" A ", "a", "x,y", "{}", "\"\\"])
+                } else {
+                    json!(["a"])
+                },
+            ),
+            (colors, json!(["red"])),
+        ])
+    }));
+    let rows = write(&pool, table, &adds).await.unwrap();
+    assert!(!rows[0].values.contains_key(&tags));
+    assert_eq!(rows[1].values[&tags], json!([]));
+    assert_eq!(
+        rows[2].values[&tags],
+        json!(["A", "a", "x,y", "{}", "\"\\"])
+    );
+    for bad in [
+        json!("x"),
+        json!([" "]),
+        json!(["x", " x "]),
+        json!(["a\nb"]),
+        json!([null]),
+        json!([1]),
+        json!([["x"]]),
+        json!(["x".repeat(101)]),
+        json!((0..101).map(|i| i.to_string()).collect::<Vec<_>>()),
+    ] {
+        assert!(validate_cell(&s.columns[0], &bad).is_err());
+    }
+    s = alter(
+        &pool,
+        &s,
+        SchemaEdit::UpdateColumn {
+            column_id: colors,
+            name: "Colors".into(),
+            settings: Some(settings(true)),
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let update = |v: Value| RowEdit::Update {
+        id: rows[2].id,
+        revision: None,
+        cells: CellPatch {
+            values: [(colors, v)].into(),
+            ..Default::default()
+        },
+    };
+    write(&pool, table, &[update(json!(["blue", "red"]))])
+        .await
+        .unwrap();
+    for v in [json!(["red"]), json!(["bad"]), json!(["blue", "blue"])] {
+        assert!(
+            write(&pool, table, &[create_row([(colors, v)])])
+                .await
+                .is_err()
+        );
+    }
+    for (col, value) in [(tags, json!(["a"])), (colors, json!(["blue"]))] {
+        assert!(alter(&pool, &s, mode(col, Unique)).await.is_err());
+        let change = RowEdit::Upsert {
+            keys: vec![col],
+            cells: CellPatch {
+                values: [(col, value)].into(),
+                ..Default::default()
+            },
+        };
+        assert!(write(&pool, table, &[change]).await.is_err());
+        for (op, val) in [
+            ("equal", json!([])),
+            ("contains_all", json!([])),
+            ("contains_none", json!([null])),
+            ("contains_any", json!("red")),
+        ] {
+            let query = serde_json::from_value(
+                json!({"filters":[{"column":col,"operator":op,"value":val}]}),
+            )
+            .unwrap();
+            assert!(page(&pool, table, &query, PAGE_BYTES).await.is_err());
+            if op == "equal" {
+                assert!(validate_filter_fields(&query.filters, &s).is_err());
+            }
+        }
+    }
+    let filters = serde_json::from_value(json!({"combinator":"and","children":[
+        {"column":colors,"operator":"contains_any","value":["red"]},
+        {"combinator":"or","children":[
+            {"column":tags,"operator":"contains_all","value":["x,y"," A "]},
+            {"column":tags,"operator":"contains_none","value":["a"]}
+        ]}
+    ]}))
+    .unwrap();
+    edit_view(
+        &pool,
+        TENANT,
+        None,
+        table,
+        ViewEdit::Create {
+            name: "Red".into(),
+            filters,
+        },
+    )
+    .await
+    .unwrap();
+    for index in [IndexMode::None, Standard, IndexMode::None] {
+        for col in [tags, colors] {
+            s = set(&pool, &s, col, index).await;
+        }
+        let view = list_views(&pool, TENANT, table).await.unwrap().remove(0);
+        assert_eq!(
+            all_pages(&pool, table, view.filters.0).await,
+            [2, 4, 6, 8].map(|i: usize| rows[i].id)
+        );
+        for (op, expected) in [
+            ("empty", vec![0usize]),
+            ("not_empty", (1..9).collect()),
+            ("contains_none", vec![1, 3, 5, 7]),
+            ("contains_any", vec![2, 4, 6, 8]),
+        ] {
+            let f = serde_json::from_value(json!([{"column":tags,"operator":op,"value":["A"]}]))
+                .unwrap();
+            assert_eq!(
+                all_pages(&pool, table, f).await,
+                expected.iter().map(|&i| rows[i].id).collect::<Vec<_>>()
+            );
+        }
+    }
+    write(&pool, table, &[update(json!([]))]).await.unwrap();
+    assert!(
+        write(&pool, table, &[update(json!(["red"]))])
+            .await
+            .is_err()
+    );
+
+    s = add(&pool, &s, "Product", Kind::Int, None, None).await;
+    let product = s.columns[2].id;
+    let invalid = serde_json::from_value(json!([{
+        "column":product,"operator":"contains_any","value":["1"]
+    }]))
+    .unwrap();
+    assert!(validate_filter_fields(&invalid, &s).is_err());
+    let upsert = |labels: Value| RowEdit::Upsert {
+        keys: vec![product],
+        cells: CellPatch {
+            values: [
+                (product, json!(1)),
+                (tags, labels),
+                (colors, json!(["blue"])),
+            ]
+            .into(),
+            ..Default::default()
+        },
+    };
+    let full = json!((0..100).map(|i| format!("{i:0100}")).collect::<Vec<_>>());
+    let results = write(&pool, table, &[upsert(full.clone()), upsert(json!([]))])
+        .await
+        .unwrap();
+    assert_eq!(results[0].id, results[1].id);
+    assert_eq!(results[0].values[&tags], full);
+    assert_eq!(results[1].values[&tags], json!([]));
+    assert_eq!(results[1].values[&colors], json!(["blue"]));
+}
+
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
 async fn upgrade_and_schema_locks_preserve_existing_columns(pool: PgPool) {
@@ -221,6 +434,7 @@ async fn selective_lookup_benchmark(pool: PgPool) {
         ("Address", Kind::Url),
         ("Code", Kind::Text),
         ("Due", Kind::Date),
+        ("Labels", Kind::Tags),
     ] {
         s = add(&pool, &s, name, kind, None, None).await;
     }
@@ -232,7 +446,7 @@ async fn selective_lookup_benchmark(pool: PgPool) {
         .map(|id| format!("c_{}", id.simple()))
         .collect::<Vec<_>>();
     let insert = format!(
-        "INSERT INTO {relation} (tenant_id,{}) SELECT $1,'https://example.org/'||i,'CoDe-'||i,date '2000-01-01'+i FROM generate_series(1,$2) i",
+        "INSERT INTO {relation} (tenant_id,{}) SELECT $1,'https://example.org/'||i,'CoDe-'||i,date '2000-01-01'+i,ARRAY['group-'||(i%1000),'item-'||i] FROM generate_series(1,$2) i",
         names.join(",")
     );
     sqlx::query(AssertSqlSafe(insert.clone()))
@@ -268,6 +482,8 @@ async fn selective_lookup_benchmark(pool: PgPool) {
             (equal(ids[0],"https://example.org/90000"),format!("{} COLLATE \"C\"='https://example.org/90000'",names[0])),
             (equal(ids[1],"CODE-90000"),format!("lower({})=lower('CODE-90000')",names[1])),
             (serde_json::from_value(json!({"filters":[{"column":ids[2],"operator":"range","value":"2026-01-01","upper":"2026-01-03"}]})).unwrap(),format!("{} BETWEEN '2026-01-01' AND '2026-01-03'",names[2])),
+            (serde_json::from_value(json!({"filters":[{"column":ids[3],"operator":"contains_any","value":["item-90000","item-90001"]}]})).unwrap(),format!("{} && ARRAY['item-90000','item-90001']",names[3])),
+            (serde_json::from_value(json!({"filters":[{"column":ids[3],"operator":"contains_all","value":["group-0","item-90000"]}]})).unwrap(),format!("{} @> ARRAY['group-0','item-90000']",names[3])),
         ];
         let mut n = 0;
         for (mut query, predicate) in queries {

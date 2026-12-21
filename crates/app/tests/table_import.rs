@@ -90,6 +90,67 @@ async fn unique_csv_checks_existing_and_cross_chunk_duplicates(pool: PgPool) {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn collection_csv_round_trip_and_atomic_failure(pool: PgPool) {
+    use serde_json::json;
+    let mut source = fixture(&pool).await;
+    source.mapping.clear();
+    for kind in [Kind::Tags, Kind::MultiSelect] {
+        let schema=update_schema(&pool,TENANT,None,Some(source.table),Some(source.revision),SchemaEdit::AddColumn{column:ColumnSpec{
+            name:format!("{kind:?}"),kind,length:None,target_table:None,label_column:None,
+            settings:(kind==Kind::MultiSelect).then(||serde_json::from_value(json!({"type":"multi_select","options":[{"key":"a","label":"A"},{"key":"b","label":"B","archived":true}]})).unwrap()),
+        }}).await.unwrap().unwrap();
+        source
+            .mapping
+            .push(schema.columns.last().unwrap().id.to_string());
+        source.revision = schema.table.revision;
+    }
+    let field = |v: serde_json::Value| format!("\"{}\"", v.to_string().replace('"', "\"\""));
+    let valid = format!(
+        "Tags,Colors\n{},{}\n[],\n,[]\n",
+        field(json!([" a,b ", "{}", "a\"b"])),
+        field(json!(["a"]))
+    );
+    for (a, b) in [
+        (json!(["x", " x"]), json!([])),
+        (json!([]), json!(["b"])),
+        (json!([1]), json!([])),
+    ] {
+        source.csv = format!("{valid}{},{}\n", field(a), field(b));
+        assert!(
+            !preview(&pool, TENANT, &source)
+                .await
+                .unwrap()
+                .errors
+                .is_empty()
+        );
+        assert!(commit(&pool, TENANT, None, &source).await.is_err());
+        assert_eq!(counts(&pool, source.table).await, (0, 0));
+    }
+    source.csv = valid;
+    commit(&pool, TENANT, None, &source).await.unwrap();
+    let rows = list(
+        &pool,
+        TENANT,
+        source.table,
+        &RowQuery::default(),
+        PAGE_BYTES,
+        false,
+    )
+    .await
+    .unwrap()
+    .rows;
+    let tags = source.mapping[0].parse::<Uuid>().unwrap();
+    let colors = source.mapping[1].parse::<Uuid>().unwrap();
+    assert_eq!(rows[0].data.values[&tags], json!(["a,b", "{}", "a\"b"]));
+    assert_eq!(rows[0].data.values[&colors], json!(["a"]));
+    assert_eq!(rows[1].data.values[&tags], json!([]));
+    assert!(!rows[1].data.values.contains_key(&colors));
+    assert!(!rows[2].data.values.contains_key(&tags));
+    assert_eq!(rows[2].data.values[&colors], json!([]));
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn csv_contacts_preserve_spelling_and_reject_invalid_records(pool: PgPool) {
     let mut source = fixture(&pool).await;
     source.mapping.clear();

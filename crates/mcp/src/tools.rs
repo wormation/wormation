@@ -2559,7 +2559,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Create, rename, update, or delete an internal table or column. Creation accepts an optional folder_id. Use list_table_icon_choices for allowed icon IDs. Updates and deletes require the current table revision. set_column_index takes column_id and mode (none, standard, unique). Builds block writes; unique rejects duplicates.",
+        description = "Create, rename, update, or delete an internal table or column. Creation accepts an optional folder_id. Use list_table_icon_choices for allowed icon IDs. Updates and deletes require the current table revision. set_column_index takes column_id and mode (none, standard, unique). Builds block writes; unique rejects duplicates. For multi_select and tags, use standard for GIN membership filters; unique is unavailable.",
         annotations(destructive_hint = true, open_world_hint = false)
     )]
     async fn edit_internal_table(
@@ -2662,7 +2662,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Page internal table rows in append order. Use query.filters as an AND list or as nested groups with combinator (and/or) and children. Filter operands are literal. Continue with next_cursor; SQL empty values are omitted.",
+        description = "Page internal table rows in append order. Use query.filters as an AND list or as nested groups with combinator (and/or) and children. Filter operands are literal. For tags and multi_select use contains_any, contains_all or contains_none with a nonempty string array. Continue with next_cursor; SQL empty values are omitted.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_internal_rows(
@@ -2816,7 +2816,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Create, update or delete an internal table row. Update and delete require its revision; clear column IDs explicitly.",
+        description = "Create, update or delete an internal table row. Update and delete require its revision; clear column IDs explicitly. Supply tags and multi_select keys as arrays of distinct strings. An empty array keeps the cell populated.",
         annotations(destructive_hint = true, open_world_hint = false)
     )]
     async fn edit_internal_row(

@@ -15,6 +15,7 @@ const operators = new Map<number, string>([
   [Op.IS_FALSE, 'is_false'], [Op.EQUAL, 'equal'], [Op.CONTAINS, 'contains'],
   [Op.LESS, 'less'], [Op.GREATER, 'greater'], [Op.RANGE, 'range'],
   [Op.STARTS_WITH, 'starts_with'], [Op.ENDS_WITH, 'ends_with'],
+  [Op.CONTAINS_ANY, 'contains_any'], [Op.CONTAINS_ALL, 'contains_all'], [Op.CONTAINS_NONE, 'contains_none'],
 ])
 const operatorNumbers = new Map([...operators].map(([number, operator]) => [operator, number]))
 const specs = computed(() => new Map(props.columns.map(({ id, spec }) => [id, spec])))
