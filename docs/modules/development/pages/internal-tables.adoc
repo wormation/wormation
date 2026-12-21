@@ -202,6 +202,12 @@ strings, Booleans, and single-select keys. Table icons, option labels, and swatc
 are display settings. List filters can match archived option keys; Create and
 Update reject assignments of archived keys, including from expressions.
 
+* *Row Exists* (v3) tests each input separately. Set Email equal to `{{ $json.email }}`
+  and Active to *Is true*. If X has two active records and Y has none, orders
+  A/X, B/Y, C/X reach `true` as A, C and `false` as B. Outputs preserve the
+  input and its links. No filters checks for any row. Invalid filters fail
+  the batch. Upgrade all workers and servers before selecting v3 in a draft.
+  Previewing a v1 upgrade preserves pagination; published versions stay pinned.
 * *Select Rows* evaluates expressions on the first input item and returns one
   batch on `main`, one item per row. *Limit* defaults to 50. More rows may
   match, even when the byte limit cuts a batch short. Enable *Paginate results*

@@ -1436,6 +1436,17 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     )
     .await;
     assert_eq!(switch["outputs"], json!(["0", "1", "fallback"]));
+    let check = discover(
+        "describe_node_type",
+        json!({
+            "type":"core.internal_table","behavior_version":3,"config":{"operation":"exists"}
+        }),
+    )
+    .await;
+    assert_eq!(check["outputs"], json!(["true", "false"]));
+    assert!(writer_client.call_tool(tool("describe_node_type",json!({
+        "type":"core.internal_table","behavior_version":2,"config":{"operation":"exists"}
+    }))).await.is_err());
     let descriptor = discover(
         "describe_node_type",
         json!({"type":"core.loop","behavior_version":2}),

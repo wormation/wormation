@@ -74,8 +74,10 @@ fn filter_column<'a>(filter: &Filter, schema: &'a Schema) -> Result<&'a Column> 
 pub fn validate_filter_fields(filters: &Filters, schema: &Schema) -> Result<()> {
     match filters {
         Filters::Flat(filters) => {
-            for filter in filters {
-                schema.column(filter.column)?;
+            for (index, filter) in filters.iter().enumerate() {
+                schema
+                    .column(filter.column)
+                    .map_err(|error| Error::Invalid(format!("filters.{}: {error}", index + 1)))?;
             }
         }
         Filters::Group(group) => {
@@ -190,26 +192,21 @@ pub async fn get_row(
         .ok_or(Error::Missing("row"))
 }
 
-pub async fn list_rows(
-    tx: &mut Transaction<'_, Postgres>,
-    tenant: Uuid,
-    schema: &Schema,
-    input: &RowQuery,
-    byte_limit: usize,
-) -> Result<RowPage> {
-    let limit = input.limit.unwrap_or(50);
-    if !(1..=ROW_LIMIT).contains(&limit)
-        || matches!(&input.filters, Filters::Flat(filters) if filters.len() > FILTER_LIMIT)
-    {
+fn checked_filters(schema: &Schema, input: &Filters) -> Result<Filters<CheckedFilter>> {
+    if matches!(input, Filters::Flat(filters) if filters.len() > FILTER_LIMIT) {
         return Err(Error::Invalid(
             "a page allows 1–100 rows and at most 64 filters".into(),
         ));
     }
-    let filters = match &input.filters {
+    Ok(match input {
         Filters::Flat(filters) => {
             let mut filters = filters
                 .iter()
-                .map(|filter| check_filter(filter, schema))
+                .enumerate()
+                .map(|(index, filter)| {
+                    check_filter(filter, schema)
+                        .map_err(|error| Error::Invalid(format!("filters.{}: {error}", index + 1)))
+                })
                 .collect::<Result<Vec<_>>>()?;
             filters.sort_unstable();
             filters.dedup();
@@ -218,7 +215,64 @@ pub async fn list_rows(
         Filters::Group(group) => Filters::Group(group.try_map(&mut |filter, path| {
             check_filter(filter, schema).map_err(|error| Error::Invalid(format!("{path}: {error}")))
         })?),
-    };
+    })
+}
+
+fn apply_filters(
+    query: &mut QueryBuilder<Postgres>,
+    schema: &Schema,
+    filters: &Filters<CheckedFilter>,
+) -> Result<()> {
+    match filters {
+        Filters::Flat(filters) => {
+            for filter in filters {
+                query.push(" AND ");
+                apply_filter(query, schema.column(filter.column)?, filter);
+            }
+        }
+        Filters::Group(group) => {
+            query.push(" AND ");
+            apply_group(query, schema, group)?;
+        }
+    }
+    Ok(())
+}
+
+pub async fn row_exists(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Uuid,
+    schema: &Schema,
+    input: &Filters,
+) -> Result<bool> {
+    let filters = checked_filters(schema, input)?;
+    let mut query = QueryBuilder::new(format!(
+        "SELECT count(*) FROM (SELECT 1 FROM {} WHERE tenant_id = ",
+        schema.relation
+    ));
+    query.push_bind(tenant);
+    apply_filters(&mut query, schema, &filters)?;
+    query.push(" LIMIT 1) AS matches");
+    Ok(query
+        .build_query_scalar::<i64>()
+        .fetch_one(&mut **tx)
+        .await?
+        > 0)
+}
+
+pub async fn list_rows(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Uuid,
+    schema: &Schema,
+    input: &RowQuery,
+    byte_limit: usize,
+) -> Result<RowPage> {
+    let limit = input.limit.unwrap_or(50);
+    if !(1..=ROW_LIMIT).contains(&limit) {
+        return Err(Error::Invalid(
+            "a page allows 1–100 rows and at most 64 filters".into(),
+        ));
+    }
+    let filters = checked_filters(schema, &input.filters)?;
     let search = input
         .search
         .as_deref()
@@ -264,18 +318,7 @@ pub async fn list_rows(
             .push_bind(id)
             .push(")");
     }
-    match &filters {
-        Filters::Flat(filters) => {
-            for filter in filters {
-                query.push(" AND ");
-                apply_filter(&mut query, schema.column(filter.column)?, filter);
-            }
-        }
-        Filters::Group(group) => {
-            query.push(" AND ");
-            apply_group(&mut query, schema, group)?;
-        }
-    }
+    apply_filters(&mut query, schema, &filters)?;
     if let Some(search) = search {
         query
             .push(" AND (strpos(id::text, lower(")

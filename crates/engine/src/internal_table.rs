@@ -270,6 +270,7 @@ impl Operator {
 pub enum Operation {
     #[default]
     List,
+    Exists,
     Get,
     Create,
     Upsert,
@@ -306,6 +307,13 @@ pub struct Config {
 
 impl Config {
     pub fn pagination(config: &Value, version: u32) -> Result<bool, String> {
+        if config["operation"] == "exists" {
+            return if version < 3 {
+                Err("Row Exists requires Internal Table v3".into())
+            } else {
+                Ok(false)
+            };
+        }
         if version == 1 {
             return Ok(true);
         }
@@ -316,8 +324,8 @@ impl Config {
         }
     }
 
-    pub fn parse(config: &Value) -> Result<Self, String> {
-        let config: Self = serde_json::from_value(config.clone()).map_err(|error| {
+    pub fn parse(raw: &Value) -> Result<Self, String> {
+        let config: Self = serde_json::from_value(raw.clone()).map_err(|error| {
             format!("select a literal table, operation and column IDs: {error}")
         })?;
         if matches!(
@@ -346,8 +354,23 @@ impl Config {
                 );
             }
         }
-        if matches!(&config.filters, Filters::Group(_)) && config.operation != Operation::List {
-            return Err("grouped filters are only available for Select Rows".into());
+        if matches!(&config.filters, Filters::Group(_))
+            && !matches!(config.operation, Operation::List | Operation::Exists)
+        {
+            return Err("grouped filters are only available for Select Rows and Row Exists".into());
+        }
+        if config.operation == Operation::Exists
+            && let Filters::Flat(filters) = &config.filters
+        {
+            for (index, filter) in filters.iter().enumerate() {
+                let condition = &raw["filters"][index];
+                if filter.operator.takes_value() && condition.get("value").is_none() {
+                    return Err(format!("filters.{}: enter a filter value", index + 1));
+                }
+                if filter.operator == Operator::Range && condition.get("upper").is_none() {
+                    return Err(format!("filters.{}: enter the upper bound", index + 1));
+                }
+            }
         }
         Ok(config)
     }
@@ -370,7 +393,15 @@ pub struct ClockBounds {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct RowCheck {
+    pub item: Value,
+    pub filters: Filters,
+    pub clocks: Vec<ClockBounds>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum Action {
+    Exists(Vec<RowCheck>),
     List {
         query: Query,
         pagination: bool,
@@ -395,6 +426,21 @@ pub struct Batch {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn exists_requires_complete_conditions_and_read_access_only() {
+        let id = Uuid::nil();
+        let mut raw = json!({"operation":"exists","tableId":id});
+        assert!(!Config::parse(&raw).unwrap().operation.writes());
+        for filters in [
+            json!({"combinator":"and","children":[]}),
+            json!([{"column":id,"operator":"equal"}]),
+            json!([{"column":id,"operator":"range","value":3}]),
+        ] {
+            raw["filters"] = filters;
+            assert!(Config::parse(&raw).is_err());
+        }
+    }
 
     #[test]
     fn upsert_requires_distinct_mapped_keys() {

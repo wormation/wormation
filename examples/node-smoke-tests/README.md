@@ -52,6 +52,9 @@ Run [51 · Nested loops and node groups](51-inline-loops-and-groups.json) with n
 
 With versioned writes and Loop v2 workers, import [59 · Process Internal Table pages](59-loop-pagination.json). Select a local table with 250 rows in `read` and run with `{}`. Expect three children (100, 100, 50) and one summary with `itemsProcessed: 250`. [60 · Poll a simulated job](60-loop-polling.json) needs no credentials. It increments `poll` once per iteration and returns `poll: 3` after two delays.
 
+With Internal Table v3, import [62 · Row Exists](62-internal-table-row-exists.json).
+Follow the note to test a mixed batch against duplicate active customers.
+
 ### 61 · Calculate shipping and save orders
 
 1. Run the [SQL fixture](fixtures/61-postgres-order-pagination.sql) once in an empty PostgreSQL demo database.

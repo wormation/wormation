@@ -6,7 +6,7 @@
 Availability:: Built-in
 Credentials:: No credential field declared
 Inputs:: `main`
-Outputs:: Configuration-dependent. Select Rows returns one batch on `main`. Enable Paginate results in v2 for `page` metadata. Legacy reads always paginate. See xref:development:internal-tables.adoc[].
+Outputs:: Configuration-dependent. Row Exists (v3) sends each input unchanged to `true` or `false`. Select Rows retrieves matching rows on `main`. Enable Paginate results in v2 or later for `page` metadata. Legacy reads always paginate. See xref:development:internal-tables.adoc[].
 
 Lists, gets, creates, upserts, updates, or deletes tenant-owned rows; supports filters and cursor pagination; needs no external database credential. See xref:development:internal-tables.adoc[].
 
@@ -17,7 +17,7 @@ Lists, gets, creates, upserts, updates, or deletes tenant-owned rows; supports f
 [cols="2,2,2,3",options="header"]
 |===
 |Field |Key |Control |Editor default or choices
-|Operation |`operation` |select |`"list"`; `"list"`, `"get"`, `"create"`, `"upsert"`, `"update"`, `"delete"`
+|Operation |`operation` |select |`"list"`; `"list"`, `"exists"`, `"get"`, `"create"`, `"upsert"`, `"update"`, `"delete"`
 |Internal table ID |`tableId` |string |—
 |Row ID or expression |`rowId` |string |—
 |Expected revision |`revision` |number |—
@@ -27,6 +27,7 @@ Lists, gets, creates, upserts, updates, or deletes tenant-owned rows; supports f
 |Values keyed by literal column ID |`values` |json |—
 |Upsert conflict key column IDs |`keys` |json |—
 |Column IDs to clear |`clear` |json |—
+|Paginate results |`pagination` |boolean |`false`
 |===
 
 == Example configuration

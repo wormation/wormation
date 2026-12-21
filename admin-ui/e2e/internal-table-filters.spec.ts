@@ -111,6 +111,29 @@ test('build, save and execute nested filters in the Internal Table node', async 
   for (const id of rowIds.slice(0, 2)) await expect(output.getByRole('cell', { name: id, exact: true })).toBeVisible()
   for (const id of rowIds.slice(2)) await expect(output.getByRole('cell', { name: id, exact: true })).toHaveCount(0)
 
+  if (process.env.E2E_VERSIONED !== '0') {
+    await page.reload()
+    await tile.dblclick()
+    await choose('Internal table operation', 'Row Exists')
+    await expect(pagination).toHaveCount(0)
+    await expect(page.getByLabel('Condition 2.1 value', { exact: true })).toHaveValue('{{ $json.prefix }}')
+    await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
+    await page.reload()
+    await tile.dblclick()
+    await expect(page.getByRole('combobox', { name: 'Internal table operation' })).toContainText('Row Exists')
+    await page.getByRole('button', { name: 'Run input', exact: true }).click()
+    await input.getByLabel('Run input JSON').fill('[{"prefix":"OPEN","order":"A"},{"prefix":"Closed","order":"B"}]')
+    await input.getByRole('button', { name: 'Execute', exact: true }).click()
+    await expect(succeeded).toBeVisible()
+    await page.reload()
+    await tile.dblclick()
+    await choose('Internal table operation', 'Select Rows')
+    await expect(page.getByLabel('Condition 2.2 value', { exact: true })).toHaveValue('review')
+    await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
+  }
+
   const legacy = await flows.saveFlow({
     flow: {
       name: 'Legacy flat filters',

@@ -22,6 +22,249 @@ const WRITER: Authority = Authority {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn row_exists_routes_original_items_and_linked_indexes_atomically(pool: PgPool) {
+    let pool = super::mapping::versioned_pool(pool).await;
+    let schema = column(
+        &pool,
+        &table(&pool, "Customers").await,
+        "Email",
+        Kind::Text,
+        None,
+    )
+    .await;
+    let schema = column(&pool, &schema, "Active", Kind::Boolean, None).await;
+    let schema = column(&pool, &schema, "Score", Kind::Int, None).await;
+    let schema = column(&pool, &schema, "Created", Kind::Date, None).await;
+    let id = schema.table.id;
+    let email = schema.columns[0].id;
+    let active = schema.columns[1].id;
+    let score = schema.columns[2].id;
+    let created = schema.columns[3].id;
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    registry.enable_versioned_writes();
+    let worker = Uuid::new_v4();
+    wormation_db::workers::heartbeat(&pool, worker, "exists", "test", None, "test", None)
+        .await
+        .unwrap();
+    assert!(
+        !wormation_db::workers::supports(&pool, "core.internal_table@3")
+            .await
+            .unwrap()
+    );
+    wormation_db::workers::report_capabilities(&pool, worker, &registry.capabilities())
+        .await
+        .unwrap();
+    assert!(
+        wormation_db::workers::supports(&pool, "core.internal_table@3")
+            .await
+            .unwrap()
+    );
+    let mut definition = FlowDefinition {
+        nodes: vec![
+            node("start", "trigger.start", json!({})),
+            node("check", KIND, json!({"operation":"exists","tableId":id})),
+        ],
+        edges: vec![Edge::new("start", "check")],
+    };
+    for version in [None, Some(1), Some(2)] {
+        definition.nodes[1].behavior_version = version;
+        assert!(flows::validate(&registry, &definition).is_err());
+    }
+    definition.nodes[1].behavior_version = Some(3);
+    for branch in ["true", "false"] {
+        let next = format!("next-{branch}");
+        definition.nodes.push(node(
+            &next,
+            "core.set",
+            json!({"assignments":[{"name":"origin","value":"{{ $('start').linked().id }}"}]}),
+        ));
+        let mut edge = Edge::new("check", &next);
+        edge.from_port = branch.into();
+        definition.edges.push(edge);
+    }
+    flows::validate(&registry, &definition).unwrap();
+    for port in ["main", "page"] {
+        let mut invalid = definition.clone();
+        invalid.edges[1].from_port = port.into();
+        assert!(flows::validate(&registry, &invalid).is_err());
+    }
+    let flow = super::save_subflow_test(&pool, &definition).await;
+    let execute = async |filters: Value, input: Value, access: Access| {
+        let mut draft = definition.clone();
+        draft.nodes[1].config = json!({"operation":"exists","tableId":id,"filters":filters,
+            "cursor":"{{ 1 + }}","limit":"{{ 1 + }}","pagination":true});
+        let run = queue::enqueue(
+            &pool,
+            TENANT,
+            flow,
+            queue::Start {
+                table_authority: Authority {
+                    access,
+                    actor: None,
+                },
+                ..queue::Start::new("manual", queue::RunMode::Manual)
+            },
+            &input,
+            Some(&draft),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let claim = queue::claim_next(&pool, "exists").await.unwrap().unwrap();
+        assert_eq!(claim.id, run);
+        (run, execute_parallel(&pool, claim).await)
+    };
+    let output = async |run, port| {
+        queue::port_items(&pool, TENANT, run, "check", port)
+            .await
+            .unwrap()
+    };
+    let (empty, result) = execute(json!([]), json!({"id":"empty"}), Access::Read).await;
+    assert_eq!(result, Outcome::Succeeded);
+    assert_eq!(output(empty, "false").await, [json!({"id":"empty"})]);
+    assert!(
+        queue::node_states(&pool, TENANT, empty)
+            .await
+            .unwrap()
+            .iter()
+            .any(|node| node.node_id == "next-true" && node.status == RunStatus::Skipped)
+    );
+    let (none, result) = execute(json!([]), json!([]), Access::Read).await;
+    assert_eq!(result, Outcome::Succeeded);
+    assert!(output(none, "false").await.is_empty() && output(none, "true").await.is_empty());
+    for (address, enabled) in [("X", true), ("Y", false), ("X", true)] {
+        wormation_app::internal_tables::edit(
+            &pool,
+            TENANT,
+            None,
+            id,
+            RowEdit::Create {
+                cells: CellPatch {
+                    values: [
+                        (email, json!(address)),
+                        (active, json!(enabled)),
+                        (score, json!(7)),
+                        (created, json!("2020-01-01")),
+                    ]
+                    .into(),
+                    ..Default::default()
+                },
+            },
+        )
+        .await
+        .unwrap();
+    }
+    let filter = json!({"combinator":"and","children":[
+        {"column":email,"operator":"equal","value":"{{ $json.email }}"},
+        {"column":created,"operator":"less","value":"{{ $now }}"},
+        {"combinator":"or","children":[{"column":active,"operator":"is_true"},{"column":score,"operator":"greater","value":10}]}
+    ]});
+    let items = json!([{"id":"A","email":"X","revision":4,"count":3,"exists":false,"nested":{"a":[1,2]}},
+        {"id":"B","email":"Y"},{"id":"C","email":"X"}]);
+    let (run, result) = execute(filter.clone(), items.clone(), Access::Read).await;
+    assert_eq!(result, Outcome::Succeeded);
+    assert_eq!(
+        output(run, "true").await,
+        [items[0].clone(), items[2].clone()]
+    );
+    assert_eq!(output(run, "false").await, [items[1].clone()]);
+    let mut tx = pool.begin().await.unwrap();
+    for (address, expected) in [("X", 2), ("Y", 1), ("Z", 0)] {
+        let query = tables::RowQuery {
+            filters: serde_json::from_value(
+                json!([{"column":email,"operator":"equal","value":address}]),
+            )
+            .unwrap(),
+            ..Default::default()
+        };
+        let rows = tables::list_rows(&mut tx, TENANT, &schema, &query, tables::PAGE_BYTES)
+            .await
+            .unwrap();
+        assert_eq!(rows.rows.len(), expected);
+        assert_eq!(
+            tables::row_exists(&mut tx, TENANT, &schema, &query.filters)
+                .await
+                .unwrap(),
+            !rows.rows.is_empty()
+        );
+        assert!(
+            !tables::row_exists(&mut tx, Uuid::new_v4(), &schema, &query.filters)
+                .await
+                .unwrap()
+        );
+    }
+    assert!(
+        tables::row_schema(&mut tx, Uuid::new_v4(), id, false)
+            .await
+            .is_err()
+    );
+    tx.rollback().await.unwrap();
+    for port in ["main", "page"] {
+        assert!(output(run, port).await.is_empty());
+    }
+    for (node, expected) in [("next-true", vec!["A", "C"]), ("next-false", vec!["B"])] {
+        let linked = queue::port_items(&pool, TENANT, run, node, MAIN)
+            .await
+            .unwrap();
+        assert_eq!(
+            linked
+                .iter()
+                .map(|row| row["origin"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+    let counts:Vec<(String,i32)>=sqlx::query_as("SELECT port,item_count::int FROM node_run_outputs WHERE tenant_id=$1 AND run_id=$2 AND node_id='check' ORDER BY port")
+        .bind(TENANT).bind(run).fetch_all(&pool).await.unwrap();
+    assert_eq!(counts, [("false".into(), 1), ("true".into(), 2)]);
+    let range = json!([{"column":score,"operator":"range","value":"{{ $json.low }}","upper":"{{ $json.high }}"}]);
+    let (run, result) = execute(
+        range.clone(),
+        json!([{"id":"yes","low":5,"high":7},{"id":"no","low":8,"high":10}]),
+        Access::Read,
+    )
+    .await;
+    assert_eq!(result, Outcome::Succeeded);
+    assert_eq!(output(run, "true").await[0]["id"], "yes");
+    assert_eq!(output(run, "false").await[0]["id"], "no");
+    let (run, result) = execute(json!([]), json!(vec![items[0].clone(); 100]), Access::Read).await;
+    assert_eq!(result, Outcome::Succeeded);
+    assert_eq!(output(run, "true").await.len(), 100);
+    for (filters, input, access, reason) in [
+        (
+            range,
+            json!([{"id":"yes","low":5,"high":7},{"low":1,"high":"bad"}]),
+            Access::Read,
+            "item 1",
+        ),
+        (filter, json!([items[0], {}]), Access::Read, "item 1"),
+        (
+            json!([]),
+            json!(vec![items[0].clone(); 101]),
+            Access::Read,
+            "100",
+        ),
+        (json!([]), items, Access::None, "tables:read"),
+        (
+            json!([{"column":Uuid::new_v4(),"operator":"empty"}]),
+            json!({}),
+            Access::Read,
+            "filters.1",
+        ),
+    ] {
+        let (run, result) = execute(filters, input, access).await;
+        assert!(
+            matches!(&result,Outcome::Failed(error) if error.contains(reason)),
+            "{result:?}"
+        );
+        for port in ["true", "false"] {
+            assert!(output(run, port).await.is_empty());
+        }
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn temporal_table_writes_and_relative_range(pool: PgPool) {
     let schema = column(
         &pool,

@@ -119,6 +119,9 @@ pub fn register(registry: &mut Registry, options: &BuiltinOptions) {
     registry
         .register_version(2, Arc::new(internal_table::InternalTable(2)))
         .expect("Internal Table v2");
+    registry
+        .register_version(3, Arc::new(internal_table::InternalTable(3)))
+        .expect("Internal Table v3");
     registry.register(Arc::new(wait::Wait));
     registry.register(Arc::new(approval::Approval));
     let http = http::HttpRequest::new(&options.http, options.binary_store.clone());

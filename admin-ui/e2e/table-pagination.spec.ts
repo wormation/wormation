@@ -39,7 +39,7 @@ for (const pinnedOnly of [false, true]) {
     const toggle = page.getByRole('switch', { name: 'Paginate results' })
     await expect(toggle).toBeChecked()
     await expect(toggle).toBeDisabled()
-    const upgrade = page.getByText('Preview upgrade to v2')
+    const upgrade = page.getByText('Preview upgrade to v3')
     if (legacy) {
       await expect(upgrade).toHaveCount(0)
       await expect(page.getByText(/only legacy operations/)).toBeVisible()
@@ -69,11 +69,25 @@ for (const pinnedOnly of [false, true]) {
     await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
     const saved = (await flows.getFlow({ id: flow.id }, auth)).flow
     const read = saved?.nodes.find(n => n.id === 'read')
-    expect(read?.behaviorVersion).toBe(2)
+    expect(read?.behaviorVersion).toBe(3)
     expect(JSON.parse(read?.pinDataJson ?? '{}')).toHaveProperty('page')
     expect(saved?.edges).toHaveLength(2)
     await page.reload()
     await tile.dblclick()
+    await expect(toggle).toBeChecked()
+    const chooseExists = async () => {
+      await page.getByRole('combobox', { name: 'Internal table operation' }).click()
+      await page.getByRole('option', { name: 'Row Exists', exact: true }).click()
+    }
+    await chooseExists()
+    await expect(page.getByText(/Pinned output: main/)).toBeVisible()
+    await cancel.click()
+    await expect(toggle).toBeChecked()
+    await chooseExists()
+    await page.getByRole('button', { name: 'Apply change' }).click()
+    await expect(toggle).toHaveCount(0)
+    await expect(page.getByLabel('Limit', { exact: true })).toHaveCount(0)
+    await page.getByRole('region', { name: 'Flow canvas' }).press('ControlOrMeta+z')
     await expect(toggle).toBeChecked()
     if (pinnedOnly) {
       const endpoint = '**/wormation.v1.FlowService/InspectNodePorts'

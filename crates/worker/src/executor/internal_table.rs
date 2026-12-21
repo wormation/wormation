@@ -4,7 +4,7 @@ use sqlx::{Postgres, Transaction};
 use wormation_db::{Uuid, internal_tables as store, queue};
 use wormation_engine::{
     Node, NodeCatalog,
-    internal_table::{Action, Batch, Edit, FILTER_BYTES, Filters, PAGE},
+    internal_table::{Action, Batch, ClockBounds, Edit, FILTER_BYTES, Filters, PAGE},
 };
 use wormation_nodes::{ItemParents, MAIN, PortItems, PortParents};
 
@@ -30,31 +30,39 @@ fn resolve_clocks(
     schema: &store::Schema,
     zone: wormation_expr::Tz,
 ) -> store::Result<()> {
-    match action {
-        Action::List { query, clocks, .. } => {
-            let now = Utc::now();
-            let mut bounds = clocks.iter();
-            query.filters.for_each_mut(|filter| {
-                let clock = bounds.next().expect("one clock binding per filter");
-                // Leave missing columns to normal validation with the filter path.
-                if (clock.value || clock.upper)
-                    && let Ok(column) = schema.column(filter.column)
-                {
-                    if clock.value {
-                        resolve_clock(&mut filter.value, column.kind, now, zone);
-                    }
-                    if clock.upper {
-                        resolve_clock(&mut filter.upper, column.kind, now, zone);
-                    }
-                }
-            });
-            // A clock can expand a short source into a longer timestamp.
-            if let Filters::Group(group) = &query.filters
-                && serde_json::to_vec(group).expect("filters serialize").len() > FILTER_BYTES
+    let resolve = |filters: &mut Filters, clocks: &[ClockBounds]| {
+        let now = Utc::now();
+        let mut bounds = clocks.iter();
+        filters.for_each_mut(|filter| {
+            let clock = bounds.next().expect("one clock binding per filter");
+            // Leave missing columns to normal validation with the filter path.
+            if (clock.value || clock.upper)
+                && let Ok(column) = schema.column(filter.column)
             {
-                return Err(store::Error::Invalid(
-                    "grouped filters allow at most 64 KiB after rendering".into(),
-                ));
+                if clock.value {
+                    resolve_clock(&mut filter.value, column.kind, now, zone);
+                }
+                if clock.upper {
+                    resolve_clock(&mut filter.upper, column.kind, now, zone);
+                }
+            }
+        });
+        // A clock can expand a short source into a longer timestamp.
+        if let Filters::Group(group) = filters
+            && serde_json::to_vec(group).expect("filters serialize").len() > FILTER_BYTES
+        {
+            return Err(store::Error::Invalid(
+                "grouped filters allow at most 64 KiB after rendering".into(),
+            ));
+        }
+        Ok(())
+    };
+    match action {
+        Action::List { query, clocks, .. } => resolve(&mut query.filters, clocks)?,
+        Action::Exists(checks) => {
+            for (index, check) in checks.iter_mut().enumerate() {
+                resolve(&mut check.filters, &check.clocks)
+                    .map_err(|error| store::Error::Invalid(format!("item {index}: {error}")))?;
             }
         }
         Action::Edit {
@@ -107,6 +115,8 @@ impl Execution<'_> {
         let start = trace.begin();
         let mut tx = self.pool.begin().await?;
         let is_list = matches!(batch.action, Action::List { .. });
+        let is_exists = matches!(batch.action, Action::Exists(_));
+        let mut branches = PortParents::new();
         let outcome = tokio::select! {
             biased;
             result = self.wait_for_cancel() => {
@@ -118,7 +128,7 @@ impl Execution<'_> {
                 trace.interrupt(start);
                 return Ok(timeout());
             }
-            outcome = self.table_rows(&mut tx, batch) => outcome,
+            outcome = self.table_rows(&mut tx, batch, &mut branches) => outcome,
         };
         trace.end("internal_table", start);
         let mut output = match outcome {
@@ -128,6 +138,8 @@ impl Execution<'_> {
         };
         let parents = if inputs_lineage.is_empty() {
             PortParents::new()
+        } else if is_exists {
+            branches
         } else {
             output
                 .iter()
@@ -157,7 +169,7 @@ impl Execution<'_> {
         if queue::cancel_requested(self.pool, self.claim).await? {
             return Ok(Step::Halt(Outcome::Cancelled));
         }
-        if output.values().all(Vec::is_empty) && node.settings.emit_empty_success {
+        if !is_exists && output.values().all(Vec::is_empty) && node.settings.emit_empty_success {
             output.insert(MAIN.into(), vec![json!({})]);
         }
         self.store_output(
@@ -175,6 +187,7 @@ impl Execution<'_> {
         &self,
         tx: &mut Transaction<'_, Postgres>,
         mut batch: Batch,
+        branches: &mut PortParents,
     ) -> store::Result<Option<PortItems>> {
         store::set_timeouts(tx).await?;
         let authority: Option<(i16, Option<Uuid>)> = sqlx::query_as(
@@ -216,6 +229,20 @@ impl Execution<'_> {
         };
         let mut output = PortItems::new();
         let items: Vec<Value> = match batch.action {
+            Action::Exists(checks) => {
+                for (index, check) in checks.into_iter().enumerate() {
+                    let hit = store::row_exists(tx, self.tenant, &schema, &check.filters)
+                        .await
+                        .map_err(|error| store::Error::Invalid(format!("item {index}: {error}")))?;
+                    let port = if hit { "true" } else { "false" };
+                    output.entry(port.into()).or_default().push(check.item);
+                    branches
+                        .entry(port.into())
+                        .or_default()
+                        .push(ItemParents::One((0, index)));
+                }
+                return Ok(Some(output));
+            }
             Action::List {
                 query, pagination, ..
             } => {

@@ -33,12 +33,14 @@ const bindings = computed(() => {
 })
 const listError = ref('')
 const schemaError = ref('')
-const operations = [
-  { value: 'list', label: 'Select Rows' }, { value: 'get', label: 'Get row' },
+const operations = computed(() => [
+  { value: 'list', label: 'Select Rows' },
+  ...((props.behaviorVersion ?? 1) >= 3 ? [{ value: 'exists', label: 'Row Exists' }] : []),
+  { value: 'get', label: 'Get row' },
   { value: 'create', label: 'Insert row' }, { value: 'upsert', label: 'Upsert row' },
   { value: 'update', label: 'Update row' },
   { value: 'delete', label: 'Delete row' },
-]
+])
 const operation = computed(() => typeof model.value.operation === 'string' ? model.value.operation : 'list')
 const tableId = computed(() => typeof model.value.tableId === 'string' ? model.value.tableId : '')
 const mapsCells = computed(() => ['create', 'upsert', 'update'].includes(operation.value))
@@ -133,7 +135,9 @@ function setTable(value?: string) {
 function setOperation(value?: string) {
   if (value === operation.value) return
   const preserve = mapsCells.value && ['create', 'upsert', 'update'].includes(value ?? '')
-  set({ operation: value ?? 'list', filters: undefined, keys: undefined, cursor: undefined,
+  const reads = ['list', 'exists']
+  const filters = reads.includes(operation.value) && reads.includes(value ?? 'list') ? model.value.filters : undefined
+  set({ operation: value ?? 'list', filters, keys: undefined, cursor: undefined,
     ...(preserve ? {} : { values: undefined, clear: undefined }) })
 }
 
@@ -291,6 +295,15 @@ watch([tableId, () => auth.user?.tenantId], async ([id], _, onCleanup) => {
         placeholder="Optional cursor or expression"
         @update:model-value="set({ cursor: $event || undefined })"
       />
+    </template>
+    <template v-if="operation === 'list' || operation === 'exists'">
+      <p
+        v-if="operation === 'exists'"
+        class="text-sm text-muted-foreground"
+      >
+        Each input goes unchanged to true if a row matches, or false otherwise.
+        Without filters, this checks whether the table has any rows. Use Select Rows to retrieve records.
+      </p>
       <TableNodeFilters
         v-if="schema"
         :key="tableId"

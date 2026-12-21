@@ -1607,7 +1607,7 @@ async function updateConfig(config: Config) {
   const table = type?.type === 'core.internal_table'
   const list = (previous ?? 'list') === 'list'
   const leaving = table && list && (config.operation ?? 'list') !== 'list'
-  const toggle = table && type.behaviorVersion === 2 && list && data.config.pagination !== config.pagination
+  const toggle = table && (type.behaviorVersion ?? 1) >= 2 && list && data.config.pagination !== config.pagination
   // SQL editors can start with an incomplete table or predicate. Only
   // inspect a SQL transition if it could discard an existing output.
   const sqlTransition = isDatabaseNode(type?.type) && previous !== config.operation
@@ -1716,7 +1716,7 @@ async function upgradeBehavior(pluginType?: string, samples: unknown[] = []) {
   if (!target || !version || !store.resolve(data)?.deprecated) return
   const migrateLog = data.type === 'core.log' && version === 2
   const mapping = data.type === 'core.mapFields' && version === 2
-  const table = data.type === 'core.internal_table' && version === 2
+  const table = data.type === 'core.internal_table' && version >= 2 && (data.behaviorVersion ?? 1) === 1
   const list = table && (data.config.operation ?? 'list') === 'list'
   let config = migrateLog ? { ...data.config, includeItems: true } : mapping ? { ...data.config, version: 2 }
     : table ? { ...data.config, pagination: list } : data.config
@@ -1725,6 +1725,9 @@ async function upgradeBehavior(pluginType?: string, samples: unknown[] = []) {
   if (data.type === LOOP && version === 2) config = { ...config, mode: 'forEach' }
   let preview = list ? 'Enable Paginate results to preserve the cursor and page output.'
     : data.type === LOOP ? 'Keep For each and all existing batch options.' : ''
+  if (data.type === 'core.internal_table' && version >= 3) {
+    preview += ' Row Exists becomes available. The selected operation stays the same.'
+  }
   if (version === 2 && (data.type === 'core.code' || data.type === 'core.set')) {
     const source = data.type === 'core.code' ? 'JavaScript results' : 'Number assignments'
     preview = `${source} will emit safe whole numbers as integers. A URL such as /bookmarks/1543.0/ becomes /bookmarks/1543/. Fractions stay unchanged.`

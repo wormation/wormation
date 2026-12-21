@@ -15,7 +15,9 @@ pub use catalog::{
 pub use folders::{
     Directory, Folder, delete_folder, directory, folder_page, move_table, save_folder,
 };
-pub use rows::{Row, RowPage, edit_rows, get_row, link_labels, list_rows, validate_filter_fields};
+pub use rows::{
+    Row, RowPage, edit_rows, get_row, link_labels, list_rows, row_exists, validate_filter_fields,
+};
 pub use rows::{append_batch, existing_ids, validate_create_size};
 pub use settings::{CheckboxGlyph, ColorSwatch, FieldSettings, RatingGlyph, SelectOption};
 pub use values::{Kind, validate_temporal, value as validate_cell};

@@ -23,7 +23,11 @@ fn gated_kinds() -> impl Iterator<Item = &'static str> {
 }
 
 fn gated_version(kind: &str) -> u32 {
-    if kind == "core.log" { 3 } else { 2 }
+    if matches!(kind, "core.log" | wormation_engine::internal_table::KIND) {
+        3
+    } else {
+        2
+    }
 }
 
 pub async fn supports_current(pool: &PgPool, kind: &str) -> Result<bool> {
@@ -162,7 +166,8 @@ pub(crate) async fn require_draft_capabilities(
     definition: &FlowDefinition,
 ) -> Result<()> {
     if definition.nodes.iter().any(|n| {
-        n.behavior_version == Some(gated_version(&n.kind))
+        (n.behavior_version == Some(gated_version(&n.kind))
+            || (n.kind == wormation_engine::internal_table::KIND && n.behavior_version == Some(2)))
             && gated_kinds().any(|kind| n.kind == kind)
     }) {
         require_capabilities(pool, definition).await?;

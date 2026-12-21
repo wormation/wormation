@@ -1,0 +1,24 @@
+{
+  "format": 3,
+  "variables": {},
+  "flows": [{
+    "key": "93de0148-acc0-4518-8514-3c33f9d1c951",
+    "name": "62 · Internal Table — Row Exists",
+    "credentials": [],
+    "settings": {"data_policy":"full","tags":["node-smoke-test"],"timeout_ms":45000},
+    "definition": {
+      "nodes": [
+        {"id":"guide","type":"core.note","position":{"x":0,"y":-340},"config":{"text":"Create Customers with Email (Text) and Active (Boolean). Insert X/true twice and Y/false once. Select Customers in Row Exists, add Email equals {{ $json.email }} and Active is true (All). Run with [{\"id\":\"A\",\"email\":\"X\"},{\"id\":\"B\",\"email\":\"Y\"},{\"id\":\"C\",\"email\":\"X\"}]. Expect A,C on true and B on false. Use Select Rows when you need the stored records."}},
+        {"id":"start","type":"trigger.start","position":{"x":0,"y":100},"config":{}},
+        {"id":"check","type":"core.internal_table","behaviorVersion":3,"name":"Row Exists","position":{"x":260,"y":100},"config":{"operation":"exists"}},
+        {"id":"active","type":"core.noop","name":"Active customer","position":{"x":540,"y":0},"config":{}},
+        {"id":"review","type":"core.noop","name":"Review order","position":{"x":540,"y":200},"config":{}}
+      ],
+      "edges": [
+        {"from":"start","to":"check"},
+        {"from":"check","from_port":"true","to":"active"},
+        {"from":"check","from_port":"false","to":"review"}
+      ]
+    }
+  }]
+}
