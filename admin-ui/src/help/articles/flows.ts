@@ -14,11 +14,13 @@ export default {
     {
       title: 'Find and organize flows',
       paragraphs: [
-        'Use Quick menu in the header or press Ctrl+K (⌘+K on macOS) to see Flow list actions. New flow and New folder use the current folder. Select several flows to make Move selected flows available, or choose Clear filters to reset the list.',
-        'Search by name, browse folders, or use the available filters. Use Save view to return to a particular set of filters.',
+        'In Folders, open a folder by selecting its name. You see its immediate subfolders and flows. Use the path above the table to go back up, or use browser Back and Forward. At the top level, Flows shows unfiled flows below the folders.',
+        'New flow and New folder use the current folder. You can also find these actions in Quick menu (Ctrl+K or ⌘+K on macOS). Use the menu beside the current folder name to rename, move or delete an empty folder.',
+        'Search by flow name, tag or folder path. At the top level, search and filters cover all folders. Inside a folder, turn off Include subfolders for direct matches only. Clear filters keeps the folder open. Save view remembers the folder and filters together.',
+        'Choose Flat list for a combined list with folder paths. Use Filter by folder to narrow it to a branch or to Unfiled.',
         'In both Folders and Flat list, the icon next to a flow name identifies the flow. Expand its sub-flow links to see the other flows it calls.',
         'Select a tag in the Tags column to filter the list. When a flow has more tags than shown, open its + count to see and select the rest.',
-        'Use the row actions or select several flows to organize them together. Choose Archive to find flows taken out of normal use.',
+        'Drag a flow or folder by its grip onto a child folder or a parent in the path. Drop on Flows to move to the top level. To move several flows or choose a destination elsewhere, select the flows and choose Move to folder. Choose Archive to find flows taken out of normal use.',
       ],
     },
     {

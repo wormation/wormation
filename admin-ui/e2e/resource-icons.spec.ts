@@ -41,7 +41,6 @@ test('browse the lazy topic catalog and change a standalone flow icon', async ({
   await page.getByLabel('Email', { exact: true }).fill(account.email)
   await page.getByLabel('Password', { exact: true }).fill(account.password)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  await page.getByRole('button', { name: 'Unfiled', exact: true }).click()
   const link = page.getByRole('link', { name, exact: true })
   await expect(link.locator('[data-resource-icon="workflow"]')).toBeVisible()
   expect(requests.some((path) => /ListFlowIconChoices|\/assets\/catalog-/.test(path))).toBe(false)

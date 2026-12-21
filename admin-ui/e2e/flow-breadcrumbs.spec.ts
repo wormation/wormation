@@ -188,6 +188,9 @@ test('browse folders and switch flows directly from the breadcrumb', async ({ ba
 
   await breadcrumbs.getByRole('link', { name: parent.name, exact: true }).click()
   await expect(page).toHaveURL((url) => url.pathname === '/flows' && url.searchParams.get('folder') === parent.id)
+  await expect(page.getByRole('link', { name: parentFlow.name, exact: true })).toBeVisible()
+  await expect(flowLink).toHaveCount(0)
+  await page.getByRole('link', { name: leaf.name, exact: true }).click()
   await expect(flowLink).toBeVisible()
 
   await flowLink.click()
@@ -214,9 +217,10 @@ test('browse folders and switch flows directly from the breadcrumb', async ({ ba
   await expect(page.getByText('No flows in this folder.')).toBeVisible()
   await page.getByRole('menuitem', { name: 'Open folder in Flows' }).click()
   await expect(page).toHaveURL((url) => url.pathname === '/flows' && url.searchParams.get('folder') === leaf.id)
-  await expect(page.getByRole('button', { name: parent.name, exact: true })).toHaveAttribute('aria-expanded', 'true')
-  await expect(page.getByRole('button', { name: leaf.name, exact: true })).toBeVisible()
-  await expect(page.getByText('No flows match the current filters.')).toBeVisible()
+  const path = page.getByRole('navigation', { name: 'Flow folders' })
+  await expect(path.getByRole('link', { name: parent.name, exact: true })).toBeVisible()
+  await expect(path.locator('[aria-current]')).toHaveText(leaf.name)
+  await expect(page.getByText('This folder is empty.')).toBeVisible()
 
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(`/flows/${flow.id}`)

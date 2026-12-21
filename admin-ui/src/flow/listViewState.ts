@@ -1,11 +1,46 @@
 import type { LocationQuery, LocationQueryRaw } from 'vue-router'
 
-import { FlowActivityFilter, FlowVersionView, SubflowRole, type FlowListState } from '@/gen/wormation/v1/flow_pb'
+import { FlowActivityFilter, FlowVersionView, SubflowRole, type FlowDirectoryFilters, type FlowFolder, type FlowListState } from '@/gen/wormation/v1/flow_pb'
 
 const stateKeys = ['view', 'version', 'q', 'folder', 'subfolders', 'status', 'role', 'tag', 'untagged', 'activity', 'days', 'mode']
 
 export function hasFlowListQuery(query: LocationQuery): boolean {
   return stateKeys.some((key) => Object.hasOwn(query, key))
+}
+
+type FolderSelection = { kind: 'root' | 'unfiled' | 'invalid'; id: '' } | { kind: 'folder'; id: string }
+
+export function folderSelection(value: LocationQuery['folder'] | undefined): FolderSelection {
+  if (value === undefined || value === 'all') return { kind: 'root', id: '' }
+  if (value === 'unfiled') return { kind: 'unfiled', id: '' }
+  if (typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)) {
+    return { kind: 'folder', id: value.toLowerCase() }
+  }
+  return { kind: 'invalid', id: '' }
+}
+
+export function folderTrail(id: string, catalogue: ReadonlyMap<string, FlowFolder>): FlowFolder[] | undefined {
+  const trail: FlowFolder[] = []
+  const seen = new Set<string>()
+  while (id) {
+    const folder = catalogue.get(id)
+    if (!folder || seen.has(id)) return undefined
+    seen.add(id)
+    trail.push(folder)
+    id = folder.parentId
+  }
+  return trail.reverse()
+}
+
+export function hasFlowCriteria(filters: FlowDirectoryFilters) {
+  return !!filters.search.trim() || filters.active !== undefined || filters.tags.length > 0 || filters.untagged
+    || filters.subflowRole !== SubflowRole.UNSPECIFIED || filters.activity !== FlowActivityFilter.UNSPECIFIED
+}
+
+// Keep the user's recursive search preference separate from the direct listing.
+export function directoryRequest(filters: FlowDirectoryFilters, flat: boolean) {
+  if (flat || hasFlowCriteria(filters)) return filters
+  return { ...filters, includeSubfolders: false, unfiled: !filters.folderId }
 }
 
 export function flowListQuery(state: FlowListState, mayReadExecutions: boolean): LocationQueryRaw {

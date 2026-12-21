@@ -112,8 +112,6 @@ test('move only selected flows to a folder and back to Unfiled', async ({ page }
 
   await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
   await page.getByText('Folders', { exact: true }).click()
-  const unfiled = page.getByRole('button', { name: 'Unfiled', exact: true })
-  if (await unfiled.getAttribute('aria-expanded') === 'false') await unfiled.click()
   const handle = page.getByTitle('Drag flow Bulk move first')
   await expect(handle).toHaveAttribute('draggable', 'true')
   // Start the drag on the handle before scrolling to a folder outside the viewport.
@@ -121,7 +119,7 @@ test('move only selected flows to a folder and back to Unfiled', async ({ page }
   await handle.hover()
   await page.mouse.down()
   await handle.hover({ position: { x: 2, y: 2 } })
-  await page.getByRole('button', { name: 'Bulk destination', exact: true }).hover()
+  await page.getByRole('link', { name: 'Bulk destination', exact: true }).hover()
   await page.mouse.up()
   await expect(page.getByText('Moved Bulk move first to Bulk destination', { exact: true })).toBeVisible()
   await page.goto('/flows?view=flat&q=Bulk+move')

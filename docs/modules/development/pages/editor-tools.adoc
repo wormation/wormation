@@ -4,29 +4,35 @@
 == Organize and find flows
 
 In the flow editor, select a folder or subfolder in the breadcrumb to open the
-*Flows* page filtered to that folder. Use the down arrow beside a folder name to
+folder on the *Flows* page. Use the down arrow beside a folder name to
 open another flow directly in the editor. The menu lists flows stored directly
 in that folder. To browse a folder hidden in the breadcrumb, open the *…* menu
 and select the folder.
 
-On the *Flows* page, switch between *Folders* and *Flat list*. Create folders and
-subfolders, create a flow directly inside a folder, or use *Move to folder* to file an
-existing flow. Choose *Unfiled* to remove it from its folder. Folder moves take effect
-immediately and do not change the draft or published version.
+In *Folders*, select a folder name to see its immediate subfolders and flows.
+Choose a parent in the path above the table, or use browser Back and Forward.
+At the top level, *Flows* shows unfiled flows below the top-level folders.
+*New folder* and *New flow* create items in the current folder. Use the *…*
+menu beside its name to edit the folder or delete it when empty.
+If a bookmarked folder is unavailable, choose *Go to Flows* to return to the root.
 
-In *Folders*, drag the grip beside a flow or folder onto its destination folder. Hover
-over a collapsed folder to open it. Drop a flow on *Unfiled* to remove its assignment,
-or drop a folder there to move it to the top level. Each row's *…* menu groups its
-actions. In either view, use *Move to folder* to move a flow without dragging. In
-*Folders*, use *Edit folder* to move or rename a folder.
+Drag the grip beside a flow or folder onto a child folder or a parent in the path.
+Drop on *Flows* to unfile a flow or move a folder to the top level. Use
+*Move to folder* for a flow or *Edit folder* for a folder to choose a destination
+elsewhere. Moves take effect immediately and preserve draft and published versions.
+Use *Open destination* after a move to see the result.
 
 To move several flows together, select their checkboxes and choose *Move to folder*
-above the table. The header checkbox selects all visible flow rows; it skips flows
-in collapsed folders, rows hidden by filters, and links under expanded sub-flow calls.
+above the table. The header checkbox selects visible main flow rows only.
+It skips folder rows and links under expanded sub-flow calls.
 Choose a destination or *Unfiled*, then confirm the move. If any selected flow or the
 destination is unavailable, the entire move fails.
 
-Search by name, folder path, or tag. Combine filters for folder, active status, tags,
+Search by name, folder path, or tag. Searching or filtering from the root includes
+all folders. Inside a folder, clear *Include subfolders* to limit results to
+direct matches. *Clear filters* returns to the current level. Switch to *Flat list*
+to see flows with paths and use *Filter by folder* to select a branch or *Unfiled*.
+Combine filters for active status, tags,
 sub-flow role, and execution activity. *Edit tags* updates the saved draft; the list
 shows the new tags immediately without publishing. Click an existing tag on a flow to
 filter by it. Selecting more than one tag requires a match on all selected tags.

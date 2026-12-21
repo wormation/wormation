@@ -18,6 +18,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- Browse flow folders one level at a time. Use breadcrumbs or browser history
+  to return to a parent, and clear search filters without leaving the folder.
 - Installed shows dated GitHub update evidence without making background
   GitHub requests. Choose **Check for updates** for a fresh listing.
 

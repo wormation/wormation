@@ -1,36 +1,42 @@
 import { create } from '@bufbuild/protobuf'
-import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 
 import { flowClient } from '@/api/client'
 import { UserSchema } from '@/gen/wormation/v1/auth_pb'
-import { GetFlowListViewsResponseSchema, ListFlowFoldersResponseSchema, ListFlowsResponseSchema } from '@/gen/wormation/v1/flow_pb'
+import { GetFlowListViewsResponseSchema, ListFlowFoldersResponseSchema, ListFlowsResponseSchema, type ListFlowsResponse } from '@/gen/wormation/v1/flow_pb'
 import { useAuthStore } from '@/stores/auth'
 
 import FlowList from './FlowList.vue'
 
 vi.mock('@/api/client', () => ({
-  flowClient: { getFlowListViews: vi.fn(), listFlowFolders: vi.fn(), listFlows: vi.fn() },
+  flowClient: { getFlowListViews: vi.fn(), listFlowFolders: vi.fn(), listFlows: vi.fn(), rememberFlowListView: vi.fn() },
 }))
 
 enableAutoUnmount(afterEach)
+const sales = '12345678-0000-0000-0000-000000000001'
+const orders = '12345678-0000-0000-0000-000000000002'
 
 beforeEach(() => {
+  vi.clearAllMocks()
   localStorage.clear()
   vi.mocked(flowClient.getFlowListViews).mockResolvedValue(create(GetFlowListViewsResponseSchema))
   vi.mocked(flowClient.listFlowFolders).mockResolvedValue(create(ListFlowFoldersResponseSchema, {
     folders: [
-      { id: 'sales', name: 'Sales', hasContents: true },
-      { id: 'orders', parentId: 'sales', name: 'Orders', hasContents: true },
+      { id: sales, name: 'Sales', hasContents: true },
+      { id: orders, parentId: sales, name: 'Orders', hasContents: true },
     ],
   }))
   vi.mocked(flowClient.listFlows).mockImplementation(async ({ filters }) => {
-    const orderFlow = { id: 'process-order', folderId: 'orders', name: 'Process order' }
-    return create(ListFlowsResponseSchema, {
-      flows: filters?.search ? [orderFlow] : [orderFlow, { id: 'send-email', name: 'Send email', icon: 'emoji:📦' }],
-    })
+    const flows = [
+      { id: 'process-order', folderId: orders, folderPath: ['Sales', 'Orders'], name: 'Process order' },
+      { id: 'send-email', folderId: '', name: 'Send email', icon: 'emoji:📦' },
+    ].filter((flow) => (!filters?.unfiled || !flow.folderId)
+      && (!filters?.folderId || filters.folderId === flow.folderId || (filters.includeSubfolders && flow.folderId === orders))
+      && (!filters?.search || flow.name.includes(filters.search)))
+    return create(ListFlowsResponseSchema, { flows })
   })
 })
 
@@ -49,66 +55,105 @@ async function openFlows(path = '/flows', role = 'viewer') {
   await router.push(path)
   const view = mount(RouterView, { global: { plugins: [pinia, router] } })
   await flushPromises()
-  return { view, router }
+  return { view, router, auth: useAuthStore(pinia) }
 }
 
-function folderButton(view: VueWrapper, name: string) {
-  const button = view.findAll('tbody button[aria-expanded]').find((button) => button.text() === name)
-  if (!button) throw new Error(`Missing folder button: ${name}`)
-  return button
-}
-
-it('starts collapsed and remembers opened and closed folders after navigation', async () => {
+it('opens one level at a time and remembers the location independently of request scope', async () => {
   const { view, router } = await openFlows()
-  expect(folderButton(view, 'Sales').attributes('aria-expanded')).toBe('false')
-  expect(folderButton(view, 'Unfiled').attributes('aria-expanded')).toBe('false')
+  expect(view.text()).toContain('Send email')
   expect(view.text()).not.toContain('Orders')
-  expect(view.text()).not.toContain('Send email')
-
-  await folderButton(view, 'Sales').trigger('click')
-  await folderButton(view, 'Orders').trigger('click')
-  await router.push('/flows/process-order')
-  await router.push('/flows')
+  expect(flowClient.rememberFlowListView).not.toHaveBeenCalled()
+  await view.get(`[data-folder-id="${sales}"]`).trigger('click')
   await flushPromises()
-  const link = view.get('a[href="/flows/process-order"]')
-  expect(link.text()).toBe('Process order')
-  expect(link.get('svg.lucide-workflow').attributes('aria-hidden')).toBe('true')
-  expect(folderButton(view, 'Unfiled').attributes('aria-expanded')).toBe('false')
-
-  await folderButton(view, 'Orders').trigger('click')
-  await router.push('/flows/process-order')
-  await router.push('/flows')
+  expect(view.get('tbody').text()).toBe('Orders')
+  expect(router.currentRoute.value.query).toEqual({ view: 'folders', folder: sales })
+  expect(vi.mocked(flowClient.rememberFlowListView).mock.lastCall?.[0].state?.filters)
+    .toMatchObject({ folderId: sales, includeSubfolders: true })
+  await view.get(`[data-folder-id="${orders}"]`).trigger('click')
   await flushPromises()
-  expect(folderButton(view, 'Sales').attributes('aria-expanded')).toBe('true')
-  expect(folderButton(view, 'Orders').attributes('aria-expanded')).toBe('false')
+  expect(view.get('a[href="/flows/process-order"]').text()).toBe('Process order')
+  await view.get('nav a[title="Sales"]').trigger('click')
+  await flushPromises()
+  await view.get('nav a[title="Flows"]').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.query).toEqual({ view: 'folders' })
+  expect(vi.mocked(flowClient.rememberFlowListView).mock.lastCall?.[0].state?.filters?.unfiled).toBe(false)
+  expect(flowClient.listFlowFolders).toHaveBeenCalledTimes(1)
 })
 
-it('reveals search results without remembering the folders opened by search', async () => {
+it('reveals recursive search results and keeps the folder when clearing the search', async () => {
   const { view, router } = await openFlows('/flows?q=order')
   expect(view.get('a[href="/flows/process-order"]').text()).toBe('Process order')
-
-  await router.push('/flows')
+  expect(view.text()).toContain('Sales › Orders')
+  await router.push(`/flows?folder=${sales}&q=order&subfolders=no`)
   await flushPromises()
-  expect(folderButton(view, 'Sales').attributes('aria-expanded')).toBe('false')
+  expect(view.text()).toContain('No matching flows.')
+  expect(view.get(`[data-folder-id="${orders}"]`).text()).toBe('Orders')
+  await view.get('[aria-label="Remove filter: Search: order"]').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.query.folder).toBe(sales)
   expect(view.find('a[href="/flows/process-order"]').exists()).toBe(false)
+})
+
+it('restores a saved branch only on a bare visit and keeps explicit links read-only', async () => {
+  vi.mocked(flowClient.getFlowListViews).mockResolvedValue(create(GetFlowListViewsResponseSchema, {
+    last: { filters: { folderId: orders, includeSubfolders: true } },
+  }))
+  const { view } = await openFlows()
+  expect(view.get('nav [aria-current]').text()).toBe('Orders')
+  expect(view.find('[aria-label="Actions for folder Orders"]').exists()).toBe(false)
+  expect(view.find('[aria-label="Select all visible flows"]').exists()).toBe(false)
+  const root = await openFlows('/flows?view=folders')
+  expect(root.view.get('nav [aria-current]').text()).toBe('Flows')
+  const link = await openFlows(`/flows?folder=${sales}`)
+  expect(link.view.get('nav [aria-current]').text()).toBe('Sales')
+  expect(flowClient.rememberFlowListView).not.toHaveBeenCalled()
+})
+
+it.each(['bad', '', `${sales}&folder=${orders}`, '12345678-0000-0000-0000-000000000003'])('blocks unavailable location %s', async (folder) => {
+  const { view } = await openFlows(`/flows?folder=${folder}`, 'editor')
+  expect(view.get('[role="alert"]').text()).toContain('Folder unavailable')
+  expect(view.findAll('button').find((button) => button.text() === 'New flow')?.attributes('disabled')).toBeDefined()
+  expect(flowClient.listFlows).not.toHaveBeenCalled()
+  expect(flowClient.rememberFlowListView).not.toHaveBeenCalled()
+})
+
+it('discards late results during folder navigation and clears data while switching tenants', async () => {
+  const { view, router, auth } = await openFlows('/flows', 'editor')
+  let finish: (result: ListFlowsResponse) => void = () => { throw new Error('Request never started') }
+  vi.mocked(flowClient.listFlows).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+  await router.push(`/flows?folder=${orders}`)
+  await flushPromises()
+  expect(view.text()).not.toContain('Send email')
+  await router.push('/flows?folder=unfiled')
+  finish(create(ListFlowsResponseSchema, { flows: [{ name: 'Stale' }] }))
+  await flushPromises()
+  expect(view.text()).not.toContain('Stale')
+  expect(view.text()).toContain('Send email')
+  expect(view.find('[data-folder-id]').exists()).toBe(false)
+  await view.get('input[aria-label="Select all visible flows"]').setValue(true)
+  auth.switchingTenant = 'other'
+  await flushPromises()
+  expect(view.text()).not.toContain('Send email')
+  expect(view.text()).not.toContain('1 selected')
 })
 
 it('selects only visible flow rows and drops selection when those rows are hidden', async () => {
   const { view, router } = await openFlows('/flows', 'editor')
   const header = view.get<HTMLInputElement>('input[aria-label="Select all visible flows"]')
-  expect(header.element.disabled).toBe(true)
-
-  await folderButton(view, 'Unfiled').trigger('click')
+  expect(header.element.disabled).toBe(false)
   await header.setValue(true)
   expect(view.text()).toContain('1 selected')
   expect(view.find('input[aria-label="Select flow Process order"]').exists()).toBe(false)
 
-  await folderButton(view, 'Unfiled').trigger('click')
+  await router.push(`/flows?folder=${sales}`)
+  await flushPromises()
   expect(view.text()).not.toContain('1 selected')
   expect(header.element.checked).toBe(false)
   expect(header.element.disabled).toBe(true)
 
   await router.push('/flows?view=flat')
+  await flushPromises()
   await header.setValue(true)
   expect(view.text()).toContain('2 selected')
   await router.push('/flows?view=flat&q=order')
