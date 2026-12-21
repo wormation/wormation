@@ -54,11 +54,15 @@ jobs:
           "$RUNNER_TEMP/gitleaks" git --no-banner --redact=100 --verbose .
 
   rust:
-    name: Rust (fmt, clippy, tests)
+    name: Rust (PostgreSQL ${{ matrix.postgres }})
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: [17, 18]
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:18-alpine
+        image: postgres:${{ matrix.postgres }}-alpine
         env:
           POSTGRES_USER: wormation
           POSTGRES_PASSWORD: wormation

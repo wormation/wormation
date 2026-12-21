@@ -74,6 +74,24 @@ enum InternalColumnKind {
   INTERNAL_COLUMN_KIND_RATING = 14;
   INTERNAL_COLUMN_KIND_COLOR = 15;
   INTERNAL_COLUMN_KIND_SINGLE_SELECT = 16;
+  INTERNAL_COLUMN_KIND_URL = 17;
+  INTERNAL_COLUMN_KIND_EMAIL = 18;
+  INTERNAL_COLUMN_KIND_PHONE = 19;
+  INTERNAL_COLUMN_KIND_UUID = 20;
+  INTERNAL_COLUMN_KIND_EXTERNAL_ID = 21;
+  INTERNAL_COLUMN_KIND_IP_ADDRESS = 22;
+}
+
+enum InternalIndexMode {
+  INTERNAL_INDEX_MODE_UNSPECIFIED = 0;
+  INTERNAL_INDEX_MODE_NONE = 1;
+  INTERNAL_INDEX_MODE_STANDARD = 2;
+  INTERNAL_INDEX_MODE_UNIQUE = 3;
+}
+
+message SetInternalColumnIndex {
+  string column_id = 1;
+  InternalIndexMode mode = 2;
 }
 
 enum InternalRatingGlyph {
@@ -144,6 +162,7 @@ message InternalColumn {
   string id = 1;
   string key = 2;
   InternalColumnSpec spec = 3;
+  InternalIndexMode index_mode = 4;
 }
 
 message InternalTable {
@@ -249,6 +268,7 @@ message EditTableRequest {
     CreateInternalTable create_table = 9;
     UpdateInternalTable update_table = 10;
     UpdateInternalColumn update_column = 11;
+    SetInternalColumnIndex set_column_index = 12;
   }
 }
 message EditTableResponse { InternalTableSchema schema = 1; }

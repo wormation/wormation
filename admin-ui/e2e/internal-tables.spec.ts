@@ -251,7 +251,9 @@ test('create, link, filter and conditionally edit internal table rows', async ({
   let dialog = await openColumn('Name')
   const columnTypes = dialog.getByRole('radiogroup', { name: 'Column type' })
   await expect(columnTypes.getByRole('group')).toHaveCount(4)
-  await expect(columnTypes.getByRole('radio')).toHaveCount(17)
+  // Every concrete kind, plus Checkbox as a second presentation of Boolean.
+  const kinds = Object.values(InternalColumnKind).filter(value => typeof value === 'number' && value !== InternalColumnKind.UNSPECIFIED)
+  await expect(columnTypes.getByRole('radio')).toHaveCount(kinds.length + 1)
   const shortText = columnTypes.getByRole('radio', { name: 'Short text', exact: true })
   await expect(shortText).toBeChecked()
   await expect(shortText).toHaveAccessibleDescription('Example: Maya Patel')

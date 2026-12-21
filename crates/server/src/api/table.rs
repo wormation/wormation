@@ -28,6 +28,7 @@ fn status(error: store::Error) -> Status {
         store::Error::Invalid(message) => Status::invalid_argument(message),
         store::Error::Missing(kind) => Status::not_found(format!("{kind} is unavailable")),
         store::Error::Conflict(message) => Status::failed_precondition(message),
+        store::Error::Duplicate(_) => Status::already_exists(error.to_string()),
         store::Error::Limit(message) => Status::resource_exhausted(message),
         error => {
             tracing::error!(%error, "internal table operation failed");
@@ -60,6 +61,12 @@ pub(super) fn kind(input: i32) -> Result<store::Kind, Status> {
         Ok(Rating) => store::Kind::Rating,
         Ok(Color) => store::Kind::Color,
         Ok(SingleSelect) => store::Kind::SingleSelect,
+        Ok(Url) => store::Kind::Url,
+        Ok(Email) => store::Kind::Email,
+        Ok(Phone) => store::Kind::Phone,
+        Ok(Uuid) => store::Kind::Uuid,
+        Ok(ExternalId) => store::Kind::ExternalId,
+        Ok(IpAddress) => store::Kind::IpAddress,
         Err(_) => return Err(Status::invalid_argument("select a column type")),
     })
 }
@@ -83,6 +90,12 @@ fn kind_pb(input: store::Kind) -> i32 {
         Rating => pb::InternalColumnKind::Rating,
         Color => pb::InternalColumnKind::Color,
         SingleSelect => pb::InternalColumnKind::SingleSelect,
+        Url => pb::InternalColumnKind::Url,
+        Email => pb::InternalColumnKind::Email,
+        Phone => pb::InternalColumnKind::Phone,
+        Uuid => pb::InternalColumnKind::Uuid,
+        ExternalId => pb::InternalColumnKind::ExternalId,
+        IpAddress => pb::InternalColumnKind::IpAddress,
     }
     .into()
 }
@@ -117,6 +130,11 @@ fn schema_pb(schema: store::Schema) -> pb::InternalTableSchema {
             .columns
             .into_iter()
             .map(|column| pb::InternalColumn {
+                index_mode: match column.index_mode {
+                    store::IndexMode::None => pb::InternalIndexMode::None,
+                    store::IndexMode::Standard => pb::InternalIndexMode::Standard,
+                    store::IndexMode::Unique => pb::InternalIndexMode::Unique,
+                } as i32,
                 id: column.id.to_string(),
                 key: column.key,
                 spec: Some(pb::InternalColumnSpec {
@@ -587,6 +605,17 @@ impl TableService for TableApi {
                 column_id: parse_id(&column.id)?,
                 name: column.name,
                 settings: column.settings.map(settings).transpose()?,
+            },
+            Some(SetColumnIndex(change)) => store::SchemaEdit::SetColumnIndex {
+                column_id: parse_id(&change.column_id)?,
+                mode: match change.mode() {
+                    pb::InternalIndexMode::None => store::IndexMode::None,
+                    pb::InternalIndexMode::Standard => store::IndexMode::Standard,
+                    pb::InternalIndexMode::Unique => store::IndexMode::Unique,
+                    pb::InternalIndexMode::Unspecified => {
+                        return Err(Status::invalid_argument("choose None, Standard or Unique"));
+                    }
+                },
             },
             Some(DeleteColumnId(id)) => store::SchemaEdit::DeleteColumn {
                 column_id: parse_id(&id)?,

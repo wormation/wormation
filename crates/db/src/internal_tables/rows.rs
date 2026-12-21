@@ -452,20 +452,20 @@ fn apply_group(
 fn apply_filter(query: &mut QueryBuilder<Postgres>, column: &Column, filter: &CheckedFilter) {
     use FilterOperator::*;
     let name = column_sql(column.id);
-    match (filter.operator, column.kind.is_text()) {
-        (Contains, _) => {
+    match filter.operator {
+        Contains => {
             query
                 .push(format!("strpos(lower({name}), lower("))
                 .push_bind(&filter.value)
                 .push(")) > 0");
         }
-        (StartsWith, _) => {
+        StartsWith => {
             query
                 .push(format!("starts_with(lower({name}), lower("))
                 .push_bind(&filter.value)
                 .push("))");
         }
-        (EndsWith, _) => {
+        EndsWith => {
             query
                 .push(format!(
                     "starts_with(reverse(lower({name})), reverse(lower("
@@ -473,13 +473,8 @@ fn apply_filter(query: &mut QueryBuilder<Postgres>, column: &Column, filter: &Ch
                 .push_bind(&filter.value)
                 .push(")))");
         }
-        (Equal, true) => {
-            query
-                .push(format!("lower({name}) = lower("))
-                .push_bind(&filter.value)
-                .push(")");
-        }
-        (Empty | NotEmpty | IsTrue | IsFalse, _) => {
+        Equal => column.equality(query, &filter.value, false),
+        Empty | NotEmpty | IsTrue | IsFalse => {
             query.push(name).push(match filter.operator {
                 Empty => " IS NULL",
                 NotEmpty => " IS NOT NULL",
@@ -487,9 +482,8 @@ fn apply_filter(query: &mut QueryBuilder<Postgres>, column: &Column, filter: &Ch
                 _ => " IS FALSE",
             });
         }
-        (Equal | Less | Greater | Range, _) => {
+        Less | Greater | Range => {
             let operator = match filter.operator {
-                Equal => " = ",
                 Less => " < ",
                 Greater => " > ",
                 _ => " BETWEEN ",
@@ -649,8 +643,8 @@ async fn upsert_target(
             .get(id)
             .filter(|v| !v.is_null())
             .ok_or_else(|| Error::Invalid("missing upsert conflict key value".into()))?;
-        query.push(" AND ").push(column_sql(*id)).push(" = ");
-        bind_cast(&mut query, &values::value(column, input)?, column.kind);
+        query.push(" AND ");
+        column.equality(&mut query, &values::value(column, input)?, true);
     }
     query.push(" LIMIT 2");
     let ids = query
@@ -811,6 +805,9 @@ fn link_constraint(error: &sqlx::Error) -> Option<Uuid> {
 }
 
 fn invalid_link(schema: &Schema, error: sqlx::Error) -> Error {
+    if let Some(conflict) = super::indexes::violation(schema, &error) {
+        return conflict;
+    }
     if let Some(id) = link_constraint(&error)
         && let Ok(column) = schema.column(id)
     {

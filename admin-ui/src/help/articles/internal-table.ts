@@ -9,7 +9,7 @@ export default {
       steps: [
         'Choose Import CSV beside Add row. Select a UTF-8 file with column headers, up to 10,000 records, 64 columns and 10 MiB. Choose comma, semicolon or tab.',
         'Check the suggested columns. Assign each header to a different column or choose Ignore. Empty fields leave cells unset. Choose Preview to check all rows and see the first ten.',
-        'Correct errors before importing. Import appends all rows together, including duplicates. Active filters may hide them. If the connection drops, check the table before retrying.',
+        'Correct errors before importing. Unique columns reject duplicates within the file or against existing rows. Import appends all rows together. Active filters may hide them. If the connection drops, check the table before retrying.',
       ],
     },
     {
@@ -48,6 +48,9 @@ export default {
       title: 'Manage columns',
       paragraphs: [
         'Tenant administrators can use the plus in the header to add a column. Use Link to table when a field should select a record from another table.',
+        'Use URL for an HTTP or HTTPS address. Choose Open URL, Compose email or Call beside a saved value to open it. Editing a cell leaves the link alone. UUID and IP address accept individual identifiers and hosts. External ID keeps spaces, case and leading zeros.',
+        'In the column menu, choose Standard to speed up selective lookups or Unique to reject duplicates. Choose None to remove the index. Building blocks writes, and each index uses storage and adds work to writes. A table can have eight managed indexes. Links are indexed automatically.',
+        'Email ignores case. Phone number ignores spaces, parentheses and hyphens. URL and External ID compare exactly. Short and Long text ignore case for Equals and Unique, but Upsert keys match literally. Clear a value to release it; any number of rows can have an unset cell.',
         'Use Edit column to set a rating scale or glyph, add color swatches, change a Yes / No field to a checkbox, or organize single-select options. Lower a rating maximum only after updating any scores above the new maximum.',
         'Single-select keys are permanent after saving and are used in workflows. Archiving an option keeps existing cells and saved filters working but prevents new assignments. Restore it to make it available again.',
       ],

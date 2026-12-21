@@ -372,6 +372,61 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
             .unwrap();
         assert_eq!(response["count"], 101);
     }
+    let mut revision = 4;
+    let mut values = json!({});
+    for (kind, value) in [
+        ("url", "https://example.org/A%20B?p=2#here"),
+        ("email", "Name+tag@Example.org"),
+        ("phone", "+49 (12) 345"),
+        ("external_id", "0001"),
+        ("uuid", "01603e0b-9b6a-4b6a-a3ad-e01b551cecd8"),
+        ("ip_address", "2001:db8::1"),
+    ] {
+        let schema=manager.call_tool(tool("edit_internal_table",json!({"table_id":table,"revision":revision,"change":{"operation":"add_column","column":{"name":kind,"kind":kind}}}))).await.unwrap().structured_content.unwrap();
+        revision += 1;
+        let id = schema["schema"]["columns"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["id"]
+            .as_str()
+            .unwrap();
+        values[id] = json!(value);
+        for mode in ["unique", "standard", "none"] {
+            let change = json!({"table_id":table,"revision":revision,"change":{"operation":"set_column_index","column_id":id,"mode":mode}});
+            assert!(
+                writer
+                    .call_tool(tool("edit_internal_table", change.clone()))
+                    .await
+                    .is_err()
+            );
+            let response = manager
+                .call_tool(tool("edit_internal_table", change))
+                .await
+                .unwrap()
+                .structured_content
+                .unwrap();
+            assert_eq!(
+                response["schema"]["columns"]
+                    .as_array()
+                    .unwrap()
+                    .last()
+                    .unwrap()["index_mode"],
+                mode
+            );
+            revision += 1;
+        }
+    }
+    let contact = writer
+        .call_tool(tool(
+            "edit_internal_row",
+            json!({"table_id":table,"change":{"operation":"create","cells":{"values":values}}}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(contact["values"], values);
     reader.cancel().await.unwrap();
     manager.cancel().await.unwrap();
     outsider.cancel().await.unwrap();

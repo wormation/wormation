@@ -4,6 +4,13 @@ Install a release with Docker, then sign in and verify the worker.
 
 == Install
 
+Use PostgreSQL 18 (default) or PostgreSQL 17. Give each major its own fresh
+data directory. Use logical backup and restore when moving tenant data between
+majors. Apply migrations and upgrade all servers, workers and recovery tools
+before enabling new table kinds and indexes. Once used, prevent deployment of
+older binaries that cannot read those schemas. Restore a compatible backup to
+roll back.
+
 * xref:install-docker.adoc[]
 * xref:ROOT:quick-start.adoc[]
 * xref:tutorials:first-flow.adoc[]

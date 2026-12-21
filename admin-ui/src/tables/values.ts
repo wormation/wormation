@@ -22,6 +22,47 @@ export const kindLabels: Record<Kind, string> = {
   [Kind.RATING]: 'Rating',
   [Kind.COLOR]: 'Color',
   [Kind.SINGLE_SELECT]: 'Single select',
+  [Kind.URL]: 'URL',
+  [Kind.EMAIL]: 'Email',
+  [Kind.PHONE]: 'Phone number',
+  [Kind.UUID]: 'UUID',
+  [Kind.EXTERNAL_ID]: 'External ID',
+  [Kind.IP_ADDRESS]: 'IP address',
+}
+
+export function indexHint(kind?: Kind) {
+  if (kind === Kind.LINK) return 'Links are indexed automatically.'
+  if (kind === Kind.JSON) return 'JSON cannot be indexed.'
+  if (isText(kind)) return 'Equals and Unique ignore case. Upsert keys match literally, so a change of case may cause a conflict.'
+  if (kind === Kind.EMAIL) return 'Equals and Unique ignore case, including before @.'
+  if (kind === Kind.PHONE) return 'Equals and Unique ignore spaces, parentheses and hyphens. Leading zeros and + matter.'
+  if (kind === Kind.URL || kind === Kind.EXTERNAL_ID) return 'Equals and Unique match the entire value, including case.'
+  if (kind !== undefined && ordered.has(kind)) return 'Speeds up selective equality and range filters. Unique compares the stored value.'
+  return 'Speeds up selective equality filters. Unique compares the stored value.'
+}
+
+export function contactAction(kind: Kind | undefined, text: string) {
+  if (!text || /\p{Cc}/u.test(text)) return
+  if (kind === Kind.URL && /^https?:\/\/[^/?#@]+(?:[/?#]|$)/i.test(text) && !/[\s\\]/u.test(text)) {
+    try {
+      const url = new URL(text)
+      if (url.hostname && !url.username && !url.password && ['http:', 'https:'].includes(url.protocol)) {
+        return { label: 'Open URL', href: text, target: '_blank' }
+      }
+    } catch { return }
+  }
+  if (kind === Kind.EMAIL && text.length <= 254) {
+    const [local, domain, extra] = text.split('@')
+    if (extra === undefined && local && local.length <= 64 && domain
+      && local.split('.').every(atom => /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+$/i.test(atom))
+      && domain.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))) {
+      return { label: 'Compose email', href: `mailto:${encodeURIComponent(local)}@${domain}` }
+    }
+  }
+  if (kind === Kind.PHONE && text.length <= 64 && /^\+?(?:[\d -]|\(\d+\))+$/.test(text)) {
+    const digits = text.replace(/[ ()-]/g, '')
+    if (/^\+?\d{1,15}$/.test(digits)) return { label: 'Call', href: `tel:${digits}` }
+  }
 }
 
 const ordered = new Set([Kind.INT, Kind.BIGINT, Kind.FLOAT, Kind.DATE, Kind.DATETIME, Kind.TIMESTAMP, Kind.TIME, Kind.MONEY, Kind.RATING])

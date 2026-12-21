@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Tables** supports URL, Email, Phone number, UUID, External ID and IP
+  address. Choose Standard or Unique indexes from a column menu. CSV preview
+  checks unique columns before import. PostgreSQL 17 and 18 are supported.
+
 - **Internal Table v3 → Row Exists** checks each input against the selected
   filters and routes it unchanged to `true` or `false`.
 

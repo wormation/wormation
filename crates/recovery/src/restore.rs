@@ -247,6 +247,12 @@ pub async fn apply(
     sqlx::query("UPDATE tenants SET description=r.description,tags=r.tags,icon=r.icon,timezone=coalesce(r.timezone,'UTC') FROM
         (SELECT (jsonb_populate_record(NULL::tenants,body)).* FROM pg_temp.recovery_rows WHERE category='tenants') r WHERE tenants.id=$1")
         .bind(target).execute(&mut **tx).await?;
+    sqlx::query(
+        "UPDATE pg_temp.recovery_rows SET body = body || '{\"index_mode\":\"none\"}'::jsonb
+        WHERE category='internal_table_columns' AND NOT (body ? 'index_mode')",
+    )
+    .execute(&mut **tx)
+    .await?;
     for &table in TABLES {
         if table == "tenants" || !manifest.entries.contains_key(table) {
             continue;

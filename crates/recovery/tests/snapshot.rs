@@ -8,6 +8,169 @@ use wormation_db::{
 use wormation_recovery::{snapshot, verify};
 use zeroize::Zeroizing;
 
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn indexed_tables_restore_across_majors(pool: PgPool) {
+    use serde_json::json;
+    use wormation_db::internal_tables::*;
+    let dir = tempfile::tempdir().unwrap();
+    let owner:Uuid=sqlx::query_scalar("INSERT INTO users(tenant_id,email,password_hash,super_admin) VALUES($1,'owner@example.test','unused',true) RETURNING id")
+        .bind(TENANT).fetch_one(&pool).await.unwrap();
+    let (table, text, _) = linked_table(&pool, "Indexed", None).await;
+    let mut s = schema(&pool, TENANT, table).await.unwrap();
+    let mut cells = CellPatch::default();
+    for (kind, value) in [
+        (Kind::Url, "https://Example.org/A%20x?q=1#here"),
+        (Kind::Email, "User+test@Example.org"),
+        (Kind::Phone, "+49 (12) 03"),
+        (Kind::Uuid, "01603e0b-9b6a-4b6a-a3ad-e01b551cecd8"),
+        (Kind::ExternalId, "0001"),
+        (Kind::IpAddress, "2001:db8::1"),
+    ] {
+        s = update_schema(
+            &pool,
+            TENANT,
+            None,
+            Some(table),
+            Some(s.table.revision),
+            SchemaEdit::AddColumn {
+                column: ColumnSpec {
+                    name: format!("{kind:?}"),
+                    kind,
+                    length: None,
+                    target_table: None,
+                    label_column: None,
+                    settings: None,
+                },
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let column_id = s.columns.last().unwrap().id;
+        cells.values.insert(column_id, json!(value));
+        s = update_schema(
+            &pool,
+            TENANT,
+            None,
+            Some(table),
+            Some(s.table.revision),
+            SchemaEdit::SetColumnIndex {
+                column_id,
+                mode: IndexMode::Unique,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    }
+    let mut tx = pool.begin().await.unwrap();
+    let edits = [RowEdit::Create {
+        cells: cells.clone(),
+    }];
+    let row = edit_rows(&mut tx, TENANT, None, &s, &edits).await.unwrap()[0].id;
+    tx.commit().await.unwrap();
+    let op = recovery::freeze(&pool, TENANT, owner, &[2; 32], false)
+        .await
+        .unwrap();
+    snapshot::backup(
+        pool.clone(),
+        TENANT,
+        op,
+        dir.path().to_owned(),
+        Zeroizing::new([3; 32]),
+    )
+    .await
+    .unwrap();
+    let path = dir.path().join(format!("{op}.wormation-backup"));
+    // Optionally target a second isolated PostgreSQL installation.
+    let mut cleanup = None;
+    let (dest, owner) = if let Ok(url) = std::env::var("WORMATION_TEST_RESTORE_URL") {
+        let base = PgPool::connect(&url).await.unwrap();
+        let db = format!("restore_{}", Uuid::new_v4().simple());
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {db}")))
+            .execute(&base)
+            .await
+            .unwrap();
+        let dest = PgPool::connect_with(base.connect_options().as_ref().clone().database(&db))
+            .await
+            .unwrap();
+        wormation_db::MIGRATOR.run(&dest).await.unwrap();
+        let owner=sqlx::query_scalar("INSERT INTO users(tenant_id,email,password_hash,super_admin) VALUES($1,'owner@example.test','unused',true) RETURNING id")
+            .bind(TENANT).fetch_one(&dest).await.unwrap();
+        cleanup = Some((base, db));
+        (dest, owner)
+    } else {
+        (pool.clone(), owner)
+    };
+    for variant in ["indexed", "legacy", "duplicates"] {
+        let copy = dir.path().join(variant);
+        let mut archive =
+            wormation_recovery::Archive::create(std::fs::File::create(&copy).unwrap(), &[3; 32])
+                .unwrap();
+        let (manifest, _) = verify(
+            std::io::BufReader::new(std::fs::File::open(&path).unwrap()),
+            &[3; 32],
+            |name, body| {
+                let mut item: serde_json::Value = serde_json::from_slice(body).unwrap();
+                if name == "internal_table_columns" && variant == "legacy" {
+                    item.as_object_mut().unwrap().remove("index_mode");
+                }
+                if name.starts_with("it_") && variant == "duplicates" {
+                    item[format!("c_{}", s.columns[1].id.simple())] =
+                        json!("https://example.org/duplicate");
+                }
+                archive.row(name, &serde_json::to_vec(&item).unwrap())
+            },
+        )
+        .unwrap();
+        let (_, digest) = archive.finish(manifest).unwrap();
+        let mut tx = dest.begin().await.unwrap();
+        let result = wormation_recovery::restore::apply(
+            &mut tx,
+            &copy,
+            &[3; 32],
+            wormation_recovery::restore::Destination {
+                owner,
+                slug: variant,
+                name: variant,
+                expected: &digest,
+            },
+        )
+        .await;
+        if variant == "duplicates" {
+            assert!(result.is_err());
+            tx.rollback().await.unwrap();
+            continue;
+        }
+        let target = result.unwrap();
+        let restored = row_schema(&mut tx, target, table, true).await.unwrap();
+        assert_eq!(restored.column(text).unwrap().index_mode, IndexMode::None);
+        assert_eq!(
+            get_row(&mut tx, target, &restored, row)
+                .await
+                .unwrap()
+                .values
+                .0,
+            cells.values
+        );
+        let retry = edit_rows(&mut tx, target, None, &restored, &edits).await;
+        if variant == "indexed" {
+            assert!(matches!(retry, Err(Error::Duplicate(_))));
+        } else {
+            retry.unwrap();
+        }
+        tx.rollback().await.unwrap();
+    }
+    if let Some((base, db)) = cleanup {
+        dest.close().await;
+        sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {db}")))
+            .execute(&base)
+            .await
+            .unwrap();
+    }
+}
+
 async fn linked_table(
     pool: &PgPool,
     name: &str,

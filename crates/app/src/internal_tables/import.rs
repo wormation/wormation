@@ -219,7 +219,7 @@ fn sample(value: &str) -> String {
 type Links = HashMap<Uuid, Vec<(u32, usize, Uuid)>>;
 
 async fn check_links(
-    pool: &PgPool,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     tenant: Uuid,
     links: &mut Links,
     result: &mut Preview,
@@ -227,11 +227,9 @@ async fn check_links(
     if links.is_empty() {
         return Ok(());
     }
-    let mut tx = pool.begin().await?;
-    store::set_timeouts(&mut tx).await?;
     for (table, entries) in links.drain() {
         let ids = entries.iter().map(|entry| entry.2).collect();
-        let found = store::existing_ids(&mut tx, tenant, table, ids).await?;
+        let found = store::existing_ids(tx, tenant, table, ids).await?;
         for (row, index, id) in entries {
             if !found.contains(&id) {
                 result.error(format!(
@@ -241,17 +239,27 @@ async fn check_links(
             }
         }
     }
-    tx.commit().await?;
     Ok(())
 }
 
 pub async fn preview(pool: &PgPool, tenant: Uuid, source: &Source) -> Result<Preview> {
+    let mut tx = pool.begin().await?;
+    store::set_timeouts(&mut tx).await?;
+    let schema = store::row_schema(&mut tx, tenant, source.table, false).await?;
+    inspect(&mut tx, tenant, source, &schema).await
+}
+
+async fn inspect(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tenant: Uuid,
+    source: &Source,
+    schema: &store::Schema,
+) -> Result<Preview> {
     let mut records = Records::new(source)?;
     let mut result = Preview {
         headers: records.headers()?,
         ..Preview::default()
     };
-    let schema = store::schema(pool, tenant, source.table).await?;
     if source.revision != schema.table.revision {
         return Err(Error::Conflict(
             "Table changed. Reload the table and preview again.".into(),
@@ -272,9 +280,10 @@ pub async fn preview(pool: &PgPool, tenant: Uuid, source: &Source) -> Result<Pre
         }
         vec![None; result.headers.len()]
     } else {
-        mapping(source, &schema, result.headers.len())?
+        mapping(source, schema, result.headers.len())?
     };
     let mut links = Links::new();
+    let mut unique = HashMap::<Uuid, (Vec<u32>, Vec<String>)>::new();
     let mut sample_budget = 24 * 1024;
     while let Some(fields) = records.read(result.count + 1)? {
         result.count += 1;
@@ -297,6 +306,11 @@ pub async fn preview(pool: &PgPool, tenant: Uuid, source: &Source) -> Result<Pre
             {
                 match convert(column, raw) {
                     Ok(value) => {
+                        if column.index_mode == store::IndexMode::Unique {
+                            let (records, values) = unique.entry(column.id).or_default();
+                            records.push(row);
+                            values.push(store::validate_cell(column, &value)?);
+                        }
                         if let Some(table) = column.target_table
                             && let Some(id) = value.as_str().and_then(|s| s.parse().ok())
                         {
@@ -331,10 +345,21 @@ pub async fn preview(pool: &PgPool, tenant: Uuid, source: &Source) -> Result<Pre
             result.error(format!("Record {row}: {error}"));
         }
         if row.is_multiple_of(store::ROW_LIMIT as u32) {
-            check_links(pool, tenant, &mut links, &mut result).await?;
+            check_links(tx, tenant, &mut links, &mut result).await?;
         }
     }
-    check_links(pool, tenant, &mut links, &mut result).await?;
+    check_links(tx, tenant, &mut links, &mut result).await?;
+    for column in &schema.columns {
+        if let Some((records, values)) = unique.get(&column.id) {
+            for ord in store::unique_conflicts(tx, tenant, schema, column.id, values).await? {
+                result.error(format!(
+                    "Record {}, {}: duplicate value in unique column",
+                    records[ord as usize - 1],
+                    column.name
+                ));
+            }
+        }
+    }
     if result.count == 0 {
         return Err(Error::Invalid("Include at least one data record".into()));
     }
@@ -351,14 +376,13 @@ pub async fn commit(
     if source.mapping.is_empty() {
         return Err(Error::Invalid("Explicit mapping required".into()));
     }
-    let result = preview(pool, tenant, source).await?;
-    if let Some(error) = result.errors.into_iter().next() {
-        return Err(Error::Invalid(error));
-    }
     let mut tx = pool.begin().await?;
     store::set_timeouts(&mut tx).await?;
     let mut schema = store::row_schema(&mut tx, tenant, source.table, true).await?;
-    schema.check_capacity(result.count)?;
+    let result = inspect(&mut tx, tenant, source, &schema).await?;
+    if let Some(error) = result.errors.into_iter().next() {
+        return Err(Error::Invalid(error));
+    }
     let columns = mapping(source, &schema, result.headers.len())?
         .into_iter()
         .map(|c| c.cloned())
@@ -404,6 +428,7 @@ mod tests {
         let value = |kind, raw: &str| {
             convert(
                 &Column {
+                    index_mode: store::IndexMode::None,
                     id: Uuid::nil(),
                     name: "Field".into(),
                     key: "key".into(),

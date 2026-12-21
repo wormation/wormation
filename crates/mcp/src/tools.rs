@@ -2543,7 +2543,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Read an internal table's schema, immutable column IDs and keys.",
+        description = "Read an internal table's schema, immutable column IDs, keys and index_mode.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_internal_table(
@@ -2559,7 +2559,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Create, rename, update, or delete an internal table or column. Creation accepts an optional folder_id. Use list_table_icon_choices for allowed icon IDs. Updates and deletes require the current table revision.",
+        description = "Create, rename, update, or delete an internal table or column. Creation accepts an optional folder_id. Use list_table_icon_choices for allowed icon IDs. Updates and deletes require the current table revision. set_column_index takes column_id and mode (none, standard, unique). Builds block writes; unique rejects duplicates.",
         annotations(destructive_hint = true, open_world_hint = false)
     )]
     async fn edit_internal_table(

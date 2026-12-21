@@ -23,6 +23,7 @@ sqlx.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
+url.workspace = true
 chrono.workspace = true
 bytes.workspace = true
 futures-util.workspace = true

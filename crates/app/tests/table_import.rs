@@ -56,6 +56,109 @@ async fn counts(pool: &PgPool, table: Uuid) -> (i32, i64) {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn unique_csv_checks_existing_and_cross_chunk_duplicates(pool: PgPool) {
+    let mut source = fixture(&pool).await;
+    let id = source.mapping[0].parse().unwrap();
+    let schema = update_schema(
+        &pool,
+        TENANT,
+        None,
+        Some(source.table),
+        Some(source.revision),
+        SchemaEdit::SetColumnIndex {
+            column_id: id,
+            mode: IndexMode::Unique,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    source.revision = schema.table.revision;
+    source.csv = "Code\nFirst\n".into();
+    commit(&pool, TENANT, None, &source).await.unwrap();
+    source.csv = format!(
+        "Code\n{}KEY1\nfirst\n",
+        (1..=100).map(|i| format!("key{i}\n")).collect::<String>()
+    );
+    let result = preview(&pool, TENANT, &source).await.unwrap();
+    assert_eq!(result.errors.len(), 2);
+    assert!(result.errors[0].contains("101, Code"));
+    assert!(result.errors[1].contains("102, Code"));
+    assert!(commit(&pool, TENANT, None, &source).await.is_err());
+    assert_eq!(counts(&pool, source.table).await, (1, 1));
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn csv_contacts_preserve_spelling_and_reject_invalid_records(pool: PgPool) {
+    let mut source = fixture(&pool).await;
+    source.mapping.clear();
+    let fields = [
+        (Kind::Url, "https://Example.org/A%20B?q=1#fragment"),
+        (Kind::Email, "User+tag@Example.org"),
+        (Kind::Phone, "+49 (030) 01"),
+        (Kind::ExternalId, "00001"),
+        (Kind::Uuid, "01603e0b-9b6a-4b6a-a3ad-e01b551cecd8"),
+        (Kind::IpAddress, "2001:db8::1"),
+    ];
+    for (kind, _) in fields {
+        let schema = update_schema(
+            &pool,
+            TENANT,
+            None,
+            Some(source.table),
+            Some(source.revision),
+            SchemaEdit::AddColumn {
+                column: ColumnSpec {
+                    name: format!("{kind:?}"),
+                    kind,
+                    length: None,
+                    target_table: None,
+                    label_column: None,
+                    settings: None,
+                },
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        source
+            .mapping
+            .push(schema.columns.last().unwrap().id.to_string());
+        source.revision = schema.table.revision;
+    }
+    source.csv = format!(
+        "Address,Email,Phone,Code,Uuid,Ip\n{}\n",
+        fields.map(|(_, v)| v).join(",")
+    );
+    let valid = source.csv.clone();
+    source.csv.push_str("https://secret@host,,,,,\n");
+    let error = commit(&pool, TENANT, None, &source)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Record 2") && !error.contains("secret"));
+    assert_eq!(counts(&pool, source.table).await, (0, 0));
+    source.csv = valid;
+    commit(&pool, TENANT, None, &source).await.unwrap();
+    let rows = list(
+        &pool,
+        TENANT,
+        source.table,
+        &RowQuery::default(),
+        PAGE_BYTES,
+        false,
+    )
+    .await
+    .unwrap()
+    .rows;
+    for (id, (_, expected)) in source.mapping.iter().zip(fields) {
+        assert_eq!(rows[0].data.values[&id.parse::<Uuid>().unwrap()], expected);
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn import_rollback_and_boundaries(pool: PgPool) {
     let mut source = fixture(&pool).await;
     source.csv = "Code\n".to_string() + &"x\n".repeat(250);

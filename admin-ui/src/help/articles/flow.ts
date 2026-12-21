@@ -296,6 +296,7 @@ export default {
         'Expand to check the result without writing a row. If a format ends in Z and the column expects a local date and time, choose Use current time to replace the expression. For another time zone, open Date & time, choose the zone and insert Today, Local date and time or Local time.',
         'Remove a column or choose Omit to leave it untouched on update. Choose Clear value to empty the cell.',
         'For Upsert row, check Conflict key on each column that identifies a row. For example, map Email to {{ $json.email }} and select it as the key. Map Name to {{ $json.name }}.',
+        'Email keys ignore case. Phone number keys keep + and leading zeros but ignore formatting. URL and External ID match exactly. Pass these fields, UUID and IP address as strings. A duplicate in another unique column fails the entire batch.',
         'Upsert updates the row matching all keys or creates one if none matches. A missing or null key or multiple matching rows fail the whole batch. Testing writes real data.',
       ],
     },

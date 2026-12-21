@@ -1,5 +1,6 @@
 mod catalog;
 mod folders;
+mod indexes;
 mod rows;
 mod settings;
 mod values;
@@ -15,6 +16,7 @@ pub use catalog::{
 pub use folders::{
     Directory, Folder, delete_folder, directory, folder_page, move_table, save_folder,
 };
+pub use indexes::{IndexMode, unique_conflicts};
 pub use rows::{
     Row, RowPage, edit_rows, get_row, link_labels, list_rows, row_exists, validate_filter_fields,
 };
@@ -39,6 +41,8 @@ pub enum Error {
     Missing(&'static str),
     #[error("{0}")]
     Conflict(String),
+    #[error("{0}: resolve duplicate values in this unique column")]
+    Duplicate(String),
     #[error("{0}")]
     Limit(&'static str),
     #[error("internal table database error")]

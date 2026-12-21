@@ -98,6 +98,46 @@ Open *Edit column* in the column's actions to change its settings.
   keep their values and saved filters still match; restore the option to
   assign it again. A key cannot be edited or removed after it is saved.
 
+=== Contact fields and identifiers
+
+Supply JSON strings. An unset cell is omitted; clear it explicitly to remove
+its value. An empty CSV field leaves it unset.
+
+* *URL*: absolute HTTP or HTTPS address with a host, up to 8,192 UTF-8 bytes.
+  Keep the original escapes, query and fragment. Credentials and whitespace
+  are rejected. Only *Open URL* opens a new tab.
+* *Email*: one ASCII mailbox (254 bytes, local part up to 64). Comparison
+  ignores case, preserving dots and plus tags. Use *Compose email* to write.
+* *Phone number*: up to 64 characters, 1–15 digits. *Call* and comparison
+  omit spaces, parentheses and hyphens; keep a leading `+` and zeros.
+* *External ID*: nonblank text without control characters, up to 8,192 bytes.
+  Like URL, it compares exactly, including case and spaces.
+* *UUID* takes a hyphenated ID and returns lowercase. *IP address* takes one
+  IPv4 or IPv6 host without a network prefix. Equivalent spellings match.
+
+=== Choose an index
+
+Managers can choose *Standard*, *Unique* or *None* from a column menu.
+Up to eight managed indexes help selective equality filters and, for ordered
+fields, ranges. They consume storage, slow writes and block writes during
+builds. Links have automatic indexes. JSON cannot be indexed. Contains and
+prefix or suffix filters may still scan the table.
+
+Unique allows multiple unset cells. Existing duplicates prevent the change;
+the previous index and rows remain. Short and Long text compare without case
+for Equals and Unique; a literal Upsert key differing only by case can fail.
+Choose Upsert keys explicitly. Row Exists does not reserve a value.
+Removing uniqueness allows duplicates again. Refresh before retrying a change.
+
+For MCP, read `get_internal_table` for IDs, revision and `index_mode`. Send
+`edit_internal_table` with `tables:manage`, replacing the example IDs:
+
+[source,json]
+----
+{"table_id":"00000000-0000-4000-8000-000000000001","revision":4,
+ "change":{"operation":"set_column_index","column_id":"00000000-0000-4000-8000-000000000002","mode":"unique"}}
+----
+
 == Import CSV rows
 
 Choose *Import CSV* beside *Add row* in a table with columns. Select UTF-8
@@ -122,7 +162,9 @@ Choose *Import* to append all records together. The limit is 10,000 records,
 64 columns and 10 MiB, subject to the 64 KiB row and 100,000-row table limits.
 Validation failures leave the table unchanged. Refresh and remap if the schema
 changed. Filters can hide rows. Imports never update existing rows; repeating
-an import creates duplicates. Check the table after a lost connection before
+an import can create duplicates. Preview checks unique columns across the
+whole file and against existing rows. Import checks again under the write lock.
+Check the table after a lost connection before
 retrying.
 
 === API and MCP

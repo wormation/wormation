@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{AssertSqlSafe, PgExecutor, Postgres, Transaction, types::Json};
 
+use super::{IndexMode, indexes};
 pub use crate::resource_icons::IconEdit;
 use crate::{PgPool, Uuid, team};
 
@@ -51,6 +52,7 @@ pub struct Table {
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct Column {
+    pub index_mode: IndexMode,
     pub id: Uuid,
     pub name: String,
     pub key: String,
@@ -133,6 +135,10 @@ pub enum SchemaEdit {
     },
     DeleteColumn {
         column_id: Uuid,
+    },
+    SetColumnIndex {
+        column_id: Uuid,
+        mode: IndexMode,
     },
 }
 
@@ -240,7 +246,7 @@ pub(super) async fn load(
     .await?
     .ok_or(Error::Missing("table"))?;
     let columns = sqlx::query_as(
-        "SELECT id, name, key, kind, length, target_table, label_column, settings FROM internal_table_columns
+        "SELECT id, name, key, kind, length, target_table, label_column, settings, index_mode FROM internal_table_columns
          WHERE tenant_id = $1 AND table_id = $2 ORDER BY position",
     )
     .bind(tenant)
@@ -304,7 +310,25 @@ pub async fn update_schema(
             "the table schema changed; reload before editing".into(),
         ));
     }
+    let mut details = None;
     let (action, column, deleted) = match edit {
+        SchemaEdit::SetColumnIndex { column_id, mode } => {
+            let col = current.column(column_id)?;
+            if col.index_mode == mode {
+                tx.commit().await?;
+                return Ok(Some(current));
+            }
+            if mode != IndexMode::None {
+                indexes::check_quota(&current, Some(column_id))?;
+            }
+            // Metadata takes the recovery gate before any physical change.
+            sqlx::query("UPDATE internal_table_columns SET index_mode=$4 WHERE tenant_id=$1 AND table_id=$2 AND id=$3")
+                .bind(tenant).bind(table).bind(column_id).bind(mode).execute(&mut *tx).await?;
+            indexes::change(&mut tx, &current, col, col.index_mode, mode).await?;
+            details =
+                Some(json!({"column_id":column_id,"old_mode":col.index_mode,"new_mode":mode}));
+            ("table.column.index", Some(column_id), false)
+        }
         SchemaEdit::RenameTable { name: input } => {
             sqlx::query("UPDATE internal_tables SET name = $3 WHERE tenant_id = $1 AND id = $2")
                 .bind(tenant)
@@ -412,7 +436,7 @@ pub async fn update_schema(
         actor,
         action,
         Some(table),
-        &json!({"column_id": column}),
+        &details.unwrap_or_else(|| json!({"column_id": column})),
     )
     .await?;
     let saved = if deleted {
@@ -515,6 +539,44 @@ async fn create_relation(
     Ok(())
 }
 
+// Inspect raw values before PostgreSQL casts can silently normalize input.
+async fn validate_archive_rows(tx: &mut Transaction<'_, Postgres>, schema: &Schema) -> Result<()> {
+    use futures_util::TryStreamExt;
+    let columns: Vec<_> = schema
+        .columns
+        .iter()
+        .filter(|col| {
+            matches!(
+                col.kind,
+                Kind::Url
+                    | Kind::ExternalId
+                    | Kind::Email
+                    | Kind::Phone
+                    | Kind::Uuid
+                    | Kind::IpAddress
+            )
+        })
+        .map(|col| (format!("c_{}", col.id.simple()), col))
+        .collect();
+    if columns.is_empty() {
+        return Ok(());
+    }
+    let mut rows = sqlx::query_scalar::<_, Json<serde_json::Value>>(
+        "SELECT body FROM pg_temp.recovery_rows WHERE category=$1",
+    )
+    .bind(format!("it_{}", schema.table.id.simple()))
+    .fetch(&mut **tx);
+    while let Some(row) = rows.try_next().await? {
+        for (key, col) in &columns {
+            let value = &row[key];
+            if !value.is_null() {
+                super::validate_cell(col, value)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Rebuild physical tables from the destination catalog. Identifiers come
 /// exclusively from the provisioned schema and typed UUIDs, never file paths.
 pub async fn restore_relations(tx: &mut Transaction<'_, Postgres>, tenant: Uuid) -> Result<()> {
@@ -531,17 +593,20 @@ pub async fn restore_relations(tx: &mut Transaction<'_, Postgres>, tenant: Uuid)
         if schema.columns.len() > COLUMN_LIMIT {
             return Err(Error::Limit("too many columns"));
         }
+        indexes::check_quota(&schema, None)?;
         create_relation(tx, tenant, &schema.relation).await?;
         for col in &schema.columns {
+            settings::validate(col.kind, col.settings.clone(), None)?;
             sqlx::query(AssertSqlSafe(format!(
                 "ALTER TABLE {} ADD COLUMN {} {}",
                 schema.relation,
                 column_sql(col.id),
-                col.kind.sql_type(col.length)
+                col.kind.definition(col.length, &column_sql(col.id))
             )))
             .execute(&mut **tx)
             .await?;
         }
+        validate_archive_rows(tx, &schema).await?;
         let sql=format!("INSERT INTO {0} OVERRIDING SYSTEM VALUE SELECT (jsonb_populate_record(NULL::{0},body)).*
             FROM pg_temp.recovery_rows WHERE category=$1 ORDER BY (body->>'row_position')::bigint",schema.relation);
         let count = sqlx::query(AssertSqlSafe(sql))
@@ -559,6 +624,9 @@ pub async fn restore_relations(tx: &mut Transaction<'_, Postgres>, tenant: Uuid)
     // Add foreign keys only after all referenced records exist.
     for schema in &schemas {
         for col in &schema.columns {
+            if col.index_mode != IndexMode::None {
+                indexes::change(tx, schema, col, IndexMode::None, col.index_mode).await?;
+            }
             if let Some(target) = col.target_table {
                 let target = schemas
                     .iter()
@@ -643,7 +711,7 @@ async fn add_column(
     let stem = if stem.is_empty() { "column" } else { stem };
     let key = format!("{stem}_{position}");
     let column = column_sql(id);
-    let sql_type = spec.kind.sql_type(length);
+    let sql_type = spec.kind.definition(length, &column);
     sqlx::query(
         "INSERT INTO internal_table_columns (tenant_id, table_id, id, name, key, position, kind, length, target_table, label_column, settings)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",

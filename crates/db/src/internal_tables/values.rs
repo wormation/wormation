@@ -28,6 +28,12 @@ pub enum Kind {
     Rating,
     Color,
     SingleSelect,
+    Url,
+    Email,
+    Phone,
+    Uuid,
+    ExternalId,
+    IpAddress,
 }
 
 impl Kind {
@@ -65,8 +71,9 @@ impl Kind {
         )
     }
 
-    pub(super) fn sql_type(self, length: Option<i32>) -> String {
+    pub(super) fn definition(self, length: Option<i32>, column: &str) -> String {
         match self {
+            Self::Url | Self::ExternalId => format!("text CHECK (octet_length({column}) <= 8192)"),
             Self::Varchar => format!("varchar({})", length.unwrap_or(255)),
             _ => self.cast().into(),
         }
@@ -85,13 +92,16 @@ impl Kind {
             Self::Timestamp => "timestamp with time zone",
             Self::Time => "time without time zone",
             Self::Money => "numeric(19,4)",
-            Self::Link => "uuid",
+            Self::Link | Self::Uuid => "uuid",
+            Self::IpAddress => "inet",
+            Self::Url | Self::Email | Self::Phone | Self::ExternalId => "text",
         }
     }
 
     pub(super) fn sql_value(self, identifier: &str) -> String {
         match self {
             Self::Bigint | Self::Money => format!("{identifier}::text"),
+            Self::IpAddress => format!("host({identifier})"),
             Self::Timestamp => {
                 format!("to_jsonb({identifier} AT TIME ZONE 'UTC') #>> '{{}}' || 'Z'")
             }
@@ -112,6 +122,102 @@ fn typed_value(column: &Column, input: &Value, filter: bool) -> Result<String> {
     let error = |reason: &str| Error::Invalid(format!("{}: {reason}", column.name));
     let string = || input.as_str().ok_or_else(|| error("expected a string"));
     match column.kind {
+        Kind::Url => {
+            let raw = string()?;
+            if raw.len() > 8192 {
+                return Err(error("URL exceeds 8,192 bytes"));
+            }
+            let authority = raw
+                .split_once("://")
+                .map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or_default())
+                .unwrap_or_default();
+            if authority.is_empty()
+                || authority.contains('@')
+                || authority.ends_with(':')
+                || raw
+                    .chars()
+                    .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+                || !url::Url::parse(raw).is_ok_and(|url| {
+                    matches!(url.scheme(), "http" | "https")
+                        && url.has_host()
+                        && url.username().is_empty()
+                        && url.password().is_none()
+                        && url
+                            .domain()
+                            .is_none_or(|d| valid_domain(d.strip_suffix('.').unwrap_or(d)))
+                })
+            {
+                return Err(error(
+                    "use an absolute HTTP or HTTPS URL with a valid host and no credentials, spaces or backslashes",
+                ));
+            }
+            Ok(raw.into())
+        }
+        Kind::Email => {
+            let raw = string()?;
+            if raw.len() > 254
+                || !raw.split_once('@').is_some_and(|(local, domain)| {
+                    local.len() <= 64
+                        && local.split('.').all(|atom| {
+                            !atom.is_empty()
+                                && atom.bytes().all(|b| {
+                                    b.is_ascii_alphanumeric() || b"!#$%&'*+-/=?^_`{|}~".contains(&b)
+                                })
+                        })
+                        && valid_domain(domain)
+                })
+            {
+                return Err(error("expected a single ASCII mailbox with a valid domain"));
+            }
+            Ok(raw.into())
+        }
+        Kind::Phone => {
+            let raw = string()?;
+            let mut digits = 0;
+            let mut group = None;
+            let invalid = || {
+                error(
+                    "use 1–15 digits, optional leading +, spaces, hyphens and parenthesized digit groups (64 characters maximum)",
+                )
+            };
+            if raw.len() > 64 {
+                return Err(invalid());
+            }
+            for byte in raw.strip_prefix('+').unwrap_or(raw).bytes() {
+                match byte {
+                    b'0'..=b'9' => digits += 1,
+                    b' ' | b'-' if group.is_none() => (),
+                    b'(' if group.is_none() => group = Some(digits),
+                    b')' if group.is_some_and(|start| start < digits) => group = None,
+                    _ => return Err(invalid()),
+                }
+            }
+            if group.is_some() || !(1..=15).contains(&digits) {
+                return Err(invalid());
+            }
+            Ok(raw.into())
+        }
+        Kind::Uuid => {
+            let raw = string()?;
+            raw.parse::<crate::Uuid>()
+                .ok()
+                .filter(|id| id.to_string().eq_ignore_ascii_case(raw))
+                .map(|id| id.to_string())
+                .ok_or_else(|| error("expected a hyphenated UUID"))
+        }
+        Kind::ExternalId => {
+            let raw = string()?;
+            if raw.trim().is_empty() || raw.len() > 8192 || raw.chars().any(char::is_control) {
+                return Err(error(
+                    "use a nonblank ID of up to 8,192 bytes without control characters",
+                ));
+            }
+            Ok(raw.into())
+        }
+        Kind::IpAddress => string()?
+            .parse::<std::net::IpAddr>()
+            .map(|host| host.to_string())
+            .map_err(|_| error("expected a single IPv4 or IPv6 host address")),
         Kind::Int => input
             .as_i64()
             .and_then(|value| i32::try_from(value).ok())
@@ -196,6 +302,18 @@ fn typed_value(column: &Column, input: &Value, filter: bool) -> Result<String> {
             .map(|id| id.to_string())
             .map_err(|_| error("expected a linked row ID")),
     }
+}
+
+fn valid_domain(domain: &str) -> bool {
+    domain.len() <= 253
+        && domain.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
 }
 
 /// Same normalization for table writes, filters and read-only expression previews.

@@ -265,6 +265,91 @@ async fn row_exists_routes_original_items_and_linked_indexes_atomically(pool: Pg
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn contact_fields_round_trip_and_unique_batch_failure(pool: PgPool) {
+    let mut s = table(&pool, "Contacts").await;
+    let fields = [
+        (Kind::Url, "https://Example.org/A%20B?q=1#fragment"),
+        (Kind::Email, "User+tag@Example.org"),
+        (Kind::Phone, "+49 (030) 01"),
+        (Kind::ExternalId, "00001"),
+        (Kind::Uuid, "01603e0b-9b6a-4b6a-a3ad-e01b551cecd8"),
+        (Kind::IpAddress, "2001:db8::1"),
+    ];
+    for (kind, _) in fields {
+        s = column(&pool, &s, &format!("{kind:?}"), kind, None).await;
+    }
+    let table = s.table.id;
+    tables::update_schema(
+        &pool,
+        TENANT,
+        None,
+        Some(table),
+        Some(s.table.revision),
+        SchemaEdit::SetColumnIndex {
+            column_id: s.columns[1].id,
+            mode: tables::IndexMode::Unique,
+        },
+    )
+    .await
+    .unwrap();
+    let mut values = json!({});
+    for (col, (_, value)) in s.columns.iter().zip(fields) {
+        values[col.id.to_string()] = json!(value);
+    }
+    values[s.columns[1].id.to_string()] = json!("{{ $json.email }}");
+    let graph = FlowDefinition {
+        nodes: vec![
+            node("start", "trigger.start", json!({})),
+            node(
+                "write",
+                KIND,
+                json!({"operation":"create","tableId":table,"values":values}),
+            ),
+        ],
+        edges: vec![Edge::new("start", "write")],
+    };
+    let flow = super::save_subflow_test(&pool, &graph).await;
+    let run = async |input: Value| {
+        let id = queue::enqueue(
+            &pool,
+            TENANT,
+            flow,
+            queue::Start {
+                table_authority: WRITER,
+                ..queue::Start::new("manual", queue::RunMode::Manual)
+            },
+            &input,
+            Some(&graph),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let claim = queue::claim_next(&pool, "contact-worker")
+            .await
+            .unwrap()
+            .unwrap();
+        let result = execute_parallel(&pool, claim).await;
+        (
+            result,
+            queue::port_items(&pool, TENANT, id, "write", MAIN)
+                .await
+                .unwrap(),
+        )
+    };
+    let (result, rows) = run(json!({"email":fields[1].1})).await;
+    assert_eq!(result, Outcome::Succeeded);
+    for (col, (_, value)) in s.columns.iter().zip(fields) {
+        assert_eq!(rows[0][&col.key], value);
+    }
+    let (result, rows) =
+        run(json!([{"email":"new@example.org"},{"email":"user+TAG@example.org"}])).await;
+    assert!(matches!(result, Outcome::Failed(_)));
+    assert!(rows.is_empty());
+    assert_eq!(count(&pool, table).await, 1);
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn temporal_table_writes_and_relative_range(pool: PgPool) {
     let schema = column(
         &pool,

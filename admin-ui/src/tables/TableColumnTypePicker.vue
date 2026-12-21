@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { AlignLeft, Braces, Calculator, CalendarClock, CalendarDays, Check, Clock, Coins, Globe, Hash, Link2, ListFilter, ListOrdered, Palette, SquareCheck, Star, ToggleLeft, Type, type LucideIcon } from '@lucide/vue'
 import { useId } from 'vue'
+import { AtSign, ExternalLink, Fingerprint, Network, Phone, Tag } from '@lucide/vue'
 
 import { Kind, kindLabels } from '@/tables/values'
 
@@ -42,6 +43,12 @@ const groups = [
   {
     label: 'Links and structured data',
     types: [
+      { kind: Kind.URL, icon: ExternalLink, example: 'https://example.org/A' },
+      { kind: Kind.EMAIL, icon: AtSign, example: 'maya@example.org' },
+      { kind: Kind.PHONE, icon: Phone, example: '+49 (30) 123-456' },
+      { kind: Kind.UUID, icon: Fingerprint, example: '3da63be4-a867-4e27-a2d5-0aca3a7e0574' },
+      { kind: Kind.EXTERNAL_ID, icon: Tag, example: 'SKU-00042' },
+      { kind: Kind.IP_ADDRESS, icon: Network, example: '2001:db8::1' },
       { kind: Kind.LINK, icon: Link2, example: 'Customers → Maya Patel' },
       { kind: Kind.JSON, icon: Braces, example: '{"priority":"high"}' },
     ],

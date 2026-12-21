@@ -17,13 +17,15 @@ import { type GridFilters, gridFilterLeaves, noGridFilters, sameGridFilters, vie
 import SaveTableViewDialog from '@/tables/SaveTableViewDialog.vue'
 import TableFiltersDialog from '@/tables/TableFiltersDialog.vue'
 import TableCellValue from '@/tables/TableCellValue.vue'
+import TableContactAction from '@/tables/TableContactAction.vue'
+import { InternalIndexMode as Mode } from '@/gen/wormation/v1/table_pb'
 import TableGridCellEditor from '@/tables/TableGridCellEditor.vue'
 import TableIcon from '@/tables/TableIcon.vue'
 import TableImportDialog from '@/tables/TableImportDialog.vue'
 import TableQuickFilter from '@/tables/TableQuickFilter.vue'
 import TableRowDialog from '@/tables/TableRowDialog.vue'
 import TableSchemaDialog from '@/tables/TableSchemaDialog.vue'
-import { columnKindLabel, controlValue, isNumeric, Kind, selectOptions } from '@/tables/values'
+import { columnKindLabel, controlValue, indexHint, isNumeric, Kind, selectOptions } from '@/tables/values'
 
 const props = defineProps<{ id: string }>()
 const auth = useAuthStore()
@@ -90,7 +92,8 @@ const currentPage = computed(() => pages.value.at(-1))
 const cursor = computed(() => currentPage.value?.cursor ?? '')
 const rowOffset = computed(() => currentPage.value?.offset ?? 0)
 const rows = ref<InternalRow[]>([])
-const gridLocked = computed(() => !!activeCell.value || !!rowCreation.value || !!applyingFilters.value)
+const changingIndex = ref(false)
+const gridLocked = computed(() => changingIndex.value || !!activeCell.value || !!rowCreation.value || !!applyingFilters.value)
 const markedCell = computed(() => activeCell.value ?? selectedCell.value)
 const tabStop = computed(() => rows.value.some((row) => row.id === selectedCell.value?.row)
   && editableColumns.value.some((column) => column.id === selectedCell.value?.column)
@@ -507,6 +510,48 @@ function updateSchema(saved: InternalTableSchema) {
   schema.value = saved
 }
 
+const indexModes = [
+  { value: Mode.NONE, label: 'None' },
+  { value: Mode.STANDARD, label: 'Standard' },
+  { value: Mode.UNIQUE, label: 'Unique' },
+]
+
+function hasContactAction(column: InternalColumn) {
+  return [Kind.URL, Kind.EMAIL, Kind.PHONE].includes(column.spec?.kind ?? Kind.UNSPECIFIED)
+}
+
+async function setIndex(column: InternalColumn, mode: Mode) {
+  const table = schema.value?.table
+  if (!table || changingIndex.value || mode === column.indexMode) return
+  changingIndex.value = true
+  try {
+    if (mode === Mode.UNIQUE || column.indexMode === Mode.UNIQUE) {
+      const enabling = mode === Mode.UNIQUE
+      if (!await confirm({
+        title: enabling ? 'Require unique values?' : 'Allow duplicates?',
+        message: `“${column.spec?.name}”: ${enabling ? 'Existing duplicates prevent this change. Future duplicate writes will fail. Empty cells may repeat.' : 'Duplicate values will be allowed again.'} All rows remain. ${indexHint(column.spec?.kind)}`,
+        confirmLabel: enabling ? 'Require unique values' : 'Allow duplicates',
+      })) return
+    }
+    if (table.id !== props.id) return
+    const { schema: saved } = await tableClient.editTable({
+      tableId: table.id, revision: table.revision,
+      change: { case: 'setColumnIndex', value: { columnId: column.id, mode } },
+    })
+    if (table.id !== props.id) return
+    pages.value = [{ cursor: '', offset: 0 }]
+    if (saved) updateSchema(saved)
+    else reloadSchema.value++
+  } catch (error) {
+    if (table.id === props.id) {
+      notifyError('Could not change the column index', { error })
+      reloadSchema.value++
+    }
+  } finally {
+    changingIndex.value = false
+  }
+}
+
 async function removeSchema(column?: InternalColumn) {
   const table = schema.value?.table
   if (!table) return
@@ -803,6 +848,8 @@ async function removeRow(row: InternalRow) {
                       </div>
                       <div class="truncate text-[0.6875rem] leading-4 text-muted-foreground">
                         {{ columnKindLabel(column.spec) }}
+                        <span v-if="column.indexMode === Mode.UNIQUE"> · Unique</span>
+                        <span v-else-if="column.indexMode === Mode.STANDARD"> · Standard</span>
                       </div>
                     </div>
                     <div class="flex shrink-0 items-center gap-px">
@@ -849,6 +896,24 @@ async function removeRow(row: InternalRow) {
                             >
                               Edit column
                             </DropdownMenuItem>
+                            <div class="my-1 max-w-64 border-y px-2 py-2 text-xs leading-4 text-muted-foreground">
+                              <strong class="text-foreground">Column index</strong>
+                              <p>{{ indexHint(column.spec.kind) }}</p>
+                              <template v-if="![Kind.JSON, Kind.LINK].includes(column.spec.kind)">
+                                <p class="my-1">
+                                  Building blocks writes. Indexes use storage and slow writes. Up to eight per table.
+                                </p>
+                                <DropdownMenuItem
+                                  v-for="mode in indexModes"
+                                  :key="mode.value"
+                                  class="cursor-default rounded-sm py-1.5 ps-2 text-sm text-foreground outline-none data-highlighted:bg-muted data-disabled:opacity-60"
+                                  :disabled="changingIndex || mode.value === column.indexMode"
+                                  @select="setIndex(column, mode.value)"
+                                >
+                                  {{ mode.label }} {{ mode.value === column.indexMode ? '✓' : '' }}
+                                </DropdownMenuItem>
+                              </template>
+                            </div>
                             <DropdownMenuItem
                               class="cursor-default rounded-sm px-2 py-1.5 text-sm outline-none data-highlighted:bg-muted"
                               @select="removeSchema(column)"
@@ -937,7 +1002,7 @@ async function removeRow(row: InternalRow) {
                       v-if="auth.editor && column.spec"
                       type="button"
                       class="sheet-trigger block size-full cursor-cell truncate px-2.5 text-start"
-                      :class="{ 'pe-9': column.spec.targetTable && row.valuesJson[column.id], 'text-muted-foreground/65': row.valuesJson[column.id] === undefined }"
+                      :class="{ 'pe-9': (column.spec.targetTable || hasContactAction(column)) && row.valuesJson[column.id], 'text-muted-foreground/65': row.valuesJson[column.id] === undefined }"
                       :data-cell-row="row.id"
                       :data-cell-column="column.id"
                       :tabindex="tabStop?.row === row.id && tabStop.column === column.id ? 0 : -1"
@@ -977,6 +1042,7 @@ async function removeRow(row: InternalRow) {
                     <span
                       v-else-if="!auth.editor"
                       class="block truncate px-2.5 leading-9"
+                      :class="{ 'pe-9': hasContactAction(column) }"
                     >
                       <TableCellValue
                         :spec="column.spec"
@@ -984,6 +1050,11 @@ async function removeRow(row: InternalRow) {
                         :text="cellValue(row, column)"
                       />
                     </span>
+                    <TableContactAction
+                      v-if="hasContactAction(column) && !gridLocked && row.valuesJson[column.id]"
+                      :kind="column.spec?.kind"
+                      :text="cellValue(row, column)"
+                    />
                   </div>
                 </TableCell>
                 <TableCell

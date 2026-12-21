@@ -25,6 +25,8 @@ const options = computed(() => selectOptions(props.spec)
 const colors = computed(() => new Map(selectOptions(props.spec).map(({ key, color }) => [key, color])))
 const inputType = computed(() => {
   switch (props.spec.kind) {
+    case Kind.URL: return 'url'
+    case Kind.PHONE: return 'tel'
     case Kind.INT:
     case Kind.FLOAT: return 'number'
     case Kind.DATE: return 'date'
