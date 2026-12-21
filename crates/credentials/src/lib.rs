@@ -143,7 +143,9 @@ pub enum Error {
     InvalidOAuthApp,
     #[error("external references must name a supported secret field and use a deployment alias")]
     InvalidExternalField,
-    #[error("supply a stored value or an external reference for `{0}`, not both")]
+    #[error("secret-manager references must name a supported secret field")]
+    InvalidManagedField,
+    #[error("supply only one stored or external secret source for `{0}`")]
     DuplicateSecretSource(&'static str),
 }
 

@@ -41,7 +41,7 @@ The gRPC flow service and MCP expose the same actions. Preparing or loading a sa
 
 . Add a *Webhook* node and set a path such as `orders/new`. A path is unique among active webhooks in the tenant.
 . Set the allowed HTTP methods, for example `POST` or `GET, POST`.
-. For a protected webhook, create a *Webhook Bearer*, *Webhook Basic*, or *Webhook Header* credential and select it on the node.
+. For a protected webhook, create a *Webhook Bearer*, *Webhook Basic*, or *Webhook Header* credential and select it on the node. The secret field can be stored in Wormation or use an approved secret-manager reference; deployment aliases are not available. Rotate a managed secret without editing the node or credential. The server accepts a new value after a worker refresh and fails closed with `503` while no current verifier is available. See xref:setup:credentials.adoc#_use_a_secret_manager_for_incoming_webhooks[Use a secret manager for incoming webhooks].
 . Save the draft, publish it, and switch on *Active*. Copy the production URL from the node panel.
 
 Webhook v2 starts one run per request. A JSON array in the request body produces one item per element, in order.

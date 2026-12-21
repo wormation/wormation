@@ -255,6 +255,55 @@ function storageLabel(source: CredentialSecretStorage) {
   return storageSources.find((item) => item.source === source)?.label ?? 'Storage unavailable'
 }
 
+function webhookStatusBadge(item: Credential): { label: string; variant: 'secondary' | 'destructive' | 'outline'; title?: string } | undefined {
+  switch (item.webhookVerification?.state) {
+    case 'pending':
+      return { label: 'Verifying secret', variant: 'outline', title: item.webhookVerification.message || 'Waiting for a worker to verify the managed webhook secret.' }
+    case 'ready':
+      return { label: 'Secret verified', variant: 'secondary', title: item.webhookVerification.message || 'A worker verified the managed webhook secret.' }
+    case 'unavailable':
+      return { label: 'Secret unavailable', variant: 'destructive', title: item.webhookVerification.message || 'The managed webhook secret could not be verified.' }
+    default:
+      return undefined
+  }
+}
+
+async function recheckWebhook(item: Credential) {
+  controller?.abort()
+  const request = new AbortController()
+  controller = request
+  const options = { signal: request.signal }
+  operationTitle.value = `Recheck ${item.name}`
+  operation.value = { kind: 'running', title: 'Starting…' }
+  providerUrl.value = ''
+  hostKeyPrompt.value = undefined
+  operationOpen.value = true
+  try {
+    const { jobId } = await credentialClient.recheckWebhookCredential({ id: item.id }, options)
+    if (request.signal.aborted) return
+    for await (const { job } of credentialClient.watchCredentialJob({ jobId }, { ...options, timeoutMs: 30_000 })) {
+      if (request.signal.aborted) return
+      if (!job) continue
+      if (job.status === 'succeeded') {
+        operation.value = { kind: 'succeeded', title: 'Webhook secret verified' }
+        await load()
+        return
+      }
+      if (job.status === 'failed') {
+        operation.value = { kind: 'failed', title: 'Webhook secret check failed', detail: job.error }
+        await load()
+        return
+      }
+      operation.value = { kind: 'running', title: 'Waiting for the worker…' }
+    }
+    throw new Error('The connection to the server closed before a result was received.')
+  } catch (err) {
+    if (!request.signal.aborted) {
+      operation.value = { kind: 'failed', title: 'Webhook secret check failed', detail: errorMessage(err) }
+    }
+  }
+}
+
 function oauthStatusBadge(item: Credential): { label: string; variant: 'secondary' | 'destructive' | 'outline'; title?: string } | undefined {
   switch (item.oauthStatus) {
     case CredentialOAuthStatus.AUTHORIZED:
@@ -446,6 +495,9 @@ function rowActions(item: Credential): RowAction[] {
   }
   if (!item.encryptionKeyMismatch && types.value.get(item.type)?.testable) {
     actions.push({ label: 'Test', icon: Activity, run: () => check(item, false) })
+  }
+  if (!item.encryptionKeyMismatch && item.webhookVerification && item.webhookVerification.state !== 'local') {
+    actions.push({ label: 'Recheck secret', icon: Activity, run: () => recheckWebhook(item) })
   }
   actions.push({ label: 'Delete', icon: Trash2, run: () => remove(item), destructive: true, disabled: deleting.value })
   return actions
@@ -641,6 +693,13 @@ function rowActions(item: Credential): RowAction[] {
                       :title="oauthStatusBadge(item)!.title"
                     >
                       {{ oauthStatusBadge(item)!.label }}
+                    </Badge>
+                    <Badge
+                      v-if="webhookStatusBadge(item)"
+                      :variant="webhookStatusBadge(item)!.variant"
+                      :title="webhookStatusBadge(item)!.title"
+                    >
+                      {{ webhookStatusBadge(item)!.label }}
                     </Badge>
                   </div>
                   <p

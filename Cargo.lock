@@ -9399,6 +9399,7 @@ dependencies = [
  "wormation-ai",
  "wormation-app",
  "wormation-assistant",
+ "wormation-auth",
  "wormation-credentials",
  "wormation-db",
  "wormation-engine",

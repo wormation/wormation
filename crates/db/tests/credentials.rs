@@ -50,6 +50,8 @@ async fn external_alias_replaces_a_sealed_field_and_can_switch_back(pool: PgPool
             fields: &BTreeMap::new(),
             public: &BTreeMap::new(),
             inbound_verifier: None,
+            clear_inbound_verifier: false,
+            clear_webhook_verifier: false,
             references: &references,
         },
     )

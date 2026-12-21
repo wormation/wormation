@@ -1,9 +1,12 @@
 use std::{sync::Arc, time::Duration};
 
-use wormation_credentials::{CredentialResolver, OpenKey, Resolved, descriptor, oauth, presets};
+use wormation_credentials::{
+    CredentialResolver, OpenKey, ResolveError, Resolved, descriptor, oauth, presets,
+};
 use wormation_db::{
     PgPool,
     credential_jobs::{self, Job},
+    credentials, webhook_verifiers,
 };
 use wormation_integrations::ConnectionTest;
 use wormation_nodes::{HttpOptions, apply_http_credential};
@@ -96,6 +99,10 @@ async fn execute(
     }
 
     let address = job.credential().ok_or("credential reference missing")?;
+
+    if job.kind == "webhook_verifier" {
+        return verify_webhook_credential(resolver, job, address).await;
+    }
 
     if job.kind == "oauth_exchange" {
         let (version, credential) = resolver
@@ -220,6 +227,93 @@ async fn execute(
             .map_err(|_| "could not record available models".into());
     }
     run_connection_test(resolver, job, network, http, &credential).await
+}
+
+fn validate_webhook_secret(value: &str) -> Result<(), String> {
+    if value.len() < 12 {
+        return Err("webhook secrets must be at least 12 bytes".into());
+    }
+    if value.len() > 16_384 {
+        return Err("webhook secret exceeds the maximum length".into());
+    }
+    Ok(())
+}
+
+async fn verify_webhook_credential(
+    resolver: &Resolver<'_>,
+    job: &Job,
+    address: wormation_credentials::Address,
+) -> Result<(), String> {
+    let metadata = credentials::get(resolver.pool, address)
+        .await
+        .map_err(|_| "could not load webhook credential".to_string())?
+        .ok_or("webhook credential not found")?;
+    let kind = metadata.kind;
+    let field = descriptor::by_id(&kind)
+        .and_then(|kind| kind.inbound_secret())
+        .ok_or("credential is not an incoming webhook credential")?;
+    let reference = metadata
+        .managed_fields
+        .0
+        .get(field)
+        .copied()
+        .ok_or("select a secret manager reference on the webhook secret field")?;
+    let result = async {
+        let bindings = wormation_db::secret_managers::Bindings::from([(
+            field.to_string(),
+            wormation_db::secret_managers::Binding::Approved(reference),
+        )]);
+        let secrets = resolver
+            .managed(bindings)
+            .await
+            .map_err(|error| match error {
+                ResolveError::ExternalDenied => {
+                    "secret manager reference was not found or is not allowed".to_string()
+                }
+                ResolveError::ExternalUnavailable => "secret manager is unavailable".to_string(),
+                ResolveError::ExternalInvalid => "webhook secret is missing or invalid".to_string(),
+                ResolveError::KeyMismatch => "credential encryption key mismatch".to_string(),
+                _ => "webhook secret could not be resolved".to_string(),
+            })?;
+        let value = secrets.get(field).ok_or("webhook secret is missing")?;
+        validate_webhook_secret(value)?;
+        let value = zeroize::Zeroizing::new(value.to_owned());
+        let hash = tokio::task::spawn_blocking(move || wormation_auth::hash_password(&value))
+            .await
+            .map_err(|_| "hashing the webhook secret failed".to_string())?
+            .map_err(|_| "hashing the webhook secret failed".to_string())?;
+        let stored = webhook_verifiers::record_success(
+            resolver.pool,
+            job.tenant_id,
+            address.credential,
+            &kind,
+            field,
+            reference,
+            &hash,
+        )
+        .await
+        .map_err(|_| "could not store webhook verifier".to_string())?;
+        if !stored {
+            return Err("credential changed during verification; retry".to_string());
+        }
+        credential_jobs::finish(resolver.pool, job, None)
+            .await
+            .map_err(|_| "could not record webhook verification".to_string())
+    }
+    .await;
+    if let Err(message) = &result {
+        let _ = webhook_verifiers::record_failure(
+            resolver.pool,
+            job.tenant_id,
+            address.credential,
+            &kind,
+            field,
+            reference,
+            message,
+        )
+        .await;
+    }
+    result
 }
 
 async fn run_connection_test(
@@ -462,6 +556,148 @@ mod tests {
     use wormation_db::{DEFAULT_TENANT_ID, Uuid, credentials, users};
 
     use super::*;
+
+    #[test]
+    fn webhook_secret_validation_matches_the_server_limits() {
+        assert_eq!(
+            validate_webhook_secret("short").unwrap_err(),
+            "webhook secrets must be at least 12 bytes"
+        );
+        assert!(validate_webhook_secret("twelve-bytes").is_ok());
+        let oversized = "x".repeat(16_385);
+        assert_eq!(
+            validate_webhook_secret(&oversized).unwrap_err(),
+            "webhook secret exceeds the maximum length"
+        );
+    }
+
+    #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+    #[ignore = "needs Postgres (just test-db)"]
+    async fn managed_webhook_job_records_a_safe_failure_without_the_secret(pool: PgPool) {
+        let tenant = DEFAULT_TENANT_ID;
+        let owner = users::create(
+            &pool,
+            tenant,
+            "webhook@example.invalid",
+            "Webhook",
+            "unused",
+        )
+        .await
+        .unwrap();
+        let key = OpenKey::generate();
+        let public = key.public();
+        let manager_id = Uuid::new_v4();
+        let manager_auth =
+            SecretFields::from_strings([("secret".into(), "manager-login-sentinel".into())].into());
+        wormation_db::secret_managers::save(
+            &pool,
+            tenant,
+            &wormation_db::secret_managers::Connection {
+                config: wormation_db::secret_managers::Manager {
+                    id: manager_id,
+                    name: "Unavailable".into(),
+                    provider: "openbao".into(),
+                    origin: "https://vault.example.invalid".into(),
+                    mount: "secret".into(),
+                    auth_mount: String::new(),
+                    revision: 0,
+                    checked_at: None,
+                    result: None,
+                },
+                key_id: public.id(),
+                sealed_fields: sqlx::types::Json(
+                    public
+                        .seal_fields(
+                            Address {
+                                tenant,
+                                credential: manager_id,
+                            },
+                            &manager_auth,
+                        )
+                        .unwrap(),
+                ),
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let address = Address {
+            tenant,
+            credential: Uuid::new_v4(),
+        };
+        let managed = wormation_db::secret_managers::Bindings::from([(
+            "token".to_string(),
+            wormation_db::secret_managers::Binding::Draft {
+                manager_id,
+                path: "webhooks/private-path".into(),
+                key: "token".into(),
+                label: "Orders".into(),
+            },
+        )]);
+        let metadata = credentials::create_with_sources_and_app(
+            &pool,
+            credentials::Create {
+                address,
+                owner: owner.id,
+                name: "Orders webhook",
+                kind: "webhookBearer",
+                key_id: &public.id(),
+                sealed_fields: &Default::default(),
+                public_meta: &Default::default(),
+                inbound_verifier: None,
+            },
+            &Default::default(),
+            &managed,
+            None,
+        )
+        .await
+        .unwrap();
+        let reference = metadata.managed_fields.0["token"];
+        let network = HttpOptions::default();
+        let services = Services::new(network.clone(), Default::default());
+        let resolver = Resolver {
+            pool: &pool,
+            tenant,
+            key: Some(&key),
+            services: &services,
+        };
+        webhook_verifiers::queue(&pool, tenant, address.credential, "token", reference)
+            .await
+            .unwrap()
+            .unwrap();
+        let job = credential_jobs::claim(&pool).await.unwrap().unwrap();
+        let http = network.authenticated_client();
+        let error = execute(&key, &resolver, &job, &network, &http)
+            .await
+            .unwrap_err();
+        assert_eq!(error, "secret manager is unavailable");
+        credential_jobs::finish(&pool, &job, Some(&error))
+            .await
+            .unwrap();
+        let snapshot = webhook_verifiers::get(&pool, tenant, address.credential)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(snapshot.verifier.is_none());
+        assert_eq!(
+            snapshot.result.as_deref(),
+            Some("secret manager is unavailable")
+        );
+        assert!(!error.contains("manager-login-sentinel"));
+        assert!(!error.contains("webhooks/private-path"));
+        let status = credential_jobs::status(&pool, tenant, job.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(status.status, "failed");
+        assert!(
+            !status
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("manager-login-sentinel")
+        );
+    }
 
     #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
     #[ignore = "needs Postgres (just test-db)"]

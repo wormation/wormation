@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Webhook Bearer**, **Webhook Basic** and **Webhook Header** credentials can
+  use an approved secret-manager reference for their secret field. Workers
+  derive a short-lived verifier so rotation needs no flow edit and providers or
+  missing workers fail closed with `503`. Deployment aliases remain unavailable
+  for incoming webhooks.
+
 - MCP clients can renew one-hour OAuth access tokens automatically for 30 days
   from approval. Reconnect once after upgrading to receive a rotating refresh
   token. **Account → MCP connections** shows when the grant ends and lets you

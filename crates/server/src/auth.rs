@@ -103,6 +103,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.CredentialService/DeleteCredential"
         | "/wormation.v1.CredentialService/TestCredential"
         | "/wormation.v1.CredentialService/TestDraftCredential"
+        | "/wormation.v1.CredentialService/RecheckWebhookCredential"
         | "/wormation.v1.CredentialService/BeginOAuth"
         | "/wormation.v1.CredentialService/ListSecretManagers"
         | "/wormation.v1.CredentialService/CheckSecretManager"

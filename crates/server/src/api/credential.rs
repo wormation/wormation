@@ -11,7 +11,7 @@ use tonic::{Request, Response, Status};
 use wormation_app::{credential_inventory, database_catalog};
 use wormation_auth::Scope;
 use wormation_credentials::{Address, Error, SealKey, SecretFields, descriptor, oauth, presets};
-use wormation_db::{Uuid, credential_jobs, credentials, oauth_apps};
+use wormation_db::{Uuid, credential_jobs, credentials, oauth_apps, webhook_verifiers};
 
 use super::{
     app_err, db_err, parse_id,
@@ -134,19 +134,24 @@ impl<'a> Kind<'a> {
         Ok(())
     }
 
-    fn split_with_options(
+    fn split_with_sources(
         &self,
         fields: credentials::PublicMeta,
         creating: bool,
-        external: &wormation_credentials::ExternalFields,
+        references: &wormation_credentials::ExternalFields,
+        managed: &secret_managers::Bindings,
+        sources: &wormation_credentials::ExternalFields,
         app: bool,
     ) -> Result<(credentials::PublicMeta, SecretFields), Error> {
         match &self.schema {
-            Schema::Builtin(b) => b.split_with_options(fields, creating, external, app),
+            Schema::Builtin(b) => {
+                let managed: std::collections::BTreeSet<String> = managed.keys().cloned().collect();
+                b.split_with_sources(fields, creating, references, &managed, app)
+            }
             Schema::Plugin(g) => {
                 g.recipe
                     .definition
-                    .split(fields, creating, external, g.destinations())
+                    .split(fields, creating, sources, g.destinations())
             }
         }
     }
@@ -245,6 +250,7 @@ impl CredentialService for CredentialApi {
                 display_name: kind.label.into(),
                 testable: kind.testable(),
                 supports_external_fields: kind.allows_external_fields(),
+                supports_managed_fields: kind.allows_managed_fields(),
                 fields: kind
                     .fields
                     .iter()
@@ -325,6 +331,7 @@ impl CredentialService for CredentialApi {
                         .collect(),
                     testable: !unavailable && d.test_path.is_some(),
                     supports_external_fields: true,
+                    supports_managed_fields: true,
                     plugin_package: version.package.clone(),
                     plugin_version: version.version.clone(),
                     plugin_hosts: if d.credential_origin() {
@@ -425,6 +432,10 @@ impl CredentialService for CredentialApi {
         )
         .await
         .map_err(app_err)?;
+        let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+        let verifiers = webhook_verifiers::list(&self.state.pool, tenant, &ids)
+            .await
+            .map_err(db_err)?;
         let key_id = self.state.credential_key.as_deref().map(SealKey::id);
         Ok(Response::new(pb::ListCredentialsResponse {
             credentials: rows
@@ -433,10 +444,11 @@ impl CredentialService for CredentialApi {
                     let flow_count = counts
                         .as_ref()
                         .map(|counts| counts.get(&row.id).copied().unwrap_or_default() as u64);
+                    let verification = webhook_verification(&row, verifiers.get(&row.id));
                     pb::Credential {
                         linked_plugin_types: active.remove(&row.id).unwrap_or_default(),
                         flow_count,
-                        ..to_pb(row, key_id.as_deref())
+                        ..to_pb(row, key_id.as_deref(), verification)
                     }
                 })
                 .collect(),
@@ -534,9 +546,11 @@ impl CredentialService for CredentialApi {
             req.external_fields.into_iter().collect();
         let sources = managers::validation_sources(&references, &managed)?;
         let (mut public_meta, secrets) = kind
-            .split_with_options(
+            .split_with_sources(
                 req.fields.into_iter().collect(),
                 true,
+                &references,
+                &managed,
                 &sources,
                 oauth_app.is_some(),
             )
@@ -573,6 +587,19 @@ impl CredentialService for CredentialApi {
         )
         .await
         .map_err(db_err)?;
+        if let Some((field, reference)) =
+            inbound_binding(&credential.kind, &credential.managed_fields.0)
+        {
+            webhook_verifiers::queue(
+                &self.state.pool,
+                address.tenant,
+                address.credential,
+                field,
+                reference,
+            )
+            .await
+            .map_err(db_err)?;
+        }
         super::audit(
             &self.state.pool,
             &principal,
@@ -630,9 +657,11 @@ impl CredentialService for CredentialApi {
             req.external_fields.into_iter().collect();
         let sources = managers::validation_sources(&references, &managed)?;
         let (mut public_meta, secrets) = kind
-            .split_with_options(
+            .split_with_sources(
                 req.fields.into_iter().collect(),
                 false,
+                &references,
+                &managed,
                 &sources,
                 current.oauth_app_id.is_some(),
             )
@@ -691,6 +720,10 @@ impl CredentialService for CredentialApi {
             }));
         }
         let verifier = inbound_verifier(&kind, &secrets, &public_meta).await?;
+        let inbound_field = descriptor::by_id(kind.id).and_then(|kind| kind.inbound_secret());
+        let managed_inbound = inbound_field.is_some_and(|field| managed.contains_key(field));
+        let local_inbound = inbound_field.is_some_and(|field| secrets.get(field).is_some());
+        let clear_webhook_verifier = managed_inbound || local_inbound;
         kind.check_edit(&mut public_meta, &current, &secrets, &sources)?;
         // An SFTP test may have pinned a key since we read the credential.
         public_meta.remove("fingerprint");
@@ -709,6 +742,8 @@ impl CredentialService for CredentialApi {
                 fields: &sealed_fields,
                 public: &public_meta,
                 inbound_verifier: verifier.as_deref(),
+                clear_inbound_verifier: managed_inbound,
+                clear_webhook_verifier,
                 references: &references,
                 managed: &managed,
             },
@@ -718,6 +753,19 @@ impl CredentialService for CredentialApi {
         .ok_or_else(|| {
             Status::failed_precondition("credential was deleted or requires key rotation")
         })?;
+        if clear_webhook_verifier {
+            webhook_verifiers::cancel_pending(pool, address.tenant, address.credential)
+                .await
+                .map_err(db_err)?;
+        }
+        if managed_inbound
+            && let Some((field, reference)) =
+                inbound_binding(&updated.kind, &updated.managed_fields.0)
+        {
+            webhook_verifiers::queue(pool, address.tenant, address.credential, field, reference)
+                .await
+                .map_err(db_err)?;
+        }
         super::audit(
             pool,
             &principal,
@@ -876,9 +924,11 @@ impl CredentialService for CredentialApi {
             input.external_fields.into_iter().collect();
         let sources = managers::validation_sources(&references, &managed)?;
         let (mut public_meta, secrets) = kind
-            .split_with_options(
+            .split_with_sources(
                 input.fields.into_iter().collect(),
                 current.is_none(),
+                &references,
+                &managed,
                 &sources,
                 current.as_ref().is_some_and(|c| c.oauth_app_id.is_some()),
             )
@@ -920,6 +970,49 @@ impl CredentialService for CredentialApi {
             .map_err(db_err)?;
         Ok(Response::new(pb::TestDraftCredentialResponse {
             job_id: id.to_string(),
+        }))
+    }
+
+    async fn recheck_webhook_credential(
+        &self,
+        req: Request<pb::RecheckWebhookCredentialRequest>,
+    ) -> Result<Response<pb::RecheckWebhookCredentialResponse>, Status> {
+        let principal = auth::principal(&req)?;
+        let address = Address {
+            tenant: principal.tenant_id,
+            credential: parse_id(&req.get_ref().id)?,
+        };
+        let current = credentials::get(&self.state.pool, address)
+            .await
+            .map_err(db_err)?
+            .ok_or_else(|| Status::not_found("credential not found"))?;
+        let (field, reference) = inbound_binding(&current.kind, &current.managed_fields.0)
+            .ok_or_else(|| {
+                Status::failed_precondition(
+                    "choose Secret manager for this webhook secret before rechecking",
+                )
+            })?;
+        let job_id = webhook_verifiers::queue(
+            &self.state.pool,
+            address.tenant,
+            address.credential,
+            field,
+            reference,
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or_else(|| {
+            Status::failed_precondition("this webhook credential no longer uses that secret")
+        })?;
+        super::audit(
+            &self.state.pool,
+            principal,
+            "credential.recheck_webhook",
+            Some(address.credential),
+        )
+        .await;
+        Ok(Response::new(pb::RecheckWebhookCredentialResponse {
+            job_id: job_id.to_string(),
         }))
     }
 
@@ -1747,7 +1840,11 @@ async fn saved_credential(
     row: credentials::Metadata,
     key_id: &str,
 ) -> Result<pb::Credential, Status> {
-    let mut credential = to_pb(row, Some(key_id));
+    let snapshot = webhook_verifiers::get(pool, address.tenant, row.id)
+        .await
+        .map_err(db_err)?;
+    let verification = webhook_verification(&row, snapshot.as_ref());
+    let mut credential = to_pb(row, Some(key_id), verification);
     if credential.r#type.starts_with("plugin:") {
         credential.linked_plugin_types =
             wormation_db::plugin_links::active(pool, address.tenant, &[address.credential])
@@ -1759,7 +1856,65 @@ async fn saved_credential(
     Ok(credential)
 }
 
-fn to_pb(row: credentials::Metadata, key_id: Option<&str>) -> pb::Credential {
+fn inbound_binding(
+    kind: &str,
+    managed: &secret_managers::Approved,
+) -> Option<(&'static str, Uuid)> {
+    let field = descriptor::by_id(kind)?.inbound_secret()?;
+    managed
+        .get(field)
+        .copied()
+        .map(|reference| (field, reference))
+}
+
+fn webhook_verification(
+    row: &credentials::Metadata,
+    snapshot: Option<&webhook_verifiers::Snapshot>,
+) -> Option<pb::WebhookVerification> {
+    let field = descriptor::by_id(&row.kind)?.inbound_secret()?;
+    let Some(reference) = row.managed_fields.0.get(field).copied() else {
+        return Some(pb::WebhookVerification {
+            state: "local".into(),
+            checked_at: row.updated_at.to_rfc3339(),
+            message: String::new(),
+        });
+    };
+    match snapshot {
+        Some(snapshot)
+            if snapshot.reference_id == reference
+                && snapshot.result.is_none()
+                && snapshot.verifier.is_some() =>
+        {
+            Some(pb::WebhookVerification {
+                state: "ready".into(),
+                checked_at: snapshot
+                    .resolved_at
+                    .map(|at| at.to_rfc3339())
+                    .unwrap_or_default(),
+                message: String::new(),
+            })
+        }
+        Some(snapshot) if snapshot.reference_id == reference => Some(pb::WebhookVerification {
+            state: "unavailable".into(),
+            checked_at: snapshot.last_attempt_at.to_rfc3339(),
+            message: snapshot
+                .result
+                .clone()
+                .unwrap_or_else(|| "Waiting for a worker to verify the secret.".into()),
+        }),
+        _ => Some(pb::WebhookVerification {
+            state: "pending".into(),
+            checked_at: String::new(),
+            message: "Waiting for a worker to verify the secret.".into(),
+        }),
+    }
+}
+
+fn to_pb(
+    row: credentials::Metadata,
+    key_id: Option<&str>,
+    webhook_verification: Option<pb::WebhookVerification>,
+) -> pb::Credential {
     use credential_inventory::{OAuthStatus, SecretStorage};
     let storage = SecretStorage::from_sources(
         row.has_sealed_fields,
@@ -1801,6 +1956,7 @@ fn to_pb(row: credentials::Metadata, key_id: Option<&str>) -> pb::Credential {
         }
         .into(),
         oauth_authorized_at: row.oauth_authorized_at.map(|ts| ts.to_rfc3339()),
+        webhook_verification,
     }
 }
 
@@ -2226,6 +2382,231 @@ mod tests {
                 .code(),
             tonic::Code::InvalidArgument
         );
+    }
+
+    #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+    #[ignore = "needs Postgres (just test-db)"]
+    async fn webhook_credentials_accept_managed_sources_and_clear_stale_state(pool: PgPool) {
+        let (api, principal, key) = draft_api(&pool).await;
+        fn req<T>(body: T, p: &auth::Principal) -> Request<T> {
+            let mut r = Request::new(body);
+            r.extensions_mut().insert(p.clone());
+            r
+        }
+        let tenant = principal.tenant_id;
+        let manager_id = Uuid::new_v4();
+        secret_managers::save(
+            &pool,
+            tenant,
+            &wormation_db::secret_managers::Connection {
+                config: wormation_db::secret_managers::Manager {
+                    id: manager_id,
+                    name: "Fixture".into(),
+                    provider: "openbao".into(),
+                    origin: "https://vault.example.invalid".into(),
+                    mount: "secret".into(),
+                    auth_mount: String::new(),
+                    revision: 0,
+                    checked_at: None,
+                    result: None,
+                },
+                key_id: key.public().id(),
+                sealed_fields: sqlx::types::Json(Default::default()),
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let alias_error = api
+            .create_credential(req(
+                pb::CreateCredentialRequest {
+                    name: "Webhook alias".into(),
+                    r#type: "webhookBearer".into(),
+                    external_fields: HashMap::from([("token".into(), "alias".into())]),
+                    ..Default::default()
+                },
+                &principal,
+            ))
+            .await
+            .unwrap_err();
+        assert_eq!(alias_error.code(), tonic::Code::InvalidArgument);
+
+        let managed_field = pb::ManagedSecret {
+            manager_id: manager_id.to_string(),
+            path: "webhooks/orders".into(),
+            key: "token".into(),
+            label: "Orders webhook".into(),
+            ..Default::default()
+        };
+        let created = api
+            .create_credential(req(
+                pb::CreateCredentialRequest {
+                    name: "Orders webhook".into(),
+                    r#type: "webhookBasic".into(),
+                    fields: HashMap::from([("username".into(), "orders".into())]),
+                    managed_fields: HashMap::from([(
+                        "password".to_string(),
+                        managed_field.clone(),
+                    )]),
+                    ..Default::default()
+                },
+                &principal,
+            ))
+            .await
+            .unwrap()
+            .into_inner()
+            .credential
+            .unwrap();
+        assert_eq!(
+            created
+                .webhook_verification
+                .as_ref()
+                .map(|status| status.state.as_str()),
+            Some("pending")
+        );
+        assert_eq!(created.public_meta["username"], "orders");
+        let reference_id = created.managed_fields["password"].id.clone();
+        assert!(!reference_id.is_empty());
+        let address = Address {
+            tenant,
+            credential: parse_id(&created.id).unwrap(),
+        };
+        let saved = credentials::get(&pool, address).await.unwrap().unwrap();
+        assert!(
+            secret_managers::lookup(&pool, tenant, parse_id(&reference_id).unwrap())
+                .await
+                .is_ok()
+        );
+        let job = credential_jobs::claim(&pool).await.unwrap().unwrap();
+        assert_eq!(job.kind, "webhook_verifier");
+        assert_eq!(job.credential_id, Some(address.credential));
+        credential_jobs::finish(&pool, &job, None).await.unwrap();
+        let still_pending = api
+            .list_credentials(req(pb::ListCredentialsRequest::default(), &principal))
+            .await
+            .unwrap()
+            .into_inner()
+            .credentials
+            .into_iter()
+            .find(|row| row.id == created.id)
+            .unwrap();
+        assert_eq!(
+            still_pending
+                .webhook_verification
+                .map(|status| status.state),
+            Some("pending".into())
+        );
+
+        let switched_local = api
+            .update_credential(req(
+                pb::UpdateCredentialRequest {
+                    id: created.id.clone(),
+                    fields: HashMap::from([("password".into(), "local-webhook-secret".into())]),
+                    ..Default::default()
+                },
+                &principal,
+            ))
+            .await
+            .unwrap()
+            .into_inner()
+            .credential
+            .unwrap();
+        assert!(switched_local.managed_fields.is_empty());
+        assert_eq!(
+            switched_local
+                .webhook_verification
+                .map(|status| status.state),
+            Some("local".into())
+        );
+        let local = credentials::inbound(&pool, address).await.unwrap().unwrap();
+        assert!(local.verifier.is_some());
+        assert!(local.managed_fields.0.is_empty());
+        assert!(
+            webhook_verifiers::get(&pool, tenant, address.credential)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let switched_managed = api
+            .update_credential(req(
+                pb::UpdateCredentialRequest {
+                    id: created.id.clone(),
+                    managed_fields: HashMap::from([(
+                        "password".to_string(),
+                        pb::ManagedSecret {
+                            id: reference_id.clone(),
+                            ..Default::default()
+                        },
+                    )]),
+                    ..Default::default()
+                },
+                &principal,
+            ))
+            .await
+            .unwrap()
+            .into_inner()
+            .credential
+            .unwrap();
+        assert_eq!(switched_managed.managed_fields["password"].id, reference_id);
+        assert_eq!(
+            switched_managed
+                .webhook_verification
+                .map(|status| status.state),
+            Some("pending".into())
+        );
+        let local = credentials::inbound(&pool, address).await.unwrap().unwrap();
+        assert!(local.verifier.is_none());
+        assert_eq!(local.managed_fields.0["password"].to_string(), reference_id);
+
+        let queued = credential_jobs::claim(&pool).await.unwrap().unwrap();
+        let recheck = api
+            .recheck_webhook_credential(req(
+                pb::RecheckWebhookCredentialRequest {
+                    id: created.id.clone(),
+                },
+                &principal,
+            ))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(recheck.job_id, queued.id.to_string());
+        credential_jobs::finish(&pool, &queued, None).await.unwrap();
+        let local_webhook = api
+            .create_credential(req(
+                pb::CreateCredentialRequest {
+                    name: "Local webhook".into(),
+                    r#type: "webhookHeader".into(),
+                    fields: HashMap::from([
+                        ("header".into(), "X-Orders-Key".into()),
+                        ("value".into(), "local-webhook-secret".into()),
+                    ]),
+                    ..Default::default()
+                },
+                &principal,
+            ))
+            .await
+            .unwrap()
+            .into_inner()
+            .credential
+            .unwrap();
+        assert_eq!(
+            local_webhook
+                .webhook_verification
+                .map(|status| status.state),
+            Some("local".into())
+        );
+        assert!(
+            api.recheck_webhook_credential(req(
+                pb::RecheckWebhookCredentialRequest {
+                    id: local_webhook.id,
+                },
+                &principal,
+            ))
+            .await
+            .is_err()
+        );
+        assert!(saved.managed_fields.0.contains_key("password"));
     }
 
     #[sqlx::test(migrator = "wormation_db::MIGRATOR")]

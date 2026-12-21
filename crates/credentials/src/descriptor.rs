@@ -2,7 +2,7 @@ use crate::{
     Error, ExternalFields, SecretFields,
     presets::{TOKEN_AUTH_METHOD_FIELD, TokenAuthMethod},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Field {
@@ -412,6 +412,10 @@ impl CredentialType {
         self.inbound_secret().is_none()
     }
 
+    pub fn allows_managed_fields(&self) -> bool {
+        true
+    }
+
     pub fn testable(&self) -> bool {
         crate::forge::Provider::from_kind(self.id).is_some()
             || self.id.starts_with("http")
@@ -465,11 +469,31 @@ impl CredentialType {
         external: &ExternalFields,
         using_oauth_app: bool,
     ) -> Result<(BTreeMap<String, String>, SecretFields), Error> {
+        self.split_with_sources(
+            fields,
+            creating,
+            external,
+            &BTreeSet::new(),
+            using_oauth_app,
+        )
+    }
+
+    pub fn split_with_sources(
+        &self,
+        fields: BTreeMap<String, String>,
+        creating: bool,
+        external: &ExternalFields,
+        managed: &BTreeSet<String>,
+        using_oauth_app: bool,
+    ) -> Result<(BTreeMap<String, String>, SecretFields), Error> {
         if using_oauth_app && self.id != crate::oauth::AUTHORIZATION_CODE {
             return Err(Error::InvalidOAuthApp);
         }
         if !external.is_empty() && !self.allows_external_fields() {
             return Err(Error::InvalidExternalField);
+        }
+        if !managed.is_empty() && !self.allows_managed_fields() {
+            return Err(Error::InvalidManagedField);
         }
         for (name, alias) in external {
             if using_oauth_app && name == "clientSecret" {
@@ -482,6 +506,25 @@ impl CredentialType {
                 || !valid_external_alias(alias)
             {
                 return Err(Error::InvalidExternalField);
+            }
+        }
+        for name in managed {
+            let field = self
+                .fields
+                .iter()
+                .find(|field| field.secret && field.name == name)
+                .ok_or(Error::InvalidManagedField)?;
+            if self
+                .inbound_secret()
+                .is_some_and(|inbound| inbound != field.name)
+            {
+                return Err(Error::InvalidManagedField);
+            }
+            if using_oauth_app && name == "clientSecret" {
+                return Err(Error::InvalidOAuthApp);
+            }
+            if external.contains_key(name) {
+                return Err(Error::DuplicateSecretSource(field.name));
             }
         }
         let mut public = BTreeMap::new();
@@ -516,7 +559,7 @@ impl CredentialType {
                             return Err(Error::InvalidUrl("url"));
                         }
                     }
-                    if external.contains_key(field.name) {
+                    if external.contains_key(field.name) || managed.contains(field.name) {
                         return Err(Error::DuplicateSecretSource(field.name));
                     }
                     secrets.insert(name, value.as_str());
@@ -580,6 +623,7 @@ impl CredentialType {
                 if !public.contains_key(field.name)
                     && secrets.get(field.name).is_none()
                     && !external.contains_key(field.name)
+                    && !managed.contains(field.name)
                 {
                     return Err(Error::RequiredField(field.name));
                 }
@@ -668,6 +712,54 @@ mod tests {
                     false
                 ),
                 Err(Error::InvalidMqttVersion)
+            ));
+        }
+    }
+
+    #[test]
+    fn incoming_webhooks_accept_managed_secret_fields_but_not_deployment_aliases() {
+        for (id, public_field, public_value) in [
+            ("webhookBearer", None, ""),
+            ("webhookBasic", Some("username"), "fixture"),
+            ("webhookHeader", Some("header"), "x-fixture"),
+        ] {
+            let kind = by_id(id).unwrap();
+            let secret = kind.inbound_secret().unwrap();
+            let mut fields = BTreeMap::new();
+            if let Some(name) = public_field {
+                fields.insert(name.into(), public_value.into());
+            }
+            let managed = BTreeSet::from([secret.to_string()]);
+            kind.split_with_sources(
+                fields.clone(),
+                true,
+                &ExternalFields::new(),
+                &managed,
+                false,
+            )
+            .unwrap();
+
+            let external = BTreeMap::from([(secret.to_string(), "deployment_alias".into())]);
+            assert!(matches!(
+                kind.split_with_options(fields.clone(), true, &external, false),
+                Err(Error::InvalidExternalField)
+            ));
+            let wrong = BTreeSet::from(["not_a_secret".to_string()]);
+            assert!(matches!(
+                kind.split_with_sources(
+                    fields.clone(),
+                    true,
+                    &ExternalFields::new(),
+                    &wrong,
+                    false
+                ),
+                Err(Error::InvalidManagedField)
+            ));
+
+            fields.insert(secret.into(), "fixture-webhook-secret".into());
+            assert!(matches!(
+                kind.split_with_sources(fields, true, &ExternalFields::new(), &managed, false),
+                Err(Error::DuplicateSecretSource(_))
             ));
         }
     }

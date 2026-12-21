@@ -62,6 +62,7 @@ const dirty = ref(false)
 const error = ref('')
 const loading = ref(false)
 const saving = ref(false)
+const rechecking = ref(false)
 const copiedRedirect = ref(false)
 const testStatus = ref<TestStatus>()
 const hostKeyPrompt = ref<HostKeyApproval>()
@@ -71,6 +72,7 @@ const authorizedInSession = ref(false)
 let testController: AbortController | undefined
 let authController: AbortController | undefined
 let copyTimer: ReturnType<typeof setTimeout> | undefined
+let verificationTimer: ReturnType<typeof setTimeout> | undefined
 
 const fixedFields = new Set([
   'origin', 'baseUrl', 'authorizationUrl', 'tokenUrl', 'tokenAuthMethod', 'clientId', 'scope',
@@ -116,11 +118,21 @@ const providerOwned = computed(() => types.value.some(type =>
 const selectedPreset = computed(() => presets.value.find((preset) => preset.id === presetId.value))
 const selectorValue = computed(() => presetId.value ? `preset:${presetId.value}` : typeId.value ? `type:${typeId.value}` : undefined)
 const replacingSecrets = computed(() => activeCredential.value?.encryptionKeyMismatch ?? false)
-const sourceOptions = [
+const allowsManaged = computed(() => Boolean(selected.value?.supportsManagedFields || selected.value?.supportsExternalFields))
+const sourceOptions = computed(() => [
   { value: 'sealed', label: 'Stored in Wormation' },
-  { value: 'managed', label: 'Secret manager' },
-  { value: 'external', label: 'Deployment alias' },
-]
+  ...(allowsManaged.value ? [{ value: 'managed', label: 'Secret manager' }] : []),
+  ...(selected.value?.supportsExternalFields ? [{ value: 'external', label: 'Deployment alias' }] : []),
+])
+const webhookVerification = computed(() => activeCredential.value?.webhookVerification)
+const webhookStateLabel = computed(() => {
+  switch (webhookVerification.value?.state) {
+    case 'pending': return 'Verifying secret with a worker…'
+    case 'ready': return 'Secret verified'
+    case 'unavailable': return 'Secret unavailable'
+    default: return ''
+  }
+})
 const editableFields = computed(() => selected.value?.fields.filter((field) => !replacingSecrets.value || field.secret) ?? [])
 const presetFixedFieldNames = computed(() => new Set(Object.keys(selectedPreset.value?.fixedFields ?? {})))
 const hasPresetScopeOptions = computed(() => Boolean(selectedPreset.value?.scopeOptions.length && !activeCredential.value))
@@ -263,6 +275,51 @@ function cleanupAll() {
   resetTest()
   resetAuth()
   clearTimeout(copyTimer)
+  clearTimeout(verificationTimer)
+}
+
+function pollWebhookVerification(credentialId: string, attempts = 12) {
+  clearTimeout(verificationTimer)
+  const tick = async () => {
+    if (!open.value || activeCredential.value?.id !== credentialId || attempts <= 0) return
+    attempts -= 1
+    const refreshed = await refreshCredential(credentialId, false)
+    if (refreshed?.webhookVerification?.state === 'pending') {
+      verificationTimer = setTimeout(() => void tick(), 500)
+    }
+  }
+  verificationTimer = setTimeout(() => void tick(), 500)
+}
+
+async function refreshCredential(id: string, notify = true): Promise<Credential | undefined> {
+  try {
+    const refreshed = (await credentialClient.listCredentials({})).credentials.find((item) => item.id === id)
+    if (!refreshed) return undefined
+    if (activeCredential.value?.id === id) activeCredential.value = refreshed
+    if (notify) emit('saved', refreshed)
+    return refreshed
+  } catch {
+    return undefined
+  }
+}
+
+async function recheckWebhook() {
+  const credential = activeCredential.value
+  if (!credential || rechecking.value) return
+  rechecking.value = true
+  resetTest()
+  try {
+    const { jobId } = await credentialClient.recheckWebhookCredential({ id: credential.id })
+    for await (const { job } of credentialClient.watchCredentialJob({ jobId }, { timeoutMs: 30_000 })) {
+      if (!job) continue
+      if (job.status === 'succeeded' || job.status === 'failed') break
+    }
+    await refreshCredential(credential.id)
+  } catch (err) {
+    error.value = errorMessage(err)
+  } finally {
+    rechecking.value = false
+  }
 }
 
 onUnmounted(cleanupAll)
@@ -511,6 +568,9 @@ async function persistCredential(): Promise<Credential | undefined> {
     }
     dirty.value = false
     emit('saved', response.credential)
+    if (response.credential.webhookVerification?.state === 'pending') {
+      pollWebhookVerification(response.credential.id)
+    }
     return response.credential
   } catch (err) {
     error.value = errorMessage(err)
@@ -986,7 +1046,7 @@ async function submit() {
           @leave="touched.add(field.name)"
         >
           <SimpleSelect
-            v-if="field.secret && selected?.supportsExternalFields && !replacingSecrets"
+            v-if="field.secret && (selected?.supportsExternalFields || allowsManaged) && !replacingSecrets"
             v-bind="sources[field.name] === 'managed' ? control : undefined"
             :id="sources[field.name] === 'managed' ? `credential-${field.name}` : undefined"
             :aria-label="`${field.label} source`"
@@ -1101,6 +1161,42 @@ async function submit() {
             {{ values.tls === 'disable' ? 'Passwords and messages travel unencrypted. Use only on a trusted network.' : 'Verified TLS is the default even on port 1883. For a plain TCP listener, choose Disable TLS.' }}
           </span>
         </FormFieldRow>
+
+        <div
+          v-if="webhookVerification && webhookVerification.state !== 'local'"
+          class="flex flex-wrap items-start justify-between gap-3 rounded-md border bg-muted/25 px-3 py-2 text-xs"
+          role="status"
+        >
+          <div class="min-w-0 grid gap-1">
+            <span class="font-medium">{{ webhookStateLabel }}</span>
+            <span
+              v-if="webhookVerification.message"
+              class="wrap-anywhere text-muted-foreground"
+            >
+              {{ webhookVerification.message }}
+            </span>
+            <span
+              v-if="webhookVerification.checkedAt"
+              class="text-muted-foreground"
+            >
+              Checked {{ formatTime(webhookVerification.checkedAt) }}
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            :disabled="rechecking"
+            @click="recheckWebhook"
+          >
+            <Activity
+              v-if="rechecking"
+              aria-hidden="true"
+              class="motion-safe:animate-spin"
+            />
+            {{ rechecking ? 'Checking…' : 'Recheck' }}
+          </Button>
+        </div>
 
         <details
           v-if="advancedFields.length"

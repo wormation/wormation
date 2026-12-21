@@ -519,3 +519,52 @@ test('connect a manager inline, preserve the draft and reject a private origin',
     await run()
   }
 })
+
+test('incoming webhook credentials offer secret-manager sources but no deployment alias', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('Expected the Playwright base URL')
+  const transport = createTestTransport(baseURL)
+  const { token } = await createClient(AuthService, transport).login(admin)
+  const options = { headers: { Authorization: `Bearer ${token}` } }
+  const credentials = createClient(CredentialService, transport)
+  const { manager } = await credentials.saveSecretManager({
+    manager: { name: 'Webhook fixture', provider: 'openbao', origin: 'https://vault.example.invalid', mount: 'secret' },
+    secret: 'fixture-webhook-token',
+  }, options)
+  if (!manager) throw new Error('Expected the webhook secret manager')
+  const [managed, local] = await Promise.all([
+    credentials.createCredential({
+      name: 'Managed incoming webhook', type: 'webhookHeader', fields: { header: 'X-Orders-Key' },
+      managedFields: { value: { managerId: manager.id, path: 'webhooks/orders', key: 'token', label: 'Orders webhook' } },
+    }, options),
+    credentials.createCredential({
+      name: 'Local incoming webhook', type: 'webhookBearer', fields: { token: 'local-webhook-secret' },
+    }, options),
+  ])
+  if (!managed.credential || !local.credential) throw new Error('Expected saved webhook credentials')
+  expect(managed.credential.webhookVerification?.state).not.toBe('local')
+
+  await signIn(page)
+  await page.getByRole('searchbox', { name: 'Search credentials by name or type' }).fill('Managed incoming webhook')
+  await page.getByRole('button', { name: 'Actions for credential Managed incoming webhook' }).click()
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Edit credential' })
+  await expect(dialog.getByRole('status').filter({ hasText: /Verifying secret|Secret unavailable|Secret verified/ })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Recheck' })).toBeVisible()
+  await expect(dialog.getByText('Webhook fixture → Orders webhook')).toBeVisible()
+  await dialog.getByRole('combobox', { name: 'Header value source' }).click()
+  await expect(page.getByRole('option', { name: 'Stored in Wormation', exact: true })).toBeVisible()
+  await expect(page.getByRole('option', { name: 'Secret manager', exact: true })).toBeVisible()
+  await expect(page.getByRole('option', { name: 'Deployment alias', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+
+  await page.getByRole('searchbox', { name: 'Search credentials by name or type' }).fill('Local incoming webhook')
+  await page.getByRole('button', { name: 'Actions for credential Local incoming webhook' }).click()
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click()
+  const localDialog = page.getByRole('dialog', { name: 'Edit credential' })
+  await localDialog.getByRole('combobox', { name: 'Bearer token source' }).click()
+  await expect(page.getByRole('option', { name: 'Stored in Wormation', exact: true })).toBeVisible()
+  await expect(page.getByRole('option', { name: 'Secret manager', exact: true })).toBeVisible()
+  await expect(page.getByRole('option', { name: 'Deployment alias', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+})

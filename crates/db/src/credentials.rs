@@ -289,6 +289,8 @@ pub async fn update(
             fields,
             public,
             inbound_verifier,
+            clear_inbound_verifier: false,
+            clear_webhook_verifier: false,
             references: &ExternalFields::new(),
             managed: &Default::default(),
         },
@@ -302,6 +304,8 @@ pub struct Changes<'a> {
     pub fields: &'a SealedFields,
     pub public: &'a PublicMeta,
     pub inbound_verifier: Option<&'a str>,
+    pub clear_inbound_verifier: bool,
+    pub clear_webhook_verifier: bool,
     pub managed: &'a crate::secret_managers::Bindings,
     pub references: &'a ExternalFields,
 }
@@ -329,7 +333,8 @@ pub async fn update_sources(
                                     ELSE sealed_fields END) - ARRAY(SELECT jsonb_object_keys($8::jsonb || $9::jsonb))) || $5,
               external_fields = (external_fields - ARRAY(SELECT jsonb_object_keys($5 || $9::jsonb))) || $8,
               managed_fields = (managed_fields - ARRAY(SELECT jsonb_object_keys($5 || $8::jsonb))) || $9,
-               public_meta = public_meta || $6, inbound_verifier = coalesce($7, inbound_verifier),
+               public_meta = public_meta || $6,
+               inbound_verifier = CASE WHEN $10 THEN NULL ELSE coalesce($7, inbound_verifier) END,
                updated_at = clock_timestamp()
           WHERE tenant_id = $1 AND id = $2
             AND NOT protected_only
@@ -347,10 +352,20 @@ pub async fn update_sources(
     .bind(Json(changes.fields))
     .bind(Json(changes.public))
     .bind(changes.inbound_verifier)
-    .bind(Json(changes.references)).bind(Json(managed));
+    .bind(Json(changes.references)).bind(Json(managed))
+    .bind(changes.clear_inbound_verifier);
     let Some(version) = changes.public.get(MQTT_PROTOCOL_VERSION) else {
         let row = update.fetch_optional(&mut *tx).await?;
         if row.is_some() {
+            if changes.clear_webhook_verifier {
+                sqlx::query(
+                    "DELETE FROM webhook_verifiers WHERE tenant_id = $1 AND credential_id = $2",
+                )
+                .bind(address.tenant)
+                .bind(address.credential)
+                .execute(&mut *tx)
+                .await?;
+            }
             tx.commit().await?;
         }
         return Ok(row);
@@ -370,6 +385,15 @@ pub async fn update_sources(
         crate::event_triggers::restart_mqtt_sessions(&mut tx, address).await?;
     }
     if metadata.is_some() {
+        if changes.clear_webhook_verifier {
+            sqlx::query(
+                "DELETE FROM webhook_verifiers WHERE tenant_id = $1 AND credential_id = $2",
+            )
+            .bind(address.tenant)
+            .bind(address.credential)
+            .execute(&mut *tx)
+            .await?;
+        }
         tx.commit().await?;
     }
     Ok(metadata)
@@ -385,7 +409,8 @@ pub async fn replace_secrets(
     fields: &SealedFields,
     inbound_verifier: Option<&str>,
 ) -> Result<Option<Metadata>> {
-    Ok(sqlx::query_as(concat!(
+    let mut tx = pool.begin().await?;
+    let updated = sqlx::query_as(concat!(
         "UPDATE credentials SET key_id = $4, sealed_fields = $5, inbound_verifier = $6,
                                 external_fields = external_fields - ARRAY(SELECT jsonb_object_keys($5)),
                 managed_fields = managed_fields - ARRAY(SELECT jsonb_object_keys($5)),
@@ -401,17 +426,31 @@ pub async fn replace_secrets(
     .bind(key_id)
     .bind(Json(fields))
     .bind(inbound_verifier)
-    .fetch_optional(pool)
-    .await?)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if updated.is_some() {
+        sqlx::query("DELETE FROM webhook_verifiers WHERE tenant_id = $1 AND credential_id = $2")
+            .bind(address.tenant)
+            .bind(address.credential)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+    }
+    Ok(updated)
 }
 
-pub async fn inbound(
-    pool: &PgPool,
-    address: Address,
-) -> Result<Option<(String, Json<PublicMeta>, String)>> {
+#[derive(sqlx::FromRow)]
+pub struct Inbound {
+    pub kind: String,
+    pub public_meta: Json<PublicMeta>,
+    pub verifier: Option<String>,
+    pub managed_fields: Json<crate::secret_managers::Approved>,
+}
+
+pub async fn inbound(pool: &PgPool, address: Address) -> Result<Option<Inbound>> {
     Ok(sqlx::query_as(
-        "SELECT type, public_meta, inbound_verifier FROM credentials
-         WHERE tenant_id = $1 AND id = $2 AND inbound_verifier IS NOT NULL",
+        "SELECT type AS kind, public_meta, inbound_verifier AS verifier, managed_fields
+           FROM credentials WHERE tenant_id = $1 AND id = $2",
     )
     .bind(address.tenant)
     .bind(address.credential)

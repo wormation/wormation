@@ -12,8 +12,10 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::sync::{Semaphore, broadcast};
-use wormation_credentials::Address;
-use wormation_db::{DbError, Uuid, credentials, runs, trigger_samples, triggers};
+use wormation_credentials::{Address, descriptor};
+use wormation_db::{
+    DbError, Uuid, credential_jobs, credentials, runs, trigger_samples, triggers, webhook_verifiers,
+};
 use wormation_triggers::{ResponseMode, Webhook, WebhookResponse};
 use zeroize::Zeroizing;
 
@@ -296,17 +298,19 @@ async fn authenticate(
         return Ok(None);
     };
     let address = Address { tenant, credential };
-    let (kind, metadata, hash) = credentials::inbound(&state.pool, address)
+    let inbound = credentials::inbound(&state.pool, address)
         .await
         .map_err(internal)?
         .ok_or(StatusCode::UNAUTHORIZED)?;
+    let kind = inbound.kind;
     let (secret_header, secret) = match kind.as_str() {
         "webhookBearer" => (
             None,
             credential_header(headers, "Bearer").map(str::to_owned),
         ),
         "webhookHeader" => {
-            let name = metadata
+            let name = inbound
+                .public_meta
                 .0
                 .get("header")
                 .and_then(|value| HeaderName::from_bytes(value.as_bytes()).ok())
@@ -326,7 +330,8 @@ async fn authenticate(
             );
             let plain = std::str::from_utf8(&decoded).map_err(|_| StatusCode::UNAUTHORIZED)?;
             let (user, secret) = plain.split_once(':').ok_or(StatusCode::UNAUTHORIZED)?;
-            if metadata
+            if inbound
+                .public_meta
                 .0
                 .get("username")
                 .is_none_or(|expected| expected != user)
@@ -342,19 +347,122 @@ async fn authenticate(
             .filter(|value| value.len() <= 16_384)
             .ok_or(StatusCode::UNAUTHORIZED)?,
     );
+    let field = descriptor::by_id(&kind)
+        .and_then(|kind| kind.inbound_secret())
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    if let Some(reference) = inbound.managed_fields.0.get(field).copied() {
+        let hash = fresh_managed_hash(state, tenant, credential, field, reference).await?;
+        if verify_secret(state, &hash, &secret).await? {
+            return Ok(secret_header);
+        }
+        // One coalesced refresh per freshness window lets a rotated value take
+        // effect without allowing provider reads on every failed request.
+        if !webhook_verifiers::claim_mismatch_refresh(&state.pool, tenant, credential, reference)
+            .await
+            .map_err(internal)?
+        {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        let hash = refresh_and_wait(state, tenant, credential, field, reference).await?;
+        if verify_secret(state, &hash, &secret).await? {
+            return Ok(secret_header);
+        }
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let hash = inbound.verifier.ok_or(StatusCode::UNAUTHORIZED)?;
+    if verify_secret(state, &hash, &secret).await? {
+        Ok(secret_header)
+    } else {
+        Err(StatusCode::UNAUTHORIZED)
+    }
+}
+
+async fn verify_secret(
+    state: &AppState,
+    hash: &str,
+    secret: &Zeroizing<String>,
+) -> Result<bool, StatusCode> {
     let permit = Arc::<Semaphore>::clone(&state.webhook_auth_slots)
         .try_acquire_owned()
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    let matches = tokio::task::spawn_blocking(move || {
+    let hash = hash.to_owned();
+    let secret = Zeroizing::new(secret.as_str().to_owned());
+    tokio::task::spawn_blocking(move || {
         let _permit = permit;
         wormation_auth::verify_password(&hash, &secret)
     })
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    if matches {
-        Ok(secret_header)
-    } else {
-        Err(StatusCode::UNAUTHORIZED)
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+async fn fresh_managed_hash(
+    state: &AppState,
+    tenant: Uuid,
+    credential: Uuid,
+    field: &str,
+    reference: Uuid,
+) -> Result<String, StatusCode> {
+    let now = chrono::Utc::now();
+    let snapshot = webhook_verifiers::get(&state.pool, tenant, credential)
+        .await
+        .map_err(internal)?;
+    if let Some(snapshot) = snapshot.as_ref()
+        && snapshot.reference_id == reference
+    {
+        if let Some(hash) = snapshot.fresh_verifier(reference, now) {
+            return Ok(hash.to_owned());
+        }
+        if snapshot.waiting_for_retry(now) {
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
+    }
+    refresh_and_wait(state, tenant, credential, field, reference).await
+}
+
+async fn refresh_and_wait(
+    state: &AppState,
+    tenant: Uuid,
+    credential: Uuid,
+    field: &str,
+    reference: Uuid,
+) -> Result<String, StatusCode> {
+    let previous = webhook_verifiers::get(&state.pool, tenant, credential)
+        .await
+        .map_err(internal)?;
+    let baseline = previous
+        .as_ref()
+        .filter(|snapshot| snapshot.reference_id == reference)
+        .map(|snapshot| snapshot.last_attempt_at);
+    let job = webhook_verifiers::queue(&state.pool, tenant, credential, field, reference)
+        .await
+        .map_err(internal)?
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let started = tokio::time::Instant::now();
+    loop {
+        if let Some(snapshot) = webhook_verifiers::get(&state.pool, tenant, credential)
+            .await
+            .map_err(internal)?
+            && snapshot.reference_id == reference
+            && Some(snapshot.last_attempt_at) != baseline
+        {
+            if snapshot.result.is_none()
+                && let Some(hash) = snapshot.verifier
+            {
+                return Ok(hash);
+            }
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
+        if let Some(status) = credential_jobs::status(&state.pool, tenant, job)
+            .await
+            .map_err(internal)?
+            && status.status == "failed"
+        {
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
+        if started.elapsed() >= Duration::from_secs(5) {
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
 
@@ -461,4 +569,292 @@ fn output(response: WebhookResponse) -> Result<Response, StatusCode> {
         HeaderValue::from_static("no-referrer"),
     );
     Ok(built)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use axum::{Router, routing::any};
+    use wormation_credentials::{OpenKey, Reference};
+    use wormation_db::secret_managers::{Binding, Bindings, Connection, Manager};
+    use wormation_db::{DEFAULT_TENANT_ID, PgPool, flows, secret_managers, users};
+    use wormation_engine::FlowDefinition;
+    use wormation_triggers::WEBHOOK_CREDENTIAL_TYPES;
+
+    use super::*;
+    use crate::AppState;
+
+    fn state(pool: &wormation_db::PgPool) -> AppState {
+        AppState {
+            pool: pool.clone(),
+            registry: Default::default(),
+            plugins: Default::default(),
+            events: wormation_app::events::RunEvents::start(pool.clone()),
+            login_limiter: Arc::new(wormation_auth::RateLimiter::new(1, Duration::from_secs(60))),
+            credential_key: None,
+            oauth_redirect: None,
+            oidc: None,
+            public_url: None,
+            webhook_max_body_bytes: 4096,
+            github_signing_keys: Default::default(),
+            editor_trace_detail: false,
+            webhook_auth_slots: Arc::new(tokio::sync::Semaphore::new(1)),
+            node_preview_slots: Arc::new(tokio::sync::Semaphore::new(1)),
+        }
+    }
+
+    async fn managed_webhook_flow(pool: &wormation_db::PgPool) -> (Uuid, Uuid) {
+        let tenant = DEFAULT_TENANT_ID;
+        let user = users::create(
+            pool,
+            tenant,
+            "webhook-test@example.invalid",
+            "Webhook",
+            "unused",
+        )
+        .await
+        .unwrap();
+        let key = OpenKey::generate();
+        let manager_id = Uuid::new_v4();
+        secret_managers::save(
+            pool,
+            tenant,
+            &Connection {
+                config: Manager {
+                    id: manager_id,
+                    name: "Fixture".into(),
+                    provider: "openbao".into(),
+                    origin: "https://vault.example.invalid".into(),
+                    mount: "secret".into(),
+                    auth_mount: String::new(),
+                    revision: 0,
+                    checked_at: None,
+                    result: None,
+                },
+                key_id: key.public().id(),
+                sealed_fields: sqlx::types::Json(Default::default()),
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let address = Address {
+            tenant,
+            credential: Uuid::new_v4(),
+        };
+        let managed = Bindings::from([(
+            "token".to_string(),
+            Binding::Draft {
+                manager_id,
+                path: "webhooks/orders".into(),
+                key: "token".into(),
+                label: "Orders webhook".into(),
+            },
+        )]);
+        let metadata = credentials::create_with_sources_and_app(
+            pool,
+            credentials::Create {
+                address,
+                owner: user.id,
+                name: "Orders webhook",
+                kind: "webhookBearer",
+                key_id: &key.public().id(),
+                sealed_fields: &Default::default(),
+                public_meta: &Default::default(),
+                inbound_verifier: None,
+            },
+            &Default::default(),
+            &managed,
+            None,
+        )
+        .await
+        .unwrap();
+        let reference = metadata.managed_fields.0["token"];
+        let definition: FlowDefinition = serde_json::from_value(serde_json::json!({
+            "nodes": [{
+                "id": "web",
+                "type": "trigger.webhook",
+                "config": {
+                    "path": "managed",
+                    "auth": "credential",
+                    "credential": address.credential.to_string()
+                }
+            }]
+        }))
+        .unwrap();
+        let registrations = wormation_triggers::registrations(&definition).unwrap();
+        flows::save(
+            pool,
+            tenant,
+            flows::Save {
+                id: None,
+                name: "Managed webhook",
+                definition: &definition,
+                enabled: true,
+                settings: None,
+                credentials: &[Reference {
+                    id: address.credential,
+                    allowed_types: WEBHOOK_CREDENTIAL_TYPES
+                        .iter()
+                        .map(|kind| (*kind).into())
+                        .collect(),
+                }],
+                registrations: &registrations,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        (address.credential, reference)
+    }
+
+    #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+    #[ignore = "needs Postgres (just test-db)"]
+    async fn managed_webhook_verifier_authorizes_rotation_and_fails_closed(pool: PgPool) {
+        let (credential, reference) = managed_webhook_flow(&pool).await;
+        let tenant = DEFAULT_TENANT_ID;
+        let first_hash = wormation_auth::hash_password("managed-webhook-initial").unwrap();
+        assert!(
+            webhook_verifiers::record_success(
+                &pool,
+                tenant,
+                credential,
+                "webhookBearer",
+                "token",
+                reference,
+                &first_hash,
+            )
+            .await
+            .unwrap()
+        );
+        sqlx::query("UPDATE webhook_verifiers SET mismatch_refreshed_at = clock_timestamp() WHERE tenant_id=$1 AND credential_id=$2")
+            .bind(tenant)
+            .bind(credential)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let app = Router::new()
+            .route("/webhook/{tenant}/{*path}", any(webhook))
+            .with_state(state(&pool));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let send = |secret: Option<&str>| {
+            let mut request = client.post(format!("{base}/webhook/default/managed"));
+            if let Some(secret) = secret {
+                request = request.header("Authorization", format!("Bearer {secret}"));
+            }
+            request.send()
+        };
+
+        assert_eq!(send(None).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            send(Some("managed-webhook-wrong")).await.unwrap().status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            send(Some("managed-webhook-initial"))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::ACCEPTED
+        );
+
+        // A failed or unavailable worker result is a fail-closed 503 even if a
+        // local verifier from an older credential happened to exist.
+        let local_hash = wormation_auth::hash_password("local-fallback-must-not-work").unwrap();
+        sqlx::query("UPDATE credentials SET inbound_verifier = $3 WHERE tenant_id=$1 AND id=$2")
+            .bind(tenant)
+            .bind(credential)
+            .bind(&local_hash)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE webhook_verifiers SET verifier=NULL, resolved_at=NULL,
+                    result='secret manager is unavailable',
+                    retry_after=clock_timestamp() + interval '1 minute'
+              WHERE tenant_id=$1 AND credential_id=$2",
+        )
+        .bind(tenant)
+        .bind(credential)
+        .execute(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            send(Some("local-fallback-must-not-work"))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert_eq!(
+            send(Some("managed-webhook-initial"))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+
+        let rotated_hash = wormation_auth::hash_password("managed-webhook-rotated").unwrap();
+        assert!(
+            webhook_verifiers::record_success(
+                &pool,
+                tenant,
+                credential,
+                "webhookBearer",
+                "token",
+                reference,
+                &rotated_hash,
+            )
+            .await
+            .unwrap()
+        );
+        sqlx::query("UPDATE webhook_verifiers SET mismatch_refreshed_at = clock_timestamp() WHERE tenant_id=$1 AND credential_id=$2")
+            .bind(tenant)
+            .bind(credential)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            send(Some("managed-webhook-rotated"))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::ACCEPTED
+        );
+        assert_eq!(
+            send(Some("managed-webhook-initial"))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let stored: Option<bool> = sqlx::query_scalar(
+            "SELECT inbound_verifier IS NOT NULL OR managed_fields ? 'token'
+               FROM credentials WHERE tenant_id=$1 AND id=$2",
+        )
+        .bind(tenant)
+        .bind(credential)
+        .fetch_optional(&pool)
+        .await
+        .unwrap();
+        assert_eq!(stored, Some(true));
+        let jobs: Vec<(String, Option<String>)> = sqlx::query_as(
+            "SELECT status, error FROM credential_jobs WHERE tenant_id=$1 AND credential_id=$2",
+        )
+        .bind(tenant)
+        .bind(credential)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert!(jobs.iter().all(|(_, error)| {
+            !error
+                .as_deref()
+                .is_some_and(|error| error.contains("managed-webhook"))
+        }));
+        server.abort();
+    }
 }
