@@ -177,11 +177,15 @@ xref:setup:credentials.adoc#_configure_keys[Configure keys] and xref:setup:backu
 == Upgrade to a new release
 
 . Take a backup first (xref:setup:backup-restore.adoc[]).
+. Read the *Migration* section of the https://github.com/wormation/wormation/releases[release notes]
+  for each version you cross. For https://github.com/wormation/wormation/releases/tag/v0.54.0[v0.54.0],
+  drain Marketplace jobs before upgrading. Wait until all servers and workers
+  have been upgraded before connecting a GitHub credential for public releases.
 . Point the three image tags in `compose.production.yml` at the new release:
 +
 [source,shell]
 ----
-sed -i "s/:v0\.10\.0/:v0.11.0/g" compose.production.yml   # old tag -> new tag
+sed -i 's/:v0\.53\.0$/:v0.54.0/' compose.production.yml   # example: v0.53.0 to v0.54.0
 ----
 +
 . Pull and restart:
