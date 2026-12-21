@@ -21,6 +21,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - **Executions** compares failure rates with the preceding period. Open **Statistics**
   to explore trends and daily failures, or use `get_execution_statistics` over MCP.
 
+### Fixed
+
+- **Execute Flow** now shows the saved sub-flow’s name after reloading the
+  editor. Previously, the selector could keep showing “Unavailable sub-flow”.
+
 ## [0.57.0] - 2026-12-21
 
 ### Added

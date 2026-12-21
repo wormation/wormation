@@ -24,7 +24,7 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:flowId': [string]; 'update:mapping': [Mapping[]] }>()
 const parentPackage = inject(flowPackage, undefined)
 const route = useRoute()
-const choices = ref<Option[]>([])
+const choices = ref<Option[]>()
 const availableId = ref<string>()
 const target = computed(() => {
   const currentId = route.params.id
@@ -45,10 +45,19 @@ function decode(text: string): unknown {
   return JSON.parse(text || '{}')
 }
 
-const options = computed(() => props.flowId && !choices.value.some((entry) => entry.value === props.flowId)
-  ? [...choices.value, { value: props.flowId, label: 'Unavailable sub-flow' }]
-  : choices.value,
-)
+const options = computed(() => {
+  // Reka caches the label when an option mounts. Only add the fallback after lookup.
+  if (!choices.value) return []
+  if (props.flowId && !choices.value.some((entry) => entry.value === props.flowId)) {
+    return [...choices.value, { value: props.flowId, label: 'Unavailable sub-flow' }]
+  }
+  return choices.value
+})
+const placeholder = computed(() => {
+  if (choicesError.value) return 'Could not load sub-flows'
+  if (!choices.value) return 'Loading sub-flows…'
+  return parentPackage?.value ? 'Select a package member' : 'Select a saved sub-flow'
+})
 
 onMounted(async () => {
   try {
@@ -60,7 +69,7 @@ onMounted(async () => {
       choices.value = flows.filter((flow) => flow.hasSubflowTrigger).map((flow) => ({ value: flow.id, label: flow.name }))
     }
   } catch (failure) {
-    if (!props.readonly) choicesError.value = errorMessage(failure)
+    choicesError.value = errorMessage(failure)
   }
 })
 
@@ -98,8 +107,8 @@ function select(id: string | undefined) {
     :id="inputId"
     :model-value="flowId"
     :options="options"
-    :disabled="readonly"
-    :placeholder="parentPackage ? 'Select a package member' : 'Select a saved sub-flow'"
+    :disabled="readonly || !choices"
+    :placeholder="placeholder"
     @update:model-value="select"
   />
   <RouterLink
@@ -114,7 +123,7 @@ function select(id: string | undefined) {
     />
   </RouterLink>
   <p
-    v-if="error || choicesError"
+    v-if="error || (!readonly && choicesError)"
     class="text-xs text-destructive"
   >
     {{ error || choicesError }}
