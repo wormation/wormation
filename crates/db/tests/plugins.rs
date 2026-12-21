@@ -1,5 +1,72 @@
 use wormation_db::{DEFAULT_TENANT_ID, PgPool, Uuid, plugins};
 
+#[sqlx::test(migrations = false)]
+#[ignore = "needs Postgres (just test-db)"]
+async fn marketplace_upgrade_keeps_search_only(pool: PgPool) {
+    use wormation_db::{MIGRATOR, marketplace::github};
+    MIGRATOR.run_to(20261220193623, &pool).await.unwrap();
+    let tenant = DEFAULT_TENANT_ID;
+    let actor: Uuid = sqlx::query_scalar(
+        "INSERT INTO users(tenant_id,email,password_hash) VALUES($1,'admin@test.invalid','unused') RETURNING id",
+    ).bind(tenant).fetch_one(&pool).await.unwrap();
+    let credential = |kind: &'static str, root: &'static str| {
+        sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO credentials (id,tenant_id,name,type,sealed_fields,key_id,public_meta)
+             VALUES(gen_random_uuid(),$1,$2||$3,$2,'{}','test',jsonb_build_object('baseUrl',$3::text)) RETURNING id",
+        ).bind(tenant).bind(kind).bind(root).fetch_one(&pool)
+    };
+    let search = credential("githubApi", "https://api.github.com")
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO github_search_settings(tenant_id,credential_id,revision) VALUES($1,$2,7)",
+    )
+    .bind(tenant)
+    .bind(search)
+    .execute(&pool)
+    .await
+    .unwrap();
+    MIGRATOR.run(&pool).await.unwrap();
+    assert_eq!(
+        github::binding(&pool, tenant).await.unwrap(),
+        (Some(search), 7)
+    );
+    assert_eq!(github::releases(&pool, tenant).await.unwrap(), (None, 0));
+    for rejected in [
+        credential("githubApi", "https://example.test")
+            .await
+            .unwrap(),
+        credential("httpBasic", "https://api.github.com")
+            .await
+            .unwrap(),
+    ] {
+        assert_eq!(
+            github::bind_releases(&pool, tenant, actor, Some(rejected), 0)
+                .await
+                .unwrap(),
+            None
+        );
+    }
+    assert_eq!(
+        github::bind_releases(&pool, tenant, actor, Some(search), 0)
+            .await
+            .unwrap(),
+        Some(1)
+    );
+    assert_eq!(
+        github::bind(&pool, tenant, actor, None, 6).await.unwrap(),
+        None
+    );
+    assert_eq!(
+        github::bind(&pool, tenant, actor, None, 7).await.unwrap(),
+        Some(8)
+    );
+    assert_eq!(
+        github::releases(&pool, tenant).await.unwrap(),
+        (Some(search), 1)
+    );
+}
+
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
 async fn network_access_is_tenant_owned_without_any_installations(pool: PgPool) {
@@ -813,7 +880,8 @@ async fn marketplace_instance_revisions_isolate_jobs(pool: PgPool) {
                     .unwrap()
                     .is_none()
             );
-            let enqueue_job = || enqueue(&pool, t, actor, None, Some((item.id, 1)), json!({}));
+            let enqueue_job =
+                || enqueue(&pool, t, actor, None, Some((item.id, 1)), None, json!({}));
             let id = enqueue_job().await.unwrap().unwrap();
             let c = claim(&pool).await.unwrap().unwrap();
             assert_eq!(c.instance_id, Some(item.id));
@@ -923,7 +991,7 @@ async fn marketplace_fences_leases_previews_and_rotation(pool: PgPool) {
             .unwrap()
     );
     for _ in 0..6 {
-        enqueue(&pool, t, actor, Some((source.id, 1)), None, json!({}))
+        enqueue(&pool, t, actor, Some((source.id, 1)), None, None, json!({}))
             .await
             .unwrap()
             .unwrap();

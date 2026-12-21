@@ -22,6 +22,9 @@ import {
   PluginSourceSchema,
   MarketplaceQuerySchema,
   PublicGithubSearchSchema,
+  GithubLimitReason,
+  type BrowseGithubResponse,
+  type GithubUpdate,
   SearchQuotaSchema,
   type SearchQuota,
   type MarketplaceInstance,
@@ -37,7 +40,7 @@ import {
 
 const tab = defineModel<string>({ required: true })
 const props = defineProps<{ installed: PluginVersion[] }>()
-const emit = defineEmits<{ installed: [plugin: PluginVersion | undefined]; catalog: [data: ListPluginSourcesResponse | null] }>()
+const emit = defineEmits<{ installed: [plugin: PluginVersion | undefined]; catalog: [data: ListPluginSourcesResponse | null]; githubUpdate: [instance: string, update: GithubUpdate] }>()
 const confirm = useConfirm()
 const tabs = ['Installed', 'Marketplace', 'Marketplace instances', 'Private sources', 'Development'].map((value) => ({ value, label: value }))
 const instances = ref<MarketplaceInstance[]>([])
@@ -52,6 +55,18 @@ const results = ref<SearchPluginsResponse>()
 const searchPage = ref(0)
 const githubCredential = ref('')
 const githubRevision = ref(0n)
+const releaseCredential = ref('')
+const releaseRevision = ref(0n)
+const draftRelease = ref('')
+const editingRelease = ref(false)
+const browseEnabled = ref(false)
+const canBrowse = computed(() => browseEnabled.value && !selected.value && !githubCredential.value)
+const browsePage = ref<BrowseGithubResponse>()
+const repository = ref('')
+const coreQuota = ref<SearchQuota>()
+const coreReset = computed(() => Number(coreQuota.value?.resetEpoch ?? 0n) * 1000)
+const coreBlock = ref<{ until: number; reserve: boolean }>()
+const coreRemaining = computed(() => Math.max(0, Math.ceil(((coreBlock.value?.until ?? 0) - now.value) / 1000)))
 const editing = ref(false)
 const draftCredential = ref('')
 const submitted = ref('')
@@ -67,8 +82,9 @@ let clock: ReturnType<typeof setInterval> | undefined
 function tick() {
   now.value = Date.now()
   if (resetTime.value && resetTime.value <= now.value) quota.value = undefined
+  if (coreReset.value && coreReset.value <= now.value) coreQuota.value = undefined
   if (testReset.value && testReset.value <= now.value && tested.value) tested.value.info = undefined
-  if (!remaining.value && !resetTime.value && !testDelay.value && !testReset.value) {
+  if (!remaining.value && !resetTime.value && !testDelay.value && !testReset.value && !coreReset.value && !coreRemaining.value) {
     clearInterval(clock)
     clock = undefined
   }
@@ -79,6 +95,9 @@ function clearSearch() {
   blocked.value = quota.value = results.value = undefined
   tested.value = undefined
   editing.value = false
+  editingRelease.value = false
+  browsePage.value = coreQuota.value = coreBlock.value = undefined
+  repository.value = ''
 }
 function actionKey(text: string, index: number) {
   return `${index}:${text.trim().replace(/ +/g, ' ')}`
@@ -89,8 +108,30 @@ function disabled(text: string, index: number) {
 function observe(key: string, info?: SearchQuota, delay?: number) {
   if (info) quota.value = info
   if (delay) blocked.value = { key, until: Date.now() + delay * 1000 }
+  startClock()
+}
+function startClock() {
+  if (!clock) clock = setInterval(tick, 1000)
   tick()
-  if ((remaining.value || resetTime.value || testDelay.value || testReset.value) && !clock) clock = setInterval(tick, 1000)
+}
+function saveReleases() {
+  return run(async () => {
+    const credentialId = draftRelease.value
+    const { revision } = await pluginClient.setGithubReleases({ credentialId, expectedRevision: releaseRevision.value }, { signal })
+    if (signal.aborted) return
+    releaseCredential.value = credentialId
+    releaseRevision.value = revision
+    reset()
+    clearSearch()
+    emit('catalog', null)
+    await load()
+  })
+}
+function credentialEdited({ id }: { id: string }) {
+  if (id !== releaseCredential.value && id !== githubCredential.value) return
+  reset()
+  emit('catalog', null)
+  return run(load)
 }
 function saveBinding() {
   return run(async () => {
@@ -103,6 +144,7 @@ function saveBinding() {
     if (current === generation) {
       reset()
       clearSearch()
+      await load()
     }
   })
 }
@@ -186,6 +228,9 @@ async function load() {
   clearSearch()
   githubCredential.value = data.githubCredentialId
   githubRevision.value = data.githubRevision
+  releaseCredential.value = data.githubReleaseCredentialId
+  releaseRevision.value = data.githubReleaseRevision
+  browseEnabled.value = data.githubBrowseEnabled
   sources.value = data.sources
   instances.value = data.instances
   if (previousInstance && !selected.value) {
@@ -206,15 +251,22 @@ function testInstance(item: MarketplaceInstance) {
     toast.success('Connection verified')
   })
 }
-function search(index: number, text = query.value) {
-  if (disabled(text, index)) return
+function search(index: number, text = query.value, mode: 'search' | 'browse' | 'refresh' | 'more' = 'search') {
+  if (mode === 'search' && disabled(text, index)) return
   return run(async () => {
     reset()
     const current = generation
-    const key = actionKey(text, index)
+    const key = mode === 'search' ? actionKey(text, index) : 'browse'
     let data: SearchPluginsResponse | undefined
+    let browse: BrowseGithubResponse | undefined
     try {
-      if (selected.value || githubCredential.value) {
+      if (mode !== 'search' && canBrowse.value) {
+        browse = await pluginClient.browseGithub({
+          query: text, page: index, refresh: mode === 'refresh',
+          continuation: mode === 'more' ? browsePage.value?.continuation : '',
+        }, { signal })
+        data = browse.results
+      } else if (selected.value || githubCredential.value) {
         const target: Target = selected.value
           ? { case: 'marketplace', value: create(MarketplaceQuerySchema, {
             instanceId: selected.value.id, revision: selected.value.revision, operation: { case: 'search', value: text },
@@ -244,9 +296,24 @@ function search(index: number, text = query.value) {
     if (current !== generation) return
     if (!data) throw new Error('Search unavailable. Refresh Marketplace.')
     observe(key, data.quota, data.retrySeconds)
+    browsePage.value = browse
     submitted.value = text
     results.value = data
     searchPage.value = index
+  })
+}
+function navigate(index: number) {
+  return search(index, submitted.value, browsePage.value ? 'browse' : 'search')
+}
+function openRepository() {
+  return run(async () => {
+    reset()
+    page.value = 0
+    prerelease.value = false
+    const job = await fetchJob({ case: 'openGithubRepository', value: repository.value.trim() })
+    if (!job.data.githubRepository) throw new Error('Repository unavailable. Check owner/repository.')
+    remote.value = repositoryTarget(job.data.githubRepository)
+    listing.value = job
   })
 }
 async function fetchJob(target: Target, index = 0, allowCachedVersions = false): Promise<Job> {
@@ -256,20 +323,30 @@ async function fetchJob(target: Target, index = 0, allowCachedVersions = false):
     validationLog.value = []
     phase.value = 'Queue'
   }
+  const builtin = target.case === 'github' || target.case === 'openGithubRepository' || (isPreview && remote.value?.case === 'github')
   return pollPlugin(target, index, prerelease.value, signal, () => current === generation, data => {
+    if (data.ready && (builtin || selected.value?.provider === 'github')) {
+      if (data.githubUpdate) emit('githubUpdate', instanceId.value, data.githubUpdate)
+      if (data.quota) coreQuota.value = data.quota
+      if (data.retrySeconds) coreBlock.value = { until: Date.now() + data.retrySeconds * 1000, reserve: data.limitReason === GithubLimitReason.PREVIEW_RESERVE }
+      startClock()
+    }
     if (isPreview) {
       validationLog.value = data.validationLog
       phase.value = data.phase === PluginFetchPhase.VALIDATING ? 'Validate'
         : data.phase === PluginFetchPhase.DOWNLOADING ? 'Download' : 'Queue'
     }
-  }, allowCachedVersions)
+  }, allowCachedVersions, builtin ? releaseRevision.value : undefined)
 }
 function versions(target: Remote, index = 0, refresh = false) {
   return run(async () => {
+    // A refused refresh can still leave enough quota to preview the current selection.
+    const previous = refresh && target === remote.value ? listing.value : undefined
     reset()
     remote.value = target
+    listing.value = previous
+    listing.value = await fetchJob(target, index, target.case === 'github' && !releaseCredential.value && !refresh)
     page.value = index
-    listing.value = await fetchJob(target, index, target.case === 'github' && !refresh)
   })
 }
 async function updates(origin: PluginOrigin) {
@@ -390,10 +467,10 @@ function install(previewId: string) {
             class="space-y-2"
           >
             <div class="flex flex-wrap items-center gap-2">
-              <span>{{ githubCredential ? 'Authenticated · public only (up to 30 searches/minute)' : 'Anonymous (up to 10 searches/minute)' }}</span>
+              <span>Search: {{ githubCredential ? 'Authenticated · public only (up to 30 searches/minute)' : 'Anonymous (up to 10 searches/minute)' }}</span>
               <Button
                 variant="outline"
-                @click="draftCredential = githubCredential; editing = !editing"
+                @click="editingRelease = false; draftCredential = githubCredential; editing = !editing"
               >
                 {{ editing ? 'Cancel' : 'Configure GitHub search' }}
               </Button>
@@ -407,6 +484,7 @@ function install(previewId: string) {
                 :types="['githubApi']"
                 base-url="https://api.github.com"
                 fixed-base-url="https://api.github.com"
+                @edited="credentialEdited"
               />
               <Button
                 :disabled="draftCredential === githubCredential"
@@ -415,7 +493,47 @@ function install(previewId: string) {
                 {{ draftCredential ? 'Save search credential' : 'Restore anonymous search' }}
               </Button>
             </template>
+            <div class="flex flex-wrap items-center gap-2">
+              <span>Releases: {{ releaseCredential ? 'Authenticated · public releases (typically 5,000 requests/hour)' : 'Anonymous (60 requests/hour per IP)' }}</span>
+              <Button
+                variant="outline"
+                @click="editing = false; draftRelease = releaseCredential; editingRelease = !editingRelease"
+              >
+                {{ editingRelease ? 'Cancel' : 'Configure GitHub releases' }}
+              </Button>
+            </div>
+            <template v-if="editingRelease">
+              <label for="github-releases">GitHub API credential for public releases and downloads</label>
+              <CredentialPicker
+                v-model="draftRelease"
+                input-id="github-releases"
+                anonymous
+                :types="['githubApi']"
+                base-url="https://api.github.com"
+                fixed-base-url="https://api.github.com"
+                @edited="credentialEdited"
+              />
+              <p class="text-muted-foreground">
+                Use a public read-only token. Changing this setting invalidates pending GitHub release reviews.
+              </p>
+              <Button
+                :disabled="draftRelease === releaseCredential"
+                @click="saveReleases"
+              >
+                {{ draftRelease ? 'Save release credential' : 'Restore anonymous releases' }}
+              </Button>
+            </template>
           </div>
+          <p v-if="coreQuota">
+            GitHub releases:
+            <span v-if="coreQuota.remaining !== undefined">{{ coreQuota.remaining }} remaining </span>
+            <span v-if="coreQuota.limit !== undefined">· limit {{ coreQuota.limit }} </span>
+            <span v-if="coreReset">· resets {{ new Date(coreReset).toLocaleTimeString() }}</span>
+          </p>
+          <p v-if="coreRemaining">
+            {{ coreBlock?.reserve ? 'Remaining requests reserved for Preview.' : 'GitHub release limit reached.' }}
+            Retry in {{ coreRemaining }}s.
+          </p>
           <p v-if="quota">
             GitHub search:
             <span v-if="quota.remaining !== undefined">{{ quota.remaining }} remaining </span>
@@ -423,27 +541,78 @@ function install(previewId: string) {
             <span v-if="resetTime">· resets {{ new Date(resetTime).toLocaleTimeString() }}</span>
           </p>
           <p v-if="remaining">
-            Retry the limited search in {{ remaining }}s.
+            {{ blocked?.key === 'browse' ? 'Retry repository refresh' : 'Retry the limited search' }} in {{ remaining }}s.
           </p>
           <p>
             Authors apply the wormation-plugin topic themselves. Review each publisher and release before
             installing.
           </p>
           <form
-            class="flex gap-2"
-            @submit.prevent="search(0)"
+            class="flex flex-wrap gap-2"
+            @submit.prevent="search(0, query, canBrowse ? 'browse' : 'search')"
           >
             <Input
               v-model="query"
               aria-label="Search plugins"
               placeholder="Search plugins"
+              class="min-w-40 flex-1"
               maxlength="100"
             />
-            <Button :disabled="disabled(query, 0)">
+            <Button v-if="canBrowse">
+              Browse public plugins
+            </Button>
+            <Button
+              :type="canBrowse ? 'button' : 'submit'"
+              :variant="canBrowse ? 'outline' : 'default'"
+              :disabled="disabled(query, 0)"
+              @click="canBrowse && search(0)"
+            >
               <Search /> {{ selected ? 'Search' : 'Search GitHub' }}
             </Button>
           </form>
+          <form
+            v-if="!selected"
+            aria-label="Open GitHub repository"
+            class="flex flex-wrap gap-2"
+            @submit.prevent="openRepository"
+          >
+            <Input
+              v-model="repository"
+              class="min-w-40 flex-1"
+              aria-label="GitHub repository"
+              placeholder="owner/repository"
+              maxlength="165"
+              required
+            />
+            <Button
+              variant="outline"
+              :disabled="!!coreRemaining || !repository.trim()"
+            >
+              Open repository
+            </Button>
+          </form>
           <template v-if="results && !remote">
+            <div
+              v-if="browsePage"
+              class="flex flex-wrap items-center gap-2"
+            >
+              <span>{{ browsePage.loaded }} repositories loaded · checked {{ Math.floor(browsePage.ageSeconds / 60) }} minutes ago</span>
+              <Button
+                v-if="browsePage.continuation"
+                variant="outline"
+                :disabled="remaining > 0 && blocked?.key === 'browse'"
+                @click="search(0, submitted, 'more')"
+              >
+                Load more repositories
+              </Button>
+              <Button
+                variant="outline"
+                :disabled="remaining > 0 && blocked?.key === 'browse'"
+                @click="search(0, submitted, 'refresh')"
+              >
+                Refresh repositories
+              </Button>
+            </div>
             <p>
               Showing {{ submitted.trim() ? `“${submitted}”` : 'all plugins' }} · page {{ searchPage + 1 }}
               <span v-if="results.staleAgeSeconds !== undefined"> · Cached results, {{ Math.floor(results.staleAgeSeconds / 60) }} minutes old</span>
@@ -452,7 +621,7 @@ function install(previewId: string) {
               The instance returned partial results. Narrow your search.
             </p>
             <p v-if="!results.repositories.length">
-              No matching repositories.
+              {{ browsePage ? 'No matches in loaded repositories. Try Search GitHub.' : 'No matching repositories.' }}
             </p>
             <div
               v-for="repo in results.repositories"
@@ -481,16 +650,16 @@ function install(previewId: string) {
             <Button
               v-if="searchPage"
               variant="outline"
-              :disabled="disabled(submitted, searchPage - 1)"
-              @click="search(searchPage - 1, submitted)"
+              :disabled="!browsePage && disabled(submitted, searchPage - 1)"
+              @click="navigate(searchPage - 1)"
             >
               Previous results
             </Button>
             <Button
               v-if="results.more"
               variant="outline"
-              :disabled="disabled(submitted, searchPage + 1)"
-              @click="search(searchPage + 1, submitted)"
+              :disabled="!browsePage && disabled(submitted, searchPage + 1)"
+              @click="navigate(searchPage + 1)"
             >
               Next results
             </Button>
@@ -647,6 +816,7 @@ function install(previewId: string) {
           > Include prereleases</label>
           <Button
             variant="outline"
+            :disabled="!!coreRemaining && (remote.case === 'github' || (remote.case === 'marketplace' && selected?.provider === 'github'))"
             @click="versions(remote, 0, true)"
           >
             Refresh versions
@@ -677,6 +847,7 @@ function install(previewId: string) {
               }}</span>
             <Button
               variant="outline"
+              :disabled="!!coreRemaining && !coreBlock?.reserve && (remote.case === 'github' || (remote.case === 'marketplace' && selected?.provider === 'github'))"
               @click="inspect(listing.id, i)"
             >
               Preview

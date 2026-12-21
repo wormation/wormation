@@ -3,7 +3,7 @@ import { Code, createClient } from '@connectrpc/connect'
 import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
-import { PluginService } from '../src/gen/wormation/v1/plugin_pb'
+import { GithubLimitReason, PluginService } from '../src/gen/wormation/v1/plugin_pb'
 
 test('gRPC-Web carries the server retry delay without a GitHub request', async ({ page, baseURL }) => {
   const container = process.env.E2E_POSTGRES
@@ -22,6 +22,29 @@ test('gRPC-Web carries the server retry delay without a GitHub request', async (
   await page.getByText('Marketplace', { exact: true }).click()
   const button = page.getByRole('button', { name: 'Search GitHub' })
   await expect(button).toBeEnabled()
+  sql(`UPDATE github_topic_cache SET pages=jsonb_build_array(jsonb_build_object(
+    'repos','[[31,"org/example","fixture plugin"]]'::jsonb,'validated',floor(extract(epoch FROM now()))::bigint,
+    'more',false,'partial',false))`)
+  await page.getByRole('button', { name: 'Browse public plugins' }).click()
+  await expect(page.getByText('org/example', { exact: true })).toBeVisible()
+  expect((await plugins.browseGithub({}, caller)).results?.repositories[0]?.installed).toBe(false)
+  sql(`INSERT INTO plugin_versions(tenant_id,package,version,digest,kinds,requested_hosts,component,provenance)
+    SELECT id,'browse-fixture','1.0.0',decode(repeat('00',32),'hex'),'{demo.test}','{}','fixture',
+      '{"transport":"github","release":{"repository":"org/example","repository_id":31}}'
+    FROM tenants WHERE slug='default'`)
+  try {
+    expect((await plugins.browseGithub({}, caller)).results?.repositories[0]?.installed).toBe(true)
+  } finally {
+    sql("DELETE FROM plugin_versions WHERE package='browse-fixture'")
+  }
+  if (process.env.E2E_MARKETPLACE_REPLICA) {
+    const replica = createClient(PluginService, createTestTransport('http://127.0.0.1:18383'))
+    expect((await replica.browseGithub({ query: 'demo' }, caller)).loaded).toBe(1)
+  }
+  await page.getByPlaceholder('Search plugins').fill('other')
+  await page.getByRole('button', { name: 'Browse public plugins' }).click()
+  await expect(page.getByText(/No matches in loaded repositories/)).toBeVisible()
+  await page.getByPlaceholder('Search plugins').clear()
   sql(`UPDATE github_anonymous_budget SET state=jsonb_build_object('until',
     floor(extract(epoch FROM clock_timestamp())*1000)::bigint+90000)`)
   try {
@@ -39,6 +62,28 @@ test('gRPC-Web carries the server retry delay without a GitHub request', async (
     await expect(page.getByText(/Authenticated · public only/)).toBeVisible()
     const binding = await plugins.listPluginSources({}, caller)
     expect(binding.githubCredentialId).toBeTruthy()
+    expect(binding.githubReleaseCredentialId).toBe('')
+    await expect(plugins.browseGithub({}, caller)).rejects.toMatchObject({ code: Code.FailedPrecondition })
+    await page.getByRole('button', { name: 'Configure GitHub releases' }).click()
+    await page.locator('#github-releases').click()
+    await page.getByRole('option', { name: /Public search fixture/ }).click()
+    await page.getByRole('button', { name: 'Save release credential' }).click()
+    await expect(page.getByText(/Releases: Authenticated/)).toBeVisible()
+    const both = await plugins.listPluginSources({}, caller)
+    expect(both.githubReleaseCredentialId).toBe(binding.githubCredentialId)
+    expect(both.githubRevision).toBe(binding.githubRevision)
+    sql(`UPDATE github_search_budgets SET core=jsonb_build_object('remaining',8,
+      'reset',floor(extract(epoch FROM clock_timestamp())*1000)::bigint+180000)`)
+    await page.getByLabel('GitHub repository', { exact: true }).fill('org/example')
+    await page.getByRole('button', { name: 'Open repository' }).click()
+    await expect(page.getByText(/^Remaining requests reserved for Preview/)).toBeVisible({ timeout: 15000 })
+    await page.getByRole('button', { name: 'Configure GitHub releases' }).click()
+    await page.locator('#github-releases').click()
+    await page.getByRole('option', { name: 'Anonymous' }).click()
+    await page.getByRole('button', { name: 'Restore anonymous releases' }).click()
+    await expect(page.getByText(/Releases: Anonymous/)).toBeVisible()
+    await expect(plugins.fetchPlugin({ target: { case: 'openGithubRepository', value: 'org/example' },
+      expectedReleaseRevision: both.githubReleaseRevision }, caller)).rejects.toMatchObject({ code: Code.FailedPrecondition })
     await expect(plugins.searchPlugins({}, caller)).rejects.toMatchObject({ code: Code.FailedPrecondition })
     await expect(plugins.setGithubSearch({ expectedRevision: binding.githubRevision - 1n }, caller))
       .rejects.toMatchObject({ code: Code.FailedPrecondition })
@@ -47,6 +92,11 @@ test('gRPC-Web carries the server retry delay without a GitHub request', async (
     const instance = { name: 'Search fixture', provider: 'github', credentialId: binding.githubCredentialId, enabled: true }
     const connection = await plugins.fetchPlugin({ target: { case: 'testInstance', value: instance } }, caller)
     const { id: instanceId } = await plugins.saveMarketplaceInstance({ instance }, caller)
+    const shared = await plugins.fetchPlugin({ target: { case: 'marketplace', value: {
+      instanceId, revision: 1n, operation: { case: 'repository', value: { name: 'org/example', id: 31n } },
+    } } }, caller)
+    await expect.poll(async () => (await plugins.getPluginFetch({ id: shared.id }, caller)).limitReason, { timeout: 15000 })
+      .toBe(GithubLimitReason.PREVIEW_RESERVE)
     const named = await plugins.fetchPlugin({ target: { case: 'marketplace', value: {
       instanceId, revision: 1n, operation: { case: 'search', value: 'public' },
     } } }, caller)
@@ -72,5 +122,6 @@ test('gRPC-Web carries the server retry delay without a GitHub request', async (
     await expect(button).toBeDisabled()
   } finally {
     sql("UPDATE github_anonymous_budget SET state='{}'")
+    sql("UPDATE github_topic_cache SET pages='[]'")
   }
 })

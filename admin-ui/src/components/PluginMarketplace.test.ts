@@ -10,7 +10,7 @@ import type { GetPluginFetchResponse } from '@/gen/wormation/v1/plugin_pb'
 import { FetchPluginResponseSchema, GetPluginFetchResponseSchema, ListPluginSourcesResponseSchema, PluginFetchPhase, SearchPluginsResponseSchema } from '@/gen/wormation/v1/plugin_pb'
 import PluginMarketplace from './PluginMarketplace.vue'
 import MarketplaceRepository from './MarketplaceRepository.vue'
-import { MarketplaceInstanceSchema, PluginOriginSchema } from '@/gen/wormation/v1/plugin_pb'
+import { GithubLimitReason, MarketplaceInstanceSchema, PluginOriginSchema } from '@/gen/wormation/v1/plugin_pb'
 
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ administrator: true }) }))
 vi.mock('@/api/client', () => ({
@@ -179,14 +179,66 @@ it('sets Include prereleases from the installed release on each update check', a
   try {
     await flushPromises()
     for (const prerelease of [true, false]) {
+      fetch.mockClear()
       const job = view.vm.updates(create(PluginOriginSchema, {
         repository: 'wormation/plugin-paperless-ngx', repositoryId: 42n, tag: 'v0.1.0', prerelease,
       }))
       await vi.advanceTimersByTimeAsync(1000)
       await job
       expect(fetch.mock.lastCall?.[0].prerelease).toBe(prerelease)
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(fetch.mock.lastCall?.[0]).toMatchObject({
+        target: { case: 'github', value: { id: 42n, name: 'wormation/plugin-paperless-ngx' } },
+        allowCachedVersions: false, expectedReleaseRevision: 0n,
+      })
       expect(view.get<HTMLInputElement>('input[type="checkbox"]').element.checked).toBe(prerelease)
     }
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})
+
+it('opens an unindexed repository without Search and previews the fresh listing with its revision', async () => {
+  vi.useFakeTimers()
+  vi.mocked(pluginClient.listPluginSources).mockResolvedValue(create(ListPluginSourcesResponseSchema, {
+    discoveryEnabled: true, githubBrowseEnabled: true, githubReleaseRevision: 7n, githubReleaseCredentialId: 'core',
+  }))
+  const search = vi.mocked(pluginClient.searchPlugins).mockClear()
+  const fetch = vi.mocked(pluginClient.fetchPlugin).mockClear().mockResolvedValue(create(FetchPluginResponseSchema, { id: 'fresh' }))
+  vi.mocked(pluginClient.getPluginFetch)
+    .mockResolvedValueOnce(create(GetPluginFetchResponseSchema, {
+      ready: true, githubRepository: { name: 'org/new', id: 33n },
+      releases: [{ tag: 'v1.2.0', package: 'new' }], quota: { remaining: 123 },
+      githubUpdate: { repository: 'org/new', repositoryId: 33n, package: 'new', stable: '1.2.0' },
+    }))
+    .mockResolvedValueOnce(create(GetPluginFetchResponseSchema, {
+      ready: true, error: 'Reserved for Preview', limitReason: GithubLimitReason.PREVIEW_RESERVE, retrySeconds: 30,
+    }))
+    .mockResolvedValueOnce(create(GetPluginFetchResponseSchema, { ready: true, error: 'Release changed' }))
+  const view = mount(PluginMarketplace, { props: { installed: [], modelValue: 'Marketplace' } })
+  try {
+    await flushPromises()
+    await view.get('input[aria-label="GitHub repository"]').setValue('org/new')
+    await view.get('form[aria-label="Open GitHub repository"]').trigger('submit')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(fetch.mock.lastCall?.[0]).toMatchObject({
+      target: { case: 'openGithubRepository', value: 'org/new' }, allowCachedVersions: false, expectedReleaseRevision: 7n,
+    })
+    expect(view.text()).toContain('123 remaining')
+    expect(view.text()).toContain('v1.2.0')
+    expect(view.emitted('githubUpdate')?.[0]).toMatchObject(['', { repositoryId: 33n }])
+    await view.findAll('button').find(b => b.text() === 'Refresh versions')?.trigger('click')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(view.text()).toContain('Reserved for Preview')
+    expect(view.text()).toContain('v1.2.0')
+    await view.findAll('button').find(b => b.text() === 'Preview')?.trigger('click')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(fetch.mock.lastCall?.[0]).toMatchObject({
+      target: { case: 'preview', value: { listingId: 'fresh', index: 0 } }, expectedReleaseRevision: 7n,
+    })
+    expect(view.text()).toContain('Release changed')
+    expect(search).not.toHaveBeenCalled()
   } finally {
     view.unmount()
     vi.useRealTimers()

@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 
 pub mod github;
+pub mod topics;
 
 #[derive(sqlx::FromRow, serde::Serialize, serde::Deserialize)]
 pub struct Instance {
@@ -196,6 +197,7 @@ pub async fn enqueue(
     actor: Uuid,
     source: Option<(Uuid, i64)>,
     instance: Option<(Uuid, i64)>,
+    release_revision: Option<i64>,
     request: Value,
 ) -> Result<Option<Uuid>> {
     let mut tx = pool.begin().await?;
@@ -203,8 +205,10 @@ pub async fn enqueue(
         .bind(tenant)
         .execute(&mut *tx)
         .await?;
-    let id=sqlx::query_scalar("INSERT INTO plugin_fetches(tenant_id,actor_id,source_id,source_revision,request,instance_id,instance_revision)
-        SELECT $1,$2,$3,$4,$5,$6,$7 WHERE (NOT ($5::jsonb ? 'PublicGithub') OR EXISTS(
+    let id=sqlx::query_scalar("INSERT INTO plugin_fetches(tenant_id,actor_id,source_id,source_revision,request,instance_id,instance_revision,release_revision)
+        SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE ($8::bigint IS NULL OR $8=coalesce((SELECT release_revision FROM github_search_settings WHERE tenant_id=$1 FOR SHARE),0))
+        AND ($8 IS NULL OR EXISTS(SELECT FROM memberships WHERE tenant_id=$1 AND user_id=$2 AND role IN ('owner','admin')))
+        AND (NOT ($5::jsonb ? 'PublicGithub') OR EXISTS(
             SELECT FROM github_search_settings WHERE tenant_id=$1 AND credential_id IS NOT NULL
             AND revision=($5#>>'{PublicGithub,revision}')::bigint FOR SHARE))
         AND ($3::uuid IS NULL OR EXISTS(
@@ -213,13 +217,14 @@ pub async fn enqueue(
             WHERE tenant_id=$1 AND id=$6 AND revision=$7 AND enabled FOR SHARE))
         AND (SELECT count(*) FROM plugin_fetches WHERE tenant_id=$1 AND expires_at>now() AND result IS NULL AND error IS NULL)<8
         RETURNING id").bind(tenant).bind(actor).bind(source.map(|s|s.0)).bind(source.map(|s|s.1))
-        .bind(request).bind(instance.map(|s|s.0)).bind(instance.map(|s|s.1)).fetch_optional(&mut *tx).await?;
+        .bind(request).bind(instance.map(|s|s.0)).bind(instance.map(|s|s.1)).bind(release_revision).fetch_optional(&mut *tx).await?;
     tx.commit().await?;
     Ok(id)
 }
 
 #[derive(sqlx::FromRow)]
 pub struct Claim {
+    pub release_revision: Option<i64>,
     pub instance_id: Option<Uuid>,
     pub instance_revision: Option<i64>,
     pub tenant_id: Uuid,
@@ -247,7 +252,7 @@ pub async fn claim(pool: &PgPool) -> Result<Option<Claim>> {
             AND error IS NULL AND expires_at>now() AND (lease_until IS NULL OR lease_until<=now())
             ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)
             AND (SELECT count(*) FROM plugin_fetches WHERE tenant_id=$1 AND lease_until>now())<2
-            RETURNING tenant_id,id,lease,request,source_id,source_revision,instance_id,instance_revision").bind(tenant).fetch_optional(&mut *tx).await?
+            RETURNING tenant_id,id,lease,request,source_id,source_revision,instance_id,instance_revision,release_revision").bind(tenant).fetch_optional(&mut *tx).await?
     } else {
         None
     };
@@ -302,6 +307,8 @@ pub async fn finish(
 
 #[derive(sqlx::FromRow)]
 pub struct Job {
+    pub forge_request: bool,
+    pub release_revision: Option<i64>,
     pub github_revision: Option<i64>,
     pub instance_id: Option<Uuid>,
     pub instance_revision: Option<i64>,
@@ -318,6 +325,9 @@ pub struct Job {
 pub async fn job(pool: &PgPool, tenant: Uuid, actor: Uuid, id: Uuid) -> Result<Option<Job>> {
     Ok(sqlx::query_as(
         "SELECT (request#>>'{PublicGithub,revision}')::bigint AS github_revision,
+                source_id IS NULL AND NOT (request ? 'Test') AS forge_request,
+                CASE WHEN source_id IS NULL AND instance_id IS NULL AND (request ? 'Github' OR request ? 'Preview')
+                     THEN coalesce(release_revision,0) ELSE release_revision END AS release_revision,
                 result,error,expires_at,source_id,source_revision,instance_id,instance_revision,validation_log,
                 coalesce(lease_until>now(),false) AS running,validating FROM plugin_fetches
         WHERE tenant_id=$1 AND actor_id=$2 AND id=$3 AND expires_at>now()",

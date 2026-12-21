@@ -388,6 +388,9 @@ async fn oauth_management(pool: PgPool) {
         "list_plugin_upgrade_flows",
         "inspect_plugin_removal",
         "remove_unused_plugin",
+        "browse_github_plugins",
+        "open_github_plugin",
+        "get_github_plugin_listing",
     ] {
         assert!(!advertised.tools.iter().any(|tool| tool.name == name));
         let denied = first.call_tool(tool(name, json!({
@@ -703,6 +706,60 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         json!([{"value":{"contact":{"email":"ada@example.org"},"tags":["red","blue"],"customerId":"007"}}])
     );
     let admin_client = ().serve(transport(admin)).await.unwrap();
+    sqlx::query("UPDATE github_topic_cache SET pages=jsonb_build_array(jsonb_build_object('repos', '[[123,\"org/example\",\"demo\"]]'::jsonb,
+        'validated',floor(extract(epoch FROM now()))::bigint,'more',false,'partial',false))").execute(&pool).await.unwrap();
+    let browse = || tool("browse_github_plugins", json!({"query":"demo"}));
+    assert!(
+        writer_client
+            .call_tool(browse())
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("admin")
+    );
+    let page = admin_client
+        .call_tool(browse())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(page["results"]["repos"][0][1], "org/example");
+    let lookup = || tool("open_github_plugin", json!({"repository":"org/example"}));
+    assert!(writer_client.call_tool(lookup()).await.is_err());
+    let listing = admin_client
+        .call_tool(lookup())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let read = || tool("get_github_plugin_listing", listing.clone());
+    assert!(reader_client.call_tool(read()).await.is_err());
+    let pending = admin_client
+        .call_tool(read())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(pending["ready"], false);
+    let claim = wormation_db::marketplace::claim(&pool)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claim.request["Github"]["repository"], "org/example");
+    assert_eq!(claim.request["Github"]["allow_cached"], false);
+    let result = json!({"github_update":{"stable":"2.0.0"},"releases":[]});
+    assert!(
+        wormation_db::marketplace::finish(&pool, &claim, Some(result), None, None)
+            .await
+            .unwrap()
+    );
+    let ready = admin_client
+        .call_tool(read())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(ready["listing"]["github_update"]["stable"], "2.0.0");
     let policy = admin_client
         .call_tool(tool("get_retention", json!({})))
         .await

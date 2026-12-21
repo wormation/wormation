@@ -36,11 +36,25 @@ pub async fn run(
         let result = execute(&pool, &catalog, key.as_deref(), &services, &claim).await;
         let (data, bytes, failure) = match result {
             Ok((result, bytes)) => (Some(result), bytes, None),
-            Err(err) if err.is::<marketplace::discovery::Limit>() => {
-                let limit = err.downcast_ref::<marketplace::discovery::Limit>().unwrap();
+            Err(err) if err.is::<marketplace::PreviewReserve>() => {
+                let limit = err.downcast_ref::<marketplace::PreviewReserve>().unwrap();
                 (
                     Some(
-                        json!({"retry_at":chrono::Utc::now().timestamp()+i64::from(limit.seconds),"quota":limit.quota}),
+                        json!({"retry_at":chrono::Utc::now().timestamp()+i64::from(limit.seconds),
+                            "reason":"reserve","quota":limit.quota}),
+                    ),
+                    None,
+                    None,
+                )
+            }
+            Err(err) if err.is::<marketplace::discovery::Limit>() => {
+                let limit = err.downcast_ref::<marketplace::discovery::Limit>().unwrap();
+                let core = claim.request.get("Github").is_some()
+                    || claim.request.get("Releases").is_some()
+                    || claim.request.get("Preview").is_some();
+                (
+                    Some(
+                        json!({"retry_at":chrono::Utc::now().timestamp()+i64::from(limit.seconds),"quota":limit.quota,"reason":if core{"core"}else{"search"}}),
                     ),
                     None,
                     None,
@@ -111,7 +125,7 @@ fn forge_error(error: &anyhow::Error) -> Option<&'static str> {
 
 enum Fetched {
     Metadata(Value),
-    Bundle(Release, Vec<u8>),
+    Bundle(Box<Release>, Vec<u8>, Option<jobs::github::Quota>),
 }
 
 async fn execute(
@@ -124,9 +138,9 @@ async fn execute(
     let fetched = tokio::time::timeout(Duration::from_secs(60), fetch(pool, key, services, c))
         .await
         .context("fetch timeout")??;
-    let (release, bytes) = match fetched {
+    let (release, bytes, quota) = match fetched {
         Fetched::Metadata(data) => return Ok((data, None)),
-        Fetched::Bundle(release, bytes) => (release, bytes),
+        Fetched::Bundle(release, bytes, quota) => (release, bytes, quota),
     };
 
     // Cold compilation of embedded JS/Python runtimes can take minutes,
@@ -190,7 +204,22 @@ async fn execute(
         preview["transport"] = json!(s.provider);
         preview["instance"] = json!({"id":id,"name":s.name,"base_url":s.base_url});
     }
+    if let Some(q) = quota {
+        preview["quota"] = json!(q);
+    }
     Ok((preview, Some(bytes)))
+}
+
+fn public_github(credential: wormation_db::Uuid, revision: i64) -> jobs::Instance {
+    jobs::Instance {
+        id: wormation_db::Uuid::nil(),
+        name: "GitHub".into(),
+        provider: "github".into(),
+        base_url: "https://api.github.com".into(),
+        credential_id: Some(credential),
+        enabled: true,
+        revision,
+    }
 }
 
 async fn fetch(
@@ -203,15 +232,17 @@ async fn fetch(
     let instance = if let Task::PublicGithub { revision, .. } = &task {
         let (credential_id, current) = jobs::github::binding(pool, c.tenant_id).await?;
         ensure!(current == *revision && credential_id.is_some(), "selection");
-        Some(jobs::Instance {
-            id: wormation_db::Uuid::nil(),
-            name: "GitHub".into(),
-            provider: "github".into(),
-            base_url: "https://api.github.com".into(),
-            credential_id,
-            enabled: true,
-            revision: current,
-        })
+        credential_id.map(|id| public_github(id, current))
+    } else if c.source_id.is_none()
+        && c.instance_id.is_none()
+        && matches!(task, Task::Github { .. } | Task::Preview(_))
+    {
+        let (credential_id, revision) = jobs::github::releases(pool, c.tenant_id).await?;
+        ensure!(
+            c.release_revision.unwrap_or_default() == revision,
+            "selection"
+        );
+        credential_id.map(|id| public_github(id, revision))
     } else if let Some((id, revision)) = c.instance_id.zip(c.instance_revision) {
         Some(
             jobs::instance(pool, c.tenant_id, id, revision)
@@ -244,6 +275,13 @@ async fn fetch(
         } else {
             None
         };
+        // A credential can be rotated while the resolver is awaiting a secret manager.
+        if let Some(revision) = c.release_revision {
+            ensure!(
+                marketplace::browse::current_release(pool, c.tenant_id, revision).await?,
+                "selection"
+            );
+        }
         Some(marketplace::forge::Forge::open(s, credential.as_ref()).await?)
     } else {
         None
@@ -283,6 +321,12 @@ async fn fetch(
     } else {
         None
     };
+    let is_github = instance.as_ref().is_some_and(|s| s.provider == "github")
+        || (c.instance_id.is_none()
+            && c.source_id.is_none()
+            && matches!(task, Task::Github { .. } | Task::Preview(_)));
+    let mut summary = None;
+    let mut quota = None;
     let mut listing: Listing = match task {
         Task::TestInstance(_) => {
             let result = forge
@@ -316,20 +360,43 @@ async fn fetch(
             id,
             prerelease,
             page,
-        } => {
+        } if !is_github => {
             forge
                 .as_mut()
                 .context("missing instance")?
                 .releases(repository, id, prerelease, page)
                 .await?
         }
-        Task::Github {
-            repository,
+        Task::Releases {
+            ref repository,
             id,
-            allow_cached,
             prerelease,
             page,
-        } => marketplace::releases(&repository, id, prerelease, page, allow_cached).await?,
+        }
+        | Task::Github {
+            ref repository,
+            id,
+            prerelease,
+            page,
+            ..
+        } => {
+            let auth = match &forge {
+                Some(f) => f.github(pool, c.tenant_id, false)?,
+                None => marketplace::Github::new(pool, false),
+            };
+            let cached = matches!(
+                task,
+                Task::Github {
+                    allow_cached: true,
+                    ..
+                }
+            );
+            let (listing, info) =
+                marketplace::releases(repository, id, prerelease, page, cached, &auth).await?;
+            quota = auth.quota();
+            summary = Some(info);
+            listing
+        }
         Task::Git { prerelease, page } => {
             git.as_mut()
                 .context("missing Git source")?
@@ -348,7 +415,17 @@ async fn fetch(
             return Ok(Fetched::Metadata(json!({"tested":true})));
         }
         Task::Preview(ref release) => {
-            let bytes = if let Some(forge) = forge.as_mut() {
+            let bytes = if is_github {
+                let auth = match &forge {
+                    Some(f) => f.github(pool, c.tenant_id, true)?,
+                    None => marketplace::Github::new(pool, true),
+                };
+                let bytes = marketplace::download(release, &auth)
+                    .await
+                    .context("selection")?;
+                quota = auth.quota();
+                bytes
+            } else if let Some(forge) = forge.as_mut() {
                 forge.download(release).await.context("selection")?
             } else if let Some(remote) = git.as_mut() {
                 ensure!(
@@ -360,9 +437,9 @@ async fn fetch(
                 );
                 remote.bundle(release).await.context("selection")?
             } else {
-                marketplace::download(release).await.context("selection")?
+                anyhow::bail!("selection")
             };
-            return Ok(Fetched::Bundle(release.clone(), bytes));
+            return Ok(Fetched::Bundle(Box::new(release.clone()), bytes, quota));
         }
     };
     for installed in plugins::list(pool, c.tenant_id).await? {
@@ -381,5 +458,10 @@ async fn fetch(
             ));
         }
     }
-    Ok(Fetched::Metadata(serde_json::to_value(listing)?))
+    let mut result = serde_json::to_value(listing)?;
+    if let Some(info) = summary {
+        result["github_update"] = json!(info);
+        result["quota"] = json!(quota);
+    }
+    Ok(Fetched::Metadata(result))
 }

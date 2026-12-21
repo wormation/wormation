@@ -205,7 +205,7 @@ fn feedback(status: u16, h: &HeaderMap, secondary: bool) -> Feedback {
         quota,
         throttled,
         retry_after: value("retry-after").and_then(|s| s.parse().ok()),
-        success: (200..300).contains(&status),
+        success: (200..300).contains(&status) || matches!(status, 302 | 304),
     }
 }
 async fn send(
@@ -231,10 +231,30 @@ async fn send(
         }
     })?;
     count(auth.is_some(), "attempt");
+    let (response, quota) = send_reserved(pool, request, scope, ticket, false).await?;
+    let more = response
+        .headers()
+        .get("link")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|s| s.contains("rel=\"next\""));
+    let mut budget = super::BUDGET;
+    let bytes = limited(response, 8 * 1024 * 1024, &mut budget).await?;
+    let mut result = search_results(&serde_json::from_slice(&bytes)?, more, page, allow_private)?;
+    result.quota = quota;
+    Ok(result)
+}
+
+pub(super) async fn send_reserved(
+    pool: &PgPool,
+    request: reqwest::RequestBuilder,
+    scope: github::Scope,
+    ticket: github::Ticket,
+    core: bool,
+) -> Result<(reqwest::Response, Option<Quota>)> {
     let mut response = request.send().await?;
     let status = response.status().as_u16();
     let mut secondary = false;
-    if status == 403 {
+    if matches!(status, 403 | 429) {
         let mut bytes = Vec::new();
         while let Ok(Some(chunk)) = response.chunk().await {
             if bytes.len() + chunk.len() > 16384 {
@@ -255,9 +275,18 @@ async fn send(
     let quota =
         (q.limit.is_some() || q.remaining.is_some() || q.reset_epoch.is_some()).then_some(q);
     let throttled = f.throttled;
-    let seconds = github::observe(pool, scope, ticket, f).await?;
+    let seconds = if core {
+        github::observe_core(pool, scope, ticket, f).await?
+    } else {
+        github::observe(pool, scope, ticket, f).await?
+    };
     if throttled {
-        count(auth.is_some(), "throttled");
+        if secondary {
+            github::pause_other(pool, scope, core, seconds).await?;
+        }
+        if !core {
+            count(scope.is_some(), "throttled");
+        }
         return Err(Limit { seconds, quota }.into());
     }
     if status == 401 {
@@ -266,16 +295,7 @@ async fn send(
     if status == 403 {
         bail!("forge permission")
     }
-    let more = response
-        .headers()
-        .get("link")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|s| s.contains("rel=\"next\""));
-    let mut budget = super::BUDGET;
-    let bytes = limited(response, 8 * 1024 * 1024, &mut budget).await?;
-    let mut result = search_results(&serde_json::from_slice(&bytes)?, more, page, allow_private)?;
-    result.quota = quota;
-    Ok(result)
+    Ok((response, quota))
 }
 
 #[cfg(test)]

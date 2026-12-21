@@ -31,7 +31,7 @@ const marketplace = ref<InstanceType<typeof PluginMarketplace>>()
 const tab = ref('Installed')
 const auth = useAuthStore()
 const tenant = computed(() => auth.tenantContextStale || auth.switchingTenant ? null : auth.user?.tenantId)
-const { catalog, evidence } = usePluginUpdates(plugins, tab)
+const { catalog, evidence, remember } = usePluginUpdates(plugins, tab)
 const route = useRoute()
 const router = useRouter()
 const linkedHash = '#linked-directories'
@@ -310,6 +310,7 @@ async function reloadPlugins(removed: boolean) {
       v-model="tab"
       :installed="plugins"
       @catalog="catalog = $event"
+      @github-update="remember"
       @installed="promptActivation($event); flowStore.descriptors = []; load()"
     >
       <DevPluginLinks
@@ -385,7 +386,7 @@ async function reloadPlugins(removed: boolean) {
                 v-if="update.warning"
                 class="text-xs text-muted-foreground [overflow-wrap:anywhere]"
               >
-                {{ update.warning }} · Retry with Check for updates.
+                {{ update.warning }} · Use Check for updates to refresh.
               </p>
               <p class="text-sm text-muted-foreground [overflow-wrap:anywhere]">
                 <span v-if="plugin.origin?.instanceName">{{ plugin.origin.instanceName }} · </span>

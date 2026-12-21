@@ -1,5 +1,5 @@
 import { computed, ref, shallowRef, watch, type Ref } from 'vue'
-import type { ListPluginSourcesResponse, PluginOrigin, PluginVersion } from '@/gen/wormation/v1/plugin_pb'
+import type { GithubUpdate, ListPluginSourcesResponse, PluginOrigin, PluginVersion } from '@/gen/wormation/v1/plugin_pb'
 import { originTarget, pollPlugin } from '@/lib/pluginFetch'
 
 // Keep numeric identifiers as strings: SemVer does not limit them to JS safe integers.
@@ -84,6 +84,24 @@ async function check(origin: PluginOrigin, catalog: ListPluginSourcesResponse | 
 export function usePluginUpdates(plugins: Ref<PluginVersion[]>, tab: Ref<string>) {
   const catalog = shallowRef<ListPluginSourcesResponse | null>()
   const checks = ref(new Map<string, Check>())
+  const github = ref(new Map<string, GithubUpdate>())
+  function remember(instance: string, update: GithubUpdate) {
+    const key = JSON.stringify([instance, String(update.repositoryId), update.repository])
+    if ((github.value.get(key)?.checkedEpoch ?? 0n) > update.checkedEpoch) return
+    github.value.delete(key)
+    if (github.value.size >= 64) github.value.delete(github.value.keys().next().value ?? '')
+    github.value.set(key, update)
+  }
+  watch(catalog, config => {
+    github.value.clear()
+    if (config?.discoveryEnabled && !config.githubReleaseCredentialId) {
+      for (const update of config.githubUpdates) remember('', update)
+    }
+  }, { flush: 'sync' })
+  function isGithub(origin: PluginOrigin) {
+    return !origin.sourceId && (!origin.instanceId || origin.transport === 'github'
+      || catalog.value?.instances.some(i => i.id === origin.instanceId && i.provider === 'github'))
+  }
   watch([plugins, catalog, tab], ([rows, config, active], previous, cleanup) => {
     if (previous[1] !== config || previous[0] !== rows) checks.value.clear()
     if (active !== 'Installed' || config === undefined) return
@@ -92,7 +110,7 @@ export function usePluginUpdates(plugins: Ref<PluginVersion[]>, tab: Ref<string>
     const origins = new Map<string, PluginOrigin>()
     // Share one listing per source, including prereleases if any installed version needs them.
     for (const { origin } of rows) {
-      if (!origin) continue
+      if (!origin || isGithub(origin)) continue
       const key = source(origin)
       if (origin.prerelease || !origins.has(key)) origins.set(key, origin)
     }
@@ -124,13 +142,23 @@ export function usePluginUpdates(plugins: Ref<PluginVersion[]>, tab: Ref<string>
     const current = parse(row.version)
     const local = installed.value.get(row.package)
     const result = row.origin && checks.value.get(source(row.origin))
-    const remote = (row.origin?.prerelease ? result?.all : result?.stable)?.get(row.package)
+    let remote = (row.origin?.prerelease ? result?.all : result?.stable)?.get(row.package)
+    let warning = result?.warning
+    if (row.origin && isGithub(row.origin)) {
+      const update = github.value.get(source(row.origin))
+      const checked = Number(update?.checkedEpoch ?? 0n) * 1000
+      warning = 'Not checked'
+      if (update && update.package === row.package && Date.now() - checked < 48 * 3600_000) {
+        remote = parse(row.origin.prerelease ? update.overall : update.stable)
+        warning = `${update.incomplete ? 'Incomplete · ' : ''}Last checked ${new Date(checked).toLocaleString()}`
+      }
+    }
     const reasons = []
     if (current && local && compare(local, current) > 0) reasons.push(`${local.text} installed`)
     if (current && remote && compare(remote, current) > 0 && (!local || compare(local, remote) !== 0)) {
       reasons.push(`${remote.text} available`)
     }
-    return { reasons: reasons.join(' · '), warning: result?.warning }
+    return { reasons: reasons.join(' · '), warning }
   }
-  return { catalog, evidence }
+  return { catalog, evidence, remember }
 }

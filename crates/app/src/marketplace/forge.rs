@@ -84,6 +84,22 @@ impl<'a> Forge<'a> {
     fn gitlab(&self) -> bool {
         self.instance.provider == "gitlab"
     }
+    pub fn github<'b>(
+        &'b self,
+        pool: &'b wormation_db::PgPool,
+        tenant: wormation_db::Uuid,
+        preview: bool,
+    ) -> Result<super::Github<'b>> {
+        ensure!(self.instance.provider == "github", "credential binding");
+        let mut job = super::Github::new(pool, preview);
+        job.private = !self.instance.id.is_nil();
+        job.auth = Some((
+            tenant,
+            self.instance.credential_id.context("credential binding")?,
+            &self.auth.as_ref().context("credential binding")?.1,
+        ));
+        Ok(job)
+    }
     fn repo_path(&self, name: &str, id: u64) -> Result<String> {
         ensure!(
             id > 0 && repository(&self.instance.provider, name),
@@ -251,16 +267,10 @@ impl<'a> Forge<'a> {
         include: bool,
         index: u32,
     ) -> Result<Listing> {
-        if self.instance.provider == "github" {
-            return super::github_releases(
-                name,
-                id,
-                include,
-                index,
-                Some(&self.auth.as_ref().context("credential binding")?.1),
-            )
-            .await;
-        }
+        ensure!(
+            self.instance.provider != "github",
+            "GitHub requires a quota scope"
+        );
         let path = self.verify(name, id).await?;
         let limit = if self.gitlab() { "per_page" } else { "limit" };
         let mut releases = vec![];
@@ -292,13 +302,10 @@ impl<'a> Forge<'a> {
     }
 
     pub async fn download(&mut self, selected: &Release) -> Result<Vec<u8>> {
-        if self.instance.provider == "github" {
-            return super::github_download(
-                selected,
-                Some(&self.auth.as_ref().context("credential binding")?.1),
-            )
-            .await;
-        }
+        ensure!(
+            self.instance.provider != "github",
+            "GitHub requires a quota scope"
+        );
         let path = self
             .verify(&selected.repository, selected.repository_id)
             .await?;

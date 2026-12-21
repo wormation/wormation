@@ -8864,6 +8864,7 @@ dependencies = [
  "wormation-db",
  "wormation-engine",
  "wormation-nodes",
+ "wormation-plugin-host",
  "wormation-queue",
  "wormation-triggers",
  "zeroize",

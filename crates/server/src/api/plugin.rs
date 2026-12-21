@@ -272,6 +272,22 @@ fn quota(q: jobs::github::Quota) -> pb::SearchQuota {
         reset_epoch: q.reset_epoch,
     }
 }
+fn github_update(s: jobs::topics::Summary) -> pb::GithubUpdate {
+    pb::GithubUpdate {
+        repository_id: s.repository_id,
+        repository: s.repository,
+        package: s.package,
+        stable: s.stable,
+        overall: s.overall,
+        checked_epoch: s.checked_epoch,
+        incomplete: s.incomplete,
+    }
+}
+fn refresh_releases() -> Status {
+    Status::failed_precondition(
+        "GitHub release settings changed or unavailable. Refresh Marketplace and verify the release credential.",
+    )
+}
 fn limited(limit: marketplace::discovery::Limit) -> Status {
     let mut status = Status::resource_exhausted(limit.to_string());
     let q = limit.quota.unwrap_or_default();
@@ -994,6 +1010,72 @@ impl PluginService for PluginApi {
         Ok(Response::new(pb::SetGithubSearchResponse { revision }))
     }
 
+    async fn set_github_releases(
+        &self,
+        req: Request<pb::SetGithubReleasesRequest>,
+    ) -> Result<Response<pb::SetGithubReleasesResponse>, Status> {
+        let (tenant, actor) = caller(&req)?;
+        let input = req.into_inner();
+        let credential = (!input.credential_id.is_empty())
+            .then(|| parse_id(&input.credential_id))
+            .transpose()?;
+        let revision = jobs::github::bind_releases(
+            &self.0.pool,
+            tenant,
+            actor,
+            credential,
+            input.expected_revision,
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or_else(refresh_releases)?;
+        Ok(Response::new(pb::SetGithubReleasesResponse { revision }))
+    }
+
+    async fn browse_github(
+        &self,
+        req: Request<pb::BrowseGithubRequest>,
+    ) -> Result<Response<pb::BrowseGithubResponse>, Status> {
+        let (tenant, _) = caller(&req)?;
+        let input = req.into_inner();
+        marketplace::terms(&input.query, input.page)
+            .map_err(|e| Status::invalid_argument(e.to_string()))?;
+        if !marketplace::browse::enabled()
+            || jobs::github::binding(&self.0.pool, tenant)
+                .await
+                .map_err(db_err)?
+                .0
+                .is_some()
+        {
+            return Err(refresh_search());
+        }
+        let data = marketplace::browse::browse(
+            &self.0.pool,
+            tenant,
+            &input.query,
+            input.page,
+            input.refresh,
+            &input.continuation,
+        )
+        .await
+        .map_err(|e| {
+            e.downcast_ref::<marketplace::discovery::Limit>()
+                .copied()
+                .map(limited)
+                .unwrap_or_else(|| {
+                    Status::unavailable(
+                        "Browse unavailable. Refresh repositories or open a repository directly.",
+                    )
+                })
+        })?;
+        Ok(Response::new(pb::BrowseGithubResponse {
+            results: Some(self.search_response(tenant, data.results, None).await?),
+            loaded: data.loaded,
+            age_seconds: data.age_seconds,
+            continuation: data.continuation,
+        }))
+    }
+
     async fn search_plugins(
         &self,
         req: Request<pb::SearchPluginsRequest>,
@@ -1038,7 +1120,24 @@ impl PluginService for PluginApi {
         let (credential, github_revision) = jobs::github::binding(&self.0.pool, tenant)
             .await
             .map_err(db_err)?;
+        let (release, github_release_revision) = jobs::github::releases(&self.0.pool, tenant)
+            .await
+            .map_err(db_err)?;
+        let github_updates = if marketplace::public_enabled() && release.is_none() {
+            jobs::topics::installed(&self.0.pool, tenant)
+                .await
+                .map_err(db_err)?
+                .into_iter()
+                .map(github_update)
+                .collect()
+        } else {
+            vec![]
+        };
         Ok(Response::new(pb::ListPluginSourcesResponse {
+            github_release_credential_id: release.map(|id| id.to_string()).unwrap_or_default(),
+            github_release_revision,
+            github_updates,
+            github_browse_enabled: marketplace::browse::enabled() && credential.is_none(),
             github_revision,
             github_credential_id: credential.map(|id| id.to_string()).unwrap_or_default(),
             instances: jobs::instances(&self.0.pool, tenant)
@@ -1122,7 +1221,26 @@ impl PluginService for PluginApi {
             return Err(Status::invalid_argument("Too many pages"));
         }
         let mut forge = None;
+        let mut release_revision = None;
         let (src, task) = match input.target.ok_or_else(missing)? {
+            Target::OpenGithubRepository(repo) => {
+                if page != 0 || !marketplace::repo_name(&repo) {
+                    return Err(Status::invalid_argument("Enter owner/repository"));
+                }
+                let id = marketplace::browse::open(
+                    &self.0.pool,
+                    tenant,
+                    actor,
+                    repo,
+                    prerelease,
+                    input.expected_release_revision,
+                )
+                .await
+                .map_err(|_| refresh_releases())?;
+                return Ok(Response::new(pb::FetchPluginResponse {
+                    id: id.to_string(),
+                }));
+            }
             Target::PublicGithub(input) => {
                 marketplace::terms(&input.query, page)
                     .map_err(|e| Status::invalid_argument(e.to_string()))?;
@@ -1208,6 +1326,17 @@ impl PluginService for PluginApi {
                 {
                     return Err(missing());
                 }
+                let revision = jobs::github::releases(&self.0.pool, tenant)
+                    .await
+                    .map_err(db_err)?
+                    .1;
+                if input
+                    .expected_release_revision
+                    .is_some_and(|v| v != revision)
+                {
+                    return Err(refresh_releases());
+                }
+                release_revision = Some(revision);
                 (
                     None,
                     Task::Github {
@@ -1253,6 +1382,14 @@ impl PluginService for PluginApi {
                     return Err(missing());
                 }
                 forge = job.instance_id.zip(job.instance_revision);
+                if forge.is_none() && job.source_id.is_none() {
+                    release_revision = Some(job.release_revision.unwrap_or_default());
+                    if input.expected_release_revision.is_some()
+                        && input.expected_release_revision != release_revision
+                    {
+                        return Err(refresh_releases());
+                    }
+                }
                 let listing: Listing = serde_json::from_value(job.result.ok_or_else(missing)?)
                     .map_err(|_| missing())?;
                 let release = listing
@@ -1266,9 +1403,17 @@ impl PluginService for PluginApi {
                 )
             }
         };
-        let id = jobs::enqueue(&self.0.pool, tenant, actor, src, forge, json!(task))
-            .await
-            .map_err(db_err)?;
+        let id = jobs::enqueue(
+            &self.0.pool,
+            tenant,
+            actor,
+            src,
+            forge,
+            release_revision,
+            json!(task),
+        )
+        .await
+        .map_err(db_err)?;
         if id.is_none()
             && let Task::PublicGithub { revision, .. } = task
             && jobs::github::binding(&self.0.pool, tenant)
@@ -1296,6 +1441,16 @@ impl PluginService for PluginApi {
             .await
             .map_err(db_err)?
             .ok_or_else(missing)?;
+        if let Some(revision) = job.release_revision
+            && !marketplace::browse::current_release(&self.0.pool, tenant, revision)
+                .await
+                .map_err(|_| refresh_releases())?
+        {
+            return Err(refresh_releases());
+        }
+        if job.forge_request && !marketplace::public_enabled() {
+            return Err(missing());
+        }
         if let Some(revision) = job.github_revision
             && (!marketplace::public_enabled()
                 || jobs::github::binding(&self.0.pool, tenant)
@@ -1330,7 +1485,18 @@ impl PluginService for PluginApi {
                 let seconds = (deadline - chrono::Utc::now().timestamp())
                     .clamp(0, i64::from(u32::MAX)) as u32;
                 response.retry_seconds = Some(seconds);
-                response.error = format!("GitHub rate limit. Retry in {seconds} seconds");
+                response.limit_reason = match data["reason"].as_str() {
+                    Some("reserve") => pb::GithubLimitReason::PreviewReserve,
+                    Some("core") => pb::GithubLimitReason::Core,
+                    _ => pb::GithubLimitReason::Search,
+                } as i32;
+                response.error = if data["reason"] == "reserve" {
+                    format!(
+                        "Remaining GitHub requests reserved for Preview. Retry browsing in {seconds} seconds"
+                    )
+                } else {
+                    format!("GitHub rate limit. Retry in {seconds} seconds")
+                };
             } else if let Some(search) = data.get("search") {
                 let page: marketplace::Search =
                     serde_json::from_value(search.clone()).map_err(|_| missing())?;
@@ -1350,6 +1516,17 @@ impl PluginService for PluginApi {
                     });
                 response.preview = Some(version);
             } else if data["tested"] != true {
+                if let Some(summary) = data.get("github_update") {
+                    let update = github_update(
+                        serde_json::from_value(summary.clone()).map_err(|_| missing())?,
+                    );
+                    response.github_repository = Some(pb::PluginRepository {
+                        id: update.repository_id,
+                        name: update.repository.clone(),
+                        ..Default::default()
+                    });
+                    response.github_update = Some(update);
+                }
                 let listing: Listing = serde_json::from_value(data).map_err(|_| missing())?;
                 response.warnings = listing.warnings;
                 response.more = listing.more;
@@ -1374,7 +1551,7 @@ impl PluginService for PluginApi {
     ) -> Result<Response<pb::InstallPluginResponse>, Status> {
         let (tenant, actor) = caller(&req)?;
         let id = parse_id(&req.get_ref().preview_id)?;
-        let (data, bytes) = jobs::staged(&self.0.pool, tenant, actor, id)
+        let (mut data, bytes) = jobs::staged(&self.0.pool, tenant, actor, id)
             .await
             .map_err(db_err)?
             .ok_or_else(missing)?;
@@ -1408,6 +1585,9 @@ impl PluginService for PluginApi {
             .map_err(db_err)?
         {
             return Err(missing());
+        }
+        if let Some(fields) = data.as_object_mut() {
+            fields.remove("quota");
         }
         let previous:Vec<Value>=sqlx::query_scalar("SELECT provenance FROM plugin_versions WHERE tenant_id=$1 AND package=$2 AND provenance IS NOT NULL")
             .bind(tenant).bind(&r.package).fetch_all(&mut *tx).await.map_err(super::database_error)?;

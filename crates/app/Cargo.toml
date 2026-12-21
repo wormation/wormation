@@ -37,3 +37,4 @@ hex.workspace = true
 
 [dev-dependencies]
 wormation-db = { workspace = true, features = ["claim-fixtures"] }
+wormation-plugin-host.workspace = true

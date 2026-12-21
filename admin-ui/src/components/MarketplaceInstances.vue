@@ -92,6 +92,7 @@ async function remove(item: MarketplaceInstance) {
         :base-url="form.baseUrl"
         :fixed-base-url="form.id || form.provider === 'github' ? form.baseUrl : undefined"
         @picked="pick(form, $event)"
+        @edited="form.provider === 'github' && run(reload)"
       />
       <p class="text-xs text-muted-foreground">
         Use a read-only token for discovery. Editing a shared credential also affects workflows that use it.

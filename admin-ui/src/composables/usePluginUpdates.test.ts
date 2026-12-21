@@ -36,6 +36,43 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
+it('opens Installed twice for ten GitHub origins without a job and scopes dated evidence', async () => {
+  vi.useFakeTimers()
+  const rows = ref(Array.from({ length: 10 }, (_, i) => create(PluginVersionSchema, {
+    package: 'demo', version: '1.0.0', origin: {
+      instanceId: i % 2 ? 'named' : '', repositoryId: BigInt(i + 1), repository: `org/demo${i}`,
+    },
+  })))
+  const tab = ref('Installed')
+  const { catalog, evidence } = usePluginUpdates(rows, tab)
+  const settings = create(ListPluginSourcesResponseSchema, {
+    discoveryEnabled: true, instances: [{ id: 'named', provider: 'github', enabled: true }],
+    githubUpdates: [{
+      package: 'demo', stable: '1.1.0', overall: '2.0.0-beta', repositoryId: 1n, repository: 'org/demo0',
+      checkedEpoch: BigInt(Math.floor(Date.now() / 1000)), incomplete: true,
+    }],
+  })
+  catalog.value = settings
+  await nextTick()
+  tab.value = 'Marketplace'
+  await nextTick()
+  tab.value = 'Installed'
+  rows.value = [...rows.value]
+  await nextTick()
+  expect(fetch).not.toHaveBeenCalled()
+  const [first, named] = rows.value
+  if (!first || !named) throw new Error('Missing installed GitHub fixtures')
+  expect(evidence(first).reasons).toBe('1.1.0 available')
+  expect(evidence(first).warning).toContain('Incomplete · Last checked')
+  expect(evidence(named).warning).toBe('Not checked')
+  catalog.value = create(ListPluginSourcesResponseSchema, { ...settings, githubReleaseCredentialId: 'new' })
+  expect(evidence(first).reasons).toBe('')
+  catalog.value = settings
+  expect(evidence(first).reasons).toBe('1.1.0 available')
+  vi.advanceTimersByTime(48 * 3600_000)
+  expect(evidence(first).warning).toBe('Not checked')
+})
+
 it('offers only newer node releases in SemVer order and marks prereleases for explicit selection', () => {
   const targets = upgradeTargets(upload('1.9.0'), [
     upload('1.10.0'), upload('1.9.0+build'), upload('1.8.0'), upload('2.0.0-rc.3'), upload('2.0.0-rc.11'),

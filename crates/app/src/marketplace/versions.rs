@@ -1,5 +1,5 @@
 //! Only the built-in anonymous Versions browser may reuse a snapshot.
-//! Preview always resolves the selected tag independently in github_download.
+//! Preview always resolves the selected tag independently in download.
 use super::{
     BUDGET, GithubAuth, Listing, Release, catalog, metadata, page, public_enabled, resolve,
 };
@@ -10,13 +10,40 @@ use std::{
     sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
 };
+use wormation_db::marketplace::topics::{self, Summary};
 
 pub(super) struct Catalog {
+    pub id: u64,
+    pub checked: i64,
     pub items: Vec<Release>,
     pub warnings: Vec<String>,
 }
 
 impl Catalog {
+    fn summary(&self, repo: &str) -> Summary {
+        let highest = |stable: bool| {
+            self.items
+                .iter()
+                .filter(|r| !stable || !r.prerelease)
+                .filter_map(|r| super::version(&r.tag))
+                .max()
+                .map(|v| v.to_string())
+                .unwrap_or_default()
+        };
+        Summary {
+            repository_id: self.id,
+            repository: repo.to_owned(),
+            package: self
+                .items
+                .first()
+                .map(|r| r.package.clone())
+                .unwrap_or_default(),
+            stable: highest(true),
+            overall: highest(false),
+            checked_epoch: self.checked,
+            incomplete: !self.warnings.is_empty(),
+        }
+    }
     fn apply_tags(&mut self, data: &Value) {
         // GitHub's list-tags endpoint returns the commit for each tag.
         let commits: HashMap<_, _> = data
@@ -95,18 +122,41 @@ pub async fn releases(
     include: bool,
     index: u32,
     allow_cached: bool,
-) -> Result<Listing> {
+    auth: GithubAuth<'_>,
+) -> Result<(Listing, Summary)> {
     ensure!(public_enabled(), "Public plugin discovery is disabled");
-    let slot = slot(repo, id);
     let mut budget = BUDGET;
+    if auth.auth.is_some() || id == 0 {
+        let mut data = catalog(repo, id, &mut budget, auth).await?;
+        let listing = data.list(repo, include, index, &mut budget, auth).await?;
+        let summary = data.summary(repo);
+        if auth.auth.is_none() {
+            topics::record(auth.pool, &summary).await?;
+            // A direct lookup resolved the ID live. Keep subsequent pagination
+            // and prerelease toggles on that snapshot instead of an older one.
+            let slot = slot(repo, data.id);
+            if let Ok(mut snapshot) = slot.try_lock()
+                && snapshot
+                    .as_ref()
+                    .is_none_or(|(_, old)| old.checked <= data.checked)
+            {
+                *snapshot = Some((Instant::now(), data));
+            }
+        }
+        return Ok((listing, summary));
+    }
+    let slot = slot(repo, id);
     let mut snapshot = slot.lock().await;
     let data = cached(
         &mut snapshot,
         allow_cached,
-        catalog(repo, id, &mut budget, None),
+        catalog(repo, id, &mut budget, auth),
     )
     .await?;
-    data.list(repo, include, index, &mut budget, None).await
+    let listing = data.list(repo, include, index, &mut budget, auth).await?;
+    let summary = data.summary(repo);
+    topics::record(auth.pool, &summary).await?;
+    Ok((listing, summary))
 }
 
 async fn cached(
@@ -155,6 +205,8 @@ mod tests {
             );
         }
         let mut data = Catalog {
+            id: 1,
+            checked: 1,
             items,
             warnings: vec![],
         };
@@ -166,6 +218,11 @@ mod tests {
             .await
             .unwrap();
         let fail = || async { anyhow::bail!("offline") };
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://localhost")
+            .unwrap();
+        let auth = super::super::Github::new(&pool, false);
+        assert_eq!(snapshot.as_ref().unwrap().1.summary(repo).stable, "1.0.20");
         for (include, index, expected) in [
             (false, 0, "v1.0.20"),
             (true, 0, "v1.0.21"),
@@ -174,7 +231,7 @@ mod tests {
             let data = cached(&mut snapshot, true, fail()).await.unwrap();
             let mut budget = 0;
             let listing = data
-                .list(repo, include, index, &mut budget, None)
+                .list(repo, include, index, &mut budget, &auth)
                 .await
                 .unwrap();
             assert_eq!(listing.releases[0].tag, expected);
@@ -186,6 +243,8 @@ mod tests {
         snapshot = Some((
             Instant::now(),
             Catalog {
+                id: 1,
+                checked: 1,
                 items: vec![],
                 warnings: vec![],
             },

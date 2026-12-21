@@ -11,6 +11,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Log v3 shows conditional messages, match counts and links to individual
   items in Debug and execution history. Read retained messages over MCP
   with `list_run_logs` or try a sample with `preview_log`.
+- Browse public Marketplace plugins from a deployment-local GitHub topic cache,
+  open `owner/repository` directly and optionally authenticate public releases
+  and downloads separately from Search. Workers reserve the last ten GitHub
+  Core requests for Preview.
+
+### Changed
+
+- Installed shows dated GitHub update evidence without making background
+  GitHub requests. Choose **Check for updates** for a fresh listing.
 
 ## [0.53.0] - 2026-12-21
 

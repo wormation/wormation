@@ -6,13 +6,14 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{
-    net::IpAddr,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use std::{net::IpAddr, time::Duration};
+use wormation_db::{PgPool, marketplace::github};
 
+pub mod browse;
 pub mod discovery;
 pub mod forge;
+#[cfg(test)]
+mod github_tests;
 mod versions;
 
 pub const BUNDLE: usize = 33 * 1024 * 1024;
@@ -212,26 +213,72 @@ pub struct Search {
     pub more: bool,
 }
 
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
+/// One worker operation. A credential increases quota; only named instances
+/// can opt into private repository visibility.
+pub struct Github<'a> {
+    pool: &'a PgPool,
+    auth: Option<(
+        wormation_db::Uuid,
+        wormation_db::Uuid,
+        &'a reqwest::header::HeaderValue,
+    )>,
+    private: bool,
+    preview: bool,
+    quota: std::sync::Mutex<Option<github::Quota>>,
+    #[cfg(test)]
+    mock: Option<String>,
 }
-
-fn retry(headers: &reqwest::header::HeaderMap, time: u64) -> u64 {
-    let number = |key: &str| headers.get(key)?.to_str().ok()?.parse::<u64>().ok();
-    number("retry-after")
-        .map(|seconds| time.saturating_add(seconds))
-        .or_else(|| number("x-ratelimit-reset"))
-        .filter(|t| *t > time)
-        .unwrap_or(time + 60)
+type GithubAuth<'a> = &'a Github<'a>;
+impl<'a> Github<'a> {
+    pub fn new(pool: &'a PgPool, preview: bool) -> Self {
+        Self {
+            pool,
+            auth: None,
+            private: false,
+            preview,
+            quota: Default::default(),
+            #[cfg(test)]
+            mock: None,
+        }
+    }
+    pub fn quota(&self) -> Option<github::Quota> {
+        *self.quota.lock().unwrap()
+    }
+    async fn get(&self, url: Url) -> Result<reqwest::RequestBuilder> {
+        #[cfg(test)]
+        if let Some(mock) = &self.mock {
+            let http = Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()?;
+            return Ok(http.get(url.as_str().replacen(
+                &url.origin().ascii_serialization(),
+                mock,
+                1,
+            )));
+        }
+        Ok(client(&url, false).await?.get(url))
+    }
 }
+#[derive(Debug)]
+pub struct PreviewReserve {
+    pub seconds: u32,
+    pub quota: Option<github::Quota>,
+}
+impl std::fmt::Display for PreviewReserve {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Remaining GitHub requests reserved for Preview")
+    }
+}
+impl std::error::Error for PreviewReserve {}
 
-type GithubAuth<'a> = Option<&'a reqwest::header::HeaderValue>;
 async fn request(url: Url, asset: bool, auth: GithubAuth<'_>) -> Result<Response> {
     ensure!(public_enabled(), "Public plugin discovery is disabled");
-    let mut request = client(&url, false).await?.get(url).header(
+    ensure!(
+        url.origin().ascii_serialization() == API,
+        "invalid GitHub origin"
+    );
+    let mut request = auth.get(url).await?.header(
         "Accept",
         if asset {
             "application/octet-stream"
@@ -239,30 +286,31 @@ async fn request(url: Url, asset: bool, auth: GithubAuth<'_>) -> Result<Response
             "application/vnd.github+json"
         },
     );
-    if let Some(header) = auth {
+    if let Some((_, _, header)) = auth.auth {
         request = request.header(reqwest::header::AUTHORIZATION, header.clone());
     }
-    let response = request.send().await?;
-    if response.status().as_u16() == 401 {
-        bail!("forge auth")
-    }
-    if matches!(response.status().as_u16(), 403 | 429) {
-        if response.status().as_u16() == 403
-            && !response.headers().contains_key("retry-after")
-            && response
-                .headers()
-                .get("x-ratelimit-remaining")
-                .is_none_or(|v| v != "0")
-        {
-            bail!("forge permission")
+    let scope = auth.auth.map(|(tenant, id, _)| (tenant, id));
+    let ticket = match github::reserve_core(auth.pool, scope, auth.preview).await? {
+        Ok(ticket) => ticket,
+        Err(e) if e.preview_reserve => {
+            return Err(PreviewReserve {
+                seconds: e.seconds,
+                quota: auth.quota(),
+            }
+            .into());
         }
-        let time = now();
-        let until = retry(response.headers(), time);
-        return Err(discovery::Limit {
-            seconds: (until - time).min(u64::from(u32::MAX)) as u32,
-            quota: None,
+        Err(e) => {
+            return Err(discovery::Limit {
+                seconds: e.seconds,
+                quota: auth.quota(),
+            }
+            .into());
         }
-        .into());
+    };
+    let (response, quota) =
+        discovery::send_reserved(auth.pool, request, scope, ticket, true).await?;
+    if quota.is_some() {
+        *auth.quota.lock().unwrap() = quota;
     }
     Ok(response)
 }
@@ -305,12 +353,21 @@ pub fn terms(query: &str, page: u32) -> Result<String> {
 }
 
 fn search_results(body: &Value, more: bool, page: u32, allow_private: bool) -> Result<Search> {
+    parse_search(body, more, page, allow_private, 20)
+}
+fn parse_search(
+    body: &Value,
+    more: bool,
+    page: u32,
+    allow_private: bool,
+    size: usize,
+) -> Result<Search> {
     let repos = body["items"]
         .as_array()
         .context("Unavailable search results")?
         .iter()
         .filter(|v| eligible(v, allow_private))
-        .take(20)
+        .take(size)
         .filter_map(|v| {
             Some((
                 v["id"].as_u64()?,
@@ -382,14 +439,17 @@ fn release(repo: &str, id: u64, data: &Value) -> Option<Release> {
     })
 }
 
-async fn verify_repo(repo: &str, id: u64, budget: &mut usize, auth: GithubAuth<'_>) -> Result<()> {
+async fn verify_repo(repo: &str, id: u64, budget: &mut usize, auth: GithubAuth<'_>) -> Result<u64> {
     ensure!(repo_name(repo), "Invalid repository");
     let (data, _) = metadata(&format!("repos/{repo}"), budget, auth).await?;
     ensure!(
-        eligible(&data, auth.is_some()) && data["id"] == id && data["full_name"] == repo,
+        eligible(&data, auth.private) && (id == 0 || data["id"] == id) && data["full_name"] == repo,
         "Repository changed or is no longer eligible"
     );
-    Ok(())
+    data["id"]
+        .as_u64()
+        .filter(|id| *id > 0 && *id <= i64::MAX as u64)
+        .context("Invalid repository identity")
 }
 
 async fn resolve(
@@ -419,25 +479,13 @@ async fn resolve(
 
 pub use versions::releases;
 
-async fn github_releases(
-    repo: &str,
-    id: u64,
-    include: bool,
-    index: u32,
-    auth: GithubAuth<'_>,
-) -> Result<Listing> {
-    let mut budget = BUDGET;
-    let mut catalog = catalog(repo, id, &mut budget, auth).await?;
-    catalog.list(repo, include, index, &mut budget, auth).await
-}
-
 async fn catalog(
     repo: &str,
     id: u64,
     budget: &mut usize,
     auth: GithubAuth<'_>,
 ) -> Result<versions::Catalog> {
-    verify_repo(repo, id, budget, auth).await?;
+    let id = verify_repo(repo, id, budget, auth).await?;
     let mut items = Vec::new();
     let mut warnings = Vec::new();
     for n in 1..=10 {
@@ -479,7 +527,12 @@ async fn catalog(
         items.clear();
     }
     warnings.truncate(20);
-    Ok(versions::Catalog { items, warnings })
+    Ok(versions::Catalog {
+        items,
+        warnings,
+        id,
+        checked: chrono::Utc::now().timestamp(),
+    })
 }
 
 fn approved(url: &Url) -> bool {
@@ -497,10 +550,11 @@ fn approved(url: &Url) -> bool {
         )
 }
 
-pub async fn download(selected: &Release) -> Result<Vec<u8>> {
-    github_download(selected, None).await
-}
-async fn github_download(selected: &Release, auth: GithubAuth<'_>) -> Result<Vec<u8>> {
+pub async fn download(selected: &Release, auth: GithubAuth<'_>) -> Result<Vec<u8>> {
+    ensure!(
+        selected.repository_id > 0 && auth.preview,
+        "Invalid preview"
+    );
     let mut budget = BUDGET;
     let repo = &selected.repository;
     verify_repo(repo, selected.repository_id, &mut budget, auth).await?;
@@ -538,7 +592,8 @@ async fn github_download(selected: &Release, auth: GithubAuth<'_>) -> Result<Vec
                 .to_str()?,
         )?;
         ensure!(approved(&url), "Unapproved asset redirect");
-        response = client(&url, false).await?.get(url).send().await?;
+        // A new request intentionally has no API headers or Core reservation.
+        response = auth.get(url).await?.send().await?;
     }
     let bytes = limited(response, selected.size, &mut budget).await?;
     verify_asset(selected, &bytes)?;
@@ -591,9 +646,6 @@ mod tests {
         assert_eq!(response.repos.len(), 1);
         assert!(response.partial && response.more);
         assert!(!search_results(&data, true, 49, false).unwrap().more);
-        let mut headers = reqwest::header::HeaderMap::new();
-        headers.insert("retry-after", "72".parse().unwrap());
-        assert_eq!(retry(&headers, 100), 172);
     }
 
     fn fixture(v: &str) -> Value {

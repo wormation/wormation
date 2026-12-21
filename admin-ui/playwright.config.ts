@@ -71,7 +71,7 @@ export default defineConfig({
       url: `${api}/readyz`,
       stdout: 'pipe',
     },
-    ...(process.env.E2E_OIDC_REPLICA
+    ...(process.env.E2E_OIDC_REPLICA || process.env.E2E_MARKETPLACE_REPLICA
       ? [
           {
             cwd: process.env.E2E_RUNTIME,
@@ -89,7 +89,11 @@ export default defineConfig({
                 : []),
               'WORMATION_OIDC_PRIVATE_ORIGINS=http://127.0.0.1:18382',
               'WORMATION_OIDC_KEY_FILE="$E2E_RUNTIME/oidc.key"',
-              '"$E2E_SERVER" serve',
+              ...(process.env.E2E_MARKETPLACE_REPLICA ? [
+                `WORMATION_CREDENTIALS_PUBLIC_KEY=${credentialPublicKey}`,
+                `WORMATION_CREDENTIALS_PRIVATE_KEY=${credentialPrivateKey}`,
+                '"$E2E_SERVER" all',
+              ] : ['"$E2E_SERVER" serve']),
             ].join(' '),
             url: 'http://127.0.0.1:18383/readyz',
           },

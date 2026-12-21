@@ -4,6 +4,48 @@ use crate::{PgPool, Result, Uuid, team};
 use serde::{Deserialize, Serialize};
 use sqlx::types::Json;
 
+pub async fn releases(pool: &PgPool, tenant: Uuid) -> Result<(Option<Uuid>, i64)> {
+    Ok(sqlx::query_as("SELECT release_credential_id,release_revision FROM github_search_settings WHERE tenant_id=$1")
+       .bind(tenant).fetch_optional(pool).await?.unwrap_or_default())
+}
+
+pub async fn bind_releases(
+    pool: &PgPool,
+    tenant: Uuid,
+    actor: Uuid,
+    credential: Option<Uuid>,
+    expected: i64,
+) -> Result<Option<i64>> {
+    let mut tx = pool.begin().await?;
+    // Same lock as enqueue and install: invalidate outstanding reviews atomically.
+    sqlx::query("SELECT id FROM tenants WHERE id=$1 FOR NO KEY UPDATE")
+        .bind(tenant)
+        .execute(&mut *tx)
+        .await?;
+    let revision:Option<i64>=sqlx::query_scalar("INSERT INTO github_search_settings(tenant_id,revision,release_credential_id,release_revision)
+        SELECT $1,0,$2,$3::bigint+1 WHERE $3=coalesce((SELECT release_revision FROM github_search_settings WHERE tenant_id=$1),0)
+        AND ($2::uuid IS NULL OR EXISTS (SELECT FROM credentials WHERE tenant_id=$1 AND id=$2 AND type='githubApi'
+              AND rtrim(public_meta->>'baseUrl','/')='https://api.github.com' FOR SHARE))
+        ON CONFLICT(tenant_id) DO UPDATE SET release_credential_id=excluded.release_credential_id,release_revision=excluded.release_revision
+        WHERE github_search_settings.release_revision=$3
+        RETURNING release_revision").bind(tenant).bind(credential).bind(expected).fetch_optional(&mut *tx).await?;
+    if let Some(revision) = revision {
+        sqlx::query("DELETE FROM plugin_fetches WHERE tenant_id=$1 AND source_id IS NULL AND instance_id IS NULL AND (request ? 'Github' OR request ? 'Preview')")
+            .bind(tenant).execute(&mut *tx).await?;
+        team::audit(
+            &mut *tx,
+            tenant,
+            Some(actor),
+            "plugin.github_releases.save",
+            credential,
+            &serde_json::json!({"revision":revision}),
+        )
+        .await?;
+        tx.commit().await?;
+    }
+    Ok(revision)
+}
+
 pub async fn binding(pool: &PgPool, tenant: Uuid) -> Result<(Option<Uuid>, i64)> {
     Ok(sqlx::query_as(
         "SELECT credential_id,revision FROM github_search_settings WHERE tenant_id=$1",
@@ -58,6 +100,8 @@ struct Budget {
     remaining: Option<u32>,
     reset: i64,
     sequence: u64,
+    secondary_until: i64,
+    pending: Vec<(u64, i64)>,
 }
 
 #[derive(Default, Clone, Copy, Debug, Serialize, Deserialize)]
@@ -81,10 +125,18 @@ pub struct Feedback {
 
 impl Budget {
     fn reserve(&mut self, now: i64, capacity: usize) -> std::result::Result<Ticket, u32> {
-        self.attempts.retain(|t| *t + 60000 > now);
-        let mut until = self.until.max(self.probe);
+        self.reserve_window(now, capacity, 60000)
+    }
+    fn reserve_window(
+        &mut self,
+        now: i64,
+        capacity: usize,
+        window: i64,
+    ) -> std::result::Result<Ticket, u32> {
+        self.attempts.retain(|t| *t + window > now);
+        let mut until = self.until.max(self.probe).max(self.secondary_until);
         if self.attempts.len() >= capacity {
-            until = until.max(self.attempts[0] + 60000);
+            until = until.max(self.attempts[self.attempts.len() - capacity] + window);
         }
         if self.reset <= now {
             self.remaining = None;
@@ -102,6 +154,10 @@ impl Budget {
             *left -= 1;
         }
         self.sequence += 1;
+        // HTTP calls time out after 40 seconds. An abandoned ticket still
+        // counts against the rolling limit but cannot stay in flight forever.
+        self.pending.retain(|(_, started)| *started + 60000 > now);
+        self.pending.push((self.sequence, now));
         self.attempts.push(now);
         Ok(Ticket {
             sequence: self.sequence,
@@ -110,6 +166,8 @@ impl Budget {
     }
 
     fn observe(&mut self, now: i64, ticket: Ticket, f: Feedback) -> u32 {
+        self.pending
+            .retain(|(id, started)| *id != ticket.sequence && *started + 60000 > now);
         let reset = f
             .quota
             .reset_epoch
@@ -119,7 +177,15 @@ impl Budget {
         if let Some(left) = f.quota.remaining
             && (f.success || f.throttled)
         {
-            let left = left.saturating_sub((self.sequence - ticket.sequence) as u32);
+            let earlier = self
+                .pending
+                .iter()
+                .filter(|(id, _)| *id < ticket.sequence)
+                .count();
+            let left = left
+                .min(f.quota.limit.unwrap_or(u32::MAX))
+                .saturating_sub(self.sequence.saturating_sub(ticket.sequence) as u32)
+                .saturating_sub(earlier as u32);
             self.remaining = Some(
                 self.remaining
                     .filter(|_| self.reset > now)
@@ -165,18 +231,22 @@ fn seconds(ms: i64) -> u32 {
 async fn update<T>(
     pool: &PgPool,
     scope: Scope,
+    core: bool,
     apply: impl FnOnce(&mut Budget, i64) -> T,
 ) -> Result<T> {
     let mut tx = pool.begin().await?;
     let Json(mut state): Json<Budget> = if let Some((tenant, id)) = scope {
         sqlx::query("INSERT INTO github_search_budgets(tenant_id,credential_id) VALUES($1,$2) ON CONFLICT DO NOTHING")
             .bind(tenant).bind(id).execute(&mut *tx).await?;
-        sqlx::query_scalar("SELECT state FROM github_search_budgets WHERE tenant_id=$1 AND credential_id=$2 FOR UPDATE")
-            .bind(tenant).bind(id).fetch_one(&mut *tx).await?
+        sqlx::query_scalar("SELECT CASE WHEN $3 THEN core ELSE state END FROM github_search_budgets WHERE tenant_id=$1 AND credential_id=$2 FOR UPDATE")
+             .bind(tenant).bind(id).bind(core).fetch_one(&mut *tx).await?
     } else {
-        sqlx::query_scalar("SELECT state FROM github_anonymous_budget FOR UPDATE")
-            .fetch_one(&mut *tx)
-            .await?
+        sqlx::query_scalar(
+            "SELECT CASE WHEN $1 THEN core ELSE state END FROM github_anonymous_budget FOR UPDATE",
+        )
+        .bind(core)
+        .fetch_one(&mut *tx)
+        .await?
     };
     let now =
         sqlx::query_scalar("SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint")
@@ -185,16 +255,18 @@ async fn update<T>(
     let result = apply(&mut state, now);
     if let Some((tenant, id)) = scope {
         sqlx::query(
-            "UPDATE github_search_budgets SET state=$3 WHERE tenant_id=$1 AND credential_id=$2",
+            "UPDATE github_search_budgets SET state=CASE WHEN $4 THEN state ELSE $3 END, core=CASE WHEN $4 THEN $3 ELSE core END WHERE tenant_id=$1 AND credential_id=$2",
         )
         .bind(tenant)
         .bind(id)
         .bind(Json(state))
+        .bind(core)
         .execute(&mut *tx)
         .await?;
     } else {
-        sqlx::query("UPDATE github_anonymous_budget SET state=$1")
+        sqlx::query("UPDATE github_anonymous_budget SET state=CASE WHEN $2 THEN state ELSE $1 END, core=CASE WHEN $2 THEN $1 ELSE core END")
             .bind(Json(state))
+            .bind(core)
             .execute(&mut *tx)
             .await?;
     }
@@ -202,18 +274,111 @@ async fn update<T>(
     Ok(result)
 }
 pub async fn reserve(pool: &PgPool, scope: Scope) -> Result<std::result::Result<Ticket, u32>> {
-    update(pool, scope, |b, t| {
+    update(pool, scope, false, |b, t| {
         b.reserve(t, if scope.is_some() { 30 } else { 10 })
     })
     .await
 }
 pub async fn observe(pool: &PgPool, scope: Scope, ticket: Ticket, f: Feedback) -> Result<u32> {
-    update(pool, scope, |b, t| b.observe(t, ticket, f)).await
+    update(pool, scope, false, |b, t| b.observe(t, ticket, f)).await
+}
+
+#[derive(Debug)]
+pub struct CoreLimit {
+    pub seconds: u32,
+    pub preview_reserve: bool,
+}
+
+impl Budget {
+    fn core(
+        &mut self,
+        now: i64,
+        capacity: usize,
+        preview: bool,
+    ) -> std::result::Result<Ticket, CoreLimit> {
+        const HOUR: i64 = 3_600_000;
+        self.attempts.retain(|t| *t + HOUR > now);
+        let mut until = 0;
+        if !preview && self.attempts.len() >= capacity - 10 {
+            until = self.attempts[self.attempts.len() - (capacity - 10)] + HOUR;
+        }
+        let remaining = self.remaining.filter(|_| self.reset > now);
+        if !preview && remaining.is_some_and(|n| n <= 10) {
+            until = until.max(self.reset);
+        }
+        if until > now
+            && self.until.max(self.probe).max(self.secondary_until) <= now
+            && remaining != Some(0)
+            && self.attempts.len() < capacity
+        {
+            return Err(CoreLimit {
+                seconds: seconds(until - now),
+                preview_reserve: true,
+            });
+        }
+        self.reserve_window(now, capacity, HOUR)
+            .map_err(|seconds| CoreLimit {
+                seconds,
+                preview_reserve: false,
+            })
+    }
+}
+
+pub async fn reserve_core(
+    pool: &PgPool,
+    scope: Scope,
+    preview: bool,
+) -> Result<std::result::Result<Ticket, CoreLimit>> {
+    update(pool, scope, true, |b, t| {
+        b.core(t, if scope.is_some() { 5000 } else { 60 }, preview)
+    })
+    .await
+}
+pub async fn observe_core(pool: &PgPool, scope: Scope, ticket: Ticket, f: Feedback) -> Result<u32> {
+    update(pool, scope, true, |b, t| b.observe(t, ticket, f)).await
+}
+/// An explicit secondary limit can cover the other resource as well.
+pub async fn pause_other(pool: &PgPool, scope: Scope, core: bool, delay: u32) -> Result<()> {
+    update(pool, scope, !core, |b, t| {
+        b.secondary_until = b.secondary_until.max(t + i64::from(delay) * 1000)
+    })
+    .await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pending_earlier_request_also_consumes_headroom() {
+        let mut b = Budget::default();
+        let a = b.core(1, 60, false).unwrap();
+        let z = b.core(2, 60, false).unwrap();
+        let mut f = response(Some(11), false);
+        f.quota.limit = Some(60);
+        b.observe(3, z, f);
+        assert!(b.core(4, 60, false).unwrap_err().preview_reserve);
+        b.observe(5, a, response(Some(0), false));
+        assert!(b.core(6, 60, true).is_err());
+    }
+    #[test]
+    fn preview_headroom_and_rolling_hour() {
+        let mut b = Budget::default();
+        for _ in 0..50 {
+            b.core(0, 60, false).unwrap();
+        }
+        assert!(b.core(1, 60, false).unwrap_err().preview_reserve);
+        for _ in 0..10 {
+            b.core(1, 60, true).unwrap();
+        }
+        assert_eq!(b.core(2, 60, true).unwrap_err().seconds, 3600);
+        b.core(3_600_000, 60, false).unwrap();
+        let first = b.core(3_600_001, 60, false).unwrap();
+        let mut f = response(Some(8), false);
+        f.quota.reset_epoch = Some(3650);
+        b.observe(3_600_002, first, f);
+        assert!(b.core(3_600_003, 60, false).unwrap_err().preview_reserve);
+        b.core(3_600_004, 60, true).unwrap();
+    }
     fn response(left: Option<u32>, throttled: bool) -> Feedback {
         Feedback {
             success: !throttled,

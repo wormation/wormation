@@ -462,7 +462,7 @@ pub async fn delete(pool: &PgPool, address: Address, force: bool) -> Result<Dele
         return Ok(Delete::NotFound);
     }
     if sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS(SELECT FROM github_search_settings WHERE tenant_id=$1 AND credential_id=$2)
+        "SELECT EXISTS(SELECT FROM github_search_settings WHERE tenant_id=$1 AND $2 IN (credential_id,release_credential_id))
             OR EXISTS(SELECT FROM plugin_http_bindings WHERE tenant_id=$1 AND state <> 'retired'
                          AND $2 IN (auth,source,destination))",
     )

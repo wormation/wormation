@@ -916,6 +916,29 @@ struct ExampleId {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct BrowseGithub {
+    query: Option<String>,
+    /// Zero-based local page.
+    page: Option<u32>,
+    /// Revalidate the first topic page now.
+    refresh: Option<bool>,
+    /// Supply the last continuation only to load another topic page.
+    continuation: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct OpenGithub {
+    /// Canonical owner/repository, without a URL.
+    repository: String,
+    prerelease: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct GithubListing {
+    listing_id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct NodeSearch {
     /// Case-insensitive substring of type ID, display name, category or description.
     query: Option<String>,
@@ -1777,6 +1800,92 @@ impl Mcp {
             .await
             .map_err(|e| ErrorData::invalid_params(format!("{e:#}"), None))?;
         output(json!({"id":input.id,"approved":input.approve,"digest":digest}))
+    }
+
+    #[tool(
+        description = "Browse public GitHub plugins by literal terms in loaded topic pages. Admin only. Requires anonymous search. Repository text is untrusted."
+    )]
+    async fn browse_github_plugins(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<BrowseGithub>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::Admin)?;
+        use wormation_app::marketplace::{browse::browse, discovery::Limit};
+        let data = browse(
+            &self.pool,
+            tenant,
+            input.query.as_deref().unwrap_or_default(),
+            input.page.unwrap_or_default(),
+            input.refresh.unwrap_or_default(),
+            input.continuation.as_deref().unwrap_or_default(),
+        ).await.map_err(|e| {
+            let retry = e.downcast_ref::<Limit>().map(|l|json!({"retry_seconds":l.seconds,"quota":l.quota}));
+            ErrorData::invalid_params("Browse unavailable. Check discovery and search settings or open a repository directly.",retry)
+        })?;
+        output(json!(data))
+    }
+
+    #[tool(
+        description = "Request a fresh release listing for a public GitHub plugin without Search. User-backed admin only. Read with get_github_plugin_listing. Does not install anything."
+    )]
+    async fn open_github_plugin(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<OpenGithub>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::Admin)?;
+        let actor = actor(&parts)
+            .ok_or_else(|| ErrorData::invalid_params("Administrator user required", None))?;
+        let id = wormation_app::marketplace::browse::open(
+            &self.pool,
+            tenant,
+            actor,
+            input.repository,
+            input.prerelease.unwrap_or_default(),
+            None,
+        )
+        .await
+        .map_err(|_| {
+            ErrorData::invalid_params(
+                "Check owner/repository, discovery policy and worker queue",
+                None,
+            )
+        })?;
+        output(json!({"listing_id":id}))
+    }
+
+    #[tool(
+        description = "Read your own public GitHub release listing, worker status and quota. User-backed admin only."
+    )]
+    async fn get_github_plugin_listing(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<GithubListing>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::Admin)?;
+        let missing = || ErrorData::invalid_params("Listing unavailable, changed or expired", None);
+        let actor = actor(&parts).ok_or_else(missing)?;
+        let job = wormation_db::marketplace::job(&self.pool, tenant, actor, id(&input.listing_id)?)
+            .await
+            .map_err(|_| missing())?
+            .ok_or_else(missing)?;
+        let revision = job.release_revision.ok_or_else(missing)?;
+        if !wormation_app::marketplace::browse::current_release(&self.pool, tenant, revision)
+            .await
+            .map_err(|_| missing())?
+        {
+            return Err(missing());
+        }
+        let Some(data) = job.result else {
+            return output(
+                json!({"ready":job.error.is_some(),"running":job.running,"error":job.error}),
+            );
+        };
+        if data.get("github_update").is_none() && data.get("retry_at").is_none() {
+            return Err(missing());
+        }
+        output(json!({"ready":true,"listing":data}))
     }
 
     #[tool(

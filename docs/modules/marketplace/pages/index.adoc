@@ -73,7 +73,8 @@ sequenceDiagram
   participant W as Wormation workers
   API->>Dev: Announces an API change
   Dev->>MP: Publishes plugin v1.5.0
-  MP-->>Admin: Outdated marks the installed version
+  Admin->>MP: Check for updates
+  MP-->>Admin: v1.5.0 available for review
   Note over Admin: Preview the hashes, signature<br/>and permissions
   Admin->>W: Install and enable v1.5.0
   Note over W: Servers and workers keep running.<br/>No platform redeployment is needed.

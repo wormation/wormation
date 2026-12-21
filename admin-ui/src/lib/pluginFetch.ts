@@ -23,10 +23,11 @@ export function originTarget(origin: PluginOrigin, instances: MarketplaceInstanc
 }
 
 export async function pollPlugin(target: Target, page: number, prerelease: boolean, signal: AbortSignal,
-  current: () => boolean, progress?: (data: GetPluginFetchResponse) => void, allowCachedVersions = false) {
+  current: () => boolean, progress?: (data: GetPluginFetchResponse) => void, allowCachedVersions = false,
+  expectedReleaseRevision?: bigint) {
   const preview = target.case === 'preview'
   const timeoutMs = preview ? 900_000 : 100_000
-  const { id } = await pluginClient.fetchPlugin({ target, page, prerelease, allowCachedVersions }, { signal, timeoutMs })
+  const { id } = await pluginClient.fetchPlugin({ target, page, prerelease, allowCachedVersions, expectedReleaseRevision }, { signal, timeoutMs })
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
     const slow = preview && Date.now() - start >= 15_000

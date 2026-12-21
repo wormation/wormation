@@ -23,6 +23,8 @@ service PluginService {
   rpc SaveMarketplaceInstance(SaveMarketplaceInstanceRequest) returns (SaveMarketplaceInstanceResponse);
   rpc RemoveMarketplaceInstance(RemoveMarketplaceInstanceRequest) returns (RemoveMarketplaceInstanceResponse);
   rpc SearchPlugins(SearchPluginsRequest) returns (SearchPluginsResponse);
+  rpc BrowseGithub(BrowseGithubRequest) returns (BrowseGithubResponse);
+  rpc SetGithubReleases(SetGithubReleasesRequest) returns (SetGithubReleasesResponse);
   rpc SetGithubSearch(SetGithubSearchRequest) returns (SetGithubSearchResponse);
   rpc ListPluginSources(ListPluginSourcesRequest) returns (ListPluginSourcesResponse);
   rpc SavePluginSource(SavePluginSourceRequest) returns (SavePluginSourceResponse);
@@ -320,6 +322,33 @@ message MarketplaceQuery {
   }
 }
 message SearchPluginsRequest { string query = 1; uint32 page = 2; }
+message BrowseGithubRequest {
+  string query = 1;
+  uint32 page = 2;
+  bool refresh = 3;
+  // Pass the current continuation only for an explicit Load more action.
+  string continuation = 4;
+}
+message BrowseGithubResponse {
+  SearchPluginsResponse results = 1;
+  uint32 loaded = 2;
+  uint32 age_seconds = 3;
+  string continuation = 4;
+}
+message SetGithubReleasesRequest {
+  string credential_id = 1;
+  int64 expected_revision = 2;
+}
+message SetGithubReleasesResponse { int64 revision = 1; }
+message GithubUpdate {
+  uint64 repository_id = 1;
+  string repository = 2;
+  string package = 3;
+  string stable = 4;
+  string overall = 5;
+  int64 checked_epoch = 6;
+  bool incomplete = 7;
+}
 message PluginRepository {
   uint64 id = 1;
   string name = 2;
@@ -363,6 +392,10 @@ message ListPluginSourcesResponse {
   repeated MarketplaceInstance instances = 3;
   string github_credential_id = 4;
   int64 github_revision = 5;
+  string github_release_credential_id = 6;
+  int64 github_release_revision = 7;
+  repeated GithubUpdate github_updates = 8;
+  bool github_browse_enabled = 9;
 }
 message SavePluginSourceRequest { PluginSource source = 1; }
 message SavePluginSourceResponse { string id = 1; }
@@ -378,11 +411,13 @@ message FetchPluginRequest {
     MarketplaceInstance test_instance = 7;
     MarketplaceQuery marketplace = 8;
     PublicGithubSearch public_github = 9;
+    string open_github_repository = 11;
   }
   bool prerelease = 5;
   uint32 page = 6;
   // Only for browsing built-in public GitHub versions.
   bool allow_cached_versions = 10;
+  optional int64 expected_release_revision = 12;
 }
 message FetchPluginResponse { string id = 1; }
 message GetPluginFetchRequest { string id = 1; }
@@ -414,6 +449,15 @@ message GetPluginFetchResponse {
   SearchPluginsResponse search = 11;
   optional uint32 retry_seconds = 12;
   SearchQuota quota = 13;
+  PluginRepository github_repository = 14;
+  GithubUpdate github_update = 15;
+  GithubLimitReason limit_reason = 16;
+}
+enum GithubLimitReason {
+  GITHUB_LIMIT_REASON_UNSPECIFIED = 0;
+  GITHUB_LIMIT_REASON_SEARCH = 1;
+  GITHUB_LIMIT_REASON_CORE = 2;
+  GITHUB_LIMIT_REASON_PREVIEW_RESERVE = 3;
 }
 message InstallPluginRequest {
   string preview_id = 1;
