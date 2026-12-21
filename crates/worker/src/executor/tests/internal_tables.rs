@@ -274,6 +274,9 @@ async fn contact_fields_round_trip_and_unique_batch_failure(pool: PgPool) {
         (Kind::ExternalId, "00001"),
         (Kind::Uuid, "01603e0b-9b6a-4b6a-a3ad-e01b551cecd8"),
         (Kind::IpAddress, "2001:db8::1"),
+        (Kind::Decimal, "123456789012345.6789"),
+        (Kind::Percentage, "-12.500000"),
+        (Kind::Duration, "90061005"),
     ];
     for (kind, _) in fields {
         s = column(&pool, &s, &format!("{kind:?}"), kind, None).await;
@@ -297,6 +300,9 @@ async fn contact_fields_round_trip_and_unique_batch_failure(pool: PgPool) {
         values[col.id.to_string()] = json!(value);
     }
     values[s.columns[1].id.to_string()] = json!("{{ $json.email }}");
+    for (col, key) in s.columns[6..].iter().zip(["quantity", "rate", "ms"]) {
+        values[col.id.to_string()] = json!(format!("{{{{ $json.{key} }}}}"));
+    }
     let graph = FlowDefinition {
         nodes: vec![
             node("start", "trigger.start", json!({})),
@@ -336,13 +342,18 @@ async fn contact_fields_round_trip_and_unique_batch_failure(pool: PgPool) {
                 .unwrap(),
         )
     };
-    let (result, rows) = run(json!({"email":fields[1].1})).await;
+    let input =
+        |email: &str| json!({"email":email,"quantity":fields[6].1,"rate":"-12.5","ms":"090061005"});
+    let (result, rows) = run(input(fields[1].1)).await;
     assert_eq!(result, Outcome::Succeeded);
     for (col, (_, value)) in s.columns.iter().zip(fields) {
         assert_eq!(rows[0][&col.key], value);
     }
-    let (result, rows) =
-        run(json!([{"email":"new@example.org"},{"email":"user+TAG@example.org"}])).await;
+    let (result, rows) = run(json!([
+        input("new@example.org"),
+        input("user+TAG@example.org")
+    ]))
+    .await;
     assert!(matches!(result, Outcome::Failed(_)));
     assert!(rows.is_empty());
     assert_eq!(count(&pool, table).await, 1);

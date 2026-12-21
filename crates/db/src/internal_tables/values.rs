@@ -34,6 +34,9 @@ pub enum Kind {
     Uuid,
     ExternalId,
     IpAddress,
+    Decimal,
+    Percentage,
+    Duration,
 }
 
 impl Kind {
@@ -64,6 +67,9 @@ impl Kind {
                 | Self::Bigint
                 | Self::Float
                 | Self::Money
+                | Self::Decimal
+                | Self::Percentage
+                | Self::Duration
                 | Self::Date
                 | Self::Datetime
                 | Self::Timestamp
@@ -71,8 +77,20 @@ impl Kind {
         )
     }
 
-    pub(super) fn definition(self, length: Option<i32>, column: &str) -> String {
+    pub(super) fn definition(
+        self,
+        length: Option<i32>,
+        column: &str,
+        settings: Option<&FieldSettings>,
+    ) -> String {
         match self {
+            Self::Decimal => {
+                let Some(FieldSettings::Decimal { precision, scale }) = settings else {
+                    unreachable!("validated decimal settings")
+                };
+                format!("numeric({precision},{scale})")
+            }
+            Self::Duration => format!("bigint CHECK ({column} >= 0)"),
             Self::Url | Self::ExternalId => format!("text CHECK (octet_length({column}) <= 8192)"),
             Self::Varchar => format!("varchar({})", length.unwrap_or(255)),
             _ => self.cast().into(),
@@ -82,7 +100,9 @@ impl Kind {
     pub(super) fn cast(self) -> &'static str {
         match self {
             Self::Int | Self::Rating => "integer",
-            Self::Bigint => "bigint",
+            Self::Bigint | Self::Duration => "bigint",
+            Self::Decimal => "numeric",
+            Self::Percentage => "numeric(19,6)",
             Self::Float => "double precision",
             Self::Boolean => "boolean",
             Self::Varchar | Self::Text | Self::Color | Self::SingleSelect => "text",
@@ -100,7 +120,9 @@ impl Kind {
 
     pub(super) fn sql_value(self, identifier: &str) -> String {
         match self {
-            Self::Bigint | Self::Money => format!("{identifier}::text"),
+            Self::Bigint | Self::Money | Self::Decimal | Self::Percentage | Self::Duration => {
+                format!("{identifier}::text")
+            }
             Self::IpAddress => format!("host({identifier})"),
             Self::Timestamp => {
                 format!("to_jsonb({identifier} AT TIME ZONE 'UTC') #>> '{{}}' || 'Z'")
@@ -122,6 +144,31 @@ fn typed_value(column: &Column, input: &Value, filter: bool) -> Result<String> {
     let error = |reason: &str| Error::Invalid(format!("{}: {reason}", column.name));
     let string = || input.as_str().ok_or_else(|| error("expected a string"));
     match column.kind {
+        Kind::Decimal | Kind::Percentage => {
+            let (precision, scale) = if column.kind == Kind::Percentage {
+                (19, 6)
+            } else if let Some(FieldSettings::Decimal { precision, scale }) = &column.settings {
+                (*precision, *scale)
+            } else {
+                return Err(error("missing Decimal settings"));
+            };
+            fixed(string()?, precision, scale).ok_or_else(|| {
+                error(&format!(
+                    "expected a plain decimal string with at most {} whole and {scale} fractional digits",
+                    precision - scale
+                ))
+            })
+        }
+        Kind::Duration => {
+            let raw = string()?;
+            raw.parse::<i64>()
+                .ok()
+                .filter(|_| raw.bytes().all(|b| b.is_ascii_digit()))
+                .map(|n| n.to_string())
+                .ok_or_else(|| {
+                    error("expected whole milliseconds from 0 to 9223372036854775807 as a string")
+                })
+        }
         Kind::Url => {
             let raw = string()?;
             if raw.len() > 8192 {
@@ -302,6 +349,41 @@ fn typed_value(column: &Column, input: &Value, filter: bool) -> Result<String> {
             .map(|id| id.to_string())
             .map_err(|_| error("expected a linked row ID")),
     }
+}
+
+fn fixed(raw: &str, precision: i32, scale: i32) -> Option<String> {
+    if !(1..=38).contains(&precision) || !(0..=precision).contains(&scale) {
+        return None;
+    }
+    let unsigned = raw.strip_prefix('-').unwrap_or(raw);
+    let (whole, frac) = match unsigned.split_once('.') {
+        Some((_, "")) => return None,
+        Some(parts) => parts,
+        None => (unsigned, ""),
+    };
+    if whole.is_empty()
+        || !whole
+            .bytes()
+            .chain(frac.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let whole = whole.trim_start_matches('0');
+    if whole.len() > (precision - scale) as usize || frac.len() > scale as usize {
+        return None;
+    }
+    let mut value = String::new();
+    if raw.starts_with('-') && (!whole.is_empty() || frac.bytes().any(|b| b != b'0')) {
+        value.push('-');
+    }
+    value.push_str(if whole.is_empty() { "0" } else { whole });
+    if scale > 0 {
+        value.push('.');
+        value.push_str(frac);
+        value.extend(std::iter::repeat_n('0', scale as usize - frac.len()));
+    }
+    Some(value)
 }
 
 fn valid_domain(domain: &str) -> bool {

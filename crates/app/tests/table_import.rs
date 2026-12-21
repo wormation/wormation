@@ -100,6 +100,9 @@ async fn csv_contacts_preserve_spelling_and_reject_invalid_records(pool: PgPool)
         (Kind::ExternalId, "00001"),
         (Kind::Uuid, "01603e0b-9b6a-4b6a-a3ad-e01b551cecd8"),
         (Kind::IpAddress, "2001:db8::1"),
+        (Kind::Decimal, "123456789012345.6789"),
+        (Kind::Percentage, "-12.500000"),
+        (Kind::Duration, "90061005"),
     ];
     for (kind, _) in fields {
         let schema = update_schema(
@@ -128,16 +131,19 @@ async fn csv_contacts_preserve_spelling_and_reject_invalid_records(pool: PgPool)
         source.revision = schema.table.revision;
     }
     source.csv = format!(
-        "Address,Email,Phone,Code,Uuid,Ip\n{}\n",
+        "Address,Email,Phone,Code,Uuid,Ip,Decimal,Rate,Duration\n{}\n",
         fields.map(|(_, v)| v).join(",")
     );
     let valid = source.csv.clone();
-    source.csv.push_str("https://secret@host,,,,,\n");
+    source.csv.push_str("https://secret@host,,,,,,,,\n");
     let error = commit(&pool, TENANT, None, &source)
         .await
         .unwrap_err()
         .to_string();
     assert!(error.contains("Record 2") && !error.contains("secret"));
+    assert_eq!(counts(&pool, source.table).await, (0, 0));
+    source.csv = format!("{valid},,,,,,,,0.1\n");
+    assert!(commit(&pool, TENANT, None, &source).await.is_err());
     assert_eq!(counts(&pool, source.table).await, (0, 0));
     source.csv = valid;
     commit(&pool, TENANT, None, &source).await.unwrap();

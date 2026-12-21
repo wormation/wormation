@@ -3,7 +3,7 @@ import { computed } from 'vue'
 
 import { InternalRatingGlyph, type InternalColumnSpec } from '@/gen/wormation/v1/table_pb'
 import TableRatingMarks from '@/tables/TableRatingMarks.vue'
-import { checkboxIcon, controlValue, Kind, selectOptions } from '@/tables/values'
+import { checkboxIcon, controlValue, durationLabel, Kind, selectOptions } from '@/tables/values'
 
 const props = defineProps<{ spec?: InternalColumnSpec; encoded?: string; text: string }>()
 const presentation = computed(() => props.spec?.settings?.presentation)
@@ -60,6 +60,12 @@ const option = computed(() => props.spec?.kind === Kind.SINGLE_SELECT && props.e
       class="shrink-0 rounded-sm border px-1 text-[10px] text-muted-foreground"
     >Archived</span>
   </span>
+  <template v-else-if="encoded !== undefined && spec?.kind === Kind.PERCENTAGE">
+    {{ text }}%
+  </template>
+  <template v-else-if="encoded !== undefined && spec?.kind === Kind.DURATION">
+    {{ durationLabel(text) }}
+  </template>
   <template v-else>
     {{ text }}
   </template>

@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Tables** stores Decimal and Percentage as exact fixed-scale values and
+  Duration in whole milliseconds. Workflows read and write all three as strings.
+
 - **Tables** supports URL, Email, Phone number, UUID, External ID and IP
   address. Choose Standard or Unique indexes from a column menu. CSV preview
   checks unique columns before import. PostgreSQL 17 and 18 are supported.

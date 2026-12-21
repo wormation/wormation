@@ -15,9 +15,14 @@ import {
 import TableColorInput from '@/tables/TableColorInput.vue'
 import { Kind } from '@/tables/values'
 
-const props = defineProps<{ kind: Kind; lockedKeys: ReadonlySet<string>; disabled?: boolean }>()
+const props = defineProps<{ kind: Kind; lockedKeys: ReadonlySet<string>; disabled?: boolean; existing?: boolean }>()
 const model = defineModel<InternalFieldSettings | undefined>()
 const current = computed(() => model.value?.presentation)
+const decimal = computed(() => current.value?.case === 'decimal' ? current.value.value : undefined)
+function setDecimal(field: 'precision' | 'scale', input: string | number) {
+  const value = { precision: decimal.value?.precision ?? 19, scale: decimal.value?.scale ?? 4, [field]: Number(input) }
+  model.value = create(InternalFieldSettingsSchema, { presentation: { case: 'decimal', value } })
+}
 const rating = computed(() => current.value?.case === 'rating' ? current.value.value : undefined)
 const checkbox = computed(() => current.value?.case === 'checkbox' ? current.value.value : undefined)
 const swatches = computed(() => current.value?.case === 'color' ? current.value.value.swatches : [])
@@ -113,14 +118,43 @@ function setCheckboxGlyph(value?: string) {
 
 <template>
   <fieldset
-    v-if="[Kind.BOOLEAN, Kind.RATING, Kind.COLOR, Kind.SINGLE_SELECT].includes(kind)"
+    v-if="[Kind.BOOLEAN, Kind.RATING, Kind.COLOR, Kind.SINGLE_SELECT, Kind.DECIMAL].includes(kind)"
     :disabled="disabled"
     class="space-y-3 rounded-md border p-3"
   >
     <legend class="px-1 text-sm font-medium">
       Field settings
     </legend>
-    <template v-if="kind === Kind.RATING">
+    <template v-if="kind === Kind.DECIMAL">
+      <div class="grid grid-cols-2 gap-3 text-sm">
+        <label>Precision
+          <Input
+            type="number"
+            min="1"
+            max="38"
+            required
+            :disabled="existing"
+            :model-value="decimal?.precision ?? 19"
+            @update:model-value="setDecimal('precision', $event)"
+          />
+        </label>
+        <label>Scale
+          <Input
+            type="number"
+            min="0"
+            :max="decimal?.precision ?? 19"
+            required
+            :disabled="existing"
+            :model-value="decimal?.scale ?? 4"
+            @update:model-value="setDecimal('scale', $event)"
+          />
+        </label>
+      </div>
+      <p class="text-xs text-muted-foreground">
+        Precision counts all digits. Scale counts fractional digits. Both are fixed when you create the column.
+      </p>
+    </template>
+    <template v-else-if="kind === Kind.RATING">
       <div class="grid gap-3 sm:grid-cols-3">
         <label class="space-y-1 text-sm">
           Maximum rating

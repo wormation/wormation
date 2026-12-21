@@ -48,6 +48,7 @@ export default {
       title: 'Manage columns',
       paragraphs: [
         'Tenant administrators can use the plus in the header to add a column. Use Link to table when a field should select a record from another table.',
+        'Use Decimal for exact quantities. Set precision (1–38 total digits) and scale (fractional digits) when adding the column. Defaults are 19 and 4. Extra fractional digits cause an error. Percentage takes points: enter 12.5 for 12.5%. Duration takes whole milliseconds: 90061005 displays as 25:01:01.005.',
         'Use URL for an HTTP or HTTPS address. Choose Open URL, Compose email or Call beside a saved value to open it. Editing a cell leaves the link alone. UUID and IP address accept individual identifiers and hosts. External ID keeps spaces, case and leading zeros.',
         'In the column menu, choose Standard to speed up selective lookups or Unique to reject duplicates. Choose None to remove the index. Building blocks writes, and each index uses storage and adds work to writes. A table can have eight managed indexes. Links are indexed automatically.',
         'Email ignores case. Phone number ignores spaces, parentheses and hyphens. URL and External ID compare exactly. Short and Long text ignore case for Equals and Unique, but Upsert keys match literally. Clear a value to release it; any number of rows can have an unset cell.',

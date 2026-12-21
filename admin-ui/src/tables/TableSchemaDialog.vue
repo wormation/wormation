@@ -189,6 +189,7 @@ async function save() {
           v-model="settings"
           :kind="kind"
           :locked-keys="lockedKeys"
+          :existing="action.kind === 'column'"
           :disabled="saving"
         />
         <p

@@ -41,6 +41,10 @@ pub struct SelectOption {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FieldSettings {
+    Decimal {
+        precision: i32,
+        scale: i32,
+    },
     Rating {
         #[serde(default = "default_rating_max")]
         max: i32,
@@ -94,6 +98,33 @@ pub(super) fn validate(
     mut settings: Option<FieldSettings>,
     previous: Option<&FieldSettings>,
 ) -> Result<Option<FieldSettings>> {
+    if kind == Kind::Decimal {
+        let next = settings
+            .or_else(|| previous.cloned())
+            .unwrap_or(FieldSettings::Decimal {
+                precision: 19,
+                scale: 4,
+            });
+        let FieldSettings::Decimal { precision, scale } = next else {
+            return Err(Error::Invalid("expected Decimal settings".into()));
+        };
+        if !(1..=38).contains(&precision) || !(0..=precision).contains(&scale) {
+            return Err(Error::Invalid(
+                "Decimal precision must be 1–38 and scale must be 0–precision".into(),
+            ));
+        }
+        if let Some(FieldSettings::Decimal {
+            precision: p,
+            scale: s,
+        }) = previous
+            && (*p, *s) != (precision, scale)
+        {
+            return Err(Error::Invalid(
+                "Decimal precision and scale are fixed at creation".into(),
+            ));
+        }
+        return Ok(Some(next));
+    }
     match (kind, settings.as_mut()) {
         (Kind::SingleSelect, None) => {
             return Err(Error::Invalid(

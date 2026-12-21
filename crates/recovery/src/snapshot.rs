@@ -222,8 +222,25 @@ async fn capture(
     .await?;
     for (id, schema, expected) in tables {
         let name = format!("it_{}", id.simple());
+        // JSON parsers can round a 38-digit numeric. Preserve the exact text
+        // representation before any archive data passes through serde_json.
+        let exact: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM internal_table_columns WHERE tenant_id=$1 AND table_id=$2
+             AND kind IN ('decimal','percentage','duration') ORDER BY position",
+        )
+        .bind(tenant)
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut projection = "to_jsonb(r)".to_string();
+        for column in exact {
+            let ident = format!("c_{}", column.simple());
+            projection.push_str(&format!(
+                " || jsonb_build_object('{ident}',r.{ident}::text)"
+            ));
+        }
         let query = format!(
-            "SELECT to_jsonb(r)::text FROM {schema}.{name} r WHERE tenant_id=$1 ORDER BY row_position"
+            "SELECT ({projection})::text FROM {schema}.{name} r WHERE tenant_id=$1 ORDER BY row_position"
         );
         if copy(&mut tx, tenant, &name, query, archive).await? != i64::from(expected) {
             return Err(Error::Invalid);

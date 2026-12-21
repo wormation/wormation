@@ -98,6 +98,24 @@ Open *Edit column* in the column's actions to change its settings.
   keep their values and saved filters still match; restore the option to
   assign it again. A key cannot be edited or removed after it is saved.
 
+=== Exact numbers and elapsed time
+
+Supply plain strings through the API, MCP and workflow expressions, or
+unformatted CSV fields. Omit units, exponents and grouping. Values with
+excess scale or overflow fail the batch. Zero is distinct from an unset cell.
+
+* *Decimal*: choose precision (1–38) and scale (0 to precision) on creation.
+  The default is `(19,4)`. Both settings are permanent. For MCP, use
+  `"kind":"decimal","settings":{"type":"decimal","precision":38,"scale":2}`.
+* *Percentage*: enter points. `"-12.5"` returns `"-12.500000"` and displays
+  with `%`. Rates above 100 are valid. Allow up to 13 whole digits.
+* *Duration*: whole milliseconds from `"0"` to `"9223372036854775807"`.
+  `"90061005"` displays as `25:01:01.005`; hours continue past midnight.
+
+Use numeric comparisons and inclusive ranges. Upsert keys and unique indexes
+compare by value, so `"1"` and `"1.00"` match at scale two. Keep exact values
+as strings throughout a flow, including its inputs and expressions.
+
 === Contact fields and identifiers
 
 Supply JSON strings. An unset cell is omitted; clear it explicitly to remove

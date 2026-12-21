@@ -7,6 +7,8 @@ use wormation_db::{DEFAULT_TENANT_ID as TENANT, PgPool, Uuid, internal_tables::*
 mod folders;
 #[path = "internal_tables/indexes.rs"]
 mod indexes;
+#[path = "internal_tables/numeric.rs"]
+mod numeric;
 #[path = "internal_tables/settings.rs"]
 mod settings;
 

@@ -26,6 +26,9 @@ async fn indexed_tables_restore_across_majors(pool: PgPool) {
         (Kind::Uuid, "01603e0b-9b6a-4b6a-a3ad-e01b551cecd8"),
         (Kind::ExternalId, "0001"),
         (Kind::IpAddress, "2001:db8::1"),
+        (Kind::Decimal, "123456789012345678901234567890123456.78"),
+        (Kind::Percentage, "-12.500000"),
+        (Kind::Duration, "9223372036854775807"),
     ] {
         s = update_schema(
             &pool,
@@ -40,7 +43,10 @@ async fn indexed_tables_restore_across_majors(pool: PgPool) {
                     length: None,
                     target_table: None,
                     label_column: None,
-                    settings: None,
+                    settings: (kind == Kind::Decimal).then_some(FieldSettings::Decimal {
+                        precision: 38,
+                        scale: 2,
+                    }),
                 },
             },
         )
@@ -49,6 +55,9 @@ async fn indexed_tables_restore_across_majors(pool: PgPool) {
         .unwrap();
         let column_id = s.columns.last().unwrap().id;
         cells.values.insert(column_id, json!(value));
+        if kind == Kind::Phone {
+            continue;
+        }
         s = update_schema(
             &pool,
             TENANT,
@@ -103,7 +112,7 @@ async fn indexed_tables_restore_across_majors(pool: PgPool) {
     } else {
         (pool.clone(), owner)
     };
-    for variant in ["indexed", "legacy", "duplicates"] {
+    for variant in ["indexed", "legacy", "duplicates", "rounding"] {
         let copy = dir.path().join(variant);
         let mut archive =
             wormation_recovery::Archive::create(std::fs::File::create(&copy).unwrap(), &[3; 32])
@@ -119,6 +128,10 @@ async fn indexed_tables_restore_across_majors(pool: PgPool) {
                 if name.starts_with("it_") && variant == "duplicates" {
                     item[format!("c_{}", s.columns[1].id.simple())] =
                         json!("https://example.org/duplicate");
+                }
+                if name.starts_with("it_") && variant == "rounding" {
+                    let decimal = s.columns.iter().find(|c| c.kind == Kind::Decimal).unwrap();
+                    item[format!("c_{}", decimal.id.simple())] = json!("1.001");
                 }
                 archive.row(name, &serde_json::to_vec(&item).unwrap())
             },
@@ -138,13 +151,21 @@ async fn indexed_tables_restore_across_majors(pool: PgPool) {
             },
         )
         .await;
-        if variant == "duplicates" {
+        if matches!(variant, "duplicates" | "rounding") {
             assert!(result.is_err());
             tx.rollback().await.unwrap();
             continue;
         }
         let target = result.unwrap();
         let restored = row_schema(&mut tx, target, table, true).await.unwrap();
+        for col in &s.columns {
+            let mode = if variant == "legacy" {
+                IndexMode::None
+            } else {
+                col.index_mode
+            };
+            assert_eq!(restored.column(col.id).unwrap().index_mode, mode);
+        }
         assert_eq!(restored.column(text).unwrap().index_mode, IndexMode::None);
         assert_eq!(
             get_row(&mut tx, target, &restored, row)

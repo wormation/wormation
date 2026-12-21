@@ -549,6 +549,9 @@ async fn validate_archive_rows(tx: &mut Transaction<'_, Postgres>, schema: &Sche
             matches!(
                 col.kind,
                 Kind::Url
+                    | Kind::Decimal
+                    | Kind::Percentage
+                    | Kind::Duration
                     | Kind::ExternalId
                     | Kind::Email
                     | Kind::Phone
@@ -596,12 +599,13 @@ pub async fn restore_relations(tx: &mut Transaction<'_, Postgres>, tenant: Uuid)
         indexes::check_quota(&schema, None)?;
         create_relation(tx, tenant, &schema.relation).await?;
         for col in &schema.columns {
-            settings::validate(col.kind, col.settings.clone(), None)?;
+            let settings = settings::validate(col.kind, col.settings.clone(), None)?;
             sqlx::query(AssertSqlSafe(format!(
                 "ALTER TABLE {} ADD COLUMN {} {}",
                 schema.relation,
                 column_sql(col.id),
-                col.kind.definition(col.length, &column_sql(col.id))
+                col.kind
+                    .definition(col.length, &column_sql(col.id), settings.as_ref())
             )))
             .execute(&mut **tx)
             .await?;
@@ -711,7 +715,7 @@ async fn add_column(
     let stem = if stem.is_empty() { "column" } else { stem };
     let key = format!("{stem}_{position}");
     let column = column_sql(id);
-    let sql_type = spec.kind.definition(length, &column);
+    let sql_type = spec.kind.definition(length, &column, settings.as_ref());
     sqlx::query(
         "INSERT INTO internal_table_columns (tenant_id, table_id, id, name, key, position, kind, length, target_table, label_column, settings)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",

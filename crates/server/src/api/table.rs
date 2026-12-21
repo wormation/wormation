@@ -67,6 +67,9 @@ pub(super) fn kind(input: i32) -> Result<store::Kind, Status> {
         Ok(Uuid) => store::Kind::Uuid,
         Ok(ExternalId) => store::Kind::ExternalId,
         Ok(IpAddress) => store::Kind::IpAddress,
+        Ok(Decimal) => store::Kind::Decimal,
+        Ok(Percentage) => store::Kind::Percentage,
+        Ok(Duration) => store::Kind::Duration,
         Err(_) => return Err(Status::invalid_argument("select a column type")),
     })
 }
@@ -96,6 +99,9 @@ fn kind_pb(input: store::Kind) -> i32 {
         Uuid => pb::InternalColumnKind::Uuid,
         ExternalId => pb::InternalColumnKind::ExternalId,
         IpAddress => pb::InternalColumnKind::IpAddress,
+        Decimal => pb::InternalColumnKind::Decimal,
+        Percentage => pb::InternalColumnKind::Percentage,
+        Duration => pb::InternalColumnKind::Duration,
     }
     .into()
 }
@@ -159,6 +165,10 @@ fn schema_pb(schema: store::Schema) -> pb::InternalTableSchema {
 fn settings(input: pb::InternalFieldSettings) -> Result<store::FieldSettings, Status> {
     use pb::internal_field_settings::Presentation::*;
     Ok(match input.presentation {
+        Some(Decimal(setting)) => store::FieldSettings::Decimal {
+            precision: setting.precision.unwrap_or(19),
+            scale: setting.scale.unwrap_or(4),
+        },
         Some(Rating(setting)) => store::FieldSettings::Rating {
             max: setting.max.unwrap_or(5),
             glyph: match pb::InternalRatingGlyph::try_from(setting.glyph) {
@@ -211,6 +221,12 @@ fn settings(input: pb::InternalFieldSettings) -> Result<store::FieldSettings, St
 fn settings_pb(settings: store::FieldSettings) -> pb::InternalFieldSettings {
     use pb::internal_field_settings::Presentation;
     let presentation = match settings {
+        store::FieldSettings::Decimal { precision, scale } => {
+            Presentation::Decimal(pb::InternalDecimalSettings {
+                precision: Some(precision),
+                scale: Some(scale),
+            })
+        }
         store::FieldSettings::Rating { max, glyph, color } => {
             Presentation::Rating(pb::InternalRatingSettings {
                 max: Some(max),
@@ -604,7 +620,12 @@ impl TableService for TableApi {
             Some(UpdateColumn(column)) => store::SchemaEdit::UpdateColumn {
                 column_id: parse_id(&column.id)?,
                 name: column.name,
-                settings: column.settings.map(settings).transpose()?,
+                // Older clients may echo an empty wrapper for an unknown oneof.
+                settings: column
+                    .settings
+                    .filter(|s| s.presentation.is_some())
+                    .map(settings)
+                    .transpose()?,
             },
             Some(SetColumnIndex(change)) => store::SchemaEdit::SetColumnIndex {
                 column_id: parse_id(&change.column_id)?,

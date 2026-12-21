@@ -381,6 +381,9 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         ("external_id", "0001"),
         ("uuid", "01603e0b-9b6a-4b6a-a3ad-e01b551cecd8"),
         ("ip_address", "2001:db8::1"),
+        ("decimal", "123456789012345.6789"),
+        ("percentage", "-12.500000"),
+        ("duration", "90061005"),
     ] {
         let schema=manager.call_tool(tool("edit_internal_table",json!({"table_id":table,"revision":revision,"change":{"operation":"add_column","column":{"name":kind,"kind":kind}}}))).await.unwrap().structured_content.unwrap();
         revision += 1;

@@ -169,7 +169,7 @@ const booleans = [{ value: 'false', label: 'No' }, { value: 'true', label: 'Yes'
     :aria-label="label"
     :disabled="disabled"
     :maxlength="spec.kind === Kind.VARCHAR ? spec.length : undefined"
-    :placeholder="spec.kind === Kind.TIMESTAMP ? '2028-02-29T12:31:45+01:00' : undefined"
+    :placeholder="spec.kind === Kind.TIMESTAMP ? '2028-02-29T12:31:45+01:00' : spec.kind === Kind.DURATION ? 'Whole milliseconds' : spec.kind === Kind.PERCENTAGE ? 'Percentage points' : undefined"
     @update:model-value="model = String($event)"
   />
 </template>

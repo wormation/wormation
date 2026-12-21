@@ -18,11 +18,15 @@ test('contact cells, explicit actions and managed column indexes', async ({ page
     ['Website', Kind.URL, address], ['Mailbox', Kind.EMAIL, 'X+tag@example.org'],
     ['Telephone', Kind.PHONE, '+49 (12) 03'], ['Account', Kind.EXTERNAL_ID, '00042'],
     ['Host', Kind.IP_ADDRESS, '2001:db8::1'], ['Identifier', Kind.UUID, '01603e0b-9b6a-4b6a-a3ad-e01b551cecd8'],
+    ['Rate', Kind.PERCENTAGE, '-12.500000'], ['Elapsed', Kind.DURATION, '90061005'],
+    ['Quantity', Kind.DECIMAL, '123456789012345678901234567890123456.78'],
   ]
   const expected: Record<string, string> = {}
   let revision = 1
   for (const [name, kind, value] of fields) {
-    const result = await api.editTable({ tableId, revision, change: { case: 'addColumn', value: { name, kind } } }, auth)
+    const result = await api.editTable({ tableId, revision, change: { case: 'addColumn', value: { name, kind,
+      settings: kind === Kind.DECIMAL ? { presentation: { case: 'decimal', value: { precision: 38, scale: 2 } } } : undefined,
+    } } }, auth)
     const column = result.schema?.columns.at(-1)
     if (!column) throw new Error('Missing column')
     expected[column.id] = JSON.stringify(value)
@@ -30,6 +34,14 @@ test('contact cells, explicit actions and managed column indexes', async ({ page
     revision++
   }
   const columnId = Object.keys(expected)[0]
+  // An old client replaying the decimal column cannot populate its new oneof.
+  const quantity = Object.keys(expected).at(-1)
+  const replay = await api.editTable({ tableId, revision, change: { case: 'updateColumn', value: {
+    id: quantity, name: 'Quantity', settings: {},
+  } } }, auth)
+  expect(replay.schema?.columns.at(-1)?.spec?.settings?.presentation)
+    .toMatchObject({ case: 'decimal', value: { precision: 38, scale: 2 } })
+  revision++
   for (const mode of [Mode.UNSPECIFIED, 999]) {
     await expect(api.editTable({ tableId, revision, change: { case: 'setColumnIndex', value: { columnId, mode } } }, auth))
       .rejects.toMatchObject({ code: Code.InvalidArgument })
@@ -58,11 +70,24 @@ test('contact cells, explicit actions and managed column indexes', async ({ page
     }
     await editor.fill(value)
     await editor.press('Enter')
-    await expect(cell).toHaveText(value)
+    await expect(cell).toHaveText(kind === Kind.PERCENTAGE ? `${value}%` : kind === Kind.DURATION ? '25:01:01.005' : value)
   }
   const rows = await api.listRows({ tableId }, auth)
   expect(rows.rows[0]?.valuesJson).toEqual(expected)
+  await page.getByRole('button', { name: 'Actions for Quantity' }).click()
+  await page.getByRole('menuitem', { name: 'Edit column' }).click()
+  await expect(page.getByLabel('Precision', { exact: true })).toBeDisabled()
+  await expect(page.getByLabel('Scale', { exact: true })).toHaveValue('2')
   await page.reload()
+  await page.getByRole('button', { name: 'Add column' }).click()
+  const add = page.getByRole('dialog', { name: 'Add column' })
+  await add.getByLabel('Name', { exact: true }).fill('Fraction')
+  await add.getByRole('radio', { name: 'Decimal', exact: true }).click()
+  await expect(add.getByLabel('Precision')).toHaveValue('19')
+  await add.getByLabel('Precision').fill('3')
+  await add.getByLabel('Scale').fill('3')
+  await add.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('Decimal (3, 3)', { exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Compose email' })).toHaveAttribute('href', 'mailto:X%2Btag@example.org')
   await expect(page.getByRole('link', { name: 'Call' })).toHaveAttribute('href', 'tel:+491203')
   const open = page.getByRole('link', { name: 'Open URL' })

@@ -6,7 +6,7 @@
 Availability:: Built-in
 Credentials:: No credential field declared
 Inputs:: `main`
-Outputs:: Configuration-dependent. Row Exists (v3) sends each input unchanged to `true` or `false`. Select Rows retrieves matching rows on `main`. Enable Paginate results in v2 or later for `page` metadata. Legacy reads always paginate. Supply URL, Email, Phone number, External ID, UUID and IP address as strings. A unique conflict rolls back the batch. See xref:development:internal-tables.adoc[].
+Outputs:: Configuration-dependent. Row Exists (v3) sends each input unchanged to `true` or `false`. Select Rows retrieves matching rows on `main`. Enable Paginate results in v2 or later for `page` metadata. Legacy reads always paginate. Supply URL, Email, Phone number, External ID, UUID, IP address, Decimal, Percentage (points) and Duration (milliseconds) as strings. A unique conflict rolls back the batch. See xref:development:internal-tables.adoc[].
 
 Lists, gets, creates, upserts, updates, or deletes tenant-owned rows; supports filters and cursor pagination; needs no external database credential. See xref:development:internal-tables.adoc[].
 

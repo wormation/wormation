@@ -28,6 +28,9 @@ export const kindLabels: Record<Kind, string> = {
   [Kind.UUID]: 'UUID',
   [Kind.EXTERNAL_ID]: 'External ID',
   [Kind.IP_ADDRESS]: 'IP address',
+  [Kind.DECIMAL]: 'Decimal',
+  [Kind.PERCENTAGE]: 'Percentage',
+  [Kind.DURATION]: 'Duration',
 }
 
 export function indexHint(kind?: Kind) {
@@ -65,7 +68,17 @@ export function contactAction(kind: Kind | undefined, text: string) {
   }
 }
 
-const ordered = new Set([Kind.INT, Kind.BIGINT, Kind.FLOAT, Kind.DATE, Kind.DATETIME, Kind.TIMESTAMP, Kind.TIME, Kind.MONEY, Kind.RATING])
+const exact = [Kind.DECIMAL, Kind.PERCENTAGE, Kind.DURATION]
+const ordered = new Set([Kind.INT, Kind.BIGINT, Kind.FLOAT, Kind.DATE, Kind.DATETIME, Kind.TIMESTAMP, Kind.TIME, Kind.MONEY, Kind.RATING, ...exact])
+
+export function durationLabel(raw: string) {
+  if (!/^\d{1,19}$/.test(raw)) return raw
+  const ms = BigInt(raw)
+  const hours = String(ms / 3600000n).padStart(2, '0')
+  const minutes = String(ms / 60000n % 60n).padStart(2, '0')
+  const seconds = String(ms / 1000n % 60n).padStart(2, '0')
+  return `${hours}:${minutes}:${seconds}.${String(ms % 1000n).padStart(3, '0')}`
+}
 
 export function normalizeColor(value: string) {
   return /^#?[0-9a-f]{6}$/i.test(value) ? `#${value.replace(/^#/, '').toUpperCase()}` : undefined
@@ -83,6 +96,8 @@ export function selectOptions(spec: InternalColumnSpec) {
 }
 
 export function columnKindLabel(spec?: InternalColumnSpec) {
+  const setting = spec?.settings?.presentation
+  if (setting?.case === 'decimal') return `Decimal (${setting.value.precision ?? 19}, ${setting.value.scale ?? 4})`
   return spec?.settings?.presentation.case === 'checkbox' ? 'Checkbox' : kindLabels[spec?.kind ?? Kind.UNSPECIFIED]
 }
 
@@ -91,7 +106,7 @@ export function isText(kind: Kind | undefined) {
 }
 
 export function isNumeric(kind: Kind | undefined) {
-  return kind === Kind.INT || kind === Kind.BIGINT || kind === Kind.FLOAT || kind === Kind.MONEY
+  return kind === Kind.INT || kind === Kind.BIGINT || kind === Kind.FLOAT || kind === Kind.MONEY || (kind !== undefined && exact.includes(kind))
 }
 
 export function tableFilterOptions(kind: Kind) {
