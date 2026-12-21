@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.57.0] - 2026-12-21
+
 ### Added
 
 - **Code** explains the inputs and return value for each JavaScript mode.
@@ -14,9 +16,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - **Webhook Bearer**, **Webhook Basic** and **Webhook Header** credentials can
   use an approved secret-manager reference for their secret field. Workers
-  derive a short-lived verifier so rotation needs no flow edit and providers or
-  missing workers fail closed with `503`. Deployment aliases remain unavailable
-  for incoming webhooks.
+  derive a short-lived verifier so rotation needs no flow edit. If no current
+  verifier is available, the webhook returns `503`. Deployment aliases remain
+  unavailable for incoming webhooks.
 
 - MCP clients can renew one-hour OAuth access tokens automatically for 30 days
   from approval. Reconnect once after upgrading to receive a rotating refresh
@@ -1044,7 +1046,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.56.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.57.0...main
+[0.57.0]: https://github.com/wormation/wormation/compare/v0.56.0...v0.57.0
 [0.56.0]: https://github.com/wormation/wormation/compare/v0.55.0...v0.56.0
 [0.55.0]: https://github.com/wormation/wormation/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/wormation/wormation/compare/v0.53.0...v0.54.0
