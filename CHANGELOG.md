@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.54.0] - 2026-12-21
+
 ### Added
 
 - Log v3 shows conditional messages, match counts and links to individual
@@ -992,7 +994,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.53.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.54.0...main
+[0.54.0]: https://github.com/wormation/wormation/compare/v0.53.0...v0.54.0
 [0.53.0]: https://github.com/wormation/wormation/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/wormation/wormation/compare/v0.51.0...v0.52.0
 [0.51.0]: https://github.com/wormation/wormation/compare/v0.50.0...v0.51.0
