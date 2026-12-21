@@ -1725,6 +1725,10 @@ async function upgradeBehavior(pluginType?: string, samples: unknown[] = []) {
   if (data.type === LOOP && version === 2) config = { ...config, mode: 'forEach' }
   let preview = list ? 'Enable Paginate results to preserve the cursor and page output.'
     : data.type === LOOP ? 'Keep For each and all existing batch options.' : ''
+  if (version === 2 && (data.type === 'core.code' || data.type === 'core.set')) {
+    const source = data.type === 'core.code' ? 'JavaScript results' : 'Number assignments'
+    preview = `${source} will emit safe whole numbers as integers. A URL such as /bookmarks/1543.0/ becomes /bookmarks/1543/. Fractions stay unchanged.`
+  }
   if (data.type === 'core.log' && version === 3) {
     config = setParameterExpression(data.config, 'includeItems')
     delete config.includeItems

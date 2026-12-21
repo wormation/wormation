@@ -10,7 +10,7 @@ Outputs:: `main`
 
 Uses literals or expressions; supports nested field paths and type conversion; can keep only the edited fields.
 
-
+In v2, *Number* writes safe whole numbers as integers. For example, `1543.0` becomes `1543` in a URL. Fractions stay unchanged. Choose *String* for IDs with leading zeros.
 
 == Options
 

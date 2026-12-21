@@ -25,6 +25,7 @@ use wormation_nodes::{
 mod bindings;
 pub mod choices;
 pub mod cli;
+mod code;
 #[cfg(all(feature = "plugin-dev-links", debug_assertions))]
 pub mod dev;
 pub mod dev_policy;
@@ -295,22 +296,26 @@ impl Runtime {
             "expected the Wormation Code component"
         );
         descriptor.kind = "core.code".into();
+        let node = Arc::new(ComponentNode {
+            protected: Vec::new(),
+            policy: None,
+            guest_kind: "builtin.code".into(),
+            descriptor,
+            component: compiled.instance,
+            runtime: self.clone(),
+            dev_network: None,
+            dev: None,
+            installation: None,
+            claim: None,
+            hosts: Arc::new(hosts),
+            credential: false,
+            binding: None,
+        });
         registry
-            .register_all(vec![Arc::new(ComponentNode {
-                protected: Vec::new(),
-                policy: None,
-                guest_kind: "builtin.code".into(),
-                descriptor,
-                component: compiled.instance,
-                runtime: self.clone(),
-                dev_network: None,
-                dev: None,
-                installation: None,
-                claim: None,
-                hosts: Arc::new(hosts),
-                credential: false,
-                binding: None,
-            })])
+            .register_version(1, node.clone())
+            .map_err(anyhow::Error::msg)?;
+        registry
+            .register_version(2, Arc::new(code::CodeV2(node)))
             .map_err(anyhow::Error::msg)
     }
 }

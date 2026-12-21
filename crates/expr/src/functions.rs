@@ -171,10 +171,20 @@ pub fn finite(value: f64) -> Result<Value, ExprError> {
     if !value.is_finite() {
         return Err(invalid("the result is not a finite number"));
     }
-    if value.fract() == 0.0 && value.abs() <= 9_007_199_254_740_991.0 {
-        return Ok(Value::from(value as i64));
+    let mut result = Value::from(value);
+    normalize_whole_number(&mut result);
+    Ok(result)
+}
+
+/// Keep integer tokens intact, including ones too large to round-trip through f64.
+pub fn normalize_whole_number(value: &mut Value) {
+    if value.is_f64()
+        && let Some(n) = value.as_f64()
+        && n.fract() == 0.0
+        && n.abs() <= 9_007_199_254_740_991.0
+    {
+        *value = Value::from(n as i64);
     }
-    Ok(Value::from(value))
 }
 
 fn integer(value: &Value) -> Result<i64, ExprError> {

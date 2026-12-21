@@ -20,6 +20,9 @@ const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
 const items = Array.from({ length: 25 }, (_, index) => `fixture-row-${index + 1}`)
 
 createServer(async (request, response) => {
+  if (request.url.startsWith('/api/bookmarks/')) {
+    return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ path: request.url }))
+  }
   if (request.url === '/graphql/count') return response.end(JSON.stringify({ mutations, introspections }))
   if (request.url === '/graphql') {
     if (request.headers.authorization !== 'Bearer graphql-fixture') return response.writeHead(401).end()

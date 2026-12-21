@@ -2,6 +2,12 @@
 
 Import these flow bundles using **Flows → Import JSON** or **Environments → Flow bundles → Import bundle**.
 
+## Code
+
+With Code installed and versioned writes enabled, import [62 · Validate a bookmark ID](fixtures/62-code-bookmark.json).
+Run with `[{"bookmark_id":1484}]`. Expect `id` to be `1484` and `url` to end in `/bookmarks/1484/`.
+The flow only builds the URL. Try `1484.7` to see the validation error.
+
 ## Webhook array
 
 Import [11 · Webhook v2 order list](fixtures/11-webhook-array-v2.json) on a versioned installation.

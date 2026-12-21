@@ -11,13 +11,48 @@ No saved credential is required. Input and output use `main`. The default
 source is `return items;`. Keep source within 64 KiB. A thrown exception or
 an invalid return shape fails execution. Use *Expand editor* for longer scripts.
 
-* *All items*: use `items` and return an array of objects.
-* *Each item*: use `$json` and `$index` and return an object for each input item.
+Choose *Load input* and inspect the Input pane. Press Ctrl+Space after
+`items[0].` or, in *Each item*, `$json.` to suggest keys from the visible page.
+Suggestions use sample keys; the script receives the full input batch.
+Write JavaScript directly in the editor. Switching modes keeps your script.
+With the original pass-through script, *Use starter* switches to the matching return value.
+
+== All items
+
+The default mode runs once. `items` is an ordered array of plain objects.
+For `[{"bookmark_id":1484}]`, `items.length` is `1` and `items[0].bookmark_id`
+is `1484`. Return an array of objects. Return `[]` for no results.
 
 [source,javascript]
 ----
-return items.map(item => ({ ...item, total: item.quantity * item.price }));
+return items.map(item => ({ id: item.bookmark_id }));
 ----
+
+== Each item
+
+The script runs once per input. `$json` is the current object, `$index` is its
+zero-based position and `items` still holds the full array. Return one object.
+Use `return $json;` to pass the item through.
+
+[source,javascript]
+----
+return { id: $json.bookmark_id, index: $index };
+----
+
+== Test the result
+
+*Apply* updates the draft. *Test this node* runs the script against the available
+input, including any permitted HTTP requests. Check Output before publishing.
+Code v2 writes whole numbers from `-9007199254740991` through `9007199254740991`
+as JSON integers, including in nested results. Fractions stay unchanged.
+Keep larger IDs as strings from the start to avoid losing digits.
+The server offers v2 for new nodes once versioned writes are active and all
+live workers report support. For older nodes choose *Preview upgrade to v2*
+and *Upgrade draft*. Review
+xref:development:expressions.adoc#_referencing_earlier_nodes[downstream URLs]
+because `1543.0` will appear as `1543`.
+
+== Helpers
 
 JavaScript has no Node.js package loader, filesystem, or process environment. Its
 `fetch(url)` helper makes a synchronous GET through the same HTTP host function

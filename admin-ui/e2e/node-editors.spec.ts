@@ -14,6 +14,8 @@ import { LookupPluginChoicesResponseSchema, PluginService } from '../src/gen/wor
 import { DataSide, RunService } from '../src/gen/wormation/v1/run_pb'
 import { ColorSchemeMode, SystemService } from '../src/gen/wormation/v1/system_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
+import { VersionService } from '../src/gen/wormation/v1/version_pb'
+import bookmarkBundle from '../../examples/node-smoke-tests/fixtures/62-code-bookmark.json' with { type: 'json' }
 
 const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
 
@@ -714,8 +716,139 @@ test('scroll, resize, preview and map sixty fields without dragging', async ({ p
   await expect(page.getByText('Edit field mapping')).toBeFocused()
 })
 
+function requireCode() {
+  if (process.env.CI && !process.env.E2E_CODE_COMPONENT) throw Error('CI requires the Code component')
+  test.skip(!process.env.E2E_CODE_COMPONENT, 'Build just plugin-code and set E2E_CODE_COMPONENT')
+}
+
+function bookmarkScript() {
+  const script = bookmarkBundle.flows[0]?.definition.nodes.find(node => node.id === 'validateId')?.config.source
+  if (!script) throw Error('Missing bookmark validator')
+  return script
+}
+
+test('Code reads pinned fields and tests a saved JavaScript draft', async ({ page, baseURL }) => {
+  requireCode()
+  const transport = createTestTransport(baseURL ?? '')
+  const { token } = await createClient(AuthService, transport).login(account)
+  const caller = { headers: { Authorization: `Bearer ${token}` } }
+  const { flow } = await createClient(FlowService, transport).saveFlow({ flow: {
+    name: 'Code input',
+    nodes: [
+      { id: 'start', type: 'trigger.start' },
+      { id: 'sample', type: 'core.noop', x: 240, pinDataJson: '{"main":[{"bookmark_id":1484}]}' },
+      { id: 'validateId', type: 'core.code', x: 480, configJson: '{"mode":"all","source":"return items;"}' },
+    ],
+    edges: [{ from: 'start', to: 'sample' }, { from: 'sample', to: 'validateId' }],
+  } }, caller)
+  if (!flow) throw Error('Missing Code flow')
+  await page.goto(`/flows/${flow.id}`)
+  await page.getByLabel('Email', { exact: true }).fill(account.email)
+  await page.getByLabel('Password', { exact: true }).fill(account.password)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  const tile = page.locator('.rm-node').filter({ hasText: 'Code' }).locator('.node-tile')
+  await tile.dblclick()
+  await page.getByRole('button', { name: 'Preview upgrade to v2' }).click()
+  await expect(page.getByText(/A URL such as/)).toContainText('/bookmarks/1543/')
+  await page.getByRole('button', { name: 'Upgrade draft' }).click()
+  await page.getByRole('region', { name: 'Input', exact: true }).getByRole('button', { name: 'Load input' }).click()
+  await expect(page.getByText(/Suggestions: .*items 1–1/)).toBeVisible()
+  const inline = page.locator('.cm-content[aria-label="JavaScript"]')
+  await inline.press('ControlOrMeta+a')
+  await page.keyboard.insertText('return items[0].')
+  await inline.press('Control+Space')
+  await page.getByRole('option', { name: /bookmark_id/ }).click()
+  await expect(inline).toHaveText('return items[0].bookmark_id')
+  await page.getByRole('button', { name: 'Expand editor' }).click()
+  const dialog = page.getByRole('dialog', { name: 'JavaScript' })
+  await dialog.locator('.cm-content').press('ControlOrMeta+a')
+  await page.keyboard.insertText(bookmarkScript())
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click()
+  await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
+  await page.reload()
+  await tile.dblclick()
+  await expect(inline).toContainText('(\\.0+)?')
+  await page.getByRole('region', { name: 'Input', exact: true }).getByRole('button', { name: 'Load input' }).click()
+  const testNode = page.getByRole('button', { name: 'Test this node', exact: true })
+  await testNode.click()
+  await expect(page.getByRole('tabpanel', { name: 'Output', exact: true })).toContainText('1484')
+  await page.getByRole('tab', { name: 'Parameters' }).click()
+  await page.getByRole('combobox', { name: 'Mode', exact: true }).click()
+  await page.getByRole('option', { name: 'Each item', exact: true }).click()
+  await expect(inline).toContainText('bookmarkId')
+  await testNode.click()
+  await expect(page.getByText(/Each item: item 0 must return an object/).first()).toBeVisible()
+})
+
+test('Code and Number produce exact bookmark request paths after persistence', async ({ baseURL }) => {
+  requireCode()
+  const transport = createTestTransport(baseURL ?? '')
+  const { token } = await createClient(AuthService, transport).login(account)
+  const caller = { headers: { Authorization: `Bearer ${token}` } }
+  const runs = createClient(RunService, transport)
+  const flows = createClient(FlowService, transport)
+  const { flowIds: [id] } = await createClient(VersionService, transport).importBundle({
+    bundleJson: JSON.stringify(bookmarkBundle),
+  }, caller)
+  const { flow: draft } = await flows.getFlow({ id }, caller)
+  if (!draft) throw Error('Missing imported bookmark flow')
+  const imported = await runs.startRun({ flowId: id, draft, inputJson: '[{"bookmark_id":1484}]' }, caller)
+  await expect.poll(async () => (await runs.getRun({ runId: imported.runId }, caller)).state?.run?.status).toBe('succeeded')
+  const result = await runs.getNodeData({ runId: imported.runId, nodeId: 'result', side: DataSide.OUTPUT }, caller)
+  expect(JSON.parse(result.itemsJson)).toEqual([{ id: 1484, url: 'https://bookmarks.example.test/api/bookmarks/1484/' }])
+
+  const replace = { keepOnlySet: true, assignments: [
+    { name: 'id', value: '999', type: 'json' },
+    { name: 'validated', value: "{{ $('validateId').item.id }}" },
+    { name: 'label', value: "Bookmark {{ $('validateId').item.id }}" },
+  ] }
+  for (const [mode, config] of Object.entries({
+    all: { mode: 'all', source: bookmarkScript() },
+    each: { mode: 'each', source: 'return {id:Number($json.bookmark_id)};' },
+    number: { assignments: [{ name: 'id', type: 'number', value: '{{ $json.bookmark_id }}' }] },
+    empty: { mode: 'all', source: 'return [];' },
+  })) {
+    const { flow } = await flows.saveFlow({ flow: {
+      name: `Bookmark request ${mode}`,
+      nodes: [
+        { id: 'start', type: 'trigger.start' },
+        { id: 'validateId', type: mode === 'number' ? 'core.set' : 'core.code', behaviorVersion: 2, configJson: JSON.stringify(config) },
+        mode === 'empty'
+          ? { id: 'replace', type: 'core.code', behaviorVersion: 2, configJson: JSON.stringify({ source: "throw Error('must skip');" }) }
+          : { id: 'replace', type: 'core.set', configJson: JSON.stringify(replace) },
+        { id: 'request', type: 'core.http', behaviorVersion: 2, configJson: JSON.stringify({
+          url: "http://127.0.0.1:18382/api/bookmarks/{{ $('validateId').item.id }}/",
+        }) },
+      ],
+      edges: [
+        { from: 'start', to: 'validateId' }, { from: 'validateId', to: 'replace' }, { from: 'replace', to: 'request' },
+        // Two items reach replace, but only one came from validateId.
+        ...(mode === 'all' ? [{ from: 'start', to: 'replace' }] : []),
+      ],
+    } }, caller)
+    if (!flow) throw Error('Missing request flow')
+    const ids = mode === 'all' ? [1543] : [1543, 1484]
+    const inputJson = JSON.stringify(ids.map(id => ({ bookmark_id: mode === 'number' ? String(id) : id })))
+    const { runId } = await runs.startRun({ flowId: flow.id, draft: flow, inputJson }, caller)
+    const state = async () => (await runs.getRun({ runId }, caller)).state
+    await expect.poll(async () => (await state())?.run?.status).toBe('succeeded')
+    if (mode === 'empty') {
+      expect((await state())?.nodes.find(n => n.nodeId === 'replace')?.status).toBe('skipped')
+      continue
+    }
+    const output = async (nodeId: string) => (await runs.getNodeData({ runId, nodeId, side: DataSide.OUTPUT }, caller)).itemsJson
+    const produced = await output('validateId')
+    expect(produced).not.toContain('.0')
+    expect(JSON.parse(produced)).toMatchObject(ids.map(id => ({ id })))
+    const expected = mode === 'all' ? [1543, 1543] : ids
+    expect(JSON.parse(await output('replace'))).toEqual(expected.map(id => ({ id: 999, validated: id, label: `Bookmark ${id}` })))
+    expect(JSON.parse(await output('request'))).toEqual(expected.map(id => ({ path: `/api/bookmarks/${id}/` })))
+  }
+})
+
 for (const code of [true, false]) test(`keyboard draft and reload: ${code ? 'Code' : 'JSON'}`, async ({ page, baseURL }) => {
-  test.skip(code && !process.env.E2E_CODE_COMPONENT, 'Build just plugin-code and set E2E_CODE_COMPONENT')
+  if (code) requireCode()
   const node = code
     ? await open(page, baseURL, 'core.code', 'Code', { source: '// hello\n'.repeat(200) + 'return items;' })
     : await open(page, baseURL, 'core.set', 'Edit Fields', { assignments: [] })

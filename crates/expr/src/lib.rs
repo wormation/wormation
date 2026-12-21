@@ -22,7 +22,8 @@ pub use condition::{
 };
 pub use eval::CompiledExpression;
 pub use functions::{
-    FUNCTIONS, clock_instant, clock_text, compare, date, format_date, shift_days, value_size,
+    FUNCTIONS, clock_instant, clock_text, compare, date, format_date, normalize_whole_number,
+    shift_days, value_size,
 };
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -406,6 +407,40 @@ pub fn node_references(config: &Value) -> NodeReferences {
     let mut nodes = NodeReferences::default();
     visit(config, &mut nodes);
     nodes
+}
+
+#[cfg(test)]
+#[test]
+fn named_node_numbers_in_typed_fields_and_text() {
+    use serde_json::json;
+    let rows = [json!({"id":999}), json!({"id":999})];
+    for (id, text) in [
+        (json!(1543), "1543"),
+        (json!(1543.0), "1543.0"),
+        (json!(1543.7), "1543.7"),
+        (json!("001543"), "001543"),
+    ] {
+        let outputs = BTreeMap::from([("validateId".into(), vec![json!({"id":id})])]);
+        let mut scope = Scope::bare("test", &Value::Null);
+        scope.node_outputs = Some(&outputs);
+        let selected = scope.item(&rows[1], &rows, 1);
+        assert_eq!(
+            render("{{ $('validateId').item.id }}", &selected).unwrap(),
+            id
+        );
+        assert_eq!(
+            render_string("Bookmark {{ $('validateId').item.id }}", &selected).unwrap(),
+            format!("Bookmark {text}")
+        );
+        assert_eq!(
+            render_string(
+                "https://bookmarks.example.test/api/bookmarks/{{ $('validateId').item.id }}/",
+                &selected
+            )
+            .unwrap(),
+            format!("https://bookmarks.example.test/api/bookmarks/{text}/")
+        );
+    }
 }
 
 #[cfg(test)]

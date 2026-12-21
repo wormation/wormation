@@ -177,6 +177,21 @@ output. Both return `null` when the completed node has no output items.
 `$('prices').linked()` returns the `prices` item that contributed to the current
 input, using the original output port and item index rather than the current position.
 
+For example, if the node ID is `validateId`, use this HTTP Request URL,
+replacing `bookmarks.example.test` with your own host:
+
+[source,expression]
+----
+https://bookmarks.example.test/api/bookmarks/{{ $('validateId').item.id }}/
+----
+
+For `id` equal to `1543`, this produces `https://bookmarks.example.test/api/bookmarks/1543/`
+even if the current item has a different `id`. A standalone
+`{{ $('validateId').item.id }}` keeps the number in a typed field.
+Code v2 and Edit Fields v2 *Number* emit safe whole numbers as integers.
+Earlier versions may produce `/1543.0/`. Upgrade the producing node in the
+draft and test before publishing. Avoid rounding fractional IDs.
+
 For example, after filtering products, sorting them, or splitting each product
 into variants, `{{ $('products').linked().sku }}` still reads the original
 product SKU. Edit Fields, No Operation, If, Filter, Switch, Sort, Split Out,

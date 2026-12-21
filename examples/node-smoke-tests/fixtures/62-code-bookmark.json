@@ -1,0 +1,23 @@
+{
+  "format": 3,
+  "variables": {},
+  "flows": [{
+    "key": "95c98780-07af-4146-923b-e4ec7b36a4ea",
+    "name": "62 · Validate a bookmark ID",
+    "credentials": [],
+    "settings": {"tags": ["node-smoke-test"]},
+    "definition": {
+      "nodes": [
+        {"id":"start","type":"trigger.start","position":{"x":0,"y":0},"config":{}},
+        {"id":"validateId","type":"core.code","behaviorVersion":2,"position":{"x":240,"y":0},"config":{
+          "mode":"all",
+          "source":"function bookmarkId(raw) {\n  if (\n    typeof raw !== 'number' &&\n    !(typeof raw === 'string' && /^[1-9][0-9]*(\\.0+)?$/.test(raw))\n  ) {\n    throw new Error('Invalid Linkding bookmark ID');\n  }\n\n  const id = Number(raw);\n  if (!Number.isSafeInteger(id) || id < 1) {\n    throw new Error('Invalid Linkding bookmark ID');\n  }\n\n  return id;\n}\n\nif (items.length !== 1) {\n  throw new Error('Expected one bookmark');\n}\n\nreturn [\n  {\n    id: bookmarkId(items[0].bookmark_id)\n  }\n];"
+        }},
+        {"id":"result","type":"core.set","behaviorVersion":2,"position":{"x":480,"y":0},"config":{
+          "assignments":[{"name":"url","value":"https://bookmarks.example.test/api/bookmarks/{{ $('validateId').item.id }}/"}]
+        }}
+      ],
+      "edges":[{"from":"start","to":"validateId"},{"from":"validateId","to":"result"}]
+    }
+  }]
+}

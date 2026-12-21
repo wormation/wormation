@@ -9,7 +9,7 @@ use super::descriptor;
 use crate::util::{config, schema, set_path};
 use crate::{MAIN, Node, NodeContext, NodeDescriptor, NodeError, NodeResult, PortItems};
 
-pub struct Set;
+pub struct Set(pub u32);
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -75,7 +75,7 @@ fn convert(value: Value, kind: ValueType) -> Result<Value, String> {
     })
 }
 
-fn set_item(cfg: &Config, scope: &Scope<'_>) -> Result<Value, String> {
+fn set_item(cfg: &Config, scope: &Scope<'_>, version: u32) -> Result<Value, String> {
     let mut target = if cfg.keep_only_set {
         Map::new()
     } else {
@@ -83,8 +83,11 @@ fn set_item(cfg: &Config, scope: &Scope<'_>) -> Result<Value, String> {
     };
     for assignment in &cfg.assignments {
         let value = render(&assignment.value, scope).map_err(|error| error.to_string())?;
-        let value = convert(value, assignment.kind)
+        let mut value = convert(value, assignment.kind)
             .map_err(|error| format!("field `{}`: {error}", assignment.name))?;
+        if version == 2 && matches!(assignment.kind, ValueType::Number) {
+            wormation_expr::normalize_whole_number(&mut value);
+        }
         set_path(&mut target, assignment.name.trim(), value);
     }
     Ok(Value::Object(target))
@@ -130,7 +133,7 @@ impl Node for Set {
         let mut errors = Vec::new();
         let mut sources = ctx.output_sources();
         for (i, item) in items.iter().enumerate() {
-            match set_item(&cfg, &scope.item(item, &items, i)) {
+            match set_item(&cfg, &scope.item(item, &items, i), self.0) {
                 Ok(value) => {
                     out.push(value);
                     sources.record(MAIN, (0, i), None);
@@ -160,7 +163,7 @@ mod tests {
                 { "name": "flag", "value": "yes", "type": "boolean" }
             ]
         });
-        let out = Set
+        let out = Set(1)
             .execute(ctx(&config, vec![json!({ "name": "Ada", "age": "36" })]))
             .await
             .unwrap();
@@ -173,15 +176,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn v2_only_normalizes_safe_whole_number_assignments() {
+        let config = json!({"keepOnlySet":true, "assignments":[
+            {"name":"id","value":"{{ $json.x }}","type":"number"},
+            {"name":"original","value":"{{ $json.x }}"},
+            {"name":"text","value":"{{ $json.x }}","type":"string"}
+        ]});
+        for (x, expected) in [
+            (json!("001543"), json!(1543)),
+            (json!("1543.0"), json!(1543)),
+            (json!(1543), json!(1543)),
+            (json!(1543.0), json!(1543)),
+            (json!(-0.0), json!(0)),
+            (json!(-2.0), json!(-2)),
+            (json!(1543.7), json!(1543.7)),
+            (json!(2147483648.0), json!(2147483648_i64)),
+            (json!(9007199254740991.0), json!(9007199254740991_i64)),
+            (json!(-9007199254740991.0), json!(-9007199254740991_i64)),
+            (json!(9007199254740992.0), json!(9007199254740992.0)),
+            (json!(-9007199254740992.0), json!(-9007199254740992.0)),
+            (json!(u64::MAX), json!(u64::MAX)),
+        ] {
+            let out = Set(2)
+                .execute(ctx(&config, vec![json!({"x":x})]))
+                .await
+                .unwrap();
+            let rows = port(out, "main");
+            assert_eq!(
+                rows[0],
+                json!({"id":expected,"original":x,"text":wormation_expr::to_text(&x)})
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn keep_only_set_and_errors() {
         let config = json!({ "keepOnlySet": true, "assignments": [{ "name": "n", "value": "{{ $json.x }}", "type": "number" }] });
-        let out = Set
+        let out = Set(1)
             .execute(ctx(&config, vec![json!({ "x": 2, "y": 3 })]))
             .await
             .unwrap();
         assert_eq!(port(out, "main"), vec![json!({ "n": 2 })]);
 
-        let err = Set
+        let err = Set(1)
             .execute(ctx(&config, vec![json!({ "x": "abc" })]))
             .await
             .unwrap_err();

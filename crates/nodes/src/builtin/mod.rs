@@ -78,7 +78,10 @@ pub fn register(registry: &mut Registry, options: &BuiltinOptions) {
     registry
         .register_version(3, Arc::new(log::Log))
         .expect("unique Log v3");
-    registry.register(Arc::new(set::Set));
+    registry.register(Arc::new(set::Set(1)));
+    registry
+        .register_version(2, Arc::new(set::Set(2)))
+        .expect("Edit Fields v2");
     registry.register(Arc::new(mapping::MapFields(1)));
     registry
         .register_version(2, Arc::new(mapping::MapFields(2)))

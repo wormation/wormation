@@ -51,6 +51,7 @@ details = {
     'integration.wordpress': 'See xref:nodes:integrations.adoc#_wordpress[WordPress operations, permissions and pagination limits].',
     'core.htmlToMarkdown': 'Connect to xref:nodes:data/markdown-to-html.adoc[Markdown to HTML] to render the resulting Markdown.',
     'core.markdownToHtml': 'Reads `markdown` from xref:nodes:data/html-to-markdown.adoc[HTML to Markdown] by default. See xref:nodes:nodes.adoc#document-markdown[link policy and limits].',
+    'core.set': 'In v2, *Number* writes safe whole numbers as integers. For example, `1543.0` becomes `1543` in a URL. Fractions stay unchanged. Choose *String* for IDs with leading zeros.',
     'core.mapFields': 'Behavior v2 requires `version: 2` and accepts `transforms` on each rule. See xref:nodes:nodes.adoc#map-fields[Map Fields] for expression scope and upgrade steps.',
     'core.variable': 'See xref:nodes:nodes.adoc#variable-stack[scope, lanes and revision checks].',
     'core.stack': 'See xref:nodes:nodes.adoc#variable-stack[run lifetime and stack limits].',

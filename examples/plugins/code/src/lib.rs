@@ -79,10 +79,18 @@ mod component {
                         .call(&JsValue::undefined(), &[input], &mut context)
                         .map_err(js_error)?;
                     match returned.to_json(&mut context).map_err(js_error)? {
-                        Some(Value::Array(items)) if items.iter().all(Value::is_object) => items,
+                        Some(Value::Array(items)) => {
+                            if let Some(index) = items.iter().position(|item| !item.is_object()) {
+                                return Err(NodeError::Execution(format!(
+                                    "All items: output item {index} must be an object. Return an array of objects."
+                                )));
+                            }
+                            items
+                        }
                         _ => {
                             return Err(NodeError::Execution(
-                                "all-items mode must return an array of objects".into(),
+                                "All items: return an array of objects, for example return items;"
+                                    .into(),
                             ));
                         }
                     }
@@ -102,7 +110,7 @@ mod component {
                             Some(value @ Value::Object(_)) => output.push(value),
                             _ => {
                                 return Err(NodeError::Execution(format!(
-                                    "item {index} must return an object"
+                                    "Each item: item {index} must return an object. Use return $json; or switch to All items to return an array."
                                 )));
                             }
                         }

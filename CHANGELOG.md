@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Code** explains the inputs and return value for each JavaScript mode.
+  Press Ctrl+Space after `items[0].` or `$json.` for field suggestions from
+  the visible input sample.
+
 - **Webhook Bearer**, **Webhook Basic** and **Webhook Header** credentials can
   use an approved secret-manager reference for their secret field. Workers
   derive a short-lived verifier so rotation needs no flow edit and providers or
@@ -20,6 +24,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   restrict or revoke it between renewals.
 
 ### Changed
+
+- **Code v2** and **Edit Fields v2 → Number** emit safe whole numbers as
+  integers, so URLs can use `/1543/` without `floor()`. Fractions keep their
+  value. Existing nodes retain their behavior until you upgrade the draft.
 
 - **Inspect flows** and **Edit drafts** now include folder, tag, icon and
   subflow lookups and mapping, document and log previews. **Edit drafts** also

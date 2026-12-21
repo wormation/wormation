@@ -16,6 +16,34 @@ vi.mock('@/api/client', () => ({
 }))
 enableAutoUnmount(afterEach)
 
+it('isolates Code starter changes in the expanded draft until Apply', async () => {
+  const nodeType = create(NodeTypeSchema, { type: 'core.code', configSchemaJson: JSON.stringify({
+    fields: [{ name: 'source', label: 'JavaScript', type: 'code', default: 'return items;' }],
+  }) })
+  const wrapper = mount(NodeConfigPanel, {
+    props: { nodeId: 'code', nodeType, config: { mode: 'each', source: 'return items;' } },
+    global: { stubs: {
+      Dialog: { props: ['open'], template: '<div v-if="open" role="dialog"><slot /></div>' },
+      DialogContent: { template: '<div><slot /></div>' }, DialogTitle: true, DialogDescription: true,
+    } },
+  })
+  async function click(text: string) {
+    const button = wrapper.findAll('button').reverse().find(b => b.text() === text)
+    if (!button) throw Error(`Missing ${text}`)
+    await button.trigger('click')
+  }
+  await vi.waitFor(() => expect(wrapper.find('.cm-editor').exists()).toBe(true))
+  for (const action of ['Cancel', 'Apply']) {
+    await click('Expand editor')
+    await flushPromises()
+    await click('Use starter')
+    expect(wrapper.get('[role=dialog] .cm-content').text()).toBe('return $json;')
+    expect(wrapper.emitted('update:config')).toBeUndefined()
+    await click(action)
+  }
+  expect(wrapper.emitted('update:config')).toEqual([[{ mode: 'each', source: 'return $json;' }]])
+})
+
 async function panel() {
   const wrapper = mount(NodeConfigPanel, {
     props: { nodeId: 'original', config: { existing: true } },

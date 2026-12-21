@@ -45,6 +45,8 @@ Enable *Follow next page links* to collect items from a paginated JSON API.
 |`main` → `main`
 |Adds or overwrites fields (dot paths such as `user.name` create nested objects).
 Each field has a type: `auto` keeps what the expression produced; `string`, `number`, `boolean` and `json` convert.
+In v2, *Number* writes safe whole numbers as integers. For example, converting `"1543.0"` gives `1543` in a URL. Fractions stay unchanged. Use *String* to keep leading zeros.
+Existing nodes keep their behavior until you choose *Preview upgrade to v2* and *Upgrade draft*. Check downstream text before publishing.
 *Keep only edited fields* outputs just the fields you add or change. It is on for newly added nodes; existing nodes keep their setting.
 
 |Faker (`core.faker`)

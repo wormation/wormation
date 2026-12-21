@@ -10,6 +10,8 @@ use crate::{Error, Result};
 
 fn gated_kinds() -> impl Iterator<Item = &'static str> {
     [
+        "core.code",
+        "core.set",
         "core.http",
         "core.log",
         "core.mapFields",

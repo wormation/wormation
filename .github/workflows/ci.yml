@@ -119,7 +119,12 @@ jobs:
 
       # Includes the Postgres-backed tests that `just test` skips (#[ignore]).
       - name: Tests (with Postgres)
-        run: cargo test --workspace --locked -- --include-ignored
+        run: |
+          rustup target add wasm32-wasip2
+          cargo build --locked -p wormation-code-plugin --target wasm32-wasip2 --release --target-dir target
+          export E2E_CODE_COMPONENT="$PWD/target/wasm32-wasip2/release/wormation_code_plugin.wasm"
+          test -s "$E2E_CODE_COMPONENT"
+          cargo test --workspace --locked -- --include-ignored
       - name: Verify the node reference against the runtime registry
         run: |
           WORMATION_DOCS_INVENTORY="$PWD/target/registry.json" cargo test --locked -p wormation-integrations --test node_icons
@@ -219,7 +224,11 @@ jobs:
         run: E2E_FIRST_ADMIN=1 just test-e2e first-admin.spec.ts
 
       - name: Run browser smoke test
-        run: just test-e2e
+        run: |
+          rustup target add wasm32-wasip2
+          just plugin-code
+          test -s "$PWD/target/code.wasm"
+          E2E_CODE_COMPONENT="$PWD/target/code.wasm" just test-e2e
 
       - name: Upload browser diagnostics
         if: failure()

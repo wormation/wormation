@@ -1326,6 +1326,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bookmark_url_uses_named_output_without_sending_request() {
+        let cfg: Config = serde_json::from_value(
+            json!({"url":"https://bookmarks.example.test/api/bookmarks/{{ $('validateId').item.id }}/"}),
+        )
+        .unwrap();
+        let rows = [json!({"id":999})];
+        for (id, text) in [
+            (json!(1484), "1484"),
+            (json!(1543), "1543"),
+            (json!(1543.7), "1543.7"),
+            (json!("001543"), "001543"),
+        ] {
+            let outputs =
+                std::collections::BTreeMap::from([("validateId".into(), vec![json!({"id":id})])]);
+            let mut scope = Scope::bare("test", &Value::Null);
+            scope.node_outputs = Some(&outputs);
+            let req = node()
+                .build_request(
+                    &cfg,
+                    reqwest::Method::GET,
+                    Duration::from_secs(5),
+                    &scope.item(&rows[0], &rows, 0),
+                    false,
+                )
+                .unwrap();
+            assert_eq!(
+                req.url().as_str(),
+                format!("https://bookmarks.example.test/api/bookmarks/{text}/")
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn requests_per_item_with_templates() {
         let base = server().await;
         let config = json!({ "url": format!("{base}/users/{{{{ $json.id }}}}") });

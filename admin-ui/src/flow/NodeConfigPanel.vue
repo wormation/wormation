@@ -66,6 +66,8 @@ function updateMapping(text: string) {
   change({ nextInput: mapping })
 }
 const source = computed(() => loopV2.value ? loops?.source(props.nodeId) : undefined)
+const codeMode = computed(() => parameterExpression(props.config, 'mode') !== undefined
+  ? 'dynamic' : value('mode') === 'each' ? 'each' : 'all')
 const all = computed(() => loopV2.value ? loopFields(fields(props.nodeType), props.config, source.value) : editorFields(props.nodeType))
 const plugin = computed(() => isPlugin(props.nodeType))
 const needsApproval = computed(() => needsPluginApproval(props.nodeType))
@@ -640,7 +642,9 @@ function applyExpanded() {
           />
           <template v-else-if="nodeType?.type === 'core.code' && field.name === 'source'">
             <JavascriptField
-              :key="String(readonly)"
+              :key="`${nodeId}-${readonly}`"
+              :node-id="nodeId"
+              :mode="codeMode"
               :input-id="`${nodeId}-${field.name}`"
               :readonly="readonly"
               :model-value="stringValue(field.name) || ''"
@@ -944,6 +948,8 @@ function applyExpanded() {
       <JavascriptField
         v-else
         v-model="buffer"
+        :node-id="nodeId"
+        :mode="codeMode"
         expanded
         :input-id="`${nodeId}-expanded-source`"
       />
@@ -974,7 +980,7 @@ function applyExpanded() {
       {{ showJson ? 'Back to form' : 'Edit as JSON' }}
     </button>
     <p
-      v-if="nodeType?.type !== 'core.note'"
+      v-if="nodeType?.type !== 'core.note' && nodeType?.type !== 'core.code'"
       class="hint"
     >
       Use Expression mode to enter values such as <code v-pre>{{ $json.field }}</code>, <code v-pre>{{ $run.input }}</code>
