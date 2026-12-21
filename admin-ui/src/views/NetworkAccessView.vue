@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { TriangleAlert } from '@lucide/vue'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { errorMessage, systemClient, teamClient } from '@/api/client'
 import SimpleSelect from '@/components/SimpleSelect.vue'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -21,6 +23,24 @@ const revision = ref('')
 const cidr = ref('')
 const description = ref('')
 const enabled = ref(true)
+const privateAccess = ref<'checking' | 'allowed' | 'blocked' | 'unknown' | 'unavailable'>('checking')
+
+async function loadPrivateAccess() {
+  privateAccess.value = 'checking'
+  try {
+    const { workers } = await systemClient.listWorkers({}, options)
+    const online = workers.filter(worker => worker.online)
+    if (online.some(worker => worker.httpAllowPrivateNetworks === true)) {
+      privateAccess.value = 'allowed'
+    } else if (online.length && online.every(worker => worker.httpAllowPrivateNetworks === false)) {
+      privateAccess.value = 'blocked'
+    } else {
+      privateAccess.value = 'unknown'
+    }
+  } catch {
+    privateAccess.value = 'unavailable'
+  }
+}
 
 async function load() {
   editing.value = false
@@ -75,7 +95,12 @@ async function remove(rule: PluginNetworkRule) {
   await load()
 }
 
-onMounted(() => run(load))
+function reload() {
+  void run(load)
+  void loadPrivateAccess()
+}
+
+onMounted(reload)
 onUnmounted(() => controller.abort())
 </script>
 
@@ -84,9 +109,48 @@ onUnmounted(() => controller.abort())
     <h1 class="text-xl font-semibold">
       Network access
     </h1>
+    <Alert
+      v-if="privateAccess === 'allowed'"
+      class="border-warning/40 bg-warning/10"
+    >
+      <TriangleAlert aria-hidden="true" />
+      <AlertTitle class="line-clamp-none">
+        At least one worker allows private network access
+      </AlertTitle>
+      <AlertDescription class="min-w-0 text-foreground">
+        <p>
+          HTTP Request nodes may reach internal services and cloud metadata endpoints.
+          To block access, set <code class="wrap-anywhere">WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS=false</code>
+          on every worker. Restart the affected workers, then select Reload.
+        </p>
+      </AlertDescription>
+    </Alert>
+    <p
+      v-else
+      class="text-muted-foreground"
+    >
+      <template v-if="privateAccess === 'blocked'">
+        All online workers block HTTP Request nodes from reaching private networks.
+        Setting <code class="wrap-anywhere">WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS=true</code>
+        on a worker allows access for all tenants it serves.
+      </template>
+      <template v-else-if="privateAccess === 'unknown'">
+        Private network access for HTTP Request nodes is unconfirmed. No workers are online
+        or some workers haven’t reported their settings.
+      </template>
+      <template v-else-if="privateAccess === 'unavailable'">
+        Could not check private network access for HTTP Request nodes. Select Reload to try again.
+      </template>
+      <template v-else>
+        Checking private network access for HTTP Request nodes…
+      </template>
+    </p>
+    <h2 class="font-semibold">
+      Installed plugin allowlist
+    </h2>
     <p class="max-w-prose text-muted-foreground">
-      All installed plugins in this tenant can use these private networks, including future versions.
-      Each plugin still needs permission to contact its destination.
+      These ranges apply only to installed plugins in the selected tenant, including future versions.
+      Each plugin still needs permission to contact its destination. Changing this list has no effect on HTTP Request nodes.
     </p>
     <div class="flex flex-wrap items-end gap-3">
       <div class="grid min-w-48 grow gap-2">
@@ -101,8 +165,8 @@ onUnmounted(() => controller.abort())
       </div>
       <Button
         variant="outline"
-        :disabled="busy || editing"
-        @click="run(load)"
+        :disabled="busy || editing || privateAccess === 'checking'"
+        @click="reload"
       >
         Reload
       </Button>
@@ -179,7 +243,7 @@ onUnmounted(() => controller.abort())
       v-else-if="tenant && !editing && !error && !rules.length"
       class="text-muted-foreground"
     >
-      No ranges allowed. Private destinations are blocked.
+      No ranges allowed. Installed plugins cannot reach private destinations.
     </p>
     <ul class="divide-y">
       <li

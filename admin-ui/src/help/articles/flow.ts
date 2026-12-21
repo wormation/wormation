@@ -716,6 +716,7 @@ export default {
         'A top-level array of ten records gives you ten rows. An empty array gives you none. Follow next page links also returns individual records. Use Split Out for an array inside a field, such as results.',
         'Select Raw data (full response) to keep status, headers and body together in one row per request. Read the same measurement with {{ $json.body.value }}. Binary downloads always keep their metadata and file reference.',
         'Existing HTTP Request nodes keep the full response. Choose Preview upgrade to switch a draft to v2. Check field mappings and remove any redundant Split Out step before publishing.',
+        'If you see “destination blocked by network policy”, ask an installation administrator to check HTTP Request access under Admin settings → Network access. Adding a plugin range will not unblock this node.',
       ],
     },
     {

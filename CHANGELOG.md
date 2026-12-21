@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- **Admin settings → Network access** warns when any online worker allows HTTP
+  Request nodes to reach private networks. Use `WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS`
+  on workers (`true` to allow, `false` to block). Existing defaults are unchanged.
+  The inverse `WORMATION_HTTP_DENY_PRIVATE_NETWORKS` setting remains a fallback.
+
 ## [0.55.0] - 2026-12-21
 
 ### Added

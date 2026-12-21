@@ -36,6 +36,12 @@ embedded workers default to `true` so local flows can call local services.
 Allowing access affects every tenant served by that worker. The installed
 plugin allowlist applies separately and cannot grant exceptions to HTTP Request.
 
+Installation administrators can check *Admin settings → Network access*.
+The page warns if any online worker allows private access. An unconfirmed
+status means no workers are online or some have yet to report their policy.
+After changing the environment, restart workers (recreate Compose containers)
+and select *Reload*.
+
 When upgrading, replace `WORMATION_HTTP_DENY_PRIVATE_NETWORKS=true` with
 `WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS=false`, or invert `false` to `true`.
 The new setting takes precedence. Workers still accept the old variable and
