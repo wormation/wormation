@@ -25,6 +25,18 @@ Only enable it when the editors who build flows are trusted to run commands on t
 
 == HTTP Request and private networks
 
-Set `WORMATION_HTTP_DENY_PRIVATE_NETWORKS=true` on workers to stop HTTP Request nodes from reaching loopback, private, link-local and similar addresses (for example cloud metadata endpoints).
-The check applies to every resolved address and to redirects.
-The Docker stack enables it; local development leaves it off so flows can call local services.
+Set `WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS=false` on every worker to block
+HTTP Request nodes from reaching private, loopback and link-local addresses,
+including cloud metadata endpoints. Workers check resolved addresses and redirects.
+If a hostname resolves only to restricted addresses, the request fails with
+`destination blocked by network policy` during DNS resolution.
+
+The supplied Docker Compose stacks block access by default. Standalone and
+embedded workers default to `true` so local flows can call local services.
+Allowing access affects every tenant served by that worker. The installed
+plugin allowlist applies separately and cannot grant exceptions to HTTP Request.
+
+When upgrading, replace `WORMATION_HTTP_DENY_PRIVATE_NETWORKS=true` with
+`WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS=false`, or invert `false` to `true`.
+The new setting takes precedence. Workers still accept the old variable and
+`--http-deny-private-networks` flag when the new setting is absent.

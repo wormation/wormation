@@ -1003,7 +1003,7 @@ allows public checks, including drafts. Restart every eligible worker after chan
 Grants match one exact target, operation and service port. Set `addresses`
 to a list of approved IP strings to restrict all addresses returned by the
 worker's system resolver. For RDAP these are registry addresses.
-`WORMATION_HTTP_DENY_PRIVATE_NETWORKS` also applies to direct connections.
+`WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS` also applies to direct connections.
 The DNS resolver cannot be selected by the workflow.
 Set Target to a single name or expression such as `{{ $json.service }}`.
 Only Ping and TCP accept IP literals. The timeout covers resolution and the

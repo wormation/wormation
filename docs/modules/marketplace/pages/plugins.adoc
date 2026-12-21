@@ -562,11 +562,12 @@ at a Wasmtime disk cache configuration.
 For directory plugins and the *Code* node, grant HTTP access with
 `WORMATION_PLUGIN_HTTP_ALLOW`, a comma-separated list of `kind=host` entries
 such as `acme.lookup=api.example.com`. The worker respects
-`WORMATION_HTTP_DENY_PRIVATE_NETWORKS`.
+`WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS`.
 
 For a tenant package, request exact hostnames in the xref:development:manifest.adoc#plugin-manifest[manifest]
 and have a tenant administrator approve them before running the node.
-Private networks are always blocked for tenant packages. If the manifest requests
+Private destinations also require an entry in the tenant's installed plugin
+allowlist under *Admin settings → Network access*. If the manifest requests
 `http_credential` and the administrator approves it, the node can select a saved
 xref:setup:credentials.adoc[HTTP credential]. The host applies it only on its exact allowed
 origin and redacts reflected secret values from text responses before returning them

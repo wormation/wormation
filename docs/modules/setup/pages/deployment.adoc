@@ -292,7 +292,7 @@ Reference for the Compose stack:
 * The server reads `WORMATION_BOOTSTRAP_ADMIN_EMAIL`/`_PASSWORD` (first user on an
   empty database only), `WORMATION_CREDENTIALS_PUBLIC_KEY`, `WORMATION_PUBLIC_BASE_URL`
   and `WORMATION_MCP_ALLOWED_HOSTS`. The worker reads `WORMATION_CREDENTIALS_PRIVATE_KEY`,
-  `WORMATION_HTTP_DENY_PRIVATE_NETWORKS` (`true` by default),
+  `WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS` (`false` by default in Compose),
   `WORMATION_WORKER_CONCURRENCY` (`4`) and `WORMATION_WORKER_PARALLEL_NODE_SLOTS` (`0`).
   All variables are documented in `docker/.env.production.example`.
 * After the first login, clear the two bootstrap variables in the environment file and

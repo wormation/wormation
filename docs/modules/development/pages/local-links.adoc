@@ -95,4 +95,4 @@ Each linked directory is its own filesystem boundary. Links skip signature check
 Protocol 0.2.0 links automatically approve manifest hosts and credential capabilities on every rebuild.
 A trusted protocol 0.3.0 project can use all previously approved access with new code, so use dedicated development credentials and review the project source.
 Enter additional exact hosts only for `tenant_hosts`; `hosts_from_credentials` uses the selected credential's origin.
-Unlike installed packages, protocol 0.2.0 links follow the worker's `WORMATION_HTTP_DENY_PRIVATE_NETWORKS` setting, so local mocks can be reachable. Redirects are disabled.
+Protocol 0.2.0 links follow the worker's `WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS` setting, so local mocks can be reachable when it is `true`. Redirects are disabled.

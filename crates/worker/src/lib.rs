@@ -72,12 +72,16 @@ struct Config {
     /// Local JSON file of operator-approved SSH commands.
     #[arg(long, env = "WORMATION_SSH_COMMANDS_FILE")]
     ssh_commands_file: Option<PathBuf>,
-    /// Block HTTP Request nodes from reaching private/loopback addresses.
+    /// Allow HTTP Request nodes to reach private and loopback addresses (default: true).
     #[arg(
         long,
-        env = "WORMATION_HTTP_DENY_PRIVATE_NETWORKS",
-        default_value_t = false
+        env = "WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS",
+        num_args = 0..=1,
+        default_missing_value = "true"
     )]
+    http_allow_private_networks: Option<bool>,
+    // Keep existing deployments protected when upgrading from the inverse setting.
+    #[arg(long, env = "WORMATION_HTTP_DENY_PRIVATE_NETWORKS", hide = true)]
     http_deny_private_networks: bool,
     /// Largest serialized output a single node may produce.
     #[arg(long, env = "WORMATION_MAX_NODE_OUTPUT_BYTES", default_value_t = 16 * 1024 * 1024)]
@@ -88,6 +92,40 @@ struct Config {
     /// Optional Prometheus listener (e.g. 127.0.0.1:9091).
     #[arg(long, env = "WORMATION_WORKER_METRICS_LISTEN")]
     metrics_listen: Option<SocketAddr>,
+}
+
+impl Config {
+    fn allow_private_networks(&self) -> bool {
+        self.http_allow_private_networks
+            .unwrap_or(!self.http_deny_private_networks)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn http_private_network_settings() {
+    use clap::{CommandFactory, FromArgMatches};
+
+    // Ignore the developer's local worker settings for the default and legacy cases.
+    let allows = |args: &[&str]| {
+        let matches = Config::command()
+            .mut_arg("http_allow_private_networks", |arg| arg.env(None::<&str>))
+            .mut_arg("http_deny_private_networks", |arg| arg.env(None::<&str>))
+            .try_get_matches_from(args)
+            .unwrap();
+        Config::from_arg_matches(&matches)
+            .unwrap()
+            .allow_private_networks()
+    };
+    assert!(allows(&["worker"]));
+    assert!(allows(&["worker", "--http-allow-private-networks"]));
+    assert!(!allows(&["worker", "--http-allow-private-networks=false"]));
+    assert!(!allows(&["worker", "--http-deny-private-networks"]));
+    assert!(allows(&[
+        "worker",
+        "--http-deny-private-networks",
+        "--http-allow-private-networks=true"
+    ]));
 }
 
 #[derive(Debug, Subcommand)]
@@ -232,8 +270,9 @@ async fn run(config: Config, shutdown: CancellationToken) -> anyhow::Result<()> 
     } else {
         None
     };
+    let allow_private_networks = config.allow_private_networks();
     let network = HttpOptions {
-        deny_private_networks: config.http_deny_private_networks,
+        deny_private_networks: !allow_private_networks,
     };
     let mut registry = Registry::with_builtins(&BuiltinOptions {
         network: wormation_nodes::NetworkPolicy::from_env().map_err(anyhow::Error::msg)?,

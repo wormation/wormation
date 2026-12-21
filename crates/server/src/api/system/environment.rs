@@ -84,6 +84,7 @@ const VARIABLES: &[(&str, &[(&str, Exposure)])] = &[
             ("WORMATION_CREDENTIALS_PRIVATE_KEY_FILE", Plain),
             ("WORMATION_EVENT_FILE_ROOT", Plain),
             ("WORMATION_GIT_CA_FILE", Plain),
+            ("WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS", Plain),
             ("WORMATION_HTTP_DENY_PRIVATE_NETWORKS", Plain),
             ("WORMATION_MAX_NODE_OUTPUT_BYTES", Plain),
             ("WORMATION_MAX_RUN_ATTEMPTS", Plain),

@@ -206,7 +206,7 @@ worker waits for the server. Keep the server and workers on the same release tag
   `WORMATION_WORKER_CONCURRENCY` (default `4`) in `.env`.
 * Stop the stack: `docker compose -f compose.production.yml down` keeps the `pgdata`
   volume. `down --volumes` deletes all data — only use it with a backup.
-* Security defaults: the worker sets `WORMATION_HTTP_DENY_PRIVATE_NETWORKS=true`, so
+* Security defaults: `WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS` defaults to `false` in Compose, so
   HTTP Request nodes cannot reach private networks; the Shell Execute node stays
   disabled. See xref:setup:security.adoc[] and xref:setup:deployment.adoc[] for all settings.
 
