@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-21
+
 ### Added
 
 - Protected Forgejo actions now support scoped runner enrollment, administrator
@@ -13,7 +15,6 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   passwords, hooks, transfers, GPG verification and time-limited job reads.
   A separate grant enables worker-signed Forgejo federation requests.
   Separate read grants return selected metadata and omit credential fragments.
-
 - Forgejo draft upgrades infer the resource for legacy operations and preserve
   existing JSON bodies. Review flags unsupported query names and retry settings.
 - Installed plugin fields can offer optional repository, branch, label and
@@ -974,7 +975,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.52.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.53.0...main
+[0.53.0]: https://github.com/wormation/wormation/compare/v0.52.0...v0.53.0
 [0.52.0]: https://github.com/wormation/wormation/compare/v0.51.0...v0.52.0
 [0.51.0]: https://github.com/wormation/wormation/compare/v0.50.0...v0.51.0
 [0.50.0]: https://github.com/wormation/wormation/compare/v0.49.0...v0.50.0
