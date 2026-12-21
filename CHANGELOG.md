@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.56.0] - 2026-12-21
+
 ### Changed
 
 - **Admin settings → Network access** warns when any online worker allows HTTP
@@ -1014,7 +1016,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.55.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.56.0...main
+[0.56.0]: https://github.com/wormation/wormation/compare/v0.55.0...v0.56.0
 [0.55.0]: https://github.com/wormation/wormation/compare/v0.54.0...v0.55.0
 [0.54.0]: https://github.com/wormation/wormation/compare/v0.53.0...v0.54.0
 [0.53.0]: https://github.com/wormation/wormation/compare/v0.52.0...v0.53.0
