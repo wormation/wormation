@@ -1,15 +1,87 @@
 import { create } from '@bufbuild/protobuf'
+import { EditorView } from '@codemirror/view'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { ref } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import { credentialClient } from '@/api/client'
 import { NodeTypeSchema } from '@/gen/wormation/v1/flow_pb'
+import { fromGraph, toGraph } from '../convert'
+import { expressionInputPage, expressionNodes, expressionRunFields, mappingTarget } from '../dataMapping'
 import NodeConfigPanel from '../NodeConfigPanel.vue'
+import type { Config } from '../schema'
+import { fixedSource } from './expressionValue'
 import SqlField from './SqlField.vue'
 import { identifier } from './sql'
 
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({}) }))
-vi.mock('@/api/client', () => ({ credentialClient: { beginDatabaseCatalog: vi.fn() }, flowClient: { countNodeDedupData: vi.fn(), clearNodeDedupData: vi.fn() }, errorMessage: String }))
+vi.mock('@/api/client', () => ({
+  credentialClient: { beginDatabaseCatalog: vi.fn() },
+  flowClient: { countNodeDedupData: vi.fn(), clearNodeDedupData: vi.fn(), listExpressionFunctions: async () => ({ functions: [] }) },
+  errorMessage: String,
+}))
 enableAutoUnmount(afterEach)
+afterEach(() => vi.useRealTimers())
+
+function parametersPanel(kind: string, config: Config) {
+  // jsdom cannot measure CodeMirror text ranges.
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+  const nodeType = create(NodeTypeSchema, { type: `integration.${kind}`, configSchemaJson: JSON.stringify({ fields: [
+    { name: 'parameters', label: 'Bound parameters (JSON array)', type: 'code', expression: true, default: '[]' },
+  ] }) })
+  return mount(NodeConfigPanel, {
+    props: { nodeId: 'db', nodeType, config },
+    global: { provide: {
+      [mappingTarget]: vi.fn(), [expressionInputPage]: ref(), [expressionNodes]: ref([]), [expressionRunFields]: ref([]),
+    } },
+  })
+}
+
+it.each([
+  ['postgres', 'query', '["{{ $json.value }}"]'],
+  ['mysql', 'execute', '["{{ $json.id }}", true, null]'],
+  ['mariadb', 'query', '{{ $json.params }}'],
+])('saves and reopens %s %s parameters as per-item templates', async (kind, operation, parameters) => {
+  const config = { operation, sqlVersion: 1, sqlMode: 'each' }
+  const wrapper = parametersPanel(kind, config)
+  await vi.waitFor(() => expect(wrapper.find('.cm-editor').exists()).toBe(true))
+  const editor = EditorView.findFromDOM(wrapper.get<HTMLElement>('.cm-editor').element)
+  if (!editor) throw Error('Missing parameter editor')
+  editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: parameters } })
+  const updated = wrapper.emitted<[Config]>('update:config')?.at(-1)?.[0]
+  expect(updated).toEqual({ ...config, parameters })
+  if (!updated) throw Error('Missing config update')
+  const saved = fromGraph([{
+    id: 'db', position: { x: 0, y: 0 },
+    data: { type: `integration.${kind}`, config: updated, disabled: false },
+  }], [])
+  const reopened = parametersPanel(kind, toGraph(saved).nodes[0].data.config)
+  await flushPromises()
+  expect(reopened.get('.cm-content').text()).toBe(parameters)
+  expect(reopened.emitted('update:config')).toBeUndefined()
+})
+
+it('opens native parameter arrays without rewriting them and confirms conversion to literal text', async () => {
+  const parameters = ['{{ $json.id }}', 42, false, null]
+  const wrapper = parametersPanel('postgres', { parameters })
+  await vi.waitFor(() => expect(wrapper.get('.cm-content').text()).toBe(JSON.stringify(parameters)))
+  const plain = wrapper.findAll('button').find(button => button.text() === 'Plain')
+  if (!plain) throw Error('Missing Plain toggle')
+  await plain.trigger('click')
+  expect(wrapper.text()).toContain('Keep as text')
+  expect(wrapper.emitted('update:config')).toBeUndefined()
+})
+
+it('keeps previously escaped parameters literal until Expression is selected', async () => {
+  const parameters = '["{{ $json.value }}"]'
+  const wrapper = parametersPanel('postgres', { parameters: fixedSource(parameters) })
+  expect(wrapper.get<HTMLTextAreaElement>('textarea').element.value).toBe(parameters)
+  expect(wrapper.text()).toContain('Choose Expression to evaluate')
+  expect(wrapper.emitted('update:config')).toBeUndefined()
+  const expression = wrapper.findAll('button').find(button => button.text() === 'Expression')
+  if (!expression) throw Error('Missing Expression toggle')
+  await expression.trigger('click')
+  expect(wrapper.emitted('update:config')).toEqual([[{ parameters }]])
+})
 
 for (const [kind, dialect] of [['postgres', 'PostgreSQL'], ['mysql', 'MySQL'], ['mariadb', 'MariaDB']] as const) {
   it.each([undefined, 'query', 'execute'])(`${dialect} %s isolates literal SQL and preserves other fields`, async operation => {

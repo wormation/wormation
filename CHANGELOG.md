@@ -29,6 +29,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - **Execute Flow** now shows the saved sub-flow’s name after reloading the
   editor. Previously, the selector could keep showing “Unavailable sub-flow”.
 
+- **Run SQL** in PostgreSQL, MySQL and MariaDB now opens **Bound parameters**
+  in **Expression** mode by default. To evaluate placeholders previously saved
+  as literal text, switch from **Plain** to **Expression** and save the flow.
+
 ## [0.57.0] - 2026-12-21
 
 ### Added

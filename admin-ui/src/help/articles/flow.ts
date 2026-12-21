@@ -365,7 +365,8 @@ export default {
     {
       title: 'Write a parameterized SQL statement',
       steps: [
-        'Choose either Run SQL operation. SQL is literal. For PostgreSQL enter SELECT $1::text AS value. For MySQL or MariaDB enter SELECT ? AS value. Set Bound parameters to ["{{ $json.value }}"]. PostgreSQL positions start at one; each ? takes the next value.',
+        'Choose either Run SQL operation. SQL is literal. For PostgreSQL enter SELECT $1::text AS value. For MySQL or MariaDB enter SELECT ? AS value. PostgreSQL positions start at one; each ? takes the next value.',
+        'In Bound parameters, use Expression and enter ["{{ $json.value }}"]. If an existing node shows this array in Plain mode, choose Expression, check the array and save the flow. Plain keeps the braces and their contents as literal text.',
         'Choose Expand editor and press Ctrl+Space for suggestions. With a credential selected, Browse schema opens alongside the editor on desktop. On narrow screens, open it from the toolbar.',
         'The browser tries the configured schema, the last one you browsed, then public for PostgreSQL or the connection database for MySQL and MariaDB. Expand a table or view for columns. Use the magnifying glass in the toolbar or beside an expanded name to search that list. Press Enter to apply and use × on the filter to clear it.',
         'Choose Refresh schema browser to reload metadata. The editor remembers open branches and whether you hid the desktop pane while editing this node.',

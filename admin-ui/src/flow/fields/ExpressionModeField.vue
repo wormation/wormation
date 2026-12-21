@@ -13,13 +13,13 @@ import type ExpressionEditorComponent from './ExpressionEditor.vue'
 const ExpressionEditor = defineAsyncComponent(() => import('./ExpressionEditor.vue'))
 const props = defineProps<{
   inputId: string; label: string; nodeId: string; runId?: string; placeholder?: string
-  runtimeType?: RuntimeParameterType; readonly?: boolean; mapArrayPath?: boolean
+  runtimeType?: RuntimeParameterType; readonly?: boolean; mapArrayPath?: boolean; preferExpression?: boolean
   control?: AriaAttributes
 }>()
 const emit = defineEmits<{ 'map-array-path': [path: string] }>()
 const model = defineModel<unknown>()
 const binding = defineModel<string>('binding')
-const expression = ref(false)
+const expression = ref<boolean>()
 const confirmPlain = ref(false)
 const error = ref('')
 const editor = useTemplateRef<InstanceType<typeof ExpressionEditorComponent>>('editor')
@@ -46,8 +46,11 @@ const plainText = computed(() => {
   const value = props.runtimeType ? model.value : fixedValue(model.value)
   return typeof value === 'string' ? value : value === undefined ? '' : JSON.stringify(value)
 })
-const inExpression = computed(() => expression.value
-  || (props.runtimeType ? binding.value !== undefined : isExpression(model.value)))
+// SQL parameters can arrive as either a JSON array or its editable source.
+const template = computed(() => props.preferExpression ? source.value : model.value)
+const escaped = computed(() => props.preferExpression && fixedValue(model.value) !== model.value)
+const inExpression = computed(() => (expression.value ?? (props.preferExpression && !escaped.value))
+  || (props.runtimeType ? binding.value !== undefined : isExpression(template.value)))
 const resultHint = computed(() => {
   if (!props.runtimeType) return ''
   if (props.mapArrayPath) return 'Return a dotted field path as a string.'
@@ -71,6 +74,7 @@ function plain(value: unknown) {
 
 function selectMode(value: string) {
   if (value === 'expression') {
+    if (escaped.value) source.value = plainText.value
     expression.value = true
     return
   }
@@ -78,12 +82,12 @@ function selectMode(value: string) {
     binding.value = undefined
     expression.value = false
     error.value = ''
-  } else if (isExpression(model.value)) confirmPlain.value = true
+  } else if (isExpression(template.value)) confirmPlain.value = true
   else expression.value = false
 }
 
 function keepLiteral() {
-  if (!plain(model.value)) return
+  if (!plain(template.value)) return
   expression.value = false
   confirmPlain.value = false
 }
@@ -261,6 +265,12 @@ function drop(event: DragEvent) {
           @update:model-value="plain"
         />
       </slot>
+      <p
+        v-if="escaped && !readonly"
+        class="text-xs text-muted-foreground"
+      >
+        Placeholders are saved as literal text. Choose Expression to evaluate them.
+      </p>
       <p
         v-if="mapArrayPath && !readonly"
         class="text-xs text-muted-foreground"

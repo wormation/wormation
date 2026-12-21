@@ -926,8 +926,10 @@ Choose *Run SQL (return rows)* for a statement that produces rows, or
 *Run SQL (affected rows)* to receive a `rowsAffected` count. Paste one statement and
 choose *Expand editor* → *Execute*. The editor runs it against the real database.
 Use `$1`, `$2`, … in PostgreSQL and `?` in MySQL or MariaDB. Enter bound values as a
-JSON array, for example `["{{ $json.email }}"]`. Use parameters for values and keep
-the SQL statement literal.
+JSON array, for example `["{{ $json.email }}"]`. *Bound parameters* defaults to
+*Expression*. If an existing node shows placeholders in *Plain* mode, they bind
+as literal text. Choose *Expression*, review the array and save the flow to
+evaluate them. Keep the SQL statement literal.
 
 New SQL nodes run once by default, using the first incoming item for `$json`.
 Choose *For each input item* to run the statement separately for every item.

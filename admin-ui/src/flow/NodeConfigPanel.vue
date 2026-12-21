@@ -662,12 +662,14 @@ function applyExpanded() {
           </template>
           <ExpressionModeField
             v-else-if="hasValueMode(field) && (!readonly || field.runtimeType)"
+            :key="`${nodeId}-${field.name}`"
             :control="control"
             :node-id="nodeId"
             :run-id="runId"
             :input-id="`${nodeId}-${field.name}`"
             :label="field.label"
             :model-value="value(field.name)"
+            :prefer-expression="!!dialect && field.name === 'parameters'"
             :runtime-type="field.runtimeType"
             :map-array-path="field.mapArrayPath"
             :binding="parameterExpression(config, field.name)"
