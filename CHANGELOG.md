@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- The Marketplace lists available plugins automatically for the selected
+  source, including authenticated public GitHub and named Forgejo, GitLab and
+  GitHub instances. Filter loaded plugins locally, page results, load more up
+  to 10 pages or 1,000 repositories, refresh explicitly and keep query search
+  for matches outside the loaded list. GitHub search and release token
+  bindings are configured under **Marketplace instances** so **Marketplace**
+  focuses on the plugin list. MCP adds `browse_instance_plugins`,
+  `browse_public_github_plugins` and `get_marketplace_plugin_listing`.
+
 ## [0.54.0] - 2026-12-21
 
 ### Added

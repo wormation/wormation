@@ -338,22 +338,48 @@ async fn fetch(
                 json!({"tested":true,"quota":result.quota}),
             ));
         }
-        Task::Search { ref query, page }
-        | Task::PublicGithub {
-            ref query, page, ..
+        Task::Search { ref query, page } => {
+            let search = forge
+                .as_mut()
+                .context("missing instance")?
+                .search(pool, c.tenant_id, query, page, false)
+                .await?;
+            return Ok(Fetched::Metadata(json!({"search":search})));
+        }
+        Task::PublicGithub {
+            ref query,
+            page,
+            browse: false,
+            ..
         } => {
             let search = forge
                 .as_mut()
                 .context("missing instance")?
-                .search(
-                    pool,
-                    c.tenant_id,
-                    query,
-                    page,
-                    matches!(task, Task::PublicGithub { .. }),
-                )
+                .search(pool, c.tenant_id, query, page, true)
                 .await?;
             return Ok(Fetched::Metadata(json!({"search":search})));
+        }
+        Task::PublicGithub {
+            page, browse: true, ..
+        } => {
+            ensure!(
+                marketplace::browse::enabled(),
+                "GitHub browsing is disabled by the operator"
+            );
+            let search = forge
+                .as_mut()
+                .context("missing instance")?
+                .browse(pool, c.tenant_id, page, true)
+                .await?;
+            return Ok(Fetched::Metadata(json!({"search":search, "browse":true})));
+        }
+        Task::Browse { page } => {
+            let search = forge
+                .as_mut()
+                .context("missing instance")?
+                .browse(pool, c.tenant_id, page, false)
+                .await?;
+            return Ok(Fetched::Metadata(json!({"search":search, "browse":true})));
         }
         Task::Releases {
             ref repository,

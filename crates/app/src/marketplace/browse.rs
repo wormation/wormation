@@ -67,6 +67,73 @@ pub async fn current_release(pool: &PgPool, tenant: Uuid, revision: i64) -> Resu
     Ok(public_enabled() && github::releases(pool, tenant).await?.1 == revision)
 }
 
+pub async fn list_instance(
+    pool: &PgPool,
+    tenant: Uuid,
+    actor: Uuid,
+    id: Uuid,
+    revision: Option<i64>,
+    page: u32,
+) -> Result<Uuid> {
+    ensure!(public_enabled(), "Discovery disabled");
+    ensure!(page < 10, "Too many browse pages");
+    let revision = match revision {
+        Some(revision) => revision,
+        None => wormation_db::marketplace::instances(pool, tenant)
+            .await?
+            .into_iter()
+            .find(|item| item.id == id && item.enabled)
+            .map(|item| item.revision)
+            .context("Instance unavailable, disabled or changed")?,
+    };
+    let item = wormation_db::marketplace::instance(pool, tenant, id, revision)
+        .await?
+        .context("Instance unavailable, disabled or changed")?;
+    wormation_db::marketplace::enqueue(
+        pool,
+        tenant,
+        actor,
+        None,
+        Some((id, item.revision)),
+        None,
+        serde_json::to_value(Task::Browse { page })?,
+    )
+    .await?
+    .context("Fetch queue full or source changed")
+}
+
+pub async fn list_public_github(
+    pool: &PgPool,
+    tenant: Uuid,
+    actor: Uuid,
+    expected_revision: i64,
+    page: u32,
+) -> Result<Uuid> {
+    ensure!(enabled(), "GitHub browsing disabled");
+    ensure!(page < 10, "Too many browse pages");
+    let (credential, revision) = github::binding(pool, tenant).await?;
+    ensure!(
+        credential.is_some() && revision == expected_revision,
+        "GitHub search settings changed"
+    );
+    wormation_db::marketplace::enqueue(
+        pool,
+        tenant,
+        actor,
+        None,
+        None,
+        None,
+        serde_json::to_value(Task::PublicGithub {
+            query: String::new(),
+            page,
+            revision,
+            browse: true,
+        })?,
+    )
+    .await?
+    .context("GitHub settings changed or queue full")
+}
+
 #[derive(Serialize, Debug)]
 pub struct Browse {
     pub results: Search,
@@ -103,6 +170,7 @@ fn filter(s: &Snapshot, query: &str, page: u32) -> Result<Browse> {
     }
     let start = page as usize * 20;
     let stale = s.retry > 0 || age >= FRESH;
+    let truncated = s.pages.len() == 10 && s.pages.last().is_some_and(|p| p.more);
     Ok(Browse {
         loaded,
         age_seconds: age as u32,
@@ -115,7 +183,8 @@ fn filter(s: &Snapshot, query: &str, page: u32) -> Result<Browse> {
                 .take(20)
                 .map(|(id, name, desc)| (id, name.clone(), desc.clone()))
                 .collect(),
-            partial: partial || (s.pages.len() == 10 && s.pages.last().is_some_and(|p| p.more)),
+            partial: partial || truncated,
+            truncated,
             retry_seconds: (s.retry > 0).then_some(s.retry as u32),
             stale_age_seconds: stale.then_some(age as u32),
             quota: None,

@@ -176,6 +176,83 @@ impl<'a> Forge<'a> {
         self.search_projects(query, index).await
     }
 
+    pub async fn browse(
+        &mut self,
+        pool: &wormation_db::PgPool,
+        tenant: wormation_db::Uuid,
+        index: u32,
+        public_only: bool,
+    ) -> Result<Search> {
+        ensure!(index < 10, "Invalid browse page");
+        if self.instance.provider == "github" {
+            return super::discovery::github_browse(
+                pool,
+                index,
+                Some((
+                    tenant,
+                    self.instance.credential_id.context("credential binding")?,
+                    &self.auth.as_ref().context("credential binding")?.1,
+                )),
+                !public_only,
+            )
+            .await;
+        }
+        self.browse_projects(index).await
+    }
+
+    async fn browse_projects(&mut self, index: u32) -> Result<Search> {
+        let size = if self.gitlab() { 100 } else { 50 };
+        let mut url = Url::parse(&self.instance.base_url)?;
+        {
+            let mut q = url.query_pairs_mut();
+            if self.gitlab() {
+                q.append_pair("topic", TOPIC)
+                    .append_pair("order_by", "id")
+                    .append_pair("sort", "asc")
+                    .append_pair("per_page", &size.to_string());
+            } else {
+                q.append_pair("topic", "true")
+                    .append_pair("q", TOPIC)
+                    .append_pair("sort", "id")
+                    .append_pair("order", "asc")
+                    .append_pair("limit", &size.to_string());
+            }
+            q.append_pair("page", &(index + 1).to_string());
+        }
+        let endpoint = if self.gitlab() {
+            "/api/v4/projects"
+        } else {
+            "/api/v1/repos/search"
+        };
+        let (data, next) = self
+            .json(&format!("{endpoint}?{}", url.query().unwrap_or_default()))
+            .await?;
+        let rows = if self.gitlab() { &data } else { &data["data"] }
+            .as_array()
+            .context("forge endpoint")?;
+        let mut repos = Vec::new();
+        for row in rows.iter().take(size) {
+            if let Some((id, name)) = eligible(row, self.gitlab(), self.authenticated) {
+                let desc: String = row["description"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(500)
+                    .collect();
+                repos.push((id, name.into(), desc));
+            }
+        }
+        let more = next || rows.len() >= size;
+        let truncated = more && index >= 9;
+        Ok(Search {
+            repos,
+            partial: rows.len() > size || truncated,
+            more: more && index < 9,
+            truncated,
+            ..Default::default()
+        })
+    }
+
     async fn search_projects(&mut self, query: &str, index: u32) -> Result<Search> {
         let mut url = Url::parse(&self.instance.base_url)?;
         {

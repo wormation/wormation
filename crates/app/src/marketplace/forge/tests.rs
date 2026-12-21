@@ -131,6 +131,115 @@ async fn pagination_and_download_failures_are_bounded() {
     server.await.unwrap();
 }
 
+#[tokio::test]
+async fn browse_lists_topic_pages_with_provider_specific_queries() {
+    for provider in ["forgejo", "gitlab"] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let s = instance(
+            provider,
+            format!("http://{}/tools", listener.local_addr().unwrap()),
+        );
+        let gl = provider == "gitlab";
+        let name = if gl { "org/sub/example" } else { "org/example" };
+        let path = if gl {
+            "/tools/api/v4/projects?topic=wormation-plugin&order_by=id&sort=asc&per_page=100&page="
+        } else {
+            "/tools/api/v1/repos/search?topic=true&q=wormation-plugin&sort=id&order=asc&limit=50&page="
+        };
+        let row = |id: u64, name: &str, private: bool, topic: &str| {
+            json!({"id":id,"full_name":name,"path_with_namespace":name,"topics":[topic],
+                "archived":false,"fork":false,"private":private,
+                "visibility":if private {"private"} else {"public"},"description":"Plugin"})
+        };
+        let page0 = json!([
+            row(1, name, false, TOPIC),
+            row(2, "org/private", true, TOPIC),
+            row(3, "org/other", false, "other"),
+        ]);
+        let page1 = json!([row(
+            4,
+            if gl { "org/sub/four" } else { "org/four" },
+            false,
+            TOPIC
+        )]);
+        let body = move |rows: &Value| {
+            if gl {
+                rows.to_string()
+            } else {
+                json!({"data":rows}).to_string()
+            }
+        };
+        let bodies = [
+            (format!("{path}1"), page0.to_string(), true),
+            (format!("{path}2"), page1.to_string(), false),
+            (format!("{path}1"), page0.to_string(), true),
+            (format!("{path}10"), page1.to_string(), true),
+        ];
+        let server = tokio::spawn(async move {
+            for (index, (path, _, next)) in bodies.into_iter().enumerate() {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut stream = BufReader::new(stream);
+                let mut line = String::new();
+                stream.read_line(&mut line).await.unwrap();
+                assert_eq!(line, format!("GET {path} HTTP/1.1\r\n"));
+                loop {
+                    line.clear();
+                    stream.read_line(&mut line).await.unwrap();
+                    if line == "\r\n" || line.is_empty() {
+                        break;
+                    }
+                }
+                let rows = if index == 1 || index == 3 {
+                    body(&page1)
+                } else {
+                    body(&page0)
+                };
+                let more = if !next {
+                    String::new()
+                } else if gl {
+                    format!("X-Next-Page: {}\r\n", index + 2)
+                } else {
+                    "Link: <next>; rel=\"next\"\r\n".into()
+                };
+                stream
+                    .write_all(format!("HTTP/1.1 200 OK\r\n{more}Connection: close\r\nContent-Length: {}\r\n\r\n{rows}", rows.len()).as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+        let http = Client::builder().no_proxy().build().unwrap();
+        let mut forge = Forge {
+            instance: &s,
+            http: http.clone(),
+            authenticated: false,
+            budget: BUDGET,
+            auth: None,
+        };
+        let first = forge.browse_projects(0).await.unwrap();
+        assert_eq!(first.repos.iter().map(|r| r.0).collect::<Vec<_>>(), [1]);
+        assert!(first.more && !first.truncated);
+        let second = forge.browse_projects(1).await.unwrap();
+        assert_eq!(second.repos.iter().map(|r| r.0).collect::<Vec<_>>(), [4]);
+        assert!(!second.more && !second.truncated);
+        let mut authenticated = Forge {
+            instance: &s,
+            http,
+            authenticated: true,
+            budget: BUDGET,
+            auth: None,
+        };
+        let visible = authenticated.browse_projects(0).await.unwrap();
+        assert_eq!(
+            visible.repos.iter().map(|r| r.0).collect::<Vec<_>>(),
+            [1, 2]
+        );
+        let last = authenticated.browse_projects(9).await.unwrap();
+        assert_eq!(last.repos.iter().map(|r| r.0).collect::<Vec<_>>(), [4]);
+        assert!(last.partial && last.truncated && !last.more);
+        server.await.unwrap();
+    }
+}
+
 // Inject a loopback client only in tests. Production always constructs a pinned HTTPS client.
 #[tokio::test]
 async fn discovery_through_asset_recheck_on_both_forges() {

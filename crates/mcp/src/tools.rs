@@ -934,6 +934,24 @@ struct OpenGithub {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct BrowseInstancePlugins {
+    /// Marketplace instance ID from the Admin UI or tenant configuration.
+    instance_id: String,
+    /// Expected instance revision. Omit to use the current enabled revision.
+    revision: Option<i64>,
+    /// Zero-based upstream page from 0 to 9.
+    page: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct BrowsePublicGithub {
+    /// Expected public search settings revision. Omit to use the current binding.
+    expected_revision: Option<i64>,
+    /// Zero-based upstream page from 0 to 9.
+    page: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct GithubListing {
     listing_id: String,
 }
@@ -1824,6 +1842,184 @@ impl Mcp {
             ErrorData::invalid_params("Browse unavailable. Check discovery and search settings or open a repository directly.",retry)
         })?;
         output(json!(data))
+    }
+
+    #[tool(
+        description = "Request one page of plugins available from a named marketplace instance. User-backed admin only. Read with get_marketplace_plugin_listing. Does not install anything."
+    )]
+    async fn browse_instance_plugins(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<BrowseInstancePlugins>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::Admin)?;
+        let actor = actor(&parts)
+            .ok_or_else(|| ErrorData::invalid_params("Administrator user required", None))?;
+        let id = wormation_app::marketplace::browse::list_instance(
+            &self.pool,
+            tenant,
+            actor,
+            id(&input.instance_id)?,
+            input.revision,
+            input.page.unwrap_or_default(),
+        )
+        .await
+        .map_err(|_| {
+            ErrorData::invalid_params(
+                "Check the instance, revision, discovery policy and worker queue",
+                None,
+            )
+        })?;
+        output(json!({"listing_id": id}))
+    }
+
+    #[tool(
+        description = "Request one page of plugins from authenticated public GitHub search. User-backed admin only. Read with get_marketplace_plugin_listing. Does not install anything."
+    )]
+    async fn browse_public_github_plugins(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<BrowsePublicGithub>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::Admin)?;
+        let missing = || {
+            ErrorData::invalid_params(
+                "Check the public search credential, revision, discovery policy and worker queue",
+                None,
+            )
+        };
+        let actor = actor(&parts).ok_or_else(missing)?;
+        let (_, revision) = wormation_db::marketplace::github::binding(&self.pool, tenant)
+            .await
+            .map_err(|_| missing())?;
+        let expected = input.expected_revision.unwrap_or(revision);
+        let id = wormation_app::marketplace::browse::list_public_github(
+            &self.pool,
+            tenant,
+            actor,
+            expected,
+            input.page.unwrap_or_default(),
+        )
+        .await
+        .map_err(|_| missing())?;
+        output(json!({"listing_id": id}))
+    }
+
+    #[tool(
+        description = "Read a named-instance or authenticated public GitHub plugin list page, status, quota and retry delay. User-backed admin only."
+    )]
+    async fn get_marketplace_plugin_listing(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<GithubListing>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::Admin)?;
+        let missing = || ErrorData::invalid_params("Listing unavailable, changed or expired", None);
+        let actor = actor(&parts).ok_or_else(missing)?;
+        let job = wormation_db::marketplace::job(&self.pool, tenant, actor, id(&input.listing_id)?)
+            .await
+            .map_err(|_| missing())?
+            .ok_or_else(missing)?;
+        if job.forge_request && !wormation_app::marketplace::public_enabled() {
+            return Err(missing());
+        }
+        if let Some(revision) = job.github_revision {
+            let (credential, current) =
+                wormation_db::marketplace::github::binding(&self.pool, tenant)
+                    .await
+                    .map_err(|_| missing())?;
+            if credential.is_none()
+                || current != revision
+                || !wormation_app::marketplace::browse::enabled()
+            {
+                return Err(missing());
+            }
+        }
+        let source_instance =
+            if let Some((instance, revision)) = job.instance_id.zip(job.instance_revision) {
+                Some(
+                    wormation_db::marketplace::instance(&self.pool, tenant, instance, revision)
+                        .await
+                        .map_err(|_| missing())?
+                        .ok_or_else(missing)?,
+                )
+            } else {
+                None
+            };
+        let Some(data) = job.result else {
+            return output(
+                json!({"ready":job.error.is_some(),"running":job.running,"error":job.error}),
+            );
+        };
+        if data.get("browse") != Some(&json!(true)) {
+            return Err(missing());
+        }
+        let source = match &source_instance {
+            Some(item) => json!({
+                "kind":"instance","id":item.id.to_string(),"name":item.name,
+                "provider":item.provider,"base_url":item.base_url
+            }),
+            None => json!({
+                "kind":"github","provider":"github","base_url":"https://api.github.com","public":true
+            }),
+        };
+        if let Some(deadline) = data["retry_at"].as_i64() {
+            let seconds = (deadline - chrono::Utc::now().timestamp()).clamp(0, i64::from(u32::MAX));
+            return output(json!({
+                "ready":true,
+                "source":source,
+                "retry_seconds":seconds,
+                "quota":data.get("quota"),
+                "reason":data.get("reason"),
+                "error":if data.get("reason") == Some(&json!("reserve")) {
+                    format!("Remaining GitHub requests reserved for Preview. Retry browsing in {seconds} seconds")
+                } else {
+                    format!("GitHub rate limit. Retry in {seconds} seconds")
+                }
+            }));
+        }
+        let Some(search) = data.get("search") else {
+            return Err(missing());
+        };
+        let versions = wormation_db::plugins::list(&self.pool, tenant)
+            .await
+            .map_err(|_| missing())?;
+        let instance = source_instance.as_ref().map(|item| item.id.to_string());
+        let repositories: Vec<Value> = search["repos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                let row = row.as_array()?;
+                let id = row.first()?.as_u64()?;
+                let name = row.get(1)?.as_str()?;
+                let description = row.get(2).and_then(Value::as_str).unwrap_or_default();
+                let installed = versions.iter().any(|v| {
+                    v.provenance.as_ref().is_some_and(|p| {
+                        let same_origin = match &instance {
+                            None => p["instance"].is_null(),
+                            Some(source) => p["instance"]["id"] == *source,
+                        };
+                        same_origin && p["release"]["repository_id"] == id
+                    })
+                });
+                Some(json!({
+                    "id":id,"name":name,"description":description,"installed":installed
+                }))
+            })
+            .collect();
+        output(json!({
+            "ready":true,
+            "source":source,
+            "repositories":repositories,
+            "partial":search["partial"],
+            "more":search["more"],
+            "truncated":search["truncated"],
+            "stale_age_seconds":search["stale_age_seconds"],
+            "retry_seconds":data.get("retry_seconds").or_else(|| search.get("retry_seconds")),
+            "quota":data.get("quota").or_else(|| search.get("quota")),
+            "warnings":data.get("warnings").cloned().unwrap_or_else(|| json!([]))
+        }))
     }
 
     #[tool(

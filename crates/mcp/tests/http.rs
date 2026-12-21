@@ -389,6 +389,9 @@ async fn oauth_management(pool: PgPool) {
         "inspect_plugin_removal",
         "remove_unused_plugin",
         "browse_github_plugins",
+        "browse_instance_plugins",
+        "browse_public_github_plugins",
+        "get_marketplace_plugin_listing",
         "open_github_plugin",
         "get_github_plugin_listing",
     ] {
@@ -724,6 +727,123 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         .structured_content
         .unwrap();
     assert_eq!(page["results"]["repos"][0][1], "org/example");
+    let instance = wormation_db::Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO plugin_marketplace_instances(tenant_id,id,name,provider,base_url,enabled) \
+         VALUES($1,$2,'Forge','forgejo','https://forge.example',true)",
+    )
+    .bind(owner.tenant_id)
+    .bind(instance)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let request_instance = || {
+        tool(
+            "browse_instance_plugins",
+            json!({"instance_id":instance.to_string()}),
+        )
+    };
+    assert!(writer_client.call_tool(request_instance()).await.is_err());
+    let instance_listing = admin_client
+        .call_tool(request_instance())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let instance_read = || {
+        tool(
+            "get_marketplace_plugin_listing",
+            json!({"listing_id":instance_listing["listing_id"]}),
+        )
+    };
+    let claim = wormation_db::marketplace::claim(&pool)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(claim.request["Browse"]["page"], 0);
+    let result = json!({
+        "search":{"repos":[[42,"org/plugin","desc"]],"partial":false,"more":true,"truncated":false},
+        "browse":true
+    });
+    assert!(
+        wormation_db::marketplace::finish(&pool, &claim, Some(result), None, None)
+            .await
+            .unwrap()
+    );
+    let listed = admin_client
+        .call_tool(instance_read())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(listed["repositories"][0]["name"], "org/plugin");
+    assert_eq!(listed["repositories"][0]["installed"], false);
+    assert_eq!(listed["more"], true);
+    assert_eq!(listed["source"]["name"], "Forge");
+    assert_eq!(listed["source"]["provider"], "forgejo");
+    let credential = wormation_db::Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO credentials(id,tenant_id,name,type,sealed_fields,key_id,public_meta) \
+         VALUES($1,$2,'GitHub public','githubApi','{}','test','{\"baseUrl\":\"https://api.github.com\"}')",
+    )
+    .bind(credential)
+    .bind(owner.tenant_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let search_revision = wormation_db::marketplace::github::bind(
+        &pool,
+        owner.tenant_id,
+        owner.user_id.unwrap(),
+        Some(credential),
+        0,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let public_request = || {
+        tool(
+            "browse_public_github_plugins",
+            json!({"expected_revision":search_revision}),
+        )
+    };
+    assert!(writer_client.call_tool(public_request()).await.is_err());
+    let public_listing = admin_client
+        .call_tool(public_request())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let public_claim = wormation_db::marketplace::claim(&pool)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(public_claim.request["PublicGithub"]["browse"], true);
+    assert_eq!(
+        public_claim.request["PublicGithub"]["revision"],
+        search_revision
+    );
+    let public_result = json!({
+        "search":{"repos":[[7,"org/public","desc"]],"partial":false,"more":false,"truncated":false},
+        "browse":true
+    });
+    assert!(
+        wormation_db::marketplace::finish(&pool, &public_claim, Some(public_result), None, None)
+            .await
+            .unwrap()
+    );
+    let public_read = admin_client
+        .call_tool(tool(
+            "get_marketplace_plugin_listing",
+            json!({"listing_id":public_listing["listing_id"]}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(public_read["repositories"][0]["name"], "org/public");
+    assert_eq!(public_read["source"]["kind"], "github");
+    assert_eq!(public_read["source"]["public"], true);
     let lookup = || tool("open_github_plugin", json!({"repository":"org/example"}));
     assert!(writer_client.call_tool(lookup()).await.is_err());
     let listing = admin_client

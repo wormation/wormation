@@ -83,6 +83,7 @@ impl PluginApi {
             retry_seconds: page.retry_seconds,
             partial: page.partial,
             more: page.more,
+            truncated: page.truncated,
             repositories: page
                 .repos
                 .into_iter()
@@ -1138,6 +1139,7 @@ impl PluginService for PluginApi {
             github_release_revision,
             github_updates,
             github_browse_enabled: marketplace::browse::enabled() && credential.is_none(),
+            github_list_enabled: marketplace::browse::enabled(),
             github_revision,
             github_credential_id: credential.map(|id| id.to_string()).unwrap_or_default(),
             instances: jobs::instances(&self.0.pool, tenant)
@@ -1256,8 +1258,52 @@ impl PluginService for PluginApi {
                         query: input.query,
                         page,
                         revision,
+                        browse: false,
                     },
                 )
+            }
+            Target::PublicGithubBrowse(input) => {
+                if !marketplace::public_enabled() {
+                    return Err(missing());
+                }
+                if !marketplace::browse::enabled() {
+                    return Err(Status::failed_precondition(
+                        "GitHub browsing is disabled by the operator. Search or open a repository instead.",
+                    ));
+                }
+                if page >= 10 {
+                    return Err(Status::invalid_argument("Too many browse pages"));
+                }
+                let (credential, revision) = jobs::github::binding(&self.0.pool, tenant)
+                    .await
+                    .map_err(db_err)?;
+                if credential.is_none() || revision != input.expected_revision {
+                    return Err(refresh_search());
+                }
+                (
+                    None,
+                    Task::PublicGithub {
+                        query: String::new(),
+                        page,
+                        revision,
+                        browse: true,
+                    },
+                )
+            }
+            Target::MarketplaceBrowse(input) => {
+                if !marketplace::public_enabled() {
+                    return Err(missing());
+                }
+                if page >= 10 {
+                    return Err(Status::invalid_argument("Too many browse pages"));
+                }
+                let id = parse_id(&input.instance_id)?;
+                let item = jobs::instance(&self.0.pool, tenant, id, input.revision)
+                    .await
+                    .map_err(db_err)?
+                    .ok_or_else(missing)?;
+                forge = Some((id, item.revision));
+                (None, Task::Browse { page })
             }
             Target::TestInstance(input) => {
                 if !marketplace::public_enabled() {
@@ -1451,6 +1497,14 @@ impl PluginService for PluginApi {
         if job.forge_request && !marketplace::public_enabled() {
             return Err(missing());
         }
+        if let Some((id, revision)) = job.instance_id.zip(job.instance_revision)
+            && jobs::instance(&self.0.pool, tenant, id, revision)
+                .await
+                .map_err(db_err)?
+                .is_none()
+        {
+            return Err(missing());
+        }
         if let Some(revision) = job.github_revision
             && (!marketplace::public_enabled()
                 || jobs::github::binding(&self.0.pool, tenant)
@@ -1459,6 +1513,9 @@ impl PluginService for PluginApi {
                     .1
                     != revision)
         {
+            return Err(refresh_search());
+        }
+        if job.github_revision.is_some() && job.browse_request && !marketplace::browse::enabled() {
             return Err(refresh_search());
         }
         let mut response = pb::GetPluginFetchResponse {
@@ -1503,6 +1560,8 @@ impl PluginService for PluginApi {
                 if job.instance_id.is_none() && job.github_revision.is_none() {
                     return Err(missing());
                 }
+                response.more = page.more;
+                response.truncated = page.truncated;
                 response.search = Some(self.search_response(tenant, page, job.instance_id).await?);
             } else if data.get("release").is_some() {
                 let version = preview(&data)?;

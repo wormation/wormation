@@ -14,6 +14,10 @@ import { Input } from '@/components/ui/input'
 const props = defineProps<{
   instances: MarketplaceInstance[]
   discovery: boolean
+  githubCredential: string
+  githubRevision: bigint
+  releaseCredential: string
+  releaseRevision: bigint
   run: (action: () => Promise<void>) => Promise<void>
   reload: () => Promise<void>
   test: (item: MarketplaceInstance) => Promise<void>
@@ -22,6 +26,45 @@ const props = defineProps<{
 }>()
 const confirm = useConfirm()
 const form = ref<MarketplaceInstance>()
+const editingSearch = ref(false)
+const editingReleases = ref(false)
+const draftSearchCredential = ref('')
+const draftReleaseCredential = ref('')
+
+function editSearch() {
+  editingReleases.value = false
+  draftSearchCredential.value = props.githubCredential
+  editingSearch.value = !editingSearch.value
+}
+function editReleases() {
+  editingSearch.value = false
+  draftReleaseCredential.value = props.releaseCredential
+  editingReleases.value = !editingReleases.value
+}
+function saveSearch() {
+  return props.run(async () => {
+    await pluginClient.setGithubSearch({
+      credentialId: draftSearchCredential.value,
+      expectedRevision: props.githubRevision,
+    })
+    editingSearch.value = false
+    await props.reload()
+  })
+}
+function saveReleases() {
+  return props.run(async () => {
+    await pluginClient.setGithubReleases({
+      credentialId: draftReleaseCredential.value,
+      expectedRevision: props.releaseRevision,
+    })
+    editingReleases.value = false
+    await props.reload()
+  })
+}
+function credentialEdited({ id }: { id: string }) {
+  if (id !== props.githubCredential && id !== props.releaseCredential) return
+  return props.run(props.reload)
+}
 
 function edit(item?: MarketplaceInstance) {
   form.value = create(MarketplaceInstanceSchema, item ? { ...item } : { provider: 'forgejo', enabled: true })
@@ -148,9 +191,70 @@ async function remove(item: MarketplaceInstance) {
     <Button @click="edit()">
       Add instance
     </Button>
-    <p class="border-b pb-3">
-      <strong>GitHub</strong> · Built-in · https://github.com · Anonymous
-    </p>
+    <div class="space-y-2 border-b pb-3">
+      <p>
+        <strong>GitHub</strong> · Built-in · https://github.com
+      </p>
+      <template v-if="discovery">
+        <div class="flex flex-wrap items-center gap-2">
+          <span>Search: {{ githubCredential ? 'Authenticated · public only (up to 30 searches/minute)' : 'Anonymous (up to 10 searches/minute)' }}</span>
+          <Button
+            variant="outline"
+            @click="editSearch"
+          >
+            {{ editingSearch ? 'Cancel' : 'Configure GitHub search' }}
+          </Button>
+        </div>
+        <template v-if="editingSearch">
+          <label for="github-search">GitHub API credential for public search only</label>
+          <CredentialPicker
+            v-model="draftSearchCredential"
+            input-id="github-search"
+            anonymous
+            :types="['githubApi']"
+            base-url="https://api.github.com"
+            fixed-base-url="https://api.github.com"
+            @edited="credentialEdited"
+          />
+          <Button
+            :disabled="draftSearchCredential === githubCredential"
+            @click="saveSearch"
+          >
+            {{ draftSearchCredential ? 'Save search credential' : 'Restore anonymous search' }}
+          </Button>
+        </template>
+        <div class="flex flex-wrap items-center gap-2">
+          <span>Releases: {{ releaseCredential ? 'Authenticated · public releases (typically 5,000 requests/hour)' : 'Anonymous (60 requests/hour per IP)' }}</span>
+          <Button
+            variant="outline"
+            @click="editReleases"
+          >
+            {{ editingReleases ? 'Cancel' : 'Configure GitHub releases' }}
+          </Button>
+        </div>
+        <template v-if="editingReleases">
+          <label for="github-releases">GitHub API credential for public releases and downloads</label>
+          <CredentialPicker
+            v-model="draftReleaseCredential"
+            input-id="github-releases"
+            anonymous
+            :types="['githubApi']"
+            base-url="https://api.github.com"
+            fixed-base-url="https://api.github.com"
+            @edited="credentialEdited"
+          />
+          <p class="text-muted-foreground">
+            Use a public read-only token. Changing this setting invalidates pending GitHub release reviews.
+          </p>
+          <Button
+            :disabled="draftReleaseCredential === releaseCredential"
+            @click="saveReleases"
+          >
+            {{ draftReleaseCredential ? 'Save release credential' : 'Restore anonymous releases' }}
+          </Button>
+        </template>
+      </template>
+    </div>
     <div
       v-for="item in instances"
       :key="item.id"

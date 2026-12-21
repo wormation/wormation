@@ -298,7 +298,9 @@ pub async fn finish(
     let changed=sqlx::query("UPDATE plugin_fetches j SET lease=NULL,lease_until=NULL,result=$4,bundle=$5,error=$6,
         expires_at=now()+interval '15 minutes' WHERE tenant_id=$1 AND id=$2 AND lease=$3 AND lease_until>now()
         AND expires_at>now() AND (source_id IS NULL OR EXISTS (SELECT FROM plugin_sources s
-            WHERE s.tenant_id=j.tenant_id AND s.id=j.source_id AND s.revision=j.source_revision))")
+            WHERE s.tenant_id=j.tenant_id AND s.id=j.source_id AND s.revision=j.source_revision))
+        AND (instance_id IS NULL OR EXISTS (SELECT FROM plugin_marketplace_instances i
+            WHERE i.tenant_id=j.tenant_id AND i.id=j.instance_id AND i.revision=j.instance_revision AND i.enabled))")
         .bind(c.tenant_id).bind(c.id).bind(c.lease).bind(result.filter(|_|failure.is_none()))
         .bind(bundle.filter(|_|failure.is_none())).bind(failure).execute(&mut *tx).await?.rows_affected()>0;
     tx.commit().await?;
@@ -308,6 +310,7 @@ pub async fn finish(
 #[derive(sqlx::FromRow)]
 pub struct Job {
     pub forge_request: bool,
+    pub browse_request: bool,
     pub release_revision: Option<i64>,
     pub github_revision: Option<i64>,
     pub instance_id: Option<Uuid>,
@@ -326,6 +329,7 @@ pub async fn job(pool: &PgPool, tenant: Uuid, actor: Uuid, id: Uuid) -> Result<O
     Ok(sqlx::query_as(
         "SELECT (request#>>'{PublicGithub,revision}')::bigint AS github_revision,
                 source_id IS NULL AND NOT (request ? 'Test') AS forge_request,
+                (coalesce((request#>>'{PublicGithub,browse}')::boolean,false) OR request ? 'Browse') AS browse_request,
                 CASE WHEN source_id IS NULL AND instance_id IS NULL AND (request ? 'Github' OR request ? 'Preview')
                      THEN coalesce(release_revision,0) ELSE release_revision END AS release_revision,
                 result,error,expires_at,source_id,source_revision,instance_id,instance_revision,validation_log,

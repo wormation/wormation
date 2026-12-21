@@ -1,6 +1,6 @@
 //! Public pages are shared locally. Every actual search, including a worker
 //! connection test, must first acquire a deployment-wide reservation.
-use super::{API, Search, client, limited, search_results, terms};
+use super::{API, Search, client, limited, parse_search_bounded, search_results, terms};
 use anyhow::{Result, bail};
 use reqwest::{
     Client, Url,
@@ -180,12 +180,35 @@ pub(super) async fn github_search(
 ) -> Result<Search> {
     let url = search_url(API, terms, page, allow_private)?;
     let http = client(&url, false).await?;
-    send(pool, &http, url, page, auth, allow_private).await
+    send(pool, &http, url, page, auth, allow_private, SEARCH_PAGE).await
+}
+const SEARCH_PAGE: (usize, u32) = (20, 49);
+const BROWSE_PAGE: (usize, u32) = (100, 9);
+pub(super) async fn github_browse(
+    pool: &PgPool,
+    page: u32,
+    auth: Auth<'_>,
+    allow_private: bool,
+) -> Result<Search> {
+    anyhow::ensure!(
+        page < 10 && super::public_enabled(),
+        "Invalid browse page or discovery disabled"
+    );
+    let url = browse_url(API, page, allow_private)?;
+    let http = client(&url, false).await?;
+    send(pool, &http, url, page, auth, allow_private, BROWSE_PAGE).await
 }
 fn search_url(api: &str, terms: &str, page: u32, allow_private: bool) -> Result<Url> {
     let visibility = if allow_private { "" } else { "is:public+" };
     Ok(Url::parse(&format!(
         "{api}/search/repositories?q=topic:wormation-plugin+{visibility}archived:false+fork:false+{terms}&per_page=20&page={}",
+        page + 1
+    ))?)
+}
+fn browse_url(api: &str, page: u32, allow_private: bool) -> Result<Url> {
+    let visibility = if allow_private { "" } else { "is:public+" };
+    Ok(Url::parse(&format!(
+        "{api}/search/repositories?q=topic:wormation-plugin+{visibility}archived:false+fork:false&sort=stars&order=desc&per_page=100&page={}",
         page + 1
     ))?)
 }
@@ -215,6 +238,7 @@ async fn send(
     page: u32,
     auth: Auth<'_>,
     allow_private: bool,
+    (size, max_page): (usize, u32),
 ) -> Result<Search> {
     let mut request = http
         .get(url)
@@ -239,7 +263,12 @@ async fn send(
         .is_some_and(|s| s.contains("rel=\"next\""));
     let mut budget = super::BUDGET;
     let bytes = limited(response, 8 * 1024 * 1024, &mut budget).await?;
-    let mut result = search_results(&serde_json::from_slice(&bytes)?, more, page, allow_private)?;
+    let body: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let mut result = if size == 20 && max_page == 49 {
+        search_results(&body, more, page, allow_private)?
+    } else {
+        parse_search_bounded(&body, more, page, allow_private, size, max_page)?
+    };
     result.quota = quota;
     Ok(result)
 }
@@ -307,6 +336,19 @@ mod tests {
     };
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use wormation_db::DEFAULT_TENANT_ID;
+
+    #[test]
+    fn browse_uses_fixed_topic_pages() {
+        let public = browse_url(API, 0, false).unwrap();
+        assert!(public.as_str().contains(
+            "/search/repositories?q=topic:wormation-plugin+is:public+archived:false+fork:false&sort=stars&order=desc&per_page=100&page=1"
+        ));
+        let private = browse_url(API, 9, true).unwrap();
+        assert!(private.as_str().contains(
+            "/search/repositories?q=topic:wormation-plugin+archived:false+fork:false&sort=stars&order=desc&per_page=100&page=10"
+        ));
+        assert!(!private.as_str().contains("is:public"));
+    }
 
     #[test]
     fn error_evidence() {
@@ -426,7 +468,7 @@ mod tests {
                 cached(
                     &cache,
                     terms("same query", 0).unwrap(),
-                    send(&pool, &http, url, 0, None, false),
+                    send(&pool, &http, url, 0, None, false, SEARCH_PAGE),
                 )
                 .await
                 .unwrap()
@@ -505,7 +547,9 @@ mod tests {
                             "test"
                         };
                         let url = search_url(&base, term, i, private).unwrap();
-                        let page = send(&pool, &http, url, i, auth, private).await.unwrap();
+                        let page = send(&pool, &http, url, i, auth, private, SEARCH_PAGE)
+                            .await
+                            .unwrap();
                         assert_eq!(page.repos.len(), if private { 3 } else { 1 });
                     }
                 });
@@ -515,7 +559,7 @@ mod tests {
             let auth = (capacity == 30).then_some((tenant, id, &header));
             let url = search_url(&base, "extra", 0, false).unwrap();
             assert!(
-                send(&pool, &http, url, 0, auth, false)
+                send(&pool, &http, url, 0, auth, false, SEARCH_PAGE)
                     .await
                     .unwrap_err()
                     .is::<Limit>()
@@ -532,6 +576,7 @@ mod tests {
                 0,
                 auth,
                 false,
+                SEARCH_PAGE,
             )
         };
         for (term, delay) in [("secondary", 70), ("throttle", 60), ("last", 60)] {

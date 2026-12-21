@@ -313,29 +313,44 @@ https://github.com/wormation/plugin-jira/releases/tag/v0.1.0[Jira Cloud 0.1.0 re
 link to the read-only example for the Marketplace build. Import it as a
 draft and bind your own connection before testing.
 
-In *Admin settings → Plugins → Marketplace*, select GitHub (the default) or a configured instance and search using literal words.
-Discovery uses the self-applied `wormation-plugin` repository topic.
-Check the publisher: the topic is not an endorsement and a tag does not prove which sources produced a binary.
-With anonymous search, *Browse public plugins* loads up to 100 public repositories
-from GitHub into this deployment's PostgreSQL cache. Enter words to filter the
-loaded names and descriptions. All words must match, ignoring case. Browse 20
-results at a time. *Load more repositories* adds one page, up to 1,000 repositories.
-*Refresh repositories* rechecks page one and resets pagination. This also happens
-on the first browse after six hours. During an outage, check the age and retry
-time: results remain usable for up to 48 hours. No scheduled refresh runs.
+In *Admin settings → Plugins → Marketplace*, select GitHub (the default) or a configured instance.
+The selected source automatically loads its available plugins: repositories that carry the
+self-applied `wormation-plugin` topic. One repository is the marketplace entry for one package;
+opening *Versions* reads its release tags. Listing never clones, downloads or enumerates releases.
+Check the publisher: the topic is not an endorsement and a tag does not prove which sources
+produced a binary.
+
+*Filter loaded plugins* narrows the loaded names and descriptions without a request. All words
+must match, ignoring case. The list shows 20 rows at a time with *Previous results* and
+*Next results* local to the loaded rows. *Load more plugins* requests one additional upstream
+page, up to 10 pages or 1,000 repositories per source. *Refresh list* checks page one again and
+resets the loaded pages. A failed refresh or load-more attempt keeps already loaded rows visible
+and offers *Retry*. Partial, truncated, rate-limited and stale states are identified separately.
+The topic panel and *Versions* show the configured instance name, provider and host; *Official*
+identifies repositories owned by the Wormation organization on built-in GitHub or Codeberg.
+
+With anonymous built-in GitHub search, the list reuses up to 100 public repositories per page
+from this deployment's PostgreSQL topic cache. The first page refreshes on demand after six hours
+and remains usable for up to 48 hours during an outage. No scheduled refresh runs. With an
+authenticated built-in GitHub search credential, workers request public-only pages of up to 100
+repositories with the bound credential and the shared authenticated Search budget. Named
+Forgejo, GitLab and GitHub instances page their topic repositories through workers using the
+instance credential and visibility rules. Results from named and authenticated sources are not
+stored in a shared cache.
+
+Use *Search GitHub* or *Search* for matches outside loaded pages, such as when a source is
+truncated or filtered. Search requires literal non-empty terms and keeps its own 20-result
+pages. Anonymous GitHub search shares up to ten requests per rolling minute across the
+deployment. Identical concurrent searches on one server share a request. Each server caches
+anonymous pages for ten minutes. During throttling you can see an exact cached page up to an
+hour old, marked with its age. Wait for the countdown and retry manually. *Back to available
+plugins* clears the search view and returns to the loaded list.
 
 For a newly published release, enter the exact `owner/repository` and choose
 *Open repository*. This works before GitHub indexes the repository and when
 Search has reached its limit. The repository must still be public, carry the
 topic and be neither archived nor a fork. The worker checks its identity and
 reads current releases directly.
-
-Use *Search GitHub* for matches outside loaded pages or when search is authenticated.
-Search pages contain up to 20 results. Anonymous GitHub search shares up to ten
-requests per rolling minute across the deployment. Identical concurrent searches
-on one server share a request. Each server caches anonymous pages for ten minutes.
-During throttling you can see an exact cached page up to an hour old, marked with
-its age. Wait for the countdown and retry manually.
 
 GitHub uses a separate quota for releases and downloads. Each worker caches
 public release listings for up to 32 built-in GitHub repositories for ten
@@ -345,7 +360,7 @@ The worker looks up tags in batches and resolves missing tags individually.
 rechecks the repository, release, tag and asset before downloading.
 Named instances and authenticated release listings bypass this cache.
 
-Before your first search, choose *Configure GitHub search*. Select a *GitHub API*
+In *Marketplace instances*, choose *Configure GitHub search*. Select a *GitHub API*
 credential or use *+* to create one for `https://api.github.com`. Prefer a
 fine-grained token with only public repository read access and no write permissions.
 Choose *Save search credential*. Built-in search stays public only. A worker
@@ -359,7 +374,7 @@ rolling minute. Other clients can consume the same GitHub account or IP quota.
 Remaining searches and local reset time come from GitHub when available;
 secondary limits can still require a longer wait.
 
-Choose *Configure GitHub releases* to authenticate public release and download
+In *Marketplace instances*, choose *Configure GitHub releases* to authenticate public release and download
 requests separately. Select a saved GitHub API credential (you can reuse the search
 credential) and choose *Save release credential*. Leave search anonymous to keep
 local browsing. Existing search settings stay unchanged on upgrade. Changing this
@@ -375,16 +390,21 @@ are reserved for Preview. Check remaining requests and reset time separately
 for search and releases. An upstream limit can take effect sooner.
 
 Administrators using MCP can call `browse_github_plugins` with anonymous search.
-With a user-backed admin token, call `open_github_plugin` with `repository`, then
-`get_github_plugin_listing` with the returned `listing_id`. Review and install
-in the Admin UI.
+With a user-backed admin token, call `browse_instance_plugins` with an
+`instance_id` or `browse_public_github_plugins` for authenticated public GitHub,
+then read the returned page with `get_marketplace_plugin_listing` and its
+`listing_id`. Call `open_github_plugin` with `repository`, then
+`get_github_plugin_listing` with the returned `listing_id` for a fresh release
+listing. Review and install in the Admin UI.
 
-Operators: deploy the schema and servers, then workers, then the UI. Drain old
-jobs and upgrade every replica before enabling release credentials. Older clients
-can still request background checks. Clear bindings and drain jobs before
-downgrading. Set `WORMATION_GITHUB_BROWSE=false` on servers to disable local
-browsing while preserving Search. `WORMATION_PLUGIN_DISCOVERY=false` disables
-forge discovery, including cached browsing.
+Operators: deploy workers that understand the new browse tasks before servers
+and the UI; new browse targets remain additive and older clients can keep
+searching and using `BrowseGithub`. Drain old jobs and upgrade every replica
+before enabling release credentials. Clear bindings and drain jobs before
+downgrading. Set `WORMATION_GITHUB_BROWSE=false` on servers to disable built-in
+GitHub listing (anonymous and authenticated) while preserving Search; named
+instances remain available. `WORMATION_PLUGIN_DISCOVERY=false` disables forge
+discovery, including cached browsing and named listing.
 
 In *Marketplace instances → Add instance*, enter a unique name, provider and HTTPS installation root,
 such as `https://git.example.org/tools` (omit the API suffix). Repeat for each Forgejo or GitLab installation.
@@ -394,7 +414,7 @@ for `https://api.github.com` with read access to those repositories.
 Use *+* to create a credential or the pencil to edit it in place.
 The instance inherits the credential URL. Prefer a separate xref:setup:credentials.adoc#_forge_api_credentials[read-only credential].
 Choose *Test connection*, then *Save instance*. Tests run on workers and can succeed with zero matches.
-Only the selected instance receives searches. Forgejo filters literal terms within each topic page.
+Only the selected instance receives searches and listing requests. Its list pages stop after 10 upstream pages (Forgejo requests up to 50 repositories per page and GitLab up to 100; GitHub requests up to 100) and identify truncated results. Forgejo filters literal terms within each topic page.
 Edit to rename, rotate credentials or disable. Changes and removal invalidate pending reviews,
 not installed packages. To change provider or root, register a new instance.
 

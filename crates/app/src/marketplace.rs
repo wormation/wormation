@@ -71,10 +71,15 @@ pub enum Task {
         query: String,
         page: u32,
         revision: i64,
+        #[serde(default)]
+        browse: bool,
     },
     TestInstance(wormation_db::marketplace::Instance),
     Search {
         query: String,
+        page: u32,
+    },
+    Browse {
         page: u32,
     },
     Releases {
@@ -211,6 +216,8 @@ pub struct Search {
     pub repos: Vec<(u64, String, String)>,
     pub partial: bool,
     pub more: bool,
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 /// One worker operation. A credential increases quota; only named instances
@@ -362,6 +369,16 @@ fn parse_search(
     allow_private: bool,
     size: usize,
 ) -> Result<Search> {
+    parse_search_bounded(body, more, page, allow_private, size, 49)
+}
+fn parse_search_bounded(
+    body: &Value,
+    more: bool,
+    page: u32,
+    allow_private: bool,
+    size: usize,
+    max_page: u32,
+) -> Result<Search> {
     let repos = body["items"]
         .as_array()
         .context("Unavailable search results")?
@@ -381,11 +398,13 @@ fn parse_search(
             ))
         })
         .collect();
+    let capped = body["total_count"].as_u64().is_some_and(|n| n > 1000);
+    let truncated = more && page >= max_page;
     let result = Search {
         repos,
-        partial: body["incomplete_results"] == true
-            || body["total_count"].as_u64().unwrap_or_default() > 1000,
-        more: more && page < 49,
+        partial: body["incomplete_results"] == true || capped || truncated,
+        more: more && page < max_page,
+        truncated,
         ..Default::default()
     };
     Ok(result)
@@ -646,6 +665,11 @@ mod tests {
         assert_eq!(response.repos.len(), 1);
         assert!(response.partial && response.more);
         assert!(!search_results(&data, true, 49, false).unwrap().more);
+        let browse = json!({"items":items,"total_count":1500,"incomplete_results":false});
+        let first = parse_search_bounded(&browse, true, 0, false, 100, 9).unwrap();
+        assert!(first.partial && !first.truncated && first.more);
+        let last = parse_search_bounded(&browse, true, 9, false, 100, 9).unwrap();
+        assert!(last.partial && last.truncated && !last.more);
     }
 
     fn fixture(v: &str) -> Value {

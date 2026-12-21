@@ -913,6 +913,70 @@ async fn marketplace_instance_revisions_isolate_jobs(pool: PgPool) {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn marketplace_browse_jobs_recheck_instance_state(pool: PgPool) {
+    use serde_json::json;
+    use wormation_db::marketplace::*;
+    let t: Uuid =
+        sqlx::query_scalar("INSERT INTO tenants(slug,name) VALUES('browse','Browse') RETURNING id")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let actor:Uuid=sqlx::query_scalar("INSERT INTO users(tenant_id,email,password_hash) VALUES($1,'admin@test.invalid','unused') RETURNING id").bind(t).fetch_one(&pool).await.unwrap();
+    sqlx::query("INSERT INTO memberships(tenant_id,user_id,role) VALUES($1,$2,'admin') ON CONFLICT(tenant_id,user_id) DO UPDATE SET role='admin'")
+        .bind(t).bind(actor).execute(&pool).await.unwrap();
+    let mut item = Instance {
+        id: Uuid::nil(),
+        provider: "forgejo".into(),
+        base_url: "https://browse.example.org".into(),
+        name: "Browse".into(),
+        revision: 0,
+        credential_id: None,
+        enabled: true,
+    };
+    item.id = save_instance(&pool, t, actor, &item)
+        .await
+        .unwrap()
+        .unwrap();
+    let id = enqueue(
+        &pool,
+        t,
+        actor,
+        None,
+        Some((item.id, 1)),
+        None,
+        json!({"Browse":{"page":0}}),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let claimed = claim(&pool).await.unwrap().unwrap();
+    let pending = job(&pool, t, actor, id).await.unwrap().unwrap();
+    assert!(pending.browse_request);
+    sqlx::query(
+        "UPDATE plugin_marketplace_instances SET enabled=false WHERE tenant_id=$1 AND id=$2",
+    )
+    .bind(t)
+    .bind(item.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(
+        !finish(&pool, &claimed, Some(json!({"search":{}})), None, None)
+            .await
+            .unwrap()
+    );
+    assert!(
+        job(&pool, t, actor, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .result
+            .is_none()
+    );
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn marketplace_serializes_duplicates_and_last_slot(pool: PgPool) {
     let t = DEFAULT_TENANT_ID;
     let kinds = vec!["tenantpkg.demo.example@1.0.0:fixture".into()];
