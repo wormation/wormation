@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { create, fromJsonString, toJsonString } from '@bufbuild/protobuf'
+import { create, fromJsonString } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { Activity, Archive, ChevronRight, Copy, Download, Ellipsis, FolderClosed, FolderInput, FolderPlus, ListTree, Pencil, Plus, Search, Shapes, Tags, Trash2, Upload, X } from '@lucide/vue'
 import { useMediaQuery } from '@vueuse/core'
@@ -25,6 +25,7 @@ import { registerQuickActions } from '@/composables/useQuickActions'
 import FlowDragHandle from '@/flow/FlowDragHandle.vue'
 import FlowFolderDialog from '@/flow/FlowFolderDialog.vue'
 import FlowIcon from '@/flow/FlowIcon.vue'
+import { downloadFlow } from '@/flow/exportFlow'
 import FlowRowMenu, { type RowAction } from '@/flow/FlowRowMenu.vue'
 import FlowSubflowRows from '@/flow/FlowSubflowRows.vue'
 import FolderPicker from '@/flow/FolderPicker.vue'
@@ -623,10 +624,7 @@ async function duplicate(flow: Flow) {
 async function exportFlow(id: string) {
   transferBusy.value = true
   try {
-    const { name, nodes, edges, settings } = await loadDefinition(id)
-    const portableSettings = settings && { ...settings, errorFlowId: '', folder: '' }
-    const text = toJsonString(FlowSchema, create(FlowSchema, { name, nodes, edges, settings: portableSettings }), { prettySpaces: 2 })
-    downloadJson(text, `${name.replace(/[^a-z0-9._-]+/gi, '-') || 'flow'}.json`)
+    downloadFlow(await loadDefinition(id))
   } catch (error) {
     notifyError('Could not export the flow', { error })
   } finally {

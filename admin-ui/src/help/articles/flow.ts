@@ -17,7 +17,7 @@ export default {
       title: 'Share a draft',
       paragraphs: [
         'Viewing lists other people with the saved flow open. A clean canvas follows new drafts. If your edits conflict, Compare shows which nodes, connections and settings differ without displaying values. Copy local draft includes configuration and pinned data. Keep editing preserves your work; Reload latest discards it after confirmation.',
-        'Autosave draft is off by default. Turn it on in this browser to share changes after three idle seconds, at most once every 30 seconds. Close open editing panels first. Each autosave uses a history entry. Save draft bypasses the delay. Publishing and activation remain manual.',
+        'Autosave draft is off by default. Turn it on in More flow actions (…) for this browser to share changes after three idle seconds, at most once every 30 seconds. Close open editing panels first. Each autosave uses a history entry. Save draft bypasses the delay. Publishing and activation remain manual.',
       ],
     },
     {
@@ -44,7 +44,7 @@ export default {
         'For Schedule and Date & Time, leave Use flow default selected or choose a separate zone for that node. In expressions, omit the zone to inherit it. Choosing UTC explicitly keeps UTC even if the default changes.',
         'Check the preview. At 22:30 UTC on 1 July, {{ $now.toDateString() }} gives 2 July in Europe/Berlin. {{ $now.toDateString("UTC") }} gives 1 July.',
         'Select Publish to review the effective time zone and the next scheduled run. After an administrator changes the tenant default, you can publish the new zone without editing the graph. Queued and paused runs keep their original zone.',
-        'Open a past execution and choose View retention and time zone to check the time zone recorded for that run.',
+        'Open a past execution and choose More flow actions (…) → View retention and time zone to check the time zone recorded for that run.',
       ],
     },
     {
@@ -82,10 +82,18 @@ export default {
     { title: 'Match on multiple fields in Merge', paragraphs: ['Choose Combine by matching field and enter a field path for each input. Select Add field to enter another set of paths. For example, match customer_id first and order_id second to keep orders from different customers separate. All fields must match. Use the × beside an extra condition to remove it.'] },
     { title: 'Connect a plugin node', paragraphs: ['Use + beside the credential picker to create a credential for this package version. Verify the destination, test the connection if available, then save. A selection can be reused by other nodes bound to the same type. If access was revoked, restore the approval or clear an optional selection before running again.'] },
     {
+      title: 'Find more flow actions',
+      id: 'more-actions',
+      paragraphs: [
+        'Choose More flow actions (…) at the end of the toolbar for Run input, Search canvas, Version history, Flow settings, Export JSON and Autosave draft. The Quick menu offers the same actions. Autosave on appears below the toolbar while autosave is active.',
+        'Export JSON downloads what is on the canvas, including unsaved changes. It does not save or publish. Import the file with Import JSON in Flows to create an inactive draft. The file includes pinned data and references to credentials, but no credential secrets or captured trigger samples. Remove sensitive pinned data before you share it.',
+      ],
+    },
+    {
       title: 'Change flow settings',
       id: 'settings',
       paragraphs: [
-        'Open Flow settings to find General, Runs and History. A dot marks each section you have changed. Save settings, or Ctrl/⌘+S, saves every section and the draft in one step, including unsaved canvas changes. It never publishes. Cancel discards your changes to the settings.',
+        'Choose More flow actions (…) → Flow settings to find General, Runs and History. A dot marks each section you have changed. Save settings, or Ctrl/⌘+S, saves every section and the draft in one step, including unsaved canvas changes. It never publishes. Cancel discards your changes to the settings.',
         'In Runs, set Run timeout as a number and a unit, up to 24 hours. It starts when a worker first picks up the run and includes waiting time. Max concurrent runs holds extra runs in the queue. Run nodes in parallel lets up to two independent nodes overlap when the worker has capacity. Leave a limit empty to turn it off.',
         'In History, Keep node data for decides which triggered runs keep the input and output of their nodes. Status and item counts always remain.',
         'If the draft cannot be saved, the dialog says why and names what was already saved. Choose Keep in draft to close it and keep the settings as unsaved canvas changes, for example to compare them with a newer draft.',
@@ -782,7 +790,7 @@ export default {
       id: 'test',
       steps: [
         'For your first test, connect Start to a Limit node and set Maximum items to 1.',
-        'Use Run input to enter a sample JSON item such as {"order":"A-104","status":"ready"}, then choose Execute. This runs the current canvas, including unsaved edits.',
+        'Choose More flow actions (…) → Run input… to enter a sample JSON item such as {"order":"A-104","status":"ready"}, then choose Execute. This runs the current canvas, including unsaved edits.',
         'When execution finishes, double-click Limit on the canvas and open Output. Use the Input pane or tab to see what reached the node.',
         'In Output, choose JSON for a syntax-highlighted view of the current page, including large items. Search this page finds matches even in values you have not scrolled to. Copy current page copies the matching items in full.',
       ],

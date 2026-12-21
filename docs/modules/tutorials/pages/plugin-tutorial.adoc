@@ -265,7 +265,7 @@ bytes or a moved tag.
 . The installed version starts disabled. Select *Manage capabilities* and then *Enable*.
   This tutorial requests no capabilities.
 . Create a new flow. Use the add-node button after *Start*, search for *Greet a person*, and select it to connect the nodes.
-. Set *Salutation* to `Hi`. Open *Run input* next to *Execute*, paste the contents of `items.json`, and select *Execute* in the dialog.
+. Set *Salutation* to `Hi`. Open *More flow actions* (`…`) → *Run input…*, paste the contents of `items.json`, and select *Execute* in the dialog.
 . Select *Greet a person* and open *Output*. The `main` port should show the same two items as the local test.
 
 == 6. Iterate on the plugin

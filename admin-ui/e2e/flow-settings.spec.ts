@@ -8,6 +8,7 @@ import { DataPolicy, FlowService } from '../src/gen/wormation/v1/flow_pb'
 import { FlowPackageService } from '../src/gen/wormation/v1/flow_package_pb'
 import { ColorSchemeMode, SystemService } from '../src/gen/wormation/v1/system_pb'
 import { VersionService } from '../src/gen/wormation/v1/version_pb'
+import { chooseFlowAction, enableAutosave, moreButton } from './flowActions'
 import { grpcError } from './grpc'
 import { expectFits } from './layout'
 import { createTestTransport } from './transport'
@@ -44,7 +45,7 @@ async function setup(page: Page, baseURL: string | undefined, query = '') {
   const dialog = page.getByRole('dialog', { name: 'Flow settings' })
   const button = (name: string) => dialog.getByRole('button', { name, exact: true })
   const open = async (tab?: string) => {
-    await page.getByRole('button', { name: 'Flow settings', exact: true }).click()
+    await chooseFlowAction(page, 'Flow settings')
     if (tab) await dialog.getByRole('tab', { name: tab }).click()
   }
   const read = async () => {
@@ -76,7 +77,7 @@ test('saves settings from every section in one step without publishing', async (
   await expect(button('Save settings')).toBeDisabled()
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
-  await expect(page.getByRole('button', { name: 'Flow settings', exact: true })).toBeFocused()
+  await expect(moreButton(page)).toBeFocused()
 
   await open()
   await pick('Folder', folder.name)
@@ -123,7 +124,7 @@ test('saves settings from every section in one step without publishing', async (
   expect(await read()).toMatchObject({ name: 'Renamed on the canvas', draftVersion: 3n, publishedVersion: 1n, settings: { maxConcurrentRuns: 5 } })
 
   // Autosave does not race with the dialog.
-  await page.getByLabel('Autosave draft').check()
+  await enableAutosave(page)
   await open('Runs')
   await dialog.getByLabel('Max concurrent runs').fill('6')
   await button('Save settings').click()
@@ -133,7 +134,7 @@ test('saves settings from every section in one step without publishing', async (
 
 test('asks before losing edits and validates before sending', async ({ page, baseURL }) => {
   const { flow, dialog, button, open, read } = await setup(page, baseURL)
-  await page.goto('/flows')
+  await page.goto(`/flows?view=flat&q=${encodeURIComponent(flow.name)}`)
   await page.getByRole('link', { name: flow.name, exact: true }).click()
   await expect(page.getByLabel('Flow name')).toHaveValue(flow.name)
   const ask = page.getByRole('alertdialog', { name: 'Discard changes?' })
@@ -429,7 +430,7 @@ test('keeps Save in view in every section', async ({ page, baseURL }) => {
   // A phone, and 1280×720 at 200% zoom: only the body scrolls.
   for (const size of [{ width: 375, height: 667 }, { width: 640, height: 360 }]) {
     await page.setViewportSize(size)
-    await page.getByRole('button', { name: 'Flow settings', exact: true }).click()
+    await chooseFlowAction(page, 'Flow settings')
     for (const name of ['General', 'Runs', 'History']) {
       if (size.width < 640) {
         await dialog.getByRole('combobox', { name: 'Settings section' }).click()
@@ -458,10 +459,11 @@ test('keeps Save in view in every section', async ({ page, baseURL }) => {
       await page.evaluate((id) => localStorage.setItem('rustmation.appearance', JSON.stringify({ mode: 'dark', darkScheme: `custom-${id}` })), scheme.id)
       await page.reload()
     }
-    const opener = page.getByRole('button', { name: 'Flow settings', exact: true })
-    await expect(opener).toBeEnabled()
+    await expect(page.getByLabel('Flow name')).not.toHaveValue('')
+    const opener = moreButton(page)
     await opener.focus()
     await page.keyboard.press('Enter')
+    await page.getByRole('menuitem', { name: 'Flow settings' }).press('Enter')
     await expect(dialog.getByRole('tab', { name: 'General' })).toBeFocused()
     await page.keyboard.press('ArrowDown')
     const runs = dialog.getByRole('tab', { name: 'Runs' })

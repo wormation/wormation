@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { createClient } from '@connectrpc/connect'
+import { chooseFlowAction } from './flowActions'
 import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
@@ -37,7 +38,7 @@ test('execute Markdown round trip and a custom source in the editor', async ({ p
   expect(html).toContain('<em>today</em>')
   expect(html).toContain('https://example.org/')
   await page.goto(`/flows/${flow.id}`)
-  await page.getByRole('button', { name: 'Run input', exact: true }).click()
+  await chooseFlowAction(page, 'Run input…')
   const input = page.getByRole('dialog', { name: 'Run input' })
   await input.getByLabel('Run input JSON').fill('{"body":"Hello **world**"}')
   await input.getByRole('button', { name: 'Execute', exact: true }).click()

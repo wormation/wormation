@@ -5,6 +5,7 @@ import { ChatResponseSchema, GetAssistantSettingsResponseSchema } from '../src/g
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { PreviewExpressionResponseSchema } from '../src/gen/wormation/v1/flow_pb'
 import { InternalColumnKind as Kind, TableService } from '../src/gen/wormation/v1/table_pb'
+import { chooseFlowAction } from './flowActions'
 import { grpcSuccess } from './grpc'
 import { createTestTransport } from './transport'
 
@@ -176,7 +177,7 @@ test('choose the current time, validate the column and save a live clock', async
   await expect(page.locator('.cm-content[aria-label="day"]')).toHaveText('$now')
   await expect(page.locator('.cm-content[aria-label="time_of_day"]')).toHaveText('{{ $now }}')
   await expect(page.getByText('Enter an expression inside double braces.')).toHaveCount(0)
-  await page.getByRole('button', { name: 'Run input', exact: true }).click()
+  await chooseFlowAction(page, 'Run input…')
   await page.getByRole('dialog', { name: 'Run input' }).getByRole('button', { name: 'Execute', exact: true }).click()
   await expect(page.getByTestId('status').filter({ hasText: 'succeeded' }).first()).toBeVisible()
   const { rows } = await tables.listRows({ tableId }, auth)

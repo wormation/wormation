@@ -1,4 +1,5 @@
 import { createClient } from '@connectrpc/connect'
+import { chooseFlowAction } from './flowActions'
 import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 
@@ -101,12 +102,10 @@ test('follow sub-flow breadcrumbs and protect unsaved changes', async ({ baseURL
   await expect(debug).toBeFocused()
   await expect(debug).toHaveAttribute('aria-expanded', 'false')
   await expect(page.getByRole('button', { name: 'Flow assistant' })).toHaveCount(0)
-  const versions = page.getByRole('button', { name: 'Version history' })
-  await expect(versions).toHaveText('')
-  await versions.click()
+  await chooseFlowAction(page, 'Version history')
   await expect(page.getByRole('dialog', { name: 'Version history' })).toBeVisible()
   await page.keyboard.press('Escape')
-  await page.getByRole('button', { name: 'Run input' }).click()
+  await chooseFlowAction(page, 'Run input…')
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.keyboard.press('Escape')
 
@@ -225,7 +224,7 @@ test('browse folders and switch flows directly from the breadcrumb', async ({ ba
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(`/flows/${flow.id}`)
   await expect(breadcrumbs.getByRole('link')).toHaveText(['Flows', parent.name])
-  await page.getByRole('button', { name: 'Flow settings', exact: true }).click()
+  await chooseFlowAction(page, 'Flow settings')
   const settings = page.getByRole('dialog', { name: 'Flow settings' })
   await settings.getByRole('combobox', { name: 'Folder', exact: true }).click()
   await page.getByRole('option', { name: `${parent.name} › ${leaf.name}`, exact: true }).click()

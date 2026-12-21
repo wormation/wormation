@@ -5,6 +5,7 @@ import { FlowService } from '../src/gen/wormation/v1/flow_pb'
 import { RunService } from '../src/gen/wormation/v1/run_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
 import { VersionService } from '../src/gen/wormation/v1/version_pb'
+import { chooseFlowAction } from './flowActions'
 import { createTestTransport } from './transport'
 
 test('inherit the tenant zone, review a schedule and publish a new default without changing the graph', async ({ page, baseURL }) => {
@@ -61,8 +62,8 @@ test('inherit the tenant zone, review a schedule and publish a new default witho
       .rejects.toMatchObject({ code: Code.InvalidArgument })
     const url = `/flows/${flow.id}`
     await page.goto(url)
-    const settings = page.getByRole('button', { name: 'Flow settings', exact: true })
-    await settings.click()
+    const openSettings = () => chooseFlowAction(page, 'Flow settings')
+    await openSettings()
     await expect(page.locator('#flow-timezone')).toHaveText('Use tenant default (Europe/Berlin)')
     await page.getByRole('dialog', { name: 'Flow settings' }).getByRole('button', { name: 'Cancel' }).click()
     const tile = (name: string) => page.locator('.rm-node').filter({ hasText: name }).locator('.node-tile')
@@ -117,10 +118,10 @@ test('inherit the tenant zone, review a schedule and publish a new default witho
     expect(next?.publishedVersion).toBe(3n)
     expect(await versions.compareVersions({ flowId: flow.id, fromVersion: 2n, toVersion: 3n }, auth))
       .toMatchObject({ fromTimezone: 'Europe/Berlin', toTimezone: 'America/New_York' })
-    await page.getByRole('button', { name: 'Version history' }).click()
+    await chooseFlowAction(page, 'Version history')
     await expect(review).toContainText('Published time zone: America/New_York → Europe/Berlin')
     await page.getByRole('dialog', { name: 'Version history' }).getByRole('button', { name: 'Close', exact: true }).first().click()
-    await settings.click()
+    await openSettings()
     await page.locator('#flow-timezone').click()
     await page.getByRole('option', { name: 'UTC', exact: true }).click()
     await page.getByRole('button', { name: 'Save settings' }).click()
@@ -131,12 +132,12 @@ test('inherit the tenant zone, review a schedule and publish a new default witho
     expect(restored.flow?.settings?.timezone).toBe('tenant')
     expect(restored.flow?.publishedVersion).toBe(3n)
     await page.goto(`${url}?run=${runId}`)
-    await page.getByRole('button', { name: 'View retention and time zone' }).click()
+    await chooseFlowAction(page, 'View retention and time zone')
     const details = page.getByRole('dialog', { name: 'Flow settings' })
     await expect(details.getByText('Recorded run: Europe/Berlin')).toBeVisible()
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: 'Back to editor' }).click()
-    await settings.click()
+    await openSettings()
     await expect(details.locator('#flow-timezone')).toHaveText('Use tenant default (America/New_York)')
   } finally {
     await setZone(current.timezone)

@@ -1,4 +1,5 @@
 import { Code, createClient } from '@connectrpc/connect'
+import { chooseFlowAction } from './flowActions'
 import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 
@@ -135,7 +136,7 @@ test('browse, create and select environments and manage their variables', async 
   await expect(gitEnvironment).toHaveText('env_qa')
 
   await page.goto(`/flows/${fixture.flow.id}`)
-  await page.getByRole('button', { name: 'Flow settings', exact: true }).click()
+  await chooseFlowAction(page, 'Flow settings')
   const settings = page.getByRole('dialog', { name: 'Flow settings' })
   await settings.getByRole('combobox', { name: 'Settings section' }).click()
   await page.getByRole('option', { name: 'Runs' }).click()

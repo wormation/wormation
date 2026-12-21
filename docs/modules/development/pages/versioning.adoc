@@ -12,7 +12,7 @@ records the version it used when a saved version was available.
 . Activate a published flow using the *Active* switch. Deactivation removes the
   production trigger registrations and preserves the published version.
 
-Use the *Version history* button (document with a clock) to compare any saved version with
+Choose *More flow actions* (`…`) → *Version history* in the toolbar to compare any saved version with
 the current draft. *Restore as draft* saves a new version without changing the published one. By default,
 editors can publish. Set `WORMATION_PUBLISH_ADMIN_ONLY=true` on each server
 replica to require a tenant administrator.
@@ -74,7 +74,8 @@ When local edits conflict, use *Compare* to review structural differences.
 *Copy local draft* copies the complete local definition, including pinned data.
 *Reload latest* requires confirmation. Reapply changes manually.
 
-*Autosave draft* is opt-in per browser, tenant and user. After three idle seconds
+*Autosave draft*, in *More flow actions* (`…`), is opt-in per browser, tenant and user.
+The status row shows *Autosave on* while it is active. After three idle seconds
 it writes a normal `Autosave` revision, at most once every 30 seconds. It waits
 for editing panels to close. These revisions count toward the history limit
 (20 by default). Autosave does not publish, activate or run the draft.

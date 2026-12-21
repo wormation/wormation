@@ -367,7 +367,17 @@ if all are disabled. Triggers, notes and steps without a bypass stay unchanged.
 Delete or Backspace removes the selected nodes and their connections together.
 If that would remove every trigger, nothing is deleted. Undo reverses a group edit in one step.
 
-Use *Undo* and *Redo* beside *Version history* in the flow toolbar to step through
+*More flow actions* (`…`) at the end of the flow toolbar holds *Run input*, *Search
+canvas*, *Version history*, *Flow settings*, *Export JSON* and *Autosave draft*. The
+Quick menu offers the same actions.
+
+*Export JSON* downloads the canvas, including unsaved edits, without saving or
+publishing it. *Flows → Import JSON* turns the file into a new inactive draft. The file
+omits the folder, error flow, versions and run history. It includes pinned
+data and references to credentials, but no credential secrets or samples captured from
+a trigger. Remove sensitive pinned data before you share it.
+
+Use *Undo* and *Redo* in the flow toolbar to step through
 edits. With the canvas focused, press Ctrl+Z to undo and Ctrl+Shift+Z to redo
 (Cmd+Z and Cmd+Shift+Z on macOS). Returning to the saved draft disables *Save draft*.
 

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { create } from '@bufbuild/protobuf'
 import { Code, createClient } from '@connectrpc/connect'
+import { chooseFlowAction } from './flowActions'
 import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 
@@ -315,8 +316,7 @@ test('map Workflow Chat input and enable per-conversation memory from the editor
   await expect(memory).toHaveCount(0)
 
   const manualInput = '{"marker":"manual"}'
-  const runInputButton = page.getByRole('button', { name: 'Run input', exact: true })
-  await runInputButton.click()
+  await chooseFlowAction(page, 'Run input…')
   await page.getByLabel('Run input JSON').fill(manualInput)
   await page.keyboard.press('Escape')
   await chatInput.getByRole('button', { name: 'Generate example' }).click()
@@ -336,7 +336,7 @@ test('map Workflow Chat input and enable per-conversation memory from the editor
   expect(JSON.parse(resultJson)).toMatch(/^editor-test-[a-f0-9-]{36}$/)
   expect(await chat.listConversations(listRequest, caller)).toEqual(history)
 
-  await runInputButton.click()
+  await chooseFlowAction(page, 'Run input…')
   await expect(page.getByLabel('Run input JSON')).toHaveValue(manualInput)
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Save draft*', exact: true }).click()

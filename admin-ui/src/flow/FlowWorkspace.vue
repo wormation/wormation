@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { create, fromJsonString, toJsonString } from '@bufbuild/protobuf'
 import { Background, type Connection, ConnectionLineType, Controls, type Edge, type EdgeMouseEvent, type FinalConnectionState, type FitViewOptions, MiniMap, type Node, type NodeMouseEvent, type OnBeforeDelete, PanOnScrollMode, SelectionMode, VueFlow, useConnection, useVueFlow, useVueFlowStore } from '@xyflow/vue'
-import { Archive, ArrowDown, ArrowLeft, ArrowRight, Bug, CircleHelp, FileClock, FileJson, History, Info, Play, Redo2, Save, Search, Settings, Square, StickyNote, TriangleAlert, Undo2 } from '@lucide/vue'
+import { Archive, ArrowDown, ArrowLeft, ArrowRight, Bug, CircleHelp, CloudUpload, Download, FileClock, FileJson, History, Info, Play, Redo2, Save, Search, Settings, Square, StickyNote, TriangleAlert, Undo2 } from '@lucide/vue'
 import { until, useElementBounding, useEventListener, useWindowSize } from '@vueuse/core'
 import { ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuPortal, ContextMenuRoot, ContextMenuTrigger } from 'reka-ui'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, provide, reactive, ref, shallowRef, useId, useTemplateRef, watch, watchEffect } from 'vue'
@@ -51,6 +51,8 @@ import { capturePins, pinActions, planPins, readPins, validatePins, type Pins, t
 import { NOTE_INITIAL_WIDTH, noteSize } from './stickyNote'
 import type { ResizeParams } from '@xyflow/vue'
 import { useNodeDiagnostics } from './nodeDiagnostics'
+import { downloadFlow } from './exportFlow'
+import FlowRowMenu, { type RowAction } from './FlowRowMenu.vue'
 import FlowSettingsDialog from './FlowSettingsDialog.vue'
 import NodeActions from './NodeActions.vue'
 import NodePalette from './NodePalette.vue'
@@ -583,6 +585,10 @@ function onKey(e: KeyboardEvent) {
   if (e.defaultPrevented || auth.tenantContextStale || nodeMenu.value || canvasMenuPoint.value || quickAdd.value) return
   const inField = e.target instanceof Element && !!e.target.closest('input, textarea, select, [contenteditable], [role="dialog"], [role="menu"]')
   if (e.target instanceof Element && e.target.closest('[data-quick-menu]')) return
+  if (moreOpen.value) {
+    if (e.metaKey || e.ctrlKey) e.preventDefault()
+    return
+  }
   if (showSettings.value) {
     if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 's') return
     e.preventDefault()
@@ -2708,8 +2714,66 @@ async function openExecutionFromRoute() {
 }
 watch([() => route.query.run, () => route.query.debugExecution], openExecutionFromRoute)
 
+function exportJson() {
+  try {
+    flushNote()
+    downloadFlow(draft())
+    if (unsaved.value) toast.success('Exported with unsaved changes')
+  } catch (error) {
+    notifyError('Could not export the flow', { error })
+  }
+}
+
+// Secondary actions live in the More menu by default. The Quick menu offers the same ones.
+interface MenuAction extends Omit<RowAction, 'disabled' | 'checked'> {
+  id: string
+  group: string
+  shown: () => boolean
+  blocked?: () => boolean
+}
+const menuActions: MenuAction[] = [
+  {
+    id: 'run-input', group: 'run', label: 'Run input…', icon: FileJson,
+    shown: () => !readonly.value && !packageName.value && !usingExecution.value,
+    run: () => { runAfterInputEdit.value = undefined; showInput.value = true },
+  },
+  {
+    id: 'canvas-search', group: 'canvas', label: 'Search canvas', icon: Search,
+    shortcut: { label: 'Ctrl/⌘+Shift+F', keys: 'Control+Shift+F Meta+Shift+F' },
+    shown: () => true, blocked: () => !loaded.value, run: openCanvasSearch,
+  },
+  {
+    id: 'version-history', group: 'flow', label: 'Version history', icon: FileClock,
+    shown: () => !stash.value, blocked: () => !loaded.value || saving.value, run: () => openVersions('history'),
+  },
+  {
+    id: 'flow-settings', group: 'flow', label: 'Flow settings', icon: Settings,
+    shown: () => !readonly.value, blocked: () => !loaded.value, run: () => openSettings(),
+  },
+  {
+    id: 'view-retention', group: 'flow', label: 'View retention and time zone', icon: Settings,
+    shown: () => readonly.value && !packageName.value, blocked: () => !loaded.value, run: () => openSettings(),
+  },
+  {
+    id: 'export-json', group: 'flow', label: 'Export JSON', icon: Download,
+    shown: () => !stash.value && !packageName.value, blocked: () => !loaded.value, run: exportJson,
+  },
+]
+const moreOpen = ref(false)
+const moreActions = computed<RowAction[]>(() => [
+  ...menuActions.filter(({ shown }) => shown()).map((action) => ({ ...action, disabled: action.blocked?.() })),
+  ...(readonly.value ? [] : [{
+    group: 'draft', label: 'Autosave draft', icon: CloudUpload, checked: autosave.value,
+    description: 'Shares drafts with collaborators and adds to version history. Publishing stays manual.',
+    run: () => { autosave.value = !autosave.value },
+  }]),
+])
+
 registerQuickActions('Flow editor actions', [
-  { id: 'canvas-search', label: 'Search canvas', available: () => loaded.value, run: openCanvasSearch },
+  ...menuActions.map(({ id, label, shown, blocked, run }) => ({
+    id, label: label.replace('…', ''), available: () => loaded.value && shown() && !blocked?.(), run,
+  })),
+  { id: 'executions', label: 'Executions', available: () => loaded.value && auth.operator, run: () => { showExecutions.value = true } },
   { id: 'save-draft', label: 'Save draft', available: () => canSaveDraft.value, run: save },
   { id: 'add-node', label: 'Add node', available: () => loaded.value && !readonly.value, run: async () => { await palette.value?.focusSearch() } },
   ...layouts.map(({ axis, label }) => ({
@@ -2831,238 +2895,189 @@ async function copyLocal() {
       :folders="folders"
       class="col-span-full border-b"
     />
-    <div class="col-span-full h-11 min-w-0 overflow-x-auto border-b [scrollbar-width:thin]">
-      <div class="flex h-full w-max min-w-full items-center gap-2 whitespace-nowrap px-3 md:px-5">
-        <FlowIcon
-          v-if="loaded"
-          :icon="icon"
-        />
-        <Input
-          v-model="name"
-          class="h-8 w-64 font-semibold"
-          :disabled="readonly"
-          aria-label="Flow name"
-        />
-        <label
-          v-if="!packageName"
-          :title="publishedVersion ? `Triggers use version ${publishedVersion}` : 'Publish a version before activating'"
-          class="flex items-center gap-1.5 text-sm"
-        >
-          <Switch
-            :model-value="enabled"
-            :disabled="readonly || activating || publishedVersion === 0n"
-            @update:model-value="setActive"
-          /> Active
-        </label>
-        <span
-          v-if="!packageName && loaded && (draftVersion !== publishedVersion || zoneChanged)"
-          class="text-xs text-muted-foreground"
-        >
-          {{ zoneChanged ? 'Unpublished time zone change' : 'Unpublished changes' }}
-        </span>
-        <RouterLink
-          v-if="packageName"
-          :to="packageSnapshot ? { name: 'library', query: { search: packageName } } : { name: 'package-draft', params: { name: packageName } }"
-          class="text-xs text-primary-text hover:underline"
-        >{{ packageSnapshot ? 'Package snapshot' : 'Package draft' }}: {{ packageName }}</RouterLink>
-        <Button
-          v-if="packageSnapshot && auth.editor && typeof route.query.draftMember === 'string'"
-          as-child
-          size="sm"
-          variant="outline"
-        >
-          <RouterLink :to="{ name: 'flow', params: { id: route.query.draftMember } }">
-            Back to draft member
-          </RouterLink>
-        </Button>
-        <Button
-          v-if="packageName && !readonly"
-          as-child
-          variant="outline"
-          size="sm"
-        >
-          <RouterLink :to="{ name: 'package-draft', params: { name: packageName }, query: { test: id } }">
-            <ArrowLeft /> Back to package draft
-          </RouterLink>
-        </Button>
-        <span class="flex-1" />
-        <template v-if="runStatus">
-          <StatusBadge :status="runStatus.status" />
-          <span
-            v-if="runStatus.flowVersion"
-            class="text-xs text-muted-foreground"
-          >Version {{ runStatus.flowVersion }}</span>
-          <RouterLink
-            v-if="runStatus.parentRunId && runStatus.parentFlowId"
-            :to="{ name: 'flow', params: { id: runStatus.parentFlowId }, query: { run: runStatus.parentRunId } }"
-            class="text-xs text-primary-text hover:underline"
-          >Called by {{ runStatus.parentNodeId }}</RouterLink>
-        </template>
-        <div
-          v-if="!readonly"
-          class="flex"
-          role="group"
-          aria-label="Canvas history"
-        >
-          <Button
-            title="Undo (Ctrl/⌘+Z)"
-            aria-label="Undo"
-            aria-keyshortcuts="Control+Z Meta+Z"
-            variant="ghost"
-            size="icon-sm"
-            :disabled="!history.canUndo"
-            @click="restoreHistory('undo')"
+    <div class="col-span-full flex h-11 min-w-0 border-b">
+      <div class="min-w-0 flex-1 overflow-x-auto [scrollbar-width:thin]">
+        <div class="flex h-full w-max min-w-full items-center gap-2 whitespace-nowrap px-3 md:px-5">
+          <FlowIcon
+            v-if="loaded"
+            :icon="icon"
+          />
+          <Input
+            v-model="name"
+            class="h-8 w-64 font-semibold"
+            :disabled="readonly"
+            aria-label="Flow name"
+          />
+          <label
+            v-if="!packageName"
+            :title="publishedVersion ? `Triggers use version ${publishedVersion}` : 'Publish a version before activating'"
+            class="flex items-center gap-1.5 text-sm"
           >
-            <Undo2 />
+            <Switch
+              :model-value="enabled"
+              :disabled="readonly || activating || publishedVersion === 0n"
+              @update:model-value="setActive"
+            /> Active
+          </label>
+          <span
+            v-if="!packageName && loaded && (draftVersion !== publishedVersion || zoneChanged)"
+            class="text-xs text-muted-foreground"
+          >
+            {{ zoneChanged ? 'Unpublished time zone change' : 'Unpublished changes' }}
+          </span>
+          <RouterLink
+            v-if="packageName"
+            :to="packageSnapshot ? { name: 'library', query: { search: packageName } } : { name: 'package-draft', params: { name: packageName } }"
+            class="text-xs text-primary-text hover:underline"
+          >{{ packageSnapshot ? 'Package snapshot' : 'Package draft' }}: {{ packageName }}</RouterLink>
+          <Button
+            v-if="packageSnapshot && auth.editor && typeof route.query.draftMember === 'string'"
+            as-child
+            size="sm"
+            variant="outline"
+          >
+            <RouterLink :to="{ name: 'flow', params: { id: route.query.draftMember } }">
+              Back to draft member
+            </RouterLink>
           </Button>
           <Button
-            title="Redo (Ctrl/⌘+Shift+Z)"
-            aria-label="Redo"
-            aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y Meta+Y"
+            v-if="packageName && !readonly"
+            as-child
+            variant="outline"
+            size="sm"
+          >
+            <RouterLink :to="{ name: 'package-draft', params: { name: packageName }, query: { test: id } }">
+              <ArrowLeft /> Back to package draft
+            </RouterLink>
+          </Button>
+          <span class="flex-1" />
+          <template v-if="runStatus">
+            <StatusBadge :status="runStatus.status" />
+            <span
+              v-if="runStatus.flowVersion"
+              class="text-xs text-muted-foreground"
+            >Version {{ runStatus.flowVersion }}</span>
+            <RouterLink
+              v-if="runStatus.parentRunId && runStatus.parentFlowId"
+              :to="{ name: 'flow', params: { id: runStatus.parentFlowId }, query: { run: runStatus.parentRunId } }"
+              class="text-xs text-primary-text hover:underline"
+            >Called by {{ runStatus.parentNodeId }}</RouterLink>
+          </template>
+          <div
+            v-if="!readonly"
+            class="flex"
+            role="group"
+            aria-label="Canvas history"
+          >
+            <Button
+              title="Undo (Ctrl/⌘+Z)"
+              aria-label="Undo"
+              aria-keyshortcuts="Control+Z Meta+Z"
+              variant="ghost"
+              size="icon-sm"
+              :disabled="!history.canUndo"
+              @click="restoreHistory('undo')"
+            >
+              <Undo2 />
+            </Button>
+            <Button
+              title="Redo (Ctrl/⌘+Shift+Z)"
+              aria-label="Redo"
+              aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y Meta+Y"
+              variant="ghost"
+              size="icon-sm"
+              :disabled="!history.canRedo"
+              @click="restoreHistory('redo')"
+            >
+              <Redo2 />
+            </Button>
+          </div>
+          <Button
+            v-if="auth.operator && run.active"
+            variant="destructive"
+            size="sm"
+            @click="stop"
+          >
+            <Square /> Stop
+          </Button>
+          <Button
+            v-if="auth.operator"
+            title="Executions"
             variant="ghost"
             size="icon-sm"
-            :disabled="!history.canRedo"
-            @click="restoreHistory('redo')"
+            aria-label="Executions"
+            @click="showExecutions = true"
           >
-            <Redo2 />
+            <History />
+          </Button>
+          <Button
+            v-if="pluginUpgradeCount"
+            variant="outline"
+            size="sm"
+            :disabled="!!paused || runBusy || saving || !canWrite"
+            @click="upgradeSelection = {}"
+          >
+            Review plugin upgrades ({{ pluginUpgradeCount }})
+          </Button>
+          <template v-if="!readonly">
+            <Button
+              v-if="!packageName"
+              :title="usingExecution ? 'Execute with recorded trigger data (Ctrl/⌘+Enter)' : 'Execute the draft (Ctrl/⌘+Enter)'"
+              size="sm"
+              :disabled="!loaded || runBusy || (usingExecution && !canReplayRecorded)"
+              @click="executeFlow"
+            >
+              <Play /> Execute
+            </Button>
+            <Button
+              v-if="packageName"
+              :title="dirty ? 'Save the draft before testing' : 'Test the saved flow from a Sub-flow trigger'"
+              :disabled="!canTestMember"
+              size="sm"
+              @click="openMemberTest()"
+            >
+              <Play /> Test flow
+            </Button>
+            <span
+              v-if="packageName && dirty"
+              class="text-xs text-muted-foreground"
+            >Save the draft to test this flow.</span>
+            <Button
+              title="Ctrl/⌘+S"
+              variant="secondary"
+              size="sm"
+              :disabled="!canSaveDraft"
+              @click="save"
+            >
+              <Save /> {{ dirty ? 'Save draft*' : 'Save draft' }}
+            </Button>
+            <Button
+              v-if="!packageName"
+              variant="secondary"
+              size="sm"
+              :disabled="!canWrite || saving || dirty || (draftVersion === publishedVersion && !zoneChanged)"
+              @click="openVersions('publish')"
+            >
+              Publish
+            </Button>
+          </template>
+          <Button
+            v-if="auth.operator && !auth.editor && !stash && !packageName && !archivedAt"
+            size="sm"
+            :disabled="!loaded || runBusy"
+            @click="execute()"
+          >
+            <Play /> Execute saved flow
           </Button>
         </div>
-        <Button
-          v-if="!stash"
-          title="Version history"
-          aria-label="Version history"
-          variant="ghost"
-          size="icon-sm"
-          :disabled="!loaded || saving"
-          @click="openVersions('history')"
-        >
-          <FileClock />
-        </Button>
-        <Button
-          v-if="auth.operator && run.active"
-          variant="destructive"
-          size="sm"
-          @click="stop"
-        >
-          <Square /> Stop
-        </Button>
-        <Button
-          title="Search canvas (Ctrl/⌘+Shift+F)"
-          aria-label="Search canvas"
-          size="icon-sm"
-          variant="ghost"
-          @click="openCanvasSearch"
-        >
-          <Search />
-        </Button>
-        <Button
-          v-if="auth.operator"
-          title="Executions"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Executions"
-          @click="showExecutions = true"
-        >
-          <History />
-        </Button>
-        <Button
-          v-if="pluginUpgradeCount"
-          variant="outline"
-          size="sm"
-          :disabled="!!paused || runBusy || saving || !canWrite"
-          @click="upgradeSelection = {}"
-        >
-          Review plugin upgrades ({{ pluginUpgradeCount }})
-        </Button>
-        <Button
-          v-if="readonly && !packageName"
-          variant="ghost"
-          size="icon-sm"
-          title="View retention and time zone"
-          aria-label="View retention and time zone"
-          @click="openSettings()"
-        >
-          <Settings />
-        </Button>
-        <template v-if="!readonly">
-          <Button
-            title="Flow settings"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Flow settings"
-            :disabled="!loaded"
-            @click="openSettings()"
-          >
-            <Settings />
-          </Button>
-          <Button
-            v-if="!packageName && !usingExecution"
-            title="Run input"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Run input"
-            @click="runAfterInputEdit = undefined; showInput = true"
-          >
-            <FileJson />
-          </Button>
-          <Button
-            v-if="!packageName"
-            :title="usingExecution ? 'Execute with recorded trigger data (Ctrl/⌘+Enter)' : 'Execute the draft (Ctrl/⌘+Enter)'"
-            size="sm"
-            :disabled="!loaded || runBusy || (usingExecution && !canReplayRecorded)"
-            @click="executeFlow"
-          >
-            <Play /> Execute
-          </Button>
-          <Button
-            v-if="packageName"
-            :title="dirty ? 'Save the draft before testing' : 'Test the saved flow from a Sub-flow trigger'"
-            :disabled="!canTestMember"
-            size="sm"
-            @click="openMemberTest()"
-          >
-            <Play /> Test flow
-          </Button>
-          <span
-            v-if="packageName && dirty"
-            class="text-xs text-muted-foreground"
-          >Save the draft to test this flow.</span>
-          <Button
-            title="Ctrl/⌘+S"
-            variant="secondary"
-            size="sm"
-            :disabled="!canSaveDraft"
-            @click="save"
-          >
-            <Save /> {{ dirty ? 'Save draft*' : 'Save draft' }}
-          </Button>
-          <label
-            class="flex items-center gap-1 text-xs"
-            title="Autosaved drafts are shared with collaborators and consume version history. Publishing stays manual."
-          >
-            <input
-              v-model="autosave"
-              type="checkbox"
-            > Autosave draft
-          </label>
-          <Button
-            v-if="!packageName"
-            variant="secondary"
-            size="sm"
-            :disabled="!canWrite || saving || dirty || (draftVersion === publishedVersion && !zoneChanged)"
-            @click="openVersions('publish')"
-          >
-            Publish
-          </Button>
-        </template>
-        <Button
-          v-if="auth.operator && !auth.editor && !stash && !packageName && !archivedAt"
-          size="sm"
-          :disabled="!loaded || runBusy"
-          @click="execute()"
-        >
-          <Play /> Execute saved flow
-        </Button>
+      </div>
+      <div class="flex shrink-0 items-center border-s px-2">
+        <FlowRowMenu
+          v-model:open="moreOpen"
+          label="More flow actions"
+          :actions="moreActions"
+          toolbar
+        />
       </div>
     </div>
 
@@ -3075,6 +3090,7 @@ async function copyLocal() {
           v-if="!readonly || pauseReason"
           role="status"
         >{{ saving ? 'Saving…' : pauseReason ? `Paused · ${pauseReason}` : dirty ? 'Unsaved changes' : 'Saved' }}</span>
+        <span v-if="autosave && !readonly">Autosave on</span>
         <span v-if="warning">{{ warning }}</span>
         <span
           v-if="notice?.viewers.length"

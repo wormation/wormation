@@ -6,7 +6,7 @@ The run stores a snapshot of the definition it executed; the executions list mar
 
 == Run input
 
-The *Run input* button (next to Execute) opens a JSON editor for what the Start node emits.
+*More flow actions* (`…`) → *Run input…* in the toolbar opens a JSON editor for what the Start node emits.
 An array becomes one item per element.
 The input is remembered per flow in the browser.
 *Ctrl+Enter* (*⌘+Enter* on macOS) executes, *Ctrl+S* (*⌘+S*) saves.
@@ -34,7 +34,7 @@ them; a skip without incoming items has no output.
 
 == Execution history
 
-The history button in the toolbar lists the flow's runs, newest first.
+The *Executions* button (clock) in the toolbar lists the flow's runs, newest first.
 Opening one shows the definition that run executed, read-only, with its statuses and data.
 *Back to editor* returns to your working copy.
 

@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 
 import { createClient } from '@connectrpc/connect'
+import { chooseFlowAction } from './flowActions'
 import { createTestTransport } from './transport'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
@@ -227,7 +228,7 @@ test('illustrated guide tasks preserve editor, library, and table context', asyn
     await page.keyboard.press('Escape')
   }
   const runInput = page.getByRole('dialog', { name: 'Run input' })
-  await page.getByRole('button', { name: 'Run input', exact: true }).click()
+  await chooseFlowAction(page, 'Run input…')
   await runInput.getByLabel('Run input JSON').fill('{"order":"A-104","status":"ready"}')
   await runInput.getByRole('button', { name: 'Execute', exact: true }).click()
   const limitTile = page.locator('.rm-node').filter({ has: page.getByText('Limit', { exact: true }) })

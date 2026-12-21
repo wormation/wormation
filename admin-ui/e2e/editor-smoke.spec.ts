@@ -6,6 +6,7 @@ import { Code, createClient } from '@connectrpc/connect'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { ChatResponseSchema, GetAssistantSettingsResponseSchema } from '../src/gen/wormation/v1/assistant_pb'
 import { FlowService, ListExpressionFunctionsResponseSchema } from '../src/gen/wormation/v1/flow_pb'
+import { chooseFlowAction } from './flowActions'
 import { grpcError, grpcSuccess } from './grpc'
 import { createTestTransport } from './transport'
 
@@ -284,7 +285,7 @@ test('highlights large JSON output while scrolling', async ({ page, context }) =
   }))
   const item = { urlset: { url: [...rows, { marker: 'end-of-output' }] } }
   const runInput = page.getByRole('dialog', { name: 'Run input' })
-  await page.getByRole('button', { name: 'Run input', exact: true }).click()
+  await chooseFlowAction(page, 'Run input…')
   await runInput.getByLabel('Run input JSON').fill(JSON.stringify(item))
   await runInput.getByRole('button', { name: 'Execute', exact: true }).click()
   const limit = node(page, 'Limit')
@@ -329,7 +330,7 @@ test('select a recorded execution and pause at breakpoints with Execute', async 
   const limit = node(page, 'Limit')
   const downstream = node(page, 'No Operation')
   const runInput = page.getByRole('dialog', { name: 'Run input' })
-  await page.getByRole('button', { name: 'Run input', exact: true }).click()
+  await chooseFlowAction(page, 'Run input…')
   await runInput.getByLabel('Run input JSON').fill('{"value":"original execution"}')
   await runInput.getByRole('button', { name: 'Execute', exact: true }).click()
   await expect(runInput).toBeHidden()
@@ -351,7 +352,7 @@ test('select a recorded execution and pause at breakpoints with Execute', async 
   await expect(downstream.getByRole('img', { name: 'succeeded' })).toBeVisible()
   await page.getByRole('button', { name: 'Clear recorded data' }).click()
 
-  await page.getByRole('button', { name: 'Run input', exact: true }).click()
+  await chooseFlowAction(page, 'Run input…')
   await runInput.getByLabel('Run input JSON').fill('{"value":"fresh editor input"}')
   await runInput.getByRole('button', { name: 'Execute', exact: true }).click()
   await expect(runInput).toBeHidden()
@@ -568,7 +569,7 @@ test('Edit Fields previews and runs $now with the saved flow offset', async ({ p
   await openCutoff(page)
   await page.getByRole('group', { name: 'cutoff value mode' }).getByRole('button', { name: 'Expression', exact: true }).click()
   await page.locator('.cm-content').first().fill('{{ $now }}')
-  await page.getByRole('button', { name: 'Flow settings', exact: true }).click()
+  await chooseFlowAction(page, 'Flow settings')
   await page.locator('#flow-timezone').click()
   await page.getByLabel('Search time zones').fill('Berlin')
   await page.getByRole('option', { name: 'Europe/Berlin' }).click()
@@ -618,7 +619,7 @@ test('date string helpers complete on clocks and unsampled fields and run in the
   await editor.pressSequentially('"Europe/Berlin"')
   await expect(editor).toHaveText('{{ $json.created_at.toDateTimeString("Europe/Berlin") }}')
   await dialog.getByRole('button', { name: 'Apply expression' }).click()
-  await page.getByRole('button', { name: 'Run input', exact: true }).click()
+  await chooseFlowAction(page, 'Run input…')
   const input = page.getByRole('dialog', { name: 'Run input' })
   await input.getByLabel('Run input JSON').fill(JSON.stringify({ created_at: timestamp }))
   await input.getByRole('button', { name: 'Execute', exact: true }).click()
@@ -912,7 +913,7 @@ test('persist typed runtime parameters and restore their plain values', async ({
   await node(page, 'Limit').locator('.node-tile').dblclick()
   await expect(page.getByRole('textbox', { name: 'Maximum items', exact: true })).toHaveText('{{ $json.count }}')
   await expect(page.getByRole('textbox', { name: 'Keep last items', exact: true })).toHaveText('{{ $json.keep }}')
-  await page.getByRole('button', { name: 'Run input', exact: true }).click()
+  await chooseFlowAction(page, 'Run input…')
   await page.getByLabel('Run input JSON').fill(JSON.stringify([
     { value: 'first', count: 1, keep: true },
     { value: 'last', count: 2, keep: false },

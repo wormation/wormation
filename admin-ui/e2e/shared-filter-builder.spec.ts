@@ -1,5 +1,6 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { createClient } from '@connectrpc/connect'
+import { chooseFlowAction } from './flowActions'
 import { createTestTransport } from './transport'
 import { expect, test, type Page, type Route } from '@playwright/test'
 
@@ -134,7 +135,7 @@ test('build and run a grouped Filter, and inspect If and Switch conditions', asy
   await expect(group.getByRole('textbox', { name: 'Condition 2.2 right value' })).toHaveValue('review')
   await expect(page.getByRole('button', { name: 'Automatic (legacy): >' })).toBeVisible()
 
-  await page.getByRole('button', { name: 'Run input', exact: true }).click()
+  await chooseFlowAction(page, 'Run input…')
   const input = page.getByRole('dialog', { name: 'Run input' })
   await input.getByLabel('Run input JSON').fill(JSON.stringify([
     { status: 'open incident', priority: 4 }, { status: 'needs review', priority: 3 },

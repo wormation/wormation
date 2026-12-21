@@ -2,6 +2,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { copyFileSync, mkdirSync } from 'node:fs'
 import { createClient } from '@connectrpc/connect'
+import { enableAutosave } from './flowActions'
 import { createTestTransport } from './transport'
 import { expect, test, type Page } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
@@ -60,7 +61,7 @@ test('shared drafts through nginx across replicas', async ({ browser, baseURL })
     await open(a, 18380, email)
     await open(b, 18384, 'peer@example.test')
     await expect(a.getByText('Sarah', { exact: true })).toBeVisible()
-    await a.getByLabel('Autosave draft').check()
+    await enableAutosave(a)
     await name(a).fill('Shared automatically')
     await expect(name(b)).toHaveValue('Shared automatically', { timeout: 10000 })
     const history = await versions.listVersions({ flowId: flow.id }, caller)

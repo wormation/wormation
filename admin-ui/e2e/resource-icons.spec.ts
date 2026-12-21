@@ -1,4 +1,5 @@
 import { Code, createClient } from '@connectrpc/connect'
+import { chooseFlowAction } from './flowActions'
 import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 
@@ -135,7 +136,7 @@ test('browse the lazy topic catalog and change a standalone flow icon', async ({
   await link.click()
   const toolbar = page.getByRole('textbox', { name: 'Flow name', exact: true }).locator('..')
   const openSettings = async () => {
-    await page.getByRole('button', { name: 'Flow settings', exact: true }).click()
+    await chooseFlowAction(page, 'Flow settings')
     const settings = page.getByRole('dialog', { name: 'Flow settings' })
     await settings.getByRole('button', { name: 'Change icon', exact: true }).click()
     await expect(settings.getByRole('button', { name: 'Icon topic' })).toBeVisible()

@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Export JSON** is available in the flow editor and exports the canvas,
+  including unsaved changes.
+
 - **Tables** now supports Multi-select and Tags. Filter by any, all or none
   of the entries and add a Standard GIN index for selective membership queries.
 
@@ -25,6 +28,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   to explore trends and daily failures, or use `get_execution_statistics` over MCP.
 
 ### Changed
+
+- The flow toolbar moves **Run input**, **Search canvas**, **Version history**,
+  **Flow settings** and **Autosave draft** into **More flow actions** (`…`). The
+  Quick menu offers the same actions.
 
 - **Flow settings** groups its fields into **General**, **Runs** and **History**
   and keeps **Save settings** in view. Saving now stores the draft in the same

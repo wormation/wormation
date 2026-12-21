@@ -1,4 +1,5 @@
 import { Code, createClient } from '@connectrpc/connect'
+import { chooseFlowAction } from './flowActions'
 import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 
@@ -101,7 +102,7 @@ test('build, save and execute nested filters in the Internal Table node', async 
   await expect(page.getByLabel('Condition 2.1 value', { exact: true })).toHaveValue('{{ $json.prefix }}')
   await expect(page.getByLabel('Condition 2.2 value', { exact: true })).toHaveValue('review')
 
-  await page.getByRole('button', { name: 'Run input', exact: true }).click()
+  await chooseFlowAction(page, 'Run input…')
   const input = page.getByRole('dialog', { name: 'Run input' })
   await input.getByLabel('Run input JSON').fill('{"prefix":"OPEN"}')
   await input.getByRole('button', { name: 'Execute', exact: true }).click()
@@ -122,7 +123,7 @@ test('build, save and execute nested filters in the Internal Table node', async 
     await page.reload()
     await tile.dblclick()
     await expect(page.getByRole('combobox', { name: 'Internal table operation' })).toContainText('Row Exists')
-    await page.getByRole('button', { name: 'Run input', exact: true }).click()
+    await chooseFlowAction(page, 'Run input…')
     await input.getByLabel('Run input JSON').fill('[{"prefix":"OPEN","order":"A"},{"prefix":"Closed","order":"B"}]')
     await input.getByRole('button', { name: 'Execute', exact: true }).click()
     await expect(succeeded).toBeVisible()
@@ -172,7 +173,7 @@ test('build, save and execute nested filters in the Internal Table node', async 
     .rejects.toMatchObject({ code: Code.InvalidArgument, message: expect.stringContaining('filters.1') })
   await filters.getByRole('button', { name: 'Remove condition 1', exact: true }).click()
   await expect(filters.getByText('This column no longer exists.', { exact: false })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Run input', exact: true }).click()
+  await chooseFlowAction(page, 'Run input…')
   await input.getByLabel('Run input JSON').fill('{"prefix":"open"}')
   await input.getByRole('button', { name: 'Execute', exact: true }).click()
   await expect(succeeded).toBeVisible()

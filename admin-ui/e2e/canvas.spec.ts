@@ -1,4 +1,5 @@
 import { createClient } from '@connectrpc/connect'
+import { chooseFlowAction } from './flowActions'
 import { createTestTransport } from './transport'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
@@ -130,7 +131,7 @@ test('quick add builds and runs an inline loop without selecting a target', asyn
   await expect(page.getByRole('button', { name: 'Test this node', exact: true })).toBeEnabled()
   await expect(frame).toContainText('Input preview · First batch · 1 item')
   await page.keyboard.press('Escape')
-  await page.getByRole('button', { name: 'Run input', exact: true }).click()
+  await chooseFlowAction(page, 'Run input…')
   const input = page.getByRole('dialog', { name: 'Run input' })
   await input.getByLabel('Run input JSON').fill('[{"a":1},{"a":2}]')
   await input.getByRole('button', { name: 'Execute', exact: true }).click()
