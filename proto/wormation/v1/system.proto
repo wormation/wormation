@@ -340,6 +340,8 @@ message WorkerRegistration {
   int32 outstanding_claims = 13;
   bool report_stale = 14;
   repeated string plugin_protocols = 15;
+  // Effective HTTP Request policy. Absent when the worker has not reported it.
+  optional bool http_allow_private_networks = 16;
 }
 
 enum WorkerBackendStatus {

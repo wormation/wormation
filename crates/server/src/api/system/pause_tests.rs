@@ -28,6 +28,49 @@ fn server(pool: &PgPool) -> SystemApi {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn worker_directory_reports_http_private_network_policy(pool: PgPool) {
+    let api = server(&pool);
+    for (name, policy) in [
+        ("allow", Some(true)),
+        ("deny", Some(false)),
+        ("legacy", None),
+    ] {
+        let id = Uuid::new_v4();
+        workers::heartbeat(&pool, id, name, "test", None, "", None)
+            .await
+            .unwrap();
+        if let Some(allow) = policy {
+            workers::report_capabilities(
+                &pool,
+                id,
+                &[workers::http_private_network_policy(allow).into()],
+            )
+            .await
+            .unwrap();
+        }
+    }
+    let response = api
+        .list_workers(admin(pb::ListWorkersRequest {}))
+        .await
+        .unwrap();
+    let policies: Vec<_> = response
+        .get_ref()
+        .workers
+        .iter()
+        .map(|w| (w.worker_id.as_str(), w.http_allow_private_networks))
+        .collect();
+    assert_eq!(
+        policies,
+        [
+            ("allow", Some(true)),
+            ("deny", Some(false)),
+            ("legacy", None)
+        ]
+    );
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn protocol_requires_pause_and_ready_workers(pool: PgPool) {
     let api = server(&pool);
     let update = |target: &str| {

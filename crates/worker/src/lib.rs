@@ -403,6 +403,9 @@ async fn run(config: Config, shutdown: CancellationToken) -> anyhow::Result<()> 
         {
             let mut capabilities = registry.capabilities();
             capabilities.push(wormation_engine::PIN_INPUT_CAPABILITY.into());
+            capabilities.push(
+                wormation_db::workers::http_private_network_policy(allow_private_networks).into(),
+            );
             capabilities
         },
         claims.clone(),

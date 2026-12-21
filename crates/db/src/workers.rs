@@ -10,6 +10,15 @@ pub const PROTECTED_HTTP: &str = "host:protected-http-v1";
 pub const PROTECTED_FORGEJO: &str = "host:protected-forgejo-v2";
 pub const FORGEJO_SIGNING: &str = "host:forgejo-signing-v1";
 
+// Report both states explicitly: older workers advertise neither.
+pub fn http_private_network_policy(allow: bool) -> &'static str {
+    if allow {
+        "host:http-private-networks:allow"
+    } else {
+        "host:http-private-networks:deny"
+    }
+}
+
 /// Both dispatch backends may assign a run to any live worker.
 pub async fn supports_plugin_credentials(pool: &PgPool) -> Result<bool> {
     supports(pool, PLUGIN_CREDENTIALS).await
@@ -58,6 +67,7 @@ pub async fn backend_status(pool: &PgPool) -> Result<BackendStatus> {
 #[derive(sqlx::FromRow)]
 pub struct Registration {
     pub plugin_protocols: Vec<String>,
+    pub http_allow_private_networks: Option<bool>,
     pub pause_supported: bool,
     pub individually_paused: bool,
     pub outstanding_claims: i32,
@@ -195,6 +205,8 @@ pub async fn directory(pool: &PgPool) -> Result<(bool, i32, Vec<Registration>)> 
         "SELECT instance_id, worker_id, version, build_commit, last_seen_at, credential_key_id,queue_backend,execution_store,
                 ARRAY(SELECT split_part(cap, ':', 3) FROM unnest(node_capabilities) cap
                       WHERE cap LIKE 'host:plugin-protocol:%' ORDER BY cap) AS plugin_protocols,
+                CASE WHEN $2 = ANY(node_capabilities) THEN true
+                     WHEN $3 = ANY(node_capabilities) THEN false END AS http_allow_private_networks,
                 pause_supported, individually_paused, outstanding_claims,
                 stopped OR last_seen_at < now() - make_interval(secs => $1)
                     OR last_seen_at < greatest(pause_changed_at, changed_at) AS report_stale,
@@ -204,6 +216,8 @@ pub async fn directory(pool: &PgPool) -> Result<(bool, i32, Vec<Registration>)> 
          ORDER BY online DESC, worker_id, instance_id",
     )
     .bind(ONLINE_SECONDS)
+    .bind(http_private_network_policy(true))
+    .bind(http_private_network_policy(false))
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;

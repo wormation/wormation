@@ -244,6 +244,7 @@ impl SystemService for SystemApi {
             .map(|worker| pb::WorkerRegistration {
                 pause_supported: worker.pause_supported,
                 plugin_protocols: worker.plugin_protocols,
+                http_allow_private_networks: worker.http_allow_private_networks,
                 individually_paused: worker.individually_paused,
                 outstanding_claims: worker.outstanding_claims,
                 report_stale: worker.report_stale,
