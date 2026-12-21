@@ -24,6 +24,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - **Executions** compares failure rates with the preceding period. Open **Statistics**
   to explore trends and daily failures, or use `get_execution_statistics` over MCP.
 
+### Changed
+
+- **Add column** in **Tables** now opens on the name and type. Choose
+  **Change type** to browse five categories or search all types by name or
+  words such as `exact` and `website`. **Save** stays in view, and long lists of
+  options and swatches use pages.
+
 ### Fixed
 
 - **Execute Flow** now shows the saved sub-flow’s name after reloading the

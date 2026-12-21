@@ -11,6 +11,7 @@ const props = defineProps<{
   label: string
   id?: string
   disabled?: boolean
+  invalid?: boolean
   swatches?: readonly { color: string; name?: string }[]
 }>()
 const model = defineModel<string>({ required: true })
@@ -40,6 +41,7 @@ function chooseNative(event: Event) {
       v-model="model"
       :aria-label="label"
       :disabled="disabled"
+      :aria-invalid="invalid || undefined"
       placeholder="#RRGGBB"
       class="min-w-0 font-mono"
     />

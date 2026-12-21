@@ -2,6 +2,7 @@ import { Code, createClient } from '@connectrpc/connect'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { InternalFilterOperator as Op, InternalIndexMode as Mode, TableService } from '../src/gen/wormation/v1/table_pb'
+import { chooseColumnType } from './columns'
 import { createTestTransport } from './transport'
 
 test('ordered selections, archived labels, tags and membership filters', async ({ page, baseURL }) => {
@@ -24,7 +25,7 @@ test('ordered selections, archived labels, tags and membership filters', async (
     await button('Add column').click()
     const dialog = page.getByRole('dialog', { name: 'Add column' })
     await dialog.getByLabel('Name', { exact: true }).fill(name)
-    await dialog.getByRole('radio', { name: type, exact: true }).click()
+    await chooseColumnType(dialog, type)
     if (type === 'Multi-select') {
       for (const [i, label] of ['Red', 'Blue'].entries()) {
         await button('Add option').click()

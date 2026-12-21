@@ -37,9 +37,11 @@ optional `folder_id`. Reading requires `tables:read`; organizing requires
   to find a topic. You can also search all icons by name or keyword.
   Select *Default table icon* to clear it. The icon
   appears in the table list, the table header, and the Internal Table node picker.
-  Use the *+* at the end of the headers to add a column.
-  The type picker groups related types and shows an example of each. New columns default to
-  *Short text* with a 255-character limit and leave existing rows empty.
+  Use the *+* at the end of the headers to add a column. Enter a name and choose
+  *Save* for *Short text* with a 255-character limit. For another type, choose
+  *Change type*, then browse a category or search all types by name or by a word
+  such as `exact` or `website`. The dialog remembers the settings of each type
+  you try until you close it. Existing rows start empty.
   Renaming a table or column keeps bookmarks and mappings.
 . Choose *Add row* or *New row* inside the sheet to add an empty row and start
   editing its first cell. New rows stay at the end of the table after you save

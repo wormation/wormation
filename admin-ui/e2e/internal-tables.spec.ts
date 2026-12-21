@@ -1,4 +1,5 @@
 import { Code, createClient } from '@connectrpc/connect'
+import { chooseColumnType } from './columns'
 import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 
@@ -47,7 +48,7 @@ test('configure table icons, typed cell editors and archived options', async ({ 
     await page.getByRole('button', { name: 'Add column' }).click()
     const dialog = page.getByRole('dialog', { name: 'Add column' })
     await dialog.getByLabel('Name', { exact: true }).fill(name)
-    await dialog.getByRole('radio', { name: type, exact: true }).click()
+    await chooseColumnType(dialog, type)
     return dialog
   }
   async function editColumn(name: string) {
@@ -237,7 +238,7 @@ test('create, link, filter and conditionally edit internal table rows', async ({
     await page.getByRole('button', { name: 'Add column' }).click()
     const dialog = page.getByRole('dialog', { name: 'Add column' })
     await dialog.getByLabel('Name', { exact: true }).fill(name)
-    if (type) await dialog.getByRole('radio', { name: type, exact: true }).click()
+    if (type) await chooseColumnType(dialog, type)
     return dialog
   }
 
@@ -249,26 +250,6 @@ test('create, link, filter and conditionally edit internal table rows', async ({
 
   await createTable('Customers')
   let dialog = await openColumn('Name')
-  const columnTypes = dialog.getByRole('radiogroup', { name: 'Column type' })
-  await expect(columnTypes.getByRole('group')).toHaveCount(4)
-  // Every concrete kind, plus Checkbox as a second presentation of Boolean.
-  const kinds = Object.values(InternalColumnKind).filter(value => typeof value === 'number' && value !== InternalColumnKind.UNSPECIFIED)
-  await expect(columnTypes.getByRole('radio')).toHaveCount(kinds.length + 1)
-  const shortText = columnTypes.getByRole('radio', { name: 'Short text', exact: true })
-  await expect(shortText).toBeChecked()
-  await expect(shortText).toHaveAccessibleDescription('Example: Maya Patel')
-  await shortText.press('ArrowDown')
-  await expect(columnTypes.getByRole('radio', { name: 'Long text', exact: true })).toBeChecked()
-  await expect(dialog.getByLabel('Maximum characters')).toHaveCount(0)
-  await columnTypes.getByRole('radio', { name: 'Long text', exact: true }).press('ArrowUp')
-  await expect(shortText).toBeChecked()
-  await page.setViewportSize({ width: 390, height: 700 })
-  await expect.poll(() => dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
-  await columnTypes.getByRole('radio', { name: 'Link to table', exact: true }).click()
-  await expect(dialog.getByRole('combobox', { name: 'Target table' })).toBeVisible()
-  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
-  await shortText.click()
-  await page.setViewportSize({ width: 1920, height: 1080 })
   await expect(dialog.getByLabel('Maximum characters')).toHaveValue('255')
   await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByRole('columnheader').filter({ hasText: 'Name' })).toBeVisible()

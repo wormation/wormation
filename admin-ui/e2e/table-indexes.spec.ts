@@ -2,6 +2,7 @@ import { Code, createClient } from '@connectrpc/connect'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { InternalColumnKind as Kind, InternalIndexMode as Mode, TableService } from '../src/gen/wormation/v1/table_pb'
+import { chooseColumnType } from './columns'
 import { createTestTransport } from './transport'
 
 test('contact cells, explicit actions and managed column indexes', async ({ page, baseURL }) => {
@@ -82,7 +83,7 @@ test('contact cells, explicit actions and managed column indexes', async ({ page
   await page.getByRole('button', { name: 'Add column' }).click()
   const add = page.getByRole('dialog', { name: 'Add column' })
   await add.getByLabel('Name', { exact: true }).fill('Fraction')
-  await add.getByRole('radio', { name: 'Decimal', exact: true }).click()
+  await chooseColumnType(add, 'Decimal')
   await expect(add.getByLabel('Precision')).toHaveValue('19')
   await add.getByLabel('Precision').fill('3')
   await add.getByLabel('Scale').fill('3')

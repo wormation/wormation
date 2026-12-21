@@ -12,6 +12,7 @@ const last = computed(() => Math.min(props.first + props.rows, props.total))
 <template>
   <div class="flex items-center justify-center gap-2 text-sm text-muted-foreground">
     <Button
+      type="button"
       variant="ghost"
       size="icon-sm"
       aria-label="Previous page"
@@ -22,6 +23,7 @@ const last = computed(() => Math.min(props.first + props.rows, props.total))
     </Button>
     <span>{{ first + 1 }}–{{ last }} of {{ total }}</span>
     <Button
+      type="button"
       variant="ghost"
       size="icon-sm"
       aria-label="Next page"

@@ -47,7 +47,9 @@ export default {
     {
       title: 'Manage columns',
       paragraphs: [
-        'Tenant administrators can use the plus in the header to add a column. Use Link to table when a field should select a record from another table.',
+        'Tenant administrators can use the plus in the header to add a column. Enter a name and choose Save for a Short text column. For anything else, choose Change type, then browse a category or search all types. Words such as exact, website or relation work too.',
+        'After you pick a type, its settings appear below the name, or on a second panel on small screens. You can try another type and come back without losing them. Long lists of options or swatches are split into pages. Existing rows start empty.',
+        'Use Link to table when a field should select a record from another table.',
         'Use Multi-select to pick several predefined options. Renaming a label keeps the stored key. You can keep or remove archived options and filter by them. Use Tags for free-form entries. Press Enter or choose Add after each tag. Both fields accept up to 100 distinct entries.',
         'Clear selections saves an empty list (No selections). Clear cell leaves the cell unset. Is empty finds only unset cells. Contains any, Contains all and Contains none skip unset cells. A Standard index can speed up any and all. Collections cannot be unique or serve as conflict keys.',
         'Workflows use arrays of strings, with keys for Multi-select. In CSV, quote the JSON array and double its inner quotes, for example "[""urgent"",""red, blue""]". A blank field leaves the cell unset.',
