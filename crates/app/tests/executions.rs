@@ -2,7 +2,7 @@ use chrono::{TimeDelta, Timelike, Utc};
 use serde_json::json;
 use wormation_app::{
     Error,
-    runs::{ListExecutions, list_executions},
+    runs::{ListExecutions, execution_statistics, list_executions},
 };
 use wormation_db::{DEFAULT_TENANT_ID as TENANT, PgPool, Uuid, flows, retention, runs};
 
@@ -355,6 +355,18 @@ async fn execution_overview_filters_pages_and_summarizes_retained_runs(pool: PgP
     );
     assert_eq!(stats.success_rate, Some(2.0 / 3.0));
     assert_eq!(stats.average_elapsed_seconds, Some(4.0));
+    let chart = execution_statistics(&pool, TENANT, request())
+        .await
+        .unwrap();
+    assert_eq!(json!(chart.summary), json!(stats));
+    assert_eq!(chart.summary.failure_rate, Some(1.0 / 3.0));
+    assert_eq!(chart.summary.elapsed_samples, 3);
+    assert_eq!(chart.interval_seconds, 300);
+    assert_eq!(
+        chart.intervals.iter().map(|i| i.summary.total).sum::<i64>(),
+        7
+    );
+    assert_eq!(chart.days.iter().map(|i| i.summary.total).sum::<i64>(), 7);
     let rows = page.executions;
     assert_eq!(rows.len(), 7);
     assert_eq!(rows[0].trigger_node_id, None);
@@ -667,9 +679,108 @@ async fn late_facts_merge_with_utc_buckets_and_expand_only_matching_bounds(pool:
         assert_eq!(stats.average_elapsed_seconds, Some(expected));
         assert_eq!(stats.success_rate, Some(1.));
         assert_eq!(stats.total, stats.expired);
+        let detail = runs::execution_statistics(&pool, filter).await.unwrap();
+        assert_eq!(detail.days[0].summary.expired, stats.total);
+        assert_eq!(
+            detail.intervals[0].summary.average_elapsed_seconds,
+            Some(expected)
+        );
+        assert_eq!(
+            detail.interval_seconds,
+            match resolution {
+                "day" => 86400,
+                "hour" => 3600,
+                _ => 300,
+            }
+        );
     }
     assert_eq!(filter.to - filter.from, chrono::TimeDelta::days(1));
     let bucket:(i64,i64,i64,i64)=sqlx::query_as("SELECT executions,samples,min_us,max_us FROM execution_buckets WHERE tenant_id=$1 AND flow_id=$2 AND resolution='day'")
         .bind(TENANT).bind(flow).fetch_one(&pool).await.unwrap();
     assert_eq!(bucket, (4, 3, 1000000, 5000000));
+    filter.from = "2025-01-02T00:00:00Z".parse().unwrap();
+    filter.to = filter.from + TimeDelta::hours(1);
+    let detail = runs::execution_statistics(&pool, filter).await.unwrap();
+    assert!(
+        detail
+            .summary
+            .comparison
+            .unwrap()
+            .unavailable_reason
+            .contains("bucket")
+    );
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn statistics_compare_utc_outcomes_across_leap_day_and_dst(pool: PgPool) {
+    let flow = save_flow(&pool, TENANT, "Leap").await;
+    sqlx::query("INSERT INTO execution_facts
+        SELECT $1,gen_random_uuid(),$2,at_time,'manual',
+        (CASE WHEN n <= failures THEN 'failed' ELSE 'succeeded' END)::run_status,1000000
+        FROM (VALUES (timestamptz '2024-02-29 23:59Z',23),(timestamptz '2024-03-01 00:00Z',32)) AS v(at_time,failures)
+        CROSS JOIN generate_series(1,1000) n")
+        .bind(TENANT).bind(flow).execute(&pool).await.unwrap();
+    let req = |status| ListExecutions {
+        from: Some("2024-03-01T00:00:00Z"),
+        to: Some("2024-03-02T00:00:00Z"),
+        status,
+        ..Default::default()
+    };
+    let stats = execution_statistics(&pool, TENANT, req(None))
+        .await
+        .unwrap();
+    assert_eq!(stats.summary.failure_rate, Some(0.032));
+    let prior = stats.summary.comparison.as_ref().unwrap();
+    assert_eq!(prior.failed, Some(23));
+    assert!((prior.delta_pp.unwrap() - 0.9).abs() < 1e-10);
+    assert_eq!(stats.intervals[0].summary.total, 1000);
+    assert_eq!(stats.intervals[1].summary.failure_rate, None);
+    assert_eq!(stats.days[0].summary.expired, 1000);
+    let failed = execution_statistics(&pool, TENANT, req(Some("failed")))
+        .await
+        .unwrap();
+    assert_eq!(failed.summary.failure_rate, Some(1.));
+    assert_eq!(failed.summary.comparison.unwrap().delta_pp, Some(0.));
+    for (from, to, count, days) in [
+        ("2024-02-29T23:58:00Z", "2024-03-01T00:02:00Z", 2, 2),
+        (
+            "2024-03-10T00:00:00-05:00",
+            "2024-03-11T00:00:00-04:00",
+            23,
+            2,
+        ),
+        ("2024-03-01T00:01:00Z", "2024-03-03T00:01:00Z", 49, 3),
+        ("2024-03-01T00:01:00Z", "2024-04-01T00:01:00Z", 32, 32),
+    ] {
+        let data = execution_statistics(
+            &pool,
+            TENANT,
+            ListExecutions {
+                from: Some(from),
+                to: Some(to),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!((data.intervals.len(), data.days.len()), (count, days));
+        assert_eq!(data.intervals.first().unwrap().from, data.from);
+        assert_eq!(data.intervals.last().unwrap().to, data.to);
+        assert!(json!(data).to_string().len() < 65536);
+    }
+    for end in ["bad", "2024-02-29T00:00:00Z", "2024-04-02T00:00:00Z"] {
+        assert!(
+            execution_statistics(
+                &pool,
+                TENANT,
+                ListExecutions {
+                    to: Some(end),
+                    ..req(None)
+                }
+            )
+            .await
+            .is_err()
+        );
+    }
 }

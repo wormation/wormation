@@ -14,6 +14,7 @@ service RunService {
   rpc GetRun(GetRunRequest) returns (GetRunResponse);
   rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
   rpc ListExecutions(ListExecutionsRequest) returns (ListExecutionsResponse);
+  rpc GetExecutionStatistics(GetExecutionStatisticsRequest) returns (GetExecutionStatisticsResponse);
   rpc ListRunTrace(ListRunTraceRequest) returns (ListRunTraceResponse);
   rpc ListRunLogs(ListRunLogsRequest) returns (ListRunLogsResponse);
   rpc PreviewLog(PreviewLogRequest) returns (PreviewLogResponse);
@@ -416,6 +417,44 @@ message ExecutionSummary {
   optional double success_rate = 9;
   int64 expired = 10;
   string resolution = 11;
+  optional double failure_rate = 12;
+  int64 elapsed_samples = 13;
+  // Only for the overall window.
+  ExecutionComparison comparison = 14;
+}
+
+message ExecutionComparison {
+  string from = 1;
+  string to = 2;
+  optional int64 succeeded = 3;
+  optional int64 failed = 4;
+  optional double failure_rate = 5;
+  optional double delta_pp = 6;
+  string unavailable_reason = 7;
+}
+
+message GetExecutionStatisticsRequest {
+  // Same filters and bounds as ListExecutions, without pagination.
+  string flow_id = 1;
+  string status = 2;
+  string source = 3;
+  string from = 4;
+  string to = 5;
+}
+
+message ExecutionInterval {
+  string from = 1;
+  string to = 2;
+  ExecutionSummary summary = 3;
+}
+
+message GetExecutionStatisticsResponse {
+  string from = 1;
+  string to = 2;
+  ExecutionSummary summary = 3;
+  uint32 interval_seconds = 4;
+  repeated ExecutionInterval intervals = 5;
+  repeated ExecutionInterval days = 6;
 }
 
 message ListExecutionsResponse {

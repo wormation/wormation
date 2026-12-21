@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::types::Json;
@@ -146,6 +146,7 @@ pub async fn list(
     Ok((rows, total))
 }
 
+#[derive(Clone, Copy)]
 pub struct ExecutionFilter<'a> {
     pub tenant: Uuid,
     pub from: DateTime<Utc>,
@@ -177,7 +178,7 @@ pub struct ExecutionRow {
     pub retry: bool,
 }
 
-#[derive(Debug, sqlx::FromRow, Serialize)]
+#[derive(Debug, Default, sqlx::FromRow, Serialize)]
 pub struct ExecutionStats {
     pub expired: i64,
     pub resolution: String,
@@ -190,6 +191,39 @@ pub struct ExecutionStats {
     pub waiting: i64,
     pub average_elapsed_seconds: Option<f64>,
     pub success_rate: Option<f64>,
+    pub failure_rate: Option<f64>,
+    pub elapsed_samples: i64,
+    #[sqlx(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<ExecutionComparison>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExecutionComparison {
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+    pub succeeded: Option<i64>,
+    pub failed: Option<i64>,
+    pub failure_rate: Option<f64>,
+    pub delta_pp: Option<f64>,
+    pub unavailable_reason: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExecutionInterval {
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+    pub summary: ExecutionStats,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExecutionStatistics {
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+    pub summary: ExecutionStats,
+    pub interval_seconds: u32,
+    pub intervals: Vec<ExecutionInterval>,
+    pub days: Vec<ExecutionInterval>,
 }
 
 macro_rules! execution_predicate {
@@ -220,32 +254,67 @@ pub async fn execution_page(
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         .execute(&mut *tx)
         .await?;
-    // Expand only endpoints actually intersecting a matching aggregate.
-    let (from,to): (DateTime<Utc>, DateTime<Utc>) = sqlx::query_as(
+    let stats = statistics(&mut tx, filter, false).await?;
+    let rows = execution_rows(&mut *tx, filter, None, limit).await?;
+    tx.commit().await?;
+    Ok((rows, Some(stats.summary)))
+}
+
+pub async fn execution_statistics(
+    pool: &PgPool,
+    mut filter: ExecutionFilter<'_>,
+) -> Result<ExecutionStatistics> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let stats = statistics(&mut tx, &mut filter, true).await?;
+    tx.commit().await?;
+    Ok(stats)
+}
+
+// Expand only endpoints actually intersecting a matching aggregate.
+async fn expand(conn: &mut sqlx::PgConnection, filter: &mut ExecutionFilter<'_>) -> Result<u32> {
+    let (from,to,seconds): (DateTime<Utc>, DateTime<Utc>, i32) = sqlx::query_as(
         "SELECT least($2,min(created_at)),greatest($3,max(created_at+
-            CASE resolution WHEN 'hour' THEN interval '1 hour' ELSE interval '24 hours' END))
+            CASE resolution WHEN 'hour' THEN interval '1 hour' ELSE interval '24 hours' END)),
+            coalesce(max(CASE resolution WHEN 'hour' THEN 3600 ELSE 86400 END),0)
          FROM execution_buckets r WHERE tenant_id=$1 AND created_at >= $2::timestamptz-interval '24 hours'
            AND created_at < $3::timestamptz
            AND created_at+CASE resolution WHEN 'hour' THEN interval '1 hour' ELSE interval '24 hours' END > $2
            AND ($4::uuid IS NULL OR flow_id=$4) AND ($5::text IS NULL OR status=$5::text::run_status)
            AND ($6::text IS NULL OR trigger=$6)"
     ).bind(filter.tenant).bind(filter.from).bind(filter.to).bind(filter.flow)
-      .bind(filter.status).bind(filter.source).fetch_one(&mut *tx).await?;
+      .bind(filter.status).bind(filter.source).fetch_one(conn).await?;
     filter.from = from;
     filter.to = to;
-    let rows = execution_rows(&mut *tx, filter, None, limit).await?;
-    let stats = sqlx::query_as(concat!(
+    Ok(seconds as u32)
+}
+
+#[derive(sqlx::FromRow)]
+struct Aggregate {
+    bin: Option<DateTime<Utc>>,
+    day: Option<DateTime<Utc>>,
+    #[sqlx(flatten)]
+    stats: ExecutionStats,
+}
+
+// Grouping sets let the calendar and chart share the same scan. List pages
+// and comparisons only compute totals, without binning every contribution.
+macro_rules! aggregates {
+    ($keys:literal, $group:literal) => { concat!(
         "WITH contributions AS (
-            SELECT status,1 AS n,0 AS expired,0 AS tier,
+            SELECT created_at,status,1 AS n,0 AS expired,0 AS tier,
               CASE WHEN status IN ('succeeded','failed','cancelled')
                    THEN extract(epoch FROM finished_at-started_at)*1000000 END AS us,
               (status IN ('succeeded','failed','cancelled') AND started_at IS NOT NULL AND finished_at IS NOT NULL)::int AS samples
             FROM runs r WHERE ",execution_predicate!(),
-        " UNION ALL SELECT status,1,1,0,duration_us,(duration_us IS NOT NULL)::int FROM execution_facts r WHERE ",execution_predicate!(),
-        " UNION ALL SELECT status,executions,executions,CASE resolution WHEN 'day' THEN 2 ELSE 1 END,total_us,samples FROM execution_buckets r WHERE ",execution_predicate!(),
-        ") SELECT counts.*, succeeded::float8 / nullif(succeeded + failed, 0) AS success_rate
+        " UNION ALL SELECT created_at,status,1,1,0,duration_us,(duration_us IS NOT NULL)::int FROM execution_facts r WHERE ",execution_predicate!(),
+        " UNION ALL SELECT created_at,status,executions,executions,CASE resolution WHEN 'day' THEN 2 ELSE 1 END,total_us,samples FROM execution_buckets r WHERE ",execution_predicate!(),
+        ") SELECT counts.*, succeeded::float8 / nullif(succeeded + failed, 0) AS success_rate,
+                  failed::float8 / nullif(succeeded + failed, 0) AS failure_rate
            FROM (
-                SELECT coalesce(sum(n),0)::bigint AS total,
+                SELECT ", $keys, ", coalesce(sum(n),0)::bigint AS total,
                        coalesce(sum(expired),0)::bigint AS expired,
                        CASE max(tier) WHEN 2 THEN 'day' WHEN 1 THEN 'hour' ELSE 'exact' END AS resolution,
                        coalesce(sum(n) FILTER (WHERE status = 'succeeded'),0)::bigint AS succeeded,
@@ -254,19 +323,232 @@ pub async fn execution_page(
                        count(*) FILTER (WHERE status = 'queued') AS queued,
                        count(*) FILTER (WHERE status = 'running') AS running,
                        count(*) FILTER (WHERE status = 'waiting') AS waiting,
+                       coalesce(sum(samples),0)::bigint AS elapsed_samples,
                        (sum(us)/nullif(sum(samples),0)/1000000)::float8 AS average_elapsed_seconds
-                  FROM contributions) counts"
-    ))
-    .bind(filter.tenant)
+                  FROM contributions ", $group, ") counts"
+    ) };
+}
+
+macro_rules! chart_sql {
+    () => {
+        aggregates!(
+            "date_bin(make_interval(secs => $7),created_at,timestamptz 'epoch') AS bin,
+             date_trunc('day',created_at,'UTC') AS day",
+            "GROUP BY GROUPING SETS ((),(bin),(day))"
+        )
+    };
+}
+
+async fn aggregate(
+    conn: &mut sqlx::PgConnection,
+    filter: &ExecutionFilter<'_>,
+    seconds: Option<u32>,
+) -> Result<Vec<Aggregate>> {
+    let sql = if seconds.is_some() {
+        chart_sql!()
+    } else {
+        aggregates!("NULL::timestamptz AS bin,NULL::timestamptz AS day", "")
+    };
+    let mut query = sqlx::query_as(sql)
+        .bind(filter.tenant)
+        .bind(filter.from)
+        .bind(filter.to)
+        .bind(filter.flow)
+        .bind(filter.status)
+        .bind(filter.source);
+    if let Some(seconds) = seconds {
+        query = query.bind(f64::from(seconds));
+    }
+    Ok(query.fetch_all(conn).await?)
+}
+
+fn series(
+    filter: &ExecutionFilter<'_>,
+    seconds: u32,
+    mut bins: BTreeMap<DateTime<Utc>, ExecutionStats>,
+) -> Vec<ExecutionInterval> {
+    let stride = TimeDelta::seconds(seconds.into());
+    let mut result = Vec::new();
+    let t = filter.from.timestamp();
+    let mut start = DateTime::from_timestamp(t - t.rem_euclid(seconds.into()), 0).unwrap();
+    while start < filter.to && result.len() < 50 {
+        result.push(ExecutionInterval {
+            from: start.max(filter.from),
+            to: (start + stride).min(filter.to),
+            summary: bins.remove(&start).unwrap_or_else(|| ExecutionStats {
+                resolution: "exact".into(),
+                ..Default::default()
+            }),
+        });
+        start += stride;
+    }
+    result
+}
+
+async fn statistics(
+    conn: &mut sqlx::PgConnection,
+    filter: &mut ExecutionFilter<'_>,
+    detailed: bool,
+) -> Result<ExecutionStatistics> {
+    let stored = expand(conn, filter).await?;
+    let span = filter.to - filter.from;
+    let seconds = stored.max(if span <= TimeDelta::hours(2) {
+        300
+    } else if span <= TimeDelta::hours(48) {
+        3600
+    } else {
+        86400
+    });
+    let mut bins = BTreeMap::new();
+    let mut calendar = BTreeMap::new();
+    let mut summary = ExecutionStats::default();
+    for row in aggregate(conn, filter, detailed.then_some(seconds)).await? {
+        if let Some(bin) = row.bin {
+            bins.insert(bin, row.stats);
+        } else if let Some(day) = row.day {
+            calendar.insert(day, row.stats);
+        } else {
+            summary = row.stats;
+        }
+    }
+    let mut previous = ExecutionFilter {
+        from: filter.from - span,
+        to: filter.from,
+        ..*filter
+    };
+    let mut comparison = ExecutionComparison {
+        from: previous.from,
+        to: previous.to,
+        succeeded: None,
+        failed: None,
+        failure_rate: None,
+        delta_pp: None,
+        unavailable_reason: "",
+    };
+    if span > TimeDelta::days(31) {
+        comparison.unavailable_reason = "The expanded range exceeds 31 days.";
+    } else {
+        expand(conn, &mut previous).await?;
+        if previous.from != comparison.from || previous.to != comparison.to {
+            comparison.unavailable_reason =
+                "The previous period would split a retained UTC bucket.";
+        } else {
+            let prior = aggregate(conn, &previous, None).await?.remove(0).stats;
+            comparison.succeeded = Some(prior.succeeded);
+            comparison.failed = Some(prior.failed);
+            comparison.failure_rate = prior.failure_rate;
+            match (summary.failure_rate, prior.failure_rate) {
+                (Some(now), Some(then)) => comparison.delta_pp = Some(100. * (now - then)),
+                (None, None) => {
+                    comparison.unavailable_reason = "Neither period has successes or failures."
+                }
+                (None, _) => {
+                    comparison.unavailable_reason = "No successes or failures in this period."
+                }
+                (_, None) => {
+                    comparison.unavailable_reason =
+                        "No successes or failures in the previous period."
+                }
+            }
+        }
+    }
+    summary.comparison = Some(comparison);
+    Ok(ExecutionStatistics {
+        from: filter.from,
+        to: filter.to,
+        summary,
+        interval_seconds: seconds,
+        intervals: if detailed {
+            series(filter, seconds, bins)
+        } else {
+            vec![]
+        },
+        days: if detailed {
+            series(filter, 86400, calendar)
+        } else {
+            vec![]
+        },
+    })
+}
+
+#[cfg(test)]
+#[sqlx::test(migrator = "crate::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn statistics_snapshot_and_query_plans(pool: PgPool) {
+    let tenant = crate::DEFAULT_TENANT_ID;
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "WITH f AS (INSERT INTO flows(tenant_id,name,definition)
+        SELECT $1,'history ' || n,'{}' FROM generate_series(1,2) n RETURNING id,name)
+        INSERT INTO flow_versions(tenant_id,flow_id,version,name,definition,settings)
+        SELECT $1,id,1,name,'{}','{}' FROM f RETURNING flow_id",
+    )
+    .bind(tenant)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let mut filter = ExecutionFilter {
+        tenant,
+        from: "2024-01-01T00:00:00Z".parse().unwrap(),
+        to: "2024-01-02T00:00:00Z".parse().unwrap(),
+        flow: None,
+        status: None,
+        source: None,
+    };
+    sqlx::query(
+        "INSERT INTO execution_facts SELECT $1,gen_random_uuid(),
+        CASE WHEN n%1000=0 THEN $2 ELSE $3 END, $4::timestamptz + n * interval '0.5 seconds',
+        'manual','succeeded',1000 FROM generate_series(1,100000) n",
+    )
+    .bind(tenant)
+    .bind(ids[0])
+    .bind(ids[1])
     .bind(filter.from)
-    .bind(filter.to)
-    .bind(filter.flow)
-    .bind(filter.status)
-    .bind(filter.source)
-    .fetch_one(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    Ok((rows, Some(stats)))
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("ANALYZE execution_facts")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for flow in [None, Some(ids[0])] {
+        let plan: Vec<String> =
+            sqlx::query_scalar(concat!("EXPLAIN (ANALYZE, BUFFERS) ", chart_sql!()))
+                .bind(tenant)
+                .bind(filter.from)
+                .bind(filter.to)
+                .bind(flow)
+                .bind(filter.status)
+                .bind(filter.source)
+                .bind(3600.0_f64)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        eprintln!("single flow={}: {}", flow.is_some(), plan.join("\n"));
+    }
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    assert_eq!(expand(&mut tx, &mut filter).await.unwrap(), 0);
+    // Move facts between tiers while the reader holds the original snapshot.
+    sqlx::query("SELECT compact_execution_history('2024-03-01 00:00Z',1000)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let old = statistics(&mut tx, &mut filter, true).await.unwrap();
+    tx.commit().await.unwrap();
+    let fresh = execution_statistics(&pool, filter).await.unwrap();
+    assert_eq!(old.summary.resolution, "exact");
+    assert_eq!(fresh.summary.resolution, "hour");
+    for data in [old, fresh] {
+        assert_eq!(data.summary.total, 100000);
+        assert_eq!(data.days[0].summary.expired, 100000);
+        assert_eq!(
+            data.intervals.iter().map(|i| i.summary.total).sum::<i64>(),
+            100000
+        );
+    }
 }
 
 async fn execution_rows<'e>(

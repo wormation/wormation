@@ -470,7 +470,11 @@ async fn oauth_management(pool: PgPool) {
     ]
     .map(String::from)
     .into();
-    let scopes = ["flows:read".into(), "flows:write".into()];
+    let scopes = [
+        "flows:read".into(),
+        "flows:write".into(),
+        "runs:read".into(),
+    ];
     for name in ["first", "second"] {
         let client = mcp_oauth::register(&pool, name, &[redirect.into()])
             .await
@@ -552,6 +556,7 @@ async fn oauth_management(pool: PgPool) {
     let second = &clients[1].2;
     let advertised = first.list_tools(None).await.unwrap();
     for name in [
+        "get_execution_statistics",
         "preview_internal_table_import",
         "import_internal_table_rows",
         "list_plugin_upgrade_flows",
@@ -867,6 +872,24 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     };
     let writer_client = ().serve(transport(writer.clone())).await.unwrap();
     let reader_client = ().serve(transport(legacy)).await.unwrap();
+    let range = json!({"from":"2024-02-29T23:50:00Z","to":"2024-03-01T00:10:00Z"});
+    let stats = || tool("get_execution_statistics", range.clone());
+    assert!(reader_client.call_tool(stats()).await.is_err());
+    let detail = writer_client
+        .call_tool(stats())
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let list = writer_client
+        .call_tool(tool("list_executions", range))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(list["summary"], detail["summary"]);
+    assert_eq!(detail["days"].as_array().unwrap().len(), 2);
+    assert!(detail.get("executions").is_none());
     let example: Value = serde_json::from_str(include_str!(
         "../../../examples/node-smoke-tests/fixtures/49-map-fields-v2.json"
     ))

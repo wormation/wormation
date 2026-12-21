@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- **Executions** compares failure rates with the preceding period. Open **Statistics**
+  to explore trends and daily failures, or use `get_execution_statistics` over MCP.
+
 ## [0.57.0] - 2026-12-21
 
 ### Added

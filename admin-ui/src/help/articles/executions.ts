@@ -3,6 +3,7 @@ import { cliReference, type GuideArticle } from '../topics'
 export default {
   intro: 'Find recent workflow runs and open them to see what happened. This page is available to operators and higher roles.',
   sections: [
+    { title: 'Compare failures', paragraphs: ['Failure rate counts failures among successes and failures. Focus the rate to compare the same filters over the preceding period. A change from 2.3% to 3.2% is +0.9 percentage points (pp). Choose All statuses before comparing outcomes. Select Statistics to explore the timeline and calendar.'] },
     {
       title: 'Trace a slow request',
       paragraphs: ['If your installation exports OpenTelemetry traces, find the run in your tracing backend. Expand node and execute to compare individual attempts. For a plugin, expand plugin.operation to see outbound requests. An HTTP error can be followed by a successful fallback, so check the node outcome too.'],

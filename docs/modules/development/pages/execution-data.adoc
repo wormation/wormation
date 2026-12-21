@@ -43,6 +43,24 @@ duration equally, including those in older buckets.
 API clients can use `RunService.ListExecutions` or the MCP tool `list_executions` with `runs:read`.
 Use the returned cursor with the same filters to read the next page.
 
+=== Compare failure rates
+
+*Executions → Statistics* shows volumes, failure rates, average elapsed time and a UTC calendar.
+Select a bar segment, day or linked count in the data tables to inspect matching snapshots.
+Refresh advances a preset. Calendar controls select whole UTC months or the current month to date.
+
+The failure rate is failed divided by succeeded plus failed. A status filter applies to both
+periods, so select *All statuses* to compare outcomes. The change in percentage points (pp)
+compares the effective window with the immediately preceding window of equal length.
+No eligible runs means no rate. A comparison is unavailable if it would split a retained
+bucket or the expanded window exceeds 31 days.
+
+`RunService.GetExecutionStatistics` and `get_execution_statistics` accept the same filters
+without paging. UTC intervals are five minutes through two hours, hourly through 48 hours
+and daily thereafter, at least as coarse as the stored resolution. Edges are clipped to
+the effective window. Both series include empty intervals and have at most 50 entries.
+Upgrade servers first, then the Admin UI.
+
 == Node data policies
 
 Every execution keeps its status, node statuses, and item counts until its history entry is deleted.

@@ -25,6 +25,33 @@ pub struct RunApi {
     state: AppState,
 }
 
+fn execution_summary(stats: runs::ExecutionStats) -> pb::ExecutionSummary {
+    pb::ExecutionSummary {
+        expired: stats.expired,
+        resolution: stats.resolution,
+        total: stats.total,
+        succeeded: stats.succeeded,
+        failed: stats.failed,
+        cancelled: stats.cancelled,
+        queued: stats.queued,
+        running: stats.running,
+        waiting: stats.waiting,
+        average_elapsed_seconds: stats.average_elapsed_seconds,
+        elapsed_samples: stats.elapsed_samples,
+        success_rate: stats.success_rate,
+        failure_rate: stats.failure_rate,
+        comparison: stats.comparison.map(|c| pb::ExecutionComparison {
+            from: c.from.to_rfc3339(),
+            to: c.to.to_rfc3339(),
+            succeeded: c.succeeded,
+            failed: c.failed,
+            failure_rate: c.failure_rate,
+            delta_pp: c.delta_pp,
+            unavailable_reason: c.unavailable_reason.into(),
+        }),
+    }
+}
+
 fn log_summary(s: wormation_engine::log::LogSummary) -> pb::LogSummary {
     pb::LogSummary {
         level: s.level,
@@ -757,20 +784,48 @@ impl RunService for RunApi {
                     retry: row.retry,
                 })
                 .collect(),
-            summary: page.summary.map(|stats| pb::ExecutionSummary {
-                expired: stats.expired,
-                resolution: stats.resolution,
-                total: stats.total,
-                succeeded: stats.succeeded,
-                failed: stats.failed,
-                cancelled: stats.cancelled,
-                queued: stats.queued,
-                running: stats.running,
-                waiting: stats.waiting,
-                average_elapsed_seconds: stats.average_elapsed_seconds,
-                success_rate: stats.success_rate,
-            }),
+            summary: page.summary.map(execution_summary),
             next_cursor: page.next_cursor.unwrap_or_default(),
+        }))
+    }
+
+    async fn get_execution_statistics(
+        &self,
+        req: Request<pb::GetExecutionStatisticsRequest>,
+    ) -> Result<Response<pb::GetExecutionStatisticsResponse>, Status> {
+        fn nonempty(value: &str) -> Option<&str> {
+            (!value.is_empty()).then_some(value)
+        }
+        fn interval(value: runs::ExecutionInterval) -> pb::ExecutionInterval {
+            pb::ExecutionInterval {
+                from: value.from.to_rfc3339(),
+                to: value.to.to_rfc3339(),
+                summary: Some(execution_summary(value.summary)),
+            }
+        }
+        let tenant = auth::tenant(&req)?;
+        let input = req.get_ref();
+        let data = application::execution_statistics(
+            &self.state.pool,
+            tenant,
+            application::ListExecutions {
+                flow_id: nonempty(&input.flow_id),
+                status: nonempty(&input.status),
+                source: nonempty(&input.source),
+                from: nonempty(&input.from),
+                to: nonempty(&input.to),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::GetExecutionStatisticsResponse {
+            from: data.from.to_rfc3339(),
+            to: data.to.to_rfc3339(),
+            summary: Some(execution_summary(data.summary)),
+            interval_seconds: data.interval_seconds,
+            intervals: data.intervals.into_iter().map(interval).collect(),
+            days: data.days.into_iter().map(interval).collect(),
         }))
     }
 

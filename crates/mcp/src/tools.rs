@@ -1099,7 +1099,7 @@ struct ListRuns {
 }
 
 #[derive(Deserialize, JsonSchema)]
-struct ListExecutions {
+struct ExecutionFilters {
     /// Omit to show all flows in the active tenant.
     flow_id: Option<String>,
     /// queued, running, waiting, succeeded, failed or cancelled.
@@ -1110,6 +1110,25 @@ struct ListExecutions {
     from: Option<String>,
     /// Exclusive RFC 3339 creation time, paired with from, up to 31 days later.
     to: Option<String>,
+}
+
+impl ExecutionFilters {
+    fn request(&self) -> runs::ListExecutions<'_> {
+        runs::ListExecutions {
+            flow_id: self.flow_id.as_deref(),
+            status: self.status.as_deref(),
+            source: self.source.as_deref(),
+            from: self.from.as_deref(),
+            to: self.to.as_deref(),
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ListExecutions {
+    #[serde(flatten)]
+    filters: ExecutionFilters,
     /// Pass next_cursor from a previous page with the same filters and time window.
     cursor: Option<String>,
     /// Defaults to 20, maximum 100. Request fewer rows if the read exceeds 64 KiB.
@@ -4094,18 +4113,30 @@ impl Mcp {
             &self.pool,
             tenant,
             runs::ListExecutions {
-                flow_id: input.flow_id.as_deref(),
-                status: input.status.as_deref(),
-                source: input.source.as_deref(),
-                from: input.from.as_deref(),
-                to: input.to.as_deref(),
                 cursor: input.cursor.as_deref(),
                 limit: input.limit.unwrap_or_default(),
+                ..input.filters.request()
             },
         )
         .await
         .map_err(app_error)?;
         output(json!(page))
+    }
+
+    #[tool(
+        description = "Compare failure rates and inspect UTC intervals and calendar days for matching executions including expired snapshots. No run payloads.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_execution_statistics(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<ExecutionFilters>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::RunsRead)?;
+        let data = runs::execution_statistics(&self.pool, tenant, input.request())
+            .await
+            .map_err(app_error)?;
+        output(json!(data))
     }
 
     #[tool(

@@ -696,11 +696,14 @@ impl ExecutionCursor {
     }
 }
 
-pub async fn list_executions(
-    pool: &PgPool,
+fn execution_filter<'a>(
     tenant: Uuid,
-    input: ListExecutions<'_>,
-) -> Result<ExecutionPage> {
+    input: &ListExecutions<'a>,
+) -> Result<(
+    store::ExecutionFilter<'a>,
+    ExecutionSelection,
+    Option<store::ExecutionKey>,
+)> {
     let flow_id = input
         .flow_id
         .map(|id| {
@@ -749,7 +752,7 @@ pub async fn list_executions(
             ));
         }
     };
-    let mut window = cursor
+    let window = cursor
         .as_ref()
         .map(|cursor| cursor.window)
         .or(requested)
@@ -776,12 +779,7 @@ pub async fn list_executions(
             "executions cursor does not match the filters; start from the first page".into(),
         ));
     }
-    let limit = if input.limit == 0 {
-        20
-    } else {
-        input.limit.min(100)
-    };
-    let mut filter = store::ExecutionFilter {
+    let filter = store::ExecutionFilter {
         tenant,
         from: window.from,
         to: window.to,
@@ -789,15 +787,38 @@ pub async fn list_executions(
         status: input.status,
         source: input.source,
     };
-    let (mut executions, summary) = store::execution_page(
-        pool,
-        &mut filter,
-        cursor.map(|cursor| cursor.before),
-        i64::from(limit) + 1,
-    )
-    .await?;
-    window.from = filter.from;
-    window.to = filter.to;
+    Ok((filter, selection, cursor.map(|c| c.before)))
+}
+
+pub async fn execution_statistics(
+    pool: &PgPool,
+    tenant: Uuid,
+    input: ListExecutions<'_>,
+) -> Result<store::ExecutionStatistics> {
+    if input.cursor.is_some() || input.limit != 0 {
+        return Err(Error::Invalid("statistics do not accept pagination".into()));
+    }
+    let (filter, _, _) = execution_filter(tenant, &input)?;
+    Ok(store::execution_statistics(pool, filter).await?)
+}
+
+pub async fn list_executions(
+    pool: &PgPool,
+    tenant: Uuid,
+    input: ListExecutions<'_>,
+) -> Result<ExecutionPage> {
+    let (mut filter, selection, before) = execution_filter(tenant, &input)?;
+    let limit = if input.limit == 0 {
+        20
+    } else {
+        input.limit.min(100)
+    };
+    let (mut executions, summary) =
+        store::execution_page(pool, &mut filter, before, i64::from(limit) + 1).await?;
+    let window = ExecutionWindow {
+        from: filter.from,
+        to: filter.to,
+    };
     let next_cursor = if executions.len() > limit as usize {
         executions.pop();
         executions.last().map(|row| {

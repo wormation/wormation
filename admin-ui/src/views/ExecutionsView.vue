@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ChevronLeft, ChevronRight, RefreshCw } from '@lucide/vue'
-import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { Code, ConnectError } from '@connectrpc/connect'
+import { computed, defineAsyncComponent, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 
 import { errorMessage, flowClient, runClient } from '@/api/client'
@@ -13,7 +14,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { formatDuration, formatTime } from '@/flow/runview'
-import type { Execution, ExecutionSummary, ListExecutionsResponse } from '@/gen/wormation/v1/run_pb'
+import type { Execution, ExecutionSummary, GetExecutionStatisticsResponse, ListExecutionsResponse } from '@/gen/wormation/v1/run_pb'
+import { change, explain, rate, statuses, utc } from './executionStats'
 import type { Flow } from '@/gen/wormation/v1/flow_pb'
 import { statusStyle } from '@/lib/status'
 import { useAuthStore } from '@/stores/auth'
@@ -21,14 +23,8 @@ import { useAuthStore } from '@/stores/auth'
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
-const statuses = [
-  { value: 'succeeded', label: 'Succeeded' },
-  { value: 'failed', label: 'Failed' },
-  { value: 'cancelled', label: 'Cancelled' },
-  { value: 'queued', label: 'Queued' },
-  { value: 'running', label: 'Running' },
-  { value: 'waiting', label: 'Waiting' },
-] as const
+const ExecutionCharts = defineAsyncComponent(() => import('./ExecutionCharts.vue'))
+const statistics = computed(() => route.name === 'execution-statistics')
 const sources = [
   { value: 'manual', label: 'Manual' },
   { value: 'webhook', label: 'Webhook' },
@@ -50,8 +46,7 @@ const periods = [
   { value: 'custom', label: 'Custom range' },
 ] as const
 type Period = (typeof periods)[number]['value']
-type CreationWindow = { from: string; to: string }
-type Results = { page: ListExecutionsResponse; summary: ExecutionSummary; cursors: string[] }
+type Results = { page: ListExecutionsResponse | GetExecutionStatisticsResponse; summary: ExecutionSummary; cursors: string[] }
 type ViewState =
   | { kind: 'loading'; previous?: Results }
   | { kind: 'error'; message: string }
@@ -65,7 +60,7 @@ const periodDraft = ref<Period>('24h')
 const localFrom = ref('')
 const localTo = ref('')
 const customError = ref('')
-const flowRequest = new AbortController()
+let flowRequest: AbortController | undefined
 let request: AbortController | undefined
 
 function queryValue(key: string) {
@@ -126,7 +121,7 @@ function canDebug(row: Execution) {
 }
 
 function setQuery(changes: LocationQueryRaw) {
-  void router.push({ name: 'executions', query: { ...route.query, ...changes } })
+  void router.push({ path: route.path, query: { ...route.query, ...changes } })
 }
 
 function setFilter(key: 'flow' | 'status' | 'source', value: string | undefined) {
@@ -136,7 +131,7 @@ function setFilter(key: 'flow' | 'status' | 'source', value: string | undefined)
 function clearFilters() {
   periodDraft.value = '24h'
   customError.value = ''
-  void router.push({ name: 'executions' })
+  void router.push({ path: route.path })
 }
 
 function localDateTime(timestamp: string) {
@@ -152,9 +147,8 @@ function selectPeriod(value: string | undefined) {
   customError.value = ''
   if (selected.value === 'custom') {
     const now = new Date()
-    const page = summaryResults.value?.page
-    localFrom.value = localDateTime(page?.from ?? new Date(now.getTime() - 24 * hour).toISOString())
-    localTo.value = localDateTime(page?.to ?? now.toISOString())
+    localFrom.value = localDateTime(queryValue('from') || new Date(now.getTime() - 24 * hour).toISOString())
+    localTo.value = localDateTime(queryValue('to') || now.toISOString())
     return
   }
   setQuery({ period: selected.value === '24h' ? undefined : selected.value, from: undefined, to: undefined })
@@ -172,16 +166,9 @@ function applyCustomRange() {
   setQuery({ period: 'custom', from: from.toISOString(), to: to.toISOString() })
 }
 
-function selectedWindow(): CreationWindow | undefined {
-  if (period.value === 'custom') {
-    const from = queryValue('from')
-    const to = queryValue('to')
-    if (!from || !to) throw new Error('Apply a start and end time for the custom range.')
-    return { from, to }
-  }
-  if (period.value === '24h') return
+function preset() {
   const to = new Date()
-  const span = period.value === '1h' ? hour : 7 * 24 * hour
+  const span = period.value === '1h' ? hour : period.value === '7d' ? 7 * 24 * hour : 24 * hour
   return { from: new Date(to.getTime() - span).toISOString(), to: to.toISOString() }
 }
 
@@ -191,24 +178,35 @@ async function load(cursors = [''], fixed?: Results) {
   request = controller
   state.value = { kind: 'loading', previous: fixed }
   try {
-    const window = fixed ? { from: fixed.page.from, to: fixed.page.to } : selectedWindow()
-    const page = await runClient.listExecutions({
+    const window = fixed && cursors.length > 1 ? { from: fixed.page.from, to: fixed.page.to }
+      : { from: queryValue('from'), to: queryValue('to') }
+    if (!window.from && !window.to && period.value !== 'custom') {
+      await router.replace({ path: route.path, query: { ...route.query, ...preset() } })
+      return
+    }
+    if (!window.from || !window.to) throw new Error('Apply a start and end time for the custom range.')
+    const filters = {
       flowId: flowId.value,
       source: source.value,
       status: status.value,
       ...window,
-      cursor: cursors.at(-1),
-    }, { signal: controller.signal, timeoutMs: 15_000 })
+    }
+    const options = { signal: controller.signal, timeoutMs: 15_000 }
+    const page = statistics.value
+      ? await runClient.getExecutionStatistics(filters, options)
+      : await runClient.listExecutions({ ...filters, cursor: cursors.at(-1) }, options)
     if (controller.signal.aborted) return
-    const summary = page.summary ?? fixed?.summary
+    const summary = fixed?.summary ?? page.summary
     if (!summary) throw new Error('The server did not return an execution summary.')
     state.value = { kind: 'ready', results: { page, summary, cursors } }
   } catch (error) {
-    if (!controller.signal.aborted) state.value = { kind: 'error', message: errorMessage(error) }
+    if (!controller.signal.aborted) state.value = { kind: 'error', message: statistics.value && error instanceof ConnectError && error.code === Code.Unimplemented
+      ? 'Upgrade the server to see execution statistics.' : errorMessage(error) }
   }
 }
 
 function goPage(direction: 'previous' | 'next', results: Results) {
+  if (!('nextCursor' in results.page)) return
   const cursors = direction === 'previous'
     ? results.cursors.slice(0, -1)
     : [...results.cursors, results.page.nextCursor]
@@ -221,38 +219,52 @@ watch([period, () => queryValue('from'), () => queryValue('to')], ([value, from,
   localTo.value = localDateTime(to)
   customError.value = ''
 }, { immediate: true })
-watch(() => route.fullPath, () => {
-  if (route.name === 'executions') void load()
+watch([() => route.fullPath, () => auth.user?.tenantId], () => {
+  if (route.name === 'executions' || statistics.value) void load()
 }, { immediate: true })
 
 async function loadFlows() {
+  flowRequest?.abort()
+  const controller = new AbortController()
+  flowRequest = controller
+  flows.value = []
   flowsError.value = ''
   try {
-    const response = await flowClient.listFlows({}, { signal: flowRequest.signal, timeoutMs: 8_000 })
-    flows.value = response.flows
+    const response = await flowClient.listFlows({}, { signal: controller.signal, timeoutMs: 8_000 })
+    if (!controller.signal.aborted) flows.value = response.flows
   } catch (error) {
-    if (!flowRequest.signal.aborted) flowsError.value = errorMessage(error) || 'Try refreshing the page.'
+    if (!controller.signal.aborted) flowsError.value = errorMessage(error) || 'Try refreshing the page.'
   }
 }
 
 function refresh() {
   if (flowsError.value) void loadFlows()
-  void load()
+  if (period.value === 'custom') void load()
+  else setQuery(preset())
 }
 
-onMounted(loadFlows)
+watch(() => auth.user?.tenantId, loadFlows, { immediate: true })
 onUnmounted(() => {
   request?.abort()
-  flowRequest.abort()
+  flowRequest?.abort()
 })
 </script>
 
 <template>
   <section class="mx-auto max-w-7xl space-y-5 px-4 py-5 sm:px-6">
     <header class="flex flex-wrap items-center justify-between gap-3">
-      <h1 class="text-2xl font-semibold">
-        Executions
+      <h1 class="me-auto text-2xl font-semibold">
+        {{ statistics ? 'Execution statistics' : 'Executions' }}
       </h1>
+      <Button
+        as-child
+        variant="outline"
+        size="sm"
+      >
+        <RouterLink :to="{ name: statistics ? 'executions' : 'execution-statistics', query: { ...route.query, cursor: undefined } }">
+          {{ statistics ? 'Back to executions' : 'Statistics' }}
+        </RouterLink>
+      </Button>
       <Button
         variant="outline"
         size="sm"
@@ -307,6 +319,18 @@ onUnmounted(() => {
           />
         </div>
       </div>
+      <p
+        v-if="status"
+        class="text-sm"
+      >
+        Rates include only {{ status }} executions.
+        <button
+          class="underline"
+          @click="setFilter('status', 'all')"
+        >
+          All statuses
+        </button>
+      </p>
       <p
         v-if="flowsError"
         role="alert"
@@ -377,12 +401,13 @@ onUnmounted(() => {
         </h2>
         <p class="text-xs text-muted-foreground">
           {{ formatTime(summaryResults.page.from) }} – {{ formatTime(summaryResults.page.to) }} (local time)
+          · {{ utc(summaryResults.page.from) }} – {{ utc(summaryResults.page.to) }} UTC
           <span v-if="summaryResults.summary.resolution && summaryResults.summary.resolution !== 'exact'">
             · Includes UTC {{ summaryResults.summary.resolution }} buckets. Bounds include whole matching buckets.
           </span>
         </p>
       </div>
-      <dl class="flex flex-wrap gap-x-8 gap-y-2 sm:gap-x-16">
+      <dl class="relative flex flex-wrap gap-x-8 gap-y-2 sm:gap-x-16">
         <div>
           <dt class="text-xs text-muted-foreground">
             Total runs
@@ -397,6 +422,23 @@ onUnmounted(() => {
           </dt>
           <dd class="text-xl font-semibold tabular-nums">
             {{ summaryResults.summary.successRate === undefined ? '—' : percent.format(summaryResults.summary.successRate) }}
+          </dd>
+        </div>
+        <div class="group">
+          <dt class="text-xs text-muted-foreground">
+            Failure rate
+          </dt>
+          <dd
+            tabindex="0"
+            class="text-xl font-semibold tabular-nums focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {{ rate(summaryResults.summary.failureRate) }}<span
+              v-if="summaryResults.summary.comparison?.deltaPp !== undefined"
+              class="text-base"
+            > · {{ change(summaryResults.summary.comparison.deltaPp) }}</span>
+            <span class="sr-only z-10 rounded-md border bg-popover p-3 text-sm font-normal text-popover-foreground shadow-sm group-hover:not-sr-only group-focus-within:not-sr-only group-hover:absolute group-focus-within:absolute inset-x-0 top-full">
+              {{ explain(summaryResults.summary, summaryResults.page.from, summaryResults.page.to) }}
+            </span>
           </dd>
         </div>
         <div>
@@ -424,22 +466,33 @@ onUnmounted(() => {
       </dl>
     </section>
 
-    <section aria-label="Execution results">
-      <h2 class="mb-2 font-medium">
-        Available snapshots
-      </h2>
-      <RetentionPolicy
-        v-if="flowId && flows.some(f => f.id === flowId)"
-        :flow-id="flowId"
-        compact
-        class="mb-2"
-      />
-      <p
-        v-if="summaryResults?.summary.expired"
-        class="mb-2 text-sm text-muted-foreground"
-      >
-        {{ summaryResults.summary.expired }} matching snapshots expired under retention limits. Their statistics are included above.
-      </p>
+    <ExecutionCharts
+      v-if="state.kind === 'ready' && 'intervals' in state.results.page"
+      :data="state.results.page"
+      :summary="state.results.summary"
+      @range="setQuery({ period: 'custom', ...$event })"
+    />
+    <section
+      v-else
+      aria-label="Execution results"
+    >
+      <template v-if="!statistics">
+        <h2 class="mb-2 font-medium">
+          Available snapshots
+        </h2>
+        <RetentionPolicy
+          v-if="flowId && flows.some(f => f.id === flowId)"
+          :flow-id="flowId"
+          compact
+          class="mb-2"
+        />
+        <p
+          v-if="summaryResults?.summary.expired"
+          class="mb-2 text-sm text-muted-foreground"
+        >
+          {{ summaryResults.summary.expired }} matching snapshots expired under retention limits. Their statistics are included above.
+        </p>
+      </template>
       <p
         v-if="state.kind === 'loading'"
         role="status"
@@ -453,8 +506,14 @@ onUnmounted(() => {
         class="rounded-lg border border-destructive/30 p-4 text-sm text-destructive"
       >
         Could not load executions. {{ state.message }}
+        <button
+          class="underline"
+          @click="load()"
+        >
+          Retry
+        </button>
       </p>
-      <template v-else>
+      <template v-else-if="'executions' in state.results.page">
         <p
           v-if="!state.results.page.executions.length"
           role="status"

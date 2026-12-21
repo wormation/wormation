@@ -57,7 +57,12 @@ pub(super) fn requirements(name: &str) -> Option<(&'static str, Vec<Scope>)> {
         "activate_flow" | "deactivate_flow" => ("Production", vec![FlowsWrite]),
         "publish_flow" => ("Production", vec![publish_scope()]),
         "list_published_fleet" => ("Production", vec![FlowsRead, RunsRead]),
-        "get_run" | "list_run_trace" | "list_run_logs" | "list_runs" | "list_executions"
+        "get_run"
+        | "list_run_trace"
+        | "list_run_logs"
+        | "list_runs"
+        | "list_executions"
+        | "get_execution_statistics"
         | "get_node_data" => ("Run data", vec![RunsRead]),
         "run_flow" | "retry_run" | "cancel_run" | "continue_run" => {
             ("Run control", vec![RunsExecute])

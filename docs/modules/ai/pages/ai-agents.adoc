@@ -343,6 +343,9 @@ artifact and grants again. Neither tool is available to delegated OAuth clients.
   steps still execute. To reuse retained input, pass `target_node` and
   `reuse_run_id` with `runs:read`.
 * *Investigate:* `list_executions` filters by flow, status, source or time.
+  `get_execution_statistics` takes the same filters without pagination and returns
+  the summary, failure-rate comparison, UTC intervals and daily counts. Both need
+  `runs:read`; approve the new tool separately for delegated connections.
   The first page includes statistics. Continue with `next_cursor` and the
   same filters. `get_node_data` returns one page and marks items over
   2 KiB as truncated. See xref:development:execution-data.adoc[Execution data]

@@ -247,6 +247,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         "/wormation.v1.RunService/GetRun"
         | "/wormation.v1.RunService/ListRuns"
         | "/wormation.v1.RunService/ListExecutions"
+        | "/wormation.v1.RunService/GetExecutionStatistics"
         | "/wormation.v1.RunService/ListRunTrace"
         | "/wormation.v1.RunService/ListRunLogs"
         | "/wormation.v1.RunService/ListChildRuns"
@@ -772,29 +773,33 @@ mod tests {
 
     #[test]
     fn execution_overview_requires_runs_read() {
-        let path = "/wormation.v1.RunService/ListExecutions";
-        let mut principal = Principal {
-            user_id: Some(Uuid::new_v4()),
-            tenant_id: Uuid::new_v4(),
-            email: "reader@example.test".into(),
-            display_name: "Reader".into(),
-            api_token: None,
-            role: Role::Viewer,
-            super_admin: false,
-        };
-        assert!(!permitted(path, &principal));
-        principal.role = Role::Operator;
-        assert!(permitted(path, &principal));
-        principal.api_token = Some(ApiToken {
-            id: Uuid::new_v4(),
-            scopes: [Scope::FlowsRead].into(),
-        });
-        assert!(!permitted(path, &principal));
-        principal.api_token = Some(ApiToken {
-            id: Uuid::new_v4(),
-            scopes: [Scope::RunsRead].into(),
-        });
-        assert!(permitted(path, &principal));
+        for path in [
+            "/wormation.v1.RunService/ListExecutions",
+            "/wormation.v1.RunService/GetExecutionStatistics",
+        ] {
+            let mut principal = Principal {
+                user_id: Some(Uuid::new_v4()),
+                tenant_id: Uuid::new_v4(),
+                email: "reader@example.test".into(),
+                display_name: "Reader".into(),
+                api_token: None,
+                role: Role::Viewer,
+                super_admin: false,
+            };
+            assert!(!permitted(path, &principal));
+            principal.role = Role::Operator;
+            assert!(permitted(path, &principal));
+            principal.api_token = Some(ApiToken {
+                id: Uuid::new_v4(),
+                scopes: [Scope::FlowsRead].into(),
+            });
+            assert!(!permitted(path, &principal));
+            principal.api_token = Some(ApiToken {
+                id: Uuid::new_v4(),
+                scopes: [Scope::RunsRead].into(),
+            });
+            assert!(permitted(path, &principal));
+        }
     }
 
     #[test]
