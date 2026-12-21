@@ -137,7 +137,7 @@ test('browse the lazy topic catalog and change a standalone flow icon', async ({
   const openSettings = async () => {
     await page.getByRole('button', { name: 'Flow settings', exact: true }).click()
     const settings = page.getByRole('dialog', { name: 'Flow settings' })
-    await settings.getByRole('button', { name: 'Edit icon', exact: true }).click()
+    await settings.getByRole('button', { name: 'Change icon', exact: true }).click()
     await expect(settings.getByRole('button', { name: 'Icon topic' })).toBeVisible()
     return settings
   }
@@ -153,7 +153,7 @@ test('browse the lazy topic catalog and change a standalone flow icon', async ({
   await expect(emoji).not.toBeChecked()
   await emoji.check()
   await page.route('**/wormation.v1.FlowService/UpdateFlowIcon', (route) => route.abort())
-  const apply = settings.getByRole('button', { name: 'Apply settings', exact: true })
+  const apply = settings.getByRole('button', { name: 'Save settings', exact: true })
   await apply.click()
   await expect(settings.getByRole('alert').filter({ hasText: 'Could not update the flow icon' })).toBeVisible()
   await expect(emoji).toBeChecked()
@@ -173,7 +173,7 @@ test('browse the lazy topic catalog and change a standalone flow icon', async ({
   await expect(toolbar.locator('[data-resource-icon="emoji:👩‍💻"]')).toBeVisible()
   settings = await openSettings()
   await settings.getByRole('button', { name: 'Default flow icon' }).click()
-  await settings.getByRole('button', { name: 'Apply settings', exact: true }).click()
+  await settings.getByRole('button', { name: 'Save settings', exact: true }).click()
   await expect(settings).toBeHidden()
   await expect(toolbar.locator('[data-resource-icon="workflow"]')).toBeVisible()
   expect((await api.getFlow({ id: flow.id }, auth)).flow?.icon).toBeUndefined()

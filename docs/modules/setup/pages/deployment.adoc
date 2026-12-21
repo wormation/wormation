@@ -337,11 +337,11 @@ Use a release-specific label filter if Prometheus scrapes several installations.
 Workers rotate between tenants with runnable work. Within a tenant, editor runs are
 claimed before synchronous webhooks, other triggers, and retries. A tenant can cap its
 total concurrency using `wormation-server concurrency --tenant default --max-running 8`;
-`--max-running 0` removes the cap. A flow can set its own cap in *Flow settings*. Waiting
+`--max-running 0` removes the cap. A flow can set its own cap in *Flow settings → Runs*. Waiting
 runs do not count toward those concurrency caps. A Webhook node can set *Requests per minute*: the limit is
 shared across API replicas and requests above it receive HTTP 429.
 
-In *Flow settings*, set *Serialize triggered runs by input key* and publish the
+In *Flow settings → Runs*, set *Run in order by* and publish the
 flow to order production runs by a business identifier. For example, use
 `body.customer_id` for a JSON Webhook body containing `customer_id`. The path
 must select a non-blank string or number of at most 256 bytes; a missing or

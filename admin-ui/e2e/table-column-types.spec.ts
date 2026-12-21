@@ -1,5 +1,5 @@
 import { createClient } from '@connectrpc/connect'
-import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { ColorSchemeMode, SystemService } from '../src/gen/wormation/v1/system_pb'
@@ -7,6 +7,7 @@ import { InternalColumnKind as Kind, TableService } from '../src/gen/wormation/v
 import { presets } from '../src/appearance/presets'
 import { columnCategories, choiceLabel } from '../src/tables/columnTypes'
 import { chooseColumnType } from './columns'
+import { expectFits } from './layout'
 import { createTestTransport } from './transport'
 
 const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
@@ -28,28 +29,6 @@ async function setup(page: Page, baseURL: string | undefined, name: string) {
   const button = (label: string) => dialog.getByRole('button', { name: label, exact: true })
   const columns = async () => (await api.getTable({ tableId: table.id }, auth)).schema?.columns.map(({ spec }) => spec)
   return { transport, api, auth, table, add, dialog, button, columns }
-}
-
-/** Fails when the dialog, a panel or any control is clipped or needs scrolling. */
-async function expectFits(page: Page, dialog: Locator) {
-  await expect.poll(() => dialog.evaluate((root) => {
-    const problems: string[] = []
-    const frame = root.getBoundingClientRect()
-    if (frame.top < 0 || frame.left < 0 || frame.bottom > innerHeight || frame.right > innerWidth) problems.push('dialog outside the viewport')
-    for (const element of [root, ...root.querySelectorAll('*')]) {
-      const style = getComputedStyle(element)
-      const scrolls = element === root || /auto|scroll/.test(style.overflowX + style.overflowY)
-      if (scrolls && !element.matches('input') && (element.scrollHeight > element.clientHeight + 1 || element.scrollWidth > element.clientWidth + 1)) {
-        problems.push(`overflow in ${element.className.toString().slice(0, 60)} ${element.scrollWidth}x${element.scrollHeight} > ${element.clientWidth}x${element.clientHeight}`)
-      }
-      if (!element.matches('button, input')) continue
-      const box = element.getBoundingClientRect()
-      if (!box.width) continue
-      if (box.top < frame.top || box.bottom > frame.bottom || box.left < frame.left || box.right > frame.right) problems.push(`clipped ${element.textContent || element.getAttribute('aria-label')}`)
-      if (element.matches('button') && (element.scrollHeight > element.clientHeight + 1 || element.scrollWidth > element.clientWidth + 1)) problems.push(`text overflow in ${element.textContent}`)
-    }
-    return problems
-  })).toEqual([])
 }
 
 test('finds column types by tab, alias and keyboard', async ({ page, baseURL }) => {
@@ -172,7 +151,7 @@ for (const size of [{ width: 1280, height: 720 }, { width: 1024, height: 600 }, 
     const { add, dialog, button, columns } = await setup(page, baseURL, `Fit ${size.width}`)
     await add.click()
     await dialog.getByLabel('Name', { exact: true }).fill('A long column name that still leaves room for the type')
-    await expectFits(page, dialog)
+    await expectFits(dialog)
 
     await button('Change type').click()
     const next = button('Next page')
@@ -182,18 +161,18 @@ for (const size of [{ width: 1280, height: 720 }, { width: 1024, height: 600 }, 
         await dialog.getByRole('combobox', { name: 'Type category' }).click()
         await page.getByRole('option', { name: label }).click()
       }
-      await expectFits(page, dialog)
+      await expectFits(dialog)
       for (const { choice } of types) {
         const option = button(choiceLabel(choice))
         while (!await option.count()) await next.click()
         await expect(option.locator('svg').first()).toBeVisible()
       }
-      await expectFits(page, dialog)
+      await expectFits(dialog)
     }
     await dialog.getByLabel('Search all types').fill('e')
-    await expectFits(page, dialog)
+    await expectFits(dialog)
     while (await next.isEnabled()) await next.click()
-    await expectFits(page, dialog)
+    await expectFits(dialog)
 
     // Icons survive the way from a search result into the details.
     for (const { choice } of columnCategories.flatMap(({ types }) => types)) {
@@ -202,12 +181,12 @@ for (const size of [{ width: 1280, height: 720 }, { width: 1024, height: 600 }, 
       await dialog.getByLabel('Search all types').fill(label)
       const icon = await button(label).locator('svg').first().getAttribute('class')
       await button(label).click()
-      await expectFits(page, dialog)
+      await expectFits(dialog)
       if (!await button('Change type').count()) await button('Back').click()
       const card = dialog.getByRole('group', { name: 'Column type' })
       await expect(card).toContainText(label)
       expect(await card.locator('svg').getAttribute('class')).toBe(icon)
-      await expectFits(page, dialog)
+      await expectFits(dialog)
     }
 
     await chooseColumnType(dialog, 'Color')
@@ -216,7 +195,7 @@ for (const size of [{ width: 1280, height: 720 }, { width: 1024, height: 600 }, 
       await expect(dialog.getByLabel(`Swatch ${i} name`)).toBeFocused()
     }
     await expect(button('Add swatch')).toBeDisabled()
-    await expectFits(page, dialog)
+    await expectFits(dialog)
 
     if (!await button('Change type').count()) await button('Back').click()
     await chooseColumnType(dialog, 'Single select')
@@ -225,7 +204,7 @@ for (const size of [{ width: 1280, height: 720 }, { width: 1024, height: 600 }, 
       await expect(dialog.getByLabel(`Option ${i} label`)).toBeFocused()
       if (i !== 7) await page.keyboard.type(`Step ${i}`)
     }
-    await expectFits(page, dialog)
+    await expectFits(dialog)
     // Moving across a page boundary follows the option.
     const visible = dialog.getByLabel(/^Option \d+ label$/)
     const firstVisible = Number((await visible.first().getAttribute('aria-label'))?.match(/\d+/)?.[0])
@@ -236,7 +215,7 @@ for (const size of [{ width: 1280, height: 720 }, { width: 1024, height: 600 }, 
     await button('Save').click()
     await expect(dialog.getByLabel('Option 7 label')).toBeFocused()
     await expect(dialog.getByRole('alert')).toContainText('Option 7: Enter a label.')
-    await expectFits(page, dialog)
+    await expectFits(dialog)
     await page.keyboard.type('Step 7')
     await button('Save').click()
     await expect(dialog).toHaveCount(0)
@@ -280,7 +259,7 @@ test('keeps the edited option focused on resize and shows focus in every theme',
   await page.keyboard.type('Kept')
   for (const size of [{ width: 375, height: 667 }, { width: 1024, height: 600 }, { width: 1280, height: 720 }]) {
     await page.setViewportSize(size)
-    await expectFits(page, dialog)
+    await expectFits(dialog)
     await expect(dialog.getByLabel('Option 9 label')).toBeFocused()
     await expect(dialog.getByLabel('Option 9 label')).toHaveValue('Kept')
   }

@@ -229,6 +229,6 @@ test('browse folders and switch flows directly from the breadcrumb', async ({ ba
   const settings = page.getByRole('dialog', { name: 'Flow settings' })
   await settings.getByRole('combobox', { name: 'Folder', exact: true }).click()
   await page.getByRole('option', { name: `${parent.name} › ${leaf.name}`, exact: true }).click()
-  await settings.getByRole('button', { name: 'Apply settings', exact: true }).click()
+  await settings.getByRole('button', { name: 'Save settings', exact: true }).click()
   await expect(breadcrumbs.getByRole('link')).toHaveText(['Flows', parent.name, leaf.name])
 })

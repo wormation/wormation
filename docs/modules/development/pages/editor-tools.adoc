@@ -375,6 +375,12 @@ Open canvas search with Ctrl+Shift+F or Cmd+Shift+F to find nodes, toggle the mi
 or run editing actions. Use the usual copy and paste shortcuts when the canvas
 has focus; Ctrl+D or Cmd+D duplicates the selection.
 
-Set a folder and comma-separated tags in *Flow settings*. The Flows page can filter by
+*Flow settings* groups its fields into *General*, *Runs* and *History*. *Save settings*
+(Ctrl+S or Cmd+S) stores all of them and saves the draft, including unsaved canvas
+changes, without publishing. If a newer draft or an invalid node blocks saving, choose
+*Keep in draft* to continue on the canvas with the new settings unsaved. History limits
+and variables are saved separately.
+
+Set a folder and tags in *Flow settings → General*. The Flows page can filter by
 folder and search by name or tag. It also duplicates flows, downloads JSON, and imports
 JSON as a new inactive flow. Referenced credentials and sub-flows remain references.

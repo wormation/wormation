@@ -89,8 +89,8 @@ execution view to distinguish pass-through from an empty branch.
 == Enable parallel execution
 
 . An administrator enables extra worker slots as described in xref:setup:deployment.adoc#parallel-node-slots[].
-. In the editor, open *Flow settings* and enable *Run independent nodes in parallel*.
-. Apply the setting to the draft. Save and publish the flow to use it for production triggers.
+. In the editor, open *Flow settings → Runs* and enable *Run nodes in parallel*.
+. Choose *Save settings*, then publish the flow to use it for production triggers.
 
 With MCP, pass `parallel_nodes: true` and `operations: []` to `patch_flow` to change only
 this setting in a draft.

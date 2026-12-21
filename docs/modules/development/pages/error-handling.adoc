@@ -29,13 +29,13 @@ Enable *Retry on failure* to set a maximum of 1–10 attempts, including the fir
 Delays up to five seconds wait on the current worker. Longer delays suspend the run and free the worker slot.
 Retries repeat the node, including external calls it made before failing. Use idempotent operations or an idempotency key when repeated calls could create duplicate records or messages.
 
-A node timeout bounds each attempt. A run timeout, configured in *Flow settings*, starts when a worker first claims the execution and includes time spent waiting or in backoff.
+A node timeout bounds each attempt. A run timeout, configured in *Flow settings → Runs*, starts when a worker first claims the execution and includes time spent waiting or in backoff.
 If the run has less time left than the node timeout, the worker uses the remaining run time.
 
 == Error flows
 
 . Create, publish, and activate a separate flow with an *Error Trigger*.
-. In the original flow's *Flow settings*, select that flow under *Error flow* and save.
+. In the original flow's *Flow settings → Runs*, select that flow under *Error flow* and choose *Save settings*.
 
 On terminal failure, the Error Trigger receives the source execution as `{run, flow, failedNode, error, url}`. `failedNode` can be `null` when the failure occurred outside a node.
 The error flow runs in the same tenant. Failures of error-triggered executions do not start another error flow.

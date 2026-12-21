@@ -40,7 +40,7 @@ export default {
     {
       title: 'Set the time zone once',
       steps: [
-        'Open Flow settings → Time zone. New flows use the tenant default. Older flows keep UTC until you choose Use tenant default or a specific zone. Choose Apply settings and save the draft.',
+        'Open Flow settings → General → Time zone. New flows use the tenant default. Older flows keep UTC until you choose Use tenant default or a specific zone. Choose Save settings.',
         'For Schedule and Date & Time, leave Use flow default selected or choose a separate zone for that node. In expressions, omit the zone to inherit it. Choosing UTC explicitly keeps UTC even if the default changes.',
         'Check the preview. At 22:30 UTC on 1 July, {{ $now.toDateString() }} gives 2 July in Europe/Berlin. {{ $now.toDateString("UTC") }} gives 1 July.',
         'Select Publish to review the effective time zone and the next scheduled run. After an administrator changes the tenant default, you can publish the new zone without editing the graph. Queued and paused runs keep their original zone.',
@@ -81,15 +81,25 @@ export default {
     },
     { title: 'Match on multiple fields in Merge', paragraphs: ['Choose Combine by matching field and enter a field path for each input. Select Add field to enter another set of paths. For example, match customer_id first and order_id second to keep orders from different customers separate. All fields must match. Use the × beside an extra condition to remove it.'] },
     { title: 'Connect a plugin node', paragraphs: ['Use + beside the credential picker to create a credential for this package version. Verify the destination, test the connection if available, then save. A selection can be reused by other nodes bound to the same type. If access was revoked, restore the approval or clear an optional selection before running again.'] },
-    { title: 'Choose how much history to keep', paragraphs: ['Open Flow settings → Retention. Override one field at a time or choose Use tenant default. Save retention separately from the graph. Changes apply to existing history on cleanup. A tenant using combined limits must adopt split limits first.', 'Version history keeps the newest saved revisions plus the current publication. A run can still show an expired revision number. Refresh history if a version disappears while you are comparing it.'] },
+    {
+      title: 'Change flow settings',
+      id: 'settings',
+      paragraphs: [
+        'Open Flow settings to find General, Runs and History. A dot marks each section you have changed. Save settings, or Ctrl/⌘+S, saves every section and the draft in one step, including unsaved canvas changes. It never publishes. Cancel discards your changes to the settings.',
+        'In Runs, set Run timeout as a number and a unit, up to 24 hours. It starts when a worker first picks up the run and includes waiting time. Max concurrent runs holds extra runs in the queue. Run nodes in parallel lets up to two independent nodes overlap when the worker has capacity. Leave a limit empty to turn it off.',
+        'In History, Keep node data for decides which triggered runs keep the input and output of their nodes. Status and item counts always remain.',
+        'If the draft cannot be saved, the dialog says why and names what was already saved. Choose Keep in draft to close it and keep the settings as unsaved canvas changes, for example to compare them with a newer draft.',
+      ],
+    },
+    { title: 'Choose how much history to keep', paragraphs: ['Open Flow settings → History → Edit limits. Set days and runs for each outcome, or keep the tenant default. Choose Review changes, then Save limits. Limits save separately from the other settings and the graph. Changes apply to existing history on cleanup. A tenant using combined limits must adopt split limits first.', 'Version history keeps the newest saved revisions plus the current publication. A run can still show an expired revision number. Refresh history if a version disappears while you are comparing it.'] },
     { title: 'Review a node behavior upgrade', paragraphs: ['After your operator enables versioned nodes, the node panel shows the selected behavior. New nodes use the current version. Older nodes stay on their original behavior, even when copied or restored.', 'For a deprecated version, choose Preview upgrade and review the configuration change. Upgrade the draft and test it before publishing. Use Undo to revert. Upgrading Log to v3 removes Include item contents and stops sending item payloads to worker debug logs.', 'For a plugin node with a credential binding, choose Switch draft to for another enabled version. Ask an administrator to approve reuse of the selected credential first. The switch preserves connections and settings; test before publishing.'] },
     { title: 'Style and resize sticky notes', paragraphs: ['Select a note to choose Note, Info, Tip, Warning, Danger or Todo. The icon and default color follow the type. Choose a swatch to override the background. Edit opens the details panel for a custom hex color, font size and title visibility.', 'Drag an edge or corner, or enter Width and Height in pixels. Reset size restores a width of 200 and fits the content vertically. Select a fixed-size note to scroll its contents.', 'Switch between Rich text and Markdown to format headings, links, lists and checklists. Tick tasks in Rich text. Notes store up to 32 KiB of Markdown. Images do not load. Save the draft to keep your changes.'] },
     {
       title: 'Change the flow icon',
       steps: [
-        'In the editor for a standalone flow, open Flow settings and choose Edit icon.',
+        'In the editor for a standalone flow, open Flow settings and choose Change icon.',
         'Choose an icon or emoji, or select Default flow icon to reset it.',
-        'Choose Apply settings. The new icon appears in the editor header and the Flows directory without publishing a version.',
+        'Choose Save settings. The new icon appears in the editor header and the Flows directory without publishing a version.',
       ],
     },
     {
@@ -138,7 +148,7 @@ export default {
       title: 'Run one event at a time for each customer or record',
       id: 'keyed-run-admission',
       steps: [
-        'In Flow settings, find Serialize triggered runs by input key. Enter a dotted path such as body.customer_id for incoming JSON that contains a customer ID in the webhook body. Save and publish the flow.',
+        'In Flow settings → Runs, find Run in order by. Enter a dotted path such as body.customer_id for incoming JSON that contains a customer ID in the webhook body. Choose Save settings and publish the flow.',
         'Runs with the same key wait for the preceding run to finish, including when that run is waiting or retrying. Runs for other keys can proceed within your concurrency limits.',
         'The selected input must be a non-blank string or number of at most 256 bytes. Missing or invalid keys create a failed execution. Editor runs bypass this setting.',
       ],
@@ -349,7 +359,7 @@ export default {
     {
       title: 'Remember a cursor or flag across runs',
       steps: [
-        'Add Variable and choose Manage variables, or open Flow settings → Variables. Test runs and Live runs are separate. This flow shares values across revisions; Tenant shares them with all workflows. Values appear in run history. Do not store secrets.',
+        'Add Variable and choose Manage variables, or open Flow settings → Runs → Variables. Changes there save immediately. Test runs and Live runs are separate. This flow shares values across revisions; Tenant shares them with all workflows. Values appear in run history. Do not store secrets.',
         'Search for a name such as enabled, choose Create, select Boolean and save false. Use in node fills the name and scope. Get returns found, value and revision under variable. Missing is distinct from a stored null.',
         'For a cursor, Set after successful processing. Choose If absent the first time and If revision matches thereafter. Reload on conflict or review the latest value and keep your draft before saving. Increment changes a counter atomically. Delete returns its previous value.',
         'Each operation runs once for the batch, using the first item. Choose an unused result field. A later failure does not undo a change.',

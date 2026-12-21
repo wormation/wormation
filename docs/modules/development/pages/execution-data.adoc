@@ -64,7 +64,9 @@ Upgrade servers first, then the Admin UI.
 == Node data policies
 
 Every execution keeps its status, node statuses, and item counts until its history entry is deleted.
-Choose how much node data to keep for triggered runs in *Flow settings*, then save the flow.
+Choose which triggered runs keep their node data in *Flow settings → History → Keep node data for*.
+The choices are *Tenant default*, *All runs*, *Failed or cancelled runs* and *No runs*. Run history
+shows the policy names below.
 
 [cols="1,2",options="header"]
 |===
@@ -100,8 +102,8 @@ recommended limits* or edit and confirm. New tenants start with these defaults:
 * No storage budgets.
 
 The first applicable limit wins. Age is measured from completion; counts
-keep the newest by creation time. *Flow settings → Retention* can override
-each field separately. *Use tenant default* restores inheritance. Changes
+keep the newest by creation time. *Flow settings → History → Edit limits* can
+override each field separately. *Default* restores inheritance. Changes
 apply at cleanup, including to existing snapshots. Increasing a limit never
 restores deleted data.
 

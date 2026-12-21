@@ -26,12 +26,11 @@ production controls. In MCP, use `publish_flow` with the reviewed version number
 [[time-zones]]
 == Choose a time zone for a flow
 
-Open *Flow settings → Time zone*. New flows use *Use tenant default* and show
+Open *Flow settings → General → Time zone*. New flows use *Use tenant default* and show
 the current IANA zone from xref:setup:team-access.adoc[Tenant profile].
 Flows created before this setting was available and imports without a time
 zone keep `UTC`. Select a city to fix the flow to that zone, or select `UTC`
-to keep UTC even if the tenant default changes. Choose *Apply settings* and
-save the draft.
+to keep UTC even if the tenant default changes. Choose *Save settings*.
 
 Schedule, Date & Time, xref:expressions.adoc[date expressions] and local
 Internal Table clocks use the flow zone. An explicit node or expression zone
@@ -90,7 +89,7 @@ older server, save manually; version checks still protect the draft.
 == Retention of saved versions
 
 *Version history* shows the effective revision limit. *Flow settings →
-Retention* changes it independently of the saved graph. The newest revisions,
+History → Edit limits* changes it independently of the saved graph. The newest revisions,
 the draft and the current publication remain available. Restoring creates a
 new draft; version numbers are never reused. Older runs can still display
 the number of an expired revision and execute from their own snapshot.
@@ -151,7 +150,7 @@ Legacy bundles and releases keep their old formats and hashes.
 == Flow icons
 
 For a standalone flow, choose *Edit icon* from its row actions in *Flows*, or
-open *Flow settings* in the editor and choose *Edit icon*, then *Apply settings*.
+open *Flow settings* in the editor and choose *Change icon*, then *Save settings*.
 The icon appears in the directory and editor header. Changing it does not
 create a draft version, require publication, or carry over to a duplicate or
 export.
@@ -169,9 +168,9 @@ in *Admin settings* → *Environment variables*. Tenant administrators can creat
 environments and add, edit, or remove variables there. An environment remains
 available when it has no variables. Every tenant has a `default` environment.
 
-Choose an environment from the list in *Flow settings*. Simply browsing the
+Choose an environment in *Flow settings → Runs*. Simply browsing the
 environment list does not change any flow. The flow's draft uses the choice once
-applied; production triggers stay on the published assignment until you publish.
+saved; production triggers stay on the published assignment until you publish.
 Expressions can reference values as `\{{ $vars.region }}` or
 `\{{ $vars["service-url"] }}`. Variable edits apply to future runs; queued and
 running executions keep the values snapshotted when they were enqueued.
@@ -198,7 +197,7 @@ bundle flow key; use a different tenant for a separate deployment copy.
 
 == Flow archive
 
-Use *Archive flow* in the Flows row menu or Flow settings to retire a
+Use *Archive flow* in the Flows row menu or *Flow settings → General* to retire a
 standalone workflow. Existing runs can finish, but no new runs can start, even
 through an Execute Flow node or a published MCP endpoint. Versions, settings
 and retained executions remain available. Archived flows are read-only and

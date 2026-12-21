@@ -1,27 +1,24 @@
 <script setup lang="ts">
-import { clone, create, fromJsonString, toJsonString } from '@bufbuild/protobuf'
+import { create, fromJsonString, toJsonString } from '@bufbuild/protobuf'
 import { Background, type Connection, ConnectionLineType, Controls, type Edge, type EdgeMouseEvent, type FinalConnectionState, type FitViewOptions, MiniMap, type Node, type NodeMouseEvent, type OnBeforeDelete, PanOnScrollMode, SelectionMode, VueFlow, useConnection, useVueFlow, useVueFlowStore } from '@xyflow/vue'
-import { Archive, ArrowDown, ArrowLeft, ArrowRight, Bug, ChevronDown, CircleHelp, FileClock, FileJson, History, Info, Play, Redo2, Save, Search, Settings, Square, StickyNote, TriangleAlert, Undo2 } from '@lucide/vue'
-import { useElementBounding, useEventListener, useWindowSize } from '@vueuse/core'
-import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger, ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuPortal, ContextMenuRoot, ContextMenuTrigger } from 'reka-ui'
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, provide, reactive, ref, shallowRef, useId, watch, watchEffect } from 'vue'
+import { Archive, ArrowDown, ArrowLeft, ArrowRight, Bug, CircleHelp, FileClock, FileJson, History, Info, Play, Redo2, Save, Search, Settings, Square, StickyNote, TriangleAlert, Undo2 } from '@lucide/vue'
+import { until, useElementBounding, useEventListener, useWindowSize } from '@vueuse/core'
+import { ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuPortal, ContextMenuRoot, ContextMenuTrigger } from 'reka-ui'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, provide, reactive, ref, shallowRef, useId, useTemplateRef, watch, watchEffect } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 
 import '@xyflow/vue/dist/style.css'
-import { useDraftSync } from './useDraftSync'
+import { type SaveOutcome, useDraftSync } from './useDraftSync'
 import { draftDiff } from './draftDiff'
 
 import EnvironmentSelect from '@/components/EnvironmentSelect.vue'
-import IconPicker from '@/components/IconPicker.vue'
-import RetentionPolicy from '@/components/RetentionPolicy.vue'
 import JsonTextarea from '@/components/JsonTextarea.vue'
-import { errorMessage, flowClient, loadFlowIconChoices, packageClient, runClient, versionClient } from '@/api/client'
+import { errorMessage, flowClient, packageClient, runClient, versionClient } from '@/api/client'
 import PluginUpgradeReview from './PluginUpgradeReview.vue'
 import { usePluginUpgradeCount } from './usePluginUpgradeCount'
 import { useAppAssistant } from '@/composables/useAppAssistant'
 import { notifyError } from '@/lib/errorNotifications'
-import SimpleSelect from '@/components/SimpleSelect.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -31,7 +28,7 @@ import { Switch } from '@/components/ui/switch'
 import { useConfirm } from '@/composables/useConfirm'
 import { registerQuickActions } from '@/composables/useQuickActions'
 import { AssistantPurpose } from '@/gen/wormation/v1/assistant_pb'
-import { type Flow, type FlowFolder, FlowSchema, FlowSettingsSchema, type NodeSettings } from '@/gen/wormation/v1/flow_pb'
+import { type Flow, type FlowFolder, FlowSchema, type FlowSettings, FlowSettingsSchema, type NodeSettings } from '@/gen/wormation/v1/flow_pb'
 import { HistoricalRunMode } from '@/gen/wormation/v1/run_pb'
 import { setPageTitle } from '@/lib/pageTitle'
 import { useFlowStore } from '@/stores/flows'
@@ -54,7 +51,7 @@ import { capturePins, pinActions, planPins, readPins, validatePins, type Pins, t
 import { NOTE_INITIAL_WIDTH, noteSize } from './stickyNote'
 import type { ResizeParams } from '@xyflow/vue'
 import { useNodeDiagnostics } from './nodeDiagnostics'
-import FolderPicker from './FolderPicker.vue'
+import FlowSettingsDialog from './FlowSettingsDialog.vue'
 import NodeActions from './NodeActions.vue'
 import NodePalette from './NodePalette.vue'
 import { executeFlow as executeKind, extractBody, extractLoop, inlineSubflow, wrapLoop } from './itemLoop'
@@ -65,17 +62,13 @@ import QuickAddPopup from './QuickAddPopup.vue'
 import NodeSidePanel from './NodeSidePanel.vue'
 import PluginReplacement from './PluginReplacement.vue'
 import PackageMemberTestDialog from './PackageMemberTestDialog.vue'
-import TagPicker from './TagPicker.vue'
 import TriggerInput from './TriggerInput.vue'
 import TriggerPanel from './TriggerPanel.vue'
 import VersionDialog from './VersionDialog.vue'
-import WorkflowVariables from '@/components/WorkflowVariables.vue'
 import { type EdgeData, NODE_COMPONENT, type NodeData, fromGraph, graphEdge, nextNodeId, parseConfig, port, toGraph } from './convert'
-import { dataPolicies } from './dataPolicy'
 import { debugEntries, debugLogNames, edgeItems, failedNode, formatTime, LOG_NODE_TYPE, totalItems } from './runview'
 import { editorEnvironment } from './environment'
 import { editorTimezone, flowZone } from './timezone'
-import TimezoneSelect from '@/components/TimezoneSelect.vue'
 import { type AssistantEntry, editorAssistant, expressionDraft } from './assistant'
 import { mappingContext, mappingNeighbors } from './fields/mapping'
 import { connectionAvailable, insertionPorts, sameConnection, splitEdge } from './connections'
@@ -247,28 +240,14 @@ const timezone = computed(() => executionZone.value
   : flowZone(flowSettings.value.timezone, tenantZone.value))
 provide(editorTimezone, timezone)
 provide(editorEnvironment, computed(() => flowSettings.value.environment))
-const pendingSettings = ref(create(FlowSettingsSchema))
-const pendingIcon = ref<string>()
-const iconError = ref('')
+const settingsDialog = useTemplateRef('settingsDialog')
+const openLimits = ref(false)
 const folderId = ref('')
-const pendingFolder = ref('')
 const folders = ref<FlowFolder[]>([])
 const knownTags = ref<string[]>([])
 const loadingFolders = ref(false)
-const applyingSettings = ref(false)
 const archivingFlow = ref(false)
 const archivedAt = ref('')
-const errorFlows = ref<{ value: string; label: string }[]>([])
-const errorFlowOptions = computed(() => {
-  const selected = pendingSettings.value.errorFlowId
-  const options = [{ value: 'none', label: 'None' }, ...errorFlows.value]
-  if (selected && !options.some((flow) => flow.value === selected)) {
-    options.push({ value: selected, label: 'Unavailable flow' })
-  }
-  return options
-})
-const policyOptions = dataPolicies.map(({ label, policy }) => ({ label, value: String(policy) }))
-const policyDetail = computed(() => dataPolicies.find(({ policy }) => policy === pendingSettings.value.dataPolicy)?.detail)
 
 async function loadFolderCatalogue() {
   const result = await flowClient.listFlowFolders({})
@@ -276,69 +255,61 @@ async function loadFolderCatalogue() {
   knownTags.value = result.tags
 }
 
-async function openSettings() {
-  pendingSettings.value = clone(FlowSettingsSchema, flowSettings.value)
-  pendingIcon.value = icon.value
-  iconError.value = ''
-  pendingFolder.value = folderId.value
+async function openSettings(limits = false) {
+  openLimits.value = limits
   showSettings.value = true
+  if (readonly.value) return
   loadingFolders.value = true
-  await Promise.all([
-    flowClient.listFlows({}).then(({ flows }) => {
-      errorFlows.value = flows.filter((flow) => flow.hasErrorTrigger && flow.id !== props.id)
-        .map((flow) => ({ value: flow.id, label: flow.name }))
-    }).catch((error: unknown) => notifyError('Could not load error flows', { error })),
-    loadFolderCatalogue().catch((error: unknown) => notifyError('Could not load folders and tags', { error }))
-      .finally(() => { loadingFolders.value = false }),
-  ])
-}
-
-function selectPolicy(value: string | undefined) {
-  const option = dataPolicies.find(({ policy }) => String(policy) === value)
-  if (option) pendingSettings.value.dataPolicy = option.policy
-}
-
-async function applySettings() {
-  if (applyingSettings.value || archivingFlow.value) return
-  applyingSettings.value = true
-  iconError.value = ''
-  const selectedIcon = pendingIcon.value
   try {
-    const destination = pendingFolder.value
-    if (destination !== folderId.value) {
-      await flowClient.moveFlow({ id: props.id, folderId: destination })
-      folderId.value = destination
-    }
-    if (!packageName.value && selectedIcon !== icon.value) {
-      try {
-        await flowClient.updateFlowIcon({
-          id: props.id,
-          change: selectedIcon === undefined ? { case: 'clearIcon', value: true } : { case: 'setIcon', value: selectedIcon },
-        })
-        icon.value = selectedIcon
-      } catch (error) {
-        iconError.value = `Could not update the flow icon: ${errorMessage(error)}`
-        return
-      }
-    }
-    flowSettings.value = pendingSettings.value
-    showSettings.value = false
+    await loadFolderCatalogue()
   } catch (error) {
-    notifyError('Could not move the flow', { error })
+    notifyError('Could not load folders and tags', { error })
   } finally {
-    applyingSettings.value = false
+    loadingFolders.value = false
   }
 }
 
+let settingsSave = 0
+/** Saves the draft with new settings. Unless that succeeds, the canvas keeps its previous settings. */
+async function saveSettings(next: FlowSettings, progress: (message: string) => void): Promise<SaveOutcome> {
+  flushNote()
+  const attempt = ++settingsSave
+  await until(saving).toBe(false)
+  if (attempt !== settingsSave) return { status: 'blocked', message: 'The flow was closed.' }
+  const previous = flowSettings.value
+  batching.value = true
+  flowSettings.value = next
+  const sent = snapshot()
+  let outcome = await sync.save('dialog')
+  if (outcome.status === 'uncertain') {
+    progress('Checking whether the draft was saved…')
+    outcome = await sync.settled(sent)
+  }
+  if (attempt !== settingsSave) return outcome
+  if (outcome.status === 'saved') recordHistory()
+  else flowSettings.value = previous
+  await nextTick()
+  batching.value = false
+  return outcome
+}
+
+function keepSettings(next: FlowSettings) {
+  settingsSave++
+  batching.value = false
+  flowSettings.value = next
+  showSettings.value = false
+  recordHistory()
+}
+
 async function archiveFlow() {
-  if (readonly.value || packageName.value || applyingSettings.value || saving.value || archivingFlow.value) return
+  if (readonly.value || packageName.value || settingsDialog.value?.busy || saving.value || archivingFlow.value) return
   const id = props.id
   archivingFlow.value = true
   try {
     const accepted = await confirm({
       title: 'Archive flow',
       message: `Archive “${name.value.trim() || 'Untitled flow'}”? New runs will be blocked and execution history will remain available.`
-        + (unsaved.value ? ' Unsaved changes will be discarded.' : ''),
+        + (unsaved.value || settingsDialog.value?.dirty ? ' Unsaved changes will be discarded.' : ''),
       confirmLabel: 'Archive',
     })
     if (!accepted || route.params.id !== id) return
@@ -347,6 +318,7 @@ async function archiveFlow() {
     // The archive confirmation already covered discarding the editor draft.
     savedSnapshot.value = snapshot(stash.value)
     showSettings.value = false
+    await nextTick()
     toast.success('Flow archived')
     await router.replace({ name: 'flows' })
   } catch (error) {
@@ -564,7 +536,7 @@ onMounted(async () => {
     recordHistory()
     runInput.value = localStorage.getItem(inputKey()) ?? '{}'
     await openExecutionFromRoute()
-    if (route.query.retention === '1' && !packageName.value) await openSettings()
+    if (route.query.retention === '1' && !packageName.value) void openSettings(true)
     const focus = route.query.focusNode
     if (typeof focus === 'string' && nodes.value.some(node => node.id === focus)) openNodeDetails(focus)
   } catch (err) {
@@ -582,16 +554,27 @@ onUnmounted(() => {
   run.clear()
 })
 
+const hasEdits = () => unsaved.value || !!settingsDialog.value?.dirty
 function confirmLeave() {
-  return !unsaved.value || window.confirm('Discard unsaved changes?')
+  return !hasEdits() || window.confirm('Discard unsaved changes?')
 }
 
-onBeforeRouteLeave(confirmLeave)
-onBeforeRouteUpdate((to, from) => to.params.id === from.params.id || confirmLeave())
-auth.registerTenantLeave(() => unsaved.value, confirmLeave)
+async function confirmRouteLeave() {
+  if (settingsDialog.value?.busy) return false
+  if (!settingsDialog.value?.dirty) return confirmLeave()
+  return confirm({
+    title: 'Discard changes?',
+    message: `Your changes to the flow settings${unsaved.value ? ' and the canvas' : ''} will be lost.`,
+    confirmLabel: 'Discard',
+  })
+}
+
+onBeforeRouteLeave(confirmRouteLeave)
+onBeforeRouteUpdate((to, from) => to.params.id === from.params.id || confirmRouteLeave())
+auth.registerTenantLeave(hasEdits, confirmLeave)
 
 function onUnload(e: BeforeUnloadEvent) {
-  if (unsaved.value && !auth.tenantNavigationApproved) e.preventDefault()
+  if (hasEdits() && !auth.tenantNavigationApproved) e.preventDefault()
 }
 
 function onKey(e: KeyboardEvent) {
@@ -600,6 +583,14 @@ function onKey(e: KeyboardEvent) {
   if (e.defaultPrevented || auth.tenantContextStale || nodeMenu.value || canvasMenuPoint.value || quickAdd.value) return
   const inField = e.target instanceof Element && !!e.target.closest('input, textarea, select, [contenteditable], [role="dialog"], [role="menu"]')
   if (e.target instanceof Element && e.target.closest('[data-quick-menu]')) return
+  if (showSettings.value) {
+    if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 's') return
+    e.preventDefault()
+    // Variables and confirmations open on top and save on their own.
+    const above = e.target instanceof Element && e.target.closest('[role="dialog"]:not([data-flow-settings]), [role="alertdialog"]')
+    if (!above) settingsDialog.value?.shortcut()
+    return
+  }
   if (!(e.metaKey || e.ctrlKey)) {
     if (inField || readonly.value || e.altKey) return
     if (e.key === '/') {
@@ -2739,6 +2730,9 @@ registerQuickActions('Flow editor actions', [
 ])
 
 function clearEditor() {
+  settingsSave++
+  batching.value = false
+  showSettings.value = false
   loaded.value = false
   nodes.value = []
   edges.value = []
@@ -2986,7 +2980,7 @@ async function copyLocal() {
           size="icon-sm"
           title="View retention and time zone"
           aria-label="View retention and time zone"
-          @click="showSettings = true"
+          @click="openSettings()"
         >
           <Settings />
         </Button>
@@ -2997,7 +2991,7 @@ async function copyLocal() {
             size="icon-sm"
             aria-label="Flow settings"
             :disabled="!loaded"
-            @click="openSettings"
+            @click="openSettings()"
           >
             <Settings />
           </Button>
@@ -3861,282 +3855,29 @@ async function copyLocal() {
       </DialogContent>
     </Dialog>
 
-    <Dialog
-      :open="showSettings"
-      @update:open="(open) => { if (!applyingSettings) showSettings = open }"
-    >
-      <DialogContent class="max-h-[90vh] overflow-auto">
-        <DialogHeader>
-          <DialogTitle>Flow settings</DialogTitle>
-          <DialogDescription>{{ readonly ? 'View the time zone and current retention limits.' : 'Organize the flow and configure execution settings.' }}</DialogDescription>
-        </DialogHeader>
-        <p
-          v-if="readonly"
-          class="text-sm"
-        >
-          {{ timezone.source }}: {{ timezone.effective }}
-        </p>
-        <div
-          v-else
-          class="space-y-2"
-        >
-          <label
-            for="flow-timezone"
-            class="text-sm font-medium"
-          >Time zone</label>
-          <TimezoneSelect
-            id="flow-timezone"
-            :model-value="pendingSettings.timezone ?? 'UTC'"
-            label="Flow time zone"
-            :inherit="{ value: 'tenant', zone: tenantZone }"
-            :disabled="applyingSettings"
-            @update:model-value="pendingSettings.timezone = $event"
-          />
-          <p class="text-sm text-muted-foreground">
-            Schedules and dates use this zone unless you choose one in the node or expression.
-          </p>
-        </div>
-        <WorkflowVariables
-          v-if="!packageName"
-          :flow-id="id"
-          :flow-name="name"
-          :readonly="readonly"
-        />
-        <details
-          v-if="!packageName"
-          :open="readonly || route.query.retention === '1'"
-        >
-          <summary class="mb-3 cursor-pointer font-medium">
-            Retention
-          </summary>
-          <RetentionPolicy
-            v-if="id"
-            :flow-id="id"
-            :readonly="readonly"
-          />
-          <p v-else>
-            Save the flow before setting retention.
-          </p>
-        </details>
-        <template v-if="!readonly">
-          <CollapsibleRoot
-            v-if="!packageName"
-            :disabled="applyingSettings"
-          >
-            <CollapsibleTrigger
-              as-child
-              class="group w-full justify-start"
-            >
-              <Button
-                type="button"
-                variant="outline"
-              >
-                <FlowIcon :icon="pendingIcon" />
-                Edit icon
-                <ChevronDown
-                  aria-hidden="true"
-                  class="ms-auto group-data-[state=open]:rotate-180"
-                />
-              </Button>
-            </CollapsibleTrigger>
-            <CollapsibleContent class="pt-3">
-              <IconPicker
-                v-model="pendingIcon"
-                label="Flow icon"
-                search-label="Search flow icons"
-                default-label="Default flow icon"
-                fallback="workflow"
-                :load-choices="loadFlowIconChoices"
-                :disabled="applyingSettings"
-              />
-            </CollapsibleContent>
-          </CollapsibleRoot>
-          <div class="space-y-2">
-            <template v-if="!packageName">
-              <label
-                for="flow-folder"
-                class="text-sm font-medium"
-              >Folder</label>
-              <FolderPicker
-                id="flow-folder"
-                v-model="pendingFolder"
-                :folders="folders"
-                :disabled="loadingFolders || applyingSettings"
-              />
-              <p class="text-xs text-muted-foreground">
-                Icon and folder changes take effect when you apply settings. Tags are saved with the draft.
-              </p>
-            </template>
-            <div class="text-sm font-medium">
-              Tags
-            </div>
-            <TagPicker
-              v-model="pendingSettings.tags"
-              :suggestions="knownTags"
-              :disabled="applyingSettings"
-            />
-          </div>
-          <div class="space-y-2">
-            <label
-              for="flow-data-policy"
-              class="text-sm font-medium"
-            >Triggered runs</label>
-            <SimpleSelect
-              id="flow-data-policy"
-              :model-value="String(pendingSettings.dataPolicy)"
-              :options="policyOptions"
-              @update:model-value="selectPolicy"
-            />
-            <p class="text-sm text-muted-foreground">
-              {{ policyDetail }}
-            </p>
-          </div>
-          <div class="space-y-2">
-            <label
-              for="flow-timeout"
-              class="text-sm font-medium"
-            >Run timeout (ms)</label>
-            <Input
-              id="flow-timeout"
-              type="number"
-              min="0"
-              max="86400000"
-              placeholder="No limit"
-              :model-value="pendingSettings.timeoutMs || ''"
-              @update:model-value="pendingSettings.timeoutMs = Number($event)"
-            />
-          </div>
-          <div class="space-y-2">
-            <label
-              for="flow-concurrency"
-              class="text-sm font-medium"
-            >Concurrent runs</label>
-            <Input
-              id="flow-concurrency"
-              type="number"
-              min="0"
-              max="10000"
-              placeholder="No limit"
-              :model-value="pendingSettings.maxConcurrentRuns || ''"
-              @update:model-value="pendingSettings.maxConcurrentRuns = Number($event)"
-            />
-            <p class="text-sm text-muted-foreground">
-              Runs above the limit wait in the queue.
-            </p>
-          </div>
-          <div
-            v-if="!packageName"
-            class="space-y-2"
-          >
-            <label
-              for="flow-admission-key"
-              class="text-sm font-medium"
-            >Serialize triggered runs by input key</label>
-            <Input
-              id="flow-admission-key"
-              v-model="pendingSettings.admissionKeyPath"
-              maxlength="256"
-              placeholder="body.customer_id"
-              aria-describedby="flow-admission-key-description"
-            />
-            <p
-              id="flow-admission-key-description"
-              class="text-sm text-muted-foreground"
-            >
-              Use a dotted path to a string or number in the trigger input. Published runs with the same key wait for the preceding run to finish. Leave empty to turn off keyed ordering.
-            </p>
-          </div>
-          <div class="space-y-2">
-            <div class="flex items-center justify-between gap-3">
-              <label
-                for="flow-parallel-nodes"
-                class="text-sm font-medium"
-              >Run independent nodes in parallel</label>
-              <Switch
-                id="flow-parallel-nodes"
-                v-model="pendingSettings.parallelNodes"
-                aria-describedby="flow-parallel-nodes-description"
-              />
-            </div>
-            <p
-              id="flow-parallel-nodes-description"
-              class="text-sm text-muted-foreground"
-            >
-              Eligible runs can overlap up to two independent nodes when the worker has capacity.
-            </p>
-          </div>
-          <div
-            v-if="!packageName"
-            class="space-y-2"
-          >
-            <label
-              for="flow-environment"
-              class="text-sm font-medium"
-            >Environment</label>
-            <EnvironmentSelect
-              id="flow-environment"
-              v-model="pendingSettings.environment"
-              empty-is-default
-            />
-            <p class="text-sm text-muted-foreground">
-              Selects the variables available as $vars when a run starts.
-            </p>
-          </div>
-          <div
-            v-if="!packageName || pendingSettings.errorFlowId"
-            class="space-y-2"
-          >
-            <label
-              for="flow-error-target"
-              class="text-sm font-medium"
-            >Error flow</label>
-            <SimpleSelect
-              id="flow-error-target"
-              :model-value="pendingSettings.errorFlowId || 'none'"
-              :options="errorFlowOptions"
-              @update:model-value="pendingSettings.errorFlowId = $event === 'none' ? '' : ($event ?? '')"
-            />
-          </div>
-          <Alert>
-            <Info />
-            <AlertDescription>Runs started from the editor keep their node data for inspection.</AlertDescription>
-          </Alert>
-          <p
-            v-if="iconError"
-            role="alert"
-            class="text-sm wrap-anywhere text-destructive"
-          >
-            {{ iconError }}
-          </p>
-          <DialogFooter>
-            <Button
-              v-if="!readonly && !packageName"
-              type="button"
-              variant="link"
-              class="underline sm:mr-auto"
-              :disabled="applyingSettings || saving || archivingFlow"
-              @click="archiveFlow"
-            >
-              <Archive aria-hidden="true" />
-              Archive flow
-            </Button>
-            <Button
-              variant="ghost"
-              :disabled="applyingSettings || archivingFlow"
-              @click="showSettings = false"
-            >
-              Cancel
-            </Button>
-            <Button
-              :disabled="applyingSettings || archivingFlow"
-              @click="applySettings"
-            >
-              Apply settings
-            </Button>
-          </DialogFooter>
-        </template>
-      </DialogContent>
-    </Dialog>
+    <FlowSettingsDialog
+      v-if="showSettings && loaded"
+      ref="settingsDialog"
+      v-model:icon="icon"
+      v-model:folder-id="folderId"
+      :flow-id="id"
+      :flow-name="name"
+      :settings="flowSettings"
+      :folders="folders"
+      :loading-folders="loadingFolders"
+      :known-tags="knownTags"
+      :timezone="timezone"
+      :tenant-zone="tenantZone"
+      :package-member="!!packageName"
+      :readonly="readonly"
+      :canvas-changed="dirty"
+      :archiving="archivingFlow"
+      :open-limits="openLimits"
+      :save-draft="saveSettings"
+      @close="showSettings = false"
+      @keep="keepSettings"
+      @archive="archiveFlow"
+    />
 
     <PackageMemberTestDialog
       v-if="showMemberTest"

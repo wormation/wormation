@@ -176,7 +176,7 @@ run history. Store secrets in credentials.
   accepts signed safe integers only. Each change commits with its node
   output. A later failure does not undo it; make external effects idempotent.
 
-Use *Flow settings → Variables* or *Manage variables* on a node. Administrators
+Use *Flow settings → Runs → Variables* or *Manage variables* on a node. Administrators
 can also open *Admin settings → Environment variables → Variables*. Choose
 the lane before editing. A save is immediate and independent of publishing.
 History pruning, archiving and rollback preserve state; hard deletion removes

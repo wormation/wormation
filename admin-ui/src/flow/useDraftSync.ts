@@ -1,4 +1,5 @@
 import { Code, ConnectError } from '@connectrpc/connect'
+import { until } from '@vueuse/core'
 import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 import { errorMessage, flowClient } from '@/api/client'
 import type { Flow, WatchFlowResponse } from '@/gen/wormation/v1/flow_pb'
@@ -21,6 +22,11 @@ interface Editor {
   failure: (error: unknown) => void
   clear: () => void
 }
+
+/** What happened to the exact draft that a save was asked to store. */
+export type SaveOutcome =
+  | { status: 'saved' }
+  | { status: 'blocked' | 'failed' | 'uncertain'; message: string }
 
 const delay = (attempt: number) => Math.min(30000, 1000 * 2 ** Math.min(attempt, 5) * (1 + Math.random()))
 
@@ -113,42 +119,66 @@ export function useDraftSync(editor: Editor) {
     }
   }
 
-  async function save(automatic = false) {
+  function outcome(sent: string): SaveOutcome {
+    if (editor.saved.value === sent) return { status: 'saved' }
+    if (stopped.value) return { status: 'blocked', message: stopped.value }
+    if (uncertain.value) return { status: 'uncertain', message: 'Checking saved version…' }
+    if (stale.value) return { status: 'blocked', message: 'A newer draft exists.' }
+    return { status: 'failed', message: problem.value || 'The draft was not saved. Try again.' }
+  }
+
+  /** Waits until an uncertain save has been compared with the stored draft. */
+  async function settled(sent: string) {
+    await until(uncertain).toBe(false)
+    return outcome(sent)
+  }
+
+  // A dialog that saves the draft shows the outcome itself, so its saves stay quiet.
+  async function save(source: 'user' | 'autosave' | 'dialog' = 'user'): Promise<SaveOutcome> {
+    const automatic = source === 'autosave'
     const owner = context.value
-    if (!owner || !canWrite.value) return
+    const requested = current.value
+    if (!owner || !canWrite.value) {
+      const reason = outcome(requested)
+      return reason.status === 'saved' ? reason : { status: 'blocked', message: reason.message }
+    }
     if (editor.saving.value) {
       if (!automatic) followUp = true
-      return
+      return { status: 'blocked', message: 'Another save is in progress.' }
     }
-    if (!dirty.value) return
-    if (automatic && (editor.blocked() || !autosave.value || connection.value !== 'live')) return
+    if (!dirty.value) return { status: 'saved' }
+    if (automatic && (editor.blocked() || !autosave.value || connection.value !== 'live')) {
+      return { status: 'blocked', message: 'Autosave is waiting.' }
+    }
     if (automatic) automaticAt = Date.now()
-    const invalid = editor.validate(automatic)
+    const invalid = editor.validate(source !== 'user')
     if (invalid) {
       problem.value = invalid
-      return
+      return { status: 'blocked', message: invalid }
     }
     const sent = current.value
     const base = editor.base.value
+    let rejected = ''
     editor.saving.value = true
     problem.value = warning.value = ''
     try {
       const { flow, warnings } = await flowClient.saveFlow({
         flow: editor.draft(), expectedDraftVersion: base, message: automatic ? 'Autosave' : '',
       })
-      if (context.value !== owner || stopped.value) return
+      if (context.value !== owner || stopped.value) return outcome(sent)
       if (!flow || flow.id !== owner.id || flow.draftVersion <= base) throw new Error('Save not confirmed')
       editor.acknowledge(flow)
       editor.saved.value = sent
       warning.value = warnings.join(' · ')
-      if (!automatic) editor.success()
+      if (source === 'user') editor.success()
     } catch (error) {
-      if (context.value !== owner) return
+      if (context.value !== owner) return outcome(sent)
       const code = ConnectError.from(error).code
-      if (terminal(code)) return
+      if (terminal(code)) return outcome(sent)
       if (code === Code.InvalidArgument || code === Code.AlreadyExists || code === Code.ResourceExhausted) {
         if (sent === current.value) problem.value = `${errorMessage(error)} · Edit or save manually`
-        if (!automatic) editor.failure(error)
+        if (source === 'user') editor.failure(error)
+        rejected = errorMessage(error)
       } else {
         submitted = sent
         uncertain.value = true
@@ -164,6 +194,7 @@ export function useDraftSync(editor: Editor) {
         if (context.value === owner && again && dirty.value && current.value !== sent) void save()
       }
     }
+    return rejected ? { status: 'failed', message: rejected } : outcome(sent)
   }
 
   watch(context, (owner, _, cleanup) => {
@@ -231,8 +262,8 @@ export function useDraftSync(editor: Editor) {
   watch([context, current, dirty, autosave, canWrite, editor.blocked, editor.saving, connection, problem], (_, __, cleanup) => {
     if (!autosave.value || !canWrite.value || !dirty.value || editor.blocked()
       || editor.saving.value || connection.value !== 'live' || problem.value) return
-    const timer = setTimeout(() => void save(true), Math.max(3000, automaticAt + 30000 - Date.now()))
+    const timer = setTimeout(() => void save('autosave'), Math.max(3000, automaticAt + 30000 - Date.now()))
     cleanup(() => clearTimeout(timer))
   }, { immediate: true })
-  return { autosave, notice, latest, stale, canWrite, paused, warning, connection, stopped, comparing, fetching, refresh, save }
+  return { autosave, notice, latest, stale, canWrite, paused, warning, connection, stopped, comparing, fetching, refresh, save, settled }
 }

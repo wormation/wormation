@@ -137,6 +137,8 @@ test('browse, create and select environments and manage their variables', async 
   await page.goto(`/flows/${fixture.flow.id}`)
   await page.getByRole('button', { name: 'Flow settings', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Flow settings' })
+  await settings.getByRole('combobox', { name: 'Settings section' }).click()
+  await page.getByRole('option', { name: 'Runs' }).click()
   const picker = settings.getByRole('combobox', { name: 'Environment', exact: true })
   await expect(picker).toHaveText('default')
   await picker.click()

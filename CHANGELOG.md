@@ -26,6 +26,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- **Flow settings** groups its fields into **General**, **Runs** and **History**
+  and keeps **Save settings** in view. Saving now stores the draft in the same
+  step, and closing the dialog asks before it discards changes. **Run timeout**
+  accepts seconds, minutes or hours.
+
 - **Add column** in **Tables** now opens on the name and type. Choose
   **Change type** to browse five categories or search all types by name or
   words such as `exact` and `website`. **Save** stays in view, and long lists of
