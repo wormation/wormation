@@ -4,6 +4,7 @@ import { computed, defineAsyncComponent, inject, nextTick, ref, watch } from 'vu
 import { toast } from 'vue-sonner'
 import FormFieldRow from '@/components/FormFieldRow.vue'
 import NodeEditorDialog from './NodeEditorDialog.vue'
+import LogPreview from './fields/LogPreview.vue'
 import { mappingContext } from './fields/mapping'
 import { changeMode, loopContext, loopFields } from './iteration'
 
@@ -462,7 +463,7 @@ function applyExpanded() {
             ? undefined : graphql && field.name === 'baseUrl' ? 'Endpoint' : field.label || field.name"
           :inline="field.type === 'boolean' && !field.runtimeType"
           :required="plugin && field.required"
-          :description="(plugin || field.widget === 'checkbox') && typeof field.description === 'string' ? field.description : undefined"
+          :description="(plugin || nodeType?.type === 'core.log' || field.widget === 'checkbox') && typeof field.description === 'string' ? field.description : undefined"
           :error="fieldError(field)"
           @leave="touched.add(field.name)"
         >
@@ -868,6 +869,11 @@ function applyExpanded() {
             @apply="set(field.name, $event)"
           />
         </FormFieldRow>
+        <LogPreview
+          v-if="!readonly && nodeType?.type === 'core.log' && nodeType.behaviorVersion === 3"
+          :config="config"
+          :node-id="nodeId"
+        />
         <div
           v-if="storedDedupScope && !readonly"
           class="grid justify-items-start gap-1"

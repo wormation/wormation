@@ -9,6 +9,8 @@ use an editable test workspace with a running worker. No accounts or external se
   and check Output for a numeric `qty` of `2`. Log passes that item through.
 . For a second check, xref:attachment$01-start-edit-fields-no-operation-and-log.json[Download fixture 01] and import it from Flows.
   The extra No Operation step preserves `order.id`, `qty` and `ready`.
+  Execute the fixture and open *Debug → Logs*. The Ready orders node shows
+  `Order DEMO-001 ready for processing`. Choose *Inspect item* to check the original row.
 . If the run stays queued, check xref:architecture:system/index.adoc[worker recovery].
   If `qty` is quoted, change its type from string to JSON and retry.
   Delete the test drafts when finished.

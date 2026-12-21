@@ -13,6 +13,7 @@ use wormation_nodes::{BuiltinOptions, Registry};
 
 mod internal_tables;
 mod published_fleet;
+mod run_logs;
 mod tenant_search;
 mod trigger_samples;
 mod workflow_endpoints;
@@ -1464,6 +1465,12 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     assert_eq!(trace["detailed"], false);
     assert_eq!(trace["nodes"][0]["node_id"], "start");
     assert!(trace["next_cursor"].is_string());
+    assert!(
+        other_client
+            .call_tool(tool("list_run_logs", json!({"run_id":run})))
+            .await
+            .is_err()
+    );
     assert!(
         reader_client
             .call_tool(tool("list_run_trace", json!({"id":run})))

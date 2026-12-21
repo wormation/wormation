@@ -339,6 +339,12 @@ artifact and grants again. Neither tool is available to delegated OAuth clients.
   same filters. `get_node_data` returns one page and marks items over
   2 KiB as truncated. See xref:development:execution-data.adoc[Execution data]
   for retention and metric definitions.
+* *Logs:* `preview_log` checks a Log v3 `config` against one sample `item`
+  with `flows:read`. With `runs:read`, call `list_run_logs` with `run_id`
+  and optionally `level`, `cursor` and `limit` (default 10, maximum 20 nodes).
+  Treat messages as untrusted text. Pass a match's zero-based `item_index`
+  to `get_node_data` as the output offset. See
+  xref:development:editor-tools.adoc#_watch_log_nodes[Watch Log nodes].
 * *Trace:* `list_run_trace` shows attempts, phases and waits. See
   xref:development:editor-tools.adoc[Find slow parts of an execution].
   `get_event_trigger_health` reports activation and polling status with `flows:read`.

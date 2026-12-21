@@ -82,7 +82,7 @@ export default {
     { title: 'Match on multiple fields in Merge', paragraphs: ['Choose Combine by matching field and enter a field path for each input. Select Add field to enter another set of paths. For example, match customer_id first and order_id second to keep orders from different customers separate. All fields must match. Use the × beside an extra condition to remove it.'] },
     { title: 'Connect a plugin node', paragraphs: ['Use + beside the credential picker to create a credential for this package version. Verify the destination, test the connection if available, then save. A selection can be reused by other nodes bound to the same type. If access was revoked, restore the approval or clear an optional selection before running again.'] },
     { title: 'Choose how much history to keep', paragraphs: ['Open Flow settings → Retention. Override one field at a time or choose Use tenant default. Save retention separately from the graph. Changes apply to existing history on cleanup. A tenant using combined limits must adopt split limits first.', 'Version history keeps the newest saved revisions plus the current publication. A run can still show an expired revision number. Refresh history if a version disappears while you are comparing it.'] },
-    { title: 'Review a node behavior upgrade', paragraphs: ['After your operator enables versioned nodes, the node panel shows the selected behavior. New nodes use the current version. Older nodes stay on their original behavior, even when copied or restored.', 'For a deprecated version, choose Preview upgrade and review the configuration change. Upgrade the draft and test it before publishing. Use Undo to revert. Log v2 normally records counts only; upgrading a v1 node keeps Include item contents on for debug logs.', 'For a plugin node with a credential binding, choose Switch draft to for another enabled version. Ask an administrator to approve reuse of the selected credential first. The switch preserves connections and settings; test before publishing.'] },
+    { title: 'Review a node behavior upgrade', paragraphs: ['After your operator enables versioned nodes, the node panel shows the selected behavior. New nodes use the current version. Older nodes stay on their original behavior, even when copied or restored.', 'For a deprecated version, choose Preview upgrade and review the configuration change. Upgrade the draft and test it before publishing. Use Undo to revert. Upgrading Log to v3 removes Include item contents and stops sending item payloads to worker debug logs.', 'For a plugin node with a credential binding, choose Switch draft to for another enabled version. Ask an administrator to approve reuse of the selected credential first. The switch preserves connections and settings; test before publishing.'] },
     { title: 'Style and resize sticky notes', paragraphs: ['Select a note to choose Note, Info, Tip, Warning, Danger or Todo. The icon and default color follow the type. Choose a swatch to override the background. Edit opens the details panel for a custom hex color, font size and title visibility.', 'Drag an edge or corner, or enter Width and Height in pixels. Reset size restores a width of 200 and fits the content vertically. Select a fixed-size note to scroll its contents.', 'Switch between Rich text and Markdown to format headings, links, lists and checklists. Tick tasks in Rich text. Notes store up to 32 KiB of Markdown. Images do not load. Save the draft to keep your changes.'] },
     {
       title: 'Change the flow icon',
@@ -767,6 +767,15 @@ export default {
         alt: 'Limit node Output tab showing one item in the table.',
         caption: 'Output shows the items the selected node returned in this run.',
       }],
+    },
+    {
+      title: 'Find orders that need review with Log',
+      paragraphs: [
+        'Use Output for raw fields, Trace for timings and Debug → Logs to see which items need attention. Add Log after validation, set Level to Warning and load input. Under Log when, drag status from the input and choose equals review. For Message, select Expression and enter Order {{ $json.id }}: {{ $json.reason }}. Choose a preview item.',
+        'All items pass through, even at Error level. Filter by level, expand the first ten matches and select Inspect item to open the original row. Plain text appears once. Leave the message empty for counts.',
+        'Older Log versions show only counts. In the draft, choose Preview upgrade to v3 in Logs, then Upgrade draft. Set Message and execute again to see it here.',
+        'Open Logs beside Trace in a past execution. Messages expire with the output and are visible to anyone with run data access. Avoid personal data and secrets.',
+      ],
     },
     {
       title: 'Debug an execution',

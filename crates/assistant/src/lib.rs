@@ -215,7 +215,13 @@ pub fn prompt_in_zone(
         .nodes
         .iter()
         .map(|node| {
-            let mut config = node.config.clone();
+            // Log messages and comparison values may contain private data.
+            // Keep them out of automatic context, including expression sources.
+            let mut config = if node.kind == "core.log" && node.behavior_version == Some(3) {
+                json!({"level": node.config.get("level").and_then(Value::as_str).unwrap_or("info")})
+            } else {
+                node.config.clone()
+            };
             if matches!(node.kind.as_str(), "core.variable" | "core.stack")
                 && let Some(fields) = config.as_object_mut()
             {

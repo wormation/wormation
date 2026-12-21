@@ -20,7 +20,7 @@
         "nodes": [
           {
             "config": {
-              "text": "Run with no input. Start emits one empty item. Edit Fields makes order.id DEMO-001, qty 2 and ready true. Both No Operation and Log pass the same item through. This Sticky Note is a canvas annotation."
+              "text": "Run with no input. Edit Fields sets order.id to DEMO-001, qty to 2 and ready to true. Open Debug → Logs to see “Order DEMO-001 ready for processing”. Choose Inspect item to check the unchanged output. Set ready to false and run again to see zero matches."
             },
             "id": "guide",
             "name": "How to run and what to expect",
@@ -79,9 +79,18 @@
             "type": "core.noop"
           },
           {
-            "config": {},
+            "behaviorVersion": 3,
+            "config": {
+              "level": "info",
+              "conditions": {
+                "conditions": [
+                  { "left": "{{ $json.ready }}", "operator": "booleanIsTrue" }
+                ]
+              },
+              "message": "Order {{ $json.order.id }} ready for processing"
+            },
             "id": "log",
-            "name": "Log 1 synthetic item",
+            "name": "Ready orders",
             "position": {
               "x": 930.0,
               "y": 0.0
@@ -100,6 +109,6 @@
       }
     }
   ],
-  "format": 1,
+  "format": 3,
   "variables": {}
 }

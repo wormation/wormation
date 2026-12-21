@@ -25,6 +25,7 @@ pub use builtin::agent::discover_mcp_tools;
 pub use builtin::http_auth::{
     HTTP_CREDENTIALS, apply as apply_http_credential, forge_types, redact_json as redact_http_json,
 };
+pub use builtin::log::preview_log;
 pub use builtin::mapping::{preview_mapping, preview_mapping_in_zone};
 pub use builtin::network::NetworkPolicy;
 pub use builtin::parsers::preview_document;
@@ -128,6 +129,10 @@ pub enum NodeResult {
     /// Items per output port. Ports may be missing or empty; downstream nodes
     /// connected only to empty ports are skipped.
     Output(PortItems),
+    Log {
+        output: PortItems,
+        summary: wormation_engine::log::LogSummary,
+    },
     OutputWithErrors {
         output: PortItems,
         errors: Vec<ItemError>,

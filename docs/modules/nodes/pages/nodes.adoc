@@ -92,7 +92,8 @@ Disabled by default, see xref:setup:security.adoc[].
 
 |Log, No Operation
 |`main` → `main`
-|Utility nodes that pass items through; Log writes the item count to the worker log.
+|Both pass all items through. Log v3 shows matching counts and optional messages in
+xref:development:editor-tools.adoc#_watch_log_nodes[Debug → Logs] and execution history.
 
 |Split Out (`core.splitOut`)
 |`main` → `main`

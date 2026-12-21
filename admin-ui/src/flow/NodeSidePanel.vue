@@ -111,7 +111,12 @@ const errorDetails = computed(() => [
   { label: 'Node', value: props.name?.trim() || props.nodeType?.displayName || props.nodeId },
 ].filter(({ value }) => value))
 
-function openOutput() {
+const outputJump = ref(0)
+function openOutput(itemIndex?: number) {
+  if (itemIndex !== undefined) {
+    highlighted.value = itemIndex
+    outputJump.value++
+  }
   if (props.runId) tab.value = 'output'
 }
 
@@ -131,7 +136,11 @@ function focusError() {
   errorPanel.value?.focus()
 }
 
-defineExpose({ openOutput, openInput, openRecordedData, focusError, validateForTest })
+function openParameters() {
+  tab.value = 'params'
+}
+
+defineExpose({ openOutput, openInput, openParameters, openRecordedData, focusError, validateForTest })
 
 const assistant = inject(editorAssistant)
 const showMapping = ref(true)
@@ -721,6 +730,7 @@ const usage = computed(() => {
           value="output"
         >
           <RunDataPanel
+            :key="outputJump"
             v-model:highlighted="highlighted"
             :run-id="runId"
             :node-id="nodeId"

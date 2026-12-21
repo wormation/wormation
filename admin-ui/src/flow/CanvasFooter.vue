@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowRight, Bug, ChevronDown, Network } from '@lucide/vue'
+import { ArrowDown, ArrowRight, Bug, ChevronDown, Network, ScrollText } from '@lucide/vue'
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger } from 'reka-ui'
 import { Button } from '@/components/ui/button'
 import { layouts, type LayoutAxis } from './editorCommands'
@@ -10,9 +10,10 @@ defineProps<{
   debugAvailable: boolean
   debugPanelId: string
   historyTrace: boolean
+  debugTab?: 'trace' | 'logs'
 }>()
 const showDebug = defineModel<boolean>('showDebug', { required: true })
-defineEmits<{ align: [axis: LayoutAxis] }>()
+defineEmits<{ align: [axis: LayoutAxis]; logs: []; trace: [] }>()
 </script>
 
 <template>
@@ -26,11 +27,22 @@ defineEmits<{ align: [axis: LayoutAxis] }>()
         :id="`${debugPanelId}-toggle`"
         variant="ghost"
         size="xs"
-        :aria-expanded="showDebug"
+        :aria-expanded="showDebug && (!historyTrace || debugTab === 'trace')"
         :aria-controls="showDebug ? debugPanelId : undefined"
-        @click="showDebug = !showDebug"
+        @click="historyTrace ? $emit('trace') : showDebug = !showDebug"
       >
         <Bug /> {{ historyTrace ? 'Trace' : 'Debug' }}
+      </Button>
+      <Button
+        v-if="debugAvailable && historyTrace"
+        :id="`${debugPanelId}-logs`"
+        variant="ghost"
+        size="xs"
+        :aria-expanded="showDebug && debugTab === 'logs'"
+        :aria-controls="showDebug ? debugPanelId : undefined"
+        @click="$emit('logs')"
+      >
+        <ScrollText /> Logs
       </Button>
       <DropdownMenuRoot v-if="editable">
         <DropdownMenuTrigger as-child>

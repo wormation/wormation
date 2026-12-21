@@ -187,6 +187,16 @@ const starting = ref(false)
 const showExecutions = ref(false)
 let executionRequest: AbortController | undefined
 const showDebug = ref(false)
+const debugTab = ref<'trace' | 'logs'>('logs')
+function openHistoryTab(tab: 'trace' | 'logs') {
+  if (showDebug.value && debugTab.value === tab) {
+    closeDebug()
+    return
+  }
+  debugTab.value = tab
+  traceJump.value = undefined
+  showDebug.value = true
+}
 const traceJump = ref<{ nodeId: string; key: number }>()
 const debugPanelId = useId()
 const debugRun = shallowRef<{ id: string; names: ReadonlyMap<string, string> }>()
@@ -1715,6 +1725,11 @@ async function upgradeBehavior(pluginType?: string, samples: unknown[] = []) {
   if (data.type === LOOP && version === 2) config = { ...config, mode: 'forEach' }
   let preview = list ? 'Enable Paginate results to preserve the cursor and page output.'
     : data.type === LOOP ? 'Keep For each and all existing batch options.' : ''
+  if (data.type === 'core.log' && version === 3) {
+    config = setParameterExpression(data.config, 'includeItems')
+    delete config.includeItems
+    preview = 'Keep the name and connections. Log v3 removes Include item contents and stops writing item payloads to worker debug logs. Set a message to see matches in Debug → Logs.'
+  }
   if (version === 2 && (data.type === 'trigger.webhook' || data.type === 'trigger.kafka')) {
     const field = data.type === 'trigger.webhook' ? 'body' : 'payload'
     preview = `Each element of a JSON array in ${field} becomes an item. Downstream actions may run multiple times. An empty array sends no items.`
@@ -1954,28 +1969,55 @@ const debugAvailable = computed(() => auth.operator && (!stash.value || !!run.ru
 const historyTrace = computed(() => !!stash.value && !debugRunVisible.value)
 const traceNodesOnCanvas = computed(() => new Set(nodes.value.map((node) => node.id)))
 watch(() => run.runId, () => { traceJump.value = undefined })
-const logs = computed(() => {
+watch(showDebug, open => {
+  if (!open) debugTab.value = 'logs'
+})
+const logRevision = computed(() => {
   const current = debugRun.value
-  return current && current.id === run.state?.run?.id ? debugEntries(run.nodes, current.names) : []
+  const completed = current && current.id === run.state?.run?.id
+    ? debugEntries(run.nodes, current.names).map(entry => [entry.nodeId, entry.finishedAt])
+    : run.state?.nodes.filter(node => inspectableLogs.value.has(node.nodeId)).map(node => [node.nodeId, node.finishedAt])
+  return JSON.stringify([run.state?.run?.status, run.state?.run?.dataDiscarded, completed])
 })
 const inspectableLogs = computed(() => new Set(
   nodes.value.filter((node) => node.data?.type === LOG_NODE_TYPE).map((node) => node.id),
 ))
+const upgradeableLogs = computed(() => {
+  const ids = new Set<string>()
+  if (readonly.value || paused.value || runBusy.value || store.typeMap.get(LOG_NODE_TYPE)?.behaviorVersion !== 3) return ids
+  for (const node of nodes.value) {
+    if (node.data?.type === LOG_NODE_TYPE && store.resolve(node.data)?.deprecated) ids.add(node.id)
+  }
+  return ids
+})
+
+async function previewLogUpgrade(nodeId: string) {
+  if (!upgradeableLogs.value.has(nodeId)) return
+  clearConnectionActions()
+  openNodeDetails(nodeId)
+  await nextTick()
+  if (selected.value?.id !== nodeId || !upgradeableLogs.value.has(nodeId)) return
+  nodePanel.value?.openParameters()
+  await upgradeBehavior()
+}
+
 const debugEmptyMessage = computed(() => {
-  if (!debugRunVisible.value) {
+  if (!debugRunVisible.value && !historyTrace.value) {
     return inspectableLogs.value.size
       ? 'Execute the flow to see entries from its Log nodes.'
-      : 'Add a Log node, then execute the flow to see its item count here.'
+      : 'Add a Log node to see matching counts and messages here.'
   }
+  if (!inspectableLogs.value.size && !debugRun.value?.names.size) return 'This flow has no Log nodes.'
   if (run.watchError) return 'Live updates stopped before any Log entries arrived.'
   if (!run.state || run.active) return 'Waiting for a Log node to finish…'
-  return 'No Log nodes produced entries in this run.'
+  return 'No Log nodes ran. Skipped, pinned and reused nodes do not add entries.'
 })
 
 function closeDebug() {
   showDebug.value = false
   traceJump.value = undefined
-  document.getElementById(`${debugPanelId}-toggle`)?.focus()
+  const control = historyTrace.value && debugTab.value === 'logs' ? 'logs' : 'toggle'
+  document.getElementById(`${debugPanelId}-${control}`)?.focus()
 }
 
 function centerCanvasOnNode(node: Node<NodeData>) {
@@ -1993,19 +2035,20 @@ function focusTraceNode(nodeId: string) {
 }
 
 async function showTraceEvidence(nodeId: string) {
+  debugTab.value = 'trace'
   traceJump.value = { nodeId, key: (traceJump.value?.key ?? 0) + 1 }
   showDebug.value = true
   await nextTick()
   focusTraceNode(nodeId)
 }
 
-async function inspectOutput(nodeId: string) {
+async function inspectOutput(nodeId: string, itemIndex?: number) {
   const node = nodes.value.find((candidate) => candidate.id === nodeId)
   if (!node) return
   clearConnectionActions()
   openNodeDetails(node.id)
   await nextTick()
-  nodePanel.value?.openOutput()
+  nodePanel.value?.openOutput(itemIndex)
   await nextTick()
   centerCanvasOnNode(node)
 }
@@ -3696,18 +3739,25 @@ async function copyLocal() {
       :debug-available="debugAvailable"
       :debug-panel-id="debugPanelId"
       :history-trace="historyTrace"
+      :debug-tab="debugTab"
       :editable="!readonly"
       :can-align="canAlign"
+      @logs="openHistoryTab('logs')"
+      @trace="openHistoryTab('trace')"
       @align="alignNodes"
     >
       <DebugPanel
         :id="debugPanelId"
-        :key="`${historyTrace ? 'history' : 'editor'}:${traceJump?.key ?? 0}`"
-        :entries="logs"
+        :key="`${auth.user?.tenantId}:${historyTrace ? 'history' : 'editor'}:${traceJump?.key ?? 0}`"
+        v-model:tab="debugTab"
+        :run-id="auth.tenantContextStale ? undefined : run.runId"
+        :revision="logRevision"
+        :discarded="runStatus?.dataDiscarded"
         :inspectable="inspectableLogs"
+        :upgradeable="upgradeableLogs"
         :empty-message="debugEmptyMessage"
-        :initial-tab="historyTrace || traceJump ? 'trace' : 'logs'"
         @inspect="inspectOutput"
+        @upgrade="previewLogUpgrade"
         @close="closeDebug"
       >
         <template #trace>

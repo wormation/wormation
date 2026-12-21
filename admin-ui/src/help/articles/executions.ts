@@ -16,6 +16,13 @@ export default {
       ],
     },
     {
+      title: 'Find matching items in a completed run',
+      paragraphs: [
+        'Choose Open, then Logs beside Trace. Filter by level to find messages from the Log nodes that ran. For example, expand Needs review and choose Inspect item beside an order to open its original output row.',
+        'The names and messages come from that execution. If its data policy discarded the output, only item totals remain. Older Log nodes also show totals only.',
+      ],
+    },
+    {
       title: 'Debug with recorded trigger data',
       paragraphs: [
         'If you can edit a standalone flow, choose Debug on a finished run. Recorded input shows the items the trigger received. Select Original event ($run.input) when available to see the complete request. Recorded output shows the items passed to the next node. RSS opens on the output so you can see the story even if you ran it with empty input.',

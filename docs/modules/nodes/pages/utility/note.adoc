@@ -34,7 +34,7 @@ local resources and select credentials in the editor before running.
 [source,json]
 ----
 {
-  "text": "Run with no input. Start emits one empty item. Edit Fields makes order.id DEMO-001, qty 2 and ready true. Both No Operation and Log pass the same item through. This Sticky Note is a canvas annotation."
+  "text": "Run with no input. Edit Fields sets order.id to DEMO-001, qty to 2 and ready to true. Open Debug → Logs to see “Order DEMO-001 ready for processing”. Choose Inspect item to check the unchanged output. Set ready to false and run again to see zero matches."
 }
 ----
 

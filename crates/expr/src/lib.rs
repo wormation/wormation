@@ -215,6 +215,29 @@ pub fn render(template: &str, scope: &Scope) -> Result<Value, ExprError> {
     render_at(template, scope, chrono::Utc::now())
 }
 
+/// Check every placeholder with the same parser and limits used for rendering.
+pub fn check_template(template: &str) -> Result<(), ExprError> {
+    render_with(template, |expression| {
+        check_syntax(expression)?;
+        Ok(Value::Null)
+    })
+    .map(drop)
+}
+
+/// Reject missing and structured substitutions before interpolation can
+/// turn them into text, including inside mixed literal/expression templates.
+pub fn render_scalar_text(template: &str, scope: &Scope) -> Result<String, ExprError> {
+    let now = chrono::Utc::now();
+    let value = render_with(template, |expression| {
+        let value = evaluate_at(expression, scope, now)?;
+        match value {
+            Value::String(_) | Value::Number(_) | Value::Bool(_) => Ok(value),
+            _ => Err(ExprError::Evaluation("expected a scalar value".into())),
+        }
+    })?;
+    Ok(to_text(&value))
+}
+
 fn render_at(
     template: &str,
     scope: &Scope,

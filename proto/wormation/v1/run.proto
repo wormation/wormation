@@ -15,6 +15,8 @@ service RunService {
   rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
   rpc ListExecutions(ListExecutionsRequest) returns (ListExecutionsResponse);
   rpc ListRunTrace(ListRunTraceRequest) returns (ListRunTraceResponse);
+  rpc ListRunLogs(ListRunLogsRequest) returns (ListRunLogsResponse);
+  rpc PreviewLog(PreviewLogRequest) returns (PreviewLogResponse);
   rpc ListChildRuns(ListChildRunsRequest) returns (ListChildRunsResponse);
   rpc ListAgentSteps(ListAgentStepsRequest) returns (ListAgentStepsResponse);
   rpc ListApprovals(ListApprovalsRequest) returns (ListApprovalsResponse);
@@ -139,6 +141,54 @@ message RunState {
   // Nodes that started; nodes not listed have not run (yet).
   repeated NodeRunState nodes = 2;
   AiUsage usage = 3;
+}
+
+message PreviewLogRequest {
+  string config_json = 1;
+  string item_json = 2;
+  uint32 item_index = 3;
+  string timezone = 4;
+}
+
+message PreviewLogResponse {
+  LogSummary summary = 1;
+}
+
+message ListRunLogsRequest {
+  string run_id = 1;
+  string level = 2;
+  string cursor = 3;
+  uint32 limit = 4;
+}
+
+message LogExample {
+  uint32 item_index = 1;
+  string message = 2;
+  bool truncated = 3;
+}
+
+message LogSummary {
+  string level = 1;
+  uint32 matched = 2;
+  uint32 unevaluated = 3;
+  string message = 4;
+  bool truncated = 5;
+  repeated LogExample examples = 6;
+}
+
+message RunLog {
+  string node_id = 1;
+  string name = 2;
+  string finished_at = 3;
+  uint32 total = 4;
+  LogSummary summary = 5;
+  // retained, legacy, discarded or unavailable.
+  string availability = 6;
+}
+
+message ListRunLogsResponse {
+  repeated RunLog entries = 1;
+  string next_cursor = 2;
 }
 
 message ListRunTraceRequest {

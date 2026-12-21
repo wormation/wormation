@@ -177,6 +177,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.VersionService/CompareVersions"
         | "/wormation.v1.FlowService/PreviewDocument"
         | "/wormation.v1.FlowService/PreviewMapping"
+        | "/wormation.v1.RunService/PreviewLog"
         | "/wormation.v1.FlowService/PreviewExpression" => scoped(Scope::FlowsRead),
         "/wormation.v1.FlowService/ListPublishedFleet" => {
             scoped(Scope::FlowsRead) && scoped(Scope::RunsRead)
@@ -246,6 +247,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.RunService/ListRuns"
         | "/wormation.v1.RunService/ListExecutions"
         | "/wormation.v1.RunService/ListRunTrace"
+        | "/wormation.v1.RunService/ListRunLogs"
         | "/wormation.v1.RunService/ListChildRuns"
         | "/wormation.v1.RunService/ListAgentSteps"
         | "/wormation.v1.RunService/WatchRun"

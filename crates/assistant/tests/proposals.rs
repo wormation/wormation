@@ -40,6 +40,11 @@ fn editor_context_contains_draft_and_catalogue_within_the_limit() {
     request.draft.nodes[0]
         .pin_data
         .insert("main".into(), vec![json!({"sample": "private-pin"})]);
+    request.draft.nodes.push(serde_json::from_value(json!({
+        "id":"review", "type":"core.log", "behaviorVersion":3,
+        "config":{"level":"warning","message":"private-message {{ $json.id }}",
+            "conditions":{"conditions":[{"left":"{{ $json.id }}","operator":"equals","right":"private-comparison"}]}}
+    })).unwrap());
     let context = prompt(&registry, &request).unwrap();
     let berlin =
         wormation_assistant::prompt_in_zone(&registry, &request, "Europe/Berlin".parse().unwrap())
@@ -47,6 +52,7 @@ fn editor_context_contains_draft_and_catalogue_within_the_limit() {
     assert!(berlin.contains(r#""flow_timezone":"Europe/Berlin""#));
     assert!(berlin.contains("Omit the time zone to use the flow default"));
     assert!(!context.contains("private-pin"));
+    assert!(!context.contains("private-message") && !context.contains("private-comparison"));
     for purpose in [Purpose::Edit, Purpose::Expression, Purpose::Configure] {
         request.purpose = purpose;
         let input = prompt(&registry, &request).unwrap();

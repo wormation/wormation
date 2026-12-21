@@ -17,7 +17,7 @@ struct ConditionConfig {
     conditions: ConditionGroup,
 }
 
-fn prepare_conditions(config: &Value) -> Result<ConditionPatterns, String> {
+pub(super) fn prepare_conditions(config: &Value) -> Result<ConditionPatterns, String> {
     let mut patterns = ConditionPatterns::new();
     if let Some(conditions) = config.get("conditions") {
         ConditionGroup::prepare(conditions, "conditions", &mut patterns)?;
@@ -47,7 +47,7 @@ fn evaluate_all(
     Ok((matches, errors))
 }
 
-fn conditions_field() -> Value {
+pub(super) fn conditions_field() -> Value {
     with_operators(schema::field("conditions", "Conditions", "conditions"))
 }
 

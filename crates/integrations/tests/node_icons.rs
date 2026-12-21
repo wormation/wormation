@@ -41,7 +41,9 @@ async fn icon_manifest_is_current() {
     if let Some(path) = std::env::var_os("WORMATION_DOCS_INVENTORY") {
         let mut descriptors = registry.descriptors();
         for descriptor in &mut descriptors {
-            if matches!(
+            if descriptor.kind == "core.log" {
+                *descriptor = registry.lookup("core.log", Some(3)).unwrap().descriptor();
+            } else if matches!(
                 descriptor.kind.as_ref(),
                 "integration.discord" | "trigger.webhook" | "core.http"
             ) {

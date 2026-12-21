@@ -1126,6 +1126,7 @@ pub struct PortOutput<'a> {
 
 #[derive(Default)]
 pub struct NodeCompletion<'a> {
+    pub log_summary: Option<&'a wormation_engine::log::LogSummary>,
     pub outputs: &'a [PortOutput<'a>],
     pub response: Option<&'a WebhookResponse>,
     pub error: Option<&'a str>,
@@ -1171,6 +1172,7 @@ async fn store_node_completion<'e>(
     completion: NodeCompletion<'_>,
 ) -> Result<()> {
     let NodeCompletion {
+        log_summary,
         outputs,
         response,
         error,
@@ -1205,12 +1207,13 @@ async fn store_node_completion<'e>(
               WHERE o.tenant_id = n.tenant_id AND o.run_id = n.run_id AND o.node_id = n.node_id
                  AND NOT (o.port = ANY($7))", $write_times, "
          ), stored AS (
-               INSERT INTO node_run_outputs (tenant_id, run_id, node_id, port, items, item_count, size_bytes, lineage)
-               SELECT n.tenant_id, n.run_id, n.node_id, p.port, p.items::jsonb, p.count, octet_length(p.items), p.lineage::jsonb
+               INSERT INTO node_run_outputs (tenant_id, run_id, node_id, port, items, item_count, size_bytes, lineage, log_summary)
+               SELECT n.tenant_id, n.run_id, n.node_id, p.port, p.items::jsonb, p.count, octet_length(p.items), p.lineage::jsonb,
+                      CASE WHEN p.port = 'main' THEN $13::jsonb END
               FROM node n CROSS JOIN unnest($7::text[], $8::text[], $9::int[], $12::text[]) AS p(port, items, count, lineage)
                ON CONFLICT (tenant_id, run_id, node_id, port) DO UPDATE SET
                    items = EXCLUDED.items, item_count = EXCLUDED.item_count, size_bytes = EXCLUDED.size_bytes,
-                   lineage = EXCLUDED.lineage", $write_times, "
+                   lineage = EXCLUDED.lineage, log_summary = EXCLUDED.log_summary", $write_times, "
          ), replied AS (
              UPDATE runs r SET response = $10 FROM node n
              WHERE $10::jsonb IS NOT NULL AND r.id = n.run_id AND r.response IS NULL
@@ -1225,10 +1228,10 @@ async fn store_node_completion<'e>(
         concat!(
             checkpoint_sql!(", clock_timestamp() AS wrote_at", " RETURNING clock_timestamp() AS wrote_at"),
             ", recorded AS (
-                SELECT rustmation_append_trace(tenant_id, run_id, $2, node_id, $14,
-                    $13::jsonb || jsonb_build_array(jsonb_build_object(
-                        'phase', 'store_output', 'start_at', $15::timestamptz,
-                        'end_at', $16::timestamptz + greatest('0 seconds'::interval,
+                SELECT rustmation_append_trace(tenant_id, run_id, $2, node_id, $15,
+                    $14::jsonb || jsonb_build_array(jsonb_build_object(
+                        'phase', 'store_output', 'start_at', $16::timestamptz,
+                        'end_at', $17::timestamptz + greatest('0 seconds'::interval,
                             greatest(wrote_at, (SELECT max(wrote_at) FROM removed),
                                 (SELECT max(wrote_at) FROM stored), (SELECT max(wrote_at) FROM replied))
                             - statement_timestamp())
@@ -1255,7 +1258,8 @@ async fn store_node_completion<'e>(
         .bind(item_counts)
         .bind(response.map(Json))
         .bind(status)
-        .bind(lineage);
+        .bind(lineage)
+        .bind(log_summary.map(Json));
     let saved: bool = if let Some(trace) = trace {
         query
             .bind(Json(trace.phases))

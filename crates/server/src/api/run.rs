@@ -25,6 +25,25 @@ pub struct RunApi {
     state: AppState,
 }
 
+fn log_summary(s: wormation_engine::log::LogSummary) -> pb::LogSummary {
+    pb::LogSummary {
+        level: s.level,
+        matched: s.matched,
+        unevaluated: s.unevaluated,
+        message: s.message,
+        truncated: s.truncated,
+        examples: s
+            .examples
+            .into_iter()
+            .map(|example| pb::LogExample {
+                item_index: example.item_index,
+                message: example.message,
+                truncated: example.truncated,
+            })
+            .collect(),
+    }
+}
+
 impl RunApi {
     pub fn new(state: AppState) -> Self {
         Self { state }
@@ -158,6 +177,57 @@ impl RunService for RunApi {
                 "approval is already decided or closed",
             )),
         }
+    }
+
+    async fn preview_log(
+        &self,
+        req: Request<pb::PreviewLogRequest>,
+    ) -> Result<Response<pb::PreviewLogResponse>, Status> {
+        auth::tenant(&req)?;
+        let req = req.into_inner();
+        let config = serde_json::from_str(&req.config_json)
+            .map_err(|_| Status::invalid_argument("Invalid Log configuration"))?;
+        let item = serde_json::from_str(&req.item_json)
+            .map_err(|_| Status::invalid_argument("Invalid sample object"))?;
+        let summary =
+            wormation_app::run_logs::preview(&config, &item, req.item_index, &req.timezone)
+                .map_err(app_err)?;
+        Ok(Response::new(pb::PreviewLogResponse {
+            summary: Some(log_summary(summary)),
+        }))
+    }
+
+    async fn list_run_logs(
+        &self,
+        req: Request<pb::ListRunLogsRequest>,
+    ) -> Result<Response<pb::ListRunLogsResponse>, Status> {
+        let tenant = auth::tenant(&req)?;
+        let req = req.into_inner();
+        let page = wormation_app::run_logs::list(
+            &self.state.pool,
+            tenant,
+            parse_id(&req.run_id)?,
+            &req.level,
+            &req.cursor,
+            req.limit,
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::ListRunLogsResponse {
+            entries: page
+                .entries
+                .into_iter()
+                .map(|row| pb::RunLog {
+                    node_id: row.node_id,
+                    name: row.name,
+                    finished_at: row.finished_at.to_rfc3339(),
+                    total: row.total,
+                    availability: row.availability.into(),
+                    summary: row.summary.map(log_summary),
+                })
+                .collect(),
+            next_cursor: page.next_cursor,
+        }))
     }
 
     async fn list_run_trace(

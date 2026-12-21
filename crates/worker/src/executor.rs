@@ -783,7 +783,12 @@ impl Execution<'_> {
             } else {
                 result
             };
+            let mut log_summary = None;
             let (mut output, response, mut errors, failure) = match result {
+                Ok(NodeResult::Log { output, summary }) => {
+                    log_summary = Some(summary);
+                    (output, None, Vec::new(), None)
+                }
                 Ok(NodeResult::Output(output)) => (output, None, Vec::new(), None),
                 Ok(NodeResult::OutputWithErrors { output, errors }) => (output, None, errors, None),
                 Ok(NodeResult::State(batch)) => {
@@ -1067,6 +1072,7 @@ impl Execution<'_> {
                     output,
                     ancestry,
                     queue::NodeCompletion {
+                        log_summary: log_summary.as_ref(),
                         response: response.as_ref(),
                         error: summary.as_deref(),
                         error_count,

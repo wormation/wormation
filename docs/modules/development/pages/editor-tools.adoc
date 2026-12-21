@@ -161,11 +161,39 @@ copies the complete report even if the notification shows only a preview.
 
 == Watch Log nodes
 
-Open *Debug* below the flow canvas and execute the flow. Each *Log* node that runs
-successfully appears below the canvas with its name, completion time, and item count,
-most recent first. Select an entry to jump to the node and open its *Output* tab.
-The panel shows the current editor run, including webhook tests. A new run replaces its
-entries. Skipped nodes, pinned output, and reused upstream output do not add entries.
+Use *Output* to explore arbitrary fields, *Trace* for timing and *Debug → Logs*
+to see which orders need attention across a run. In a saved execution open
+*Logs* beside *Trace*. Each child execution has its own entries.
+
+. Add *Log* after validation, name it `Needs review` and select *Warning*.
+. Choose *Load input*. Under *Log when*, drag `status` from the input and
+  choose equals `review`. Leave the conditions empty to match every item.
+  All items continue downstream, even at *Error* level.
+. For *Message*, select *Expression* and enter
+  `Order {{ $json.id }}: {{ $json.reason }}`. Choose an item to preview it.
+  The sample and configuration together can be up to 128 KiB.
+  Leave Message empty for counts or enter plain text to display it once.
+. Execute and filter by *Warning*. If two orders out of 500 need review,
+  expand the second message and choose *Inspect item* to select the original row.
+  The node name opens Output. *All* also shows zero matches and older count-only nodes.
+
+If a row says the run used an older Log version, choose *Preview upgrade to v3*
+in the draft's Logs panel. Review the change, choose *Upgrade draft*, enter
+a *Message* and execute again. Earlier runs keep their original counts.
+
+Log counts all matches and samples the first ten in input order. Each message
+is limited to 512 UTF-8 bytes. Missing or structured substitutions show
+`Value unavailable`. Conditions that fail to evaluate have a separate count.
+Skipped steps, pinned outputs and reused checkpoints do not create entries.
+
+Anyone with access to run data can read messages. Avoid secrets and personal
+data. For triggered runs, *Keep data on error* discards messages after
+success. *Discard after every run* removes them on completion. The total
+item count remains. See xref:development:execution-data.adoc[Execution data].
+Version 3 writes only the node ID, run ID and count to the worker log.
+MCP clients can use `preview_log` with a sample (`flows:read`) and page
+`list_run_logs` by `run_id`, `level` and `cursor` (`runs:read`). Use a match's
+zero-based `item_index` as the `get_node_data` offset.
 
 == Find slow parts of an execution
 

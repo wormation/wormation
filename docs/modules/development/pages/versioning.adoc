@@ -108,8 +108,10 @@ Open the node panel and choose *Preview upgrade* to review a deprecated
 behavior. The editor checks the proposed configuration and connected ports.
 Upgrade the draft, test it, and publish when ready. Undo reverts the draft
 change. Log v1 includes item contents at debug level. Log v2 logs counts by
-default; upgrading an existing Log sets *Include item contents* to preserve
-its previous behavior. Turn this off to omit payloads.
+default and offers *Include item contents*. Once all live workers support
+Log v3, new nodes use it. Upgrading a draft to v3 removes the worker payload
+option. Choose a level, conditions and a message to display selected values
+in xref:development:editor-tools.adoc#_watch_log_nodes[Debug → Logs].
 
 === Coordinated cutover
 

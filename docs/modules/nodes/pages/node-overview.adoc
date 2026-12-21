@@ -578,8 +578,8 @@ xref:nodes:integrations.adoc[] for setup and xref:setup:credentials.adoc[] for a
 
 |*Log* +
 `core.log`
-|Inspect the items that reach a step while debugging.
-|Passes items through; logs the item count, with item payloads at debug log level; appears in the editor's *Debug* panel.
+|Identify items that need attention while debugging.
+|Choose a level and optional conditions. Use a message such as `Order {{ $json.id }}: {{ $json.reason }}` to explain each match. All items continue in order.
 
 |*No Operation* +
 `core.noop`

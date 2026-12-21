@@ -11,6 +11,7 @@ use crate::{Error, Result};
 fn gated_kinds() -> impl Iterator<Item = &'static str> {
     [
         "core.http",
+        "core.log",
         "core.mapFields",
         wormation_engine::internal_table::KIND,
         wormation_engine::LOOP_KIND,
@@ -19,9 +20,14 @@ fn gated_kinds() -> impl Iterator<Item = &'static str> {
     .chain(wormation_triggers::input::VERSIONED)
 }
 
-pub async fn supports_v2(pool: &PgPool, kind: &str) -> Result<bool> {
+fn gated_version(kind: &str) -> u32 {
+    if kind == "core.log" { 3 } else { 2 }
+}
+
+pub async fn supports_current(pool: &PgPool, kind: &str) -> Result<bool> {
     Ok(!gated_kinds().any(|k| k == kind)
-        || wormation_db::workers::supports(pool, &format!("{kind}@2")).await?)
+        || wormation_db::workers::supports(pool, &format!("{kind}@{}", gated_version(kind)))
+            .await?)
 }
 
 /// Keep pinned versions discoverable during rolling worker upgrades.
@@ -29,7 +35,9 @@ pub async fn gate_catalog(
     pool: &PgPool,
     nodes: &mut [(wormation_nodes::NodeDescriptor, Option<u32>, bool)],
 ) -> Result<Vec<&'static str>> {
-    let capabilities: Vec<_> = gated_kinds().map(|kind| format!("{kind}@2")).collect();
+    let capabilities: Vec<_> = gated_kinds()
+        .map(|kind| format!("{kind}@{}", gated_version(kind)))
+        .collect();
     let supported = wormation_db::workers::supported_capabilities(pool, &capabilities).await?;
     let gated: Vec<_> = gated_kinds()
         .zip(capabilities)
@@ -37,7 +45,7 @@ pub async fn gate_catalog(
         .collect();
     for (descriptor, version, default) in nodes {
         if gated.contains(&descriptor.kind.as_ref()) {
-            *default = *version == Some(1);
+            *default = *version == Some(gated_version(&descriptor.kind) - 1);
         }
     }
     Ok(gated)
@@ -151,11 +159,10 @@ pub(crate) async fn require_draft_capabilities(
     pool: &PgPool,
     definition: &FlowDefinition,
 ) -> Result<()> {
-    if definition
-        .nodes
-        .iter()
-        .any(|n| n.behavior_version == Some(2) && gated_kinds().any(|kind| n.kind == kind))
-    {
+    if definition.nodes.iter().any(|n| {
+        n.behavior_version == Some(gated_version(&n.kind))
+            && gated_kinds().any(|kind| n.kind == kind)
+    }) {
         require_capabilities(pool, definition).await?;
     }
     Ok(())
@@ -581,7 +588,7 @@ pub async fn apply_for_workers(
             && updates
                 .iter()
                 .any(|edit| matches!(edit, Patch::AddNode { kind:k, .. } if k == kind))
-            && !supports_v2(pool, kind).await?
+            && !supports_current(pool, kind).await?
         {
             gated.push(kind);
         }
@@ -636,10 +643,20 @@ fn apply_edits(
                         x: 100.0,
                         y: 100.0 + definition.nodes.len() as f64 * 150.0,
                     });
+                if kind == "core.log"
+                    && gated.contains(&kind.as_str())
+                    && ["level", "message", "conditions"]
+                        .iter()
+                        .any(|key| config.get(key).is_some())
+                {
+                    return Err(Error::Conflict(
+                        "Upgrade all online workers before adding Log v3 messages",
+                    ));
+                }
                 definition.nodes.push(Node {
                     id,
                     behavior_version: if gated.contains(&kind.as_str()) {
-                        Some(1)
+                        Some(gated_version(&kind) - 1)
                     } else {
                         registry.insertion_version(&kind)
                     },

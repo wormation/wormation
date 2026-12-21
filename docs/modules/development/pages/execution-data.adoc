@@ -61,6 +61,10 @@ All policies persist data while the run is active so that a suspended or interru
 Runs started from the editor always keep their data for inspection.
 A run's policy is saved when it is queued. Changing the flow or tenant policy affects later runs, and does not restore data previously discarded.
 
+xref:development:editor-tools.adoc#_watch_log_nodes[Log messages], match counts,
+levels and sample indices follow the output policy. After discard, Logs shows
+the total item count for each completed Log node.
+
 == Retention and deletion
 
 Before upgrading, stop all old pruning replicas. Resume automatic cleanup only

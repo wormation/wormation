@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod internal_table;
 pub mod iteration;
+pub mod log;
 mod node_settings;
 pub mod state;
 pub mod workflow_git;

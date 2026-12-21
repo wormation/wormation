@@ -17,6 +17,7 @@ mod http;
 pub use http::download_metadata;
 pub(crate) mod http_auth;
 mod internal_table;
+pub(crate) mod log;
 mod lorem_ipsum;
 pub(crate) mod mapping;
 mod merge;
@@ -74,6 +75,9 @@ pub fn register(registry: &mut Registry, options: &BuiltinOptions) {
     registry
         .register_version(2, Arc::new(basic::Log { legacy: false }))
         .expect("unique Log v2");
+    registry
+        .register_version(3, Arc::new(log::Log))
+        .expect("unique Log v3");
     registry.register(Arc::new(set::Set));
     registry.register(Arc::new(mapping::MapFields(1)));
     registry

@@ -46,6 +46,11 @@ async fn trigger_and_http_upgrades_wait_for_the_entire_worker_fleet(pool: PgPool
     for expected in [1, 2] {
         let mut catalog = registry.versioned_descriptors();
         gate_catalog(&pool, &mut catalog).await.unwrap();
+        assert!(catalog.iter().any(
+            |(descriptor, version, default)| descriptor.kind == "core.log"
+                && *default
+                && *version == Some(expected + 1)
+        ));
         for kind in triggers::input::VERSIONED.into_iter().chain(["core.http"]) {
             let versions: Vec<_> = catalog
                 .iter()
