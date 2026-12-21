@@ -33,10 +33,10 @@ pub(super) fn requirements(name: &str) -> Option<(&'static str, Vec<Scope>)> {
         | "get_event_trigger_health"
         | "preview_flow_purge"
         | "get_retention"
-        | "agent_library"
         | "list_workflow_variables"
         | "preview_log"
-        | "get_workflow_variable" => ("Inspect flows", vec![FlowsRead]),
+        | "get_workflow_variable" => ("Flow details and previews", vec![FlowsRead]),
+        "agent_library" => ("Agent skills", vec![FlowsRead]),
         "create_flow"
         | "patch_flow"
         | "archive_flow"

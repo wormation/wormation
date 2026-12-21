@@ -15,12 +15,13 @@ use wormation_auth::{
 };
 use wormation_db::{
     Uuid,
-    mcp_oauth::{self, Client, Grant},
+    mcp_oauth::{self, Client, Grant, Refresh, TokenHashes},
 };
 
 use crate::{AppState, auth};
 
 const READ: &str = "flows:read";
+const GRANTS: [&str; 2] = ["authorization_code", "refresh_token"];
 const SCOPES: [(Scope, &str); 8] = [
     (Scope::FlowsRead, "Read and validate flows"),
     (
@@ -85,7 +86,7 @@ async fn metadata(State(state): State<AppState>) -> Result<Json<Value>, StatusCo
         "token_endpoint": base.join("/oauth/token").expect("public URL"),
         "registration_endpoint": base.join("/oauth/register").expect("public URL"),
         "response_types_supported": ["code"],
-        "grant_types_supported": ["authorization_code"],
+        "grant_types_supported": GRANTS,
         "token_endpoint_auth_methods_supported": ["none"],
         "code_challenge_methods_supported": ["S256"],
         "scopes_supported": SCOPES.map(|(scope, _)| scope.as_str())
@@ -168,7 +169,7 @@ async fn register(
             "client_name": client.name,
             "redirect_uris": client.redirect_uris,
             "token_endpoint_auth_method": "none",
-            "grant_types": ["authorization_code"],
+            "grant_types": GRANTS,
             "response_types": ["code"]
         })),
     )
@@ -279,6 +280,9 @@ fn picker(scopes: &[String], previous: Option<&[String]>) -> String {
         let preset = match tool.name.as_str() {
             "get_management_context"
             | "list_flows"
+            | "list_flow_folders"
+            | "list_flow_icon_choices"
+            | "list_flow_subflows"
             | "get_flow"
             | "list_node_types"
             | "get_flow_authoring_guide"
@@ -286,8 +290,11 @@ fn picker(scopes: &[String], previous: Option<&[String]>) -> String {
             | "find_flow_examples"
             | "get_flow_example"
             | "describe_node_type"
+            | "preview_mapping"
+            | "preview_document"
+            | "preview_log"
             | "validate_flow" => "inspect",
-            "create_flow" | "patch_flow" => "edit",
+            "create_flow" | "patch_flow" | "update_flow_tags" => "edit",
             _ => "custom",
         };
         let checked = if previous.map_or(preset == "inspect", |p| p.contains(&tool.name)) {
@@ -365,7 +372,7 @@ async fn authorize(
         user_id = user,
         email = html(&principal.email),
         tools = picker(&scopes, previous.as_deref()),
-        edit = if scopes.iter().any(|s| s == "flows:write") {
+        edit = if scopes.iter().any(|s| s == READ) && scopes.iter().any(|s| s == "flows:write") {
             ""
         } else {
             "disabled"
@@ -399,6 +406,7 @@ enum Decision {
 
 #[derive(Deserialize)]
 struct Consent {
+    renewal: Option<String>,
     csrf: String,
     tenant: Uuid,
     user: Uuid,
@@ -423,6 +431,10 @@ async fn consent(
     }
     let mut redirect = Url::parse(&input.redirect_uri).map_err(|_| StatusCode::BAD_REQUEST)?;
     if form.decision == Decision::Approve {
+        // A form opened before the upgrade promised only one hour of access.
+        if form.renewal.as_deref() != Some("30d") {
+            return Err(StatusCode::CONFLICT);
+        }
         let scopes = requested_scopes(&input, &principal)?;
         let tools: Vec<_> = available_tools(&scopes)
             .filter(|t| form.tools.contains_key(&t.name))
@@ -471,57 +483,119 @@ async fn consent(
 #[derive(Deserialize)]
 struct Exchange {
     grant_type: String,
-    code: String,
     client_id: Uuid,
-    redirect_uri: String,
-    resource: String,
-    code_verifier: String,
+    resource: Option<String>,
+    code: Option<String>,
+    redirect_uri: Option<String>,
+    code_verifier: Option<String>,
+    refresh_token: Option<String>,
+    scope: Option<String>,
 }
 
 async fn exchange(
     State(state): State<AppState>,
-    Form(input): Form<Exchange>,
+    form: Result<Form<Exchange>, axum::extract::rejection::FormRejection>,
 ) -> Result<Response, StatusCode> {
     let base = issuer(&state)?;
-    if input.grant_type != "authorization_code" {
-        return Ok(protocol_error(
-            StatusCode::BAD_REQUEST,
-            "unsupported_grant_type",
-        ));
-    }
-    if !valid_resource(base, &input.resource) {
-        return Ok(protocol_error(StatusCode::BAD_REQUEST, "invalid_target"));
-    }
-    if !(43..=128).contains(&input.code_verifier.len())
-        || !input
-            .code_verifier
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"-._~".contains(&c))
-        || input.code.len() != 64
-    {
-        return Ok(protocol_error(StatusCode::BAD_REQUEST, "invalid_grant"));
-    }
-    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(input.code_verifier.as_bytes()));
+    let bad = |error| protocol_error(StatusCode::BAD_REQUEST, error);
+    let Ok(Form(input)) = form else {
+        return Ok(bad("invalid_request"));
+    };
     let resource = resource(base).ok_or(StatusCode::NOT_FOUND)?;
+    if input
+        .resource
+        .as_deref()
+        .is_some_and(|url| !valid_resource(base, url))
+    {
+        return Ok(bad("invalid_target"));
+    }
     let secret = api_tokens::generate();
-    let Some(scopes) = wormation_db::team::AccessChannel::Mcp
-        .scope(mcp_oauth::exchange(
-            &state.pool,
-            Grant {
+    let refresh = format!("wmr_{}", new_token());
+    let tokens = TokenHashes {
+        access: &token_hash(&secret),
+        refresh: &token_hash(&refresh),
+    };
+    let channel = wormation_db::team::AccessChannel::Mcp;
+    let issued = match input.grant_type.as_str() {
+        "authorization_code" => {
+            let (Some(code), Some(redirect), Some(verifier), Some(_)) = (
+                input.code,
+                input.redirect_uri,
+                input.code_verifier,
+                input.resource,
+            ) else {
+                return Ok(bad("invalid_request"));
+            };
+            if !(43..=128).contains(&verifier.len())
+                || !verifier
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-._~".contains(&c))
+                || code.len() != 64
+            {
+                return Ok(bad("invalid_grant"));
+            }
+            let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+            let grant = Grant {
                 client: input.client_id,
-                redirect_uri: &input.redirect_uri,
+                redirect_uri: &redirect,
                 resource: resource.as_str(),
                 challenge: &challenge,
-            },
-            &token_hash(&input.code),
-            &token_hash(&secret),
-        ))
-        .await
-        .map_err(internal)?
-    else {
-        return Ok(protocol_error(StatusCode::BAD_REQUEST, "invalid_grant"));
+            };
+            let Some(issued) = channel
+                .scope(mcp_oauth::exchange(
+                    &state.pool,
+                    grant,
+                    &token_hash(&code),
+                    tokens,
+                ))
+                .await
+                .map_err(internal)?
+            else {
+                return Ok(bad("invalid_grant"));
+            };
+            issued
+        }
+        "refresh_token" => {
+            let Some(presented) = input.refresh_token else {
+                return Ok(bad("invalid_request"));
+            };
+            if !presented.starts_with("wmr_") || presented.len() != 68 {
+                return Ok(bad("invalid_grant"));
+            }
+            let scopes = input.scope.map(|scope| {
+                let mut names: Vec<_> = scope.split_ascii_whitespace().map(str::to_owned).collect();
+                names.sort_unstable();
+                names.dedup();
+                names
+            });
+            match channel
+                .scope(mcp_oauth::refresh(
+                    &state.pool,
+                    input.client_id,
+                    resource.as_str(),
+                    &token_hash(&presented),
+                    scopes.as_deref(),
+                    tokens,
+                ))
+                .await
+                .map_err(internal)?
+            {
+                Refresh::Issued(issued) => issued,
+                Refresh::InvalidGrant => return Ok(bad("invalid_grant")),
+                Refresh::InvalidScope => return Ok(bad("invalid_scope")),
+            }
+        }
+        _ => return Ok(bad("unsupported_grant_type")),
     };
-    Ok(([(header::CACHE_CONTROL, "no-store"), (header::PRAGMA, "no-cache")], Json(json!({
-        "access_token": secret, "token_type": "Bearer", "expires_in": 3600, "scope": scopes.join(" ")
-    }))).into_response())
+    Ok((
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::PRAGMA, "no-cache"),
+        ],
+        Json(json!({
+            "access_token": secret, "refresh_token": refresh, "token_type": "Bearer",
+            "expires_in": issued.expires_in, "scope": issued.scopes.join(" ")
+        })),
+    )
+        .into_response())
 }

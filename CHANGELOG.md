@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- MCP clients can renew one-hour OAuth access tokens automatically for 30 days
+  from approval. Reconnect once after upgrading to receive a rotating refresh
+  token. **Account → MCP connections** shows when the grant ends and lets you
+  restrict or revoke it between renewals.
+
+### Changed
+
+- **Inspect flows** and **Edit drafts** now include folder, tag, icon and
+  subflow lookups and mapping, document and log previews. **Edit drafts** also
+  allows draft tag changes. Select the preset again at consent to update a
+  saved selection. Existing grants keep their permissions.
+
 ## [0.56.0] - 2026-12-21
 
 ### Changed

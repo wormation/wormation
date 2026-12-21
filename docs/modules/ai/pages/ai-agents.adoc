@@ -188,8 +188,8 @@ current role and tenant policy on every request.
 [cols="1,2,2",options="header"]
 |===
 |Goal |Request |Choose at consent
-|Inspect flows |`flows:read` |*Inspect flows* for discovery, examples and validation.
-|Create and edit drafts |`flows:read flows:write` |*Edit drafts* adds `create_flow` and `patch_flow`. Publishing, activation and execution stay unchecked.
+|Inspect flows |`flows:read` |*Inspect flows* includes discovery, examples, validation, folder and tag lists, icon choices, direct subflows and previews of mappings, documents and logs using supplied samples.
+|Create and edit drafts |`flows:read flows:write` |*Edit drafts* adds `create_flow`, `patch_flow` and `update_flow_tags`. Publishing, activation, execution and directory changes stay unchecked.
 |Inspect runs |`runs:read` |Select only the history, trace and data tools you need. Retained data may be sensitive.
 |Test a draft |`flows:read flows:write runs:execute runs:read` |Choose *Edit drafts*, then enable `run_flow`, `get_run` and any required inspection tools.
 |Find credentials |`credentials:read` |Select `list_credentials` for names, IDs and types. Include `flows:read` to read the credential resource.
@@ -198,8 +198,16 @@ current role and tenant policy on every request.
 *Account → MCP connections* lists active grants. Select a connection,
 uncheck tools and save restrictions to block new calls immediately. Revoke
 the grant to stop all new calls. Refresh the client's tool list after a
-change. Access expires after one hour. Sign in again to renew access,
-add tools or switch tenants. Existing grants do not gain newly added tools.
+change. To add tools or switch tenants, authorize again. For the same client,
+account and tenant, the consent form remembers your last selection. Select
+a preset again to include its new tools and review the checkboxes before
+approving. Existing grants keep their tool selections.
+
+Access tokens last one hour. Clients that support refresh tokens can renew
+access automatically for 30 days from approval, including after a server
+restart. *Expires* shows the connection deadline. Reconnect once after
+upgrading from a version without renewal, and again when the connection
+expires. Clients without refresh support still need approval after one hour.
 
 [WARNING]
 ====

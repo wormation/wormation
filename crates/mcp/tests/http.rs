@@ -263,6 +263,172 @@ fn tool(name: &'static str, args: Value) -> CallToolRequestParams {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn oauth_refresh_lifecycle(pool: PgPool) {
+    use wormation_auth::token_hash;
+    use wormation_db::mcp_oauth::{self, Grant, Refresh, TokenHashes};
+
+    let owner = user(&pool, "default").await;
+    let tenant = owner.tenant_id;
+    let user = owner.user_id.unwrap();
+    let resource = "https://management.example/mcp";
+    let redirect = "http://127.0.0.1:8009/callback";
+    let client = mcp_oauth::register(&pool, "agent", &[redirect.into()])
+        .await
+        .unwrap()
+        .id;
+    // An older registration must remain valid for the new grant's full life.
+    sqlx::query("UPDATE mcp_oauth_clients SET expires_at=now()+interval '1 day' WHERE id=$1")
+        .bind(client)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let grant = || Grant {
+        client,
+        redirect_uri: redirect,
+        resource,
+        challenge: "challenge",
+    };
+    let scopes = ["flows:read".into()];
+    let tools = ["get_flow".into(), "list_flows".into()];
+    let issue = async |code: &[u8], refresh: &[u8]| {
+        mcp_oauth::authorize(&pool, grant(), code, tenant, user, &scopes, &tools)
+            .await
+            .unwrap();
+        let tokens = TokenHashes {
+            access: &token_hash(&api_tokens::generate()),
+            refresh,
+        };
+        let issued = mcp_oauth::exchange(&pool, grant(), code, tokens)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(issued.expires_in, 3600);
+    };
+    let first = token_hash("first");
+    issue(b"code", &first).await;
+    let connection = mcp_oauth::connections(&pool, tenant, user)
+        .await
+        .unwrap()
+        .remove(0);
+    let deadline = connection.expires_at;
+    assert!((719..=720).contains(&(deadline - chrono::Utc::now()).num_hours()));
+    assert!(mcp_oauth::client(&pool, client).await.unwrap().is_some());
+    sqlx::query("UPDATE api_tokens SET expires_at=now() WHERE tenant_id=$1 AND id=$2")
+        .bind(tenant)
+        .bind(connection.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    mcp_oauth::prune(&pool).await.unwrap();
+    assert!(
+        mcp_oauth::restrict(&pool, tenant, user, connection.id, &tools[..1])
+            .await
+            .unwrap()
+    );
+    let access = api_tokens::generate();
+    let second = token_hash("second");
+    let pair = TokenHashes {
+        access: &token_hash(&access),
+        refresh: &second,
+    };
+    for (id, url) in [
+        (Uuid::nil(), resource),
+        (client, "https://other.example/mcp"),
+    ] {
+        assert!(matches!(
+            mcp_oauth::refresh(&pool, id, url, &first, None, pair)
+                .await
+                .unwrap(),
+            Refresh::InvalidGrant
+        ));
+    }
+    let rotate = |old, new| mcp_oauth::refresh(&pool, client, resource, old, None, new);
+    assert!(matches!(
+        rotate(&first, pair).await.unwrap(),
+        Refresh::Issued(_)
+    ));
+    let renewed = api_tokens::authenticate_for(&pool, &access, Some(resource))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(renewed.tools.as_deref(), Some(&tools[..1]));
+    let same = mcp_oauth::connections(&pool, tenant, user)
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!((same.id, same.expires_at), (connection.id, deadline));
+
+    // Racing replicas can issue only once. Reuse invalidates the winner too.
+    let third = TokenHashes {
+        access: b"access3",
+        refresh: b"refresh3",
+    };
+    let fourth = TokenHashes {
+        access: b"access4",
+        refresh: b"refresh4",
+    };
+    let (a, b) = tokio::join!(rotate(&second, third), rotate(&second, fourth));
+    assert!(matches!(
+        (a.unwrap(), b.unwrap()),
+        (Refresh::Issued(_), Refresh::InvalidGrant) | (Refresh::InvalidGrant, Refresh::Issued(_))
+    ));
+    assert!(
+        mcp_oauth::connections(&pool, tenant, user)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    for consumed in [third.refresh, fourth.refresh] {
+        assert!(matches!(
+            rotate(consumed, pair).await.unwrap(),
+            Refresh::InvalidGrant
+        ));
+    }
+
+    issue(b"short", &first).await;
+    sqlx::query(
+        "UPDATE api_tokens SET expires_at=now(), mcp_refresh_until=now()+interval '5 minutes'
+                 WHERE tenant_id=$1 AND user_id=$2",
+    )
+    .bind(tenant)
+    .bind(user)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let Refresh::Issued(last) = rotate(&first, pair).await.unwrap() else {
+        panic!("refresh before deadline")
+    };
+    assert!((1..=300).contains(&last.expires_in));
+    sqlx::query("UPDATE api_tokens SET expires_at=now(), mcp_refresh_until=now() WHERE tenant_id=$1 AND user_id=$2")
+        .bind(tenant).bind(user).execute(&pool).await.unwrap();
+    assert!(matches!(
+        rotate(&second, third).await.unwrap(),
+        Refresh::InvalidGrant
+    ));
+    mcp_oauth::prune(&pool).await.unwrap();
+    let retained: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM mcp_consumed_refresh_tokens WHERE tenant_id=$1")
+            .bind(tenant)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(retained, 0);
+
+    issue(b"removed", &first).await;
+    sqlx::query("DELETE FROM memberships WHERE tenant_id=$1 AND user_id=$2")
+        .bind(tenant)
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        rotate(&first, pair).await.unwrap(),
+        Refresh::InvalidGrant
+    ));
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn oauth_management(pool: PgPool) {
     use wormation_auth::token_hash;
     use wormation_db::mcp_oauth::{self, Grant};
@@ -317,7 +483,10 @@ async fn oauth_management(pool: PgPool) {
         };
         let code = token_hash(name);
         let secret = api_tokens::generate();
-        let hash = token_hash(&secret);
+        let hashes = mcp_oauth::TokenHashes {
+            access: &token_hash(&secret),
+            refresh: &token_hash(&wormation_auth::new_token()),
+        };
         mcp_oauth::authorize(&pool, grant(), &code, tenant, user, &scopes, &tools)
             .await
             .unwrap();
@@ -329,20 +498,20 @@ async fn oauth_management(pool: PgPool) {
                     ..grant()
                 },
                 &code,
-                &hash
+                hashes
             )
             .await
             .unwrap()
             .is_none()
         );
         assert!(
-            mcp_oauth::exchange(&pool, grant(), &code, &hash)
+            mcp_oauth::exchange(&pool, grant(), &code, hashes)
                 .await
                 .unwrap()
                 .is_some()
         );
         assert!(
-            mcp_oauth::exchange(&pool, grant(), &code, &hash)
+            mcp_oauth::exchange(&pool, grant(), &code, hashes)
                 .await
                 .unwrap()
                 .is_none()

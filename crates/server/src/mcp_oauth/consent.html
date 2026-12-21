@@ -23,12 +23,16 @@
     </dl>
     <h2>Requested permissions</h2>
     <ul>{permissions}</ul>
-    <p>Access expires in one hour. Restrict or revoke it in <strong>Account → MCP connections</strong>.</p>
+    <p>This client can renew its one-hour access tokens for 30 days from approval.
+      Restrict or revoke access at any time in <strong>Account → MCP connections</strong>.</p>
     <form method="post">
+      <input type="hidden" name="renewal" value="30d">
       <input type="hidden" name="user" value="{user_id}">
       <input type="hidden" name="csrf" value="{csrf}">
       <input type="hidden" name="tenant" value="{tenant_id}">
       <h2>Allowed tools</h2>
+      <p>Inspect flows includes lookups and previews. Edit drafts also allows creating flows, editing graphs and changing draft tags.</p>
+      <p>Choose a preset to replace the current selection. Edit drafts requires both flows:read and flows:write.</p>
       <p>Each selected tool includes all its actions within the requested permissions. Review tools that run flows or change production.</p>
       <div class="actions">
         <button type="button" id="inspect">Inspect flows</button>
