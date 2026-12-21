@@ -170,6 +170,8 @@ Expected JSON output:
 Try omitting `--config`: both greetings should start with `Hello`.
 The local test feeds `--items` into `main` and runs without HTTP grants or credentials.
 It checks the guest's behavior; use the flow editor to check the editor fields and installation.
+See xref:development:sdk.adoc#plugin-execution[how the worker loads and runs the plugin]
+to trace the same guest calls in a deployed flow.
 
 == 4. Package the component for a tenant
 

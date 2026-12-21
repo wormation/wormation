@@ -184,7 +184,87 @@ The host links no WASI services. The Rust target avoids WASI imports; the JavaSc
 and Python build commands use `--disable all` and `--stub-wasi` respectively.
 Test the component before packaging with `wormation-server plugin test plugin.wasm --items items.json`.
 Pass `--config config.json` for node settings and `--kind <kind>` if the component exports multiple nodes.
-The local test feeds items into `main` and runs without HTTP grants or credentials.
+The local test feeds items into `main` and runs without a worker, HTTP grants or credentials.
+If the guest suspends, the CLI prints `resumeAt` and exits.
+
+[#plugin-execution]
+== How Wormation loads and runs a plugin
+
+The worker runs the node inside its *plugin host*. The WebAssembly component is
+the *guest*. In Rust, `guest::export!` exposes the three methods of the `Guest`
+trait. The host calls those methods directly, so the plugin needs no `fn main()`.
+
+The diagram follows an installed tenant package using `wormation:node@0.2.0`.
+For the xref:tutorials:plugin-tutorial.adoc[Greet a person] node, follow *Fixed ports*
+and *Output* and skip both optional host calls. The node adds `greeting` to each
+item and returns `guest::main(items)`, the SDK shortcut for output on `main`.
+
+.A worker caches the compiled component and creates a fresh guest for each execution
+[mermaid]
+----
+sequenceDiagram
+  autonumber
+  box Wormation worker
+    participant W as Run executor
+    participant H as Plugin host
+    participant G as WASM guest
+  end
+
+  W->>H: Resolve installed kinds
+  opt Component missing from cache
+    H-->>W: Compilation pending
+    Note over W,G: The worker releases the run while the host compiles the component.
+    H->>G: descriptors()
+    G-->>H: Kinds, forms and ports
+    W->>H: Retry after compilation
+  end
+  H-->>W: Node registry ready
+
+  W->>H: Run with config and items
+  Note over H,G: Create a fresh guest instance
+  alt Fixed ports
+    Note over H,G: Use the descriptor's output names
+  else Dynamic ports
+    H->>G: output_ports(kind, config)
+    G-->>H: Port names
+  end
+
+  H->>G: execute(kind, ctx)
+  opt Guest logs a message
+    G->>H: host::log(level, message)
+  end
+  opt Guest requests HTTP
+    G->>H: host::http_fetch(request)
+    H-->>G: HTTP response or error
+  end
+
+  alt Output
+    G-->>H: NodeResult::Output
+    H-->>W: Validated items by port
+  else Suspend
+    G-->>H: NodeResult::Suspend(until)
+    H-->>W: Parsed RFC 3339 deadline
+    W->>H: Run again when due
+    Note over H,G: Resolve ports on a fresh instance
+    H->>G: execute(kind, ctx)<br/>ctx.resumed = true
+  else Guest error
+    G-->>H: NodeError::Config or<br/>NodeError::Execution
+    H-->>W: Node error
+  end
+----
+
+* *Discovery:* The host calls `descriptors` on a separate instance and validates
+  the result before caching the compiled component. A worker can retry the
+  registry lookup several times while compilation is in progress.
+* *Dynamic ports:* The host can also call `output_ports` during flow validation.
+  Keep it deterministic. Only `execute` can use HTTP, subject to the package's
+  xref:marketplace:plugins.adoc#limits-and-capabilities[grants and request limits].
+* *Output:* The host checks the byte limit and accepts one JSON array of objects
+  per returned port. It rejects duplicate or undeclared ports. The worker saves
+  the validated items for downstream nodes.
+* *Suspension:* Any worker can claim the run when the deadline arrives. Guest
+  memory does not survive the wait. When `ctx.resumed` is true, return output
+  or an error. The worker treats a second suspension as a node error.
 
 [#runtime-plugin-forms]
 == Configure a node without rebuilding the editor
