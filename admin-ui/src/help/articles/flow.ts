@@ -762,6 +762,8 @@ export default {
       id: 'http-response',
       steps: [
         'Add HTTP Request, enter the URL and choose Execute. Open Output. In v2 a JSON object such as {"value":125} gives you one row. Read the measurement in the next step with {{ $json.value }}.',
+        'Under Query parameters or Headers, add a row. Choose Plain or Expression separately for Name and Value. Drag a field from Input or focus a cell and press Enter on the input field. For example, X-Region-{{ $json.region }} with order-{{ $json.id }} sends X-Region-EU: order-42 for region EU and id 42.',
+        'Use Preview with to select a sample and expand a cell expression to check it without sending a request. Cells run per item. Expression above the list returns the entire array from the first input item. Its strings stay literal. Choose Plain above the list to restore your saved rows.',
         'A top-level array of ten records gives you ten rows. An empty array gives you none. Follow next page links also returns individual records. Use Split Out for an array inside a field, such as results.',
         'Select Raw data (full response) to keep status, headers and body together in one row per request. Read the same measurement with {{ $json.body.value }}. Binary downloads always keep their metadata and file reference.',
         'Existing HTTP Request nodes keep the full response. Choose Preview upgrade to switch a draft to v2. Check field mappings and remove any redundant Split Out step before publishing.',

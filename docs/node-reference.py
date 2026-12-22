@@ -63,7 +63,14 @@ details = {
     'core.log': 'Version 3 counts matches and shows up to ten examples in xref:development:editor-tools.adoc#_watch_log_nodes[Debug → Logs]. Messages follow output retention. Version 1 writes items to worker debug logs. Version 2 only writes items when enabled. Upgrading a draft to v3 removes that option.',
     'core.deduplicate': 'Across-run keys are scoped by node, generation and execution mode. See xref:nodes:nodes.adoc#_remove_duplicates_across_runs[expiry, quotas and Clear data].',
     'core.note': 'Canvas annotation only. The worker does not execute this node.',
-    'core.http': 'Behavior v2 returns the parsed body directly. Top-level JSON arrays and paginated collections produce one item per element. Enable *Raw data (full response)* to keep `status`, `headers` and `body` together, as in v1. Binary downloads always include metadata.',
+    'core.http': (
+        'Behavior v2 returns the parsed body directly. Top-level JSON arrays and paginated collections produce one item per element. Enable *Raw data (full response)* to keep `status`, `headers` and `body` together, as in v1. Binary downloads always include metadata.\n\n'
+        'In *Query parameters* and *Headers*, choose *Plain* or *Expression* independently for each name and value. '
+        'For example, `X-Region-{{ $json.region }}` with `order-{{ $json.id }}` sends `X-Region-EU: order-42` for an item with region `EU` and ID `42`. '
+        'Use *Preview with* to select a sample when several items are available, then expand the expression to check it without sending a request.\n\n'
+        'Cells evaluate for each input item. *Expression* above the list evaluates once using the first item and returns an ordered array of `{name, value}` pairs. '
+        'Strings in that array stay literal. Select *Plain* above the list to restore the saved rows.'
+    ),
     'ai.classify': 'Each configured category adds an output; unmatched items go to other.',
     'ai.extract': 'Supply an object schema and check the returned fields. See xref:tutorials:extract.adoc[] for a failure check.',
     'trigger.webhook': 'Behavior v2 splits a JSON array body into ordered items. Read each order with `$json.body.id`, or enable *Use raw data* and read `$json.id`. Legacy and v1 nodes keep one request item. See xref:nodes:triggers.adoc#_webhook[authentication and response limits] and xref:tutorials:echo.adoc[].',

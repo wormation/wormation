@@ -337,8 +337,16 @@ impl Node for HttpRequest {
                 "authMode",
                 &["credential"],
             ),
-            schema::field("query", "Query parameters", "keyValue"),
-            schema::field("headers", "Headers", "keyValue"),
+            schema::with(
+                schema::field("query", "Query parameters", "keyValue"),
+                "templateKeyValues",
+                json!(true),
+            ),
+            schema::with(
+                schema::field("headers", "Headers", "keyValue"),
+                "templateKeyValues",
+                json!(true),
+            ),
             schema::select(
                 "bodyType",
                 "Body",
@@ -1369,6 +1377,123 @@ mod tests {
         let items = port(out, "main");
         assert_eq!(items[1]["status"], 200);
         assert_eq!(items[1]["body"], json!({ "id": 2, "name": "user2" }));
+    }
+
+    #[tokio::test]
+    async fn pair_templates_render_per_item_and_array_results_stay_literal() {
+        let app = Router::new().route(
+            "/",
+            get(
+                |uri: axum::http::Uri, headers: axum::http::HeaderMap| async move {
+                    axum::Json(json!({
+                        "query": uri.query(),
+                        "static": headers["x-static"].to_str().unwrap(),
+                        "eu": headers.get("x-region-eu").map(|v| v.to_str().unwrap()),
+                        "us": headers.get("x-region-us").map(|v| v.to_str().unwrap()),
+                    }))
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let inputs = vec![
+            json!({"filter":"city","term":"A&B","region":"EU","id":42}),
+            json!({"filter":"country","term":"DE","region":"US","id":7}),
+        ];
+        let cfg = json!({
+            "url":url,
+            "query":[{"name":"{{ $json.filter }}","value":"{{ $json.term }}"},
+                {"name":"tag","value":"one"},{"name":"tag","value":""},{"name":" ","value":"ignored"}],
+            "headers":[{"name":"X-Region-{{ $json.region }}","value":"order-{{ $json.id }}"},
+                {"name":"X-Static","value":"always"}]
+        });
+        for http in [node(), node().v2()] {
+            let descriptor = crate::parameters::describe(http.descriptor());
+            let fields = descriptor.config_schema["fields"].as_array().unwrap();
+            for name in ["query", "headers", "bodyFields"] {
+                let field = fields.iter().find(|f| f["name"] == name).unwrap();
+                assert_eq!(field["templateKeyValues"] == true, name != "bodyFields");
+                assert_eq!(field["runtimeType"], "array");
+            }
+            let out = port(http.execute(ctx(&cfg, inputs.clone())).await.unwrap(), MAIN);
+            let rows: Vec<_> = out
+                .iter()
+                .map(|row| row.get("body").unwrap_or(row))
+                .collect();
+            assert_eq!(rows[0]["query"], "city=A%26B&tag=one&tag=");
+            assert_eq!(rows[0]["eu"], "order-42");
+            assert_eq!(rows[1]["query"], "country=DE&tag=one&tag=");
+            assert_eq!(rows[1]["us"], "order-7");
+            assert!(rows.iter().all(|row| row["static"] == "always"));
+        }
+
+        let mut bound = cfg;
+        bound["$expressions"] = json!({"query":"{{ $json.q }}","headers":"{{ $json.h }}"});
+        let input = json!({"q":[{"name":"q","value":"{{ $json.id }}"}],
+            "h":[{"name":"X-Static","value":"{{ $json.id }}"}],"id":42});
+        let out =
+            crate::execute_with_parameters(&node().v2(), ctx(&bound, vec![input, json!({"id":7})]))
+                .await
+                .unwrap();
+        let rows = port(out, MAIN);
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert_eq!(row["static"], "{{ $json.id }}");
+            assert_eq!(row["query"], "q=%7B%7B+%24json.id+%7D%7D");
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_pair_templates_and_credential_collisions_fail_before_dispatch() {
+        use wormation_credentials::SecretFields;
+        let http = node();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let item = json!({"name":"token","invalid":"bad name","value":"a\nb"});
+        let scope = Scope::bare("test", &Value::Null);
+        let scope = scope.item(&item, std::slice::from_ref(&item), 0);
+        let build = |pairs: Value| {
+            let cfg: Config = serde_json::from_value(json!({"url":url, "headers":pairs,
+                "query":[{"name":"{{ $json.name }}","value":"q"}]}))
+            .unwrap();
+            http.build_request(
+                &cfg,
+                reqwest::Method::GET,
+                Duration::from_secs(1),
+                &scope,
+                true,
+            )
+        };
+        for header in [
+            json!({"name":"X-Test","value":"{{ $json."}),
+            json!({"name":"{{ $json.invalid }}","value":"ok"}),
+            json!({"name":"X-Test","value":"{{ $json.value }}"}),
+        ] {
+            assert!(build(json!([header])).is_err());
+        }
+        let credential = Resolved {
+            kind: "httpQueryKey".into(),
+            public: [
+                ("origin".into(), url.clone()),
+                ("parameter".into(), "token".into()),
+            ]
+            .into(),
+            secrets: SecretFields::from_strings(
+                [("value".into(), "private-fixture".into())].into(),
+            ),
+        };
+        let cfg = serde_json::from_value(json!({"url":url})).unwrap();
+        let err = http
+            .send(&cfg, build(json!([])).unwrap(), Some(&credential))
+            .await
+            .unwrap_err();
+        assert_eq!(err, "credential query parameter is already present");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), listener.accept())
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

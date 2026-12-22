@@ -260,6 +260,7 @@ function drop(event: DragEvent) {
           :id="inputId"
           :aria-label="label"
           :placeholder="placeholder"
+          :disabled="readonly"
           :model-value="plainText"
           class="h-8"
           @update:model-value="plain"

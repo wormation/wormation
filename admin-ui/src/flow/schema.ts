@@ -55,6 +55,7 @@ export type Field = {
   widget?: 'timezone' | 'checkbox'
   clearable?: boolean
   expression?: boolean
+  templateKeyValues?: boolean
   mapArrayPath?: boolean
   runtimeType?: RuntimeParameterType
   options?: Choice[]

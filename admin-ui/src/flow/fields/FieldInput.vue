@@ -13,9 +13,10 @@ import AssignmentsField from './AssignmentsField.vue'
 import ConditionsField from './ConditionsField.vue'
 import FakerFields from './FakerFields.vue'
 import KeyValueField from './KeyValueField.vue'
+import TemplateKeyValueField from './TemplateKeyValueField.vue'
 import RulesField from './RulesField.vue'
 
-const props = defineProps<{ field: Field; inputId: string; nodeId: string; runId?: string; readonly?: boolean; inheritTimezone?: boolean; control?: AriaAttributes }>()
+const props = defineProps<{ field: Field; inputId: string; nodeId: string; runId?: string; readonly?: boolean; inheritTimezone?: boolean; control?: AriaAttributes; templateKeyValues?: boolean }>()
 const timezone = useEditorTimezone()
 // Field values are untyped JSON; each widget narrows what it accepts.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -105,6 +106,16 @@ function setTimezone(value: string) {
     :disabled="readonly"
     :placeholder="field.placeholder"
     :options="field.options ?? []"
+  />
+  <TemplateKeyValueField
+    v-else-if="field.type === 'keyValue' && templateKeyValues"
+    v-model="model"
+    :input-id="inputId"
+    :node-id="nodeId"
+    :run-id="runId"
+    :readonly="readonly"
+    :control="control"
+    :label="field.label"
   />
   <KeyValueField
     v-else-if="field.type === 'keyValue'"

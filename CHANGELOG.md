@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- **HTTP Request** lets you map and preview each query parameter or header
+  name and value independently. Whole-list expressions remain available.
+
 ### Fixed
 
 - **Find models** searches the full Opper catalogue allowed by the selected

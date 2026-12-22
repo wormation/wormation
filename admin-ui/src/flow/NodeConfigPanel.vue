@@ -721,6 +721,7 @@ function applyExpanded() {
               />
               <FieldInput
                 v-else
+                :template-key-values="nodeType?.type === 'core.http' && field.templateKeyValues && ['query', 'headers'].includes(field.name)"
                 :control="control"
                 :inherit-timezone="nodeType?.type === 'core.dateTime'"
                 :field="field"

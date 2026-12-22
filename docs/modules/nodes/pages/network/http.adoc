@@ -12,6 +12,10 @@ Configurable method, URL, query, headers, body, and timeout; optional saved cred
 
 Behavior v2 returns the parsed body directly. Top-level JSON arrays and paginated collections produce one item per element. Enable *Raw data (full response)* to keep `status`, `headers` and `body` together, as in v1. Binary downloads always include metadata.
 
+In *Query parameters* and *Headers*, choose *Plain* or *Expression* independently for each name and value. For example, `X-Region-{{ $json.region }}` with `order-{{ $json.id }}` sends `X-Region-EU: order-42` for an item with region `EU` and ID `42`. Use *Preview with* to select a sample when several items are available, then expand the expression to check it without sending a request.
+
+Cells evaluate for each input item. *Expression* above the list evaluates once using the first item and returns an ordered array of `{name, value}` pairs. Strings in that array stay literal. Select *Plain* above the list to restore the saved rows.
+
 == Options
 
 [cols="2,2,2,3",options="header"]
