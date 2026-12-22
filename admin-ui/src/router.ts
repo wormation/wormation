@@ -1,6 +1,6 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, isNavigationFailure, NavigationFailureType } from 'vue-router'
 
-import { onSessionExpired, onTenantSelectionRequired, safeDestination } from './api/session'
+import { csrfToken, onSessionExpired, onTenantSelectionRequired, safeDestination } from './api/session'
 import { guideDestination, guideIsPublic, type GuideTopicId } from './help/topics'
 import { adminSettingsPath, adminSettingsSections, visibleAdminSettings } from './lib/navigation'
 import { setPageTitle } from './lib/pageTitle'
@@ -78,7 +78,11 @@ function isPublicRoute(to: Pick<typeof router.currentRoute.value, 'name' | 'meta
 // Only public routes and public guide topics can be opened without a session.
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
-  await auth.restore()
+  if (!await auth.restore() && !isPublicRoute(to)) {
+    // Retry once, so a brief outage or a request cancelled by leaving the page shows no error.
+    await new Promise((resolve) => { setTimeout(resolve, 1000) })
+    if (!await auth.restore()) return false
+  }
   if (auth.needsTenantSelection && !to.meta.requiresAuthOnly && to.name !== 'guide'
     && (to.name === 'login' || !isPublicRoute(to))) {
     return { name: 'select-tenant', query: { redirect: safeDestination(to.name === 'login' ? to.query.redirect : to.fullPath) } }
@@ -96,7 +100,14 @@ router.beforeEach(async (to) => {
 })
 
 router.afterEach((to, _, failure) => {
-  if (!failure) setPageTitle(to.meta.title)
+  const auth = useAuthStore()
+  if (!failure) {
+    auth.unverifiedPath = undefined
+    setPageTitle(to.meta.title)
+  } else if (isNavigationFailure(failure, NavigationFailureType.aborted)
+    && !auth.loggedIn && csrfToken() && !isPublicRoute(to)) {
+    auth.unverifiedPath = to.fullPath
+  }
 })
 
 onTenantSelectionRequired(() => {

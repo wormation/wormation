@@ -13,6 +13,8 @@ export const useAuthStore = defineStore('auth', () => {
   const switchingTenant = ref<string>()
   const tenantContextStale = ref(false)
   const tenantNavigationApproved = ref(false)
+  /** The page that could not open because the session check failed without a verdict. */
+  const unverifiedPath = ref<string>()
   const edits = new Set<{ dirty: () => boolean; confirmLeave: () => boolean }>()
   const changes = typeof window.BroadcastChannel === 'function' ? new BroadcastChannel('wormation-tenant') : undefined
   const activeTenant = computed(() => tenants.value.find(({ id }) => id === user.value?.tenantId))
@@ -60,13 +62,17 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = res.user
   }
 
-  /** Loads the current user once per page load; clears an expired session. */
-  async function restore() {
-    if (!csrfToken() || user.value) return
+  /**
+   * Loads the current user once per page load. The API client clears a session the server rejects.
+   * Returns false if the check failed for another reason, such as a cancelled request, and keeps the session.
+   */
+  async function restore(): Promise<boolean> {
+    if (!csrfToken() || user.value) return true
     try {
       user.value = (await authClient.getCurrentUser({})).user
+      return true
     } catch {
-      clear()
+      return !csrfToken()
     }
   }
 
@@ -103,11 +109,12 @@ export const useAuthStore = defineStore('auth', () => {
     switchingTenant.value = undefined
     tenantContextStale.value = false
     tenantNavigationApproved.value = false
+    unverifiedPath.value = undefined
   }
 
   return {
     user, tenants, loadingTenants, activeTenant, loggedIn, needsTenantSelection, installationAdmin, administrator, editor, operator,
     switchingTenant, switchTenant, login, restore, logout, clear,
-    tenantContextStale, tenantNavigationApproved, registerTenantLeave, hasTenantEdits, reloadTenant,
+    tenantContextStale, tenantNavigationApproved, unverifiedPath, registerTenantLeave, hasTenantEdits, reloadTenant,
   }
 })

@@ -59,6 +59,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Leaving or reloading a page while it checks your session no longer signs you out.
+  If the server cannot be reached, you stay signed in and can select **Try again**.
+
 - **Execute Flow** now shows the saved sub-flow’s name after reloading the
   editor. Previously, the selector could keep showing “Unavailable sub-flow”.
 

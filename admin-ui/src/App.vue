@@ -6,6 +6,7 @@ import { useRoute } from 'vue-router'
 import AppHeader from '@/components/AppHeader.vue'
 import ConfirmHost from '@/components/ConfirmHost.vue'
 import NotificationHost from '@/components/NotificationHost.vue'
+import SessionCheckFailed from '@/components/SessionCheckFailed.vue'
 import { Button } from '@/components/ui/button'
 import { provideAppAssistant } from '@/composables/useAppAssistant'
 import { guideDestination } from '@/help/topics'
@@ -73,7 +74,11 @@ watch(() => auth.tenantContextStale, (stale) => {
       class="min-h-0 flex-1"
       :inert="auth.tenantContextStale"
     >
-      <RouterView />
+      <SessionCheckFailed
+        v-if="auth.unverifiedPath"
+        :path="auth.unverifiedPath"
+      />
+      <RouterView v-else />
     </main>
     <NotificationHost />
     <ConfirmHost />
