@@ -22,50 +22,68 @@ export const useUpdatesStore = defineStore('updates', () => {
     return { count, urgent, warning, label }
   })
 
-  let pending: AbortController | undefined
-  async function load(manual: boolean) {
-    if (!session.value || busy.value || (manual && status.value?.state === UpdateCheckState.DISABLED)) return
-    const controller = new AbortController()
-    pending = controller
-    busy.value = true
-    const options = { signal: controller.signal, timeoutMs: 15000 }
-    try {
-      const result = manual
-        ? await systemClient.checkForUpdates({}, options)
-        : await systemClient.getUpdateStatus({}, options)
-      if (!controller.signal.aborted) {
-        status.value = result
-        failed.value = false
-      }
-    } catch {
-      if (!controller.signal.aborted) failed.value = true
-    } finally {
-      if (!controller.signal.aborted) busy.value = false
-    }
-  }
-
+  let manualCheck: (() => Promise<void>) | undefined
   watch(session, (user, _, cleanup) => {
     if (!user) return
-    void load(false)
-    let due = false
-    function refresh() {
-      if (due && !document.hidden) {
-        due = false
-        void load(false)
+    const controller = new AbortController()
+    const { signal } = controller
+    let lastRead = -Infinity
+    let due = true
+    let retry = 0
+    let retryTimer: number | undefined
+
+    async function load(manual: boolean) {
+      if (signal.aborted || busy.value || (manual && status.value?.state === UpdateCheckState.DISABLED)) return
+      due = false
+      lastRead = Date.now()
+      busy.value = true
+      const options = { signal, timeoutMs: manual ? 65000 : 15000 }
+      try {
+        const result = manual
+          ? await systemClient.checkForUpdates({}, options)
+          : await systemClient.getUpdateStatus({}, options)
+        if (signal.aborted) return
+        status.value = result
+        failed.value = false
+        window.clearTimeout(retryTimer)
+        if (result.state === UpdateCheckState.PENDING) {
+          const delay = [10000, 30000, 60000][retry]
+          if (delay !== undefined) {
+            retry++
+            retryTimer = window.setTimeout(schedule, delay)
+          }
+        } else retry = 0
+      } catch {
+        if (!signal.aborted) failed.value = true
+      } finally {
+        if (!signal.aborted) {
+          busy.value = false
+          if (due && !document.hidden) void load(false)
+        }
       }
     }
-    const timer = window.setInterval(() => {
+    function schedule() {
       due = true
-      refresh()
-    }, 30 * 60 * 1000)
-    document.addEventListener('visibilitychange', refresh)
+      if (!document.hidden) void load(false)
+    }
+    function resume() {
+      if (!document.hidden && (due || Date.now() - lastRead >= 30000)) schedule()
+    }
+    manualCheck = () => load(true)
+    const timer = window.setInterval(schedule, 300000)
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('focus', resume)
+    resume()
     cleanup(() => {
-      pending?.abort()
+      controller.abort()
+      manualCheck = undefined
       window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', refresh)
+      window.clearTimeout(retryTimer)
+      document.removeEventListener('visibilitychange', resume)
+      window.removeEventListener('focus', resume)
       status.value = undefined
       busy.value = failed.value = false
     })
   }, { immediate: true, flush: 'sync' })
-  return { status, indicator, busy, failed, checkNow: () => load(true) }
+  return { status, indicator, busy, failed, checkNow: () => manualCheck?.() }
 })

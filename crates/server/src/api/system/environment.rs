@@ -71,6 +71,7 @@ const VARIABLES: &[(&str, &[(&str, Exposure)])] = &[
             ("WORMATION_PLUGIN_SIGNING_KEY", Plain), // Trusted Ed25519 public key.
             ("WORMATION_PUBLIC_BASE_URL", Endpoint),
             ("WORMATION_UPDATE_CHECK_URL", Endpoint),
+            ("WORMATION_UPDATE_RELEASES_URL", Endpoint),
             ("WORMATION_UPDATE_CHECK_ENABLED", Plain),
             ("WORMATION_UPDATE_CHECK_INTERVAL_SECS", Plain),
             ("WORMATION_PUBLISH_ADMIN_ONLY", Plain),
@@ -235,6 +236,7 @@ mod tests {
                 "WORMATION_OIDC_ISSUER" => "https://id.example.test/realms/main",
                 "WORMATION_PUBLIC_BASE_URL" => "https://user:password@example.test",
                 "WORMATION_UPDATE_CHECK_URL" => "https://mirror.test/file?key=private",
+                "WORMATION_UPDATE_RELEASES_URL" => "https://mirror.test/releases?key=private",
                 "OTEL_EXPORTER_OTLP_ENDPOINT" => "https://collector.example.test?key=trace-token",
                 "WORMATION_API_UPSTREAM" => "user:password@server:8080",
                 "WORMATION_WORKER_CONCURRENCY" => "8",
@@ -265,6 +267,7 @@ mod tests {
             "OTEL_EXPORTER_OTLP_HEADERS",
             "WORMATION_PUBLIC_BASE_URL",
             "WORMATION_UPDATE_CHECK_URL",
+            "WORMATION_UPDATE_RELEASES_URL",
             "OTEL_EXPORTER_OTLP_ENDPOINT",
             "WORMATION_API_UPSTREAM",
         ] {

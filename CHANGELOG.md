@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Fixed
+
+- The admin toolbar counts published server releases only and refreshes automatically.
+  Update checks now run hourly by default and also need access to `api.github.com`.
+  If you mirror the changelog, set `WORMATION_UPDATE_RELEASES_URL` to your release
+  list mirror before upgrading all server replicas.
+
 ## [0.58.0] - 2026-12-22
 
 ### Added

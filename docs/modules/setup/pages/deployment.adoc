@@ -29,18 +29,36 @@ During rolling upgrades, different replicas can report different builds.
 
 == Automatic update checks
 
-By default the server reads `https://raw.githubusercontent.com/wormation/wormation/main/CHANGELOG.md`
-every six hours without sending the installed version or tenant information.
+The server checks `https://api.github.com/repos/wormation/wormation/releases?per_page=100`
+for published releases after image verification. It reads notes, security fixes and
+withdrawals from `https://raw.githubusercontent.com/wormation/wormation/main/CHANGELOG.md`.
+A tag or changelog entry alone cannot trigger a notification. A published version
+can appear before its notes. Compare links require two confirmed release tags.
+Neither request sends the installed version, credentials or tenant information.
+
+The server checks whether a refresh is due shortly after startup and every five minutes.
+`WORMATION_UPDATE_CHECK_INTERVAL_SECS` defaults to `3600` (one hour) and is limited
+to 300–604800 seconds. Visible admin tabs read cached status every five minutes
+and on return after 30 seconds. The toolbar counts only server updates.
+
 Set `WORMATION_UPDATE_CHECK_ENABLED=false` on every server for air-gapped installations.
-Alternatively set `WORMATION_UPDATE_CHECK_URL` to a trusted HTTPS mirror of the same
-Keep a Changelog file (UTF-8, at most 2 MiB, no embedded credentials).
-Plain HTTP is supported but unencrypted. Use the same configuration on all replicas.
-`WORMATION_UPDATE_CHECK_INTERVAL_SECS` defaults to `21600` and is limited to 300–604800 seconds.
-Restart the servers after changing these settings.
+For a private mirror, set both URLs before upgrading:
+
+* `WORMATION_UPDATE_CHECK_URL`: the UTF-8 Keep a Changelog file.
+* `WORMATION_UPDATE_RELEASES_URL`: a GitHub-compatible JSON array of releases,
+  for example `[{"tag_name":"v0.57.0","draft":false,"prerelease":false,"published_at":"2026-12-21T12:00:00Z"}]`.
+  Use same-origin `Link: <...>; rel="next"` pagination (at most ten pages).
+
+Use trusted HTTPS URLs without embedded credentials. Plain HTTP is unencrypted.
+Responses are limited to 2 MiB each. A custom changelog without a release URL
+disables network access for checks and reports a configuration error.
+Restart all replicas with matching settings. Older servers can still advertise
+unpublished entries until replaced. Their cached results are ignored by new servers.
 
 Replicas share the last valid snapshot in PostgreSQL. *Check now* on *System overview*
 or *Changelog* reuses checks made in the last 30 seconds. A failed refresh leaves
-the previous results visible with a warning. Stable builds skip prereleases.
+the previous results for the same sources visible with a warning. Rate limits
+also apply to manual checks. Stable builds skip prereleases.
 Withdrawn releases are excluded from the count. The server never installs updates.
 
 Run `wormation-server --verify-changelog` without a database to check for a matching

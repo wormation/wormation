@@ -47,6 +47,7 @@ export default defineConfig({
         ] : []),
         `WORMATION_LISTEN=${new URL(api).host}`,
         `WORMATION_UPDATE_CHECK_URL=${fixture}/CHANGELOG.md`,
+        `WORMATION_UPDATE_RELEASES_URL=${fixture}/releases`,
         `WORMATION_PUBLIC_BASE_URL=${process.env.E2E_MCP_OAUTH ? app : api}`,
         ...(process.env.E2E_FIRST_ADMIN ? ['WORMATION_ALLOW_FIRST_ADMIN_SETUP=true'] : [
           'WORMATION_BOOTSTRAP_ADMIN_EMAIL=smoke@example.test',
@@ -79,6 +80,7 @@ export default defineConfig({
               'exec env -i "PATH=$PATH" "HOME=$HOME" "DATABASE_URL=$E2E_DATABASE_URL"',
               'WORMATION_LISTEN=127.0.0.1:18383',
               `WORMATION_UPDATE_CHECK_URL=${fixture}/CHANGELOG.md`,
+              `WORMATION_UPDATE_RELEASES_URL=${fixture}/releases`,
               `WORMATION_PUBLIC_BASE_URL=${api}`,
               ...(process.env.E2E_OIDC_DEPLOYMENT
                 ? [

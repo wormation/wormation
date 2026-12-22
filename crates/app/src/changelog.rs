@@ -218,23 +218,89 @@ fn classify(release: &Release) -> Vec<SecurityMatch> {
     matches
 }
 
-pub fn evaluate_updates(input: &str, installed: &str) -> Option<Updates> {
+#[derive(serde::Deserialize, serde::Serialize)]
+pub struct Publication {
+    pub tag_name: String,
+    pub draft: bool,
+    pub prerelease: bool,
+    pub published_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl Publication {
+    fn version(&self) -> Option<Version> {
+        self.published_at?;
+        if self.draft {
+            return None;
+        }
+        Version::parse(self.tag_name.strip_prefix('v')?).ok()
+    }
+
+    pub fn published(&self) -> bool {
+        self.version().is_some()
+    }
+}
+
+fn confirmed_comparison(url: &str, head: &Version, published: &HashSet<Version>) -> bool {
+    let Some((base, target)) = url
+        .strip_prefix("https://github.com/wormation/wormation/compare/v")
+        .and_then(|path| path.split_once("...v"))
+    else {
+        return false;
+    };
+    target == head.to_string()
+        && Version::parse(base)
+            .is_ok_and(|v| v.cmp_precedence(head).is_lt() && published.contains(&v))
+}
+
+pub fn evaluate_updates<'a>(
+    input: &str,
+    installed: &str,
+    inventory: impl IntoIterator<Item = &'a Publication>,
+) -> Option<Updates> {
     let installed = version(installed)?;
-    let releases = parse_all(input);
-    releases.first()?;
-    let installed_version_yanked = releases.iter().any(|r| r.version == installed && r.yanked);
-    let fallback = releases
-        .iter()
-        .find(|r| !r.yanked)
-        .map(|r| (r.version.to_string(), r.release_date.clone()));
+    let mut notes: HashMap<_, _> = parse_all(input)
+        .into_iter()
+        .map(|r| (r.version.clone(), r))
+        .collect();
+    let installed_version_yanked = notes.get(&installed).is_some_and(|r| r.yanked);
+    let mut published = HashSet::new();
+    let mut releases = vec![];
+    for record in inventory {
+        let Some(v) = record.version() else { continue };
+        if !published.insert(v.clone())
+            || (installed.pre.is_empty() && (record.prerelease || !v.pre.is_empty()))
+        {
+            continue;
+        }
+        let mut release = notes.remove(&v).unwrap_or_else(|| Release {
+            version: v,
+            release_date: None,
+            yanked: false,
+            is_current: false,
+            summary: Some(
+                "Release notes unavailable. Check again later for security information.".into(),
+            ),
+            compare_url: None,
+            sections: vec![],
+        });
+        if !release.yanked {
+            release.release_date = record.published_at.map(|t| t.date_naive().to_string());
+            releases.push(release);
+        }
+    }
+    if published.is_empty() {
+        return None;
+    }
+    releases.sort_by(|a, b| b.version.cmp_precedence(&a.version));
+    let latest_version = releases.first().map(|r| r.version.to_string());
+    let latest_release_date = releases.first().and_then(|r| r.release_date.clone());
     let mut newer_releases: Vec<_> = releases
         .into_iter()
-        .filter(|r| {
-            !r.yanked
-                && (!installed.pre.is_empty() || r.version.pre.is_empty())
-                && r.version.cmp_precedence(&installed).is_gt()
-        })
-        .map(|r| {
+        .filter(|r| r.version.cmp_precedence(&installed).is_gt())
+        .map(|mut r| {
+            r.compare_url = r
+                .compare_url
+                .filter(|url| confirmed_comparison(url, &r.version, &published));
             let matches = classify(&r);
             (r, matches)
         })
@@ -242,12 +308,6 @@ pub fn evaluate_updates(input: &str, installed: &str) -> Option<Updates> {
     let releases_behind = newer_releases.len() as u32;
     let security_releases_behind =
         newer_releases.iter().filter(|(_, m)| !m.is_empty()).count() as u32;
-    let latest = newer_releases
-        .first()
-        .map(|(r, _)| (r.version.to_string(), r.release_date.clone()))
-        .or(fallback);
-    let (latest_version, latest_release_date) =
-        latest.map(|(v, d)| (Some(v), d)).unwrap_or_default();
     if newer_releases.len() > 50 {
         newer_releases.sort_by_key(|(_, m)| m.is_empty());
         newer_releases.truncate(50);
@@ -266,6 +326,94 @@ pub fn evaluate_updates(input: &str, installed: &str) -> Option<Updates> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn evaluate_updates(input: &str, installed: &str) -> Option<Updates> {
+        let inventory: Vec<_> = parse_all(input)
+            .iter()
+            .map(|r| Publication {
+                tag_name: format!("v{}", r.version),
+                draft: false,
+                prerelease: false,
+                published_at: Some(chrono::Utc::now()),
+            })
+            .collect();
+        super::evaluate_updates(input, installed, &inventory)
+    }
+
+    #[test]
+    fn only_published_tags_announce_updates() {
+        let link = "https://github.com/wormation/wormation/compare/v0.57.0...v0.58.0";
+        let notes = format!(
+            "## 0.59.0\n## 0.58.0\n### Security\n- fixed\n## 0.57.0\n[0.58.0]: {link}\n[0.59.0]: https://github.com/wormation/wormation/compare/v0.58.0...v0.59.0"
+        );
+        let publication = |tag: &str| Publication {
+            tag_name: tag.into(),
+            draft: false,
+            prerelease: false,
+            published_at: Some("2026-12-22T13:00:00Z".parse().unwrap()),
+        };
+        let mut list = vec![
+            publication("v0.57.0"),
+            publication("0.58.0"),
+            publication("v0.60.0-rc.1"),
+            Publication {
+                draft: true,
+                ..publication("v0.58.0")
+            },
+            Publication {
+                published_at: None,
+                ..publication("v0.58.0")
+            },
+            Publication {
+                prerelease: true,
+                ..publication("v0.61.0")
+            },
+        ];
+        let check = |list: &[Publication]| super::evaluate_updates(&notes, "0.57.0", list).unwrap();
+        let current = check(&list);
+        assert_eq!(current.latest_version.as_deref(), Some("0.57.0"));
+        assert_eq!(current.releases_behind, 0);
+        list.push(publication("v0.59.0"));
+        let skipped = check(&list);
+        assert_eq!(
+            (skipped.releases_behind, skipped.security_releases_behind),
+            (1, 0)
+        );
+        assert!(skipped.newer_releases[0].0.compare_url.is_none());
+        list.extend([
+            publication("v0.58.0"),
+            publication("v0.58.0"),
+            publication("v0.60.0"),
+        ]);
+        let backfill = check(&list);
+        assert_eq!(
+            (backfill.releases_behind, backfill.security_releases_behind),
+            (3, 1)
+        );
+        assert_eq!(backfill.latest_release_date.as_deref(), Some("2026-12-22"));
+        assert!(
+            backfill.newer_releases[0]
+                .0
+                .summary
+                .as_ref()
+                .unwrap()
+                .contains("unavailable")
+        );
+        assert_eq!(
+            backfill.newer_releases[2].0.compare_url.as_deref(),
+            Some(link)
+        );
+        for bad in [
+            link.replace("github.com", "example.org"),
+            link.replace("v0.57", "v0.59"),
+            link.replace("v0.58", "v0.59"),
+            format!("{link}?x"),
+        ] {
+            let result =
+                super::evaluate_updates(&notes.replace(link, &bad), "0.57.0", &list).unwrap();
+            assert!(result.newer_releases[2].0.compare_url.is_none());
+        }
+    }
 
     #[test]
     fn update_distance_and_channels() {

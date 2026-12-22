@@ -10,6 +10,7 @@ const schema = buildSchema(`
 `)
 let mutations = 0
 let introspections = 0
+let backfill = false
 
 const issuer = `http://127.0.0.1:${process.env.E2E_FIXTURE_PORT}/oidc`
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
@@ -39,8 +40,24 @@ createServer(async (request, response) => {
     })
     return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(result))
   }
+  if (request.url === '/release-backfill' && request.method === 'POST') {
+    backfill = request.headers['x-backfill'] === 'yes'
+    return response.end()
+  }
   if (request.url === '/CHANGELOG.md') {
-    return response.end('## [99.0.0] - 2026-01-01\n### Fixed\n- Address CVE-2026-12345\n### Security\n- Tighten checks')
+    if (backfill) return response.end('## 99.0.60 [YANKED]\n## 99.0.0\n### Security\n- Important fix')
+    return response.end('## 100.0.0\n### Security\n- Unpublished fix\n## [99.0.0] - 2026-01-01\n### Fixed\n- Address CVE-2026-12345\n### Security\n- Tighten checks\n[99.0.0]: https://github.com/wormation/wormation/compare/v0.1.0...v99.0.0')
+  }
+  if (request.url === '/releases') {
+    if (backfill) {
+      const tags = Array.from({ length: 62 }, (_, i) => `v99.0.${i}`)
+      return response.end(JSON.stringify([...tags, 'v99.0.0', 'v100.0.0-rc.1'].map(tag_name => ({
+        tag_name, draft: false, prerelease: tag_name === 'v99.0.61', published_at: '2026-01-02T00:00:00Z',
+      }))))
+    }
+    return response.end(JSON.stringify(['v99.0.0', 'v0.1.0'].map(tag_name => ({
+      tag_name, draft: false, prerelease: false, published_at: '2026-01-01T00:00:00Z',
+    }))))
   }
   if (request.url.startsWith('/oidc/')) {
     const url = new URL(request.url, issuer)

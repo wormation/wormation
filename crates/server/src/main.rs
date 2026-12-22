@@ -173,13 +173,15 @@ struct ServeArgs {
     #[arg(
         long,
         env = "WORMATION_UPDATE_CHECK_URL",
-        default_value = "https://raw.githubusercontent.com/wormation/wormation/main/CHANGELOG.md"
+        default_value = updates::DEFAULT_NOTES
     )]
     update_check_url: String,
+    #[arg(long, env = "WORMATION_UPDATE_RELEASES_URL")]
+    update_releases_url: Option<String>,
     #[arg(
         long,
         env = "WORMATION_UPDATE_CHECK_INTERVAL_SECS",
-        default_value_t = 21600
+        default_value_t = 3600
     )]
     update_check_interval_secs: u64,
     #[arg(long, env = "WORMATION_LISTEN", default_value = "0.0.0.0:8080")]
@@ -787,7 +789,11 @@ async fn serve_with_registry(
         });
     }
 
-    let checker = updates::Checker::new(config.update_check_enabled, &config.update_check_url)?;
+    let checker = updates::Checker::new(
+        config.update_check_enabled,
+        &config.update_check_url,
+        config.update_releases_url.as_deref(),
+    )?;
     let update_task = checker.clone().map(|checker| {
         tokio::spawn(checker.run(
             state.pool.clone(),

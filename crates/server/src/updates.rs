@@ -1,53 +1,97 @@
 use crate::api::pb::{self, GetUpdateStatusResponse as Status, UpdateCheckState as State};
-use reqwest::{Client, StatusCode, header};
+use reqwest::Client;
 use sha2::{Digest, Sha256};
 use std::{sync::RwLock, time::Duration};
 use url::Url;
-use wormation_app::changelog::{evaluate_updates, parse_all};
-use wormation_db::{
-    PgPool,
-    update_check::{self, ClaimedCheck},
-};
+use wormation_app::changelog::evaluate_updates;
+use wormation_db::{PgPool, update_check};
+mod fetch;
+use fetch::Snapshot;
 
+pub const DEFAULT_NOTES: &str =
+    "https://raw.githubusercontent.com/wormation/wormation/main/CHANGELOG.md";
+const DEFAULT_RELEASES: &str =
+    "https://api.github.com/repos/wormation/wormation/releases?per_page=100";
 const LIMIT: usize = 2 * 1024 * 1024;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone)]
 pub struct Checker {
     url: Url,
+    releases: Option<Url>,
+    source_key: String,
     client: Client,
 }
 
-struct Snapshot {
-    etag: Option<String>,
-    modified: Option<String>,
-    text: Option<String>,
+fn digest(first: &str, second: &str) -> String {
+    hex::encode(
+        Sha256::new()
+            .chain_update(first)
+            .chain_update([0])
+            .chain_update(second)
+            .finalize(),
+    )
+}
+
+fn source_url(source: &str) -> anyhow::Result<Url> {
+    let url = Url::parse(source)?;
+    anyhow::ensure!(
+        matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none(),
+        "Update URL must use HTTP(S) without credentials"
+    );
+    if url.scheme() == "http" {
+        tracing::warn!("Update checks use unencrypted HTTP");
+    }
+    Ok(url)
 }
 
 impl Checker {
-    pub fn new(enabled: bool, source: &str) -> anyhow::Result<Option<Self>> {
+    pub fn new(
+        enabled: bool,
+        source: &str,
+        releases: Option<&str>,
+    ) -> anyhow::Result<Option<Self>> {
         if !enabled {
             return Ok(None);
         }
-        let url = Url::parse(source)?;
-        anyhow::ensure!(
-            matches!(url.scheme(), "http" | "https")
-                && url.username().is_empty()
-                && url.password().is_none(),
-            "Update URL must use HTTP(S) without credentials"
+        let url = source_url(source)?;
+        let releases = releases
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| (source == DEFAULT_NOTES).then_some(DEFAULT_RELEASES))
+            .map(source_url)
+            .transpose()?;
+        let source_key = digest(
+            url.as_str(),
+            releases.as_ref().map(Url::as_str).unwrap_or_default(),
         );
-        if url.scheme() == "http" {
-            tracing::warn!("Update checks use unencrypted HTTP");
-        }
         let client = Client::builder()
             .user_agent("wormation-update-check")
             .no_gzip()
             .referer(false)
-            .redirect(reqwest::redirect::Policy::limited(3))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() <= 3
+                    && attempt.previous().first().is_some_and(|first| {
+                        first.origin() == attempt.url().origin()
+                            && attempt.url().username().is_empty()
+                            && attempt.url().password().is_none()
+                    })
+                {
+                    attempt.follow()
+                } else {
+                    attempt.stop()
+                }
+            }))
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(10))
             .build()?;
-        Ok(Some(Self { url, client }))
+        Ok(Some(Self {
+            url,
+            releases,
+            source_key,
+            client,
+        }))
     }
 
     pub async fn run(self, pool: PgPool, age: Duration) {
@@ -61,100 +105,47 @@ impl Checker {
     }
 
     pub async fn check(&self, pool: &PgPool, age: Duration) -> wormation_db::Result<()> {
+        let Some(releases) = &self.releases else {
+            return Ok(());
+        };
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(55);
         let Some(claim) =
-            update_check::claim_due(pool, self.url.as_str(), age, Duration::from_secs(60)).await?
+            update_check::claim_due(pool, &self.source_key, age, Duration::from_secs(60)).await?
         else {
             return Ok(());
         };
-        match self.fetch(&claim).await {
-            Ok(Snapshot {
-                etag,
-                modified,
-                text: Some(text),
-            }) => {
-                let sha = hex::encode(Sha256::digest(text.as_bytes()));
-                claim
-                    .record_success(pool, etag.as_deref(), modified.as_deref(), &sha, &text)
-                    .await
-            }
-            Ok(snapshot) => {
-                claim
-                    .record_not_modified(
-                        pool,
-                        snapshot.etag.as_deref(),
-                        snapshot.modified.as_deref(),
-                    )
-                    .await
-            }
-            Err(message) => claim.record_failure(pool, message).await,
-        }
-    }
-
-    async fn fetch(&self, claim: &ClaimedCheck) -> Result<Snapshot, &'static str> {
-        let mut request = self.client.get(self.url.clone());
-        if let Some(tag) = &claim.etag {
-            request = request.header(header::IF_NONE_MATCH, tag);
-        }
-        if let Some(date) = &claim.last_modified {
-            request = request.header(header::IF_MODIFIED_SINCE, date);
-        }
-        let mut response = request
-            .send()
+        match tokio::time::timeout_at(deadline, self.fetch(releases, claim.snapshot.as_deref()))
             .await
-            .map_err(|_| "Could not reach the changelog source")?;
-        let value = |key| {
-            response
-                .headers()
-                .get(key)?
-                .to_str()
-                .ok()
-                .map(str::to_owned)
-        };
-        let mut snapshot = Snapshot {
-            etag: value(header::ETAG),
-            modified: value(header::LAST_MODIFIED),
-            text: None,
-        };
-        match response.status() {
-            StatusCode::NOT_MODIFIED if claim.etag.is_some() || claim.last_modified.is_some() => {
-                return Ok(snapshot);
-            }
-            StatusCode::OK => (),
-            _ => return Err("Unexpected HTTP status from changelog source"),
-        }
-        let mut bytes = vec![];
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| "Could not read changelog")?
         {
-            if chunk.len() > LIMIT - bytes.len() {
-                return Err("Changelog exceeds 2 MiB");
+            Ok(Ok(text)) => {
+                let sha = digest(&self.source_key, &text);
+                claim.record_success(pool, &sha, &text).await
             }
-            bytes.extend_from_slice(&chunk);
+            Ok(Err(failure)) => {
+                claim
+                    .record_failure(pool, failure.message, failure.retry_at)
+                    .await
+            }
+            Err(_) => {
+                claim
+                    .record_failure(pool, "Update check timed out", None)
+                    .await
+            }
         }
-        let text = String::from_utf8(bytes).map_err(|_| "Changelog is not UTF-8")?;
-        let releases = parse_all(&text);
-        if releases.is_empty() {
-            return Err("No valid releases in changelog");
-        }
-        // A security match repeats its section title for each item. Bound that
-        // expansion before caching, and reject NULs that PostgreSQL text cannot store.
-        let title_bytes: usize = releases
-            .iter()
-            .flat_map(|r| &r.sections)
-            .map(|s| s.title.len().saturating_mul(s.items.len()))
-            .sum();
-        if text.contains('\0') || title_bytes > LIMIT {
-            return Err("Invalid changelog content");
-        }
-        snapshot.text = Some(text);
-        Ok(snapshot)
     }
 }
 
 fn evaluate(text: &str, installed: &str) -> Status {
-    let Some(u) = evaluate_updates(text, installed) else {
+    let updates = serde_json::from_str::<Snapshot>(text)
+        .ok()
+        .and_then(|snapshot| {
+            evaluate_updates(
+                &snapshot.notes.body,
+                installed,
+                snapshot.pages.iter().flat_map(|p| &p.body),
+            )
+        });
+    let Some(u) = updates else {
         return Status {
             state: State::Error.into(),
             ..Default::default()
@@ -230,8 +221,12 @@ pub async fn status(pool: &PgPool, checker: Option<&Checker>) -> wormation_db::R
     let mut result = Status::default();
     if let Some(checker) = checker {
         result.set_state(State::Pending);
-        if let Some(row) = update_check::get(pool).await? {
-            if let (Some(sha), Some(text)) = (row.changelog_sha256, row.changelog_text) {
+        if checker.releases.is_none() {
+            result.set_state(State::Error);
+            result.last_error =
+                Some("Set WORMATION_UPDATE_RELEASES_URL for the custom changelog mirror".into());
+        } else if let Some(row) = update_check::get(pool, &checker.source_key).await? {
+            if let (Some(sha), Some(text)) = (row.snapshot_sha256, row.snapshot) {
                 result = cached(sha, &text);
             } else if row.last_error.is_some() {
                 result.set_state(State::Error);
@@ -255,8 +250,172 @@ pub async fn status(pool: &PgPool, checker: Option<&Checker>) -> wormation_db::R
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{Router, http::HeaderMap, response::IntoResponse, routing::get};
+    use axum::{
+        Router,
+        http::{HeaderMap, StatusCode, header},
+        response::IntoResponse,
+        routing::get,
+    };
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn configuration_defaults_and_override() {
+        use clap::Parser;
+        let config =
+            crate::Cli::try_parse_from(["server", "--update-check-interval-secs", "7200"]).unwrap();
+        assert_eq!(config.serve.update_check_interval_secs, 7200);
+        let checker = Checker::new(true, DEFAULT_NOTES, None).unwrap().unwrap();
+        assert_eq!(checker.releases.unwrap().as_str(), DEFAULT_RELEASES);
+    }
+
+    #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+    #[ignore = "needs Postgres (just test-db)"]
+    async fn publication_revalidation_and_failure_recovery(pool: PgPool) {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        const COMPARE: &str = "https://github.com/wormation/wormation/compare/v0.57.0...v0.58.0";
+        sqlx::query("INSERT INTO installation_update_state (source_url,changelog_sha256,changelog_text,checked_at) VALUES ('old','hash','## 99.0.0',now())")
+            .execute(&pool).await.unwrap();
+        let stage = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let notes_stage = stage.clone();
+        let note_calls = calls.clone();
+        let pages = stage.clone();
+        let notes = get(move |headers: HeaderMap| async move {
+            note_calls.fetch_add(1, SeqCst);
+            let i = notes_stage.load(SeqCst);
+            if headers.contains_key(header::IF_NONE_MATCH) && !matches!(i, 2 | 9) {
+                return StatusCode::NOT_MODIFIED.into_response();
+            }
+            let title = if i == 2 { "Fixed" } else { "Security" };
+            let text =
+                format!("## 0.58.0\n### {title}\n- corrected\n## 0.57.0\n[0.58.0]: {COMPARE}");
+            ([(header::ETAG, format!("\"notes{i}\""))], text).into_response()
+        });
+        let first = get(|headers: HeaderMap| async move {
+            if headers.contains_key(header::IF_NONE_MATCH) {
+                return StatusCode::NOT_MODIFIED.into_response();
+            }
+            let links = [
+                (header::LINK, "</next>; rel=\"next\""),
+                (header::ETAG, "\"first\""),
+            ];
+            let body = r#"[{"tag_name":"v0.57.0","draft":false,"prerelease":false,"published_at":"2026-12-21T00:00:00Z"}]"#;
+            (links, body).into_response()
+        });
+        let second = get(move |headers: HeaderMap| async move {
+            let i = pages.load(SeqCst);
+            match i {
+                2 => {
+                    assert_eq!(headers[header::IF_NONE_MATCH], "\"page1\"");
+                    return StatusCode::NOT_MODIFIED.into_response();
+                }
+                3 => return StatusCode::BAD_GATEWAY.into_response(),
+                4 | 5 => {
+                    let code = if i == 4 {
+                        StatusCode::FORBIDDEN
+                    } else {
+                        StatusCode::TOO_MANY_REQUESTS
+                    };
+                    return (code, [(header::RETRY_AFTER, "180")], "private").into_response();
+                }
+                6 => return "[]".into_response(),
+                7 => {
+                    return (
+                        [(header::LINK, "<https://example.org/>; rel=\"next\"")],
+                        "[]",
+                    )
+                        .into_response();
+                }
+                8 => tokio::time::sleep(Duration::from_secs(12)).await,
+                _ => {}
+            }
+            let body = axum::Json(serde_json::json!([
+                {"tag_name":"v0.57.0","draft":false,"prerelease":false,"published_at":"2026-12-21T00:00:00Z"},
+                {"tag_name":"v0.58.0","draft":i==0,"prerelease":false,"published_at":"2026-12-22T00:00:00Z"}
+            ]));
+            ([(header::ETAG, format!("\"page{i}\""))], body).into_response()
+        });
+        let app = Router::new()
+            .route("/notes", notes)
+            .route("/list", first)
+            .route("/next", second);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let checker = Checker::new(
+            true,
+            &format!("{base}/notes"),
+            Some(&format!("{base}/list")),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            status(&pool, Some(&checker)).await.unwrap().state(),
+            State::Pending
+        );
+        let age = Duration::from_secs(3600);
+        let replica = checker.clone();
+        tokio::try_join!(
+            checker.check(&pool, age),
+            replica.check(&pool, Duration::from_secs(30))
+        )
+        .unwrap();
+        assert_eq!(calls.load(SeqCst), 1);
+        for i in 0..=9 {
+            stage.store(i, SeqCst);
+            if i > 0 {
+                checker.check(&pool, Duration::ZERO).await.unwrap();
+            }
+            let result = status(&pool, Some(&checker)).await.unwrap();
+            assert_eq!(
+                result.last_error.is_some(),
+                (3..=8).contains(&i),
+                "stage {i}"
+            );
+            let row = update_check::get(&pool, &checker.source_key)
+                .await
+                .unwrap()
+                .unwrap();
+            let snapshot = row.snapshot.unwrap();
+            let previous = evaluate(&snapshot, "0.57.0");
+            let older = evaluate(&snapshot, "0.56.0");
+            assert_eq!(older.releases_behind, previous.releases_behind + 1);
+            assert_eq!(previous.releases_behind, u32::from(i > 0));
+            assert_eq!(previous.has_security_updates, i == 1 || i == 9);
+            if i > 0 {
+                assert_eq!(
+                    previous.newer_releases[0].compare_url.as_deref(),
+                    Some(COMPARE)
+                );
+            }
+            if matches!(i, 4 | 5) {
+                let before = calls.load(SeqCst);
+                replica.check(&pool, Duration::ZERO).await.unwrap();
+                assert_eq!(calls.load(SeqCst), before);
+                sqlx::query("UPDATE installation_verified_updates SET retry_at=now()")
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        }
+        let other = Checker::new(
+            true,
+            &format!("{base}/notes"),
+            Some(&format!("{base}/missing")),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            status(&pool, Some(&other)).await.unwrap().state(),
+            State::Pending
+        );
+        other.check(&pool, age).await.unwrap();
+        assert_eq!(
+            status(&pool, Some(&other)).await.unwrap().state(),
+            State::Error
+        );
+        task.abort();
+    }
 
     #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
     #[ignore = "needs Postgres (just test-db)"]
@@ -284,19 +443,28 @@ mod tests {
                 }
             }),
         );
+        let app = app.route("/releases",get(||async { r#"[{"tag_name":"v99.0.0","draft":false,"prerelease":false,"published_at":"2026-12-22T00:00:00Z"}]"# }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let releases = format!("http://{}/releases", listener.local_addr().unwrap());
         let url = format!(
             "http://{}/?secret=yes#private",
             listener.local_addr().unwrap()
         );
         let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let disabled = Checker::new(false, &url).unwrap();
+        let disabled = Checker::new(false, &url, Some(&releases)).unwrap();
         assert_eq!(
             status(&pool, disabled.as_ref()).await.unwrap().state(),
             State::Disabled
         );
         assert!(requests.lock().unwrap().is_empty());
-        let checker = Checker::new(true, &url).unwrap().unwrap();
+        let misconfigured = Checker::new(true, &url, None).unwrap().unwrap();
+        misconfigured.check(&pool, Duration::ZERO).await.unwrap();
+        assert_eq!(
+            status(&pool, Some(&misconfigured)).await.unwrap().state(),
+            State::Error
+        );
+        assert!(requests.lock().unwrap().is_empty());
+        let checker = Checker::new(true, &url, Some(&releases)).unwrap().unwrap();
         assert_eq!(
             status(&pool, Some(&checker)).await.unwrap().state(),
             State::Pending
@@ -317,9 +485,12 @@ mod tests {
                 assert!(result.last_error.unwrap().contains(expected));
             }
         }
-        let row = update_check::get(&pool).await.unwrap().unwrap();
+        let row = update_check::get(&pool, &checker.source_key)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
-            evaluate(&row.changelog_text.unwrap(), "99.0.0").state(),
+            evaluate(&row.snapshot.unwrap(), "99.0.0").state(),
             State::UpToDate
         );
         let list = requests.lock().unwrap();
@@ -339,7 +510,8 @@ mod tests {
     #[test]
     fn invalid_sources() {
         for source in ["ftp://host/file", "https://user:pass@host/", "bad"] {
-            assert!(Checker::new(true, source).is_err());
+            assert!(Checker::new(true, source, None).is_err());
+            assert!(Checker::new(true, DEFAULT_NOTES, Some(source)).is_err());
         }
     }
 }

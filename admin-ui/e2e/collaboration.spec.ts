@@ -53,6 +53,7 @@ test('shared drafts through nginx across replicas', async ({ browser, baseURL })
     cwd: E2E_RUNTIME, stdio: 'inherit',
     env: { DATABASE_URL: E2E_DATABASE_URL, WORMATION_LISTEN: '127.0.0.1:18384',
       WORMATION_UPDATE_CHECK_URL: 'http://127.0.0.1:18382/CHANGELOG.md',
+      WORMATION_UPDATE_RELEASES_URL: 'http://127.0.0.1:18382/releases',
       WORMATION_OIDC_KEY_FILE: `${E2E_RUNTIME}/oidc.key` },
   })
   let server = replica()
