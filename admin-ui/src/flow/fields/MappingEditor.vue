@@ -172,6 +172,9 @@ function start() {
     source: Array.isArray(sources) ? sources.filter(isField) : discover(rows.value),
     target: Array.isArray(targets) ? targets.filter(isField) : [],
   }
+  for (const field of context?.value.resultFields ?? []) {
+    if (!fields.value.source.some(f => key(f.path) === key(field.path))) fields.value.source.push(field)
+  }
   for (const rule of rules.value) {
     if (!Array.isArray(targets) && !targetRuleField(rule)) fields.value.target.push({ path: rule.to, type: 'unknown' })
     if (!Array.isArray(sources) && rule.from && !fields.value.source.some(f => key(f.path) === key(rule.from ?? []))) fields.value.source.push({ path: rule.from, type: 'unknown' })

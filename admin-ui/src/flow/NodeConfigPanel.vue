@@ -43,6 +43,8 @@ const WorkflowVariables = defineAsyncComponent(() => import('@/components/Workfl
 const DatabaseArguments = defineAsyncComponent(() => import('./fields/DatabaseArguments.vue'))
 const GraphqlField = defineAsyncComponent(() => import('./graphql/GraphqlField.vue'))
 const AgentLibrary = defineAsyncComponent(() => import('./fields/AgentLibrary.vue'))
+const AgentResult = defineAsyncComponent(() => import('./fields/AgentResult.vue'))
+const AgentLimits = defineAsyncComponent(() => import('./fields/AgentLimits.vue'))
 const DocumentFlow = defineAsyncComponent(() => import('./fields/DocumentFlow.vue'))
 const MappingEditor = defineAsyncComponent(() => import('./fields/MappingEditor.vue'))
 const StickyNoteEditor = defineAsyncComponent(() => import('./fields/StickyNoteEditor.vue'))
@@ -107,6 +109,7 @@ const visibilityConfig = computed(() => isMerge.value
   ? { ...props.config, combineInputCount: inputPorts(props.nodeType, props.config).length }
   : props.config)
 const visible = computed(() => all.value
+  .filter(f => f.widget !== 'agentRepair' && f.widget !== 'agentLimit')
   .filter(f => !(scheduleZone.value && (f.name === 'expression' || f === scheduleZone.value)))
   .filter(f => !(graphql.value && f.name === 'operation'))
   .filter((f) => f.type !== 'subflowMapping' && isVisible(f, visibilityConfig.value, all.value))
@@ -474,7 +477,7 @@ function applyExpanded() {
           v-slot="{ control }"
           class="field"
           :input-id="`${nodeId}-${field.name}`"
-          :label="(graphql && field.name === 'body') || field.type === 'mergeFields' || field.type.startsWith('database') || isSubflowInputSchema(field)
+          :label="field.widget === 'agentLimits' || (graphql && field.name === 'body') || field.type === 'mergeFields' || field.type.startsWith('database') || isSubflowInputSchema(field)
             ? undefined : graphql && field.name === 'baseUrl' ? 'Endpoint' : field.label || field.name"
           :inline="field.type === 'boolean' && !field.runtimeType"
           :required="plugin && field.required"
@@ -483,15 +486,32 @@ function applyExpanded() {
           @leave="touched.add(field.name)"
         >
           <AgentLibrary
-            v-if="!readonly && nodeType?.type === 'ai.agent' && (field.name === 'tools' || field.name === 'skills')"
-            :key="nodeId"
+            v-if="field.widget === 'agentTools' || field.widget === 'agentSkills'"
+            :key="`${nodeId}:${field.name}`"
             :node-id="nodeId"
             :config="config"
-            :field="field.name"
+            :readonly="readonly"
+            :http-credentials="field.httpCredentials"
+            :field="field.widget === 'agentTools' ? 'tools' : 'skills'"
             @change="set(field.name, $event)"
           />
+          <AgentResult
+            v-else-if="field.widget === 'agentResult' || field.widget === 'extractResult'"
+            :key="nodeId"
+            :node-id="nodeId"
+            :agent="field.widget === 'agentResult'"
+            :config="config"
+            :readonly="readonly"
+            @change="change"
+          />
+          <AgentLimits
+            v-else-if="field.widget === 'agentLimits'"
+            :config="config"
+            :readonly="readonly"
+            @change="change"
+          />
           <GraphqlField
-            v-if="graphql && field.name === 'body'"
+            v-else-if="graphql && field.name === 'body'"
             :key="`${nodeId}:${credentialRevision}`"
             :endpoint="stringValue('baseUrl') || ''"
             :node-id="nodeId"

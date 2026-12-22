@@ -135,9 +135,11 @@ impl Node for Ai {
             ]);
         }
         match self.kind {
-            Kind::Extract => {
-                fields.push(schema::field("outputSchema", "Output JSON schema", "code"))
-            }
+            Kind::Extract => fields.push(schema::with(
+                schema::field("outputSchema", "Result", "code"),
+                "widget",
+                json!("extractResult"),
+            )),
             Kind::Classify => fields.push(schema::field(
                 "categories",
                 "Categories (name and description)",

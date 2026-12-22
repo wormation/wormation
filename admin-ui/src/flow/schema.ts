@@ -52,7 +52,8 @@ export type Field = {
   required?: boolean
   description?: string
   placeholder?: string
-  widget?: 'timezone' | 'checkbox'
+  widget?: 'timezone' | 'checkbox' | 'agentTools' | 'agentSkills' | 'agentLimits' | 'agentLimit' | 'agentResult' | 'agentRepair' | 'extractResult'
+  httpCredentials?: string[]
   clearable?: boolean
   expression?: boolean
   templateKeyValues?: boolean

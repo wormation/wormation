@@ -13,6 +13,8 @@ import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { NodeSettings, NodeType } from '@/gen/wormation/v1/flow_pb'
 import { AssistantPurpose } from '@/gen/wormation/v1/assistant_pb'
+import { mappingContext } from './fields/mapping'
+import { fieldSegment } from './dataMapping'
 import { notifyError } from '@/lib/errorNotifications'
 
 import NodeConfigPanel from './NodeConfigPanel.vue'
@@ -196,7 +198,11 @@ provide(expressionInputPage, computed(() => {
   return page?.runId === mappingRunId.value && paneVisible.value ? page : undefined
 }))
 provide(expressionNodes, computed(() => props.upstreamNodes))
-provide(expressionRunFields, computed(() => props.triggerFields))
+const mapping = inject(mappingContext, undefined)
+const resultFields = computed<DataField[]>(() => (mapping?.value.resultFields ?? []).map(({ path, type }) => ({
+  label: path[path.length - 1], path: `$json${path.map(fieldSegment).join('')}`, type, depth: path.length - 1,
+})))
+provide(expressionRunFields, computed(() => [...props.triggerFields, ...resultFields.value]))
 const mappingPaneId = useId()
 const mappingHeading = useTemplateRef<HTMLHeadingElement>('mappingHeading')
 const editorId = useId()
@@ -385,6 +391,22 @@ const usage = computed(() => {
         name="trigger-input"
         :insert="insertTriggerField"
       />
+      <details
+        v-if="resultFields.length"
+        open
+        class="space-y-1 text-xs"
+      >
+        <summary>Result fields</summary>
+        <button
+          v-for="field in resultFields"
+          :key="field.path"
+          type="button"
+          class="block break-all text-left hover:underline"
+          @click="insertTriggerField(field.path)"
+        >
+          {{ field.path }} · {{ field.type }}
+        </button>
+      </details>
       <ul
         v-if="!input"
         class="space-y-1 text-xs text-muted-foreground"

@@ -147,6 +147,7 @@ watch(() => {
 provide(mappingContext, computed(() => ({
   flowId: props.id,
   flowName: name.value,
+  newNode: !savedNodeIds.value.has(selectedId.value ?? ''),
   ...mappingNeighbors(selectedId.value, nodes.value, edges.value),
 })))
 const breakpoints = shallowRef(new Set<string>())
@@ -416,6 +417,14 @@ function setRuntimePorts(id: string, runtimePorts: string[]) {
 const snapshot = (graph = { nodes: nodes.value, edges: edges.value }) =>
   JSON.stringify({ name: name.value, settings: flowSettings.value, ...fromGraph(graph.nodes, graph.edges) })
 const savedSnapshot = ref('')
+const savedNodeIds = computed(() => {
+  const saved: unknown = savedSnapshot.value ? JSON.parse(savedSnapshot.value) : undefined
+  const ids = new Set<string>()
+  if (saved && typeof saved === 'object' && 'nodes' in saved && Array.isArray(saved.nodes)) {
+    for (const node of saved.nodes) if (typeof node?.id === 'string') ids.add(node.id)
+  }
+  return ids
+})
 const dirty = computed(() => loaded.value && !readonly.value && snapshot() !== savedSnapshot.value)
 const unsaved = computed(() => stash.value
   ? auth.editor && !packageSnapshot.value && snapshot(stash.value) !== savedSnapshot.value

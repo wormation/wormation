@@ -9,17 +9,22 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
+import { decodeSchema, inferResultSchema, readResultSchema, writeResultSchema } from './resultSchema'
 
 import {
   inputFieldTypes, isInputFieldType, isTextLength, MAX_INPUT_FIELDS, MAX_TEXT_LENGTH,
   readInputSchema, writeInputSchema, type InputField,
 } from './subflowInputSchema'
 
-const props = withDefaults(defineProps<{ inputId: string; readonly?: boolean; direction?: 'input' | 'output' }>(), {
+const props = withDefaults(defineProps<{ inputId: string; readonly?: boolean; direction?: 'input' | 'output'; structured?: boolean }>(), {
   direction: 'input',
 })
 const model = defineModel<unknown>()
-const parsed = computed(() => readInputSchema(model.value))
+const parsed = computed(() => props.structured ? readResultSchema(model.value) : readInputSchema(model.value))
+function write(fields: InputField[]) {
+  model.value = props.structured ? writeResultSchema(model.value, fields) : writeInputSchema(fields)
+}
 const fields = computed(() => 'fields' in parsed.value ? parsed.value.fields : [])
 const schemaError = computed(() => 'error' in parsed.value ? parsed.value.error : '')
 const typeOptions = Object.entries(inputFieldTypes).map(([value, label]) => ({ value, label }))
@@ -29,6 +34,7 @@ const fieldError = ref('')
 const jsonOpen = ref(false)
 const jsonText = ref('')
 const jsonError = ref('')
+const example = ref(false)
 let dialogTrigger: HTMLElement | undefined
 
 function rememberTrigger(event: MouseEvent) {
@@ -69,7 +75,7 @@ function saveField() {
     return
   }
   const next = { ...field, maxLength }
-  model.value = writeInputSchema(originalName === undefined
+  write(originalName === undefined
     ? [...fields.value, next]
     : fields.value.map((row) => row.name === originalName ? next : row))
   editing.value = undefined
@@ -78,13 +84,14 @@ function saveField() {
 function removeField() {
   if (props.readonly || editing.value?.originalName === undefined || schemaError.value) return
   const name = editing.value.originalName
-  model.value = writeInputSchema(fields.value.filter((field) => field.name !== name))
+  write(fields.value.filter((field) => field.name !== name))
   editing.value = undefined
 }
 
-function openJson(event: MouseEvent) {
+function openJson(event: MouseEvent, infer = false) {
   rememberTrigger(event)
-  jsonText.value = typeof model.value === 'string'
+  example.value = infer
+  jsonText.value = infer ? '' : typeof model.value === 'string'
     ? model.value
     : JSON.stringify(model.value === undefined ? writeInputSchema([]) : model.value, null, 2)
   jsonError.value = ''
@@ -93,6 +100,15 @@ function openJson(event: MouseEvent) {
 
 function saveJson() {
   if (props.readonly) return
+  if (props.structured) {
+    try {
+      const value = example.value ? inferResultSchema(jsonText.value) : decodeSchema(jsonText.value)
+      if (!value || typeof value !== 'object' || !('type' in value) || value.type !== 'object') throw new Error('The schema needs type object.')
+      model.value = typeof model.value === 'string' ? (example.value ? JSON.stringify(value, null, 2) : jsonText.value) : value
+      jsonOpen.value = false
+    } catch (e) { jsonError.value = e instanceof Error ? e.message : 'Enter a JSON object.' }
+    return
+  }
   const result = readInputSchema(jsonText.value)
   if ('error' in result) {
     jsonError.value = result.error
@@ -114,7 +130,10 @@ function saveJson() {
     >
       {{ direction === 'output' ? 'Output fields' : 'Input fields' }}
     </h3>
-    <p class="text-xs text-muted-foreground">
+    <p
+      v-if="!structured"
+      class="text-xs text-muted-foreground"
+    >
       {{ direction === 'output' ? 'Define the fields this entry returns on each item. Other fields are allowed.' : 'Define the fields callers send on each item. Other fields are allowed.' }}
     </p>
     <p
@@ -122,13 +141,13 @@ function saveJson() {
       class="text-xs text-destructive"
       role="alert"
     >
-      {{ schemaError }} {{ readonly ? 'Open the JSON schema to inspect it.' : 'Open the JSON schema to fix it.' }}
+      {{ schemaError }} {{ structured ? '' : readonly ? 'Open the JSON schema to inspect it.' : 'Open the JSON schema to fix it.' }}
     </p>
     <p
       v-else-if="!fields.length"
       class="rounded-md border border-dashed p-2 text-xs text-muted-foreground"
     >
-      {{ direction === 'output' ? 'No fields defined. The result can contain any item fields.' : 'No fields defined. Callers can pass any item without mapping specific fields.' }}
+      {{ structured ? 'No fields defined.' : direction === 'output' ? 'No fields defined. The result can contain any item fields.' : 'No fields defined. Callers can pass any item without mapping specific fields.' }}
     </p>
     <ul
       v-else
@@ -179,6 +198,15 @@ function saveJson() {
     </ul>
     <div class="flex flex-wrap gap-2">
       <Button
+        v-if="structured && !readonly"
+        type="button"
+        size="sm"
+        variant="outline"
+        @click="openJson($event,true)"
+      >
+        Create from example
+      </Button>
+      <Button
         v-if="!readonly"
         :id="`${inputId}-add`"
         type="button"
@@ -195,7 +223,7 @@ function saveJson() {
         variant="ghost"
         @click="openJson"
       >
-        {{ readonly ? 'View JSON schema' : 'Edit JSON schema' }}
+        {{ readonly ? 'View JSON schema' : structured ? 'Edit as JSON' : 'Edit JSON schema' }}
       </Button>
     </div>
 
@@ -210,13 +238,16 @@ function saveJson() {
       >
         <DialogHeader>
           <DialogTitle>{{ editing.originalName === undefined ? 'Add' : 'Edit' }} {{ direction }} field</DialogTitle>
-          <DialogDescription>
+          <DialogDescription v-if="structured">
+            Choose a field name and the type of value it accepts.
+          </DialogDescription>
+          <DialogDescription v-else>
             {{ direction === 'output' ? 'Use the exact field name returned by the result node.' : 'Use the exact field name that the caller will send on each item.' }}
           </DialogDescription>
         </DialogHeader>
         <form
           class="space-y-4"
-          @submit.prevent="saveField"
+          @submit.stop.prevent="saveField"
         >
           <label class="grid gap-1 text-sm">
             Field name
@@ -249,10 +280,30 @@ function saveJson() {
             <span
               :id="`${inputId}-description-hint`"
               class="text-xs text-muted-foreground"
-            >{{ direction === 'output' ? 'Shown in the entry’s output contract.' : 'Shown to people mapping this field in the calling flow.' }}</span>
+            >{{ structured ? 'Sent to the model with the schema.' : direction === 'output' ? 'Shown in the entry’s output contract.' : 'Shown to people mapping this field in the calling flow.' }}</span>
           </div>
+          <template v-if="structured">
+            <label v-if="editing.field.type === 'string'">Choices (one per line)
+              <Textarea v-model="editing.field.choices" />
+            </label>
+            <label v-if="editing.field.type === 'array'">List item type
+              <SimpleSelect
+                :options="typeOptions.filter(t => t.value !== 'array')"
+                :model-value="editing.field.itemType"
+                @update:model-value="v => { if (editing && isInputFieldType(v)) editing.field.itemType = v }"
+              />
+            </label>
+            <SubflowInputSchemaField
+              v-if="editing.field.type === 'object' || (editing.field.type === 'array' && editing.field.itemType === 'object')"
+              :input-id="`${inputId}-nested`"
+              :direction="direction"
+              structured
+              :model-value="'fields' in readResultSchema(editing.field.nested) ? editing.field.nested : { type: 'object' }"
+              @update:model-value="v => { if (editing) editing.field.nested = v }"
+            />
+          </template>
           <label
-            v-if="editing.field.type === 'string'"
+            v-else-if="editing.field.type === 'string'"
             class="grid gap-1 text-sm"
           >
             Maximum characters (optional)
@@ -299,8 +350,13 @@ function saveJson() {
         @close-auto-focus="restoreFocus"
       >
         <DialogHeader>
-          <DialogTitle>{{ readonly ? 'View JSON schema' : 'Edit JSON schema' }}</DialogTitle>
-          <DialogDescription>This contract describes the top-level fields on each {{ direction === 'output' ? 'returned' : 'incoming' }} item.</DialogDescription>
+          <DialogTitle>{{ example ? 'Create from example' : readonly ? 'View JSON schema' : 'Edit JSON schema' }}</DialogTitle>
+          <DialogDescription v-if="example">
+            Paste a JSON object to replace the current fields. The first list element determines its item type. Review required fields afterward.
+          </DialogDescription>
+          <DialogDescription v-else>
+            This contract describes the fields on each {{ direction === 'output' ? 'returned' : 'incoming' }} item.
+          </DialogDescription>
         </DialogHeader>
         <pre
           v-if="readonly"
@@ -309,7 +365,7 @@ function saveJson() {
         <form
           v-else
           class="space-y-4"
-          @submit.prevent="saveJson"
+          @submit.stop.prevent="saveJson"
         >
           <JsonTextarea
             v-model="jsonText"

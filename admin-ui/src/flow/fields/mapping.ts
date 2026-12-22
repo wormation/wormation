@@ -3,10 +3,13 @@ import { credentialClient, tableClient } from '@/api/client'
 import { InternalColumnKind, type InternalColumn } from '@/gen/wormation/v1/table_pb'
 import type { Config } from '../schema'
 import { fieldSegment } from '../dataMapping'
+import { resultFields } from './resultSchema'
 
 export type Field = { path: string[]; type: string; displayName?: string; conversion?: string; required?: boolean; generated?: boolean; hasDefault?: boolean; nullable?: boolean }
 export type Table = { id: string; name: string; config: Config; direction: 'source' | 'target'; internal?: boolean }
 export const mappingContext: InjectionKey<Readonly<Ref<{
+  resultFields?: Field[]
+  newNode?: boolean
   flowId: string; flowName?: string; tables: Table[]; unconfiguredOutputs: string[]; unconfiguredInternal: string[]; mappedKeys: Set<string>
 }>>> = Symbol('mapping')
 
@@ -19,11 +22,15 @@ export function mappingNeighbors(
   const unconfiguredOutputs: string[] = []
   const unconfiguredInternal: string[] = []
   const mappedKeys = new Set<string>()
+  const declared = new Map<string, Field>()
   const inputs = edges.filter(e => e.target === selected)
   const upstream = new Set(inputs.filter(e => !e.sourceHandle || e.sourceHandle === 'main').map(e => e.source))
   const downstream = new Set(edges.filter(e => e.source === selected && (!e.sourceHandle || e.sourceHandle === 'main')).map(e => e.target))
   for (const { id, data } of nodes) {
     const { type, config } = data
+    if (upstream.has(id)) {
+      for (const field of resultFields(type, config.outputSchema)) declared.set(key(field.path), field)
+    }
     if (type === 'core.mapFields' && inputs.length === 1 && upstream.has(id) && Array.isArray(config.rules)) {
       for (const rule of config.rules) {
         if (isRule(rule) && rule.to.length === 1 && rule.to[0]) mappedKeys.add(rule.to[0])
@@ -44,7 +51,7 @@ export function mappingNeighbors(
     } else if (internal) unconfiguredInternal.push(name)
     else unconfiguredOutputs.push(name)
   }
-  return { tables, unconfiguredOutputs, unconfiguredInternal, mappedKeys }
+  return { tables, unconfiguredOutputs, unconfiguredInternal, mappedKeys, ...(declared.size ? { resultFields: [...declared.values()] } : {}) }
 }
 
 export function internalBindings(columns: readonly InternalColumn[], keys: ReadonlySet<string>, config: Config) {

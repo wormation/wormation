@@ -18,6 +18,9 @@ export type InputField = {
   required: boolean
   description: string
   maxLength?: number
+  choices?: string
+  itemType?: InputFieldType
+  nested?: unknown
 }
 
 type ReadResult = { fields: InputField[] } | { error: string }

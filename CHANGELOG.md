@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **AI Agent** lets you configure tools, bind skills and review pin updates in
+  the node. AI Agent and AI Extract share a field editor that can infer a
+  result schema from an example.
+
 - **AI → Skills** lets editors write and preview Markdown, compare revisions,
   resolve draft conflicts and see which agents use a skill. The `agent_library`
   MCP tool also supports search, history, usage and restore.

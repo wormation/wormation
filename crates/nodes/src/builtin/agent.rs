@@ -253,29 +253,57 @@ impl Node for Agent {
                     "expression",
                     json!(true),
                 ),
-                schema::field("tools", "Allowed tools (JSON)", "code"),
                 schema::with(
-                    schema::field("skills", "Skill bindings (JSON)", "code"),
-                    "runtimeExpression",
-                    json!(false),
+                    schema::with(
+                        schema::field("tools", "Tools", "code"),
+                        "widget",
+                        json!("agentTools"),
+                    ),
+                    "httpCredentials",
+                    json!(HTTP_CREDENTIALS),
                 ),
                 schema::with(
-                    schema::field(
-                        "outputSchema",
-                        "Final result JSON schema (optional)",
-                        "code",
+                    schema::with(
+                        schema::field("skills", "Skills", "code"),
+                        "widget",
+                        json!("agentSkills"),
                     ),
                     "runtimeExpression",
                     json!(false),
                 ),
                 schema::with(
-                    schema::field("repairOutput", "Repair an invalid final result", "boolean"),
+                    schema::with(
+                        schema::field("outputSchema", "Result", "code"),
+                        "widget",
+                        json!("agentResult"),
+                    ),
                     "runtimeExpression",
                     json!(false),
                 ),
-                schema::field("maxSteps", "Maximum model steps", "number"),
-                schema::field("maxTokens", "Maximum tokens per item", "number"),
-                schema::field("maxSeconds", "Maximum seconds per item", "number"),
+                schema::with(
+                    schema::with(
+                        schema::field("repairOutput", "Repair an invalid final result", "boolean"),
+                        "widget",
+                        json!("agentRepair"),
+                    ),
+                    "runtimeExpression",
+                    json!(false),
+                ),
+                schema::with(
+                    schema::field("maxSteps", "Maximum model steps", "number"),
+                    "widget",
+                    json!("agentLimits"),
+                ),
+                schema::with(
+                    schema::field("maxTokens", "Maximum tokens per item", "number"),
+                    "widget",
+                    json!("agentLimit"),
+                ),
+                schema::with(
+                    schema::field("maxSeconds", "Maximum seconds per item", "number"),
+                    "widget",
+                    json!("agentLimit"),
+                ),
             ]),
         );
         node.credentials = KEY;

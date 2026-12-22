@@ -156,7 +156,9 @@ flow configuration so callers only supply the query.
 
 == AI Agent tools
 
-Add specific tools to the *Allowed tools (JSON)* field. The model supplies only the arguments
+Select *Add tool* and choose a saved sub-flow, HTTP request or MCP tool.
+For HTTP, enter the URL, method, optional credential and argument fields.
+Use *Edit as JSON* to inspect or edit the stored array. The model supplies only the arguments
 for those tools. It cannot change an HTTP URL, switch credentials, or discover additional
 external tools. The server's own MCP tools are not automatically available.
 
@@ -196,9 +198,9 @@ Check the external service before starting a new run. HTTP POST calls also send 
 
 === Discover and pin an MCP tool
 
-Open *Browse MCP tools*, select an MCP Server credential and click *Find tools*.
+Choose *Add tool → MCP tool*, select an MCP Server credential and click *Find tools*.
 The worker lists up to 100 tools across ten pages within 256 KiB and ten seconds.
-Review the description and object schema, choose a local name and click *Allow tool*.
+Review each description and object schema, choose local names and click *Allow selected tools*.
 A pinned binding requires an exact match for the remote name, description and schema.
 Run discovery again to review and accept a change. Manually entered tools can omit `pinned`.
 The administration MCP tool `discover_mcp_tools` accepts a credential `id`, `offset` and `limit`.
@@ -225,7 +227,10 @@ If another editor saved first, compare their changes with yours before saving ag
 After publication use *Duplicate* to choose a different name. *History* compares
 revisions and can restore an older one as a draft. *Used by* identifies each
 node and its pinned revision in the current draft and published flow.
-Map each alias to an allowed tool and attach the revision. For example:
+Choose *Add skill*, map each alias to an allowed tool and attach the revision.
+*Edit* opens the shared editor. After publication, choose *Review update*,
+check the diff and bindings, then *Update pin* to change only the canvas draft.
+For example:
 
 [source,json]
 ----
@@ -250,15 +255,20 @@ Keep instructions short enough for the complete result, including bindings, to f
 The run trace shows the revision and timing without displaying the procedure body.
 
 Try `examples/agent-skills/order-support.json` with a function-calling model.
-In *Browse MCP tools*, allow a read-only order lookup. In *AI → Skills*, import
+In *Add tool → MCP tool*, allow a read-only order lookup. In *AI → Skills*, import
 `examples/agent-skills/SKILL.md` and add `lookup` as the required alias.
 Save, publish, map `lookup` to the allowed tool and attach the revision before running.
 The sample deliberately leaves both the remote connection and tenant revision unbound.
 
 == Structured AI Agent results
 
-Set *Final result JSON schema* to require the AI Agent's final answer to match a
-JSON object schema. The agent can call its configured tools normally.
+Choose *Result → Structured* when the AI Agent needs tools or skills.
+Use AI Extract for one extraction call, or connect it after an agent to
+extract fields with a second model. Both editors let you add fields or
+choose *Create from example*. Check required fields, choices, nested objects
+and list item types. *Edit as JSON* preserves more complex schemas.
+Downstream expressions and mapping can use the fields before the first run:
+`$json.result.status` for the agent, `$json.status` for AI Extract.
 Wormation validates the final answer locally with the same schema subset as
 AI Extract. For example:
 

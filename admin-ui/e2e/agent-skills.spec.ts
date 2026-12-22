@@ -70,13 +70,16 @@ test('discover an MCP tool, pin a skill and execute the agent', async ({ page, b
   await createClient(CredentialService, transport).createCredential({
     name: 'Fixture order service', type: 'mcpServer', fields: { baseUrl: 'http://127.0.0.1:18382/mcp' },
   }, caller)
+  await createClient(FlowService, transport).saveFlow({
+    flow: { name: 'Ticket lookup', nodes: [{ id: 'start', type: 'trigger.subflow' }] },
+  }, caller)
   const { flow } = await createClient(FlowService, transport).saveFlow({
     flow: {
       name: 'Skill binding fixture',
       nodes: [
         { id: 'start', type: 'trigger.start', x: 100, y: 120 },
         { id: 'agent', name: 'Support agent', type: 'ai.agent', x: 400, y: 120,
-          configJson: JSON.stringify({ credential: credential.id, prompt: 'Check order 8', outputSchema: { type: 'object', required: ['status'], properties: { status: { type: 'string' } } } }) },
+           configJson: JSON.stringify({ credential: credential.id, prompt: 'Check order 8' }) },
       ],
       edges: [{ from: 'start', to: 'agent' }],
     },
@@ -87,26 +90,52 @@ test('discover an MCP tool, pin a skill and execute the agent', async ({ page, b
   await page.getByLabel('Password', { exact: true }).fill(account.password)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await page.locator('.rm-node').filter({ hasText: 'Support agent' }).locator('.node-tile').dblclick()
-  await page.getByText('Browse MCP tools', { exact: true }).click()
+  await page.getByRole('button', { name: 'Structured', exact: true }).click()
+  await expect(page.getByLabel('Repair an invalid final result')).not.toBeChecked()
+  await page.getByRole('button', { name: 'Add output field' }).click()
+  const field = page.getByRole('dialog', { name: 'Add output field' })
+  await field.getByLabel('Field name').fill('status')
+  await field.getByLabel('Required on every item').check()
+  await field.getByRole('button', { name: 'Add field', exact: true }).click()
+  for (const kind of ['flow', 'http']) {
+    await page.getByRole('button', { name: 'Add tool', exact: true }).click()
+    await page.getByLabel('Tool type').selectOption(kind)
+    await page.getByLabel('Tool name').fill(`ticket_${kind}`)
+    if (kind === 'flow') {
+      await page.locator('#agent-flow').click()
+      await page.getByRole('option', { name: 'Ticket lookup' }).click()
+    } else await page.getByLabel('URL', { exact:true }).fill('https://example.invalid/tickets')
+    await page.getByRole('button', { name: 'Allow tool', exact: true }).click()
+    await page.getByRole('article').filter({ hasText:`ticket_${kind}` }).getByRole('button', {name:'Remove'}).click()
+  }
+  await page.getByRole('button', { name: 'Add tool', exact: true }).click()
+  await page.getByLabel('Tool type').selectOption('mcp')
   await page.locator('#agent-mcp').click()
   await page.getByRole('option', { name: 'Fixture order service' }).click()
   await page.getByRole('button', { name: 'Find tools' }).click()
-  await page.getByRole('button', { name: 'lookup', exact: true }).click()
-  await page.getByRole('button', { name: 'Allow tool' }).click()
-  const libraryResponse = page.waitForResponse(response => response.url().endsWith('/AgentLibrary'))
-  await page.getByText('Skill library', { exact: true }).click()
-  await libraryResponse
-  const library = page.locator('details').filter({ has: page.getByText('Skill library', { exact: true }) }).last()
+  await page.getByRole('checkbox', { name: 'lookup', exact: true }).check()
+  await page.getByRole('button', { name: 'Allow selected tools' }).click()
+  await page.getByRole('button', { name: 'Add skill', exact: true }).click()
+  await page.getByRole('button', { name: 'New skill', exact: true }).click()
+  const library = page.getByRole('dialog', { name: 'Skill library' })
   await library.getByLabel('Name', { exact: true }).fill('order-support')
   await library.getByLabel('When to use it').fill('Order status requests')
-  await library.getByLabel('Instructions').fill('Use find_order to check the status.')
-  await library.getByLabel('Required aliases').fill('find_order')
-  await library.getByRole('button', { name: 'Save draft' }).click()
-  await library.getByRole('button', { name: 'Publish saved draft' }).click()
-  await library.getByRole('combobox').selectOption({ label: 'lookup' })
-  await library.getByRole('button', { name: 'Attach revision' }).click()
-  const bindings = page.getByLabel('Skill bindings (JSON)', { exact: true })
-  await expect(bindings).toHaveValue(/"find_order": "lookup"/)
+  await library.getByLabel('Instructions').click()
+  await page.keyboard.insertText('Use find_order to check the status.')
+  await library.getByRole('button', { name: 'Add required tool' }).click()
+  await library.getByLabel('Tool alias 1').fill('find_order')
+  async function publish() {
+    await library.getByRole('button', { name: 'Save draft' }).click()
+    await library.getByRole('button', { name: 'Publish', exact: true }).click()
+    await library.getByRole('button', { name: 'Confirm publication' }).click()
+    await expect(library.getByRole('button', { name: 'Confirm publication' })).toHaveCount(0)
+    await library.getByRole('button', { name: 'Close editor' }).click()
+  }
+  await publish()
+  await page.getByRole('button', { name: /order-support v1/ }).click()
+  await page.getByLabel('Bind find_order').selectOption({ label: 'lookup' })
+  await page.getByRole('button', { name: 'Attach revision' }).click()
+  await expect(page.getByText('order-support v1', { exact:true })).toBeVisible()
   await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
   await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible()
   const runs = createClient(RunService, transport)
@@ -129,6 +158,19 @@ test('discover an MCP tool, pin a skill and execute the agent', async ({ page, b
   agent.configJson = original.replace('Check the order status', 'Old contract')
   const drift = await runs.startRun({ flowId: flow.id, draft: saved.flow }, caller)
   await expect.poll(async () => (await output(drift.runId)).error).toContain('MCP tool contract changed')
-  await library.getByRole('button', { name: 'Detach' }).click()
-  await expect(bindings).toHaveValue('[]')
+  await page.getByRole('article').filter({ hasText:'order-support v1' }).getByRole('button', { name:'Edit',exact:true }).click()
+  await library.getByLabel('When to use it').fill('Order status, including delivery questions')
+  await publish()
+  await expect(page.getByText('order-support v1', { exact:true })).toBeVisible()
+  await page.getByRole('button', { name:'Review update' }).click()
+  if (process.env.GUIDE_SCREENSHOTS || process.env.GUIDE_SCREENSHOT === 'skill-update.png') {
+    await page.getByRole('button', { name: 'Update pin' }).locator('../..').screenshot({
+      path: resolve(import.meta.dirname, '../public/help-screenshots/skill-update.png'),
+    })
+  }
+  await expect(page.getByLabel('Bind find_order')).toHaveValue('lookup')
+  await page.getByRole('button', { name:'Update pin' }).click()
+  await expect(page.getByText('order-support v2', { exact:true })).toBeVisible()
+  await page.getByRole('button', { name:'Remove skill' }).click()
+  await expect(page.getByText('order-support v2', { exact:true })).toHaveCount(0)
 })

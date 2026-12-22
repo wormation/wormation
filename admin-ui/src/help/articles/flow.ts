@@ -731,11 +731,17 @@ export default {
     {
       title: 'Give an AI Agent tools and reusable skills',
       id: 'agent-skills',
+      figures: [{
+        file: 'skill-update.png', width: 387, height: 294,
+        alt: 'Reviewing the order-support v2 description and the find_order tool binding.',
+        caption: 'Check the changes and tool bindings before updating the pin in your flow draft.',
+      }],
       steps: [
-        'Select an AI Agent and a model that supports function calls. Open Browse MCP tools, choose an MCP Server credential and select Find tools. This lists available tools without running them.',
-        'Select a tool, review its description and input schema, and give it a local alias such as lookup_order. Select Allow tool. If the server changes the definition, compare it with the saved binding before accepting the update.',
+        'Select an AI Agent and a model that supports function calls. Choose Add tool. Select a saved sub-flow, configure an HTTP request with input fields, or choose MCP tool and an MCP Server credential.',
+        'For MCP, select Find tools. Review the descriptions and input schemas, select tools and give each a unique local alias such as lookup_order. Select Allow selected tools. Use Edit tool to compare changes before accepting an updated definition.',
         'Use AI → Skills to manage shared procedures, compare drafts and see which flows use them. Enter a name, when the agent should use the skill, and instructions. Alternatively, import a single SKILL.md with name and description in YAML between --- markers. Add required tool aliases separately.',
-        'Select Save draft, then Publish saved draft. Map each required alias to an allowed tool and select Attach revision. Save the flow. To upgrade, detach the old revision and attach the new one. Archiving hides a skill from the library but keeps existing pins working.',
+        'Select Save draft, then Publish and confirm. In Add skill, find the skill, map each alias to an allowed tool and select Attach revision. Up to eight skills share one of the sixteen tool slots. Save the flow.',
+        'Edit opens the same skill editor inside the node. Publishing a skill leaves existing pins alone. Use Review update to compare revisions, check the bindings and select Update pin. Save the flow draft and publish it when ready. Archiving a skill keeps existing pins working.',
         'Run the agent and open its steps to see which skills it loaded. If a remote result is unknown, check the external service before trying the operation again.',
       ],
     },
@@ -743,8 +749,9 @@ export default {
       title: 'Get typed results from an AI Agent',
       id: 'structured-agent-results',
       steps: [
-        'In AI Agent, enter a JSON object schema under Final result JSON schema. The agent can still call its configured tools.',
-        'Run the flow. Open Output and use fields under result in later nodes, for example $json.result.found. Leave the schema blank to keep the usual text and usage output.',
+        'Use AI Extract to read fields from text in one call. Use AI Agent with Structured when you need tools or skills. Connect AI Extract after AI Agent to have a second model read fields from its answer.',
+        'Under Result, choose Structured. Add fields or use Create from example with a JSON object. Check required fields, choices and list item types. Edit as JSON preserves schemas outside the field editor’s subset.',
+        'Use the declared fields in the next node even before a run. For AI Agent use $json.result.found; for AI Extract use $json.found. Choose Text for the usual text and usage output.',
         'Turn on Repair an invalid final result to allow one additional model call when the answer does not match the schema. It uses the same limits and does not call any tools.',
       ],
     },
