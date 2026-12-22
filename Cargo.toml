@@ -22,6 +22,11 @@ opt-level = 2
 [profile.dev.package.wasmtime-internal-cranelift]
 opt-level = 2
 
+# With debug assertions, Wasmtime keys its disk cache by the executable's mtime,
+# so every rebuild would recompile all plugins on the next start.
+[profile.dev.package.wasmtime-internal-cache]
+debug-assertions = false
+
 [workspace.package]
 version = "0.57.0"
 edition = "2024"
