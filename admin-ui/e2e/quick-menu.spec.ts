@@ -248,6 +248,8 @@ test('resource shortcuts use exact IDs and respect role and token scopes', async
   await expect(search.searchTenant({ query: credentialName, kind: SearchKind.CREDENTIAL }, delegated)).resolves.toMatchObject({ groups: [] })
 
   await signIn(page, '/flows')
+  // Restoring the last list filters changes the URL, which closes an open menu.
+  await expect(page.getByRole('status').filter({ hasText: /\d+ flows?\s*$/ })).toBeVisible()
   await open(page)
   await query(page).fill(selected.id)
   await expect(menu(page).getByRole('group', { name: 'Credentials', exact: true }).getByRole('option', { name: /Quick permissions credential/ })).toBeVisible()

@@ -1096,8 +1096,10 @@ test('open Flow health from Flows, inspect a version, and export published flows
   const path = await file.path()
   if (!path) throw new Error('The published flow bundle is missing')
   const json = await readFile(path, 'utf8')
-  const bundle: unknown = JSON.parse(json)
-  expect(bundle).toMatchObject({ format: 4, batches: [expect.arrayContaining([expect.objectContaining({ name })])] })
+  const bundle: { batches: { skills?: object }[][] } = JSON.parse(json)
+  // Other specs may have published flows with pinned skills, which need the newer format.
+  const format = bundle.batches.flat().some(flow => flow.skills) ? 6 : 4
+  expect(bundle).toMatchObject({ format, batches: [expect.arrayContaining([expect.objectContaining({ name })])] })
   expect(json).not.toContain(draft)
 
   await page.goto('/published-fleet')
