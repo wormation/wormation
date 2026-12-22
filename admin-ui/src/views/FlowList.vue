@@ -703,15 +703,16 @@ function activityLabel(flow: Flow) {
 }
 
 function folderActions(folder: FlowFolder): RowAction[] {
-  const actions: RowAction[] = [
+  return [
     { label: 'New flow', icon: Plus, run: () => createFlow(folder.id), disabled: creating.value },
     { label: 'New subfolder', icon: FolderPlus, run: () => openDialog({ kind: 'folder' }, folder.id) },
     { label: 'Edit folder', icon: Pencil, run: () => openDialog({ kind: 'folder', folder }, folder.parentId) },
+    {
+      label: 'Delete folder', icon: Trash2, run: () => removeFolder(folder), destructive: true,
+      disabled: folder.hasContents,
+      description: folder.hasContents ? 'Move flows and subfolders out first. Archived flows also count.' : undefined,
+    },
   ]
-  if (!folder.hasContents) {
-    actions.push({ label: 'Delete folder', icon: Trash2, run: () => removeFolder(folder), destructive: true })
-  }
-  return actions
 }
 
 function flowActions(flow: Flow): RowAction[] {
@@ -1322,7 +1323,15 @@ registerQuickActions('Flow list actions', [
           v-if="!loading && !listError && !flows.length && (filtering || !children.length)"
           :colspan="columnCount"
         >
-          {{ filtering ? 'No matching flows.' : currentFolder ? 'This folder is empty.' : 'No flows yet.' }}
+          <template v-if="filtering">
+            No matching flows.
+          </template>
+          <template v-else-if="currentFolder?.hasContents">
+            No visible flows. Check Archive for flows in this folder.
+          </template>
+          <template v-else>
+            {{ currentFolder ? 'This folder is empty.' : 'No flows yet.' }}
+          </template>
         </TableEmpty>
       </TableBody>
     </Table>

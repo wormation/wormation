@@ -15,7 +15,8 @@ export default {
       title: 'Find and organize flows',
       paragraphs: [
         'In Folders, open a folder by selecting its name. You see its immediate subfolders and flows. Use the path above the table to go back up, or use browser Back and Forward. At the top level, Flows shows unfiled flows below the folders.',
-        'New flow and New folder use the current folder. You can also find these actions in Quick menu (Ctrl+K or ⌘+K on macOS). Use the menu beside the current folder name to rename, move or delete an empty folder.',
+        'New flow and New folder use the current folder. You can also find these actions in Quick menu (Ctrl+K or ⌘+K on macOS).',
+        'Use the menu in a folder row or beside the current folder name to rename, move or delete the folder. Delete folder is disabled until the folder is empty. Archived flows still belong to their folder. To keep them, restore them from Archive and move them elsewhere.',
         'Search by flow name, tag or folder path. At the top level, search and filters cover all folders. Inside a folder, turn off Include subfolders for direct matches only. Clear filters keeps the folder open. Save view remembers the folder and filters together.',
         'Choose Flat list for a combined list with folder paths. Use Filter by folder to narrow it to a branch or to Unfiled.',
         'In both Folders and Flat list, the icon next to a flow name identifies the flow. Expand its sub-flow links to see the other flows it calls.',

@@ -81,6 +81,27 @@ it('opens one level at a time and remembers the location independently of reques
   expect(flowClient.listFlowFolders).toHaveBeenCalledTimes(1)
 })
 
+it.each([true, false])('shows Delete folder in the row menu when hasContents is %s', async (hasContents) => {
+  vi.mocked(flowClient.listFlowFolders).mockResolvedValueOnce(create(ListFlowFoldersResponseSchema, {
+    folders: [{ id: sales, name: 'Sales', hasContents }],
+  }))
+  const { view } = await openFlows('/flows', 'editor')
+  await view.get('tbody [aria-label="Actions for folder Sales"]').trigger('keydown', { key: 'Enter' })
+  await flushPromises()
+  const action = Array.from(document.querySelectorAll('[role="menuitem"]'))
+    .find(item => item.textContent?.includes('Delete folder'))
+  expect(action).toBeDefined()
+  expect(action?.getAttribute('aria-disabled') === 'true').toBe(hasContents)
+  if (hasContents) expect(action?.textContent).toContain('Archived flows')
+})
+
+it('points to Archive when a folder has contents but no visible flows or subfolders', async () => {
+  vi.mocked(flowClient.listFlows).mockResolvedValueOnce(create(ListFlowsResponseSchema))
+  const { view } = await openFlows(`/flows?folder=${orders}`, 'editor')
+  expect(view.get('tbody').text()).toContain('Check Archive')
+  expect(view.text()).not.toContain('This folder is empty.')
+})
+
 it('reveals recursive search results and keeps the folder when clearing the search', async () => {
   const { view, router } = await openFlows('/flows?q=order')
   expect(view.get('a[href="/flows/process-order"]').text()).toBe('Process order')
