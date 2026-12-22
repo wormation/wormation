@@ -51,7 +51,7 @@ impl Client {
             .secrets
             .get("apiKey")
             .map(|key| Zeroizing::new(key.to_owned()));
-        if key.is_none() && credential.kind != "ollama" {
+        if credential.kind != "ollama" && key.as_ref().is_none_or(|key| key.trim().is_empty()) {
             return Err(Error::Credential);
         }
         let configured = match provider {
@@ -123,7 +123,9 @@ impl Client {
 
     pub async fn models(&self, purpose: Option<ModelPurpose>) -> Result<Vec<String>, Error> {
         let path = match (self.provider, purpose) {
-            (Provider::Opper, Some(ModelPurpose::Embedding)) => "models?view=all",
+            // Opper applies the bearer key's allowlist in every view. Ask for
+            // provider-specific IDs even when the default view is curated.
+            (Provider::Opper, _) => "models?view=all",
             (Provider::OpenRouter, Some(ModelPurpose::Embedding)) => "embeddings/models",
             _ => "models",
         };
@@ -137,17 +139,21 @@ impl Client {
         let routes = choices.iter().filter(|model| opper_chat && is_route(model));
         let models = choices.iter().filter(|model| match self.provider {
             Provider::Opper if opper_chat => !is_route(model) && model["opper"]["type"] == "llm",
-            Provider::Opper => model["opper"]["type"] == "embedding",
+            Provider::Opper => !is_route(model) && model["opper"]["type"] == "embedding",
             _ => true,
         });
         let mut seen = HashSet::new();
-        Ok(routes
+        let ids = routes
             .chain(models)
             .filter_map(|choice| choice["id"].as_str())
             .filter(|id| !id.is_empty() && id.len() <= 200 && seen.insert(*id))
-            .take(MAX_MODELS)
-            .map(str::to_owned)
-            .collect())
+            .map(str::to_owned);
+        // The unpaginated Opper catalogue is bounded by MAX_RESPONSE_BYTES.
+        Ok(if self.provider == Provider::Opper {
+            ids.collect()
+        } else {
+            ids.take(MAX_MODELS).collect()
+        })
     }
 
     fn request(&self, method: Method, path: &str) -> Result<RequestBuilder, Error> {

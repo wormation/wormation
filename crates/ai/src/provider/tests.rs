@@ -156,22 +156,27 @@ async fn embeddings(headers: HeaderMap, Json(body): Json<Value>) -> Json<Value> 
 async fn opper_models(
     Query(query): Query<std::collections::BTreeMap<String, String>>,
     headers: HeaderMap,
-) -> Json<Value> {
+) -> Result<Json<Value>, StatusCode> {
+    assert_eq!(query.get("view").map(String::as_str), Some("all"));
+    if headers["authorization"] == "Bearer revoked" {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    if headers["authorization"] == "Bearer restricted" {
+        return Ok(Json(
+            json!({"data":[{"id":"allowed/chat","opper":{"type":"llm"}}]}),
+        ));
+    }
     bearer(&headers);
     let embedding = json!({"id":"vendor/embedding","opper":{"type":"embedding"}});
     let mut data = vec![embedding.clone(), embedding];
-    if query.is_empty() {
-        // A catalogue representative of Opper's size, with a customer route at the end.
-        let description = "model metadata ".repeat(45);
-        data.extend((0..1_250).map(|id| {
-            json!({"id":format!("vendor/chat-{id}"),"opper":{"type":"llm","description":description}})
-        }));
-        data.push(json!({"id":"dynamic/support","opper":{"kind":"dynamic_route"}}));
-    } else {
-        assert_eq!(query.get("view").map(String::as_str), Some("all"));
-        data.push(json!({"id":"vendor/chat","opper":{"type":"llm"}}));
-    }
-    Json(json!({"data":data}))
+    let description = "model metadata ".repeat(45);
+    data.extend((0..1_250).map(|id| {
+        json!({"id":format!("vendor/chat-{id}"),"opper":{"type":"llm","description":description}})
+    }));
+    data.push(json!({"id":"deepseek/deepseek-v4.1-flash-1214","opper":{"type":"llm"}}));
+    data.push(json!({"id":"deepseek-v4.1-flash-1214","opper":{"type":"llm","kind":"pool"}}));
+    data.push(json!({"id":"dynamic/my-mistral-large","opper":{"kind":"dynamic_route"}}));
+    Ok(Json(json!({"data":data})))
 }
 
 #[tokio::test]
@@ -224,10 +229,24 @@ async fn gateway_contracts_cover_discovery_chat_tools_schema_and_embeddings() {
 
         let models = client.models(Some(ModelPurpose::Chat)).await.unwrap();
         if kind == OPPER_API {
-            assert_eq!(models.len(), MAX_MODELS);
-            assert_eq!(models[0], "dynamic/support");
+            assert_eq!(models.len(), 1_253);
+            assert_eq!(models[0], "dynamic/my-mistral-large");
             assert_eq!(models[1], "vendor/chat-0");
+            assert_eq!(models[1251], "deepseek/deepseek-v4.1-flash-1214");
+            assert_eq!(models[1252], "deepseek-v4.1-flash-1214");
             assert!(!models.iter().any(|id| id == "vendor/embedding"));
+            client.key = Some(Zeroizing::new("restricted".into()));
+            assert_eq!(client.models(None).await.unwrap(), ["allowed/chat"]);
+            assert!(
+                client
+                    .models(Some(ModelPurpose::Embedding))
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            client.key = Some(Zeroizing::new("revoked".into()));
+            assert!(matches!(client.models(None).await, Err(Error::Http(401))));
+            client.key = Some(Zeroizing::new(KEY.into()));
         } else {
             assert_eq!(models, ["vendor/chat:stable"]);
         }

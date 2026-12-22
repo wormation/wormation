@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onScopeDispose, ref, watch } from 'vue'
+import { onScopeDispose, ref, shallowRef, watch } from 'vue'
 
 import { credentialClient, errorMessage } from '@/api/client'
-import SimpleSelect, { type Option } from '@/components/SimpleSelect.vue'
+import type { Choice } from '../schema'
+import SearchableSelect from './SearchableSelect.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type { ModelListPurpose } from '@/gen/wormation/v1/credential_pb'
@@ -15,7 +16,7 @@ const props = defineProps<{
   placeholder?: string
 }>()
 const model = defineModel<string>()
-const models = ref<Option[]>([])
+const models = shallowRef<Choice[]>([])
 const loading = ref(false)
 const message = ref('')
 let request: AbortController | undefined
@@ -37,6 +38,7 @@ async function load() {
   const options = { signal, timeoutMs: 20000 }
   loading.value = true
   message.value = ''
+  models.value = []
   try {
     const { jobId } = await credentialClient.beginModelList({ id, purpose: props.purpose }, options)
     if (signal.aborted) return
@@ -44,8 +46,12 @@ async function load() {
       if (signal.aborted) return
       if (job?.status === 'failed') throw new Error(job.error || 'Could not load models')
       if (job?.status === 'succeeded') {
-        models.value = [...new Set(job.models)].sort().map((name) => ({ value: name, label: name }))
+        const ids = [...new Set(job.models)]
+        const routes = ids.filter(id => id.startsWith('dynamic/')).sort()
+        const others = ids.filter(id => !id.startsWith('dynamic/')).sort()
+        models.value = [...routes, ...others].map(value => ({ value, label: value }))
         if (!models.value.length) message.value = 'The provider returned no models.'
+        return
       }
     }
   } catch (failure) {
@@ -77,19 +83,25 @@ async function load() {
       {{ loading ? 'Loading…' : 'Find models' }}
     </Button>
   </div>
-  <template v-if="models.length">
-    <label
-      :for="`${inputId}-choices`"
-      class="sr-only"
-    >Available models</label>
-    <SimpleSelect
-      :id="`${inputId}-choices`"
-      v-model="model"
-      :options="models"
-      :disabled="readonly"
-      placeholder="Choose an available model"
-    />
-  </template>
+  <SearchableSelect
+    v-if="models.length"
+    :id="`${inputId}-choices`"
+    v-slot="{ value }"
+    v-model="model"
+    label="Available models"
+    :options="models"
+    :disabled="readonly"
+    virtual
+    placeholder="Choose an available model"
+  >
+    <span class="truncate">
+      <span
+        v-if="value.includes('/')"
+        class="font-medium"
+        :class="value.startsWith('dynamic/') ? 'text-primary-text' : 'text-muted-foreground'"
+      >{{ value.slice(0, value.indexOf('/') + 1) }}</span>{{ value.slice(value.indexOf('/') + 1) }}
+    </span>
+  </SearchableSelect>
   <p
     v-if="message"
     class="text-xs text-muted-foreground"

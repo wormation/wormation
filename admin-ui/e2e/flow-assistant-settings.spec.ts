@@ -23,7 +23,9 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
   const provider = createServer(async (request, response) => {
     if (request.method === 'GET' && request.url === '/v1/models') {
       response.writeHead(200, { 'Content-Type': 'application/json' })
-      response.end(JSON.stringify({ data: [{ id: 'budget-model' }] }))
+      const data = Array.from({ length: 190 }, (_, i) => ({ id: `aws/chat-${i}` }))
+      data.push({ id: 'budget-model' }, { id: 'deepseek/deepseek-v4.1-flash-1214' }, { id: 'dynamic/my-mistral-large' })
+      response.end(JSON.stringify({ data }))
       return
     }
     let raw = ''
@@ -101,7 +103,19 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
     await page.getByRole('combobox', { name: 'AI provider credential' }).click()
     await page.getByRole('option', { name: 'Assistant test provider' }).click()
     await page.getByRole('button', { name: 'Find models' }).click()
-    await page.getByRole('combobox', { name: 'Available models' }).click()
+    const models = page.getByRole('button', { name: 'Available models' })
+    const search = page.getByPlaceholder('Search Available models…')
+    await models.click()
+    await expect(page.getByRole('option').first()).toHaveText('dynamic/my-mistral-large')
+    await search.fill('Mistral')
+    await page.getByRole('option', { name: 'dynamic/my-mistral-large' }).click()
+    await expect(page.getByLabel('Default model', { exact: true })).toHaveValue('dynamic/my-mistral-large')
+    await models.click()
+    await search.fill('DeepSeek 1214')
+    await page.getByRole('option', { name: 'deepseek/deepseek-v4.1-flash-1214' }).click()
+    await expect(page.getByLabel('Default model', { exact: true })).toHaveValue('deepseek/deepseek-v4.1-flash-1214')
+    await models.click()
+    await search.fill('budget')
     await page.getByRole('option', { name: 'budget-model', exact: true }).click()
     await save.click()
     await expect(page.getByText('Flow assistant settings saved')).toBeVisible()
@@ -141,6 +155,8 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
     await expect(panel).toBeHidden()
     const flowUrl = `/flows/${flow.id}`
     await page.goto(flowUrl)
+    // The global assistant button can render before the editor registers its handler.
+    await expect(page.getByRole('textbox', { name: 'Flow name' })).toHaveValue(flow.name)
     await expect(assistantButton).toHaveText('')
     await assistantButton.click()
     await expect(panel.getByText('Check the tenant allowlist.')).toHaveCount(0)

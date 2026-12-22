@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- **Find models** searches the full Opper catalogue allowed by the selected
+  project key, including provider and region variants beyond the first 200
+  results. Deployed dynamic routes appear first.
+
 - The admin toolbar counts published server releases only and refreshes automatically.
   Update checks now run hourly by default and also need access to `api.github.com`.
   If you mirror the changelog, set `WORMATION_UPDATE_RELEASES_URL` to your release

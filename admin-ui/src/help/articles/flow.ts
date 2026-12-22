@@ -159,6 +159,7 @@ export default {
       steps: [
         'Create an OpenAI-compatible API credential with your provider key. Set the base URL to https://generativelanguage.googleapis.com/v1beta/openai/ for Gemini, https://api.deepseek.com for DeepSeek, or https://api.mistral.ai/v1 for Mistral.',
         'Select the credential on the AI node and use Find models or enter an exact model ID. Check that the model supports structured results for AI Extract or function calling for AI Agent tools.',
+        'Search by provider, region or part of the model ID. Opper applies the project key’s access rules and lists deployed dynamic routes first for chat. Use Find models again after access changes.',
         'With DeepSeek, Wormation requests a JSON object and validates it against your schema. It uses non-thinking mode when calling a model with tools.',
       ],
     },

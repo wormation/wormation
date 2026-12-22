@@ -7,7 +7,7 @@ export default {
       title: 'Enable the assistant and choose its model',
       steps: [
         'In the account menu, open Admin settings and select Flow assistant.',
-        'Choose an AI provider credential. Use Find models to choose a chat model or enter its exact model ID under Default model.',
+        'Choose an AI provider credential. Use Find models to search by provider, region or model ID, or enter an exact ID under Default model. Opper lists deployed dynamic routes first and applies the selected key’s access rules.',
         'Turn on Enable Flow assistant and select Save settings. Editors can then select the sparkles button next to Help in the app header.',
       ],
       paragraphs: ['The assistant is off for new tenants. It uses the model you choose here; it does not automatically pick a model. AI nodes and Workflow Chat use their own configuration.'],
