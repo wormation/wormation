@@ -441,7 +441,8 @@ pub async fn start_authorized(
     };
     if let Some(plan) = &plan {
         let old = source.definition.pin_plan(&trigger.id, target, true);
-        if !old.is_some_and(|p| p.steps == plan.steps && p.sources == plan.sources) {
+        // A new pin can shorten the path. `compatible` checks that it changes no data.
+        if !old.is_some_and(|p| p.steps.is_superset(&plan.steps)) {
             return Err(Error::Conflict(
                 "Pinned input wiring changed; use Load input",
             ));
@@ -464,21 +465,32 @@ pub async fn start_authorized(
         .definition
         .select_trigger(registry, source.trigger_node.as_deref())
         .map_err(|error| Error::Invalid(error.to_string()))?;
-    if old_trigger.id != trigger.id
-        || !compatible(
-            definition,
-            &source.definition,
-            &path,
-            source.manual,
-            plan.as_ref(),
-        )
-        || !definition
-            .incoming(target)
-            .eq(source.definition.incoming(target))
-    {
-        return Err(Error::Conflict(
-            "the upstream graph or trigger changed; use Load input",
-        ));
+    let changed_pins = compatible(
+        definition,
+        &source.definition,
+        &path,
+        source.manual,
+        plan.as_ref(),
+    )
+    .filter(|_| {
+        old_trigger.id == trigger.id
+            && definition
+                .incoming(target)
+                .eq(source.definition.incoming(target))
+    })
+    .ok_or(Error::Conflict(
+        "the upstream graph or trigger changed; use Load input",
+    ))?;
+    if !changed_pins.is_empty() {
+        let (ids, pins): (Vec<_>, Vec<_>) = changed_pins
+            .iter()
+            .map(|node| (node.id.as_str(), sqlx::types::Json(&node.pin_data)))
+            .unzip();
+        if !queue::pins_match_output(&mut tx, tenant, source_id, &ids, &pins).await? {
+            return Err(Error::Conflict(
+                "a pinned output differs from the source run; use Load input",
+            ));
+        }
     }
     let ancestors: Vec<_> = path.into_iter().collect();
     if historical.is_some() {
@@ -581,36 +593,45 @@ pub async fn start_authorized(
     Ok(run)
 }
 
-fn compatible(
-    current: &FlowDefinition,
+/// Returns the nodes whose pins changed since the source run, or `None` if its output
+/// cannot stand in for the current path. The caller compares those pins with that output.
+fn compatible<'a>(
+    current: &'a FlowDefinition,
     old: &FlowDefinition,
     path: &std::collections::HashSet<&str>,
     source_manual: bool,
     plan: Option<&wormation_engine::PinPlan<'_>>,
-) -> bool {
-    path.iter().all(|id| {
-        let Some((a, b)) = current.node(id).zip(old.node(id)) else {
-            return false;
-        };
-        if plan.is_some_and(|p| p.sources.contains(id)) {
-            return a.kind == b.kind
-                && a.behavior_version == b.behavior_version
-                && a.pin_data == b.pin_data
-                && !b.disabled
-                && source_manual;
+) -> Option<Vec<&'a wormation_engine::Node>> {
+    let mut changed_pins = Vec::new();
+    for id in path {
+        let (a, b) = current.node(id).zip(old.node(id))?;
+        let source = plan.is_some_and(|p| p.sources.contains(id));
+        if a.kind != b.kind
+            || a.behavior_version != b.behavior_version
+            || (!source && !current.incoming(id).eq(old.incoming(id)))
+        {
+            return None;
         }
-        a.kind == b.kind
-            && a.behavior_version == b.behavior_version
-            && a.disabled == b.disabled
-            && a.config == b.config
-            && a.settings == b.settings
-            && if source_manual {
-                a.pin_data == b.pin_data
-            } else {
-                a.pin_data.is_empty()
+        // Production runs ignore pins, so their source node ran for real.
+        let same_pin = if source_manual {
+            a.pin_data == b.pin_data
+        } else {
+            a.pin_data.is_empty()
+        };
+        if same_pin {
+            let same_step =
+                a.disabled == b.disabled && a.config == b.config && a.settings == b.settings;
+            if if source { b.disabled } else { !same_step } {
+                return None;
             }
-            && current.incoming(id).eq(old.incoming(id))
-    })
+        } else if a.pin_data.is_empty() || a.disabled || b.disabled {
+            return None;
+        } else {
+            // A pin replaces the node, so its own configuration no longer matters.
+            changed_pins.push(a);
+        }
+    }
+    Some(changed_pins)
 }
 
 pub async fn get(pool: &PgPool, tenant: Uuid, id: Uuid) -> Result<store::RunRow> {

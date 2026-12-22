@@ -554,7 +554,7 @@ impl RunService for RunApi {
         };
         let items = items.ok_or_else(|| {
             Status::resource_exhausted(
-                "Pin budget exceeded. Paste a smaller sample in Manage pins.",
+                "Pin budget exceeded. Paste a smaller sample in Edit pinned data.",
             )
         })?;
         Ok(Response::new(pb::GetNodePinResponse {

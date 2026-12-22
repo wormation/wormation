@@ -113,6 +113,154 @@ async fn historical_run_reuses_all_ports_and_only_runs_the_requested_scope(pool:
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn pins_that_equal_the_recorded_output_keep_a_source_reusable(pool: PgPool) {
+    let tenant = DEFAULT_TENANT_ID;
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    let definition = branching_flow();
+    let input = json!([{"age": 25}, {"age": 13}]);
+    let first = start(&pool, definition.clone(), input.clone()).await;
+    let flow = first.flow_id;
+    let manual = first.claim();
+    assert_eq!(
+        run_once(&pool, &registry, LIMITS, first).await,
+        Outcome::Succeeded
+    );
+    queue::finish(&pool, manual, RunStatus::Succeeded, None)
+        .await
+        .unwrap();
+    queue::enqueue(
+        &pool,
+        tenant,
+        flow,
+        queue::Start::new("webhook", queue::RunMode::Trigger),
+        &input,
+        Some(&definition),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    // The default policy discards a successful webhook run's data when it finishes.
+    sqlx::query("UPDATE runs SET data_policy = 'full' WHERE tenant_id = $1")
+        .bind(tenant)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let second = queue::claim_next(&pool, "webhook").await.unwrap().unwrap();
+    let webhook = second.claim();
+    assert_eq!(
+        run_once(&pool, &registry, LIMITS, second).await,
+        Outcome::Succeeded
+    );
+    queue::finish(&pool, webhook, RunStatus::Succeeded, None)
+        .await
+        .unwrap();
+    let pinned = |id: &str, pins: Value| {
+        let mut draft = definition.clone();
+        let node = draft.nodes.iter_mut().find(|node| node.id == id).unwrap();
+        node.pin_data = serde_json::from_value(pins).unwrap();
+        draft
+    };
+    let request = |draft, run, historical: bool| Start {
+        flow,
+        draft: Some(draft),
+        trace_detail: false,
+        trigger_node: None,
+        target_node: (!historical).then_some("adult"),
+        stop_before_target: false,
+        pinned_input: false,
+        reuse_run: (!historical).then_some(run),
+        historical: historical.then_some(HistoricalSource {
+            run,
+            node: "adult",
+            mode: HistoricalMode::TestNode,
+        }),
+        breakpoint_nodes: &[],
+        settings: None,
+        input: &Value::Null,
+    };
+    let runs = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM runs WHERE tenant_id = $1")
+            .bind(tenant)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+
+    let trigger = pinned("start", json!({"main": input}));
+    // A pin replaces its node, so editing the pinned node changes nothing.
+    let mut reconfigured = trigger.clone();
+    reconfigured.nodes[0].config = json!({"edited": true});
+    let both_ports = pinned(
+        "check",
+        json!({"true": [{"age": 25}], "false": [{"age": 13}]}),
+    );
+    for (draft, run, historical) in [
+        (&trigger, webhook.id, true),
+        (&trigger, manual.id, true),
+        (&trigger, manual.id, false),
+        (&reconfigured, manual.id, true),
+        (&both_ports, webhook.id, true),
+    ] {
+        let id = runs::start(&pool, &registry, tenant, request(draft, run, historical))
+            .await
+            .unwrap();
+        let run = queue::claim_next(&pool, "accepted").await.unwrap().unwrap();
+        assert_eq!(run.id, id);
+        let claim = run.claim();
+        assert_eq!(
+            run_once(&pool, &registry, LIMITS, run).await,
+            Outcome::Succeeded
+        );
+        queue::finish(&pool, claim, RunStatus::Succeeded, None)
+            .await
+            .unwrap();
+        let tested = states(&pool, id).await;
+        assert_eq!(tested["adult"].attempts, 1);
+        assert_eq!(tested["adult"].count(MAIN), 1);
+        assert!(tested["start"].reused_from.is_some());
+    }
+
+    let before = runs().await;
+    let edited = pinned("start", json!({"main": [{"age": 26}, {"age": 13}]}));
+    let one_port = pinned("check", json!({"true": [{"age": 25}]}));
+    let empty_port = pinned("check", json!({"true": [{"age": 25}], "false": []}));
+    let extra_port = pinned("start", json!({"main": input, "other": [{"age": 1}]}));
+    let mut disabled = trigger.clone();
+    disabled.nodes[0].disabled = true;
+    let mut upstream = both_ports.clone();
+    upstream.nodes[0].config = json!({"edited": true});
+    for draft in [
+        &edited,
+        &one_port,
+        &empty_port,
+        &extra_port,
+        &disabled,
+        &upstream,
+    ] {
+        for (run, historical) in [(webhook.id, true), (manual.id, false)] {
+            assert!(
+                runs::start(&pool, &registry, tenant, request(draft, run, historical))
+                    .await
+                    .is_err()
+            );
+        }
+    }
+    sqlx::query(
+        "UPDATE node_runs SET status = 'failed' WHERE tenant_id = $1 AND node_id = 'start'",
+    )
+    .bind(tenant)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(matches!(
+        runs::start(&pool, &registry, tenant, request(&trigger, webhook.id, true)).await,
+        Err(wormation_app::Error::Conflict(message)) if message.contains("pinned output")
+    ));
+    assert_eq!(runs().await, before);
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn historical_run_refuses_missing_and_nonportable_data_without_queuing(pool: PgPool) {
     let tenant = DEFAULT_TENANT_ID;
     let registry = Registry::with_builtins(&BuiltinOptions::default());

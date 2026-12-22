@@ -527,6 +527,41 @@ pub async fn historical_payload_state(
     .await?)
 }
 
+/// Whether each node's pin holds exactly what the node emitted in the source run.
+/// Omitted ports and empty arrays are equal: neither supplies items.
+pub async fn pins_match_output(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    tenant: Uuid,
+    source: Uuid,
+    nodes: &[&str],
+    pins: &[Json<&std::collections::BTreeMap<String, Vec<Value>>>],
+) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT count(*) = cardinality($3)
+         FROM unnest($3::text[], $4::jsonb[]) AS pin(node_id, ports)
+         JOIN node_runs n ON n.tenant_id = $1 AND n.run_id = $2 AND n.node_id = pin.node_id
+             AND n.status = 'succeeded'
+         WHERE NOT EXISTS (
+             SELECT 1 FROM (SELECT key AS port, value AS items FROM jsonb_each(pin.ports)
+                            WHERE value <> '[]'::jsonb) pinned
+             FULL JOIN (SELECT port, items FROM node_run_outputs
+                        WHERE tenant_id = $1 AND run_id = $2 AND node_id = pin.node_id
+                          AND item_count > 0) recorded USING (port)
+             WHERE pinned.items IS DISTINCT FROM recorded.items
+         ) AND NOT EXISTS (
+             SELECT 1 FROM jsonb_each_text(n.item_counts) counts(port, total)
+             WHERE counts.total::bigint > 0
+               AND coalesce(pin.ports -> counts.port, '[]'::jsonb) = '[]'::jsonb
+         )",
+    )
+    .bind(tenant)
+    .bind(source)
+    .bind(nodes)
+    .bind(pins)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
 pub async fn copy_completed(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     tenant: Uuid,

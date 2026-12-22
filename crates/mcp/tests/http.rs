@@ -1925,9 +1925,31 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     )
     .await
     .unwrap();
+    let mut pinned = serde_json::to_value(&failed.definition.0).unwrap();
+    let start = pinned["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|node| node["id"] == "start")
+        .unwrap();
+    pinned["nodes"][start]["pinData"] = json!({"main": [{"checkpoint": 43}]});
+    let edited = writer_client
+        .call_tool(tool(
+            "run_flow",
+            json!({
+                "flow_id": flow,
+                "draft": pinned,
+                "historical_source": {"run_id": failed.id, "node_id": "start", "mode": "reuse_output"},
+            }),
+        ))
+        .await
+        .unwrap_err();
+    assert!(edited.to_string().contains("pinned output differs"));
+    // A pin equal to the recorded output does not stand in the way of reusing it.
+    pinned["nodes"][start]["pinData"] = json!({"main": [{"checkpoint": 42}]});
     let historical = json!({
         "flow_id": flow,
-        "draft": failed.definition.0,
+        "draft": pinned,
         "historical_source": {"run_id": failed.id, "node_id": "start", "mode": "reuse_output"},
         "breakpoint_node_ids": ["set"],
     });
