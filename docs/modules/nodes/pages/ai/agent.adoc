@@ -22,9 +22,9 @@ Uses configured sub-flow, HTTP, or MCP tools; supports reusable skills, optional
 |Instructions |`system` |text |—
 |Input text |`prompt` |text |`"{{ $json }}"`
 |Session key (optional) |`sessionKey` |string |—
-|Allowed tools (JSON) |`tools` |code |—
-|Skill bindings (JSON) |`skills` |code |—
-|Final result JSON schema (optional) |`outputSchema` |code |—
+|Tools |`tools` |code |—
+|Skills |`skills` |code |—
+|Result |`outputSchema` |code |—
 |Repair an invalid final result |`repairOutput` |boolean |—
 |Maximum model steps |`maxSteps` |number |—
 |Maximum tokens per item |`maxTokens` |number |—

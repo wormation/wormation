@@ -23,7 +23,7 @@ Supply an object schema and check the returned fields. See xref:tutorials:extrac
 |Instructions |`system` |text |—
 |Maximum output tokens |`maxTokens` |number |—
 |Temperature |`temperature` |number |—
-|Output JSON schema |`outputSchema` |code |—
+|Result |`outputSchema` |code |—
 |===
 
 == Example configuration
