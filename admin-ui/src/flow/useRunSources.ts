@@ -28,7 +28,9 @@ interface Options {
   flowId: () => string
   graph: Ref<GraphMark>
   /** The run followed on the canvas. */
-  current: () => { id?: string; state?: RunState; excluded: boolean }
+  current: () => { id?: string; state?: RunState }
+  /** Whether the followed run no longer matches the canvas. Not read during setup. */
+  excluded: () => boolean
   /** The user's choice between upstream triggers. */
   trigger: () => string | undefined
   origin: (nodeId: string) => string | undefined
@@ -36,7 +38,7 @@ interface Options {
 }
 
 /** Remembers which runs can supply data for each node. Items stay on the server. */
-export function useRunSources({ flowId, graph, current, trigger, origin, lookup }: Options) {
+export function useRunSources({ flowId, graph, current, excluded, trigger, origin, lookup }: Options) {
   const editorRuns = shallowRef<RunRecord[]>([])
   const session = shallowRef<DebugSession>()
   const recent = shallowRef<RunRecord[]>([])
@@ -89,9 +91,9 @@ export function useRunSources({ flowId, graph, current, trigger, origin, lookup 
   }
 
   const usable = computed(() => {
-    const { id, excluded } = current()
+    const { id } = current()
     return editorRuns.value.filter((record) => record.state
-      && !(superseded.has(record.id) && !isActive(record.state)) && !(excluded && record.id === id))
+      && !(superseded.has(record.id) && !isActive(record.state)) && !(record.id === id && excluded()))
   })
   const candidates = computed<Omit<RunView, 'stale'>[]>(() => [
     ...usable.value.map((record) => ({ record, kind: 'latest' as const })),

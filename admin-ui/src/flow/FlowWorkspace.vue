@@ -2136,7 +2136,8 @@ function pinOrigin(id: string) {
 const dataSources = useRunSources({
   flowId: () => props.id,
   graph: graphMark,
-  current: () => ({ id: run.runId, state: stash.value ? undefined : run.state, excluded: staleSampleRun.value }),
+  current: () => ({ id: run.runId, state: stash.value ? undefined : run.state }),
+  excluded: () => staleSampleRun.value,
   trigger: () => inputTrigger.value,
   origin: pinOrigin,
   lookup: () => loaded.value && auth.operator && !stash.value && !packageName.value && !packageSnapshot.value,
