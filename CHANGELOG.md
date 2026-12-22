@@ -57,6 +57,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - **Delete folder** stays visible in the flow list and explains why it is
   disabled when the folder contains flows, archived flows or subfolders.
 
+- Restoring a tenant backup that contains skills no longer fails.
+
 - The admin toolbar counts published server releases only and refreshes automatically.
   Update checks now run hourly by default and also need access to `api.github.com`.
   If you mirror the changelog, set `WORMATION_UPDATE_RELEASES_URL` to your release

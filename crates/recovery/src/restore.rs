@@ -167,6 +167,8 @@ fn transform(
         | "plugin_marketplace_instances"
         | "assistant_settings" => row["enabled"] = json!(false),
         "git_sync_config" => row["push_on_publish"] = json!(false),
+        // Source users do not exist here, but every skill revision names an actor.
+        "agent_skills" => row["actor"] = json!("restore"),
         "runs" => {
             row["worker_id"] = Value::Null;
             row["heartbeat_at"] = Value::Null;
