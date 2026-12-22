@@ -266,6 +266,8 @@ their own Preview policy in the agent.
 Choose *Add tool → MCP tool*, select an MCP Server credential and click *Find tools*.
 The worker lists up to 100 tools across ten pages within 256 KiB and ten seconds.
 Review each description and object schema, choose local names and click *Allow selected tools*.
+MCP input schemas can use standard JSON Schema keywords such as `minimum`, `maximum` and
+`format`. Schemas with references (`$ref`) or regular expressions using look-around are rejected.
 A pinned binding requires an exact match for the remote name, description and schema.
 Run discovery again to review and accept a change. Manually entered tools can omit `pinned`.
 The administration MCP tool `discover_mcp_tools` accepts a credential `id`, `offset` and `limit`.

@@ -194,17 +194,63 @@ fn tools(value: &Value) -> Result<Vec<ToolSpec>, NodeError> {
     Ok(specs)
 }
 
+/// Arguments are checked with the authored subset, except for MCP tools, whose
+/// schemas come from third-party servers and may use any standard keyword.
+enum ArgumentCheck {
+    Local(Schema),
+    Mcp(Box<jsonschema::Validator>),
+}
+
+impl ArgumentCheck {
+    fn check(&self, arguments: &Value) -> Result<(), String> {
+        match self {
+            Self::Local(schema) => schema.check(arguments),
+            // Masked errors keep argument values out of run errors.
+            Self::Mcp(validator) => validator
+                .validate(arguments)
+                .map_err(|error| format!("${}: {}", error.instance_path(), error.masked())),
+        }
+    }
+}
+
+/// Compiles a remote schema without references, so validation never fetches
+/// anything and its cost cannot grow through nested definitions.
+fn mcp_schema(schema: &Value) -> Result<jsonschema::Validator, String> {
+    if schema["type"] != "object" {
+        return Err("it must declare type object".into());
+    }
+    let mut pending = vec![schema];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Object(object) => {
+                if ["$ref", "$dynamicRef", "$recursiveRef"]
+                    .iter()
+                    .any(|key| object.get(*key).is_some_and(Value::is_string))
+                {
+                    return Err("schema references are not supported".into());
+                }
+                pending.extend(object.values());
+            }
+            Value::Array(array) => pending.extend(array),
+            _ => {}
+        }
+    }
+    jsonschema::options()
+        .with_pattern_options(jsonschema::PatternOptions::regex())
+        .build(schema)
+        .map_err(|error| error.to_string())
+}
+
 fn agent_tools(value: &Value, skills: &Value) -> Result<Vec<ToolSpec>, NodeError> {
     let mut allowed = tools(value)?;
     for tool in &allowed {
-        if matches!(tool.action, Action::Mcp { pinned: true, .. })
-            && (tool.schema["type"] != "object"
-                || serde_json::from_value::<Schema>(tool.schema.clone()).is_err())
-        {
-            return Err(NodeError::Config(format!(
-                "unsupported MCP input schema for `{}`",
-                tool.name
-            )));
+        if matches!(tool.action, Action::Mcp { pinned: true, .. }) {
+            mcp_schema(&tool.schema).map_err(|error| {
+                NodeError::Config(format!(
+                    "unsupported MCP input schema for `{}`: {error}",
+                    tool.name
+                ))
+            })?;
         }
     }
     let bindings = wormation_ai::skill_bindings(skills).map_err(NodeError::Config)?;
@@ -427,10 +473,19 @@ impl Node for Agent {
             }
             definitions.push(definition);
         }
-        let schemas: Vec<Schema> = definitions
+        let schemas: Vec<ArgumentCheck> = allowed
             .iter()
-            .map(|tool| {
-                serde_json::from_value(tool.schema.clone()).map_err(|error| {
+            .zip(&definitions)
+            .map(|(tool, definition)| {
+                if matches!(tool.action, Action::Mcp { .. }) {
+                    mcp_schema(&definition.schema)
+                        .map(|validator| ArgumentCheck::Mcp(Box::new(validator)))
+                } else {
+                    serde_json::from_value(definition.schema.clone())
+                        .map(ArgumentCheck::Local)
+                        .map_err(|error| error.to_string())
+                }
+                .map_err(|error| {
                     NodeError::Config(format!(
                         "tool `{}` has an unsupported schema: {error}",
                         tool.name
@@ -512,7 +567,7 @@ struct ItemSession<'a> {
     // At most 16 flags per execution attempt. Never retain a server catalogue.
     checked: Vec<tokio::sync::OnceCell<()>>,
     definitions: &'a [Tool],
-    schemas: &'a [Schema],
+    schemas: &'a [ArgumentCheck],
     structured: Option<&'a StructuredResult>,
     max_steps: usize,
     max_tokens: u64,
@@ -1165,11 +1220,11 @@ pub async fn try_mcp_tool(
     };
     let name = call["name"].as_str().ok_or("missing MCP tool name")?;
     let args = &call["arguments"];
-    let schema = serde_json::from_value::<Schema>(call["schema"].clone())
-        .map_err(|_| "unsupported MCP input schema")?;
-    schema
-        .check(args)
-        .map_err(|_| "arguments do not match this tool's schema")?;
+    let schema = mcp_schema(&call["schema"])
+        .map_err(|error| format!("unsupported MCP input schema: {error}"))?;
+    if !schema.is_valid(args) {
+        return Err("arguments do not match this tool's schema".into());
+    }
     let send = async {
         let client = agent
             .mcp_client(credential, MAX_TOOL_BYTES)
@@ -1318,6 +1373,42 @@ mod tests {
         let unsupported = json!([{"kind":"mcp","name":"remote","remoteTool":"get","credential":"id",
             "pinned":true,"schema":{"type":"object","$ref":"https://example.invalid/schema"}}]);
         assert!(agent_tools(&unsupported, &Value::Null).is_err());
+    }
+
+    #[test]
+    fn pinned_mcp_tools_accept_standard_schema_keywords() {
+        // Shape published by the magento.watch `find_patch` and `find_upstream_fix` tools.
+        let schema = json!({"$schema":"http://json-schema.org/draft-07/schema#","type":"object",
+            "properties":{
+                "version":{"type":"string"},
+                "since":{"type":"string","format":"date"},
+                "fixedIn":{"type":["string","null"]},
+                "limit":{"type":"integer","minimum":1,"maximum":50,"default":10}
+            },"required":["version"]});
+        let pinned = json!([{"kind":"mcp","name":"find_patch","remoteTool":"find_patch",
+            "credential":"id","pinned":true,"schema":schema}]);
+        assert!(agent_tools(&pinned, &Value::Null).is_ok());
+
+        let check = ArgumentCheck::Mcp(Box::new(mcp_schema(&schema).unwrap()));
+        assert!(
+            check
+                .check(&json!({"version":"2.4.8","fixedIn":null,"limit":50}))
+                .is_ok()
+        );
+        assert!(check.check(&json!({"limit":5})).is_err());
+        let error = check
+            .check(&json!({"version":"2.4.8","limit":7351}))
+            .unwrap_err();
+        assert!(error.starts_with("$/limit: "), "{error}");
+        assert!(!error.contains("7351"), "{error}");
+
+        for invalid in [
+            json!({"type":"string"}),
+            json!({"type":"object","minProperties":"one"}),
+            json!({"type":"object","properties":{"a":{"$ref":"#/$defs/a"}},"$defs":{"a":{}}}),
+        ] {
+            assert!(mcp_schema(&invalid).is_err(), "{invalid}");
+        }
     }
 
     #[tokio::test]

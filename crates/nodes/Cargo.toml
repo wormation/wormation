@@ -42,6 +42,7 @@ serde_json.workspace = true
 sha2.workspace = true
 hex.workspace = true
 ipnet.workspace = true
+jsonschema.workspace = true
 tiktoken-rs.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
