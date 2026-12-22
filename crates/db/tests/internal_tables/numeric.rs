@@ -10,6 +10,7 @@ fn decimal(precision: i32, scale: i32) -> SchemaEdit {
             label_column: None,
             settings: Some(FieldSettings::Decimal { precision, scale }),
         },
+        index_mode: None,
     }
 }
 
@@ -42,6 +43,7 @@ async fn numeric_settings_roundtrip_and_comparisons(pool: PgPool) {
         column_id: id,
         name: "Quantity".into(),
         settings,
+        index_mode: None,
     };
     assert!(
         alter(

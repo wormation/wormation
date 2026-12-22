@@ -1,6 +1,6 @@
 import { Check, Dot, X } from '@lucide/vue'
 
-import { InternalCheckboxGlyph, InternalColumnKind as Kind, InternalFilterOperator as Op, type InternalColumnSpec } from '@/gen/wormation/v1/table_pb'
+import { InternalCheckboxGlyph, InternalColumnKind as Kind, InternalFilterOperator as Op, InternalIndexMode as Mode, type InternalColumnSpec } from '@/gen/wormation/v1/table_pb'
 
 export { Kind, Op }
 
@@ -35,8 +35,19 @@ export const kindLabels: Record<Kind, string> = {
   [Kind.DURATION]: 'Duration',
 }
 
+export const MAX_INDEXES = 8
+
+/** Links are indexed automatically and JSON cannot be indexed. */
+export function isIndexable(kind: Kind) {
+  return ![Kind.LINK, Kind.JSON].includes(kind)
+}
+
+export function supportsIndex(kind: Kind, mode: Mode) {
+  return mode === Mode.NONE || (isIndexable(kind) && !(mode === Mode.UNIQUE && isCollection(kind)))
+}
+
 export function indexHint(kind?: Kind) {
-  if (isCollection(kind)) return 'Standard uses GIN for Contains any and Contains all. Unique is unavailable.'
+  if (isCollection(kind)) return 'Standard uses GIN for Contains any and Contains all. Unique is unavailable because a cell can hold several entries.'
   if (kind === Kind.LINK) return 'Links are indexed automatically.'
   if (kind === Kind.JSON) return 'JSON cannot be indexed.'
   if (isText(kind)) return 'Equals and Unique ignore case. Upsert keys match literally, so a change of case may cause a conflict.'

@@ -1,6 +1,6 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgExecutor, Postgres, Transaction, types::Json};
 
 use super::{IndexMode, indexes};
@@ -123,6 +123,8 @@ pub enum SchemaEdit {
     DeleteTable,
     AddColumn {
         column: ColumnSpec,
+        /// Omit for a column without a managed index.
+        index_mode: Option<IndexMode>,
     },
     RenameColumn {
         column_id: Uuid,
@@ -132,6 +134,8 @@ pub enum SchemaEdit {
         column_id: Uuid,
         name: String,
         settings: Option<FieldSettings>,
+        /// Omit to keep the current index.
+        index_mode: Option<IndexMode>,
     },
     DeleteColumn {
         column_id: Uuid,
@@ -313,20 +317,11 @@ pub async fn update_schema(
     let mut details = None;
     let (action, column, deleted) = match edit {
         SchemaEdit::SetColumnIndex { column_id, mode } => {
-            let col = current.column(column_id)?;
-            if col.index_mode == mode {
+            details = set_index(&mut tx, tenant, &current, column_id, mode).await?;
+            if details.is_none() {
                 tx.commit().await?;
                 return Ok(Some(current));
             }
-            if mode != IndexMode::None {
-                indexes::check_quota(&current, Some(column_id))?;
-            }
-            // Metadata takes the recovery gate before any physical change.
-            sqlx::query("UPDATE internal_table_columns SET index_mode=$4 WHERE tenant_id=$1 AND table_id=$2 AND id=$3")
-                .bind(tenant).bind(table).bind(column_id).bind(mode).execute(&mut *tx).await?;
-            indexes::change(&mut tx, &current, col, col.index_mode, mode).await?;
-            details =
-                Some(json!({"column_id":column_id,"old_mode":col.index_mode,"new_mode":mode}));
             ("table.column.index", Some(column_id), false)
         }
         SchemaEdit::RenameTable { name: input } => {
@@ -371,8 +366,12 @@ pub async fn update_schema(
                 .await?;
             ("table.delete", None, true)
         }
-        SchemaEdit::AddColumn { column } => {
+        SchemaEdit::AddColumn { column, index_mode } => {
             let id = add_column(&mut tx, tenant, &current, column).await?;
+            if let Some(mode) = index_mode {
+                let edited = load(&mut tx, tenant, table, Lock::Schema).await?;
+                details = set_index(&mut tx, tenant, &edited, id, mode).await?;
+            }
             ("table.column.create", Some(id), false)
         }
         SchemaEdit::RenameColumn {
@@ -388,6 +387,7 @@ pub async fn update_schema(
             column_id,
             name: input,
             settings,
+            index_mode,
         } => {
             let column = current.column(column_id)?;
             let settings = settings::validate(column.kind, settings, column.settings.as_ref())?;
@@ -411,6 +411,11 @@ pub async fn update_schema(
             sqlx::query("UPDATE internal_table_columns SET name = $4, settings = $5 WHERE tenant_id = $1 AND table_id = $2 AND id = $3")
                 .bind(tenant).bind(table).bind(column_id).bind(name(&input)?)
                 .bind(settings.map(Json)).execute(&mut *tx).await?;
+            if let Some(mode) = index_mode {
+                // Reload so a duplicate error uses the submitted name.
+                let edited = load(&mut tx, tenant, table, Lock::Schema).await?;
+                details = set_index(&mut tx, tenant, &edited, column_id, mode).await?;
+            }
             ("table.column.update", Some(column_id), false)
         }
         SchemaEdit::DeleteColumn { column_id } => {
@@ -453,6 +458,31 @@ pub async fn update_schema(
     };
     tx.commit().await?;
     Ok(saved)
+}
+
+/// Changes a managed index and returns its audit details, or `None` if the
+/// column already uses the mode.
+async fn set_index(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Uuid,
+    schema: &Schema,
+    column_id: Uuid,
+    mode: IndexMode,
+) -> Result<Option<Value>> {
+    let column = schema.column(column_id)?;
+    if column.index_mode == mode {
+        return Ok(None);
+    }
+    if mode != IndexMode::None {
+        indexes::check_quota(schema, Some(column_id))?;
+    }
+    // Metadata takes the recovery gate before any physical change.
+    sqlx::query("UPDATE internal_table_columns SET index_mode=$4 WHERE tenant_id=$1 AND table_id=$2 AND id=$3")
+        .bind(tenant).bind(schema.table.id).bind(column_id).bind(mode).execute(&mut **tx).await?;
+    indexes::change(tx, schema, column, column.index_mode, mode).await?;
+    Ok(Some(
+        json!({"column_id":column_id,"old_mode":column.index_mode,"new_mode":mode}),
+    ))
 }
 
 fn icon_id(icon: &str) -> Result<&str> {

@@ -25,7 +25,7 @@ import TableImportDialog from '@/tables/TableImportDialog.vue'
 import TableQuickFilter from '@/tables/TableQuickFilter.vue'
 import TableRowDialog from '@/tables/TableRowDialog.vue'
 import TableSchemaDialog from '@/tables/TableSchemaDialog.vue'
-import { collectionEntries, columnKindLabel, controlValue, indexHint, isCollection, isNumeric, Kind, selectOptions } from '@/tables/values'
+import { collectionEntries, columnKindLabel, controlValue, isCollection, isNumeric, Kind, selectOptions } from '@/tables/values'
 
 const props = defineProps<{ id: string }>()
 const auth = useAuthStore()
@@ -92,8 +92,7 @@ const currentPage = computed(() => pages.value.at(-1))
 const cursor = computed(() => currentPage.value?.cursor ?? '')
 const rowOffset = computed(() => currentPage.value?.offset ?? 0)
 const rows = ref<InternalRow[]>([])
-const changingIndex = ref(false)
-const gridLocked = computed(() => changingIndex.value || !!activeCell.value || !!rowCreation.value || !!applyingFilters.value)
+const gridLocked = computed(() => !!activeCell.value || !!rowCreation.value || !!applyingFilters.value)
 const markedCell = computed(() => activeCell.value ?? selectedCell.value)
 const tabStop = computed(() => rows.value.some((row) => row.id === selectedCell.value?.row)
   && editableColumns.value.some((column) => column.id === selectedCell.value?.column)
@@ -508,49 +507,15 @@ function updateSchema(saved: InternalTableSchema) {
   const ids = new Set(saved.columns.map((column) => column.id))
   if (activeCell.value && !ids.has(activeCell.value.column)) activeCell.value = undefined
   closeFilterDraft()
+  const modes = new Map(schema.value?.columns.map((column) => [column.id, column.indexMode]))
+  if (saved.columns.some((column) => (modes.get(column.id) ?? Mode.NONE) !== column.indexMode)) {
+    pages.value = [{ cursor: '', offset: 0 }]
+  }
   schema.value = saved
 }
 
-const indexModes = [
-  { value: Mode.NONE, label: 'None' },
-  { value: Mode.STANDARD, label: 'Standard' },
-  { value: Mode.UNIQUE, label: 'Unique' },
-]
-
 function hasContactAction(column: InternalColumn) {
   return [Kind.URL, Kind.EMAIL, Kind.PHONE].includes(column.spec?.kind ?? Kind.UNSPECIFIED)
-}
-
-async function setIndex(column: InternalColumn, mode: Mode) {
-  const table = schema.value?.table
-  if (!table || changingIndex.value || mode === column.indexMode) return
-  changingIndex.value = true
-  try {
-    if (mode === Mode.UNIQUE || column.indexMode === Mode.UNIQUE) {
-      const enabling = mode === Mode.UNIQUE
-      if (!await confirm({
-        title: enabling ? 'Require unique values?' : 'Allow duplicates?',
-        message: `“${column.spec?.name}”: ${enabling ? 'Existing duplicates prevent this change. Future duplicate writes will fail. Empty cells may repeat.' : 'Duplicate values will be allowed again.'} All rows remain. ${indexHint(column.spec?.kind)}`,
-        confirmLabel: enabling ? 'Require unique values' : 'Allow duplicates',
-      })) return
-    }
-    if (table.id !== props.id) return
-    const { schema: saved } = await tableClient.editTable({
-      tableId: table.id, revision: table.revision,
-      change: { case: 'setColumnIndex', value: { columnId: column.id, mode } },
-    })
-    if (table.id !== props.id) return
-    pages.value = [{ cursor: '', offset: 0 }]
-    if (saved) updateSchema(saved)
-    else reloadSchema.value++
-  } catch (error) {
-    if (table.id === props.id) {
-      notifyError('Could not change the column index', { error })
-      reloadSchema.value++
-    }
-  } finally {
-    changingIndex.value = false
-  }
 }
 
 async function removeSchema(column?: InternalColumn) {
@@ -897,24 +862,6 @@ async function removeRow(row: InternalRow) {
                             >
                               Edit column
                             </DropdownMenuItem>
-                            <div class="my-1 max-w-64 border-y px-2 py-2 text-xs leading-4 text-muted-foreground">
-                              <strong class="text-foreground">Column index</strong>
-                              <p>{{ indexHint(column.spec.kind) }}</p>
-                              <template v-if="![Kind.JSON, Kind.LINK].includes(column.spec.kind)">
-                                <p class="my-1">
-                                  Building blocks writes. Indexes use storage and slow writes. Up to eight per table.
-                                </p>
-                                <DropdownMenuItem
-                                  v-for="mode in indexModes"
-                                  :key="mode.value"
-                                  class="cursor-default rounded-sm py-1.5 ps-2 text-sm text-foreground outline-none data-highlighted:bg-muted data-disabled:opacity-60"
-                                  :disabled="changingIndex || mode.value === column.indexMode || (mode.value === Mode.UNIQUE && isCollection(column.spec.kind))"
-                                  @select="setIndex(column, mode.value)"
-                                >
-                                  {{ mode.label }} {{ mode.value === column.indexMode ? '✓' : '' }}
-                                </DropdownMenuItem>
-                              </template>
-                            </div>
                             <DropdownMenuItem
                               class="cursor-default rounded-sm px-2 py-1.5 text-sm outline-none data-highlighted:bg-muted"
                               @select="removeSchema(column)"
@@ -1212,6 +1159,7 @@ async function removeRow(row: InternalRow) {
       <TableSchemaDialog
         v-if="schemaAction"
         :table="schema.table"
+        :indexed-count="schema.columns.filter((column) => column.indexMode !== Mode.NONE).length"
         :action="schemaAction"
         @close="schemaAction = undefined"
         @saved="updateSchema"

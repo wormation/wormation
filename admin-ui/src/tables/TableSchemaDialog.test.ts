@@ -1,9 +1,10 @@
 import { create } from '@bufbuild/protobuf'
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { tableClient } from '@/api/client'
-import { InternalTableSchema$ } from '@/gen/wormation/v1/table_pb'
+import SimpleSelect from '@/components/SimpleSelect.vue'
+import { InternalColumnSchema, InternalIndexMode as Mode, InternalTableSchema$ } from '@/gen/wormation/v1/table_pb'
 import TableSchemaDialog from './TableSchemaDialog.vue'
 import { Kind } from './values'
 
@@ -14,15 +15,26 @@ vi.mock('@/api/client', () => ({
 }))
 enableAutoUnmount(afterEach)
 
+let dialog: VueWrapper
+type Props = InstanceType<typeof TableSchemaDialog>['$props']
+function open(action: Props['action'], indexedCount = 0) {
+  dialog = mount(TableSchemaDialog, {
+    attachTo: document.body,
+    props: { table: create(InternalTableSchema$, { id: 'table', name: 'Orders', revision: 3 }), indexedCount, action },
+  })
+}
+async function edit(kind: Kind, indexMode: Mode, indexedCount = 0) {
+  dialog.unmount()
+  open({ kind: 'column', column: create(InternalColumnSchema, { id: 'column', spec: { name: 'SKU', kind }, indexMode }) }, indexedCount)
+  await flushPromises()
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   // The wide layout matches; the small-screen split does not.
   vi.stubGlobal('matchMedia', (query: string) => Object.assign(new EventTarget(), { matches: query === '(min-width: 40rem)', media: query }))
   vi.mocked(tableClient.editTable).mockResolvedValue({ schema: undefined } as never)
-  mount(TableSchemaDialog, {
-    attachTo: document.body,
-    props: { table: create(InternalTableSchema$, { id: 'table', name: 'Orders', revision: 3 }), action: { kind: 'add' } },
-  })
+  open({ kind: 'add' })
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -102,4 +114,60 @@ test('reveals and focuses the first invalid option on another page', async () =>
   await fill(control('Option 2 label'), 'Step 2')
   await click('Save')
   expect(tableClient.editTable).toHaveBeenCalledOnce()
+})
+
+const indexSelect = () => dialog.findAllComponents(SimpleSelect).find((select) => select.vm.$attrs['aria-label'] === 'Index')
+const indexState = () => ({
+  mode: Number(indexSelect()?.props('modelValue')),
+  disabled: indexSelect()?.props('options').filter((option) => option.disabled).map(({ label }) => label),
+})
+async function setIndex(mode: Mode) {
+  indexSelect()?.vm.$emit('update:modelValue', String(mode))
+  await flushPromises()
+}
+const request = () => vi.mocked(tableClient.editTable).mock.lastCall?.[0]
+
+test('adds a column with an optional index that survives an unsupported type', async () => {
+  await fill(document.querySelector('#column-name'), 'SKU')
+  expect(indexState()).toEqual({ mode: Mode.NONE, disabled: [] })
+  await click('Save')
+  expect(request()?.indexMode).toBeUndefined()
+  await setIndex(Mode.UNIQUE)
+  await pick('Tags')
+  expect(indexState()).toEqual({ mode: Mode.NONE, disabled: ['Unique'] })
+  expect(document.body.textContent).toContain('Unique is unavailable because')
+  await click('Save')
+  expect(request()?.indexMode).toBeUndefined()
+  await pick('JSON')
+  expect(indexSelect()).toBeUndefined()
+  expect(document.body.textContent).toContain('JSON cannot be indexed.')
+  await pick('External ID')
+  expect(indexState().mode).toBe(Mode.UNIQUE)
+  await click('Save')
+  expect(request()).toMatchObject({ revision: 3, indexMode: Mode.UNIQUE, change: { case: 'addColumn', value: { kind: Kind.EXTERNAL_ID } } })
+})
+
+test('edits the index with the column and explains changes to uniqueness', async () => {
+  await edit(Kind.EXTERNAL_ID, Mode.STANDARD, 8)
+  // Replacing an index stays possible at the limit.
+  expect(indexState()).toEqual({ mode: Mode.STANDARD, disabled: [] })
+  const notice = () => document.querySelector('[role=status]')?.textContent?.trim()
+  expect(notice()).toBe('')
+  await click('Save')
+  expect(request()?.indexMode).toBeUndefined()
+  await setIndex(Mode.UNIQUE)
+  expect(notice()).toContain('Existing duplicates prevent this change.')
+  await click('Save')
+  expect(request()).toMatchObject({ indexMode: Mode.UNIQUE, change: { case: 'updateColumn', value: { id: 'column', name: 'SKU' } } })
+  await edit(Kind.EXTERNAL_ID, Mode.UNIQUE)
+  await setIndex(Mode.NONE)
+  expect(notice()).toContain('Duplicate values will be allowed again.')
+  await click('Save')
+  expect(request()?.indexMode).toBe(Mode.NONE)
+})
+
+test('offers no new index at the limit', async () => {
+  await edit(Kind.INT, Mode.NONE, 8)
+  expect(indexState().disabled).toEqual(['Standard', 'Unique'])
+  expect(document.body.textContent).toContain('already has eight indexed columns')
 })

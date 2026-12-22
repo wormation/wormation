@@ -2,7 +2,7 @@ import { Code, createClient } from '@connectrpc/connect'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { InternalColumnKind as Kind, InternalIndexMode as Mode, TableService } from '../src/gen/wormation/v1/table_pb'
-import { chooseColumnType } from './columns'
+import { chooseColumnType, chooseIndex } from './columns'
 import { createTestTransport } from './transport'
 
 test('contact cells, explicit actions and managed column indexes', async ({ page, baseURL }) => {
@@ -101,12 +101,64 @@ test('contact cells, explicit actions and managed column indexes', async ({ page
   expect(await tab.evaluate(() => window.opener === null)).toBe(true)
   await tab.close()
   expect(requests).toHaveLength(1)
-  for (const [label, mode] of [['Standard', Mode.STANDARD], ['Unique', Mode.UNIQUE], ['None', Mode.NONE]] as const) {
+  const edit = page.getByRole('dialog', { name: 'Edit column' })
+  const website = async () => (await api.getTable({ tableId }, auth)).schema?.columns[0]
+  async function editWebsite() {
     await page.getByRole('button', { name: 'Actions for Website' }).click()
-    await page.getByRole('menuitem', { name: label, exact: true }).click()
-    if (mode !== Mode.STANDARD) await page.getByRole('button', { name: mode === Mode.UNIQUE ? 'Require unique values' : 'Allow duplicates', exact: true }).click()
-    await expect.poll(async () => (await api.getTable({ tableId }, auth)).schema?.columns[0]?.indexMode).toBe(mode)
+    await expect(page.getByRole('menuitem')).toHaveText(['Edit column', 'Delete column'])
+    await page.getByRole('menuitem', { name: 'Edit column' }).click()
+  }
+  for (const [label, mode] of [['Standard', Mode.STANDARD], ['Unique', Mode.UNIQUE], ['None', Mode.NONE]] as const) {
+    await editWebsite()
+    await chooseIndex(edit, label)
+    if (mode !== Mode.STANDARD) await expect(edit.getByRole('status')).toContainText(mode === Mode.UNIQUE ? 'Existing duplicates prevent this change.' : 'Duplicate values will be allowed again.')
+    await edit.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(edit).toHaveCount(0)
+    expect((await website())?.indexMode).toBe(mode)
     await page.reload()
     await expect(open).toHaveAttribute('href', address)
   }
+  // Cancel changes nothing. Duplicates keep both the draft and the saved column.
+  await editWebsite()
+  await chooseIndex(edit, 'Standard')
+  await edit.getByRole('button', { name: 'Cancel', exact: true }).click()
+  expect((await website())?.indexMode).toBe(Mode.NONE)
+  await api.editRow({ tableId, change: { case: 'create', value: { valuesJson: { [columnId ?? '']: JSON.stringify(address) } } } }, auth)
+  await editWebsite()
+  await edit.getByLabel('Name', { exact: true }).fill('Homepage')
+  await chooseIndex(edit, 'Unique')
+  await edit.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(edit.getByRole('alert')).toContainText('Homepage')
+  await expect(edit.getByLabel('Name', { exact: true })).toHaveValue('Homepage')
+  await expect(edit.getByRole('combobox', { name: 'Index', exact: true })).toHaveText('Unique')
+  expect(await website()).toMatchObject({ spec: { name: 'Website' }, indexMode: Mode.NONE })
+  await edit.getByRole('button', { name: 'Cancel', exact: true }).click()
+
+  // Add a unique column by keyboard.
+  await page.getByRole('button', { name: 'Add column', exact: true }).click()
+  await add.getByLabel('Name', { exact: true }).fill('SKU')
+  await chooseColumnType(add, 'External ID')
+  await add.getByRole('combobox', { name: 'Index', exact: true }).focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('option', { name: 'None', exact: true })).toBeFocused()
+  await page.keyboard.press('End')
+  await expect(page.getByRole('option', { name: 'Unique', exact: true })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(add.getByRole('combobox', { name: 'Index', exact: true })).toHaveText('Unique')
+  await add.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(add).toHaveCount(0)
+  const { schema: saved } = await api.getTable({ tableId }, auth)
+  expect(saved?.columns.at(-1)).toMatchObject({ spec: { name: 'SKU', kind: Kind.EXTERNAL_ID }, indexMode: Mode.UNIQUE })
+  // The separate mode belongs to column edits only, and unknown values are rejected.
+  const current = saved?.table?.revision
+  const unknownMode: number = 999
+  for (const request of [
+    { indexMode: Mode.UNIQUE, change: { case: 'renameName', value: 'Renamed' } },
+    { indexMode: unknownMode, change: { case: 'addColumn', value: { name: 'Bad', kind: Kind.INT } } },
+  ] as const) {
+    await expect(api.editTable({ tableId, revision: current, ...request }, auth)).rejects.toMatchObject({ code: Code.InvalidArgument })
+  }
+  // Older clients omit the mode when they update a column.
+  const { schema: kept } = await api.editTable({ tableId, revision: current, change: { case: 'updateColumn', value: { id: saved?.columns.at(-1)?.id, name: 'Item' } } }, auth)
+  expect(kept?.columns.at(-1)).toMatchObject({ spec: { name: 'Item' }, indexMode: Mode.UNIQUE })
 })

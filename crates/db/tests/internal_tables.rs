@@ -61,6 +61,7 @@ async fn add(
                 label_column: label,
                 settings: None,
             },
+            index_mode: None,
         },
     )
     .await

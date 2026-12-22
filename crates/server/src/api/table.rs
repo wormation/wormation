@@ -41,6 +41,22 @@ fn optional_id(raw: &str) -> Result<Option<Uuid>, Status> {
     (!raw.is_empty()).then(|| parse_id(raw)).transpose()
 }
 
+fn invalid_index_mode() -> Status {
+    Status::invalid_argument("choose None, Standard or Unique")
+}
+
+/// `None` means the client did not choose a mode.
+fn index_mode(input: i32) -> Result<Option<store::IndexMode>, Status> {
+    use pb::InternalIndexMode as Mode;
+    match Mode::try_from(input) {
+        Ok(Mode::Unspecified) => Ok(None),
+        Ok(Mode::None) => Ok(Some(store::IndexMode::None)),
+        Ok(Mode::Standard) => Ok(Some(store::IndexMode::Standard)),
+        Ok(Mode::Unique) => Ok(Some(store::IndexMode::Unique)),
+        Err(_) => Err(invalid_index_mode()),
+    }
+}
+
 pub(super) fn kind(input: i32) -> Result<store::Kind, Status> {
     use pb::InternalColumnKind::*;
     Ok(match pb::InternalColumnKind::try_from(input) {
@@ -602,6 +618,12 @@ impl TableService for TableApi {
         let principal = auth::require_scope(&req, Scope::TablesManage)?.clone();
         let input = req.into_inner();
         use pb::edit_table_request::Change::*;
+        let mode = index_mode(input.index_mode)?;
+        if mode.is_some() && !matches!(input.change, Some(AddColumn(_) | UpdateColumn(_))) {
+            return Err(Status::invalid_argument(
+                "set index_mode only when adding or updating a column",
+            ));
+        }
         let change = match input.change {
             Some(CreateName(name)) => store::SchemaEdit::CreateTable {
                 name,
@@ -635,6 +657,7 @@ impl TableService for TableApi {
                     label_column: optional_id(&spec.label_column)?,
                     settings: spec.settings.map(settings).transpose()?,
                 },
+                index_mode: mode,
             },
             Some(RenameColumn(column)) => store::SchemaEdit::RenameColumn {
                 column_id: parse_id(&column.id)?,
@@ -649,17 +672,11 @@ impl TableService for TableApi {
                     .filter(|s| s.presentation.is_some())
                     .map(settings)
                     .transpose()?,
+                index_mode: mode,
             },
             Some(SetColumnIndex(change)) => store::SchemaEdit::SetColumnIndex {
                 column_id: parse_id(&change.column_id)?,
-                mode: match change.mode() {
-                    pb::InternalIndexMode::None => store::IndexMode::None,
-                    pb::InternalIndexMode::Standard => store::IndexMode::Standard,
-                    pb::InternalIndexMode::Unique => store::IndexMode::Unique,
-                    pb::InternalIndexMode::Unspecified => {
-                        return Err(Status::invalid_argument("choose None, Standard or Unique"));
-                    }
-                },
+                mode: index_mode(change.mode)?.ok_or_else(invalid_index_mode)?,
             },
             Some(DeleteColumnId(id)) => store::SchemaEdit::DeleteColumn {
                 column_id: parse_id(&id)?,

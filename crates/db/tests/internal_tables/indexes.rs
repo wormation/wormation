@@ -137,6 +137,7 @@ async fn collections_keep_legacy_selections_and_paged_membership(pool: PgPool) {
                 label_column: None,
                 settings: Some(settings(false)),
             },
+            index_mode: None,
         },
     )
     .await
@@ -188,6 +189,7 @@ async fn collections_keep_legacy_selections_and_paged_membership(pool: PgPool) {
             column_id: colors,
             name: "Colors".into(),
             settings: Some(settings(true)),
+            index_mode: None,
         },
     )
     .await
@@ -890,4 +892,162 @@ async fn hash_rechecks_long_keys_quota_and_atomic_ddl(pool: PgPool) {
             .await
             .unwrap()
     );
+}
+
+fn add_indexed(name: &str, kind: Kind, target: Option<Uuid>, index: IndexMode) -> SchemaEdit {
+    SchemaEdit::AddColumn {
+        column: ColumnSpec {
+            name: name.into(),
+            kind,
+            length: None,
+            target_table: target,
+            label_column: None,
+            settings: None,
+        },
+        index_mode: Some(index),
+    }
+}
+
+async fn physical_indexes(pool: &PgPool, table: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM pg_index JOIN pg_class ON oid=indexrelid
+         WHERE indrelid=$1::regclass AND relname LIKE 'it_idx_%'",
+    )
+    .bind(format!("tenant_default.it_{}", table.simple()))
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn column_edits_save_the_index_in_the_same_revision(pool: PgPool) {
+    let other = create(&pool, "Other").await;
+    let mut s = create(&pool, "Combined").await;
+    let table = s.table.id;
+    for (name, kind, index, count) in [
+        ("Plain", Kind::Int, IndexMode::None, 0),
+        ("Labels", Kind::Tags, Standard, 1),
+        ("SKU", Kind::ExternalId, Unique, 2),
+    ] {
+        let revision = s.table.revision;
+        s = alter(&pool, &s, add_indexed(name, kind, None, index))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(s.table.revision, revision + 1);
+        assert_eq!(s.columns.last().unwrap().index_mode, index);
+        assert_eq!(physical_indexes(&pool, table).await, count);
+    }
+    for (kind, target, index) in [
+        (Kind::Tags, None, Unique),
+        (Kind::Json, None, Standard),
+        (Kind::Link, Some(other.table.id), Standard),
+    ] {
+        assert!(
+            alter(&pool, &s, add_indexed("Rejected", kind, target, index))
+                .await
+                .is_err()
+        );
+    }
+
+    s = add(&pool, &s, "Score", Kind::Rating, None, None).await;
+    let score = s.columns.last().unwrap().id;
+    let rows = write(
+        &pool,
+        table,
+        &[
+            create_row([(score, json!(3))]),
+            create_row([(score, json!(3))]),
+        ],
+    )
+    .await
+    .unwrap();
+    let update = |index_mode| SchemaEdit::UpdateColumn {
+        column_id: score,
+        name: "Rank".into(),
+        settings: Some(serde_json::from_value(json!({"type":"rating","max":8})).unwrap()),
+        index_mode,
+    };
+    // Duplicates keep the old name, settings, index and revision.
+    let error = alter(&pool, &s, update(Some(Unique))).await.unwrap_err();
+    assert!(matches!(&error, Error::Duplicate(name) if name == "Rank"));
+    let unchanged = schema(&pool, TENANT, table).await.unwrap();
+    assert_eq!(unchanged.table.revision, s.table.revision);
+    assert_eq!(unchanged.columns.len(), 4);
+    let column = unchanged.column(score).unwrap();
+    assert_eq!(
+        (column.name.as_str(), column.index_mode),
+        ("Score", IndexMode::None)
+    );
+    assert_eq!(
+        json!(column.settings),
+        json!(s.column(score).unwrap().settings)
+    );
+    assert_eq!(physical_indexes(&pool, table).await, 2);
+
+    let delete = RowEdit::Delete {
+        id: rows[1].id,
+        revision: None,
+    };
+    write(&pool, table, &[delete]).await.unwrap();
+    let revision = s.table.revision;
+    s = alter(&pool, &s, update(Some(Unique)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.table.revision, revision + 1);
+    assert_eq!(s.column(score).unwrap().name, "Rank");
+    assert_eq!(s.column(score).unwrap().index_mode, Unique);
+    let details: Value = sqlx::query_scalar(
+        "SELECT details FROM audit_events WHERE tenant_id=$1 AND action='table.column.update'",
+    )
+    .bind(TENANT)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        details,
+        json!({"column_id":score,"old_mode":"none","new_mode":"unique"})
+    );
+    // Omitting the mode or repeating it keeps the physical index.
+    let oid = || async {
+        sqlx::query_scalar::<_, i64>("SELECT oid::bigint FROM pg_class WHERE relname=$1")
+            .bind(format!("it_idx_{}", score.simple()))
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let before = oid().await;
+    for index in [None, Some(Unique)] {
+        s = alter(&pool, &s, update(index)).await.unwrap().unwrap();
+        assert_eq!(s.column(score).unwrap().index_mode, Unique);
+        assert_eq!(oid().await, before);
+    }
+
+    for i in 0..5 {
+        s = alter(
+            &pool,
+            &s,
+            add_indexed(&format!("N{i}"), Kind::Int, None, Standard),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    }
+    assert!(matches!(
+        alter(&pool, &s, add_indexed("Ninth", Kind::Int, None, Standard)).await,
+        Err(Error::Limit(_))
+    ));
+    // An indexed column can still switch modes at the limit.
+    s = alter(&pool, &s, update(Some(Standard)))
+        .await
+        .unwrap()
+        .unwrap();
+    s = alter(&pool, &s, update(Some(IndexMode::None)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.columns.len(), 9);
+    assert_eq!(physical_indexes(&pool, table).await, 7);
 }

@@ -35,6 +35,7 @@ async fn fixture(pool: &PgPool) -> Source {
                 label_column: None,
                 settings: None,
             },
+            index_mode: None,
         },
     )
     .await
@@ -98,7 +99,7 @@ async fn collection_csv_round_trip_and_atomic_failure(pool: PgPool) {
         let schema=update_schema(&pool,TENANT,None,Some(source.table),Some(source.revision),SchemaEdit::AddColumn{column:ColumnSpec{
             name:format!("{kind:?}"),kind,length:None,target_table:None,label_column:None,
             settings:(kind==Kind::MultiSelect).then(||serde_json::from_value(json!({"type":"multi_select","options":[{"key":"a","label":"A"},{"key":"b","label":"B","archived":true}]})).unwrap()),
-        }}).await.unwrap().unwrap();
+        },index_mode:None}).await.unwrap().unwrap();
         source
             .mapping
             .push(schema.columns.last().unwrap().id.to_string());
@@ -181,6 +182,7 @@ async fn csv_contacts_preserve_spelling_and_reject_invalid_records(pool: PgPool)
                     label_column: None,
                     settings: None,
                 },
+                index_mode: None,
             },
         )
         .await
@@ -476,6 +478,7 @@ async fn import_validates_links_and_limits_diagnostics(pool: PgPool) {
                 label_column: None,
                 settings: None,
             },
+            index_mode: None,
         },
     )
     .await

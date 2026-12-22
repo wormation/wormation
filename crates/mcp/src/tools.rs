@@ -2559,7 +2559,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Create, rename, update, or delete an internal table or column. Creation accepts an optional folder_id. Use list_table_icon_choices for allowed icon IDs. Updates and deletes require the current table revision. set_column_index takes column_id and mode (none, standard, unique). Builds block writes; unique rejects duplicates. For multi_select and tags, use standard for GIN membership filters; unique is unavailable.",
+        description = "Create, rename, update, or delete an internal table or column. Creation accepts an optional folder_id. Use list_table_icon_choices for allowed icon IDs. Updates and deletes require the current table revision. add_column and update_column accept an optional index_mode (none, standard, unique) saved in the same revision; omit it to add a column without an index or keep the current one. set_column_index takes column_id and mode and changes only the index. Builds block writes; unique rejects duplicates. For multi_select and tags, use standard for GIN membership filters; unique is unavailable.",
         annotations(destructive_hint = true, open_world_hint = false)
     )]
     async fn edit_internal_table(

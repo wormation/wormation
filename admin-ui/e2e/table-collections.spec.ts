@@ -2,7 +2,7 @@ import { Code, createClient } from '@connectrpc/connect'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { InternalFilterOperator as Op, InternalIndexMode as Mode, TableService } from '../src/gen/wormation/v1/table_pb'
-import { chooseColumnType } from './columns'
+import { chooseColumnType, chooseIndex } from './columns'
 import { createTestTransport } from './transport'
 
 test('ordered selections, archived labels, tags and membership filters', async ({ page, baseURL }) => {
@@ -44,8 +44,11 @@ test('ordered selections, archived labels, tags and membership filters', async (
   await button('Save cell').click()
   await expect(button('Edit Colors')).toContainText('Blue')
   await button('Actions for Colors').click()
-  await expect(page.getByRole('menuitem', { name: 'Unique', exact: true })).toBeDisabled()
+  await expect(page.getByRole('menuitem')).toHaveText(['Edit column', 'Delete column'])
   await page.getByRole('menuitem', { name: 'Edit column' }).click()
+  await page.getByRole('combobox', { name: 'Index', exact: true }).click()
+  await expect(page.getByRole('option', { name: 'Unique', exact: true })).toBeDisabled()
+  await page.keyboard.press('Escape')
   await page.getByLabel('Option 1 label').fill('Crimson')
   await button('Archive option').first().click()
   await button('Save').click()
@@ -66,7 +69,9 @@ test('ordered selections, archived labels, tags and membership filters', async (
   await button('Save cell').click()
   await expect(button('Edit Labels')).toContainText('a,b')
   await button('Actions for Labels').click()
-  await page.getByRole('menuitem', { name: 'Standard', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Edit column' }).click()
+  await chooseIndex(page.getByRole('dialog', { name: 'Edit column' }), 'Standard')
+  await button('Save').click()
   await expect.poll(async () => (await api.getTable({ tableId }, auth)).schema?.columns[1]?.indexMode).toBe(Mode.STANDARD)
   const rows = await api.listRows({ tableId, filters: [{ columnId: labels.id, operator: Op.CONTAINS_ALL, valueJson: '["Second","a,b"]' }] }, auth)
   expect(rows.rows.map(row => row.valuesJson)).toEqual([{ [colors.id]: '["blue","red"]', [labels.id]: '["a,b","Second"]' }])

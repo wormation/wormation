@@ -184,7 +184,8 @@ its value. An empty CSV field leaves it unset.
 
 === Choose an index
 
-Managers can choose *Standard*, *Unique* or *None* from a column menu.
+Managers can choose *Standard*, *Unique* or *None* under *Index* in *Add column*
+and *Edit column*. Name, settings and index are saved together or not at all.
 Up to eight managed indexes help selective equality filters and, for ordered
 fields, ranges. They consume storage, slow writes and block writes during
 builds. Links have automatic indexes. JSON cannot be indexed. Contains and
@@ -203,6 +204,17 @@ For MCP, read `get_internal_table` for IDs, revision and `index_mode`. Send
 ----
 {"table_id":"00000000-0000-4000-8000-000000000001","revision":4,
  "change":{"operation":"set_column_index","column_id":"00000000-0000-4000-8000-000000000002","mode":"unique"}}
+----
+
+To save the index with a new or edited column, add the optional `index_mode` to
+`add_column` or `update_column`. Without it, a new column has no index and an
+edited column keeps its current one. In gRPC, set `EditTableRequest.index_mode`.
+Upgrade all server replicas before using the field; older ones ignore it.
+
+[source,json]
+----
+{"table_id":"00000000-0000-4000-8000-000000000001","revision":5,
+ "change":{"operation":"add_column","column":{"name":"SKU","kind":"external_id"},"index_mode":"unique"}}
 ----
 
 == Import CSV rows

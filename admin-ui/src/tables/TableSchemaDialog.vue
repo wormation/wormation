@@ -10,18 +10,20 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import {
-  InternalCheckboxGlyph, InternalColumnSpecSchema, InternalFieldSettingsSchema, UpdateInternalColumnSchema,
+  InternalCheckboxGlyph, InternalColumnSpecSchema, InternalFieldSettingsSchema, InternalIndexMode as Mode, UpdateInternalColumnSchema,
   UpdateInternalTableSchema, type EditTableRequest, type InternalColumn, type InternalFieldSettings,
   type InternalTable, type InternalTableSchema, type UpdateInternalTable,
 } from '@/gen/wormation/v1/table_pb'
 import { choiceLabel, columnTypes, settingsIssue, type ColumnChoice, type SettingsIssue } from '@/tables/columnTypes'
 import TableColumnTypePicker from '@/tables/TableColumnTypePicker.vue'
 import TableFieldSettings from '@/tables/TableFieldSettings.vue'
+import TableIndexSelect from '@/tables/TableIndexSelect.vue'
 import TableLinkSettings from '@/tables/TableLinkSettings.vue'
-import { Kind, selectOptions } from '@/tables/values'
+import { Kind, selectOptions, supportsIndex } from '@/tables/values'
 
 const props = defineProps<{
   table: InternalTable
+  indexedCount: number
   action: { kind: 'add' } | { kind: 'table' } | { kind: 'column'; column: InternalColumn }
 }>()
 const emit = defineEmits<{ close: []; saved: [schema: InternalTableSchema]; reload: [] }>()
@@ -47,6 +49,13 @@ const settings = computed({
   },
 })
 const lockedKeys = new Set(existingSpec ? selectOptions(existingSpec).map(({ key }) => key) : [])
+const currentIndex = props.action.kind === 'column' ? props.action.column.indexMode : undefined
+const chosenIndex = ref(currentIndex ?? Mode.NONE)
+// The choice survives a type that does not support it.
+const indexMode = computed({
+  get: () => supportsIndex(kind.value, chosenIndex.value) ? chosenIndex.value : Mode.NONE,
+  set: (next) => { chosenIndex.value = next },
+})
 const icon = ref(props.table.icon)
 const length = ref<number | string>(255)
 const target = ref('')
@@ -161,8 +170,10 @@ async function save() {
       settings: settings.value,
     }) }
   }
+  // Unspecified keeps the current index.
+  const indexChange = props.action.kind === 'table' || indexMode.value === (currentIndex ?? Mode.NONE) ? undefined : indexMode.value
   try {
-    const { schema } = await tableClient.editTable({ tableId: props.table.id, revision: props.table.revision, change })
+    const { schema } = await tableClient.editTable({ tableId: props.table.id, revision: props.table.revision, change, indexMode: indexChange })
     if (schema) emit('saved', schema)
   } catch (failure) {
     error.value = errorMessage(failure)
@@ -337,6 +348,14 @@ async function save() {
               paged
             />
           </div>
+          <TableIndexSelect
+            v-if="showColumn"
+            v-model="indexMode"
+            :kind="kind"
+            :current="currentIndex"
+            :indexed-count="indexedCount"
+            :disabled="saving"
+          />
         </div>
         <p
           v-if="issue || error"
@@ -409,6 +428,14 @@ async function save() {
           :kind="kind"
           :locked-keys="lockedKeys"
           :existing="action.kind === 'column'"
+          :disabled="saving"
+        />
+        <TableIndexSelect
+          v-if="action.kind === 'column'"
+          v-model="indexMode"
+          :kind="kind"
+          :current="currentIndex"
+          :indexed-count="indexedCount"
           :disabled="saving"
         />
         <p

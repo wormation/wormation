@@ -846,6 +846,7 @@ async fn configured_table_fields_execute_literal_and_expression_writes_and_group
                     target_table: None,
                     label_column: None,
                 },
+                index_mode: None,
             },
         )
         .await
@@ -1372,6 +1373,7 @@ async fn column(
                 label_column: None,
                 settings: None,
             },
+            index_mode: None,
         },
     )
     .await

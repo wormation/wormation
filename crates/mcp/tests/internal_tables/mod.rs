@@ -467,6 +467,38 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         filters.push(json!({"column":id,"operator":"contains_all","value":entries}));
         values[id] = entries;
     }
+    let mut combined = json!({"table_id":table,"revision":revision,"change":{
+        "operation":"add_column","column":{"name":"SKU","kind":"external_id"},"index_mode":"unique"
+    }});
+    for name in ["SKU", "Item number"] {
+        assert!(
+            writer
+                .call_tool(tool("edit_internal_table", combined.clone()))
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("tables:manage")
+        );
+        // The unchanged revision shows that the rejected call saved nothing.
+        let response = manager
+            .call_tool(tool("edit_internal_table", combined))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        let column = response["schema"]["columns"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap();
+        assert_eq!(column["name"], name);
+        let mode = if name == "SKU" { "unique" } else { "standard" };
+        assert_eq!(column["index_mode"], mode);
+        revision += 1;
+        combined = json!({"table_id":table,"revision":revision,"change":{
+            "operation":"update_column","column_id":column["id"],"name":"Item number","index_mode":"standard"
+        }});
+    }
     let contact = writer
         .call_tool(tool(
             "edit_internal_row",

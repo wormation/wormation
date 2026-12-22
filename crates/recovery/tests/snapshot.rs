@@ -48,6 +48,7 @@ async fn indexed_tables_restore_across_majors(pool: PgPool) {
                         scale: 2,
                     }),
                 },
+                index_mode: None,
             },
         )
         .await
@@ -103,6 +104,7 @@ async fn indexed_tables_restore_across_majors(pool: PgPool) {
                     label_column: None,
                     settings: (kind == Kind::MultiSelect).then(|| options(false)),
                 },
+                index_mode: None,
             },
         )
         .await
@@ -160,6 +162,7 @@ async fn indexed_tables_restore_across_majors(pool: PgPool) {
             column_id: multi,
             name: "Categories".into(),
             settings: Some(options(true)),
+            index_mode: None,
         },
     )
     .await
@@ -360,6 +363,7 @@ async fn linked_table(
                 label_column: link.map(|t| t.1),
                 settings: None,
             },
+            index_mode: None,
         },
     )
     .await

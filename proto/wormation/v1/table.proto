@@ -282,6 +282,9 @@ message EditTableRequest {
     UpdateInternalColumn update_column = 11;
     SetInternalColumnIndex set_column_index = 12;
   }
+  // Applies only to add_column and update_column, in the same transaction.
+  // Unspecified creates a column without an index or keeps the current one.
+  InternalIndexMode index_mode = 13;
 }
 message EditTableResponse { InternalTableSchema schema = 1; }
 

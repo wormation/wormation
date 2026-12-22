@@ -138,6 +138,7 @@ async fn configured_fields_keep_values_filters_and_concurrent_settings_consisten
                     target_table: None,
                     label_column: None,
                 },
+                index_mode: None,
             },
         )
         .await
@@ -224,6 +225,7 @@ async fn configured_fields_keep_values_filters_and_concurrent_settings_consisten
         column_id: score,
         name: "Score".into(),
         settings: Some(rating(4)),
+        index_mode: None,
     };
     assert!(
         matches!(alter(&pool, &table, lower()).await, Err(Error::Conflict(message)) if message.contains("above 4"))
@@ -260,6 +262,7 @@ async fn configured_fields_keep_values_filters_and_concurrent_settings_consisten
         column_id: status,
         name: "Status".into(),
         settings: Some(FieldSettings::SingleSelect { options }),
+        index_mode: None,
     };
     let mut moved = options.clone();
     moved[1].key = "different_key".into();
@@ -302,6 +305,7 @@ async fn configured_fields_keep_values_filters_and_concurrent_settings_consisten
             column_id: color,
             name: "Accent".into(),
             settings: None,
+            index_mode: None,
         },
     )
     .await

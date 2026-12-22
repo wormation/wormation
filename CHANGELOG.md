@@ -22,7 +22,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   Duration in whole milliseconds. Workflows read and write all three as strings.
 
 - **Tables** supports URL, Email, Phone number, UUID, External ID and IP
-  address. Choose Standard or Unique indexes from a column menu. CSV preview
+  address. Choose Standard or Unique indexes for a column. CSV preview
   checks unique columns before import. PostgreSQL 17 and 18 are supported.
 
 - **Internal Table v3 → Row Exists** checks each input against the selected
@@ -32,6 +32,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   to explore trends and daily failures, or use `get_execution_statistics` over MCP.
 
 ### Changed
+
+- **Tables** sets a column's index in **Edit column** instead of the column menu,
+  and **Add column** offers an optional index. Name, settings and index are saved
+  together. API and MCP clients can send `index_mode` when adding or updating a column.
 
 - Opening a node in the flow editor shows labeled data from pins, tests or a
   recent execution without **Load input**. Results stay available while you move
