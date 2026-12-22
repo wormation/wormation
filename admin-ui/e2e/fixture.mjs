@@ -105,11 +105,25 @@ createServer(async (request, response) => {
   }
   if (request.url === '/mcp/unauthorized') return response.writeHead(401).end('private-response')
   if (request.url === '/v1/models') return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({data:[{id:'fixture-decision'}]}))
-  if (request.method === 'POST' && ['/mcp', '/mcp/empty', '/v1/chat/completions', '/v1/decisions'].includes(request.url)) {
+  if (request.method === 'POST' && ['/mcp', '/mcp/empty', '/mcp/public', '/mcp/protected', '/v1/chat/completions', '/v1/decisions'].includes(request.url)) {
     let raw = ''
     for await (const chunk of request) raw += chunk
     const body = JSON.parse(raw)
     const send = value => response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value))
+    if (request.url === '/mcp/public' || request.url === '/mcp/protected') {
+      const expected = request.url === '/mcp/public' ? undefined : 'Bearer fixture-valid-token'
+      if (request.headers.authorization !== expected) return response.writeHead(403).end()
+      const envelope = { jsonrpc: '2.0', id: body.id }
+      if (body.method === 'server/discover') return send({ ...envelope, error: { code: -32601, message: 'Method not found: server/discover' } })
+      if (body.method === 'initialize') return send({ ...envelope, result: {
+        protocolVersion: '2024-11-05', serverInfo: { name: 'public', version: '1' }, capabilities: { tools: {} },
+      } })
+      if (body.method === 'notifications/initialized') return response.writeHead(204).end()
+      if (body.method === 'tools/list') return send({ ...envelope, result: {
+        tools: [{ name: 'lookup', inputSchema: { type: 'object', properties: {} } }],
+      } })
+      return response.writeHead(400).end()
+    }
     if (request.url === '/v1/decisions') {
       if (body.model !== 'fixture-decision' || !body.questions?.length) return response.writeHead(422).end()
       const answers = body.questions.map(({ name, type, choices }) => {

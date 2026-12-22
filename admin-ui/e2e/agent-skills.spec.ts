@@ -1,16 +1,31 @@
 import { createClient } from '@connectrpc/connect'
 import { resolve } from 'node:path'
 import { createTestTransport } from './transport'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+import { presets } from '../src/appearance/presets'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
 import { FlowService } from '../src/gen/wormation/v1/flow_pb'
 import { DataSide, RunService } from '../src/gen/wormation/v1/run_pb'
+import { ColorSchemeMode, SystemService } from '../src/gen/wormation/v1/system_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
 import { VersionService } from '../src/gen/wormation/v1/version_pb'
 import { record } from '../src/flow/fields/agentLibrary'
 
 test.use({ trace: 'off' })
+
+async function checkLayout(page: Page, name: string) {
+  for (const [width, colorScheme] of [[1280, 'light'], [1280, 'dark'], [390, 'light'], [390, 'dark']] as const) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.emulateMedia({ colorScheme })
+    await expect(page.locator('html')).toHaveClass(colorScheme === 'dark' ? /dark/ : /^(?!.*dark)/)
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    for (const element of await page.locator('[data-slot="table-container"], [role=dialog]').all()) {
+      expect(await element.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+    }
+    await page.screenshot({ animations: 'disabled', path: test.info().outputPath(`${name}-${width}-${colorScheme}.png`) })
+  }
+}
 
 test('edit and publish a shared skill, resolve a conflict and restore it', async ({ page }) => {
   await page.goto('/ai/skills')
@@ -18,10 +33,14 @@ test('edit and publish a shared skill, resolve a conflict and restore it', async
   await page.getByLabel('Password', { exact: true }).fill('browser-smoke-password')
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await page.getByRole('link', { name: 'New skill' }).click()
+  const trail = page.getByRole('navigation', { name: 'Skills breadcrumbs' })
+  const list = trail.getByRole('link', { name: 'Skills' })
+  await expect(trail.locator('[aria-current=page]')).toHaveText('New skill')
   await page
     .getByLabel('Import SKILL.md')
     .setInputFiles(resolve(import.meta.dirname, '../../examples/agent-skills/SKILL.md'))
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('triage-ticket')
+  await expect(trail.locator('[aria-current=page]')).toHaveText('triage-ticket')
   await page.getByRole('button', { name: 'Add required tool' }).click()
   await page.getByLabel('Tool alias 1').fill('lookup')
   await page.getByLabel('Tool purpose 1').fill('Check the order status')
@@ -55,15 +74,46 @@ test('edit and publish a shared skill, resolve a conflict and restore it', async
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
   await expect(page.getByText(/Extract the order number/).first()).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
-  await page.getByRole('link', { name: 'All skills' }).click()
+  await list.press('Enter')
   await page.getByRole('searchbox', { name: 'Search skills' }).fill('Updated ticket')
-  const row = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: /triage-ticket/ }) })
+  const link = page.getByRole('link', { name: 'triage-ticket' })
+  const row = page.getByRole('row').filter({ has: link })
   await expect(row).toContainText('Unpublished changes')
-  await row.getByRole('button', { name: 'Archive' }).click()
+  await expect(link.locator('svg[aria-hidden=true]')).toBeVisible()
+  await checkLayout(page, 'skills')
+  await link.press('Enter')
+  await expect(trail.locator('[aria-current=page]')).toHaveText('triage-ticket')
+  await page.goBack()
+  await expect(page.getByRole('searchbox', { name: 'Search skills' })).toHaveValue('Updated ticket')
+  await page.goForward()
+  await expect(trail.locator('[aria-current=page]')).toHaveText('triage-ticket')
+  await page.reload()
+  await expect(trail.locator('[aria-current=page]')).toHaveText('triage-ticket')
+  await checkLayout(page, 'skill')
+  await page.getByRole('button', { name: 'Duplicate' }).click()
+  await expect(trail.locator('[aria-current=page]')).toHaveText('New skill')
+  await page.getByLabel('Name', { exact: true }).fill('other-ticket')
+  await expect(trail.locator('[aria-current=page]')).toHaveText('other-ticket')
+  page.once('dialog', d => d.dismiss())
+  await list.press('Enter')
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('other-ticket')
+  page.once('dialog', d => d.accept())
+  await list.press('Enter')
+  await expect(link).toBeFocused()
+  await expect(page.getByRole('searchbox', { name: 'Search skills' })).toHaveValue('Updated ticket')
+  const menu = row.getByRole('button', { name: 'Actions for skill triage-ticket' })
+  await menu.press('Enter')
+  await page.getByRole('menuitem', { name: 'Archive' }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Archive' }).click()
   await expect(row).toHaveCount(0)
   await page.getByLabel('Archived', { exact: true }).check()
-  await row.getByRole('button', { name: 'Restore' }).click()
+  await link.press('Enter')
+  await expect(page.getByText('Archived', { exact: true })).toBeVisible()
+  await list.press('Enter')
+  await expect(link).toBeFocused()
+  await expect(page.getByLabel('Archived', { exact: true })).toBeChecked()
+  await menu.press('Enter')
+  await page.getByRole('menuitem', { name: 'Restore' }).click()
   await expect(row).toHaveCount(0)
 })
 
@@ -220,6 +270,14 @@ test('discover an MCP tool, pin a skill and execute the agent', async ({ page, b
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
   await ask()
   await expect(preview.getByText(/Loaded order-support · v1/)).toBeVisible()
+  const policyPage = page.waitForEvent('popup')
+  await preview.getByRole('link', { name: 'Server policy' }).click()
+  const policyTab = await policyPage
+  await expect(policyTab.getByRole('dialog')).toContainText('Protocol 2026-07-28')
+  await policyTab.getByRole('dialog').getByRole('link', { name: 'MCP servers' }).press('Enter')
+  await expect(policyTab).toHaveURL(/\/ai\/mcp-servers$/)
+  await expect(policyTab.getByRole('link', { name: 'Fixture order service' })).toBeFocused()
+  await policyTab.close()
   expect(await count()).toBe(initial)
   if (process.env.GUIDE_SCREENSHOTS || process.env.GUIDE_SCREENSHOT === 'agent-preview.png') {
     await preview.screenshot({
@@ -453,13 +511,63 @@ test('review monthly AI usage and set and remove a budget', async ({ page }) => 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
+test('add and check a public MCP server without a bearer token', async ({ page }) => {
+  await page.goto('/ai/mcp-servers')
+  await page.getByLabel('Email', { exact: true }).fill('smoke@example.test')
+  await page.getByLabel('Password', { exact: true }).fill('browser-smoke-password')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await page.getByRole('button', { name: 'Add server' }).click()
+  const form = page.getByRole('dialog', { name: 'New credential' })
+  await form.getByLabel('Name', { exact: true }).fill('Public catalog')
+  await form.locator('#credential-baseUrl').fill('http://127.0.0.1:18382/mcp/public')
+  const auth = form.getByRole('combobox', { name: 'Authentication' })
+  await expect(auth).toContainText('No authentication')
+  await expect(form.locator('#credential-token')).toHaveCount(0)
+  await auth.click()
+  await page.getByRole('option', { name: 'Bearer token' }).click()
+  await form.getByRole('button', { name: 'Test connection' }).click()
+  await expect(form).toContainText('Provide a bearer token')
+  await form.locator('#credential-token').fill('discarded-test-value')
+  await auth.click()
+  await page.getByRole('option', { name: 'No authentication' }).click()
+  await expect(form.locator('#credential-token')).toHaveCount(0)
+  await form.getByRole('button', { name: 'Test connection' }).click()
+  await expect(form.getByText('Connection test passed')).toBeVisible({ timeout: 15000 })
+  await form.getByRole('button', { name: 'Save credential' }).click()
+  await expect(form).toHaveCount(0)
+  await page.getByRole('link', { name: 'Public catalog' }).click()
+  const check = page.getByRole('dialog', { name: 'Public catalog' })
+  await expect(check).toContainText('Protocol 2024-11-05', { timeout: 15000 })
+  await expect(check).toContainText('lookup')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Actions for server Public catalog' }).click()
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click()
+  await expect(page.locator('#credential-mcp-auth')).toContainText('No authentication')
+  await page.getByRole('button', { name: 'Cancel' }).click()
+
+  await page.getByRole('button', { name: 'Add server' }).click()
+  await form.getByLabel('Name', { exact: true }).fill('Protected catalog')
+  await form.locator('#credential-baseUrl').fill('http://127.0.0.1:18382/mcp/protected')
+  await auth.click()
+  await page.getByRole('option', { name: 'Bearer token' }).click()
+  await form.locator('#credential-token').fill('fixture-valid-token')
+  await form.getByRole('button', { name: 'Save credential' }).click()
+  await page.getByRole('button', { name: 'Actions for server Protected catalog' }).click()
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click()
+  await expect(page.locator('#credential-mcp-auth')).toContainText('Bearer token')
+  await expect(page.locator('#credential-mcp-auth')).toBeDisabled()
+  await expect(page.locator('#credential-token')).toHaveValue('')
+  await page.getByRole('button', { name: 'Test connection' }).click()
+  await expect(page.getByText('Connection test passed')).toBeVisible()
+})
+
 test('check an MCP server, review its policy and send one confirmed call', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('Expected the browser smoke stack')
   const transport = createTestTransport(baseURL)
   const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
   const login = await createClient(AuthService, transport).login(account)
   const caller = { headers: { Authorization: `Bearer ${login.token}` } }
-  await createClient(CredentialService, transport).createCredential(
+  const { credential } = await createClient(CredentialService, transport).createCredential(
     {
       name: 'Order tools',
       type: 'mcpServer',
@@ -467,17 +575,48 @@ test('check an MCP server, review its policy and send one confirmed call', async
     },
     caller,
   )
+  if (!credential) throw new Error('Expected an MCP credential')
+  let discoveries = 0
+  page.on('request', request => {
+    if (request.url().endsWith('/DiscoverMcpTools')) discoveries++
+  })
+  const count = async () => Number(await (await page.request.get('http://127.0.0.1:18382/mcp/count')).text())
+  const initial = await count()
   await page.goto('/ai/mcp-servers')
   await page.getByLabel('Email', { exact: true }).fill(account.email)
   await page.getByLabel('Password', { exact: true }).fill(account.password)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  await page
-    .getByRole('listitem')
-    .filter({ hasText: 'Order tools' })
-    .getByRole('button', { name: 'Check connection' })
-    .click()
+  const search = page.getByRole('searchbox', { name: 'Search MCP servers' })
+  await search.fill('Order tools')
+  const link = page.getByRole('link', { name: 'Order tools' })
+  await expect(link.locator('svg[aria-hidden=true]')).toBeVisible()
+  await checkLayout(page, 'servers')
+  expect(discoveries).toBe(0)
+  await link.press('Enter')
   const dialog = page.getByRole('dialog', { name: 'Order tools' })
   await expect(dialog).toContainText('Protocol 2026-07-28')
+  await expect(page).toHaveURL(`/ai/mcp-servers?server=${credential.id}`)
+  const trail = dialog.getByRole('navigation', { name: 'MCP servers breadcrumbs' })
+  await expect(trail.locator('[aria-current=page]')).toHaveText('Order tools')
+  expect(discoveries).toBe(1)
+  await page.goBack()
+  await expect(link).toBeFocused()
+  await page.goForward()
+  await expect(dialog).toContainText('Protocol 2026-07-28')
+  await page.reload()
+  await expect(dialog).toContainText('Protocol 2026-07-28')
+  expect(discoveries).toBe(3)
+  await checkLayout(page, 'server')
+  await trail.getByRole('link').press('Enter')
+  await expect(page).toHaveURL('/ai/mcp-servers')
+  await expect(link).toBeFocused()
+  await expect(search).toHaveValue('Order tools')
+  await page.getByRole('row').filter({ has: link }).getByRole('button', { name: 'Check connection' }).click()
+  await expect(dialog).toContainText('Protocol 2026-07-28')
+  expect(discoveries).toBe(4)
+  expect(await count()).toBe(initial)
+  await page.setViewportSize({ width: 1280, height: 844 })
+  await page.emulateMedia({ colorScheme: 'light' })
   await dialog.getByText('lookup · Ask first').click()
   await dialog.getByLabel('Preview policy').selectOption('automatic')
   await expect(dialog).toContainText('lookup · Automatic')
@@ -495,8 +634,29 @@ test('check an MCP server, review its policy and send one confirmed call', async
   await dialog.getByRole('button', { name: 'Try tool' }).click()
   await page.getByRole('button', { name: 'Run tool' }).click()
   await expect(dialog).toContainText('Ready to collect')
+  expect(await count()).toBe(initial + 1)
   await dialog.getByRole('button', { name: 'Ask first for all' }).click()
   await expect(dialog).toContainText('lookup · Ask first')
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page).toHaveURL('/ai/mcp-servers')
+  const system = createClient(SystemService, transport)
+  const { scheme } = await system.createCustomColorScheme({
+    name: 'Directory focus', mode: ColorSchemeMode.DARK,
+    tokens: { ...presets['default-dark'], ring: '#ffac61' },
+  }, caller)
+  if (!scheme) throw new Error('Missing custom color scheme')
+  try {
+    await page.evaluate(id => localStorage.setItem('rustmation.appearance', JSON.stringify({
+      mode: 'dark', darkScheme: `custom-${id}`,
+    })), scheme.id)
+    await page.reload()
+    await expect(link).toHaveCSS('--scheme-ring', '#ffac61')
+    await link.press('Enter')
+    await expect(trail.getByRole('link')).toBeFocused()
+    await expect(trail.getByRole('link')).toHaveCSS('outline-color', 'rgb(255, 172, 97)')
+  } finally {
+    await system.deleteCustomColorScheme({ id: scheme.id }, caller)
+  }
 })
 
 test('empty, unauthorized and unreachable MCP servers disclose no credentials', async ({ page, baseURL }) => {
@@ -524,7 +684,7 @@ test('empty, unauthorized and unreachable MCP servers disclose no credentials', 
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   for (const name of ['Empty catalogue', 'Unauthorized catalogue', 'Unavailable catalogue']) {
     await page
-      .getByRole('listitem')
+      .getByRole('row')
       .filter({ hasText: name })
       .getByRole('button', { name: 'Check connection' })
       .click()
@@ -536,5 +696,6 @@ test('empty, unauthorized and unreachable MCP servers disclose no credentials', 
     await expect(dialog.getByRole('button', { name: 'Try tool' })).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
+    await expect(page).toHaveURL('/ai/mcp-servers')
   }
 })

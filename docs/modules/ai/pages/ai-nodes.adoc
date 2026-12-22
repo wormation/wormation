@@ -241,11 +241,16 @@ Check the external service before starting a new run. HTTP POST calls also send 
 Open *AI → MCP servers* to see outbound connections and the flows using
 each server. *Account → MCP connections* lists clients accessing Wormation.
 Administrators manage the same encrypted MCP Server credentials as in
-*Credentials*. Use Streamable HTTP with no sign-in or a bearer token.
-OAuth sign-in is unavailable.
+*Credentials*. Choose *Add server*, enter a name and a Streamable HTTP URL,
+and keep *No authentication* for a public endpoint. Choose *Bearer token*
+only if the server requires one. OAuth sign-in is unavailable.
 
-*Check connection* lists tools and the negotiated protocol. Review input
-fields and choose *Check bindings* to find saved pins that differ from the
+Search by name or host, then select the server name or *Check connection*
+to list tools and the negotiated protocol. Searching uses the loaded list;
+opening a server starts discovery. Select *MCP servers* above the server
+name to return to the filtered list.
+
+Review input fields and choose *Check bindings* to find saved pins that differ from the
 server. Checks expire after five minutes. With run permission, *Try tool*
 can send one real call after confirmation. The action is audited and never
 retried automatically. Check the external service if the outcome is uncertain.
@@ -275,7 +280,12 @@ available to reproduce the client checks.
 
 === Reusable skills
 
-Open *AI → Skills* and select *New skill*. Write Markdown or import a single
+In *AI → Skills*, search by name or description and select a skill name to
+open it. Select *Skills* above the editor to return to the filtered list.
+Use the row menu to archive a skill. Select *Archived* to find a retired
+skill and choose *Restore* from its menu.
+
+To create a skill, select *New skill*. Write Markdown or import a single
 `SKILL.md` file. Put `name` and `description` in YAML between `---` delimiters
 and literal Markdown instructions below. Multi-line descriptions are supported.
 Review the list of ignored keys. Scripts and includes are rejected.

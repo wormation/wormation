@@ -9,6 +9,7 @@ import { entries,record } from '@/flow/fields/agentLibrary'
 import type { Credential,McpBindingChange } from '@/gen/wormation/v1/credential_pb'
 import { useAuthStore } from '@/stores/auth'
 import SubflowInputSchemaField from '@/flow/fields/SubflowInputSchemaField.vue'
+import AiBreadcrumbs from './AiBreadcrumbs.vue'
 
 const props=defineProps<{server:Credential;host:string}>()
 const emit=defineEmits<{close:[];checked:[id:string,status:string]}>()
@@ -83,12 +84,24 @@ function invoke(t:Tool){
     open
     @update:open="v=>{if(!v)emit('close')}"
   >
-    <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+    <DialogContent
+      class="max-h-[90dvh] w-[calc(100%-2rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-2xl"
+      @close-auto-focus.prevent
+    >
+      <AiBreadcrumbs
+        list="MCP servers"
+        :to="{ name: 'mcp-servers' }"
+        :current="server.name"
+        replace
+        class="-mx-6 -mt-6 py-2 pe-12 md:pe-12"
+      />
       <DialogHeader>
         <DialogTitle class="wrap-anywhere">
           {{ server.name }}
         </DialogTitle>
-        <DialogDescription>{{ host }} · {{ checkId ? `Protocol ${protocol} · ${tools.length} ${tools.length===1?'tool':'tools'}` : busy ? 'Checking connection…' : 'Connection unavailable' }}</DialogDescription>
+        <DialogDescription class="wrap-anywhere">
+          {{ host }} · {{ checkId ? `Protocol ${protocol} · ${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}` : busy ? 'Checking connection…' : 'Connection unavailable' }}
+        </DialogDescription>
       </DialogHeader>
       <p class="text-sm">
         The policy applies only to Preview. Published flows and ordinary tests call allowed tools directly. New and changed tools ask first.

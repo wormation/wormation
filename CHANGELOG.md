@@ -37,6 +37,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - **HTTP Request** lets you map and preview each query parameter or header
   name and value independently. Whole-list expressions remain available.
 
+### Changed
+
+- **Skills** and **MCP servers** now use the Flows table layout with icons and
+  row menus. Select a name to open it and use the breadcrumb to return to your
+  filtered list. Search MCP servers by name or host. **Add server** defaults
+  to **No authentication** and shows token fields when you choose **Bearer token**.
+
 ### Fixed
 
 - **Find models** searches the full Opper catalogue allowed by the selected

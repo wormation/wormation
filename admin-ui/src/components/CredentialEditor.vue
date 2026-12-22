@@ -133,7 +133,16 @@ const webhookStateLabel = computed(() => {
     default: return ''
   }
 })
-const editableFields = computed(() => selected.value?.fields.filter((field) => !replacingSecrets.value || field.secret) ?? [])
+// An empty secret on update retains the existing token. Only offer public
+// access when there is no saved token or secret reference to retain.
+const savedMcpToken = computed(() => typeId.value === 'mcpServer' && !!activeCredential.value
+  && activeCredential.value.secretStorage !== CredentialSecretStorage.NONE)
+const useMcpToken = ref(false)
+const mcpBearer = computed(() => savedMcpToken.value || useMcpToken.value)
+const editableFields = computed(() => selected.value?.fields.filter((field) => {
+  if (typeId.value === 'mcpServer' && field.name === 'token' && !mcpBearer.value) return false
+  return !replacingSecrets.value || field.secret
+}) ?? [])
 const presetFixedFieldNames = computed(() => new Set(Object.keys(selectedPreset.value?.fixedFields ?? {})))
 const hasPresetScopeOptions = computed(() => Boolean(selectedPreset.value?.scopeOptions.length && !activeCredential.value))
 
@@ -177,6 +186,7 @@ const serviceUrlChanged = computed(() => {
 
 function required(field: CredentialField) {
   const saved = activeCredential.value
+  if (typeId.value === 'mcpServer' && field.name === 'token' && useMcpToken.value) return true
   if (field.name === 'password' && tlsNeedsPassword.value) return true
   if (sources.value[field.name] === 'external' || sources.value[field.name] === 'managed') return true
   if (saved?.managedFields[field.name] || saved?.externalFields[field.name]) return true
@@ -369,6 +379,7 @@ watch(open, async (visible, _, cleanup) => {
   const controller = new AbortController()
   cleanup(() => controller.abort())
   activeCredential.value = props.credential
+  useMcpToken.value = false
   name.value = props.credential?.name ?? ''
   typeId.value = props.credential?.type
   presetId.value = props.credential?.publicMeta.presetId || undefined
@@ -423,6 +434,7 @@ watch(open, async (visible, _, cleanup) => {
 
 function chooseSelection(selection: string | undefined) {
   if (!selection) return
+  useMcpToken.value = false
   resetTest()
   resetAuth()
   dirty.value = true
@@ -472,6 +484,19 @@ function chooseScopeOption(choice: string | undefined) {
   }
 }
 
+function changeMcpAuth(value?: string) {
+  if (savedMcpToken.value || (value !== 'none' && value !== 'bearer')) return
+  resetTest()
+  dirty.value = true
+  useMcpToken.value = value === 'bearer'
+  if (!useMcpToken.value) {
+    delete values.value.token
+    delete sources.value.token
+    delete managedFields.value.token
+    delete externalFields.value.token
+  }
+}
+
 function changeSource(field: string, value?: string) {
   if (value !== 'sealed' && value !== 'external' && value !== 'managed') return
   resetTest()
@@ -510,6 +535,12 @@ async function copyRedirectUri() {
 
 function buildDraftPayload() {
   const credential = activeCredential.value
+  if (typeId.value === 'mcpServer' && useMcpToken.value && !savedMcpToken.value) {
+    const source = sources.value.token
+    if (source !== 'managed' && !(source === 'external' ? externalFields.value.token : values.value.token)?.trim()) {
+      throw new Error('Provide a bearer token or choose No authentication.')
+    }
+  }
   if (tlsNeedsPassword.value && (sources.value.password === 'external' || sources.value.password === 'managed' || !values.value.password)) {
     throw new Error('Choose Stored in Wormation and re-enter the password to change TLS mode.')
   }
@@ -746,9 +777,12 @@ async function submit() {
           replace the saved secrets here. Existing flow references and connection settings stay the same.
         </DialogDescription>
         <DialogDescription v-else>
-          Secret values are write-only.
           <template v-if="typeId === 'mcpServer'">
-            Use a Streamable HTTP URL with no sign-in or a bearer token. OAuth sign-in is unavailable.
+            Enter the Streamable HTTP URL. Public servers need no authentication.
+            OAuth sign-in is unavailable.
+          </template>
+          <template v-else>
+            Secret values are write-only.
           </template>
         </DialogDescription>
       </DialogHeader>
@@ -1035,6 +1069,21 @@ async function submit() {
             {{ selectedPreset.scopeOptions.find((opt) => opt.value === scopeChoice)?.description }}
           </span>
         </div>
+
+        <FormFieldRow
+          v-if="typeId === 'mcpServer' && !replacingSecrets"
+          input-id="credential-mcp-auth"
+          label="Authentication"
+          class="text-sm font-medium"
+        >
+          <SimpleSelect
+            id="credential-mcp-auth"
+            :model-value="mcpBearer ? 'bearer' : 'none'"
+            :disabled="savedMcpToken"
+            :options="[{ value: 'none', label: 'No authentication' }, { value: 'bearer', label: 'Bearer token' }]"
+            @update:model-value="changeMcpAuth"
+          />
+        </FormFieldRow>
 
         <FormFieldRow
           v-for="field in primaryFields"

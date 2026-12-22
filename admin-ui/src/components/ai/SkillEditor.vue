@@ -58,7 +58,11 @@ const after = computed(() => history.items.value.find(s => s.id === to.value))
 function canLeave() {
   return !dirty.value || window.confirm('Discard unsaved skill changes?')
 }
-defineExpose({ canLeave })
+const title = computed(() => {
+  if (!ready.value && props.id !== 'new') return error.value ? 'Skill unavailable' : 'Loading skill…'
+  return name.value.trim() || (saved.value.id ? 'Untitled skill' : 'New skill')
+})
+defineExpose({ canLeave, title, dirty })
 useEventListener(window, 'beforeunload', event => {
   if (dirty.value) event.preventDefault()
 })
@@ -77,7 +81,7 @@ async function load() {
   if (props.id !== 'new' || saved.value.id) {
     await history.restart()
     const current = history.items.value[0]
-    if (!current || current.revision !== 0) throw new Error(history.error.value || 'Skill draft unavailable.')
+    if (!current || current.revision !== 0) throw new Error('Skill draft unavailable.')
     saved.value = current
     fill(current)
     from.value = latest.value?.id ?? ''
@@ -164,8 +168,8 @@ async function restore(s: AgentSkill) {
     :aria-busy="busy"
   >
     <header class="flex flex-wrap items-center gap-2">
-      <h1 class="mr-auto text-xl font-semibold wrap-anywhere">
-        {{ saved.name || 'New skill' }}
+      <h1 class="mr-auto text-xl font-semibold wrap-anywhere max-sm:basis-full">
+        {{ title }}
       </h1>
       <span v-if="saved.archived">Archived</span>
       <span
@@ -181,7 +185,7 @@ async function restore(s: AgentSkill) {
         Duplicate
       </Button>
       <Button
-        v-if="!saved.archived"
+        v-if="ready && !saved.archived"
         variant="outline"
         :disabled="busy || !dirty || !!conflict || bytes > 16384"
         @click="perform(save)"
@@ -202,6 +206,14 @@ async function restore(s: AgentSkill) {
       class="text-destructive"
     >
       {{ error }}
+      <Button
+        v-if="!ready"
+        variant="outline"
+        :disabled="busy"
+        @click="perform(load)"
+      >
+        Retry
+      </Button>
     </p>
     <section
       v-if="conflict"

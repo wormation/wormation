@@ -8,6 +8,7 @@ export default {
       'Write up to 16 KiB of instructions. Use Preview to check the formatting. Never include secrets.',
       'Add each required tool alias. Its purpose helps the person connecting the tool and stays out of the model request. The skill grants no access by itself.',
       'Save draft. If another editor saved changes, compare both texts and choose which version to keep. You can continue editing your copy before saving again.',
+      'Select Skills in the breadcrumb above the editor to return to the list. If you have unsaved edits, cancel the prompt to keep editing or confirm to discard them.',
     ], figures: [{
       file: 'skill-editor.png', width: 1104, height: 510,
       alt: 'Skill instructions for order status requests, with a required lookup tool.',
