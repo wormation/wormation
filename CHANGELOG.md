@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **AI → MCP servers** lists outbound connections, checks saved tool
+  bindings and lets administrators review automatic calls for Preview.
+  Editors with run access can try a tool after confirming its arguments.
+
 - **AI Agent** lets you configure tools, bind skills and review pin updates in
   the node. AI Agent and AI Extract share a field editor that can infer a
   result schema from an example.

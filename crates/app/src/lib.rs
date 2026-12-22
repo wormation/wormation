@@ -14,6 +14,7 @@ pub mod history;
 pub mod internal_tables;
 pub mod mapping;
 pub mod marketplace;
+pub mod mcp_servers;
 pub mod mcp_workflows;
 pub mod node_diagnostics;
 pub mod packages;

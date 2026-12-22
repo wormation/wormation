@@ -198,6 +198,26 @@ Check the external service before starting a new run. HTTP POST calls also send 
 
 === Discover and pin an MCP tool
 
+Open *AI → MCP servers* to see outbound connections and the flows using
+each server. *Account → MCP connections* lists clients accessing Wormation.
+Administrators manage the same encrypted MCP Server credentials as in
+*Credentials*. Use Streamable HTTP with no sign-in or a bearer token.
+OAuth sign-in is unavailable.
+
+*Check connection* lists tools and the negotiated protocol. Review input
+fields and choose *Check bindings* to find saved pins that differ from the
+server. Checks expire after five minutes. With run permission, *Try tool*
+can send one real call after confirmation. The action is audited and never
+retried automatically. Check the external service if the outcome is uncertain.
+MCP clients can use `check_mcp_bindings` and `try_mcp_tool` with the returned
+`check_id`. The latter requires explicit confirmation.
+
+Administrators set *Ask first* or *Automatic* for individual tools or the
+whole checked list. The policy applies only to Preview. Normal tests and
+published flows call their tools directly. New and changed tools ask first.
+A server's read-only hint is informational. HTTP and sub-flow tools have
+their own Preview policy in the agent.
+
 Choose *Add tool → MCP tool*, select an MCP Server credential and click *Find tools*.
 The worker lists up to 100 tools across ten pages within 256 KiB and ten seconds.
 Review each description and object schema, choose local names and click *Allow selected tools*.

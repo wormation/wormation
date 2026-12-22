@@ -30,6 +30,7 @@ pub struct Job {
     pub database_catalog_request: Option<Json<DatabaseCatalogRequest>>,
     pub credential_version: Option<DateTime<Utc>>,
     pub draft_meta: Option<Json<DraftTestMeta>>,
+    pub mcp_call: Option<serde_json::Value>,
 }
 
 impl Job {
@@ -316,7 +317,7 @@ pub async fn status(pool: &PgPool, tenant: Uuid, id: Uuid) -> Result<Option<Stat
                      ELSE error
                  END AS error,
                   models, sftp_host_key_fingerprint
-          FROM credential_jobs WHERE tenant_id = $1 AND id = $2 AND kind NOT IN ('database_catalog','mcp_tools','plugin_choices')",
+          FROM credential_jobs WHERE tenant_id = $1 AND id = $2 AND kind NOT IN ('database_catalog','mcp_tools','mcp_try','plugin_choices')",
     ).bind(tenant).bind(id).fetch_optional(pool).await?)
 }
 
@@ -324,33 +325,55 @@ pub async fn claim(pool: &PgPool) -> Result<Option<Job>> {
     sqlx::query(
         "UPDATE credential_jobs SET status = 'failed', error = 'credential worker stopped before completing the operation',
              sealed_payload = '{}', draft_meta = NULL, finished_at = now()
-         WHERE status = 'running' AND started_at < now() - interval '90 seconds' AND attempts >= 3",
+         WHERE status = 'running' AND started_at < now() - interval '90 seconds' AND (attempts >= 3 OR kind='mcp_try')",
     ).execute(pool).await?;
     Ok(sqlx::query_as(
         "UPDATE credential_jobs SET status = 'running', attempts = attempts + 1, started_at = now()
          WHERE id = (
              SELECT id FROM credential_jobs
               WHERE (status = 'queued' OR (status = 'running' AND started_at < now() - interval '90 seconds' AND attempts < 3))
-                AND (kind NOT IN ('database_catalog','mcp_tools','draft_test','plugin_choices') OR expires_at > now())
-                AND (kind <> 'plugin_choices' OR attempts=0)
+                AND (kind NOT IN ('database_catalog','mcp_tools','mcp_try','draft_test','plugin_choices') OR expires_at > now())
+                AND (kind NOT IN ('plugin_choices','mcp_try') OR attempts=0)
              ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1
          )
           RETURNING id, tenant_id, credential_id, kind, attempts, redirect_uri, sealed_payload,
-                     model_list_embeddings, database_catalog_request, credential_version, draft_meta",
+                     model_list_embeddings, database_catalog_request, credential_version, draft_meta, mcp_call",
     ).fetch_optional(pool).await?)
 }
 
-pub async fn finish_mcp_tools(pool: &PgPool, job: &Job, tools: &[serde_json::Value]) -> Result<()> {
-    sqlx::query("UPDATE credential_jobs SET status='succeeded',mcp_tools=$4,finished_at=now()
-        WHERE tenant_id=$1 AND id=$2 AND attempts=$3 AND status='running' AND kind='mcp_tools' AND expires_at>now()")
-        .bind(job.tenant_id).bind(job.id).bind(job.attempts).bind(Json(tools)).execute(pool).await?;
+pub async fn finish_mcp_tools(
+    pool: &PgPool,
+    job: &Job,
+    tools: &serde_json::Value,
+    protocol: &str,
+) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    let recorded=sqlx::query("UPDATE credential_jobs SET status='succeeded',mcp_tools=$4,mcp_protocol=$5,mcp_call=NULL,finished_at=now()
+        WHERE tenant_id=$1 AND id=$2 AND attempts=$3 AND status='running' AND kind IN ('mcp_tools','mcp_try') AND expires_at>now()")
+        .bind(job.tenant_id).bind(job.id).bind(job.attempts).bind(tools).bind(protocol).execute(&mut *tx).await?;
+    if job.kind == "mcp_tools" && recorded.rows_affected() == 1 {
+        // Drop obsolete reviews permanently, even if a removed tool later reappears.
+        sqlx::query(
+            "UPDATE credentials c SET mcp_automatic=coalesce((
+            SELECT jsonb_object_agg(t->>'name',mcp_contract(t)) FROM jsonb_array_elements($3) t
+            WHERE c.mcp_automatic->>(t->>'name')=mcp_contract(t)), '{}')
+            WHERE c.tenant_id=$1 AND c.id=$2 AND c.updated_at=$4 AND c.mcp_automatic <> '{}'",
+        )
+        .bind(job.tenant_id)
+        .bind(job.credential_id)
+        .bind(tools)
+        .bind(job.credential_version)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 
 pub async fn finish(pool: &PgPool, job: &Job, error: Option<&str>) -> Result<()> {
     sqlx::query(
         "UPDATE credential_jobs SET status = CASE WHEN $4::text IS NULL THEN 'succeeded' ELSE 'failed' END,
-             error = $4, sealed_payload = '{}', draft_meta = NULL, finished_at = now()
+             error = $4, sealed_payload = '{}', draft_meta = NULL, mcp_call=NULL, finished_at = now()
          WHERE tenant_id = $1 AND id = $2 AND attempts = $3 AND status = 'running'",
     ).bind(job.tenant_id).bind(job.id).bind(job.attempts).bind(error).execute(pool).await?;
     Ok(())
@@ -422,7 +445,7 @@ pub async fn prune(pool: &PgPool) -> Result<()> {
         "DELETE FROM credential_jobs j USING (
              SELECT tenant_id, id FROM credential_jobs
               WHERE (status = 'awaiting_callback' AND expires_at < now() - interval '1 hour')
-                  OR (kind IN ('database_catalog','mcp_tools','draft_test','plugin_choices') AND expires_at < now())
+                  OR (kind IN ('database_catalog','mcp_tools','mcp_try','draft_test','plugin_choices') AND expires_at < now())
                 OR finished_at < now() - interval '1 day'
              ORDER BY expires_at LIMIT 1000 FOR UPDATE SKIP LOCKED
          ) old WHERE j.tenant_id = old.tenant_id AND j.id = old.id",

@@ -8,7 +8,9 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
-use wormation_app::{agent_library as library, credential_inventory, database_catalog};
+use wormation_app::{
+    agent_library as library, credential_inventory, database_catalog, mcp_servers,
+};
 use wormation_auth::Scope;
 use wormation_credentials::{Address, Error, SealKey, SecretFields, descriptor, oauth, presets};
 use wormation_db::{Uuid, credential_jobs, credentials, oauth_apps, webhook_verifiers};
@@ -385,15 +387,122 @@ impl CredentialService for CredentialApi {
                 "MCP discovery requires credential read and flow write access",
             ));
         }
-        let result = wormation_app::agent_library::discover(
+        let result =
+            mcp_servers::check(&self.state.pool, p.tenant_id, &req.get_ref().credential_id)
+                .await
+                .map_err(app_err)?;
+        Ok(Response::new(pb::DiscoverMcpToolsResponse {
+            tools_json: result.tools.to_string(),
+            check_id: result.id.to_string(),
+            protocol: result.protocol,
+        }))
+    }
+
+    async fn set_mcp_policy(
+        &self,
+        req: Request<pb::SetMcpPolicyRequest>,
+    ) -> Result<Response<pb::SetMcpPolicyResponse>, Status> {
+        let p = auth::principal(&req)?;
+        if !p.allows(Scope::Admin) || p.api_token.is_some() {
+            return Err(Status::permission_denied("administrator session required"));
+        }
+        let actor = p
+            .user_id
+            .ok_or_else(|| Status::permission_denied("missing actor"))?;
+        let r = req.get_ref();
+        mcp_servers::set_policy(
             &self.state.pool,
             p.tenant_id,
-            &req.get_ref().credential_id,
+            actor,
+            &r.credential_id,
+            &r.check_id,
+            &r.tools,
+            r.automatic,
         )
         .await
         .map_err(app_err)?;
-        Ok(Response::new(pb::DiscoverMcpToolsResponse {
-            tools_json: result.to_string(),
+        Ok(Response::new(pb::SetMcpPolicyResponse {}))
+    }
+
+    async fn get_mcp_policy(
+        &self,
+        req: Request<pb::GetMcpPolicyRequest>,
+    ) -> Result<Response<pb::GetMcpPolicyResponse>, Status> {
+        let p = auth::principal(&req)?;
+        let r = req.get_ref();
+        let tools = serde_json::from_str(&r.tools_json)
+            .map_err(|_| Status::invalid_argument("invalid MCP tools"))?;
+        let automatic =
+            mcp_servers::automatic(&self.state.pool, p.tenant_id, &r.credential_id, &tools)
+                .await
+                .map_err(app_err)?;
+        Ok(Response::new(pb::GetMcpPolicyResponse { automatic }))
+    }
+
+    async fn try_mcp_tool(
+        &self,
+        req: Request<pb::TryMcpToolRequest>,
+    ) -> Result<Response<pb::TryMcpToolResponse>, Status> {
+        let p = auth::principal(&req)?;
+        if !p.allows(Scope::CredentialsRead)
+            || !p.allows(Scope::FlowsWrite)
+            || !p.allows(Scope::RunsExecute)
+        {
+            return Err(Status::permission_denied(
+                "credential read, flow write and run access required",
+            ));
+        }
+        let r = req.get_ref();
+        let args = serde_json::from_str(&r.arguments_json)
+            .map_err(|_| Status::invalid_argument("invalid arguments"))?;
+        let result = mcp_servers::try_tool(
+            &self.state.pool,
+            p.tenant_id,
+            p.user_id,
+            &r.credential_id,
+            &r.check_id,
+            &r.tool,
+            args,
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::TryMcpToolResponse {
+            result_json: result.to_string(),
+        }))
+    }
+
+    async fn check_mcp_bindings(
+        &self,
+        req: Request<pb::CheckMcpBindingsRequest>,
+    ) -> Result<Response<pb::CheckMcpBindingsResponse>, Status> {
+        let p = auth::principal(&req)?;
+        let r = req.get_ref();
+        let rows = mcp_servers::changes(
+            &self.state.pool,
+            p.tenant_id,
+            &r.credential_id,
+            &r.check_id,
+            r.offset,
+        )
+        .await
+        .map_err(app_err)?;
+        let more = rows.len() > 50;
+        let changes = rows
+            .into_iter()
+            .take(50)
+            .map(|row| pb::McpBindingChange {
+                flow_id: row.flow_id.to_string(),
+                flow_name: row.flow_name,
+                node_id: row.node_id,
+                node_name: row.node_name,
+                tool: row.tool,
+                draft: row.draft,
+                published: row.published,
+            })
+            .collect();
+        Ok(Response::new(pb::CheckMcpBindingsResponse {
+            changes,
+            more,
         }))
     }
     async fn list_credential_types(

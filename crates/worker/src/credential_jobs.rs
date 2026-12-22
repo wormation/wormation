@@ -179,7 +179,7 @@ async fn execute(
             .map_err(|_| "could not record authorization".into());
     }
 
-    if job.kind == "mcp_tools" {
+    if job.kind == "mcp_tools" || job.kind == "mcp_try" {
         let (version, credential) = resolver
             .load(address)
             .await
@@ -187,8 +187,18 @@ async fn execute(
         if Some(version) != job.credential_version {
             return Err("MCP credential changed".into());
         }
-        let tools = wormation_nodes::discover_mcp_tools(network, &credential).await?;
-        return credential_jobs::finish_mcp_tools(resolver.pool, job, &tools)
+        let (result, protocol) = if job.kind == "mcp_try" {
+            let call = job.mcp_call.as_ref().ok_or("missing MCP tool request")?;
+            (
+                wormation_nodes::try_mcp_tool(network, &credential, call).await?,
+                String::new(),
+            )
+        } else {
+            let (tools, protocol) =
+                wormation_nodes::inspect_mcp_server(network, &credential).await?;
+            (serde_json::Value::Array(tools), protocol)
+        };
+        return credential_jobs::finish_mcp_tools(resolver.pool, job, &result, &protocol)
             .await
             .map_err(|_| "could not record MCP tools".into());
     }
@@ -720,8 +730,13 @@ mod tests {
                     "supportedVersions":["2026-07-28"],"capabilities":{"tools":{}}
                 }),
                 "tools/list" => json!({"tools":[{
-                    "name":"lookup","description":"discovery-secret","inputSchema":{"type":"object"}
+                    "name":"lookup","description":"discovery-secret","inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}
                 }]}),
+                "tools/call" => {
+                    assert_eq!(body["params"]["name"], "lookup");
+                    assert_eq!(body["params"]["arguments"]["order"], 8);
+                    json!({"content":[{"type":"text","text":"found discovery-secret"}]})
+                }
                 _ => panic!("discovery must not call a tool"),
             };
             result["resultType"] = json!("complete");
@@ -755,12 +770,86 @@ mod tests {
         let network = HttpOptions::default();
         let services = Arc::new(Services::new(network.clone(), Default::default()));
         let worker = tokio::spawn(run(pool.clone(), Arc::new(key), services, network));
-        let result =
-            wormation_app::agent_library::discover(&pool, tenant, &address.credential.to_string())
-                .await
-                .unwrap();
+        use wormation_app::mcp_servers as servers;
+        let id = address.credential.to_string();
+        let check = servers::check(&pool, tenant, &id).await.unwrap();
+        let result = check.tools;
+        let review = check.id.to_string();
         assert_eq!(result[0]["name"], "lookup");
         assert!(!result.to_string().contains("discovery-secret"));
+        assert_eq!(check.protocol, "2026-07-28");
+        assert_eq!(result[0]["readOnlyHint"], true);
+        assert_eq!(result[0]["automatic"], false);
+        let tools = ["lookup".into()];
+        assert!(
+            servers::set_policy(&pool, Uuid::new_v4(), owner.id, &id, &review, &tools, true)
+                .await
+                .is_err()
+        );
+        assert!(
+            servers::set_policy(
+                &pool,
+                tenant,
+                owner.id,
+                &id,
+                &review,
+                &["invented".into()],
+                true
+            )
+            .await
+            .is_err()
+        );
+        servers::set_policy(&pool, tenant, owner.id, &id, &review, &tools, true)
+            .await
+            .unwrap();
+        assert_eq!(
+            servers::automatic(&pool, tenant, &id, &result)
+                .await
+                .unwrap(),
+            tools
+        );
+        for key in ["name", "description", "schema"] {
+            let mut changed = result.clone();
+            changed[0][key] = json!("changed");
+            assert!(
+                servers::automatic(&pool, tenant, &id, &changed)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        assert!(
+            servers::changes(&pool, tenant, &id, &review, 0)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let reply = servers::try_tool(
+            &pool,
+            tenant,
+            Some(owner.id),
+            &id,
+            &review,
+            "lookup",
+            json!({"order":8}),
+        )
+        .await
+        .unwrap();
+        assert!(reply.to_string().contains("found"));
+        assert!(!reply.to_string().contains("discovery-secret"));
+        servers::set_policy(&pool, tenant, owner.id, &id, &review, &tools, false)
+            .await
+            .unwrap();
+        assert!(
+            servers::automatic(&pool, tenant, &id, &result)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let audits:Vec<serde_json::Value>=sqlx::query_scalar("SELECT details FROM audit_events WHERE tenant_id=$1 AND target_id=$2 AND action IN ('mcp.try','mcp.policy')")
+            .bind(tenant).bind(address.credential).fetch_all(&pool).await.unwrap();
+        assert_eq!(audits.len(), 3);
+        assert!(!json!(audits).to_string().contains("order"));
         worker.abort();
         server.abort();
     }

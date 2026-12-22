@@ -339,38 +339,8 @@ pub async fn execute(pool: &PgPool, tenant: Uuid, actor: Uuid, req: Request) -> 
     }
 }
 
-// Keep the job ID private to this request. Results are never exposed via WatchCredentialJob.
 pub async fn discover(pool: &PgPool, tenant: Uuid, credential: &str) -> Result<Value> {
-    let credential: Uuid = credential
-        .parse()
-        .map_err(|_| Error::Invalid("invalid MCP credential".into()))?;
-    let id = Uuid::new_v4();
-    let created = sqlx::query(
-        "INSERT INTO credential_jobs(tenant_id,credential_id,id,kind,status,credential_version,expires_at)
-        SELECT tenant_id,id,$3,'mcp_tools','queued',updated_at,now()+interval '5 minutes'
-        FROM credentials WHERE tenant_id=$1 AND id=$2 AND type='mcpServer'",
-    )
-        .bind(tenant).bind(credential).bind(id).execute(pool).await?;
-    if created.rows_affected() == 0 {
-        return Err(Error::NotFound("MCP credential"));
-    }
-    for _ in 0..60 {
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-        let (status, result, error): (String, Option<Value>, Option<String>) = sqlx::query_as(
-            "SELECT j.status,j.mcp_tools,j.error FROM credential_jobs j JOIN credentials c
-            ON c.tenant_id=j.tenant_id AND c.id=j.credential_id AND c.updated_at=j.credential_version
-            WHERE j.tenant_id=$1 AND j.id=$2 AND j.expires_at>now()")
-            .bind(tenant).bind(id).fetch_optional(pool).await?.ok_or(Error::NotFound("discovery job"))?;
-        if let Some(result) = result {
-            return Ok(result);
-        }
-        if status == "failed" {
-            return Err(Error::Invalid(
-                error.unwrap_or_else(|| "MCP discovery failed".into()),
-            ));
-        }
-    }
-    Err(Error::Invalid(
-        "MCP discovery timed out; check the worker".into(),
-    ))
+    Ok(crate::mcp_servers::check(pool, tenant, credential)
+        .await?
+        .tools)
 }

@@ -36,7 +36,12 @@ function change(rows: Record<string, unknown>[]) {
 <template>
   <div class="grid min-w-0 gap-2 text-sm">
     <template v-if="editing">
+      <pre
+        v-if="readonly"
+        class="whitespace-pre-wrap wrap-anywhere"
+      >{{ text }}</pre>
       <JsonTextarea
+        v-else
         v-model="text"
         :readonly="readonly"
         :aria-label="`${field} JSON`"

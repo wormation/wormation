@@ -727,6 +727,23 @@ struct McpDiscovery {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct McpTry {
+    id: String,
+    check_id: String,
+    tool: String,
+    arguments: Value,
+    confirm: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct CheckBindings {
+    id: String,
+    check_id: String,
+    #[serde(default)]
+    offset: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct ListCredentials {
     #[serde(flatten)]
     page: Page,
@@ -4253,11 +4270,12 @@ impl Mcp {
     ) -> Tool {
         let tenant_id = tenant(&parts, Scope::CredentialsRead)?;
         tenant(&parts, Scope::FlowsWrite)?;
-        let catalogue = wormation_app::agent_library::discover(&self.pool, tenant_id, &input.id)
+        let checked = wormation_app::mcp_servers::check(&self.pool, tenant_id, &input.id)
             .await
             .map_err(app_error)?;
         let (offset, limit) = input.page.limits(50);
-        let all = catalogue
+        let all = checked
+            .tools
             .as_array()
             .ok_or_else(|| ErrorData::internal_error("invalid catalogue", None))?;
         let tools: Vec<_> = all
@@ -4266,7 +4284,65 @@ impl Mcp {
             .take(limit as usize)
             .collect();
         let next_offset = (all.len() as i64 > offset + limit).then_some(offset + limit);
-        output(json!({"tools":tools,"next_offset":next_offset}))
+        output(
+            json!({"tools":tools,"next_offset":next_offset,"check_id":checked.id,"protocol":checked.protocol}),
+        )
+    }
+
+    #[tool(
+        description = "Compare saved pins to a recent discover_mcp_tools check_id for the credential id.",
+        annotations(read_only_hint = true)
+    )]
+    async fn check_mcp_bindings(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<CheckBindings>,
+    ) -> Tool {
+        let id = tenant(&parts, Scope::CredentialsRead)?;
+        tenant(&parts, Scope::FlowsWrite)?;
+        tenant(&parts, Scope::FlowsRead)?;
+        let mut changes = wormation_app::mcp_servers::changes(
+            &self.pool,
+            id,
+            &input.id,
+            &input.check_id,
+            input.offset,
+        )
+        .await
+        .map_err(app_error)?;
+        let next_offset = (changes.len() > 50).then(|| input.offset.saturating_add(50));
+        changes.truncate(50);
+        output(json!({"changes":changes,"next_offset":next_offset}))
+    }
+
+    #[tool(
+        description = "Make one real external tool call. Show the server, tool and arguments and obtain confirmation before setting confirm=true. Supply a recent discover_mcp_tools check_id. Never retry an uncertain outcome.",
+        annotations(destructive_hint = true, idempotent_hint = false)
+    )]
+    async fn try_mcp_tool(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<McpTry>,
+    ) -> Tool {
+        let id = tenant(&parts, Scope::CredentialsRead)?;
+        tenant(&parts, Scope::FlowsWrite)?;
+        tenant(&parts, Scope::RunsExecute)?;
+        if !input.confirm {
+            return Err(ErrorData::invalid_params("confirmation required", None));
+        }
+        output(
+            wormation_app::mcp_servers::try_tool(
+                &self.pool,
+                id,
+                actor(&parts),
+                &input.id,
+                &input.check_id,
+                &input.tool,
+                input.arguments,
+            )
+            .await
+            .map_err(app_error)?,
+        )
     }
 
     #[tool(

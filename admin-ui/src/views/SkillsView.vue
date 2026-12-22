@@ -4,6 +4,7 @@ import { ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { credentialClient, errorMessage } from '@/api/client'
 import { Button } from '@/components/ui/button'
+import AiNavigation from '@/components/ai/AiNavigation.vue'
 import { Input } from '@/components/ui/input'
 import { useConfirm } from '@/composables/useConfirm'
 import { useLibraryPage } from '@/composables/useLibraryPage'
@@ -36,6 +37,7 @@ async function change(name: string) {
 
 <template>
   <section class="mx-auto max-w-6xl space-y-5 p-4 sm:p-6">
+    <AiNavigation />
     <header class="flex items-center justify-between gap-3">
       <h1 class="text-2xl font-semibold">
         Skills

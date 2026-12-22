@@ -99,6 +99,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.VersionService/StartGitSync"
         | "/wormation.v1.VersionService/GetGitSync"
         | "/wormation.v1.CredentialService/CreateCredential"
+        | "/wormation.v1.CredentialService/SetMcpPolicy"
         | "/wormation.v1.CredentialService/UpdateCredential"
         | "/wormation.v1.CredentialService/DeleteCredential"
         | "/wormation.v1.CredentialService/TestCredential"
@@ -311,7 +312,16 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.CredentialService/RestoreAgentSkill" => {
             scoped(Scope::FlowsRead) && scoped(Scope::FlowsWrite)
         }
-        "/wormation.v1.CredentialService/DiscoverMcpTools" => {
+        "/wormation.v1.CredentialService/TryMcpTool" => {
+            scoped(Scope::CredentialsRead)
+                && scoped(Scope::FlowsWrite)
+                && scoped(Scope::RunsExecute)
+        }
+        "/wormation.v1.CredentialService/CheckMcpBindings" => {
+            scoped(Scope::CredentialsRead) && scoped(Scope::FlowsWrite) && scoped(Scope::FlowsRead)
+        }
+        "/wormation.v1.CredentialService/DiscoverMcpTools"
+        | "/wormation.v1.CredentialService/GetMcpPolicy" => {
             scoped(Scope::CredentialsRead) && scoped(Scope::FlowsWrite)
         }
         "/wormation.v1.CredentialService/ListCredentials"

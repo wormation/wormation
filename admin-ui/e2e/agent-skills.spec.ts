@@ -174,3 +174,38 @@ test('discover an MCP tool, pin a skill and execute the agent', async ({ page, b
   await page.getByRole('button', { name:'Remove skill' }).click()
   await expect(page.getByText('order-support v2', { exact:true })).toHaveCount(0)
 })
+
+test('check an MCP server, review its policy and send one confirmed call', async ({page,baseURL}) => {
+  if (!baseURL) throw new Error('Expected the browser smoke stack')
+  const transport=createTestTransport(baseURL)
+  const account={email:'smoke@example.test', password:'browser-smoke-password'}
+  const login=await createClient(AuthService,transport).login(account)
+  const caller={headers:{Authorization:`Bearer ${login.token}`}}
+  await createClient(CredentialService,transport).createCredential({
+    name:'Order tools',type:'mcpServer',fields:{baseUrl:'http://127.0.0.1:18382/mcp'},
+  },caller)
+  await page.goto('/ai/mcp-servers')
+  await page.getByLabel('Email',{exact:true}).fill(account.email)
+  await page.getByLabel('Password',{exact:true}).fill(account.password)
+  await page.getByRole('button',{name:'Sign in',exact:true}).click()
+  await page.getByRole('listitem').filter({hasText:'Order tools'}).getByRole('button',{name:'Check connection'}).click()
+  const dialog=page.getByRole('dialog',{name:'Order tools'})
+  await expect(dialog).toContainText('Protocol 2026-07-28')
+  await dialog.getByText('lookup · Ask first').click()
+  await dialog.getByLabel('Preview policy').selectOption('automatic')
+  await expect(dialog).toContainText('lookup · Automatic')
+  await dialog.getByRole('button',{name:'Check again'}).click()
+  await expect(dialog).toContainText('lookup · Automatic')
+  await dialog.getByRole('button',{name:'Check bindings'}).click()
+  await expect(dialog).toContainText('All saved pins match.')
+  await dialog.getByText('lookup · Automatic').click()
+  await dialog.getByLabel('Arguments for lookup').fill('{"order":8}')
+  if(process.env.GUIDE_SCREENSHOTS || process.env.GUIDE_SCREENSHOT==='mcp-check.png') {
+    await dialog.screenshot({path:resolve(import.meta.dirname,'../public/help-screenshots/mcp-check.png')})
+  }
+  await dialog.getByRole('button',{name:'Try tool'}).click()
+  await page.getByRole('button',{name:'Run tool'}).click()
+  await expect(dialog).toContainText('Ready to collect')
+  await dialog.getByRole('button',{name:'Ask first for all'}).click()
+  await expect(dialog).toContainText('lookup · Ask first')
+})

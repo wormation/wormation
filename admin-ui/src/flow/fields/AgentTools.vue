@@ -18,6 +18,28 @@ const kind = ref<'http' | 'flow' | 'mcp'>('flow')
 const name = ref('')
 const description = ref('')
 const schema = ref<unknown>()
+const automatic = ref(false)
+const reviewed = ref(new Set<number>())
+watch(() => props.tools, async (tools,_,cleanup) => {
+  const controller = new AbortController()
+  cleanup(()=>controller.abort())
+  reviewed.value = new Set()
+  const groups = new Map<string,Row[]>()
+  for (const t of tools.slice(0,16)) {
+    if (t.kind !== 'mcp' || typeof t.credential !== 'string' || t.pinned!==true) continue
+    const list=groups.get(t.credential) ?? []
+    list.push({ name:t.remoteTool, description:t.description, schema:t.schema })
+    groups.set(t.credential,list)
+  }
+  await Promise.all([...groups].map(async ([credentialId,list]) => {
+    try {
+      const { automatic }=await credentialClient.getMcpPolicy({credentialId,toolsJson:JSON.stringify(list)},{signal:controller.signal})
+      if (!controller.signal.aborted) tools.forEach((t,index)=>{
+        if(t.credential===credentialId && t.pinned===true && typeof t.remoteTool==='string' && automatic.includes(t.remoteTool)) reviewed.value.add(index)
+      })
+    } catch { /* Missing or unreadable policy always asks. */ }
+  }))
+}, {immediate:true})
 const url = ref('')
 const method = ref('POST')
 const flowId = ref<string>()
@@ -37,6 +59,7 @@ function start(index: number) {
   name.value = text(tool?.name)
   description.value = text(tool?.description)
   schema.value = tool?.schema ?? { type: 'object' }
+  automatic.value = tool?.previewAutomatic===true
   url.value = text(tool?.url)
   method.value = text(tool?.method) || 'POST'
   flowId.value = text(tool?.flowId) || undefined
@@ -81,7 +104,7 @@ function save() {
       return
     }
     const action = kind.value === 'flow' ? { flowId:flowId.value } : { method:method.value, url:url.value, credential:credential.value }
-    additions = [{ ...original.value, ...action, kind:kind.value, name:name.value, description:description.value, schema:schema.value }]
+    additions = [{ ...original.value, ...action, kind:kind.value, name:name.value, description:description.value, schema:schema.value,previewAutomatic:automatic.value || undefined }]
   }
   next.splice(index,original.value ? 1 : 0,...additions)
   if (next.length + Number(!!props.skills.length) > 16) { error.value = 'No tool slots left. Skills reserve one slot.'; return }
@@ -109,6 +132,9 @@ function save() {
     </p>
     <p class="text-muted-foreground">
       {{ tool.description }}
+    </p>
+    <p class="text-xs">
+      Preview: {{ (tool.kind==='mcp' ? reviewed.has(i) : tool.previewAutomatic===true) ? 'Automatic' : 'Ask first' }}
     </p>
     <div
       v-if="!readonly && editing === undefined"
@@ -231,6 +257,19 @@ function save() {
           structured
           :input-id="`${nodeId}-parameters`"
         />
+        <label>Preview policy
+          <select
+            v-model="automatic"
+            class="rounded-md border bg-background p-1"
+          >
+            <option :value="false">Ask first</option><option :value="true">Automatic</option>
+          </select>
+        </label>
+        <p class="text-xs text-muted-foreground">
+          Normal runs always call this tool directly. <template v-if="kind==='flow'">
+            Once allowed, the whole sub-flow runs without further questions.
+          </template>
+        </p>
       </template>
       <p
         v-if="error"

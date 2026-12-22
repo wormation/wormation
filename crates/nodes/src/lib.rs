@@ -21,7 +21,7 @@ use wormation_engine::{MAIN_PORT, NodeCatalog};
 
 pub mod binary;
 
-pub use builtin::agent::discover_mcp_tools;
+pub use builtin::agent::{discover_mcp_tools, inspect_mcp_server, try_mcp_tool};
 pub use builtin::http_auth::{
     HTTP_CREDENTIALS, apply as apply_http_credential, forge_types, redact_json as redact_http_json,
 };

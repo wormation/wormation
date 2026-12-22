@@ -1078,6 +1078,44 @@ pub async fn discover_mcp_tools(
     network: &HttpOptions,
     credential: &wormation_credentials::Resolved,
 ) -> Result<Vec<Value>, String> {
+    Ok(inspect_mcp_server(network, credential).await?.0)
+}
+
+pub async fn try_mcp_tool(
+    network: &HttpOptions,
+    credential: &wormation_credentials::Resolved,
+    call: &Value,
+) -> Result<Value, String> {
+    let agent = Agent {
+        network: network.clone(),
+        http: network.authenticated_client(),
+    };
+    let name = call["name"].as_str().ok_or("missing MCP tool name")?;
+    let args = &call["arguments"];
+    let schema = serde_json::from_value::<Schema>(call["schema"].clone())
+        .map_err(|_| "unsupported MCP input schema")?;
+    schema
+        .check(args)
+        .map_err(|_| "arguments do not match this tool's schema")?;
+    let send = async {
+        let client = agent
+            .mcp_client(credential, MAX_TOOL_BYTES)
+            .await
+            .map_err(|e| e.to_string())?;
+        agent
+            .mcp_tool(client, credential, name, args)
+            .await
+            .map_err(|e| e.to_string())
+    };
+    tokio::time::timeout(Duration::from_secs(10), send)
+        .await
+        .map_err(|_| "MCP outcome unknown; check the external service before trying again")?
+}
+
+pub async fn inspect_mcp_server(
+    network: &HttpOptions,
+    credential: &wormation_credentials::Resolved,
+) -> Result<(Vec<Value>, String), String> {
     const LIMIT: usize = 256 * 1024;
     let agent = Agent {
         network: network.clone(),
@@ -1087,7 +1125,11 @@ pub async fn discover_mcp_tools(
         let client = agent
             .mcp_client(credential, LIMIT)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|_| "Could not connect to MCP server. Check the URL and network policy. For authorization, use a bearer token; OAuth sign-in is unavailable.")?;
+        let protocol = client
+            .peer_info()
+            .map(|p| p.protocol_version.as_str().to_owned())
+            .unwrap_or_default();
         let mut cursors = BTreeSet::new();
         let mut names = BTreeSet::new();
         let mut cursor = None;
@@ -1099,7 +1141,7 @@ pub async fn discover_mcp_tools(
             let page = client
                 .list_tools(Some(params))
                 .await
-                .map_err(|_| "MCP tools/list failed")?;
+                .map_err(|_| "MCP tools/list failed. Check permissions and the bearer token; OAuth sign-in is unavailable.")?;
             bytes += serde_json::to_vec(&page)
                 .map_err(|_| "invalid MCP tools")?
                 .len();
@@ -1112,13 +1154,14 @@ pub async fn discover_mcp_tools(
                 }
                 let value = json!({
                     "name":tool.name, "description":tool.description.unwrap_or_default(),
-                    "schema":tool.input_schema
+                    "schema":tool.input_schema,
+                    "readOnlyHint":tool.annotations.as_ref().and_then(|a|a.read_only_hint)
                 });
                 result.push(http_auth::redact_json(&redactor, value));
             }
             cursor = page.next_cursor;
             let Some(next) = &cursor else {
-                return Ok(result);
+                return Ok((result, protocol));
             };
             if !cursors.insert(next.clone()) {
                 return Err("repeated MCP catalogue cursor".into());

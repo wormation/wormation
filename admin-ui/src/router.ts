@@ -44,6 +44,7 @@ export const router = createRouter({
     { path: '/tables/:id', name: 'internal-table', component: () => import('./views/InternalTableView.vue'), props: true, meta: { title: 'Table', help: 'internal-table' } },
     { path: '/library', name: 'library', component: () => import('./views/LibraryView.vue'), meta: { title: 'Library', help: 'library' } },
     { path: '/ai', redirect: '/ai/skills', meta: { title: 'AI', editor: true } },
+    { path: '/ai/mcp-servers', name: 'mcp-servers', component: () => import('./views/McpServersView.vue'), meta: { title: 'MCP servers', editor: true, help: 'mcp-servers' } },
     { path: '/ai/skills', name: 'skills', component: () => import('./views/SkillsView.vue'), meta: { title: 'Skills', editor: true, help: 'skills' } },
     { path: '/ai/skills/:id', name: 'skill-editor', component: () => import('./views/SkillView.vue'), props: true, meta: { title: 'Edit skill', editor: true, help: 'skill-editor' } },
     { path: '/library/drafts/:name', name: 'package-draft', component: () => import('./views/PackageDraftView.vue'), props: true, meta: { title: 'Package draft', editor: true, help: 'package-draft' } },

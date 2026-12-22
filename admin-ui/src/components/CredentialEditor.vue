@@ -747,6 +747,9 @@ async function submit() {
         </DialogDescription>
         <DialogDescription v-else>
           Secret values are write-only.
+          <template v-if="typeId === 'mcpServer'">
+            Use a Streamable HTTP URL with no sign-in or a bearer token. OAuth sign-in is unavailable.
+          </template>
         </DialogDescription>
       </DialogHeader>
       <form

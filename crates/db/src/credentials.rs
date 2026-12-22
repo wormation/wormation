@@ -321,6 +321,9 @@ pub async fn update_sources(
     // after the API validated the transport change.
     let update = sqlx::query_as(concat!(
         "UPDATE credentials SET name = coalesce(nullif($3, ''), name),
+              mcp_automatic = CASE WHEN type='mcpServer' AND (public_meta || $6::jsonb <> public_meta
+                  OR $5::jsonb <> '{}' OR $8::jsonb <> '{}' OR $9::jsonb <> '{}')
+                  THEN '{}'::jsonb ELSE mcp_automatic END,
               key_id = CASE WHEN sealed_fields = '{}'::jsonb THEN $4 ELSE key_id END,
               oauth_authorized_at = CASE WHEN plugin_contract->'definition'->'auth'->>'kind'='oauth2_authorization_code'
                   AND ($5::jsonb <> '{}' OR $8::jsonb <> '{}' OR $9::jsonb <> '{}' OR public_meta || $6::jsonb <> public_meta)
