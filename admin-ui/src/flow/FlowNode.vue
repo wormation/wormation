@@ -7,6 +7,7 @@ import NodeIcon from '@/components/NodeIcon.vue'
 import { statusStyle } from '@/lib/status'
 import { useFlowStore } from '@/stores/flows'
 import { useRunStore } from '@/stores/run'
+import { canvasRun } from './nodeData'
 
 import type { NodeData } from './convert'
 import { pinActions } from './pins'
@@ -54,7 +55,10 @@ const outputs = computed(() => outputPorts(type.value, props.data.config, props.
 const bypass = computed(() => props.data.disabled
   ? bypassPort(type.value, props.data.config, props.data.runtimePorts) : undefined)
 const bypassLabel = computed(() => bypass.value && (portLabel(bypass.value, props.data.config) || bypass.value))
-const state = computed(() => run.nodes.get(props.id))
+const results = inject(canvasRun, undefined)
+const state = computed(() => (results?.value.states ?? run.nodes).get(props.id))
+const recorded = computed(() => !!results?.value.recorded.has(props.id))
+const missing = computed(() => !!results?.value.missing.has(props.id))
 const status = computed(() => state.value?.status === 'succeeded' && state.value.errorCount > 0
   ? 'succeeded_with_errors' : state.value?.status ?? '')
 const statusAppearance = computed(() => statusStyle(status.value))
@@ -76,7 +80,7 @@ watch(
     class="rm-node canvas-node-colors group/canvas-node"
     :style="isNote ? note.style : { '--node-accent': accent }"
     :title="isNote ? id : undefined"
-    :class="[status && `is-${status}`, { selected, trigger: type?.trigger, unknown: !type && !compiling, compiling, note: isNote, 'is-disabled': data.disabled, 'connect-target': target?.valid, 'connect-invalid': target && !target.valid }]"
+    :class="[status && `is-${status}`, { recorded, selected, trigger: type?.trigger, unknown: !type && !compiling, compiling, note: isNote, 'is-disabled': data.disabled, 'connect-target': target?.valid, 'connect-invalid': target && !target.valid }]"
   >
     <template v-if="isNote && !readonly">
       <NodeResizer
@@ -177,11 +181,14 @@ watch(
         v-if="data.pinData"
         class="pin nodrag"
         :disabled="readonly"
-        aria-label="Manage pins"
-        @click.stop="pins?.manage(id)"
+        title="Manual runs use pinned data. Open it in Output."
+        @click.stop="pins?.show(id)"
         @dblclick.stop
       >
-        <Pin class="size-3.5" />
+        <Pin
+          class="size-3"
+          aria-hidden="true"
+        /> Pinned
       </button>
       <CircleDot
         v-if="breakpoint || paused"
@@ -191,9 +198,13 @@ watch(
       />
       <div
         v-if="paused || status"
-        :title="status === 'failed' ? undefined : status.replaceAll('_', ' ')"
+        :title="recorded ? `Recorded: ${status.replaceAll('_', ' ')}` : status === 'failed' ? undefined : status.replaceAll('_', ' ')"
         class="run-badge"
       >
+        <span
+          v-if="recorded && !paused"
+          class="sr-only"
+        >Recorded:</span>
         <span v-if="paused">Paused</span>
         <component
           :is="statusAppearance.icon"
@@ -262,6 +273,12 @@ watch(
         :title="id"
       >
         {{ conversion || id }}
+      </div>
+      <div
+        v-if="missing"
+        class="text-[0.65rem] text-muted-foreground"
+      >
+        Not in this execution
       </div>
       <div
         v-if="data.disabled"
@@ -433,11 +450,28 @@ watch(
 .note :deep(.vue-flow__resize-control) { z-index: 4; }
 .pin {
   position: absolute;
-  top: 6px;
-  right: 36px;
-  width: 14px;
-  height: 14px;
-  color: var(--primary);
+  top: -11px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border: 1px solid var(--primary);
+  border-radius: 999px;
+  background: var(--card);
+  color: var(--primary-text, var(--primary));
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.pin:focus-visible {
+  outline: 2px solid var(--canvas-node-focus);
+  outline-offset: 2px;
+}
+.recorded .node-tile {
+  border-style: dashed;
 }
 .run-badge {
   position: absolute;

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { Handle, NodeResizer, Position, type ResizeParams, useVueFlow } from '@xyflow/vue'
 import { ChevronDown, ChevronRight, Group, Plus, Repeat, Settings2, Ungroup } from '@lucide/vue'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, inject, nextTick, ref, watch } from 'vue'
 import { runClient } from '@/api/client'
 import { useRunStore } from '@/stores/run'
+import { canvasRun } from './nodeData'
 import { LOOP, LOOP_AXIS_OFFSET, type Tile } from './frames'
 import { controlled } from './iteration'
 
@@ -14,8 +15,10 @@ const cfg = computed(() => props.node.data.config)
 const collapsed = computed(() => cfg.value.collapsed === true)
 const size = computed(() => Number(cfg.value.batchSize ?? 1))
 const run = useRunStore()
-const status = computed(() => run.nodes.get(props.node.id)?.status)
-const previewItems = computed(() => Number(run.nodes.get(props.node.id)?.itemCounts.body ?? 0))
+const results = inject(canvasRun, undefined)
+const state = computed(() => (results?.value.states ?? run.nodes).get(props.node.id))
+const status = computed(() => state.value?.status)
+const previewItems = computed(() => Number(state.value?.itemCounts.body ?? 0))
 const iterations = ref(0)
 const { updateNodeInternals } = useVueFlow()
 watch(() => [props.node.width, props.node.height], async () => {

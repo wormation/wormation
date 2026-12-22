@@ -40,7 +40,7 @@ for (const length of benchmark ? [1, 100] : [1]) {
       await page.getByRole('button', { name: 'Sign in', exact: true }).click()
       await page.locator('.rm-node').filter({ hasText: 'Normalize orders' }).locator('.node-tile').dblclick({ force: true })
       const input = page.getByRole('region', { name: 'Input', exact: true })
-      const button = input.getByRole('button', { name: 'Load input', exact: true })
+      const button = input.getByRole('button', { name: /^(Load|Refresh) input$/ })
       let jobs = 0
       let runRequests = 0
       page.on('request', request => {
@@ -49,8 +49,14 @@ for (const length of benchmark ? [1, 100] : [1]) {
       })
       const local = mode === 'direct' && benchmark !== 'before'
       const samples: number[] = []
-      for (let i = 0; i < (benchmark ? 51 : 1); i++) {
-        const response = local ? undefined : page.waitForResponse('**/GetNodeData')
+      if (local) {
+        // Direct pins supply the input as soon as the node opens.
+        await expect(input).toContainText('Pinned')
+        await input.getByTitle('Insert, drag or copy $json.order', { exact: true }).waitFor()
+        await expect(button).toHaveCount(0)
+      }
+      for (let i = 0; i < (local ? 0 : benchmark ? 51 : 1); i++) {
+        const response = page.waitForResponse('**/GetNodeData')
         await button.waitFor()
         const start = await button.evaluate(element => {
           if (!(element instanceof HTMLButtonElement) || element.disabled) throw Error('Load unavailable')
@@ -58,7 +64,7 @@ for (const length of benchmark ? [1, 100] : [1]) {
           element.click()
           return now
         })
-        if (response) await response
+        await response
         if (mode !== 'control') await input.getByTitle('Insert, drag or copy $json.order', { exact: true }).waitFor()
         const end = await page.evaluate(() => new Promise<number>(resolve => requestAnimationFrame(() => resolve(performance.now()))))
         if (i) samples.push(end - start)
@@ -92,22 +98,30 @@ for (const length of benchmark ? [1, 100] : [1]) {
       await page.getByLabel('Search data').fill('no match')
       await page.getByRole('button', { name: 'Pin output', exact: true }).click()
       const target = page.locator('.rm-node').filter({ hasText: 'Normalize orders' })
-      const badge = target.getByRole('button', { name: 'Manage pins' })
+      const badge = target.getByRole('button', { name: 'Pinned', exact: true })
       await expect(badge).toHaveCount(1)
-      await page.locator('aside').getByRole('button', { name: 'Manage pins' }).click()
-      const dialog = page.getByRole('dialog', { name: /Manage pins/ })
+      const edit = async () => {
+        await page.getByRole('button', { name: 'More pin actions' }).click()
+        await page.getByRole('menuitem', { name: 'Edit pinned data' }).click()
+      }
+      await edit()
+      const dialog = page.getByRole('dialog', { name: /Edit pinned data/ })
       await expect(dialog).toContainText('100 items')
       await dialog.getByRole('textbox').fill('[null]')
-      await dialog.getByText('Save pin').click()
+      await dialog.getByText('Save pinned data').click()
       await expect(dialog.getByRole('alert')).toContainText('array of objects')
       await dialog.getByRole('textbox').fill('[{"order":"sample"}]')
-      await dialog.getByText('Save pin').click()
+      await dialog.getByText('Save pinned data').click()
       await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
       await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
       await page.reload()
       await badge.click()
+      const output = page.getByRole('tabpanel', { name: 'Output' })
+      await expect(output.getByRole('cell', { name: 'sample' })).toBeVisible()
+      await edit()
       await expect(dialog.getByRole('textbox')).toHaveValue(/sample/)
-      await dialog.getByText('Remove port').click()
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      await output.locator('[data-pin-toggle]').click()
       await expect(badge).toHaveCount(0)
       const canvas = page.getByRole('region', { name: 'Flow canvas' })
       await canvas.press('ControlOrMeta+z')

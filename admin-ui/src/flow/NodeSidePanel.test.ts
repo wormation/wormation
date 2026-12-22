@@ -10,7 +10,7 @@ function panel() {
     attachTo: document.body,
     props: {
       nodeId: 'original', config: { existing: true }, maxWidth: 850,
-      inputSources: [], inputTriggers: [], upstreamNodes: [], triggerFields: [],
+      inputs: [], outputs: [], inputSources: [], inputTriggers: [], upstreamNodes: [], triggerFields: [],
     },
     global: {
       stubs: {

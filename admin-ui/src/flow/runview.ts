@@ -28,7 +28,7 @@ export function failedNode(state: RunState | undefined): NodeRunState | undefine
 
 /** Items that travelled along an edge, when the source has output counts. */
 export function edgeItems(
-  states: Map<string, NodeRunState>,
+  states: ReadonlyMap<string, NodeRunState>,
   edge: { source: string; sourceHandle?: string | null },
 ): number | undefined {
   const s = states.get(edge.source)

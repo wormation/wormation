@@ -24,11 +24,14 @@ export default {
       ],
     },
     {
-      title: 'Debug with recorded trigger data',
+      title: 'Copy an execution to the canvas',
+      id: 'copy-to-canvas',
       paragraphs: [
-        'If you can edit a standalone flow, choose Debug on a finished run. Recorded input shows the items the trigger received. Select Original event ($run.input) when available to see the complete request. Recorded output shows the items passed to the next node. RSS opens on the output so you can see the story even if you ran it with empty input.',
-        'Choose Execute when you are ready to replay the recorded output. To inspect without editing, choose Open, then open the trigger and select Input or Output.',
-        'Debug is hidden when the trigger output is unavailable. Keep data on error discards output after successful runs. To debug future successes, choose Keep all data in the flow settings before they run. This cannot restore discarded output.',
+        'If you can edit a standalone flow, choose Copy to canvas on a finished run. The draft opens with the execution’s status, input and output on every node. Nothing runs. If a node failed, it opens with its error. Otherwise the trigger opens. RSS opens on its output so you can see the story even if you ran it with empty input.',
+        'The trigger’s output is pinned, and saving stores it in the flow. If other nodes are pinned, you are asked first, because their pins would hide this execution’s data. One Undo restores them. Output larger than 1 MiB is not pinned, but Execute still replays it.',
+        'Change a parameter and choose Test this node to run only that node with the recorded input. Run from here reuses a node’s recorded output and runs what follows. Execute runs the whole draft with the original event as $run.input. If you edit the pinned data, $run.input comes from Run input instead.',
+        'Not in this execution marks nodes that were added or replaced since. Exit debugging returns to normal editing and keeps your changes and the pinned trigger.',
+        'To inspect without editing, choose Open, then open a node and select Input or Output. Copy to canvas is hidden when the trigger output is unavailable. By default, output is discarded after successful runs. To debug future successes, open Flow settings → History and set Keep node data for to All runs. This cannot restore discarded output.',
       ],
     },
     {

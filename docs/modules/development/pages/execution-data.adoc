@@ -18,10 +18,11 @@ If repeated request or record metadata exceeds 16 MiB on one input page, later r
 `truncated` and `page metadata limit`. Inspect the original event or request a smaller page.
 *Output* shows the items delivered to the next step. For example, a manual RSS
 run can start with `{}` and output the latest story.
-For editable standalone flows with retained trigger output, *Debug* opens
-the trigger in the draft with *Recorded input* and *Recorded output* tabs.
-Inspection does not start a run. *Execute* reuses the recorded output.
-To inspect successful production runs, select *Keep all data* before they run.
+For editable standalone flows with retained trigger output, *Copy to canvas* shows the
+execution's data on every node of the draft. See
+xref:development:editor-tools.adoc#_reuse_a_historical_execution[Reuse a historical execution].
+Copying does not start a run.
+To inspect successful production runs, set *Keep node data for* to *All runs* before they run.
 
 *All matching executions* includes expired snapshots and runs on later pages.
 *Available snapshots* lists only executions whose details still exist.

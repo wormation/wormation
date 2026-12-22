@@ -236,7 +236,7 @@ test('illustrated guide tasks preserve editor, library, and table context', asyn
   await limitTile.locator('.node-tile').dblclick()
   await page.getByRole('tab', { name: 'Output', exact: true }).click()
   await expect(page.getByRole('cell', { name: 'A-104' })).toBeVisible()
-  await screenshot(page, 'flow-output.png', nodePanel, 500, 350)
+  await screenshot(page, 'flow-output.png', nodePanel, 500, 390)
   await page.unroute('**/help-screenshots/*.png')
 
   await page.getByRole('button', { name: 'Fit View', exact: true }).click()

@@ -71,7 +71,7 @@ it('renders the same canonical text in both modes and follows external edits', a
 it('offers note-specific controls without execution tabs', async () => {
   const view = mount(NodeSidePanel, {
     props: { nodeId: 'n', nodeType: create(NodeTypeSchema, { type: 'core.note' }), config: { kind: 'tip' },
-      maxWidth: 700, inputSources: [], inputTriggers: [], upstreamNodes: [], triggerFields: [], recordedRunId: 'r' },
+      maxWidth: 700, inputs: [], outputs: [], inputSources: [], inputTriggers: [], upstreamNodes: [], triggerFields: [] },
     global: { plugins: [createPinia()] },
   })
   await flushPromises()

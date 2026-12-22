@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { CircleAlert, Copy, Pin } from '@lucide/vue'
+import { CircleAlert, Copy, Ellipsis, Pin } from '@lucide/vue'
 import { create } from '@bufbuild/protobuf'
+import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger } from 'reka-ui'
 import { computed, inject, onUnmounted, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 
@@ -79,6 +80,7 @@ const sourceLabel = (s: DataSource) => {
   const target = props.side === 'input' && s.toPort !== MAIN ? ` → ${s.toPort}` : ''
   if (props.localSources) {
     const pinned = props.localSources.find(item => item.nodeId === s.nodeId && item.port === s.port)
+    if (props.side === 'output') return `${s.port} (${s.itemCount} items)`
     return `Pinned · ${source} / ${s.port}${target} · ${s.itemCount} items${pinned?.items ? '' : ' (omitted)'}`
   }
   return `${parts.filter(Boolean).join(' · ')}${target} (${s.itemCount} items)`
@@ -199,17 +201,24 @@ function mapField(field: DataField) {
 }
 
 const selectedSource = computed(() => sources.value.find(entry => key(entry) === selectedKey.value))
-const ports = computed(() => props.canPin && selectedSource.value ? actions?.ports(selectedSource.value.nodeId) ?? [] : [])
-async function pin(all = false) {
-  const source = selectedSource.value
-  if (!source || !props.runId || !actions || pinning.value) return
-  const signal = activeRequest?.signal
+const pinTarget = computed(() => props.canPin && (props.side === 'output' ? props.nodeId : selectedSource.value?.nodeId))
+const ports = computed(() => pinTarget.value ? actions?.ports(pinTarget.value) ?? [] : [])
+const pinned = computed(() => !!pinTarget.value && !!actions?.pinned(pinTarget.value))
+const canCapture = computed(() => !!props.runId && !props.localSources && mappingReady.value
+  && (status.value === 'succeeded' || forwarded.value || props.side === 'input'))
+const otherPorts = computed(() => ports.value.filter(port => port !== selectedSource.value?.port))
+async function pin(port?: string) {
+  if (!pinTarget.value || !props.runId || !actions || pinning.value) return
   pinning.value = true
   try {
-    await actions.capture(source.nodeId, props.runId, all ? undefined : source.port, () => !signal?.aborted)
+    await actions.capture(pinTarget.value, props.runId, port)
   } finally {
     pinning.value = false
   }
+}
+function togglePin() {
+  if (pinned.value && pinTarget.value) actions?.unpin(pinTarget.value)
+  else void pin()
 }
 
 function isRecord(item: unknown): item is Record<string, unknown> {
@@ -318,30 +327,83 @@ const tableRows = computed(() => visibleItems.value.map(({ item, index }) => ({
     </div>
 
     <div
-      v-if="runId && selectedSource && ports.length && mappingReady"
+      v-if="ports.length && side === 'output' && (pinned || canCapture)"
+      class="flex flex-wrap items-center gap-1"
+    >
+      <Button
+        size="sm"
+        :variant="pinned ? 'secondary' : 'outline'"
+        :aria-pressed="pinned"
+        data-pin-toggle
+        :disabled="pinning"
+        :title="pinned ? 'Unpin this node' : 'Use this output in manual runs instead of running the node'"
+        @click="togglePin"
+      >
+        <Pin /> {{ pinned ? 'Pinned' : 'Pin output' }}
+      </Button>
+      <Button
+        v-if="pinned && canCapture"
+        size="sm"
+        variant="outline"
+        :disabled="pinning"
+        @click="pin()"
+      >
+        Replace pin with this output
+      </Button>
+      <DropdownMenuRoot :modal="false">
+        <DropdownMenuTrigger as-child>
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            aria-label="More pin actions"
+            title="More pin actions"
+          >
+            <Ellipsis />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuPortal>
+          <DropdownMenuContent
+            align="end"
+            :side-offset="4"
+            :collision-padding="8"
+            class="z-50 max-w-72 rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-md"
+          >
+            <DropdownMenuItem
+              v-if="canCapture && otherPorts.length && selectedSource"
+              class="cursor-default rounded-sm px-2 py-1.5 outline-none data-highlighted:bg-accent"
+              @select="pin(selectedSource.port)"
+            >
+              Pin only {{ selectedSource.port }}
+              <span class="block text-xs text-muted-foreground">
+                {{ pinned ? 'Keeps the pinned data of the other ports.' : `${otherPorts.join(', ')} will return no items.` }}
+              </span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              class="cursor-default rounded-sm px-2 py-1.5 outline-none data-highlighted:bg-accent"
+              @select="actions?.edit(nodeId)"
+            >
+              Edit pinned data
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenuPortal>
+      </DropdownMenuRoot>
+    </div>
+    <div
+      v-else-if="ports.length && side === 'input' && canCapture && selectedSource"
       class="flex flex-wrap items-center gap-1"
     >
       <Button
         size="sm"
         variant="outline"
         :disabled="pinning || !items.length"
-        @click="pin()"
+        @click="pin(selectedSource.port)"
       >
-        <Pin /> {{ side === 'output' ? 'Pin output' : `Pin source output · ${selectedSource.nodeId} / ${selectedSource.port}` }}
-      </Button>
-      <Button
-        v-if="side === 'output' && ports.length > 1"
-        size="sm"
-        variant="outline"
-        :disabled="pinning"
-        @click="pin(true)"
-      >
-        Pin all outputs
+        <Pin /> Pin source output · {{ selectedSource.nodeId }} / {{ selectedSource.port }}
       </Button>
       <span
         v-if="ports.length > 1"
         class="muted"
-      >Pinning replaces this node. Unpinned ports return no items.</span>
+      >Other ports without a pin return no items.</span>
     </div>
     <p
       v-if="previewVisible && fields.length"

@@ -110,8 +110,8 @@ function executionLink(row: Execution, debug = false) {
   return { name: 'flow', params: { id: row.flowId }, query: { [debug ? 'debugExecution' : 'run']: row.id } }
 }
 
-function openLabel(row: Execution, action: 'Open' | 'Debug' = 'Open') {
-  return `${action} execution of ${row.flowName}, ${formatTime(row.createdAt)}, ${triggerName(row)}`
+function openLabel(row: Execution, copy = false) {
+  return `${copy ? 'Copy to canvas: ' : 'Open '}execution of ${row.flowName}, ${formatTime(row.createdAt)}, ${triggerName(row)}`
 }
 
 function canDebug(row: Execution) {
@@ -596,8 +596,8 @@ onUnmounted(() => {
                     >
                       <RouterLink
                         :to="executionLink(row, true)"
-                        :aria-label="openLabel(row, 'Debug')"
-                      >Debug</RouterLink>
+                        :aria-label="openLabel(row, true)"
+                      >Copy to canvas</RouterLink>
                     </Button>
                   </TableCell>
                 </TableRow>
@@ -657,8 +657,8 @@ onUnmounted(() => {
                   >
                     <RouterLink
                       :to="executionLink(row, true)"
-                      :aria-label="openLabel(row, 'Debug')"
-                    >Debug</RouterLink>
+                      :aria-label="openLabel(row, true)"
+                    >Copy to canvas</RouterLink>
                   </Button>
                 </div>
               </div>

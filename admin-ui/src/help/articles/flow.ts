@@ -29,11 +29,21 @@ export default {
       ],
     },
     {
+      title: 'See where node data comes from',
+      id: 'node-data',
+      paragraphs: [
+        'Open a node to see its input and output. The label names the source, such as Execution · 14:03 · Webhook, Test · just now or Pinned. If you have not run anything yet, the editor shows data from a recent execution when there is one. Opening a node never runs it.',
+        'Data stays available while you move between nodes. After you test a node, the next node uses its new output. Outdated means that a step, connection or pin before the node has changed. Choose Refresh input to run the upstream steps again. They can have side effects.',
+        'If Test this node is unavailable, the reason appears below it.',
+      ],
+    },
+    {
       title: 'Test with pinned data',
       steps: [
-        'In Output choose Pin output for the whole selected port, even on a filtered page. Pin all outputs captures every port together. In Input use Pin source output to capture the named upstream port.',
-        'Open Manage pins from the canvas pin or node panel. Paste a JSON array of objects, replace from a recorded run, remove a port or clear all. Keep the total under 1 MiB per node. Saving the flow stores these samples for manual use only.',
-        'Choose Load input downstream. Direct pins appear immediately without a run. Other required branches still run and can have side effects. An enabled pin replaces all outputs; omitted ports and empty arrays supply no items.',
+        'In Output choose Pin output. It keeps the items of every output port, even on a filtered page. The button then reads Pinned. Choose it again to unpin the node. More pin actions (…) can pin just one port. The other ports then return no items. In Input use Pin source output to capture the named upstream port.',
+        'Choose Pinned on a canvas node to see its items in Output. To paste a JSON array of objects, open More pin actions (…) → Edit pinned data. You can switch ports before you save. Keep the total under 1 MiB per node. Saving the flow stores these items for manual use only.',
+        'The pinned count beside Execute lists every pinned node. Open or unpin each one there, or choose Unpin all. Undo in the message restores a pin.',
+        'Open a node after a pinned one. Its pinned input appears immediately without a run. For other inputs choose Load input: required branches still run and can have side effects. An enabled pin replaces all outputs. Omitted ports and empty arrays supply no items.',
         'Map fields and choose Test this node to execute only the open node. If an expression needs an earlier node hidden by a pin, unpin or change the sample. Production runs ignore pins.',
       ],
     },
@@ -797,7 +807,7 @@ export default {
       figures: [{
         file: 'flow-output.png',
         width: 420,
-        height: 350,
+        height: 390,
         alt: 'Limit node Output tab showing one item in the table.',
         caption: 'Output shows the items the selected node returned in this run.',
       }],

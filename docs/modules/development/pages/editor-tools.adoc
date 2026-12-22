@@ -127,8 +127,8 @@ Use *Save draft* to save them.
 == Map and inspect data
 
 Open a connected node's *Parameters*. The *Input* pane lists the connected source ports
-to the left of the form, or above it when space is limited. Click *Load input* to populate
-it if you do not have a run with input data yet. The pane opens on *Fields*, with
+to the left of the form, or above it when space is limited. It shows the
+newest data available for the node and names its source. Click *Load input* if there is none. The pane opens on *Fields*, with
 color-coded type labels. Click *JSON* or *Table* to inspect the same data in another
 view. The pane and form scroll independently.
 
@@ -238,19 +238,27 @@ Open the node editor or use the *Node actions* (`…`) menu on the canvas:
   If several triggers feed the node, choose which one to start from. A failure is shown
   on the input run without starting the flow's error workflow.
 * *Test this node* runs the open node with its current draft parameters and shows its output
-  or error. It uses retained input from a completed run and does not rerun upstream steps.
-  Load input again if the upstream steps or the environment have changed. A trigger can be
-  tested directly with the editor's test input.
+  or error. It uses the input shown in the *Input* pane and does not rerun upstream steps.
+  *Outdated* marks input that no longer matches the upstream steps, pins, time zone or
+  environment. Choose *Refresh input* to update it. A trigger can be tested directly with
+  the editor's test input.
+
+The editor looks for data in this order: pins that supply every input, runs started in this
+editor, the execution being debugged, then up to five recent executions. It never combines
+two runs into one input. Results of the last 20 editor runs remain available while you move
+between nodes.
 
 If you add a `linked()` reference to an indirect predecessor, load input again so the
 upstream steps can record ancestry for that reference.
 
-Select *Pin output* in Output or *Pin source output* in Input to capture one complete
-recorded port, regardless of pagination or search. *Pin all outputs* captures every port
-from one run atomically. The limit is 1 MiB of serialized UTF-8 JSON per node.
-Open *Manage pins* from the canvas pin or node panel to paste an array of objects,
-replace a port, remove one or clear all. Each change can be undone.
-Saving or exporting the flow includes the samples. Remove sensitive data first.
+Select *Pin output* in Output to capture every port of the displayed run together, regardless
+of pagination or search. The button then reads *Pinned*; select it again to unpin the node.
+*More pin actions* (`…`) pins only the selected port or opens *Edit pinned data*, where you
+can paste an array of objects for each port. *Pin source output* in Input captures one
+upstream port. The limit is 1 MiB of serialized UTF-8 JSON per node. Each change can be undone.
+The *Pinned* badge on a node opens its items. The pinned count beside *Execute* lists all
+pinned nodes and offers *Unpin all*.
+Saving or exporting the flow includes the pinned items. Remove sensitive data first.
 
 *Load input* stops at enabled pins along paths from the selected trigger. A pin
 replaces the whole node: omitted ports and explicit empty arrays supply no items.
@@ -268,32 +276,39 @@ direct testing; use `stop_before_target` separately to load mixed inputs.
 
 == Reuse a historical execution
 
-In *Executions*, choose *Debug this execution* on a finished run with retained
-trigger data. The editor keeps your draft and selects the recorded trigger output
-for *Execute*. Selecting the execution does not start a run. Use *Clear recorded
-data* to return to the editor's normal run input.
+Choose *Copy to canvas* on a finished execution in *Executions* or in its read-only view.
+The draft, including unsaved edits, shows the execution's statuses, input and output on every
+matching node. Dashed borders mark recorded results. Copying does not start a run. The failed
+node opens first, or the trigger if nothing failed.
 
-Open *Executions*, choose a finished run, and open the node whose data you want.
-Click *Use execution data in editor* to return to the editable draft, including any
-unsaved edits. The recorded execution stays selected until you clear it or leave the
-flow. The editor loads only the visible page of input or output for inspection.
+The output of the trigger that started the execution becomes a pin, which saving stores in the
+flow. If the draft already has pins, *Unpin existing data?* lists them first. *Undo* restores
+all of them in one step. The trigger is not pinned if its output is larger than 1 MiB, contains
+files of the original run, or no longer matches the draft. The bar above the canvas gives the
+reason. Output that is too large is still replayed by *Execute*.
 
-* *Test this node* runs just the selected node with its current parameters and the
-  original input on all ports. A failed node can be tested if its input is still
-  available.
-* *Run flow with recorded output* skips the selected node and its upstream steps,
-  using their recorded results. The rest of the draft runs normally, including
-  other reachable branches. To reuse just the trigger data, select the trigger.
+* *Test this node* runs just the selected node with its current parameters and the recorded
+  input. After a test, the next node uses the new output.
+* *Run from here* skips the selected node and its upstream steps and uses their recorded
+  results. The rest of the draft runs normally, including other reachable branches.
+* *Execute* runs the draft with the recorded trigger output and the original event in
+  `$run.input`. After you edit the pinned trigger data, `$run.input` comes from *Run input*. If the
+  execution can no longer be reused, for example after an environment change, you can choose
+  *Run with pinned data only*.
 
-Freshly executed nodes can perform external actions. Discarded data, changed upstream
-wiring or settings, approval checkpoints, and binary file references can prevent reuse.
-Choose another execution or use *Load input* to generate fresh input. Recorded data
-is never saved as part of the flow.
+A pin that equals the complete recorded output of its node does not prevent reuse. Edited
+pins and pins that omit a port with items do. The same rule applies to `run_flow` over MCP.
+Discarded data, changed upstream wiring or settings, approval checkpoints and binary file
+references also prevent reuse. Use *Load input* to generate fresh input instead.
+
+Reloading the page keeps the session; the URL contains only the execution ID. *Exit debugging*
+ends it and keeps your edits and pins. Deleting the execution ends it too. Items are loaded one
+page at a time when you open a node.
 
 == Pause an interactive test at a breakpoint
 
 In *Node actions*, choose *Set breakpoint*, then select *Execute*. This also works
-when you selected a past execution or chose *Run flow with recorded output*. To pause
+while you debug a past execution or choose *Run from here*. To pause
 during an isolated node test, turn on *Also use breakpoints when testing one node*.
 Scheduled, webhook, and other automatic runs ignore editor breakpoints.
 

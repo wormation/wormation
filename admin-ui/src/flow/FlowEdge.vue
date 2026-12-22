@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { type Edge, type EdgeProps, EdgeToolbar, SmoothStepEdge, StraightEdge, getSmoothStepPath } from '@xyflow/vue'
 import { Plus, Trash2 } from '@lucide/vue'
-import { computed } from 'vue'
+import { computed, inject } from 'vue'
 
 import { useRunStore } from '@/stores/run'
 
 import type { EdgeData } from './convert'
+import { canvasRun } from './nodeData'
 import type { XY } from './quickAdd'
 import { edgeItems } from './runview'
 
@@ -22,15 +23,18 @@ const emit = defineEmits<{
   insert: [position: XY, button: HTMLButtonElement]
   remove: []
 }>()
-const items = computed(() => edgeItems(run.nodes, { source: props.source, sourceHandle: props.sourceHandleId }))
+const results = inject(canvasRun, undefined)
+const states = computed(() => results?.value.states ?? run.nodes)
+const recorded = computed(() => !!results?.value.recorded.has(props.source))
+const items = computed(() => edgeItems(states.value, { source: props.source, sourceHandle: props.sourceHandleId }))
 const routed = computed(() => (items.value ?? 0) > 0)
 const edgeLabel = computed(() => {
   const count = items.value
   return count === undefined ? props.label : `${count} item${count === 1 ? '' : 's'}`
 })
 const showPulse = computed(() => {
-  if (!props.animateRouting || !routed.value) return false
-  const target = run.nodes.get(props.target)
+  if (!props.animateRouting || !routed.value || recorded.value) return false
+  const target = states.value.get(props.target)
   return !!target && !target.reusedFrom
 })
 const geometry = computed(() => {
@@ -47,7 +51,7 @@ function insert(event: MouseEvent) {
 </script>
 
 <template>
-  <g :class="{ 'routed-edge': routed }">
+  <g :class="{ 'routed-edge': routed, 'recorded-edge': routed && recorded }">
     <StraightEdge
       v-if="sourceHandleId === 'body'"
       v-bind="$props"
@@ -112,6 +116,9 @@ function insert(event: MouseEvent) {
   --xy-edge-stroke-selected: var(--xy-edge-stroke);
   --xy-edge-stroke-width: 3px;
   --flow-edge-arrow: var(--flow-routed-arrow);
+}
+.recorded-edge :deep(.vue-flow__edge-path) {
+  stroke-dasharray: 6 4;
 }
 .routing-pulse {
   fill: none;

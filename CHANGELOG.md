@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Copy to canvas** replaces **Debug** on executions. The draft shows the
+  execution's input, output and errors on every node, and its trigger output is
+  pinned. Test single nodes, use **Run from here** or **Execute** with the original event.
+
 - **Export JSON** is available in the flow editor and exports the canvas,
   including unsaved changes.
 
@@ -28,6 +32,16 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   to explore trends and daily failures, or use `get_execution_statistics` over MCP.
 
 ### Changed
+
+- Opening a node in the flow editor shows labeled data from pins, tests or a
+  recent execution without **Load input**. Results stay available while you move
+  between nodes, and **Outdated** marks data that no longer matches the draft.
+
+- **Pin output** is a toggle that captures all output ports. Pinned items appear in
+  **Output**, and a list beside **Execute** shows every pinned node.
+
+- `run_flow` and editor tests can reuse a run behind a pin that equals the
+  node's complete recorded output.
 
 - The flow toolbar moves **Run input**, **Search canvas**, **Version history**,
   **Flow settings** and **Autosave draft** into **More flow actions** (`…`). The

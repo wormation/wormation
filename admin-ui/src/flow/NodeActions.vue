@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CircleDot, Copy, CopyPlus, Ellipsis, PanelRight, Play, Power, PowerOff, Repeat, StepForward, Trash2 } from '@lucide/vue'
+import { CircleDot, Copy, CopyPlus, Ellipsis, PanelRight, Pin, PinOff, Play, Power, PowerOff, Repeat, SkipForward, StepForward, Trash2 } from '@lucide/vue'
 import {
   DropdownMenuContent,
   DropdownMenuItem,
@@ -19,6 +19,9 @@ const props = defineProps<{
   runnable: boolean
   runBusy: boolean
   canTest: boolean
+  testReason?: string
+  pin?: 'available' | 'pinned'
+  canRunFrom?: boolean
   testPackageFlow?: boolean
   canLoadInput: boolean
   protectFromDelete: boolean
@@ -39,6 +42,8 @@ const emit = defineEmits<{
   convert: []
   'toggle-disabled': []
   'toggle-breakpoint': []
+  'toggle-pin': []
+  'run-from': []
   delete: []
 }>()
 
@@ -48,7 +53,7 @@ const reference = computed(() => {
 })
 const runOnlyHint = computed(() => {
   if (props.testPackageFlow) return 'Run the saved package flow from this trigger.'
-  return props.canTest ? 'Run the current node.' : 'Load input before testing this node.'
+  return props.canTest ? 'Run the current node.' : props.testReason ?? 'Load input before testing this node.'
 })
 const itemClass = 'flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5 outline-none data-highlighted:bg-accent data-disabled:opacity-50 [&>svg]:size-4'
 </script>
@@ -134,8 +139,22 @@ const itemClass = 'flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5
                   <span class="block max-w-56 text-xs text-muted-foreground">{{ runOnlyHint }}</span>
                 </span>
               </DropdownMenuItem>
+              <DropdownMenuItem
+                v-if="canRunFrom"
+                :class="itemClass"
+                @select="emit('run-from')"
+              >
+                <SkipForward /> Run from here
+              </DropdownMenuItem>
               <DropdownMenuSeparator class="my-1 h-px bg-border" />
             </template>
+            <DropdownMenuItem
+              v-if="pin"
+              :class="itemClass"
+              @select="emit('toggle-pin')"
+            >
+              <component :is="pin === 'pinned' ? PinOff : Pin" /> {{ pin === 'pinned' ? 'Unpin output' : 'Pin output' }}
+            </DropdownMenuItem>
             <DropdownMenuItem
               :class="itemClass"
               @select="emit('copy')"

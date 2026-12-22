@@ -10,13 +10,13 @@ import RunDataPanel from './RunDataPanel.vue'
 
 vi.mock('@/api/client', () => ({ runClient: { getNodeData: vi.fn() }, errorMessage: String }))
 enableAutoUnmount(afterEach)
-const capture = vi.fn(async (_id: string, _run: string, _port: string | undefined, current: () => boolean) => {
-  expect(current()).toBe(true)
-})
+const capture = vi.fn(async () => undefined)
+const unpin = vi.fn()
+let pinned = false
 const global = {
   provide: {
     [expressionNodes]: computed(() => []),
-    [pinActions]: { ports: () => ['yes', 'no'], capture },
+    [pinActions]: { ports: () => ['yes', 'no'], pinned: () => pinned, edit: vi.fn(), show: vi.fn(), unpin, capture },
   },
 }
 const source = { nodeId: 'branch', port: 'yes', toPort: 'main', itemCount: 100n }
@@ -39,22 +39,29 @@ test('switching trigger recordings clears the old event even if the new run is u
   expect(panel.text()).not.toContain('100 items')
 })
 
-test('multi-port capture uses the recorded source and expires when the run switches', async () => {
+test('one toggle pins every port of the displayed run and unpins again', async () => {
   vi.mocked(runClient.getNodeData).mockResolvedValue(recorded)
+  const button = (text: string) => panel.findAll('button').find(b => b.text().includes(text))
   const panel = mount(RunDataPanel, {
     props: { version: '1', runId: 'old', nodeId: 'branch', side: 'output', canPin: true }, global,
   })
   await flushPromises()
-  await panel.findAll('button').find(b => b.text() === 'Pin all outputs')?.trigger('click')
-  expect(capture).toHaveBeenCalledWith('branch', 'old', undefined, expect.any(Function))
-  const current = capture.mock.lastCall?.[3]
+  await button('Pin output')?.trigger('click')
+  expect(capture).toHaveBeenCalledWith('branch', 'old', undefined)
   await panel.setProps({ runId: 'new', side: 'input', nodeId: 'target' })
   await flushPromises()
-  expect(current?.()).toBe(false)
-  await panel.findAll('button').find(b => b.text().includes('Pin source output'))?.trigger('click')
-  expect(capture).toHaveBeenLastCalledWith('branch', 'new', 'yes', expect.any(Function))
+  await button('Pin source output')?.trigger('click')
+  expect(capture).toHaveBeenLastCalledWith('branch', 'new', 'yes')
   await panel.setProps({ canPin: false })
-  expect(panel.text()).not.toContain('Pin source output')
+  expect(button('Pin source output')).toBeUndefined()
+  pinned = true
+  await panel.setProps({ canPin: true, side: 'output', nodeId: 'branch', runId: undefined, localSources: [{ ...source, items: [{ pinned: 1 }] }] })
+  await flushPromises()
+  expect(button('Pinned')?.attributes('aria-pressed')).toBe('true')
+  expect(button('Replace pin')).toBeUndefined()
+  await button('Pinned')?.trigger('click')
+  expect(unpin).toHaveBeenCalledWith('branch')
+  pinned = false
 })
 
 test('a late recorded response cannot replace a local sample or its empty replacement', async () => {

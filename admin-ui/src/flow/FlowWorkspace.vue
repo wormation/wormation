@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { Code, ConnectError } from '@connectrpc/connect'
 import { create, fromJsonString, toJsonString } from '@bufbuild/protobuf'
 import { Background, type Connection, ConnectionLineType, Controls, type Edge, type EdgeMouseEvent, type FinalConnectionState, type FitViewOptions, MiniMap, type Node, type NodeMouseEvent, type OnBeforeDelete, PanOnScrollMode, SelectionMode, VueFlow, useConnection, useVueFlow, useVueFlowStore } from '@xyflow/vue'
 import { Archive, ArrowDown, ArrowLeft, ArrowRight, Bug, CircleHelp, CloudUpload, Download, FileClock, FileJson, History, Info, Play, Redo2, Save, Search, Settings, Square, StickyNote, TriangleAlert, Undo2 } from '@lucide/vue'
-import { until, useElementBounding, useEventListener, useWindowSize } from '@vueuse/core'
+import { until, useElementBounding, useEventListener, useIntervalFn, useWindowSize } from '@vueuse/core'
 import { ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuPortal, ContextMenuRoot, ContextMenuTrigger } from 'reka-ui'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, provide, reactive, ref, shallowRef, useId, useTemplateRef, watch, watchEffect } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
@@ -47,12 +48,17 @@ import FlowEdge from './FlowEdge.vue'
 import FlowIcon from './FlowIcon.vue'
 import FlowNode from './FlowNode.vue'
 import ManagePins from './ManagePins.vue'
-import { capturePins, pinActions, planPins, readPins, validatePins, type Pins, type LocalSource } from './pins'
+import { capturePins, pinActions, pinnedSources, planPins, readPins, validatePins, type Pins } from './pins'
+import { canvasRun, type DataView, dataLabel } from './nodeData'
+import { ancestors, changedSteps, hasBinary, hasOutput, inputItems, markFlow, markGraph, pinDigest } from './runSources'
+import { type DebugSession, type RunView, toRecord, useRunSources } from './useRunSources'
 import { NOTE_INITIAL_WIDTH, noteSize } from './stickyNote'
 import type { ResizeParams } from '@xyflow/vue'
 import { useNodeDiagnostics } from './nodeDiagnostics'
 import { downloadFlow } from './exportFlow'
 import FlowRowMenu, { type RowAction } from './FlowRowMenu.vue'
+import DebugSessionBar from './DebugSessionBar.vue'
+import PinnedNodes from './PinnedNodes.vue'
 import FlowSettingsDialog from './FlowSettingsDialog.vue'
 import NodeActions from './NodeActions.vue'
 import NodePalette from './NodePalette.vue'
@@ -68,7 +74,7 @@ import TriggerInput from './TriggerInput.vue'
 import TriggerPanel from './TriggerPanel.vue'
 import VersionDialog from './VersionDialog.vue'
 import { type EdgeData, NODE_COMPONENT, type NodeData, fromGraph, graphEdge, nextNodeId, parseConfig, port, toGraph } from './convert'
-import { debugEntries, debugLogNames, edgeItems, failedNode, formatTime, LOG_NODE_TYPE, totalItems } from './runview'
+import { debugEntries, debugLogNames, edgeItems, failedNode, formatTime, isActive, LOG_NODE_TYPE } from './runview'
 import { editorEnvironment } from './environment'
 import { editorTimezone, flowZone } from './timezone'
 import { type AssistantEntry, editorAssistant, expressionDraft } from './assistant'
@@ -147,24 +153,6 @@ const breakpoints = shallowRef(new Set<string>())
 const honorBreakpoints = ref(false)
 const markedNodeIds = computed(() => nodes.value.filter((node) => breakpoints.value.has(node.id)).map((node) => node.id))
 const continuing = ref(false)
-type RecordedData = {
-  selection: 'node' | 'execution'
-  runId: string
-  nodeId: string
-  type: string
-  label: string
-  timestamp: string
-  trigger: string
-  wiring: string
-  hasInput: boolean
-  hasOutput: boolean
-}
-const recorded = shallowRef<RecordedData>()
-watch(() => props.id, () => {
-  recorded.value = undefined
-  breakpoints.value = new Set()
-  honorBreakpoints.value = false
-})
 const selectedId = ref<string>()
 const detailsOpen = ref(false)
 const selectedEdgeId = ref<string>()
@@ -195,6 +183,7 @@ function openHistoryTab(tab: 'trace' | 'logs') {
 const traceJump = ref<{ nodeId: string; key: number }>()
 const debugPanelId = useId()
 const debugRun = shallowRef<{ id: string; names: ReadonlyMap<string, string> }>()
+const parkedDebugRun = shallowRef<typeof debugRun.value>()
 const partialRun = shallowRef<{
   id: string
   nodeId: string
@@ -505,7 +494,6 @@ async function restoreHistory(direction: 'undo' | 'redo') {
   flushNote()
   const value = history[direction]()
   if (!value) return
-  invalidatePins()
   applyingHistory.value = true
   const flow = fromJsonString(FlowSchema, value)
   applyAssistantDraft(flow)
@@ -2107,7 +2095,7 @@ const inputTriggers = computed(() => {
   return triggers.map(({ value, label }) => ({ value, label: label === value ? label : `${label} (${value})` }))
 })
 const inputTriggerId = computed(() => {
-  const previous = inputTrigger.value ?? runStatus.value?.triggerNodeId
+  const previous = inputTrigger.value ?? debugSession.value?.trigger.id ?? (stash.value ? undefined : runStatus.value?.triggerNodeId)
   if (inputTriggers.value.some(({ value }) => value === previous)) return previous
   return inputTriggers.value.length === 1 ? inputTriggers.value[0]?.value : undefined
 })
@@ -2116,7 +2104,7 @@ function countInput(id: string) {
   if (!incoming?.length) return
   let total = 0
   for (const edge of incoming) {
-    const count = edgeItems(run.nodes, edge)
+    const count = edgeItems(canvasView.value.states, edge)
     if (count === undefined) return
     total += count
   }
@@ -2125,27 +2113,112 @@ function countInput(id: string) {
 const pinPlan = computed(() => {
   const trigger = inputTriggerId.value
   const target = selectedId.value
-  if (!trigger || !target || packageName.value || readonly.value || selectedRecorded.value || !nodes.value.some(n => n.data?.pinData)) return
+  if (!trigger || !target || packageName.value || readonly.value || !nodes.value.some(n => n.data?.pinData)) return
   return planPins(nodes.value, edges.value, trigger, target)
 })
-const localInput = shallowRef<LocalSource[]>()
-const pinLoad = ref<string>()
-let pinGeneration = 0
-function invalidatePins() {
-  pinGeneration++
-  localInput.value = undefined
-  if (pinLoad.value && pinLoad.value === run.runId) run.clear()
-  pinLoad.value = undefined
-}
-watch(() => run.runId, id => { if (id) localInput.value = undefined })
 const needsTrigger = computed(() => pinPlan.value?.needsTrigger ?? true)
-const pinSummary = computed(() => {
-  const plan = pinPlan.value
-  if (!plan || !pinLoad.value || pinLoad.value !== run.runId) return
-  const ran = [...plan.steps].filter(id => !plan.pins.has(id) && run.nodes.get(id)?.status === 'succeeded')
-  return `Pinned: ${[...plan.pins.keys()].join(', ')} · Ran: ${ran.join(', ') || 'none'}`
+
+// --- data sources and debugging -------------------------------------------
+const draftGraph = computed(() => stash.value ?? { nodes: nodes.value, edges: edges.value })
+const graphMark = computed(() => markGraph(
+  draftGraph.value.nodes, draftGraph.value.edges, flowSettings.value.environment,
+  flowZone(flowSettings.value.timezone, tenantZone.value).effective,
+))
+// Remembers which run each captured pin came from, while its items stay the same.
+const pinnedFrom = shallowRef(new Map<string, { runId: string; digest: string }>())
+function rememberPin(id: string, runId: string, pins: Pins) {
+  pinnedFrom.value = new Map(pinnedFrom.value).set(id, { runId, digest: pinDigest(pins) })
+}
+function pinOrigin(id: string) {
+  const source = pinnedFrom.value.get(id)
+  return source && graphMark.value.steps.get(id)?.pin === source.digest ? source.runId : undefined
+}
+const dataSources = useRunSources({
+  flowId: () => props.id,
+  graph: graphMark,
+  current: () => ({ id: run.runId, state: stash.value ? undefined : run.state, excluded: staleSampleRun.value }),
+  trigger: () => inputTrigger.value,
+  origin: pinOrigin,
+  lookup: () => loaded.value && auth.operator && !stash.value && !packageName.value && !packageSnapshot.value,
 })
-const inputCount = computed(() => localInput.value?.reduce((total, source) => total + (source.items?.length ?? 0), 0) ?? countInput(selectedId.value ?? ''))
+const debugSession = dataSources.session
+const canvasView = computed(() => {
+  if (stash.value) return { states: run.nodes, recorded: new Set<string>(), missing: new Set<string>() }
+  const { states, recorded } = dataSources.canvas.value
+  const executed = debugSession.value?.record.graph.steps
+  return {
+    states, recorded,
+    missing: new Set(executed ? [...graphMark.value.steps]
+      .filter(([id, { type }]) => executed.get(id)?.type !== type && !states.has(id)).map(([id]) => id) : []),
+  }
+})
+provide(canvasRun, canvasView)
+watch(() => props.id, () => {
+  dataSources.clear()
+  pinnedFrom.value = new Map()
+})
+
+const now = ref(new Date())
+useIntervalFn(() => { now.value = new Date() }, 30_000)
+watch(() => run.state?.run?.finishedAt, () => { now.value = new Date() })
+const sourceNames: Record<string, string> = { webhook: 'Webhook', cron: 'Schedule', manual: 'Manual' }
+function viewLabel({ record }: RunView) {
+  const status = record.state?.run
+  const at = status?.finishedAt || status?.createdAt || ''
+  if (record.partial?.action === 'test') return dataLabel('Test', at, now.value)
+  if (record.partial) return dataLabel('Loaded input', at, now.value)
+  const trigger = status?.trigger ?? ''
+  return dataLabel('Execution', at, now.value, sourceNames[trigger] ?? trigger)
+}
+function toDataView(view: RunView, id: string): DataView {
+  const { record, kind, stale } = view
+  const state = record.state?.nodes.find(({ nodeId }) => nodeId === id)
+  return { value: kind, label: viewLabel(view), runId: record.id, state, stale, version: `${record.state?.run?.finishedAt}` }
+}
+const inputChoice = ref<DataView['value']>('latest')
+watch([selectedId, () => run.runId, debugSession], () => { inputChoice.value = 'latest' })
+// A paused node continues with its run's input, whatever the draft pins by now.
+const atPause = computed(() => !stash.value && !!paused.value && paused.value.nodeId === selectedId.value)
+const directPins = computed(() => pinPlan.value?.direct && !atPause.value ? pinPlan.value.sources : undefined)
+function runInputs(id: string) {
+  // A trigger's input is the event that started the run.
+  return typeOf(id)?.trigger ? dataSources.outputs(id) : dataSources.inputs(id)
+}
+function inputView(id: string) {
+  const views = runInputs(id)
+  return (id === selectedId.value ? views.find(({ kind }) => kind === inputChoice.value) : undefined) ?? views[0]
+}
+const inputViews = computed<DataView[]>(() => {
+  const id = selectedId.value
+  if (!id) return []
+  if (stash.value) return run.runId ? [{ value: 'latest', label: '', runId: run.runId, version: `${runStatus.value?.finishedAt}` }] : []
+  if (directPins.value) return [{ value: 'pinned', label: 'Pinned', sources: directPins.value, version: 'pinned' }]
+  return runInputs(id).map((view) => ({ ...toDataView(view, id), ...(atPause.value ? { stale: undefined } : {}) }))
+})
+const shownInput = computed(() => inputViews.value.find(({ value }) => value === inputChoice.value) ?? inputViews.value[0])
+const outputViews = computed<DataView[]>(() => {
+  const node = selected.value
+  if (!node?.data) return []
+  if (stash.value) return run.runId
+    ? [{ value: 'latest', label: '', runId: run.runId, state: run.nodes.get(node.id), version: '' }] : []
+  const ports = pinPorts(node.id)
+  const pinned = pinnedSources(node.id, node.data.pinData).sort((a, b) => ports.indexOf(a.port) - ports.indexOf(b.port))
+  return [
+    ...(pinned.length ? [{ value: 'pinned' as const, label: 'Pinned', sources: pinned, version: 'pinned' }] : []),
+    ...dataSources.outputs(node.id).map((view) => toDataView(view, node.id)),
+  ]
+})
+watch([selectedId, detailsOpen, () => inputViews.value.length || outputViews.value.length], ([id, open, found]) => {
+  if (id && open && !found) void dataSources.findRecent(id)
+})
+const inputCount = computed(() => {
+  const id = selectedId.value
+  if (!id) return
+  if (stash.value) return countInput(id)
+  if (directPins.value) return directPins.value.reduce((total, source) => total + (source.items?.length ?? 0), 0)
+  const view = inputView(id)
+  return view && !typeOf(id)?.trigger ? inputItems(view.record, id) : undefined
+})
 const inputSources = computed(() => (incomingByNode.value.get(selectedId.value ?? '') ?? []).map((edge) => ({
   id: edge.id,
   label: `${nodes.value.find((node) => node.id === edge.source)?.data?.name || edge.source} · ${port(edge.sourceHandle)} → ${port(edge.targetHandle)}`,
@@ -2157,57 +2230,193 @@ function inputWiring(id: string) {
   ]))
 }
 
-const recordedNode = computed(() => {
-  const source = recorded.value
-  const node = source && nodes.value.find((candidate) => candidate.id === source.nodeId)
-  return node?.data?.type === source?.type ? node : undefined
-})
-const recordedWiringMatches = computed(() => !!recordedNode.value
-  && inputWiring(recordedNode.value.id) === recorded.value?.wiring)
-const selectedRecorded = computed(() => !stash.value && recordedNode.value?.id === selectedId.value
-  ? recorded.value : undefined)
 const canSelectExecution = computed(() => auth.editor && auth.operator && !packageName.value && !packageSnapshot.value)
-const canAttachRecorded = computed(() => !!stash.value && canSelectExecution.value
-  && !!runStatus.value?.finishedAt && !runStatus.value.dataDiscarded
-  && !!selected.value?.data && selected.value.data.type !== 'core.note')
-const canReplayRecorded = computed(() => !!recorded.value?.hasOutput && recordedWiringMatches.value)
-const usingExecution = computed(() => recorded.value?.selection === 'execution')
+// The original event stays available while the trigger still emits what the execution recorded.
+const replaysExecution = computed(() => {
+  const session = debugSession.value
+  return !!session && (session.mode === 'reference'
+    || (session.mode === 'pinned' && pinOrigin(session.trigger.id) === session.record.id))
+})
+const sessionChanges = computed(() => debugSession.value ? changedSteps(debugSession.value.record, graphMark.value) : 0)
+const sessionKey = () => `wormation:debug-session:${props.id}`
 
-function useRecordedData() {
-  const status = runStatus.value
-  const node = selected.value
-  if (!canAttachRecorded.value || !status || !node?.data) return
-  const state = run.nodes.get(node.id)
-  attachRecorded({
-    selection: 'node',
-    runId: status.id,
-    nodeId: node.id,
-    type: node.data.type,
-    label: node.data.name || typeOf(node.id)?.displayName || node.id,
-    timestamp: status.createdAt,
-    trigger: status.triggerNodeId || status.trigger,
-    wiring: inputWiring(node.id),
-    hasInput: (incomingByNode.value.get(node.id) ?? []).some((edge) => (edgeItems(run.nodes, edge) ?? 0) > 0),
-    hasOutput: state?.status === 'succeeded' || (!!node.data.disabled && totalItems(state) > 0),
-  })
+/** Decides whether the execution's trigger output can become a pin. Reads at most 1 MiB. */
+async function readTrigger(session: Pick<DebugSession, 'record' | 'trigger'>, type: string, signal: AbortSignal) {
+  const { record, trigger } = session
+  const data = draftGraph.value.nodes.find(({ id }) => id === trigger.id)?.data
+  const inspect = (note: string) => ({ mode: 'inspect' as const, note, pins: undefined })
+  if (!data) return inspect('The trigger is no longer in the draft, so it is not pinned.')
+  if (data.type !== type) return inspect('The trigger was replaced in the draft, so it is not pinned.')
+  if (data.disabled) return inspect('The trigger is disabled, so it is not pinned.')
+  const ports = outputPorts(store.resolve(data), data.config, data.settings, data.runtimePorts)
+  const counts = record.state?.nodes.find(({ nodeId }) => nodeId === trigger.id)?.itemCounts ?? {}
+  if (Object.keys(counts).some((key) => !ports.includes(key))) return inspect('The trigger’s output ports changed, so it is not pinned.')
+  try {
+    const pins = await capturePins({}, ports, ports, async (key, maxBytes) => counts[key]
+      ? (await runClient.getNodePin({ runId: record.id, nodeId: trigger.id, port: key, maxBytes }, { signal })).itemsJson : '[]')
+    return hasBinary(pins) ? inspect('The trigger’s data refers to files of the original execution, so it is not pinned.')
+      : { mode: 'pinned' as const, note: undefined, pins }
+  } catch (error) {
+    if (ConnectError.from(error).code !== Code.ResourceExhausted && !(error instanceof RangeError)) throw error
+    return { mode: 'reference' as const, note: 'Recorded data, not pinned: the trigger’s output is larger than 1 MiB.', pins: undefined }
+  }
 }
 
-function attachRecorded(source: RecordedData) {
-  const draftNode = (stash.value?.nodes ?? nodes.value).find((candidate) => candidate.id === source.nodeId)
-  if (draftNode?.data?.type !== source.type) {
-    notifyError('Could not use recorded data', { message: 'The recorded node was removed or replaced in the current draft.' })
+const nodeName = (id: string) => {
+  const data = draftGraph.value.nodes.find((node) => node.id === id)?.data
+  return data?.name?.trim() || (data && store.resolve(data)?.displayName) || id
+}
+
+/**
+ * Attaches a finished execution to the draft: its trigger output becomes a pin and every
+ * other node shows its recorded data. Starts nothing. `restore` never removes pins.
+ */
+async function copyToCanvas(runId: string, restore = false) {
+  if (!canSelectExecution.value) {
+    notifyError('Could not copy the execution', { message: 'This requires edit and run access to a standalone flow.' })
     return
   }
-  recorded.value = source
-  backToEditor()
-  // Keep the current node open when a live run is paused or still executing.
-  if (source.selection === 'execution' && runBusy.value) return
-  openNodeDetails(source.nodeId)
-  void nextTick(() => {
-    if (selectedId.value !== source.nodeId || recorded.value !== source) return
-    nodePanel.value?.openRecordedData()
-    centerCanvasOnNode(draftNode)
+  executionRequest?.abort()
+  const request = new AbortController()
+  executionRequest = request
+  showExecutions.value = false
+  try {
+    const response = await runClient.getRun({ runId }, { signal: request.signal })
+    if (request.signal.aborted || response.definition?.id !== props.id) return
+    const record = toRecord(response)
+    const status = record?.state?.run
+    if (!record || !status?.finishedAt) {
+      notifyError('Could not copy the execution', { message: 'Choose an execution that has finished.' })
+      return
+    }
+    if (status.dataDiscarded) {
+      const accepted = await confirm({
+        title: 'This execution kept no data',
+        message: 'Its node data was discarded, so it cannot be copied to the canvas. You can still open it read-only.',
+        confirmLabel: 'Open read-only',
+      })
+      if (accepted && !request.signal.aborted) await openRun(runId)
+      return
+    }
+    const step = response.definition.nodes.find((node) => status.triggerNodeId
+      ? node.id === status.triggerNodeId : store.typeMap.get(node.type)?.trigger)
+    if (!step || record.state?.nodes.find(({ nodeId }) => nodeId === step.id)?.status !== 'succeeded') {
+      notifyError('Could not copy the execution', { message: 'Its trigger did not finish, so there is no data to show.' })
+      return
+    }
+    const trigger = { id: step.id, name: step.name || store.typeMap.get(step.type)?.displayName || step.id }
+    const { mode, note, pins } = await readTrigger({ record, trigger }, step.type, request.signal)
+    if (request.signal.aborted) return
+    const pinned = draftGraph.value.nodes.filter(({ data }) => data?.pinData)
+    const current = debugSession.value
+    const ownPin = !!current && pinned.length === 1 && pinned[0]?.id === current.trigger.id
+      && pinOrigin(current.trigger.id) === current.record.id
+    if (!restore && pinned.length && !ownPin) {
+      const accepted = await confirm({
+        title: 'Unpin existing data?',
+        message: `Pinned data would hide this execution’s data. These nodes will be unpinned: ${pinned.map(({ id }) => nodeName(id)).join(', ')}.`,
+        confirmLabel: 'Unpin and copy',
+      })
+      if (!accepted || request.signal.aborted || !canSelectExecution.value) return
+    }
+    flushNote()
+    if (stash.value) backToEditor()
+    if (readonly.value) return
+    dataSources.start({ record, trigger, mode, note })
+    inputTrigger.value = undefined
+    refusals.clear()
+    if (!run.active) {
+      run.clear()
+      partialRun.value = undefined
+      debugRun.value = undefined
+    }
+    const pinData = pins ? validatePins(pins, Object.keys(pins)) : ''
+    if (pins) rememberPin(trigger.id, runId, pins)
+    if (!restore || (pinData && !pinned.length)) {
+      const previous = new Map(pinned.map(({ id, data }) => [id, data?.pinData]))
+      nodes.value = nodes.value.map((node) => node.data && (node.data.pinData || (node.id === trigger.id && pinData))
+        ? { ...node, data: { ...node.data, pinData: node.id === trigger.id ? pinData : '' } } : node)
+      if (pinData) {
+        toast.success('Pinned trigger data from this execution. Saving stores it in the flow.', {
+          action: { label: 'Undo', onClick: () => restorePins(previous, new Map([[trigger.id, pinData]])) },
+        })
+      }
+    }
+    sessionStorage.setItem(sessionKey(), runId)
+    await router.replace({ query: { ...route.query, run: undefined, debugExecution: runId } })
+    // Keep the current node open while a live run is paused or still executing.
+    if (runBusy.value) return
+    const failed = record.state.nodes.find(({ nodeId, status }) => status === 'failed'
+      && nodes.value.some(({ id, data }) => id === nodeId && data?.type === record.graph.steps.get(nodeId)?.type))
+    await openSessionNode(failed?.nodeId ?? trigger.id, !!failed, step.type)
+  } catch (error) {
+    if (!request.signal.aborted) notifyError('Could not copy the execution', { error })
+  } finally {
+    if (executionRequest === request) executionRequest = undefined
+  }
+}
+
+async function openSessionNode(id: string, failed: boolean, triggerType: string) {
+  const node = nodes.value.find((candidate) => candidate.id === id)
+  if (!node) return
+  openNodeDetails(id)
+  await nextTick()
+  if (selectedId.value !== id) return
+  // A manual RSS read can fetch a story even when the run input was empty.
+  if (!failed && triggerType === 'trigger.rss') nodePanel.value?.openOutput()
+  else nodePanel.value?.openInput()
+  centerCanvasOnNode(node)
+}
+
+/** Puts previous pins back unless the user has changed the new ones since. */
+function restorePins(previous: ReadonlyMap<string, string | undefined>, expected: ReadonlyMap<string, string>) {
+  if (readonly.value) return
+  if ([...expected].some(([id, pinData]) => (nodes.value.find((node) => node.id === id)?.data?.pinData ?? '') !== pinData)) {
+    toast.info('The pinned data changed since. Use Undo in the toolbar.')
+    return
+  }
+  flushNote()
+  nodes.value = nodes.value.map((node) => node.data && (previous.has(node.id) || expected.has(node.id))
+    ? { ...node, data: { ...node.data, pinData: previous.get(node.id) ?? '' } } : node)
+}
+
+function endSession() {
+  sessionStorage.removeItem(sessionKey())
+  debugSession.value = undefined
+  if (route.query.debugExecution !== undefined) void router.replace({ query: { ...route.query, debugExecution: undefined } })
+}
+onUnmounted(() => sessionStorage.removeItem(sessionKey()))
+
+function exitSession() {
+  const session = debugSession.value
+  if (!session) return
+  const { trigger } = session
+  const pinned = !!nodes.value.find(({ id }) => id === trigger.id)?.data?.pinData
+  endSession()
+  if (pinned) {
+    toast.info(`Debugging ended. ${nodeName(trigger.id)} stays pinned.`, {
+      action: { label: 'Unpin trigger', onClick: () => unpin([trigger.id]) },
+    })
+  }
+}
+
+const canRunFrom = (id: string) => {
+  const session = debugSession.value
+  return !!session && !stash.value && !runBusy.value && id !== session.trigger.id
+    && hasOutput(session.record, graphMark.value, id)
+    && !dataSources.outputs(id).find(({ kind }) => kind === 'original')?.stale
+}
+async function runFrom(id: string) {
+  const session = debugSession.value
+  if (!session || !canRunFrom(id)) return
+  const accepted = await confirm({
+    title: `Run from ${nodeName(id)}?`,
+    message: 'Reuses its recorded output and the steps before it. Other reachable nodes, including sibling branches, can perform external actions.',
+    confirmLabel: 'Run from here',
   })
+  if (accepted && debugSession.value === session && canRunFrom(id)) {
+    await execute(undefined, undefined, { runId: session.record.id, nodeId: id })
+  }
 }
 
 function toggleBreakpoint(nodeId: string) {
@@ -2237,25 +2446,34 @@ function openMemberTest(triggerNodeId = selectedId.value) {
   showMemberTest.value = true
 }
 
-function canTest(id: string) {
-  if (localInput.value && selectedId.value === id) {
-    return !!inputCount.value && !selected.value?.data?.disabled && !selected.value?.data?.pinData
-  }
-  const source = !stash.value && recorded.value?.nodeId === id ? recorded.value : undefined
-  if (source && !typeOf(id)?.trigger) {
-    return source.hasInput && recordedWiringMatches.value
-      && !recordedNode.value?.data?.disabled && !recordedNode.value?.data?.pinData
-  }
+// Reasons from the server, for example expired data, until something changes.
+const refusals = reactive(new Map<string, string>())
+watch(snapshot, () => { if (refusals.size) refusals.clear() })
+function testProblem(id: string): { reason: string; fix?: 'unpin' | 'refresh' } | undefined {
+  const data = nodes.value.find((node) => node.id === id)?.data
+  if (!data) return { reason: 'This node is not in the draft.' }
+  if (data.pinData) return { reason: 'Unpin to test this node.', fix: 'unpin' }
   if (typeOf(id)?.trigger) {
     return !packageName.value || (canTestMember.value && memberTestTriggers.value.some(({ value }) => value === id))
+      ? undefined : { reason: 'Save the draft to test from this trigger.' }
   }
-  if (packageName.value && (partialRun.value?.id !== run.runId || partialRun.value?.nodeId !== id)) return false
-  const status = runStatus.value
-  return !!run.runId && !!status?.finishedAt && !status.dataDiscarded
-    && !staleSampleRun.value
-    && (selectedId.value !== id || !inputTriggerId.value || inputTriggerId.value === status.triggerNodeId)
-    && (incomingByNode.value.get(id) ?? []).some((edge) => (edgeItems(run.nodes, edge) ?? 0) > 0)
+  if (data.disabled) return { reason: 'Enable this node to test it.' }
+  if (id === selectedId.value && directPins.value) {
+    return inputCount.value ? undefined : { reason: 'The pinned input has no items.' }
+  }
+  const view = inputView(id)
+  if (!view || (packageName.value && view.record.partial?.nodeId !== id)) {
+    return { reason: runStatus.value?.dataDiscarded ? 'The last run discarded its data.' : 'No input is available yet.', fix: 'refresh' }
+  }
+  if (view.stale) return { reason: view.stale, fix: 'refresh' }
+  const refused = refusals.get(`${view.record.id}:${id}`)
+  if (refused) return { reason: refused, fix: 'refresh' }
+  if (!inputItems(view.record, id)) return { reason: 'The input has no items.', fix: 'refresh' }
+  if ([...ancestors(graphMark.value, id)].some((step) => graphMark.value.steps.get(step)?.type === 'core.approval')) {
+    return { reason: 'An approval comes before this node. Execute the flow to test it.' }
+  }
 }
+const canTest = (id: string) => !testProblem(id)
 
 async function nodeAction(nodeId: string, action: 'input' | 'test') {
   const changed = !detailsOpen.value || selectedId.value !== nodeId
@@ -2269,13 +2487,7 @@ async function nodeAction(nodeId: string, action: 'input' | 'test') {
     if (!canTest(nodeId)) return
     if (isPlugin(typeOf(nodeId)) && !await nodePanel.value?.validateForTest()) return
   }
-  if (action === 'input' && pinPlan.value?.direct) {
-    inputTrigger.value = inputTriggerId.value
-    run.clear()
-    partialRun.value = undefined
-    localInput.value = [...pinPlan.value.sources]
-    return
-  }
+  if (action === 'input' && directPins.value) return
   if (action === 'input' && needsTrigger.value && sampleBlocksLoad.value) return
   const sample = action === 'input' && needsTrigger.value && canLoadSample.value ? triggerSample.value?.id : undefined
   if (packageName.value) {
@@ -2317,7 +2529,11 @@ function followNodeRun(
 ) {
   debugRun.value = { id: runId, names: debugLogNames(definition.nodes, action === 'test' ? nodeId : undefined) }
   partialRun.value = { id: runId, nodeId, action, sample }
+  dataSources.started({ id: runId, graph: draftMark(definition), partial: { nodeId, action } })
   void run.watch(runId)
+}
+function draftMark(definition: Flow) {
+  return markFlow(definition, flowZone(definition.settings?.timezone, tenantZone.value).effective)
 }
 
 function onMemberInputLoaded(runId: string, trigger: string, items: string, environment: string) {
@@ -2329,8 +2545,9 @@ function onMemberInputLoaded(runId: string, trigger: string, items: string, envi
 }
 
 async function testMemberNode(nodeId: string) {
-  const triggerNode = runStatus.value?.triggerNodeId
-  if (!triggerNode || !run.runId) return
+  const source = inputView(nodeId)?.record
+  const triggerNode = source?.state?.run?.triggerNodeId
+  if (!source || !triggerNode) return
   starting.value = true
   try {
     const definition = draft()
@@ -2338,7 +2555,7 @@ async function testMemberNode(nodeId: string) {
       target: { packageName: packageName.value, flowId: props.id, triggerNode },
       draft: definition,
       nodeId,
-      input: { case: 'reuseRunId', value: run.runId },
+      input: { case: 'reuseRunId', value: source.id },
     })
     followNodeRun(runId, definition, nodeId, 'test')
   } catch (err) {
@@ -2348,41 +2565,45 @@ async function testMemberNode(nodeId: string) {
   }
 }
 
-async function replayRecorded() {
-  const source = recorded.value
-  if (!source || !canReplayRecorded.value || runBusy.value || readonly.value) return
+async function executeFlow() {
+  const session = debugSession.value
+  if (!session) return execute()
+  const { trigger } = session
+  const from = nodes.value.some(({ id }) => id === trigger.id) ? trigger.id : undefined
+  if (!replaysExecution.value) return execute(undefined, undefined, undefined, undefined, from)
+  if (await execute(undefined, undefined, { runId: session.record.id, nodeId: trigger.id }) !== 'refused') return
+  if (session.mode !== 'pinned') return
   const accepted = await confirm({
-    title: 'Run flow with recorded output?',
-    message: `Reuse ${source.label} and its upstream checkpoints. Other reachable nodes, including sibling branches, can perform external actions.`,
-    confirmLabel: 'Run with recorded output',
+    title: 'Could not reuse the original event',
+    message: `${refusals.get(`${session.record.id}:${trigger.id}`) ?? 'The execution is no longer compatible.'} You can run the flow with the pinned trigger data. $run.input then comes from Run input.`,
+    confirmLabel: 'Run with pinned data only',
   })
-  if (accepted && recorded.value === source && canReplayRecorded.value) {
-    await execute(undefined, undefined, source)
-  }
-}
-
-function executeFlow() {
-  return usingExecution.value ? replayRecorded() : execute()
+  if (accepted && debugSession.value === session) await execute(undefined, undefined, undefined, undefined, from)
 }
 
 async function execute(
   targetNodeId?: string,
   action?: 'input' | 'test',
-  replay?: RecordedData,
+  replay?: { runId: string; nodeId: string },
   sampleId?: string,
-) {
+  from?: string,
+): Promise<'refused' | undefined> {
   if (packageName.value) {
     if (!targetNodeId) openMemberTest()
     return
   }
   const reuse = action === 'test' && !typeOf(targetNodeId)?.trigger
-  const pinnedInput = reuse && !!localInput.value && targetNodeId === selectedId.value
-  const scoped = !!pinPlan.value && (action === 'input' || pinnedInput || (reuse && pinLoad.value === run.runId))
-  const generation = pinGeneration
-  const source = replay ?? (reuse && recorded.value?.nodeId === targetNodeId ? recorded.value : undefined)
+  const pinnedInput = reuse && !!directPins.value && targetNodeId === selectedId.value
+  const source = reuse && !pinnedInput && targetNodeId ? inputView(targetNodeId)?.record : undefined
+  if (reuse && !pinnedInput && !source) return
+  const historical = replay ? { ...replay, mode: HistoricalRunMode.REUSE_OUTPUT }
+    : source && !source.editor && targetNodeId
+      ? { runId: source.id, nodeId: targetNodeId, mode: HistoricalRunMode.TEST_NODE } : undefined
+  const planned = action === 'input' && !needsTrigger.value
+  const needsInput = !sampleId && !reuse && !replay && !planned
   if (!auth.operator || stash.value || (readonly.value && (targetNodeId || reuse)) || runBusy.value) return
-  if (!sampleId && inputError.value && !reuse && !source && !(scoped && !needsTrigger.value)) {
-    runAfterInputEdit.value = () => execute(targetNodeId, action)
+  if (inputError.value && needsInput) {
+    runAfterInputEdit.value = async () => { await execute(targetNodeId, action, undefined, undefined, from) }
     showInput.value = true
     return
   }
@@ -2395,38 +2616,45 @@ async function execute(
     const names = debugLogNames(definition.nodes, reuse ? targetNodeId : undefined)
     const { runId } = await runClient.startRun({
       flowId: props.id,
-      inputJson: reuse || source || sampleId || (scoped && !needsTrigger.value) ? undefined : runInput.value,
+      inputJson: needsInput ? runInput.value : undefined,
       triggerSampleId: sampleId,
       draft: auth.editor ? definition : undefined,
-      triggerNodeId: source ? undefined : action === 'input' || pinnedInput ? inputTriggerId.value : reuse ? runStatus.value?.triggerNodeId
-        : typeOf(targetNodeId)?.trigger ? targetNodeId : selectedTrigger,
-      targetNodeId: source ? undefined : targetNodeId,
-      reuseRunId: reuse && !source && !pinnedInput ? run.runId : undefined,
+      triggerNodeId: historical ? undefined : action === 'input' || pinnedInput ? inputTriggerId.value
+        : source ? source.state?.run?.triggerNodeId
+          : typeOf(targetNodeId)?.trigger ? targetNodeId : from ?? selectedTrigger,
+      targetNodeId: historical ? undefined : targetNodeId,
+      reuseRunId: historical ? undefined : source?.id,
       pinnedInput,
       stopBeforeTarget: action === 'input',
-      historicalSource: source ? {
-        runId: source.runId,
-        nodeId: source.nodeId,
-        mode: replay ? HistoricalRunMode.REUSE_OUTPUT : HistoricalRunMode.TEST_NODE,
-      } : undefined,
+      historicalSource: historical,
       breakpointNodeIds: auth.editor && !pinnedInput && (!action || (action === 'test' && honorBreakpoints.value))
         ? markedNodeIds.value : [],
     })
-    if (scoped && generation !== pinGeneration) return
-    pinLoad.value = scoped ? runId : undefined
-    localInput.value = undefined
+    refusals.clear()
     debugRun.value = { id: runId, names }
     partialRun.value = targetNodeId && action ? { id: runId, nodeId: targetNodeId, action, sample } : undefined
+    dataSources.started({
+      id: runId, graph: draftMark(definition),
+      partial: targetNodeId && action ? { nodeId: targetNodeId, action } : undefined,
+    })
     void run.watch(runId)
   } catch (err) {
-    if (!scoped || generation === pinGeneration) notifyError('Could not start the flow', { error: err })
+    const refused = historical ?? (source && targetNodeId ? { runId: source.id, nodeId: targetNodeId } : undefined)
+    if (refused && [Code.FailedPrecondition, Code.InvalidArgument, Code.NotFound].includes(ConnectError.from(err).code)) {
+      refusals.set(`${refused.runId}:${refused.nodeId}`, sentence(errorMessage(err)))
+      if (replay && debugSession.value?.mode === 'pinned' && replay.nodeId === debugSession.value.trigger.id) return 'refused'
+    }
+    notifyError('Could not start the flow', { error: err })
   } finally {
     starting.value = false
   }
 }
+function sentence(text: string) {
+  return `${text.charAt(0).toUpperCase()}${text.slice(1).replace(/\.$/, '')}.`
+}
 
 function executeWithEditedInput() {
-  const start = runAfterInputEdit.value ?? executeFlow
+  const start: () => Promise<unknown> = runAfterInputEdit.value ?? executeFlow
   runAfterInputEdit.value = undefined
   showInput.value = false
   void start()
@@ -2457,35 +2685,75 @@ function setPins(id: string, pins: Pins) {
   flushNote()
   nodes.value = nodes.value.map(n => n.id === id && n.data ? { ...n, data: { ...n.data, pinData } } : n)
 }
+function unpin(ids: string[]) {
+  if (readonly.value) return
+  const previous = new Map(nodes.value.filter(({ id, data }) => ids.includes(id) && data?.pinData).map(({ id, data }) => [id, data?.pinData]))
+  if (!previous.size) return
+  flushNote()
+  nodes.value = nodes.value.map((node) => previous.has(node.id) && node.data
+    ? { ...node, data: { ...node.data, pinData: '' } } : node)
+  const [only] = previous.keys()
+  toast.success(previous.size === 1 && only ? `Unpinned ${nodeName(only)}` : `Unpinned ${previous.size} nodes`, {
+    action: { label: 'Undo', onClick: () => restorePins(previous, new Map([...previous.keys()].map((id) => [id, '']))) },
+  })
+}
+const pinnedNodes = computed(() => readonly.value ? [] : nodes.value.filter(({ data }) => data?.pinData && !data.disabled)
+  .map(({ id }) => ({ id, name: nodeName(id) })))
+
+async function capture(id: string, runId: string, port?: string) {
+  const data = nodes.value.find((node) => node.id === id)?.data
+  const ports = pinPorts(id)
+  const record = dataSources.find(runId)
+  if (!data || !ports.length) return
+  // Edits elsewhere do not affect a capture. A change of this node does.
+  const valid = () => {
+    const now = nodes.value.find((node) => node.id === id)?.data
+    return now?.type === data.type && (now.pinData ?? '') === (data.pinData ?? '')
+      && pinPorts(id).join() === ports.join() && !readonly.value && !auth.tenantContextStale
+  }
+  try {
+    const state = record?.state?.nodes.find(({ nodeId }) => nodeId === id)
+    if (!record || !state || !hasOutput(record, graphMark.value, id)
+      || Object.keys(state.itemCounts).some((key) => !ports.includes(key))) {
+      throw Error('The recorded output is unavailable or the output ports have changed.')
+    }
+    const next = await capturePins(port ? readPins(data.pinData) : {}, ports, port ? [port] : ports, async (key, maxBytes) => {
+      if (!valid()) throw Error('The node changed while its output was loading.')
+      return state.itemCounts[key] ? (await runClient.getNodePin({ runId, nodeId: id, port: key, maxBytes })).itemsJson : '[]'
+    })
+    if (!valid()) throw Error('The node changed while its output was loading.')
+    if (boundLoop(id)) throw Error('Pin the seed before the loop instead of the pagination source.')
+    const previous = new Map([[id, data.pinData]])
+    rememberPin(id, runId, next)
+    setPins(id, next)
+    toast.success(`Pinned ${port ? `${nodeName(id)} · ${port}` : nodeName(id)}`, {
+      description: record.state?.run?.mode === 'manual' ? undefined
+        : 'These items come from an automatic execution. Saving stores them in the flow.',
+      action: { label: 'Undo', onClick: () => restorePins(previous, new Map([[id, validatePins(next, ports)]])) },
+    })
+  } catch (error) {
+    notifyError('Could not pin output', { error })
+  }
+}
+
 provide(pinActions, {
   ports: pinPorts,
-  manage: id => { if (pinPorts(id).length) managedId.value = id },
-  async capture(id, runId, port, current) {
-    const data = nodes.value.find(n => n.id === id)?.data
-    const ports = pinPorts(id)
-    if (!data || !ports.length || runId !== run.runId) return
-    const original = snapshot()
-    const generation = pinGeneration
-    const selection = selectedId.value
-    const valid = () => current() && generation === pinGeneration && runId === run.runId && original === snapshot()
-      && selection === selectedId.value && !readonly.value && !auth.tenantContextStale
-    try {
-      const state = run.nodes.get(id)
-      if (!state || !['succeeded', 'skipped'].includes(state.status) || runStatus.value?.dataDiscarded
-        || Object.keys(state.itemCounts).some(key => !ports.includes(key))) {
-        throw Error('Recorded output is unavailable or the output ports have changed.')
-      }
-      const next = await capturePins(port ? readPins(data.pinData) : {}, ports, port ? [port] : ports, async (key, maxBytes) => {
-        if (!valid()) throw Error('The draft changed.')
-        if (!state.itemCounts[key]) return '[]'
-        return (await runClient.getNodePin({ runId, nodeId: id, port: key, maxBytes })).itemsJson
-      })
-      if (valid()) setPins(id, next)
-    } catch (error) {
-      if (valid()) notifyError('Could not pin output', { error })
-    }
-  },
+  pinned: (id) => !!nodes.value.find((node) => node.id === id)?.data?.pinData,
+  edit: (id) => { if (pinPorts(id).length) managedId.value = id },
+  show: (id) => void inspectOutput(id),
+  unpin: (id) => unpin([id]),
+  capture,
 })
+function pinFromMenu(id: string) {
+  if (nodes.value.find((node) => node.id === id)?.data?.pinData) return unpin([id])
+  const runId = dataSources.outputs(id).find(({ record }) => hasOutput(record, graphMark.value, id))?.record.id
+  if (runId) void capture(id, runId)
+}
+function pinState(id: string) {
+  if (!pinPorts(id).length) return
+  if (nodes.value.find((node) => node.id === id)?.data?.pinData) return 'pinned'
+  return dataSources.outputs(id).some(({ record }) => hasOutput(record, graphMark.value, id)) ? 'available' : undefined
+}
 
 async function stop() {
   try {
@@ -2495,12 +2763,8 @@ async function stop() {
   }
 }
 
-async function openRun(runId: string, mode: 'inspect' | 'test' | 'debug' = 'inspect', focusNodeId?: string) {
+async function openRun(runId: string, mode: 'inspect' | 'test' = 'inspect', focusNodeId?: string) {
   if (!auth.operator) return
-  if (mode === 'debug' && !canSelectExecution.value) {
-    notifyError('Could not debug the execution', { message: 'Debugging recorded executions requires edit access to a standalone flow.' })
-    return
-  }
   executionRequest?.abort()
   const request = new AbortController()
   executionRequest = request
@@ -2508,36 +2772,12 @@ async function openRun(runId: string, mode: 'inspect' | 'test' | 'debug' = 'insp
   try {
     const res = await runClient.getRun({ runId }, { signal: request.signal })
     if (request.signal.aborted || !res.definition || res.definition.id !== props.id) return
-    if (mode === 'debug') {
-      const state = res.state
-      const status = state?.run
-      if (!state || !status?.finishedAt || status.dataDiscarded) {
-        notifyError('Could not debug the execution', { message: 'Choose a finished execution with retained trigger data.' })
-        return
-      }
-      const trigger = res.definition.nodes.find((node) => status.triggerNodeId
-        ? node.id === status.triggerNodeId : store.typeMap.get(node.type)?.trigger)
-      if (!trigger || !state.nodes.some((node) => node.nodeId === trigger.id && node.status === 'succeeded')) {
-        notifyError('Could not debug the execution', { message: 'This execution has no completed trigger output to replay.' })
-        return
-      }
-      attachRecorded({
-        selection: 'execution',
-        runId,
-        nodeId: trigger.id,
-        type: trigger.type,
-        label: trigger.name || store.typeMap.get(trigger.type)?.displayName || trigger.id,
-        timestamp: status.createdAt,
-        trigger: status.trigger,
-        wiring: '[]',
-        hasInput: false,
-        hasOutput: true,
-      })
-      return
-    }
     clearConnectionActions()
     nodeMenu.value = undefined
-    if (!stash.value) stash.value = { nodes: nodes.value, edges: edges.value }
+    if (!stash.value) {
+      parkedDebugRun.value = debugRun.value
+      stash.value = { nodes: nodes.value, edges: edges.value }
+    }
     executionZone.value = res.definition.settings?.timezone ?? 'UTC'
     ;({ nodes: nodes.value, edges: edges.value } = toGraph(res.definition))
     selectedId.value = undefined
@@ -2551,7 +2791,7 @@ async function openRun(runId: string, mode: 'inspect' | 'test' | 'debug' = 'insp
     }, 50)
   } catch (err) {
     if (!request.signal.aborted) {
-      notifyError(mode === 'debug' ? 'Could not select execution for debugging' : 'Could not open execution', { error: err })
+      notifyError('Could not open execution', { error: err })
     }
   } finally {
     if (executionRequest === request) executionRequest = undefined
@@ -2566,14 +2806,19 @@ function backToEditor() {
   stash.value = undefined
   executionZone.value = undefined
   selectedId.value = undefined
-  debugRun.value = undefined
-  run.clear()
+  debugRun.value = parkedDebugRun.value
+  parkedDebugRun.value = undefined
+  // Return to the newest editor run, which may still be active.
+  const latest = dataSources.editorRuns.value[0]
+  if (!latest) run.clear()
+  else if (!latest.state || isActive(latest.state)) void run.watch(latest.id)
+  else run.show(latest.id, latest.state)
 }
 
 function onRunDeleted(id: string) {
-  if (recorded.value?.runId === id) {
-    recorded.value = undefined
-    toast.info('The recorded execution was deleted.')
+  if (dataSources.remove(id)) {
+    endSession()
+    toast.info('The debugged execution was deleted.')
   }
   if (run.runId !== id) return
   if (readonly.value) backToEditor()
@@ -2581,7 +2826,6 @@ function onRunDeleted(id: string) {
 }
 
 const runStatus = computed(() => run.state?.run)
-watch([() => pinPlan.value?.signature, () => flowSettings.value.environment, () => timezone.value.effective, () => props.id, selectedId, inputTriggerId], invalidatePins)
 
 const sampleSource = computed<SampleTrigger | undefined>((previous) => {
   if (readonly.value || !auth.operator) return
@@ -2695,17 +2939,17 @@ watch(() => runStatus.value?.finishedAt, (finished) => {
   const test = partialRun.value
   if (!finished || test?.action !== 'test' || test.id !== run.runId || test.nodeId !== selectedId.value) return
   if (runStatus.value?.status === 'failed') nodePanel.value?.focusError()
-  else nodePanel.value?.openOutput()
+  else nodePanel.value?.openOutput(undefined, true)
 }, { flush: 'post' })
 async function openExecutionFromRoute() {
   if (!loaded.value || route.params.id !== props.id) return
   const { debugExecution, run: id } = route.query
   if (typeof debugExecution === 'string') {
-    await openRun(debugExecution, 'debug')
-    if (route.params.id === props.id && route.query.debugExecution === debugExecution) {
-      const query = { ...route.query }
-      delete query.debugExecution
-      await router.replace({ query })
+    if (debugSession.value?.record.id === debugExecution) return
+    await copyToCanvas(debugExecution, sessionStorage.getItem(sessionKey()) === debugExecution)
+    if (route.params.id === props.id && route.query.debugExecution === debugExecution
+      && debugSession.value?.record.id !== debugExecution) {
+      await router.replace({ query: { ...route.query, debugExecution: undefined } })
     }
     return
   }
@@ -2734,7 +2978,7 @@ interface MenuAction extends Omit<RowAction, 'disabled' | 'checked'> {
 const menuActions: MenuAction[] = [
   {
     id: 'run-input', group: 'run', label: 'Run input…', icon: FileJson,
-    shown: () => !readonly.value && !packageName.value && !usingExecution.value,
+    shown: () => !readonly.value && !packageName.value,
     run: () => { runAfterInputEdit.value = undefined; showInput.value = true },
   },
   {
@@ -2782,8 +3026,8 @@ registerQuickActions('Flow editor actions', [
   {
     id: 'execute', label: 'Execute',
     available: () => loaded.value && !readonly.value && !packageName.value && auth.operator && !stash.value
-      && !runBusy.value && (!usingExecution.value || canReplayRecorded.value),
-    run: executeFlow,
+      && !runBusy.value,
+    run: async () => { await executeFlow() },
   },
   {
     id: 'execute-saved', label: 'Execute saved flow',
@@ -2805,6 +3049,7 @@ function clearEditor() {
   flowSettings.value = create(FlowSettingsSchema)
   executionZone.value = undefined
   savedSnapshot.value = ''
+  dataSources.clear()
   history.reset()
   loadError.value = 'Draft access ended. Reopen this flow to continue.'
 }
@@ -2835,7 +3080,6 @@ const sync = useDraftSync({
   replace(flow) {
     const selected = selectedId.value
     const selection = new Set(nodes.value.filter(node => node.selected).map(node => node.id))
-    invalidatePins()
     history.reset()
     applySavedFlow(flow)
     for (const node of nodes.value) node.selected = selection.has(node.id)
@@ -3020,11 +3264,17 @@ async function copyLocal() {
             Review plugin upgrades ({{ pluginUpgradeCount }})
           </Button>
           <template v-if="!readonly">
+            <PinnedNodes
+              v-if="!packageName && pinnedNodes.length"
+              :nodes="pinnedNodes"
+              @open="inspectOutput"
+              @unpin="unpin"
+            />
             <Button
               v-if="!packageName"
-              :title="usingExecution ? 'Execute with recorded trigger data (Ctrl/⌘+Enter)' : 'Execute the draft (Ctrl/⌘+Enter)'"
+              :title="replaysExecution ? 'Execute with this execution’s trigger data (Ctrl/⌘+Enter)' : 'Execute the draft (Ctrl/⌘+Enter)'"
               size="sm"
-              :disabled="!loaded || runBusy || (usingExecution && !canReplayRecorded)"
+              :disabled="!loaded || runBusy"
               @click="executeFlow"
             >
               <Play /> Execute
@@ -3196,53 +3446,21 @@ async function copyLocal() {
             size="sm"
             class="h-auto p-0"
             :disabled="runStatus.dataDiscarded"
-            :title="runStatus.dataDiscarded ? 'This execution discarded its trigger data' : undefined"
-            @click="openRun(runStatus.id, 'debug')"
+            :title="runStatus.dataDiscarded ? 'This execution discarded its data' : undefined"
+            @click="copyToCanvas(runStatus.id)"
           >
-            Debug this execution
+            Copy to canvas
           </Button>
         </AlertDescription>
       </Alert>
-      <Alert
-        v-if="!stash && recorded"
-        class="mx-3 my-2 w-auto md:mx-5"
-      >
-        <History />
-        <AlertDescription class="flex flex-row flex-wrap items-center gap-x-3 gap-y-1">
-          <span>
-            Recorded data: <strong>{{ recorded.label }}</strong> · {{ formatTime(recorded.timestamp) }} · {{ recorded.trigger }}
-          </span>
-          <span v-if="!recordedNode">This node is missing or has changed type in the draft.</span>
-          <span v-else-if="!recordedWiringMatches">Input wiring changed. Inspect the original execution or use Load input.</span>
-          <span v-else-if="!recorded.hasOutput">The source node has no completed output to reuse.</span>
-          <span v-else-if="usingExecution">Execute will use this run’s recorded trigger output.</span>
-          <Button
-            variant="link"
-            size="sm"
-            class="h-auto p-0"
-            :disabled="runBusy"
-            @click="openRun(recorded.runId, 'inspect', recorded.nodeId)"
-          >
-            View source execution
-          </Button>
-          <Button
-            v-if="!usingExecution"
-            variant="secondary"
-            size="sm"
-            :disabled="runBusy || !canReplayRecorded"
-            @click="replayRecorded"
-          >
-            Run flow with recorded output
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            @click="recorded = undefined"
-          >
-            Clear recorded data
-          </Button>
-        </AlertDescription>
-      </Alert>
+      <DebugSessionBar
+        v-if="!stash && debugSession"
+        :session="debugSession"
+        :changes="sessionChanges"
+        :replays="replaysExecution"
+        @view="openRun(debugSession.record.id, 'inspect', selectedId)"
+        @exit="exitSession"
+      />
       <div
         v-if="!readonly && auth.operator && markedNodeIds.length"
         class="mx-3 my-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground md:mx-5"
@@ -3511,7 +3729,10 @@ async function copyLocal() {
                   :readonly="readonly"
                   :runnable="!!node.data && node.data.type !== 'core.note'"
                   :run-busy="runBusy"
-                  :can-test="canTest(node.id)"
+                  :can-test="nodeMenu?.id === node.id && canTest(node.id)"
+                  :test-reason="nodeMenu?.id === node.id ? testProblem(node.id)?.reason : undefined"
+                  :pin="nodeMenu?.id === node.id ? pinState(node.id) : undefined"
+                  :can-run-from="nodeMenu?.id === node.id && canRunFrom(node.id)"
                   :test-package-flow="!!packageName && node.data?.type === 'trigger.subflow'"
                   :can-load-input="!typeOf(node.id)?.trigger && !!incomingByNode.get(node.id)?.length"
                   :protect-from-delete="protectedTriggerId === node.id"
@@ -3530,6 +3751,8 @@ async function copyLocal() {
                   @loop="wrapSelection(node.id)"
                   @toggle-disabled="toggleNodeDisabled(node.id)"
                   @toggle-breakpoint="toggleBreakpoint(node.id)"
+                  @toggle-pin="pinFromMenu(node.id)"
+                  @run-from="runFrom(node.id)"
                   @delete="deleteNode(node.id, true)"
                 />
               </template>
@@ -3638,7 +3861,6 @@ async function copyLocal() {
       :node-id="managed.id"
       :pins="managed.data.pinData"
       :ports="pinPorts(managed.id)"
-      :run-id="run.nodes.has(managed.id) && !runStatus?.dataDiscarded ? run.runId : undefined"
       @apply="setPins(managed.id, $event)"
       @close="managedId = undefined"
     />
@@ -3659,17 +3881,19 @@ async function copyLocal() {
       :runtime-ports="selected.data.runtimePorts"
       :readonly="readonly || paused?.nodeId === selected.id"
       :protect-from-delete="protectedTriggerId === selected.id"
-      :run-id="staleSampleRun ? undefined : run.runId"
-      :run-data-discarded="runStatus?.dataDiscarded"
-      :node-state="run.nodes.get(selected.id)"
+      :run-id="run.runId"
+      :inputs="inputViews"
+      :input-choice="shownInput?.value"
+      :outputs="outputViews"
+      :looking="dataSources.looking.value"
+      :debugging="!!debugSession"
+      :missing="canvasView.missing.has(selected.id)"
+      :can-run-from="canRunFrom(selected.id)"
       :run-error="runFailure?.node?.id === selected.id || (partialRun?.id === run.runId && partialRun?.nodeId === selected.id && partialRun.action === 'test') ? runFailure?.message : undefined"
       :name="selected.data.name"
       :pinned="!!selected.data.pinData"
-      :pin-ports="pinPorts(selected.id)"
-      :local-sources="localInput"
-      :pin-summary="pinSummary"
       :busy="runBusy"
-      :can-test="canTest(selected.id)"
+      :test-problem="testProblem(selected.id)"
       :test-package-flow="!!packageName && selected.data.type === 'trigger.subflow'"
       :input-sources="inputSources"
       :input-count="inputCount"
@@ -3682,9 +3906,6 @@ async function copyLocal() {
       :run-finished="!!runStatus?.finishedAt"
       :input-run="partialRun?.id === run.runId && partialRun?.nodeId === selected.id && partialRun.action === 'input'"
       :input-error="runFailure?.message"
-      :can-attach-recorded="canAttachRecorded"
-      :recorded-run-id="selectedRecorded?.runId"
-      :recorded-wiring-matches="recordedWiringMatches"
       :paused="paused?.nodeId === selected.id"
       @upgrade="upgradeBehavior"
       @use-inline-loop="useInlineLoop"
@@ -3694,8 +3915,9 @@ async function copyLocal() {
       @update:name="updateNodePresentation({ name: $event })"
       @run="nodeAction(selected.id, $event)"
       @update:input-trigger="(trigger) => { if (trigger !== inputTriggerId) void clearSample(); inputTrigger = trigger }"
-      @manage-pins="managedId = selected.id"
-      @attach-recorded="useRecordedData"
+      @update:input-choice="inputChoice = $event"
+      @unpin="unpin([selected.id])"
+      @run-from="runFrom(selected.id)"
       @delete="deleteNode(selected.id)"
       @close="closeDetails"
       @keydown.esc="!$event.defaultPrevented && closeDetails()"
@@ -3823,10 +4045,10 @@ async function copyLocal() {
       v-model:visible="showExecutions"
       :flow-id="id"
       :current-run-id="run.runId"
-      :recorded-run-id="recorded?.runId"
+      :debugged-run-id="debugSession?.record.id"
       :can-debug="canSelectExecution"
       @open="openRun"
-      @debug="openRun($event, 'debug')"
+      @copy="copyToCanvas"
       @deleted="onRunDeleted"
     />
 

@@ -5,8 +5,13 @@ import { port, type NodeData } from './convert'
 export type Pins = Record<string, Record<string, unknown>[]>
 export const pinActions: InjectionKey<{
   ports: (id: string) => string[]
-  manage: (id: string) => void
-  capture: (id: string, run: string, port: string | undefined, current: () => boolean) => Promise<void>
+  pinned: (id: string) => boolean
+  edit: (id: string) => void
+  /** Opens the node on its output. */
+  show: (id: string) => void
+  unpin: (id: string) => void
+  /** Pins one port, or all of them together. */
+  capture: (id: string, run: string, port?: string) => Promise<void>
 }> = Symbol('draft pins')
 export type LocalSource = { nodeId: string; port: string; toPort: string; items?: Record<string, unknown>[] }
 export const pinLimit = 1024 * 1024
@@ -30,9 +35,18 @@ export function readPins(json?: string): Pins {
   }))
 }
 
+/** The pinned items of each output port, in the shape the data panel shows. */
+export function pinnedSources(nodeId: string, json?: string): LocalSource[] {
+  try {
+    return Object.entries(readPins(json)).map(([port, items]) => ({ nodeId, port, toPort: '', items }))
+  } catch {
+    return []
+  }
+}
+
 export function validatePins(pins: Pins, ports: string[]) {
   if (Object.keys(pins).some(key => !ports.includes(key))) throw Error('The output ports have changed.')
-  if (pinBytes(pins) > pinLimit) throw Error('Pins exceed 1 MiB. Paste a smaller sample in Manage pins.')
+  if (pinBytes(pins) > pinLimit) throw RangeError('Pinned data exceeds 1 MiB. Paste a smaller sample in Edit pinned data.')
   return Object.keys(pins).length ? JSON.stringify(pins) : ''
 }
 
@@ -44,7 +58,7 @@ export async function capturePins(
   for (const key of capture) {
     next[key] = []
     const remaining = pinLimit - pinBytes(next) + 2
-    if (remaining < 2) throw Error('Pin budget exhausted. Paste a smaller sample.')
+    if (remaining < 2) throw RangeError('Pinned data exceeds 1 MiB. Paste a smaller sample in Edit pinned data.')
     next[key] = parseItems(await fetch(key, remaining))
     validatePins(next, ports)
   }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bug, RefreshCw, RotateCcw, Trash2 } from '@lucide/vue'
+import { Copy, RefreshCw, RotateCcw, Trash2 } from '@lucide/vue'
 import { ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 
@@ -19,11 +19,11 @@ import { duration, formatTime } from './runview'
 const props = defineProps<{
   flowId: string
   currentRunId?: string
-  recordedRunId?: string
+  debuggedRunId?: string
   canDebug?: boolean
 }>()
 const visible = defineModel<boolean>('visible', { required: true })
-const emit = defineEmits<{ open: [runId: string]; debug: [runId: string]; deleted: [runId: string] }>()
+const emit = defineEmits<{ open: [runId: string]; copy: [runId: string]; deleted: [runId: string] }>()
 const confirm = useConfirm()
 
 const PAGE = 20
@@ -117,7 +117,7 @@ watch(visible, (open) => open && void load())
     <SheetContent class="w-[400px] gap-0 sm:max-w-[400px]">
       <SheetHeader>
         <SheetTitle>Executions</SheetTitle>
-        <SheetDescription>Newest first. Open a run to inspect it, or select it for debugging.</SheetDescription>
+        <SheetDescription>Newest first. Open a run to inspect it, or copy it to the canvas to debug it.</SheetDescription>
       </SheetHeader>
       <div class="flex flex-col gap-2 overflow-auto px-4 pb-4">
         <div class="flex items-center justify-between">
@@ -156,7 +156,7 @@ watch(visible, (open) => open && void load())
           v-for="r in runs"
           :key="r.id"
           class="flex items-start gap-1 rounded-lg border p-1.5 hover:border-primary"
-          :class="{ 'border-primary': r.id === currentRunId || r.id === recordedRunId }"
+          :class="{ 'border-primary': r.id === currentRunId || r.id === debuggedRunId }"
         >
           <button
             type="button"
@@ -170,7 +170,7 @@ watch(visible, (open) => open && void load())
               {{ r.trigger }}<template v-if="r.draft"> · unsaved version</template>
               <template v-if="r.retryOf"> · retry</template>
               <template v-if="r.historicalSource"> · recorded data</template>
-              <template v-if="r.id === recordedRunId"> · selected for debugging</template>
+              <template v-if="r.id === debuggedRunId"> · debugging now</template>
               <template v-if="r.breakpoint"> · paused at breakpoint</template>
               <template v-if="r.finishedAt"> · {{ duration(r.startedAt || r.createdAt, r.finishedAt) }}</template>
             </span>
@@ -185,14 +185,14 @@ watch(visible, (open) => open && void load())
           </button>
           <Button
             v-if="canDebug && r.finishedAt"
-            :title="r.dataDiscarded ? 'This execution discarded its trigger data' : 'Debug this execution'"
-            :aria-label="`Debug this execution, ${formatTime(r.createdAt)}`"
+            :title="r.dataDiscarded ? 'This execution discarded its data' : 'Copy to canvas'"
+            :aria-label="`Copy to canvas, ${formatTime(r.createdAt)}`"
             variant="ghost"
             size="icon-sm"
             :disabled="r.dataDiscarded || loading || deleting || retrying"
-            @click="emit('debug', r.id)"
+            @click="emit('copy', r.id)"
           >
-            <Bug />
+            <Copy />
           </Button>
           <Button
             v-if="r.status === 'failed' && !r.historicalSource"

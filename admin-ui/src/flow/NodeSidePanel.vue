@@ -1,17 +1,17 @@
 <script setup lang="ts">
-import { Activity, LogIn, LogOut, Maximize2, Minimize2, PinOff, Play, Settings, SlidersHorizontal, StepForward, Trash2, X } from '@lucide/vue'
+import { Activity, LogIn, LogOut, Maximize2, Minimize2, PinOff, Play, Settings, SkipForward, SlidersHorizontal, StepForward, Trash2, X } from '@lucide/vue'
 import { useStorage } from '@vueuse/core'
 import { computed, inject, nextTick, provide, ref, shallowRef, useId, useTemplateRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 
 import NodeIcon from '@/components/NodeIcon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
+import SegmentedControl from '@/components/SegmentedControl.vue'
 import SimpleSelect, { type Option } from '@/components/SimpleSelect.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { NodeSettings, NodeType } from '@/gen/wormation/v1/flow_pb'
-import type { NodeRunState } from '@/gen/wormation/v1/run_pb'
 import { AssistantPurpose } from '@/gen/wormation/v1/assistant_pb'
 import { notifyError } from '@/lib/errorNotifications'
 
@@ -21,7 +21,7 @@ import { stickyNote } from './stickyNote'
 import NodeSettingsPanel from './NodeSettingsPanel.vue'
 import PanelResizeHandle from './PanelResizeHandle.vue'
 import RunDataPanel from './RunDataPanel.vue'
-import type { LocalSource } from './pins'
+import type { DataView } from './nodeData'
 import ExecutionError from './ExecutionError.vue'
 import ChildRuns from './ChildRuns.vue'
 import AgentTrace from './AgentTrace.vue'
@@ -45,17 +45,22 @@ const props = defineProps<{
   runtimePorts?: string[]
   readonly?: boolean
   protectFromDelete?: boolean
+  /** The run followed on the canvas. Input and output can come from other runs. */
   runId?: string
-  runDataDiscarded?: boolean
-  nodeState?: NodeRunState
+  inputs: DataView[]
+  inputChoice?: DataView['value']
+  outputs: DataView[]
+  /** Searching recent executions for data. */
+  looking?: boolean
+  debugging?: boolean
+  /** The debugged execution did not contain this node. */
+  missing?: boolean
+  canRunFrom?: boolean
   runError?: string
   name?: string
   pinned?: boolean
-  pinPorts?: string[]
-  localSources?: LocalSource[]
-  pinSummary?: string
   busy?: boolean
-  canTest?: boolean
+  testProblem?: { reason: string; fix?: 'unpin' | 'refresh' }
   testPackageFlow?: boolean
   inputSources: { id: string; label: string }[]
   inputCount?: number
@@ -68,9 +73,6 @@ const props = defineProps<{
   inputRun?: boolean
   runFinished?: boolean
   inputError?: string
-  canAttachRecorded?: boolean
-  recordedRunId?: string
-  recordedWiringMatches?: boolean
   paused?: boolean
 }>()
 const emit = defineEmits<{
@@ -78,12 +80,29 @@ const emit = defineEmits<{
   'flush-note': []
   'update:config': [Config]; 'update:settings': [NodeSettings]; 'update:name': [string]
   'use-inline-loop': []
-  run: [action: 'input' | 'test']; managePins: []
+  run: [action: 'input' | 'test']; unpin: []; 'run-from': []
+  'update:input-choice': [choice: DataView['value']]
   'update:input-trigger': [id?: string]
-  close: []; delete: []; 'attach-recorded': []
+  close: []; delete: []
 }>()
 
 const tab = ref('params')
+const input = computed(() => props.inputs.find(({ value }) => value === props.inputChoice) ?? props.inputs[0])
+const outputChoice = ref<DataView['value']>()
+const output = computed(() => props.outputs.find(({ value }) => value === outputChoice.value) ?? props.outputs[0])
+// Status, errors and traces describe a run, also while pinned items are shown.
+const result = computed(() => output.value?.runId ? output.value : props.outputs.find(({ runId }) => runId))
+const nodeState = computed(() => result.value?.state)
+const resultRunId = computed(() => result.value?.runId ?? (props.runError ? props.runId : undefined))
+const viewNames = { pinned: 'Pinned', latest: 'Latest', original: 'Original', recent: 'Recent' }
+const choices = (views: DataView[]) => views.map(({ value }) => ({ value, label: viewNames[value] }))
+function chooseInput(value: string) {
+  const view = props.inputs.find((candidate) => candidate.value === value)
+  if (view) emit('update:input-choice', view.value)
+}
+function chooseOutput(value: string) {
+  outputChoice.value = props.outputs.find((candidate) => candidate.value === value)?.value
+}
 const parameters = useTemplateRef<InstanceType<typeof NodeConfigPanel>>('parameters')
 async function validateForTest() {
   if (tab.value !== 'params' || !parameters.value) {
@@ -100,36 +119,30 @@ function focusToggle(event: PointerEvent) {
 }
 const note = computed(() => props.nodeType?.type === 'core.note' ? stickyNote(props.config) : undefined)
 const errorPanel = useTemplateRef<InstanceType<typeof ExecutionError>>('errorPanel')
-const nodeError = computed(() => props.nodeState?.error.trim() ? props.nodeState.error : props.runError ?? '')
+const nodeError = computed(() => nodeState.value?.error.trim() ? nodeState.value.error : props.runError ?? '')
 const errorTitle = computed(() => {
-  if (props.nodeState?.retryAt) return 'Last attempt failed'
-  if (props.nodeState?.status === 'failed') return 'Node failed'
+  if (nodeState.value?.retryAt) return 'Last attempt failed'
+  if (nodeState.value?.status === 'failed') return 'Node failed'
   return 'Node error'
 })
 const errorDetails = computed(() => [
-  { label: 'Run ID', value: props.runId ?? '' },
+  { label: 'Run ID', value: resultRunId.value ?? '' },
   { label: 'Node', value: props.name?.trim() || props.nodeType?.displayName || props.nodeId },
 ].filter(({ value }) => value))
 
 const outputJump = ref(0)
-function openOutput(itemIndex?: number) {
+function openOutput(itemIndex?: number, latest = false) {
   if (itemIndex !== undefined) {
     highlighted.value = itemIndex
     outputJump.value++
   }
-  if (props.runId) tab.value = 'output'
+  if (latest || itemIndex !== undefined) chooseOutput('latest')
+  tab.value = 'output'
 }
 
 function openInput() {
   tab.value = canMap.value ? 'params' : 'input'
   showMapping.value = true
-}
-
-function openRecordedData() {
-  // A manual RSS read can fetch a story even when the run input was empty.
-  if (props.nodeType?.type === 'trigger.rss') tab.value = 'recorded-output'
-  else if (props.nodeType?.trigger || !props.recordedWiringMatches) tab.value = 'recorded-input'
-  else openInput()
 }
 
 function focusError() {
@@ -140,7 +153,7 @@ function openParameters() {
   tab.value = 'params'
 }
 
-defineExpose({ openOutput, openInput, openParameters, openRecordedData, focusError, validateForTest })
+defineExpose({ openOutput, openInput, openParameters, focusError, validateForTest })
 
 const assistant = inject(editorAssistant)
 const showMapping = ref(true)
@@ -158,12 +171,9 @@ const mappingHeading = useTemplateRef<HTMLHeadingElement>('mappingHeading')
 const editorId = useId()
 const canMap = computed(() => !note.value && !props.readonly && !props.nodeType?.trigger && !!props.inputSources.length)
 const paneVisible = computed(() => tab.value === 'params' && showMapping.value && canMap.value)
-const mappedHistory = computed(() => props.recordedWiringMatches ? props.recordedRunId : undefined)
-const mappingRunId = computed(() => paneVisible.value ? mappedHistory.value ?? props.runId : undefined)
-watch([mappingRunId, () => props.localSources], () => { inputPage.value = undefined })
-watch(() => props.recordedRunId, (id) => {
-  if (!id && tab.value.startsWith('recorded-')) tab.value = 'params'
-})
+const mappingRunId = computed(() => paneVisible.value ? input.value?.runId : undefined)
+watch([mappingRunId, () => input.value?.sources], () => { inputPage.value = undefined })
+const loadsInput = computed(() => !input.value || !!input.value.stale)
 
 async function insertTriggerField(path: string) {
   const expression = `{{ ${path} }}`
@@ -216,14 +226,14 @@ watch(
   },
   { immediate: true },
 )
-const version = computed(
-  () => `${props.nodeState?.status ?? ''}:${props.nodeState?.finishedAt ?? ''}:${totalItems(props.nodeState)}:${!!props.runDataDiscarded}:${props.nodeState?.usageJson ?? ''}`,
-)
-const inputVersion = computed(() => `${props.runFinished}:${props.runDataDiscarded}`)
+const version = computed(() => {
+  const state = nodeState.value
+  return `${output.value?.version}:${state?.status ?? ''}:${state?.finishedAt ?? ''}:${totalItems(state)}:${state?.usageJson ?? ''}`
+})
 const usage = computed(() => {
-  if (!props.nodeState?.usageJson) return undefined
+  if (!nodeState.value?.usageJson) return undefined
   try {
-    const value: unknown = JSON.parse(props.nodeState.usageJson)
+    const value: unknown = JSON.parse(nodeState.value.usageJson)
     if (
       typeof value === 'object' && value !== null
       && 'input_tokens' in value && typeof value.input_tokens === 'number'
@@ -287,17 +297,52 @@ const usage = computed(() => {
           aria-label="Trigger to load input from"
           @update:model-value="emit('update:input-trigger', $event)"
         />
-        <Button
-          size="sm"
-          variant="outline"
-          :disabled="busy || !inputTrigger || sampleBlocksLoad"
-          @click="emit('run', 'input')"
+        <div
+          v-if="input"
+          class="flex flex-wrap items-center gap-2 text-xs"
+          role="group"
+          aria-label="Input source"
         >
-          <StepForward /> {{ inputRun && busy ? 'Loading input…' : 'Load input' }}
-        </Button>
-        <p class="text-xs text-muted-foreground">
-          Runs upstream steps and stops before this node. Upstream steps can have side effects.
+          <SegmentedControl
+            v-if="inputs.length > 1"
+            aria-label="Input version"
+            :model-value="input.value"
+            :options="choices(inputs)"
+            @update:model-value="chooseInput"
+          />
+          <span class="font-medium">{{ input.label }}</span>
+          <span
+            v-if="input.stale"
+            class="rounded-sm border border-warning/60 bg-warning/10 px-1.5 py-0.5"
+            :title="input.stale"
+          >Outdated</span>
+        </div>
+        <p
+          v-if="input?.stale"
+          class="text-xs text-muted-foreground"
+        >
+          {{ input.stale }} Refresh input to update this data.
         </p>
+        <p
+          v-else-if="!input"
+          role="status"
+          class="text-xs text-muted-foreground"
+        >
+          {{ looking ? 'Looking for recent data…' : missing ? 'Not in this execution.' : 'No input data yet.' }}
+        </p>
+        <template v-if="input?.value !== 'pinned'">
+          <Button
+            size="sm"
+            :variant="loadsInput ? 'default' : 'outline'"
+            :disabled="busy || !inputTrigger || sampleBlocksLoad"
+            @click="emit('run', 'input')"
+          >
+            <StepForward /> {{ inputRun && busy ? 'Loading input…' : input ? 'Refresh input' : 'Load input' }}
+          </Button>
+          <p class="text-xs text-muted-foreground">
+            Runs upstream steps and stops before this node. Upstream steps can have side effects.
+          </p>
+        </template>
         <p
           v-if="!inputTriggers.length"
           class="text-xs text-muted-foreground"
@@ -310,7 +355,7 @@ const usage = computed(() => {
         :insert="insertTriggerField"
       />
       <ul
-        v-if="!mappingRunId && !localSources"
+        v-if="!input"
         class="space-y-1 text-xs text-muted-foreground"
       >
         <li
@@ -327,21 +372,15 @@ const usage = computed(() => {
       >
         Upstream run failed: {{ inputError }}
       </p>
-      <p
-        v-if="pinSummary"
-        class="muted"
-      >
-        {{ pinSummary }}
-      </p>
       <RunDataPanel
-        v-if="localSources || (mappingRunId && (mappedHistory || !inputRun || runFinished))"
-        :key="mappingRunId"
-        :run-id="mappingRunId"
-        :local-sources="localSources"
-        :can-pin="!readonly && !mappedHistory && !!mappingRunId"
+        v-if="input && paneVisible"
+        :key="input.runId"
+        :run-id="input.runId"
+        :local-sources="input.sources"
+        :can-pin="!readonly && !!input.runId"
         :node-id="nodeId"
         side="input"
-        :version="mappedHistory ? 'recorded' : inputVersion"
+        :version="input.version"
         :insert-field="insertField"
         mapping-only
         @sample="inputPage = $event"
@@ -416,7 +455,7 @@ const usage = computed(() => {
           :status="nodeState.status === 'succeeded' && nodeState.errorCount ? 'succeeded_with_errors' : nodeState.status"
         />
         <span
-          v-else-if="!note && (localSources || (inputRun && runFinished))"
+          v-else-if="!note && input && !nodeType?.trigger"
           class="text-xs text-muted-foreground"
         >Not run</span>
         <Button
@@ -481,8 +520,8 @@ const usage = computed(() => {
         Attempt {{ nodeState.attempts }} failed. Retrying at {{ formatTime(nodeState.retryAt) }}.
       </p>
       <ExecutionError
-        v-if="runId && (nodeError || nodeState?.status === 'failed')"
-        :key="`${runId}:${nodeId}`"
+        v-if="resultRunId && (nodeError || nodeState?.status === 'failed')"
+        :key="`${resultRunId}:${nodeId}`"
         ref="errorPanel"
         :title="errorTitle"
         :message="nodeError"
@@ -504,12 +543,12 @@ const usage = computed(() => {
         </template>
       </ExecutionError>
       <ChildRuns
-        v-if="runId && (nodeType?.type === 'core.executeFlow' || nodeType?.type === 'ai.agent' || nodeType?.type === 'core.loop')"
+        v-if="resultRunId && (nodeType?.type === 'core.executeFlow' || nodeType?.type === 'ai.agent' || nodeType?.type === 'core.loop')"
         :iteration="nodeType?.type === 'core.loop' && nodeType.behaviorVersion === 2 && (config.mode === 'condition' || config.mode === 'pagination')"
         :stop-reason="nodeState?.status === 'succeeded' ? (config.mode === 'condition' && config.check !== 'while' ? 'Until returned true' : 'Continue condition returned false') : nodeState?.error"
         :batches="config.mode === 'batches' || nodeType?.type === 'core.loop'"
-        :active="!runFinished"
-        :run-id="runId"
+        :active="resultRunId === runId && !runFinished"
+        :run-id="resultRunId"
         :node-id="nodeId"
         :version="version"
       />
@@ -526,52 +565,44 @@ const usage = computed(() => {
         <Button
           v-if="canMap || nodeType?.trigger"
           size="sm"
-          :disabled="busy || !canTest"
+          :disabled="busy || !!testProblem"
+          :aria-describedby="testProblem ? `${editorId}-test` : undefined"
           @click="emit('run', 'test')"
         >
           <Play /> {{ testPackageFlow ? 'Test flow from here' : 'Test this node' }}
         </Button>
         <Button
-          v-if="pinPorts?.length"
+          v-if="canRunFrom"
           size="sm"
-          variant="ghost"
-          @click="emit('managePins')"
+          variant="outline"
+          @click="emit('run-from')"
         >
-          <PinOff /> Manage pins
+          <SkipForward /> Run from here
         </Button>
       </div>
       <p
-        v-if="canMap && !canTest && !busy && !recordedRunId"
-        class="mx-4 mt-2 text-xs text-muted-foreground"
+        v-if="!note && !readonly && testProblem && !busy && (canMap || nodeType?.trigger || pinned)"
+        :id="`${editorId}-test`"
+        class="mx-4 mt-2 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground"
       >
-        {{ runDataDiscarded ? 'The last run discarded its data.' : 'No reusable input is available.' }} Use Load input to get items for this node.
-      </p>
-      <p
-        v-if="!note && recordedRunId && !paused"
-        class="mx-4 mt-2 text-xs text-muted-foreground"
-      >
-        <template v-if="!recordedWiringMatches">
-          Input wiring changed. Recorded input is available for inspection.
-        </template>
-        <template v-else-if="canTest && !nodeType?.trigger">
-          Test this node uses recorded input and can perform external actions.
-        </template>
-        <template v-else-if="!nodeType?.trigger">
-          Testing requires recorded input items and an enabled, unpinned node.
-        </template>
-      </p>
-      <div
-        v-if="!note && canAttachRecorded"
-        class="mx-4 mt-2"
-      >
+        <span>{{ testProblem.reason }}</span>
         <Button
+          v-if="testProblem.fix === 'unpin'"
           size="sm"
-          variant="secondary"
-          @click="emit('attach-recorded')"
+          variant="link"
+          class="h-auto p-0 text-xs"
+          @click="emit('unpin')"
         >
-          Use execution data in editor
+          <PinOff /> Unpin
         </Button>
-      </div>
+        <span v-else-if="testProblem.fix === 'refresh'">Use {{ input ? 'Refresh input' : 'Load input' }} to test this node.</span>
+      </p>
+      <p
+        v-else-if="!note && !readonly && debugging && !busy && canMap"
+        class="mx-4 mt-2 text-xs text-muted-foreground"
+      >
+        Test this node uses {{ input?.label }} and can perform external actions.
+      </p>
       <Tabs
         v-model="tab"
         class="px-4 py-3"
@@ -591,34 +622,16 @@ const usage = computed(() => {
           <TabsTrigger
             v-if="!canMap"
             value="input"
-            :disabled="!runId"
           >
             <LogIn aria-hidden="true" />
             Input
           </TabsTrigger>
-          <TabsTrigger
-            value="output"
-            :disabled="!runId"
-          >
+          <TabsTrigger value="output">
             <LogOut aria-hidden="true" />
             Output
           </TabsTrigger>
           <TabsTrigger
-            v-if="recordedRunId && (nodeType?.trigger || !recordedWiringMatches)"
-            value="recorded-input"
-          >
-            <LogIn aria-hidden="true" />
-            Recorded input
-          </TabsTrigger>
-          <TabsTrigger
-            v-if="recordedRunId"
-            value="recorded-output"
-          >
-            <LogOut aria-hidden="true" />
-            Recorded output
-          </TabsTrigger>
-          <TabsTrigger
-            v-if="runId && nodeType?.type === 'ai.agent'"
+            v-if="resultRunId && nodeType?.type === 'ai.agent'"
             value="trace"
           >
             <Activity aria-hidden="true" />
@@ -690,7 +703,7 @@ const usage = computed(() => {
             :compiling="compiling"
             :config="config"
             :readonly="readonly"
-            :run-id="mappedHistory ?? runId"
+            :run-id="input?.runId ?? resultRunId"
             :workflow-chat-input="workflowChatInput"
             @use-inline-loop="emit('use-inline-loop')"
             @flush-note="emit('flush-note')"
@@ -713,61 +726,97 @@ const usage = computed(() => {
         </TabsContent>
         <!-- Reka unmounts inactive tabs, so only the visible side loads data. -->
         <TabsContent
-          v-if="runId && !canMap"
+          v-if="!canMap"
           value="input"
+          class="space-y-3"
         >
-          <RunDataPanel
-            v-model:highlighted="highlighted"
-            :run-id="runId"
-            :node-id="nodeId"
-            side="input"
-            :version="version"
-            :is-trigger="nodeType?.trigger"
-          />
+          <template v-if="input">
+            <div
+              v-if="input.label"
+              class="flex flex-wrap items-center gap-2 text-xs"
+            >
+              <SegmentedControl
+                v-if="inputs.length > 1"
+                aria-label="Input version"
+                :model-value="input.value"
+                :options="choices(inputs)"
+                @update:model-value="chooseInput"
+              />
+              <span class="font-medium">{{ input.label }}</span>
+            </div>
+            <RunDataPanel
+              v-model:highlighted="highlighted"
+              :run-id="input.runId"
+              :local-sources="input.sources"
+              :node-id="nodeId"
+              side="input"
+              :version="input.version"
+              :is-trigger="nodeType?.trigger"
+            />
+          </template>
+          <p
+            v-else
+            class="text-sm text-muted-foreground"
+          >
+            {{ looking ? 'Looking for recent data…' : missing ? 'Not in this execution.' : 'No input data yet.' }}
+          </p>
         </TabsContent>
         <TabsContent
-          v-if="runId"
           value="output"
+          class="space-y-3"
         >
-          <RunDataPanel
-            :key="outputJump"
-            v-model:highlighted="highlighted"
-            :run-id="runId"
-            :node-id="nodeId"
-            side="output"
-            :version="version"
-            :can-pin="!readonly"
-          />
+          <template v-if="output">
+            <div
+              v-if="output.label"
+              class="flex flex-wrap items-center gap-2 text-xs"
+              role="group"
+              aria-label="Output source"
+            >
+              <SegmentedControl
+                v-if="outputs.length > 1"
+                aria-label="Output version"
+                :model-value="output.value"
+                :options="choices(outputs)"
+                @update:model-value="chooseOutput"
+              />
+              <span
+                v-if="outputs.length === 1 || output.value !== 'pinned'"
+                class="font-medium"
+              >{{ output.label }}</span>
+              <span
+                v-if="output.stale"
+                class="rounded-sm border border-warning/60 bg-warning/10 px-1.5 py-0.5"
+                :title="output.stale"
+              >Outdated</span>
+              <span
+                v-if="output.stale"
+                class="text-muted-foreground"
+              >{{ output.stale }}</span>
+            </div>
+            <RunDataPanel
+              :key="`${outputJump}:${output.value}`"
+              v-model:highlighted="highlighted"
+              :run-id="output.runId"
+              :local-sources="output.sources"
+              :node-id="nodeId"
+              side="output"
+              :version="version"
+              :can-pin="!readonly"
+            />
+          </template>
+          <p
+            v-else
+            class="text-sm text-muted-foreground"
+          >
+            {{ looking ? 'Looking for recent data…' : missing ? 'Not in this execution.' : 'No output yet. Test this node or execute the flow.' }}
+          </p>
         </TabsContent>
         <TabsContent
-          v-if="recordedRunId && (nodeType?.trigger || !recordedWiringMatches)"
-          value="recorded-input"
-        >
-          <RunDataPanel
-            :run-id="recordedRunId"
-            :node-id="nodeId"
-            side="input"
-            version="recorded"
-            :is-trigger="nodeType?.trigger"
-          />
-        </TabsContent>
-        <TabsContent
-          v-if="recordedRunId"
-          value="recorded-output"
-        >
-          <RunDataPanel
-            :run-id="recordedRunId"
-            :node-id="nodeId"
-            side="output"
-            version="recorded"
-          />
-        </TabsContent>
-        <TabsContent
-          v-if="runId && nodeType?.type === 'ai.agent'"
+          v-if="resultRunId && nodeType?.type === 'ai.agent'"
           value="trace"
         >
           <AgentTrace
-            :run-id="runId"
+            :run-id="resultRunId"
             :node-id="nodeId"
             :version="version"
           />

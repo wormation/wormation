@@ -1,47 +1,59 @@
 <script setup lang="ts">
-import { computed, inject, onUnmounted, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import { parseItems, pinActions, pinBytes, readPins, validatePins, type Pins } from './pins'
+import { parseItems, pinBytes, readPins, validatePins, type Pins } from './pins'
 
-const props = defineProps<{ nodeId: string; ports: string[]; pins?: string; runId?: string }>()
+const props = defineProps<{ nodeId: string; ports: string[]; pins?: string }>()
 const emit = defineEmits<{ apply: [pins: Pins]; close: [] }>()
-const actions = inject(pinActions)
-const model = computed(() => readPins(props.pins))
 const port = ref(props.ports[0] ?? 'main')
-const text = ref('')
 const error = ref('')
-const busy = ref(false)
-let generation = 0
-onUnmounted(() => { generation++ })
-watch([port, model], () => {
-  generation++
-  text.value = JSON.stringify(model.value[port.value] ?? [], null, 2)
-  error.value = ''
-}, { immediate: true })
-
-function apply(action: 'save' | 'remove' | 'clear') {
+// Every port keeps its text until all of them are saved together. An absent port is omitted.
+const drafts = ref<Record<string, string>>(Object.fromEntries(
+  Object.entries(readPins(props.pins)).map(([key, items]) => [key, JSON.stringify(items, null, 2)]),
+))
+const text = computed({
+  get: () => drafts.value[port.value] ?? '',
+  set: (value) => { drafts.value[port.value] = value; error.value = '' },
+})
+const bytes = computed(() => {
   try {
-    const next = { ...model.value }
-    if (action === 'save') next[port.value] = parseItems(text.value)
-    if (action === 'remove') delete next[port.value]
-    const pins = action === 'clear' ? {} : next
+    return pinBytes(Object.fromEntries(Object.entries(drafts.value).map(([key, json]) => [key, parseItems(json)])))
+  } catch {
+    return undefined
+  }
+})
+function count(name: string) {
+  const json = drafts.value[name]
+  if (json === undefined) return 'returns no items'
+  try {
+    return `${parseItems(json).length} items`
+  } catch {
+    return 'invalid'
+  }
+}
+function omit() {
+  drafts.value = Object.fromEntries(Object.entries(drafts.value).filter(([key]) => key !== port.value))
+  error.value = ''
+}
+
+function save() {
+  const pins: Pins = {}
+  for (const name of Object.keys(drafts.value)) {
+    try {
+      pins[name] = parseItems(drafts.value[name] ?? '')
+    } catch (e) {
+      port.value = name
+      error.value = `${name}: ${e instanceof Error ? e.message : 'Invalid sample'}`
+      return
+    }
+  }
+  try {
     validatePins(pins, props.ports)
     emit('apply', pins)
     emit('close')
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Invalid sample'
-  }
-}
-
-async function replace() {
-  if (!props.runId || !actions || busy.value) return
-  const current = generation
-  busy.value = true
-  try {
-    await actions.capture(props.nodeId, props.runId, port.value, () => current === generation)
-  } finally {
-    busy.value = false
   }
 }
 </script>
@@ -51,34 +63,39 @@ async function replace() {
     open
     @update:open="emit('close')"
   >
-    <DialogContent class="max-h-[90vh] overflow-auto">
+    <DialogContent class="max-h-[90dvh] overflow-auto">
       <DialogHeader>
-        <DialogTitle>Manage pins · {{ nodeId }}</DialogTitle>
+        <DialogTitle>Edit pinned data · {{ nodeId }}</DialogTitle>
         <DialogDescription>
-          Saving the flow stores these samples for manual runs only. A pin replaces the whole node.
-          Omitted ports and empty arrays both return no items.
+          Manual runs use these items instead of running the node. Ports without data return no items.
+          Saving the flow stores them.
         </DialogDescription>
       </DialogHeader>
       <p class="text-sm">
-        {{ pins ? pinBytes(model) : 0 }} / 1,048,576 bytes pinned
+        {{ bytes === undefined ? 'Check the JSON to see its size.' : `${bytes.toLocaleString()} of 1,048,576 bytes` }}
       </p>
-      <div class="flex flex-wrap gap-2">
+      <div
+        class="flex flex-wrap gap-2"
+        role="group"
+        aria-label="Output port"
+      >
         <Button
           v-for="name in ports"
           :key="name"
+          size="sm"
           :variant="port === name ? 'default' : 'outline'"
-          :disabled="busy"
+          :aria-pressed="port === name"
           @click="port = name"
         >
-          {{ name }} · {{ model[name] ? `${model[name].length} items` : 'omitted' }}
+          {{ name }} · {{ count(name) }}
         </Button>
       </div>
-      <label class="grid gap-2 text-sm">Pinned output · JSON array of objects
+      <label class="grid gap-2 text-sm">Pinned output of {{ port }} · JSON array of objects
         <textarea
           v-model="text"
           rows="9"
           class="rounded-md border bg-background p-3 font-mono text-xs"
-          :disabled="busy"
+          placeholder="[]"
           spellcheck="false"
         />
       </label>
@@ -89,34 +106,23 @@ async function replace() {
       >
         {{ error }}
       </p>
-      <div class="flex flex-wrap gap-2">
+      <div class="flex flex-wrap justify-end gap-2">
         <Button
-          :disabled="busy"
-          @click="apply('save')"
-        >
-          Save pin
-        </Button>
-        <Button
-          v-if="runId"
           variant="outline"
-          :disabled="busy"
-          @click="replace"
+          class="me-auto"
+          :disabled="drafts[port] === undefined"
+          @click="omit"
         >
-          Replace from recorded output
+          Clear port
         </Button>
         <Button
           variant="outline"
-          :disabled="busy || !model[port]"
-          @click="apply('remove')"
+          @click="emit('close')"
         >
-          Remove port
+          Cancel
         </Button>
-        <Button
-          variant="ghost"
-          :disabled="busy || !pins"
-          @click="apply('clear')"
-        >
-          Clear all pins
+        <Button @click="save">
+          Save pinned data
         </Button>
       </div>
     </DialogContent>
