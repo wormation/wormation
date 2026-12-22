@@ -56,6 +56,7 @@ export const navigation: readonly NavigationEntry[] = [
   { to: '/chat', label: 'Workflow Chat', icon: MessageSquare, visible: (auth) => auth.operator, group: 'primary' },
   { to: '/executions', label: 'Executions', icon: History, visible: (auth) => auth.operator, group: 'primary' },
   { to: '/approvals', label: 'Approvals', icon: ClipboardCheck, visible: (auth) => auth.operator, group: 'primary' },
+  { to: '/ai', label: 'AI', icon: Sparkles, visible: (auth) => auth.editor, group: 'primary' },
   { to: '/credentials', label: 'Credentials', icon: KeyRound, visible: (auth) => auth.editor, group: 'primary' },
   { to: '/environments', label: 'Environments', icon: SlidersHorizontal, visible: (auth) => auth.editor, group: 'primary' },
   { to: '/profile', label: 'My profile', icon: UserRound, visible: () => true, group: 'account' },

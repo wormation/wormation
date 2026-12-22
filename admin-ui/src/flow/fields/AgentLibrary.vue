@@ -145,7 +145,7 @@ async function importFile(event: Event) {
   description.value = draft.description
   instructions.value = draft.instructions
   aliases.value = revision.value = draftId.value = compared.value = ''
-  notice.value = 'Review the instructions and add required aliases before saving.'
+  notice.value = `Review the instructions and add required aliases before saving. ${draft.ignored.length ? `Ignored: ${draft.ignored.join(', ')}` : ''}`
 }
 </script>
 

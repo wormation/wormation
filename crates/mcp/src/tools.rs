@@ -4220,7 +4220,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Manage AI Agent skills. List by offset, get by revision id, save draft by name with description, instructions and required aliases, publish or archive by name."
+        description = "Manage AI Agent skills. Use directory (search, archived), history (name or revision id) or usage (name); page with offset. List returns individual revisions; get by id. Save with name, description, instructions, aliases and optional purposes; use version 0 to create or send the loaded draft id and version to save or publish. Archive or restore by name. Writes require flows:write."
     )]
     async fn agent_library(
         &self,

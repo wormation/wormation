@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
-use wormation_app::{credential_inventory, database_catalog};
+use wormation_app::{agent_library as library, credential_inventory, database_catalog};
 use wormation_auth::Scope;
 use wormation_credentials::{Address, Error, SealKey, SecretFields, descriptor, oauth, presets};
 use wormation_db::{Uuid, credential_jobs, credentials, oauth_apps, webhook_verifiers};
@@ -23,6 +23,35 @@ const DIFFERENT_CREDENTIAL_KEY: &str = "This credential was saved under a differ
 
 pub struct CredentialApi {
     state: AppState,
+}
+
+fn skill_access<T>(req: &Request<T>, write: bool) -> Result<(Uuid, Uuid), Status> {
+    let p = auth::principal(req)?;
+    if !p.allows(Scope::FlowsRead) || (write && !p.allows(Scope::FlowsWrite)) {
+        return Err(Status::permission_denied("insufficient flow permissions"));
+    }
+    let actor = p
+        .api_token
+        .as_ref()
+        .map(|t| t.id)
+        .or(p.user_id)
+        .ok_or_else(|| Status::permission_denied("missing actor"))?;
+    Ok((p.tenant_id, actor))
+}
+
+fn skill(s: library::Skill) -> pb::AgentSkill {
+    pb::AgentSkill {
+        id: s.id.to_string(),
+        name: s.name,
+        description: s.description,
+        instructions: s.instructions,
+        aliases: s.aliases,
+        purposes: s.purposes,
+        revision: s.revision,
+        version: s.version,
+        archived: s.archived,
+        updated_at: s.updated_at.to_rfc3339(),
+    }
 }
 
 enum Schema {
@@ -183,11 +212,149 @@ impl CredentialApi {
 
 #[tonic::async_trait]
 impl CredentialService for CredentialApi {
+    async fn list_agent_skills(
+        &self,
+        req: Request<pb::ListAgentSkillsRequest>,
+    ) -> Result<Response<pb::ListAgentSkillsResponse>, Status> {
+        let (tenant, _) = skill_access(&req, false)?;
+        let q = req.into_inner();
+        let (rows, more) =
+            library::directory(&self.state.pool, tenant, &q.search, q.archived, q.offset)
+                .await
+                .map_err(app_err)?;
+        let skills = rows
+            .into_iter()
+            .map(|s| pb::AgentSkillSummary {
+                id: s.id.to_string(),
+                name: s.name,
+                description: s.description,
+                latest: s.latest,
+                changed: s.changed,
+                flows: s.flows,
+                updated_at: s.updated_at.to_rfc3339(),
+            })
+            .collect();
+        Ok(Response::new(pb::ListAgentSkillsResponse { skills, more }))
+    }
+
+    async fn get_agent_skill_history(
+        &self,
+        req: Request<pb::GetAgentSkillHistoryRequest>,
+    ) -> Result<Response<pb::GetAgentSkillHistoryResponse>, Status> {
+        let (tenant, _) = skill_access(&req, false)?;
+        let q = req.into_inner();
+        let (rows, more) = library::history(&self.state.pool, tenant, &q.name, &q.id, q.offset)
+            .await
+            .map_err(app_err)?;
+        Ok(Response::new(pb::GetAgentSkillHistoryResponse {
+            skills: rows.into_iter().map(skill).collect(),
+            more,
+        }))
+    }
+
+    async fn get_agent_skill_usage(
+        &self,
+        req: Request<pb::GetAgentSkillUsageRequest>,
+    ) -> Result<Response<pb::GetAgentSkillUsageResponse>, Status> {
+        let (tenant, _) = skill_access(&req, false)?;
+        let q = req.into_inner();
+        let (rows, more) = library::usage(&self.state.pool, tenant, &q.name, q.offset)
+            .await
+            .map_err(app_err)?;
+        let uses = rows
+            .into_iter()
+            .map(|u| pb::AgentSkillUse {
+                flow_id: u.flow_id.to_string(),
+                flow_name: u.flow_name,
+                node_id: u.node_id,
+                node_name: u.node_name,
+                revision: u.revision,
+                draft: u.draft,
+                published: u.published,
+            })
+            .collect();
+        Ok(Response::new(pb::GetAgentSkillUsageResponse { uses, more }))
+    }
+
+    async fn save_agent_skill(
+        &self,
+        req: Request<pb::SaveAgentSkillRequest>,
+    ) -> Result<Response<pb::SaveAgentSkillResponse>, Status> {
+        let (tenant, actor) = skill_access(&req, true)?;
+        let d = req
+            .into_inner()
+            .draft
+            .filter(|d| d.revision == 0)
+            .ok_or_else(|| Status::invalid_argument("expected a skill draft"))?;
+        let row = library::save(
+            &self.state.pool,
+            tenant,
+            actor,
+            library::Request {
+                name: d.name,
+                id: d.id,
+                description: d.description,
+                instructions: d.instructions,
+                aliases: d.aliases,
+                purposes: d.purposes,
+                version: Some(d.version),
+                ..Default::default()
+            },
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::SaveAgentSkillResponse {
+            draft: Some(skill(row)),
+        }))
+    }
+
+    async fn publish_agent_skill(
+        &self,
+        req: Request<pb::PublishAgentSkillRequest>,
+    ) -> Result<Response<pb::PublishAgentSkillResponse>, Status> {
+        let (tenant, actor) = skill_access(&req, true)?;
+        let q = req.into_inner();
+        let row = library::publish(
+            &self.state.pool,
+            tenant,
+            actor,
+            &q.name,
+            &q.id,
+            Some(q.version),
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::PublishAgentSkillResponse {
+            skill: Some(skill(row)),
+        }))
+    }
+
+    async fn archive_agent_skill(
+        &self,
+        req: Request<pb::ArchiveAgentSkillRequest>,
+    ) -> Result<Response<pb::ArchiveAgentSkillResponse>, Status> {
+        let (tenant, _) = skill_access(&req, true)?;
+        library::set_archived(&self.state.pool, tenant, &req.get_ref().name, true)
+            .await
+            .map_err(app_err)?;
+        Ok(Response::new(pb::ArchiveAgentSkillResponse {}))
+    }
+
+    async fn restore_agent_skill(
+        &self,
+        req: Request<pb::RestoreAgentSkillRequest>,
+    ) -> Result<Response<pb::RestoreAgentSkillResponse>, Status> {
+        let (tenant, _) = skill_access(&req, true)?;
+        library::set_archived(&self.state.pool, tenant, &req.get_ref().name, false)
+            .await
+            .map_err(app_err)?;
+        Ok(Response::new(pb::RestoreAgentSkillResponse {}))
+    }
+
     async fn agent_library(
         &self,
         req: Request<pb::AgentLibraryRequest>,
     ) -> Result<Response<pb::AgentLibraryResponse>, Status> {
-        let p = auth::principal(&req)?;
         let input = req.get_ref();
         let command = wormation_app::agent_library::Request {
             operation: input.operation.clone(),
@@ -197,20 +364,12 @@ impl CredentialService for CredentialApi {
             description: input.description.clone(),
             instructions: input.instructions.clone(),
             offset: input.offset,
+            ..Default::default()
         };
-        if !p.allows(Scope::FlowsRead) || (command.writes() && !p.allows(Scope::FlowsWrite)) {
-            return Err(Status::permission_denied("insufficient flow permissions"));
-        }
-        let actor = p
-            .api_token
-            .as_ref()
-            .map(|t| t.id)
-            .or(p.user_id)
-            .ok_or_else(|| Status::permission_denied("missing actor"))?;
-        let result =
-            wormation_app::agent_library::execute(&self.state.pool, p.tenant_id, actor, command)
-                .await
-                .map_err(app_err)?;
+        let (tenant, actor) = skill_access(&req, command.writes())?;
+        let result = library::execute(&self.state.pool, tenant, actor, command)
+            .await
+            .map_err(app_err)?;
         Ok(Response::new(pb::AgentLibraryResponse {
             result_json: result.to_string(),
         }))

@@ -734,7 +734,7 @@ export default {
       steps: [
         'Select an AI Agent and a model that supports function calls. Open Browse MCP tools, choose an MCP Server credential and select Find tools. This lists available tools without running them.',
         'Select a tool, review its description and input schema, and give it a local alias such as lookup_order. Select Allow tool. If the server changes the definition, compare it with the saved binding before accepting the update.',
-        'Open Skill library. Enter a name, when the agent should use the skill, and instructions. Alternatively, import a single SKILL.md with name and description on separate lines between --- markers. Add required tool aliases separately.',
+        'Use AI → Skills to manage shared procedures, compare drafts and see which flows use them. Enter a name, when the agent should use the skill, and instructions. Alternatively, import a single SKILL.md with name and description in YAML between --- markers. Add required tool aliases separately.',
         'Select Save draft, then Publish saved draft. Map each required alias to an allowed tool and select Attach revision. Save the flow. To upgrade, detach the old revision and attach the new one. Archiving hides a skill from the library but keeps existing pins working.',
         'Run the agent and open its steps to see which skills it loaded. If a remote result is unknown, check the external service before trying the operation again.',
       ],

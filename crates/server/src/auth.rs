@@ -301,7 +301,16 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.PluginService/UploadPlugin"
         | "/wormation.v1.PluginService/SetPluginActivation"
         | "/wormation.v1.PluginService/DeletePlugin" => scoped(Scope::Admin),
-        "/wormation.v1.CredentialService/AgentLibrary" => scoped(Scope::FlowsRead),
+        "/wormation.v1.CredentialService/AgentLibrary"
+        | "/wormation.v1.CredentialService/ListAgentSkills"
+        | "/wormation.v1.CredentialService/GetAgentSkillHistory"
+        | "/wormation.v1.CredentialService/GetAgentSkillUsage" => scoped(Scope::FlowsRead),
+        "/wormation.v1.CredentialService/SaveAgentSkill"
+        | "/wormation.v1.CredentialService/PublishAgentSkill"
+        | "/wormation.v1.CredentialService/ArchiveAgentSkill"
+        | "/wormation.v1.CredentialService/RestoreAgentSkill" => {
+            scoped(Scope::FlowsRead) && scoped(Scope::FlowsWrite)
+        }
         "/wormation.v1.CredentialService/DiscoverMcpTools" => {
             scoped(Scope::CredentialsRead) && scoped(Scope::FlowsWrite)
         }

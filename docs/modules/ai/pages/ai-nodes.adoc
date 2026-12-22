@@ -213,10 +213,18 @@ available to reproduce the client checks.
 
 === Reusable skills
 
-Open *Skill library* in AI Agent. Save a draft and publish a numbered revision.
-Import or export one `SKILL.md` file with a `name` line followed by a `description` line
-between `---` delimiters and literal Markdown instructions below. Scripts and includes are
-not executed. Keep required tool aliases in the library, separate from the Markdown file.
+Open *AI → Skills* and select *New skill*. Write Markdown or import a single
+`SKILL.md` file. Put `name` and `description` in YAML between `---` delimiters
+and literal Markdown instructions below. Multi-line descriptions are supported.
+Review the list of ignored keys. Scripts and includes are rejected.
+Keep required tool aliases in the library, separate from the Markdown file.
+Purpose hints help editors bind tools and stay out of model requests.
+
+Save a draft and review the changes before publishing a numbered revision.
+If another editor saved first, compare their changes with yours before saving again.
+After publication use *Duplicate* to choose a different name. *History* compares
+revisions and can restore an older one as a draft. *Used by* identifies each
+node and its pinned revision in the current draft and published flow.
 Map each alias to an allowed tool and attach the revision. For example:
 
 [source,json]
@@ -226,8 +234,13 @@ Map each alias to an allowed tool and attach the revision. For example:
 
 Replace the example ID with a published revision from this tenant. New revisions never
 change existing pins. Archiving removes the skill from selection without invalidating pins.
-`agent_library` supports `list` (offset), `get` (id), `save` (name, description,
-instructions, aliases), `publish` (name and optional draft id) and `archive` (name).
+Use the `agent_library` MCP tool with `directory` (search, archived), `history`
+(name or ID) and `usage` (name). Page through results with `offset` in steps of 20.
+Use `save` with name, description, instructions, aliases and optional `purposes`.
+Set `version` to zero when creating a skill. Supply the returned draft ID and
+version on subsequent saves and on `publish` with the skill name. Reload history
+after publishing. Use `archive` and `restore` by name. Older clients can still
+`list` individual revisions, `get` by ID and save by name without conflict checks.
 Reading requires flow read access; changes also require flow write access.
 
 Up to eight revisions share one reserved `load_skill` slot out of the 16 allowed tools.
@@ -237,7 +250,7 @@ Keep instructions short enough for the complete result, including bindings, to f
 The run trace shows the revision and timing without displaying the procedure body.
 
 Try `examples/agent-skills/order-support.json` with a function-calling model.
-In *Browse MCP tools*, allow a read-only order lookup. In *Skill library*, import
+In *Browse MCP tools*, allow a read-only order lookup. In *AI → Skills*, import
 `examples/agent-skills/SKILL.md` and add `lookup` as the required alias.
 Save, publish, map `lookup` to the allowed tool and attach the revision before running.
 The sample deliberately leaves both the remote connection and tenant revision unbound.

@@ -1,10 +1,61 @@
 import { createClient } from '@connectrpc/connect'
+import { resolve } from 'node:path'
 import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
 import { FlowService } from '../src/gen/wormation/v1/flow_pb'
 import { DataSide, RunService } from '../src/gen/wormation/v1/run_pb'
+
+test('edit and publish a shared skill, resolve a conflict and restore it', async ({ page }) => {
+  await page.goto('/ai/skills')
+  await page.getByLabel('Email', { exact: true }).fill('smoke@example.test')
+  await page.getByLabel('Password', { exact: true }).fill('browser-smoke-password')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await page.getByRole('link', { name: 'New skill' }).click()
+  await page.getByLabel('Import SKILL.md').setInputFiles(resolve(import.meta.dirname, '../../examples/agent-skills/SKILL.md'))
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('triage-ticket')
+  await page.getByRole('button', { name: 'Add required tool' }).click()
+  await page.getByLabel('Tool alias 1').fill('lookup')
+  await page.getByLabel('Tool purpose 1').fill('Check the order status')
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click()
+  await expect(page).toHaveURL(/skills\/[0-9a-f-]{36}$/)
+  await page.getByRole('button', { name: 'Publish', exact: true }).click()
+  await page.getByRole('button', { name: 'Confirm publication' }).click()
+  await expect(page.getByLabel('Compare from')).toContainText('v1')
+  if (process.env.GUIDE_SCREENSHOTS || process.env.GUIDE_SCREENSHOT === 'skill-editor.png') {
+    await page.locator('fieldset').filter({ hasText: 'Required tools' }).screenshot({
+      path: resolve(import.meta.dirname, '../public/help-screenshots/skill-editor.png'),
+    })
+  }
+  const second = await page.context().newPage()
+  await second.goto(page.url())
+  await second.getByLabel('When to use it').fill('My local draft')
+  await page.getByLabel('When to use it').fill('Updated ticket instructions')
+  await page.getByRole('button', { name: 'Save draft', exact: true }).click()
+  await expect(page.getByText('Unsaved changes')).toHaveCount(0)
+  await second.getByRole('button', { name: 'Save draft', exact: true }).click()
+  const conflict = second.locator('section').filter({ hasText: 'Saved draft (−)' }).last()
+  await expect(conflict).toContainText('My local draft')
+  await expect(conflict).toContainText('Updated ticket instructions')
+  await second.getByRole('button', { name: 'Load saved draft' }).click()
+  await expect(second.getByLabel('When to use it')).toHaveValue('Updated ticket instructions')
+  await second.close()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: 'Preview', exact: true }).click()
+  await expect(page.getByText(/Extract the order number/).first()).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.getByRole('link', { name: 'All skills' }).click()
+  await page.getByRole('searchbox', { name: 'Search skills' }).fill('Updated ticket')
+  const row = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: /triage-ticket/ }) })
+  await expect(row).toContainText('Unpublished changes')
+  await row.getByRole('button', { name: 'Archive' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Archive' }).click()
+  await expect(row).toHaveCount(0)
+  await page.getByLabel('Archived', { exact: true }).check()
+  await row.getByRole('button', { name: 'Restore' }).click()
+  await expect(row).toHaveCount(0)
+})
 
 test('discover an MCP tool, pin a skill and execute the agent', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('Expected the browser smoke stack')

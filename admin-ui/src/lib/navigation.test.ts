@@ -10,7 +10,7 @@ import { adminSettingsPath, adminSettingsSections, navigation, visibleAdminSetti
 
 const viewerLinks = ['/flows', '/library', '/tables']
 const operatorLinks = [...viewerLinks, '/chat', '/executions', '/approvals']
-const editorLinks = [...operatorLinks, '/credentials', '/environments']
+const editorLinks = [...operatorLinks, '/ai', '/credentials', '/environments']
 const tenantSections = ['team', 'tenant-profile', 'retention', 'plugins', 'environment-variables', 'git-sync', 'workflow-endpoints', 'flow-assistant', 'oauth-apps', 'secret-managers']
 const installationSections = ['authentication', 'system', 'changelog', 'workers', 'tenants', 'network-access', 'deployment-environment', 'appearance']
 
@@ -38,7 +38,8 @@ describe('role-aware navigation', () => {
       expect(router.resolve(entry.to).meta.title, entry.to).toBe(entry.label)
       await router.push(entry.to)
       const [first] = sections
-      const destination = entry.to === adminSettingsPath && first ? `${adminSettingsPath}/${first}` : entry.to
+      const destination = entry.to === adminSettingsPath && first ? `${adminSettingsPath}/${first}`
+        : entry.to === '/ai' ? '/ai/skills' : entry.to
       expect(router.currentRoute.value.path, entry.to).toBe(entry.visible(auth) ? destination : '/flows')
     }
 

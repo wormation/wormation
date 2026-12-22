@@ -1126,6 +1126,22 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         .structured_content
         .unwrap();
     assert_eq!(published["revision"], 1);
+    let history = writer_client
+        .call_tool(tool(
+            "agent_library",
+            json!({
+                "operation":"history","id":published["id"]
+            }),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(history["skills"][0]["id"], saved["id"]);
+    assert_eq!(history["skills"][1]["id"], published["id"]);
+    assert!(writer_client.call_tool(tool("agent_library",json!({
+        "operation":"publish","name":"support","id":saved["id"],"version":saved["version"]
+    }))).await.is_err());
     let get = json!({"operation":"get","id":published["id"]});
     assert!(
         reader_client
@@ -1154,6 +1170,39 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         .structured_content
         .unwrap();
     assert_eq!(pinned["instructions"], "Look up the order.");
+    assert!(
+        reader_client
+            .call_tool(tool(
+                "agent_library",
+                json!({
+                    "operation":"restore","name":"support"
+                })
+            ))
+            .await
+            .is_err()
+    );
+    writer_client
+        .call_tool(tool(
+            "agent_library",
+            json!({
+                "operation":"restore","name":"support"
+            }),
+        ))
+        .await
+        .unwrap();
+    let directory = writer_client
+        .call_tool(tool(
+            "agent_library",
+            json!({
+                "operation":"directory","search":"tickets"
+            }),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(directory["skills"][0]["latest"], 1);
+    assert_eq!(directory["skills"][0]["changed"], false);
     let denied = writer_client
         .call_tool(tool("create_environment", json!({"name":"qa"})))
         .await

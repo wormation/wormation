@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **AI → Skills** lets editors write and preview Markdown, compare revisions,
+  resolve draft conflicts and see which agents use a skill. The `agent_library`
+  MCP tool also supports search, history, usage and restore.
+
 - **HTTP Request** lets you map and preview each query parameter or header
   name and value independently. Whole-list expressions remain available.
 
