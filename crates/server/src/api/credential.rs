@@ -214,6 +214,50 @@ impl CredentialApi {
 
 #[tonic::async_trait]
 impl CredentialService for CredentialApi {
+    async fn get_ai_usage(
+        &self,
+        req: Request<pb::GetAiUsageRequest>,
+    ) -> Result<Response<pb::GetAiUsageResponse>, Status> {
+        let tenant = auth::tenant(&req)?;
+        let usage = wormation_app::ai_usage::get(&self.state.pool, tenant, req.get_ref().offset)
+            .await
+            .map_err(app_err)?;
+        Ok(Response::new(pb::GetAiUsageResponse {
+            budget: usage.budget,
+            more: usage.more,
+            months: usage
+                .months
+                .into_iter()
+                .map(|m| pb::AiUsageMonth {
+                    month: m.month,
+                    input_tokens: m.input_tokens,
+                    output_tokens: m.output_tokens,
+                    cost_micros: m.cost_micros,
+                })
+                .collect(),
+        }))
+    }
+
+    async fn set_ai_budget(
+        &self,
+        req: Request<pb::SetAiBudgetRequest>,
+    ) -> Result<Response<pb::SetAiBudgetResponse>, Status> {
+        use pb::set_ai_budget_request::Change;
+        let tenant = auth::tenant(&req)?;
+        let budget = match req.into_inner().change {
+            Some(Change::Budget(n)) => Some(n),
+            Some(Change::Remove(true)) => None,
+            _ => {
+                return Err(Status::invalid_argument(
+                    "Provide a budget or explicitly remove it",
+                ));
+            }
+        };
+        wormation_app::ai_usage::set(&self.state.pool, tenant, budget)
+            .await
+            .map_err(app_err)?;
+        Ok(Response::new(pb::SetAiBudgetResponse {}))
+    }
     async fn list_agent_skills(
         &self,
         req: Request<pb::ListAgentSkillsRequest>,

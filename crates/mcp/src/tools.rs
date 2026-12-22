@@ -464,6 +464,9 @@ fn package_bindings(parts: &Parts, value: Value) -> Result<packages::Bindings, E
     if !bindings.credentials.is_empty() {
         tenant(parts, Scope::CredentialsRead)?;
     }
+    if !bindings.skill_choices.is_empty() {
+        tenant(parts, Scope::FlowsRead)?;
+    }
     Ok(bindings)
 }
 
@@ -1650,6 +1653,9 @@ impl Mcp {
         let artifact = packages::export(&self.pool, tenant, &input.package, &input.version)
             .await
             .map_err(app_error)?;
+        if packages::export_requires_skill_read(&artifact) {
+            crate::tenant(&parts, Scope::FlowsRead)?;
+        }
         let offset = input.offset.unwrap_or_default();
         if !artifact.is_char_boundary(offset) {
             return Err(ErrorData::invalid_params("invalid artifact offset", None));
@@ -1661,7 +1667,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Preview or install a package file. Omit bindings for preview; installation is atomic and never starts a run."
+        description = "Preview or install a package file. Omit bindings for preview; installation is atomic and never starts a run. Review members[].skills and supply bindings.skill_choices keyed by name@revision with create:new-name or reuse:published-revision-uuid."
     )]
     async fn import_package(
         &self,

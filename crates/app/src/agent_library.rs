@@ -77,7 +77,7 @@ impl Request {
     }
 }
 
-fn valid_name(s: &str) -> bool {
+pub(crate) fn valid_name(s: &str) -> bool {
     (1..=64).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
@@ -161,7 +161,7 @@ pub async fn usage(
 const CHANGED: Error =
     Error::Conflict("The draft changed. Review the saved draft before continuing.");
 
-pub async fn save(pool: &PgPool, tenant: Uuid, actor: Uuid, mut req: Request) -> Result<Skill> {
+pub(crate) fn validate(req: &mut Request) -> Result<()> {
     req.aliases.sort();
     if !valid_name(&req.name)
         || req.description.trim().is_empty()
@@ -181,6 +181,11 @@ pub async fn save(pool: &PgPool, tenant: Uuid, actor: Uuid, mut req: Request) ->
     {
         return Err(Error::Invalid("use a 1–64 character tool-safe name, description and tool purposes up to 512 bytes, instructions up to 16 KiB and up to 15 unique aliases".into()));
     }
+    Ok(())
+}
+
+pub async fn save(pool: &PgPool, tenant: Uuid, actor: Uuid, mut req: Request) -> Result<Skill> {
+    validate(&mut req)?;
     let purposes = sqlx::types::Json(req.purposes);
     if let Some(version) = req.version
         && (version != 0 || !req.id.is_empty())

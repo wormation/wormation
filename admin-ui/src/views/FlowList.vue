@@ -21,11 +21,12 @@ import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useConfirm } from '@/composables/useConfirm'
 import { confirmTenantReferences } from '@/flow/variableImport'
+import SkillImport from '@/components/ai/SkillImport.vue'
 import { registerQuickActions } from '@/composables/useQuickActions'
 import FlowDragHandle from '@/flow/FlowDragHandle.vue'
 import FlowFolderDialog from '@/flow/FlowFolderDialog.vue'
 import FlowIcon from '@/flow/FlowIcon.vue'
-import { downloadFlow } from '@/flow/exportFlow'
+import { downloadFlow, resetPreviewPolicy } from '@/flow/exportFlow'
 import FlowRowMenu, { type RowAction } from '@/flow/FlowRowMenu.vue'
 import FlowSubflowRows from '@/flow/FlowSubflowRows.vue'
 import FolderPicker from '@/flow/FolderPicker.vue'
@@ -624,7 +625,7 @@ async function duplicate(flow: Flow) {
 async function exportFlow(id: string) {
   transferBusy.value = true
   try {
-    downloadFlow(await loadDefinition(id))
+    await downloadFlow(await loadDefinition(id))
   } catch (error) {
     notifyError('Could not export the flow', { error })
   } finally {
@@ -645,6 +646,7 @@ async function exportSelectedFlows() {
   }
 }
 
+const skillImport = ref<InstanceType<typeof SkillImport>>()
 async function importFlow() {
   const input = importFile.value
   const file = input?.files?.[0]
@@ -667,7 +669,9 @@ async function importFlow() {
         })
         return
       }
-      const { flowIds } = await versionClient.importBundle({ bundleJson: text })
+      const skillChoices = await skillImport.value?.review(document)
+      if (!skillChoices) return
+      const { flowIds } = await versionClient.importBundle({ bundleJson: text, skillChoices })
       const [id] = flowIds
       if (flowIds.length === 1 && id) {
         await router.push(`/flows/${id}`)
@@ -677,7 +681,7 @@ async function importFlow() {
       }
       return
     }
-    const flow = fromJsonString(FlowSchema, text)
+    const flow = resetPreviewPolicy(fromJsonString(FlowSchema, text))
     if (flow.settings) flow.settings.errorFlowId = ''
     const destination = folderValue.value === 'unfiled' ? '' : folderId.value || undefined
     await saveCopy(flow, flow.name || 'Imported flow', destination, true)
@@ -735,6 +739,7 @@ registerQuickActions('Flow list actions', [
     ref="directory"
     class="p-5"
   >
+    <SkillImport ref="skillImport" />
     <header class="mb-4 flex flex-wrap items-center justify-between gap-3">
       <h1
         ref="heading"

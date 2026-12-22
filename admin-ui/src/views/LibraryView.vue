@@ -7,6 +7,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 
 import { errorMessage, packageClient } from '@/api/client'
+import SkillImport from '@/components/ai/SkillImport.vue'
 import { notifyError } from '@/lib/errorNotifications'
 import LibraryReleaseHistory from '@/components/LibraryReleaseHistory.vue'
 import PackageBindingsForm from '@/components/PackageBindingsForm.vue'
@@ -222,9 +223,13 @@ function previewImport() {
   }, importError)
 }
 
+const skillImport = useTemplateRef('skillImport')
 function install() {
   void action(async () => {
-    const { summary } = await packageClient.installPackage({ artifact: await readFile(), bindings: bindings.value })
+    const artifact = await readFile()
+    const skillChoices = await skillImport.value?.review(JSON.parse(new TextDecoder().decode(artifact)))
+    if (!skillChoices) return
+    const { summary } = await packageClient.installPackage({ artifact, bindings: { ...bindings.value, skillChoices } })
     const name = summary?.release?.packageName ?? filePreview.value?.summary?.release?.packageName
     importOpen.value = false
     filePreview.value = undefined
@@ -392,6 +397,7 @@ async function createDraft() {
       </Dialog>
 
       <Dialog v-model:open="importOpen">
+        <SkillImport ref="skillImport" />
         <DialogContent
           :show-close-button="!busy"
           class="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl motion-reduce:animate-none motion-reduce:[&_*]:transition-none"

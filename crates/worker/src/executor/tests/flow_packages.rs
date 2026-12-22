@@ -12,6 +12,7 @@ const ENTRY: &str = "validate-order";
 
 fn bindings() -> packages::Bindings {
     packages::Bindings {
+        skill_choices: Default::default(),
         environment: "default".into(),
         credentials: vec![],
     }
@@ -1283,6 +1284,7 @@ async fn declared_package_dependencies_can_be_restored_with_their_consumers(pool
     );
 
     let consumer = wormation_app::bundles::Workflow {
+        skills: Default::default(),
         key: Uuid::new_v4(),
         name: "Checkout".into(),
         definition: caller(&checkout.release),
@@ -1370,6 +1372,115 @@ async fn declared_package_dependencies_can_be_restored_with_their_consumers(pool
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn package_with_agent_rebinds_reviewed_skills(pool: PgPool) {
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    let (_, helper) = author(&pool, &registry).await;
+    let pin: Uuid = sqlx::query_scalar(
+        "INSERT INTO agent_skills(tenant_id,name,revision,description,instructions,aliases,actor)
+         VALUES($1,'orders',2,'Check orders','Use the order reference','{}','fixture') RETURNING id",
+    ).bind(SOURCE).fetch_one(&pool).await.unwrap();
+    let provider = async |tenant: Uuid| {
+        sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO credentials (id,tenant_id,name,type,sealed_fields,key_id,public_meta)
+             VALUES(gen_random_uuid(),$1,'Model','openAiApi','{}','fixture','{}') RETURNING id",
+        )
+        .bind(tenant)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let model = provider(SOURCE).await;
+    let row = flows::get(&pool, SOURCE, helper).await.unwrap();
+    let mut definition = row.definition.0;
+    definition.nodes.push(node(
+        "agent",
+        "ai.agent",
+        json!({
+            "credential":model,"skills":json!([{"id":pin}]).to_string(),"prompt":"Review order"
+        }),
+    ));
+    definition.edges.push(Edge::new("calculate", "agent"));
+    flows::save_version(
+        &pool,
+        &registry,
+        SOURCE,
+        flows::Save {
+            id: Some(helper),
+            name: &row.name,
+            enabled: false,
+            definition: &definition,
+            settings: None,
+            expected_updated_at: None,
+        },
+        versions::Edit::default(),
+    )
+    .await
+    .unwrap();
+    let bind = |credential| packages::Bindings {
+        credentials: vec![packages::Binding {
+            alias: "Model".into(),
+            kind: "openAiApi".into(),
+            credential,
+        }],
+        ..bindings()
+    };
+    let review = packages::review(&pool, &registry, SOURCE, PACKAGE, "1.0.0")
+        .await
+        .unwrap();
+    packages::publish(
+        &pool,
+        &registry,
+        SOURCE,
+        packages::Publish {
+            package: PACKAGE,
+            version: "1.0.0",
+            revision: &review.revision,
+            bindings: bind(model),
+            actor: None,
+            table_access: Default::default(),
+        },
+    )
+    .await
+    .unwrap();
+    let text = packages::export(&pool, SOURCE, PACKAGE, "1.0.0")
+        .await
+        .unwrap();
+    assert!(text.contains("orders@2") && !text.contains(&pin.to_string()));
+    assert_eq!(serde_json::from_str::<Value>(&text).unwrap()["format"], 3);
+    let receiver = new_tenant(&pool).await;
+    let local = provider(receiver).await;
+    assert!(
+        packages::install(&pool, &registry, receiver, &text, bind(local), None)
+            .await
+            .is_err()
+    );
+    let mut reviewed = bind(local);
+    reviewed
+        .skill_choices
+        .insert("orders@2".into(), "create:local_orders".into());
+    packages::install(&pool, &registry, receiver, &text, reviewed, None)
+        .await
+        .unwrap();
+    let revision: Uuid = sqlx::query_scalar(
+        "SELECT id FROM agent_skills WHERE tenant_id=$1 AND name='local_orders' AND revision=1",
+    )
+    .bind(receiver)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let installed: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM flows WHERE tenant_id=$1 AND strpos(definition::text,$2)>0)",
+    )
+    .bind(receiver)
+    .bind(revision.to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(installed);
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn package_install_binds_local_credentials_and_snapshots_only_declared_variables(
     pool: PgPool,
 ) {
@@ -1387,6 +1498,7 @@ async fn package_install_binds_local_credentials_and_snapshots_only_declared_var
 
     fn bound(credential: Uuid) -> packages::Bindings {
         packages::Bindings {
+            skill_choices: Default::default(),
             environment: "staging".into(),
             credentials: vec![packages::Binding {
                 alias: "Source API".into(),

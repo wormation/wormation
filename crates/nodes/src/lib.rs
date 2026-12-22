@@ -507,11 +507,11 @@ impl Registry {
                     kind.as_ref(),
                     "core.wait"
                         | "core.deduplicate"
-                        | "ai.agent"
                         | wormation_engine::APPROVAL_KIND
                         | wormation_triggers::subflow::EXECUTE_KIND
                 )
                 || (kind == wormation_engine::LOOP_KIND && version != 2)
+                || (kind == "ai.agent" && version != 2)
             {
                 return Err(format!(
                     "`{kind}` requires version-aware runtime dispatch first"

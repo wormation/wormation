@@ -63,6 +63,8 @@ pub struct Binding {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bindings {
+    #[serde(default)]
+    pub skill_choices: BTreeMap<String, String>,
     pub environment: String,
     #[serde(default)]
     pub credentials: Vec<Binding>,
@@ -663,7 +665,8 @@ async fn seal(
         }
     }
     // Test pins and environment assignments are local to the source draft.
-    let members = bundles::export_workflows(rows, credential_metadata, registry)?;
+    let mut members = bundles::export_workflows(rows, credential_metadata, registry)?;
+    bundles::skills::attach(tx, tenant, &mut members).await?;
     let inputs = format::contracts(&draft, &members, registry)?;
     let node_types = members
         .iter()
@@ -678,7 +681,9 @@ async fn seal(
         );
     }
     let artifact = Artifact {
-        format: if bundles::pinned(&members) {
+        format: if bundles::skills::included(&members) {
+            3
+        } else if bundles::pinned(&members) {
             2
         } else {
             format::FORMAT
@@ -924,6 +929,7 @@ pub async fn review_member_test(
 }
 
 enum InstallMode {
+    Import,
     Release,
     NextRelease,
     Test,
@@ -961,7 +967,7 @@ async fn install_into(
     tx: &mut Transaction<'_, Postgres>,
     registry: &Registry,
     tenant: Uuid,
-    artifact: Artifact,
+    mut artifact: Artifact,
     bindings: Bindings,
     authority: Authority,
     mode: InstallMode,
@@ -1059,6 +1065,14 @@ async fn install_into(
             )));
         }
     }
+    bundles::skills::resolve(
+        tx,
+        tenant,
+        authority.actor,
+        &mut artifact.members,
+        matches!(mode, InstallMode::Import).then_some(&bindings.skill_choices),
+    )
+    .await?;
     let installed = bundles::prepare_import_with(
         artifact.members,
         Some(&bindings.environment),
@@ -1174,7 +1188,7 @@ pub async fn install_authorized(
         artifact,
         bindings,
         authority,
-        InstallMode::Release,
+        InstallMode::Import,
     )
     .await?;
     tx.commit().await?;
@@ -1246,6 +1260,15 @@ pub async fn publish(
     .await?;
     tx.commit().await?;
     Ok(summary)
+}
+
+/// Only formats 1 and 2 predate the embedded skill catalogue.
+pub fn export_requires_skill_read(artifact: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Header {
+        format: u32,
+    }
+    !matches!(serde_json::from_str(artifact), Ok(Header { format: 1 | 2 }))
 }
 
 pub async fn export(pool: &PgPool, tenant: Uuid, package: &str, version: &str) -> Result<String> {

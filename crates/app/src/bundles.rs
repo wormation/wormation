@@ -11,6 +11,7 @@ use wormation_engine::FlowDefinition;
 use wormation_nodes::Registry;
 
 use crate::{Error, Result, environments, flows};
+pub mod skills;
 
 pub const MAX_FLOWS: usize = 50;
 pub const MAX_FLEET_FLOWS: usize = 200;
@@ -19,6 +20,18 @@ const FORMAT: u32 = 1;
 const FLEET_FORMAT: u32 = 2;
 const PINNED: u32 = 3;
 const PINNED_FLEET: u32 = 4;
+pub const WITH_SKILLS: u32 = 5;
+const FLEET_WITH_SKILLS: u32 = 6;
+
+fn format(flows: &[Workflow]) -> u32 {
+    if skills::included(flows) {
+        WITH_SKILLS
+    } else if pinned(flows) {
+        PINNED
+    } else {
+        FORMAT
+    }
+}
 
 pub(crate) fn pinned(flows: &[Workflow]) -> bool {
     flows.iter().any(|flow| {
@@ -39,6 +52,8 @@ pub struct Credential {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Workflow {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skills: BTreeMap<String, skills::Portable>,
     pub key: Uuid,
     pub name: String,
     pub definition: FlowDefinition,
@@ -69,7 +84,7 @@ enum BundleFile {
 
 pub fn bundle(flows: Vec<Workflow>, variables: BTreeMap<String, Value>) -> Bundle {
     Bundle {
-        format: if pinned(&flows) { PINNED } else { FORMAT },
+        format: format(&flows),
         variables,
         flows,
     }
@@ -89,12 +104,7 @@ pub fn decode(text: &str) -> Result<Bundle> {
         .map_err(|error| Error::Invalid(format!("invalid bundle JSON: {error}")))?;
     match file {
         BundleFile::Single(bundle)
-            if bundle.format
-                == (if pinned(&bundle.flows) {
-                    PINNED
-                } else {
-                    FORMAT
-                })
+            if bundle.format == format(&bundle.flows)
                 && bundle.flows.len() <= MAX_FLOWS
                 && bundle.variables.len() <= 128 =>
         {
@@ -102,7 +112,9 @@ pub fn decode(text: &str) -> Result<Bundle> {
         }
         BundleFile::Fleet(bundle)
             if bundle.format
-                == (if bundle.batches.iter().any(|b| pinned(b)) {
+                == (if bundle.batches.iter().any(|b| skills::included(b)) {
+                    FLEET_WITH_SKILLS
+                } else if bundle.batches.iter().any(|b| pinned(b)) {
                     PINNED_FLEET
                 } else {
                     FLEET_FORMAT
@@ -235,6 +247,9 @@ fn rewrite_graph(
             }
             if let Some(tools) = node.config.get_mut("tools").and_then(Value::as_array_mut) {
                 for tool in tools {
+                    if let Some(fields) = tool.as_object_mut() {
+                        fields.remove("previewAutomatic");
+                    }
                     if tool["kind"] == "flow" {
                         let target = tool.get_mut("flowId").ok_or_else(|| {
                             Error::Invalid("bundled flow tool needs a target".into())
@@ -260,7 +275,9 @@ pub fn export_workflows(
     export(rows, credentials, registry)
 }
 
-pub fn export_fleet(
+pub async fn export_fleet(
+    pool: &PgPool,
+    tenant: Uuid,
     mut rows: Vec<versions::Portable>,
     credentials: &[credentials::Metadata],
     registry: &Registry,
@@ -271,9 +288,10 @@ pub fn export_fleet(
         ));
     }
     rows.sort_unstable_by_key(|row| row.portable_id);
-    let workflows = export(rows, credentials, registry)?;
+    let mut workflows = export(rows, credentials, registry)?;
+    skills::attach(&mut *pool.acquire().await?, tenant, &mut workflows).await?;
     canonical_json(&serde_json::json!({
-        "format": if pinned(&workflows) { PINNED_FLEET } else { FLEET_FORMAT },
+        "format": if skills::included(&workflows){FLEET_WITH_SKILLS}else if pinned(&workflows) { PINNED_FLEET } else { FLEET_FORMAT },
         "batches": workflows.chunks(MAX_FLOWS).collect::<Vec<_>>(),
     }))
     .map_err(|_| Error::Invalid("fleet bundle could not be serialized".into()))
@@ -329,6 +347,7 @@ fn export(
                 Ok(())
             })?;
             Ok(Workflow {
+                skills: Default::default(),
                 key: row.portable_id,
                 name: row.name,
                 definition,

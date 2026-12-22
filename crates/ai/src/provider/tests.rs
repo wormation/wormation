@@ -13,9 +13,118 @@ use axum::{
 use wormation_credentials::descriptor;
 
 use super::*;
-use crate::Tool;
 
 mod direct;
+
+#[test]
+fn agent_result_wire_contract_with_and_without_tools() {
+    let mut client = client(OPPER_API, OPPER_URL);
+    let schema = json!({"type":"object","properties":{"answer":{"type":"boolean"}},"required":["answer"],"additionalProperties":false});
+    let lookup = [Tool {
+        name: "lookup".into(),
+        description: "Find order".into(),
+        schema: json!({"type":"object"}),
+    }];
+    for (provider, base, plain, combined) in [
+        (
+            Provider::Anthropic,
+            "https://api.anthropic.com/v1/",
+            true,
+            true,
+        ),
+        (
+            Provider::Compatible,
+            "https://api.openai.com/v1/",
+            true,
+            true,
+        ),
+        (
+            Provider::Compatible,
+            "http://127.0.0.1:11434/v1/",
+            false,
+            false,
+        ),
+        (
+            Provider::Compatible,
+            "https://example.test/v1/",
+            false,
+            false,
+        ),
+        (
+            Provider::DeepSeek,
+            "https://api.deepseek.com/v1/",
+            false,
+            false,
+        ),
+        (
+            Provider::Gemini,
+            "https://generativelanguage.googleapis.com/v1beta/openai/",
+            true,
+            false,
+        ),
+        (Provider::OpenRouter, OPENROUTER_URL, true, true),
+        (Provider::Opper, OPPER_URL, true, false),
+    ] {
+        client.provider = provider;
+        client.base = Url::parse(base).unwrap();
+        for (tools, native) in [(&lookup[..], combined), (&[][..], plain)] {
+            let request = Chat {
+                model: "fixture",
+                system: "instructions",
+                messages: &[Message::User {
+                    text: "ticket".into(),
+                }],
+                tools,
+                schema: None,
+                max_tokens: 128,
+                temperature: None,
+            };
+            let legacy = client.chat_body(&request);
+            let mut expected = if provider == Provider::Anthropic {
+                json!({"model":"fixture","messages":[{"role":"user","content":"ticket"}],
+                       "max_tokens":128,"system":"instructions"})
+            } else {
+                json!({"model":"fixture","messages":[{"role":"system","content":"instructions"},
+                       {"role":"user","content":"ticket"}],"max_tokens":128})
+            };
+            if !tools.is_empty() {
+                expected["tools"] = if provider == Provider::Anthropic {
+                    json!([{"name":"lookup","description":"Find order","input_schema":{"type":"object"}}])
+                } else {
+                    json!([{"type":"function","function":{"name":"lookup","description":"Find order","parameters":{"type":"object"}}}])
+                };
+                if provider == Provider::DeepSeek {
+                    expected["thinking"] = json!({"type":"disabled"});
+                }
+                if provider == Provider::OpenRouter {
+                    expected["provider"] = json!({"require_parameters":true});
+                }
+            }
+            assert_eq!(
+                serde_json::to_vec(&legacy).unwrap(),
+                serde_json::to_vec(&expected).unwrap()
+            );
+            let body = client.chat_body(&Chat {
+                schema: client.agent_schema(&schema, tools),
+                ..request
+            });
+            assert_eq!(body["tools"], legacy["tools"]);
+            if !native {
+                assert_eq!(body.to_string(), legacy.to_string());
+                continue;
+            }
+            match provider {
+                Provider::Anthropic => {
+                    assert_eq!(body["output_config"]["format"]["schema"], schema)
+                }
+                _ => assert_eq!(body["response_format"]["json_schema"]["schema"], schema),
+            }
+            if provider == Provider::OpenRouter {
+                assert_eq!(body["provider"]["require_parameters"], true)
+            }
+        }
+    }
+}
 
 const KEY: &str = "gateway-key-only-for-tests";
 const OPPER_URL: &str = "https://api.opper.ai/v3/compat/";

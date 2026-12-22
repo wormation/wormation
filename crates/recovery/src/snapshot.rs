@@ -212,8 +212,9 @@ async fn capture(
         let exclude = match table {
             "ai_memory" => " AND preview_id IS NULL",
             "runs" => " AND agent_preview IS NULL",
-            "subflow_calls" =>
-                " AND NOT EXISTS (SELECT 1 FROM runs p WHERE p.tenant_id=$1 AND p.id=r.parent_run_id AND p.agent_preview IS NOT NULL)",
+            "subflow_calls" => {
+                " AND NOT EXISTS (SELECT 1 FROM runs p WHERE p.tenant_id=$1 AND p.id=r.parent_run_id AND p.agent_preview IS NOT NULL)"
+            }
             "agent_steps" | "node_runs" | "node_run_outputs" | "run_trace_segments" => {
                 " AND NOT EXISTS (SELECT 1 FROM runs p WHERE p.tenant_id=$1 AND p.id=r.run_id AND p.agent_preview IS NOT NULL)"
             }

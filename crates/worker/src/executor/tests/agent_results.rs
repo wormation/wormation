@@ -338,6 +338,28 @@ async fn preview_http_approval_survives_reclaim_and_isolates_memory(pool: PgPool
         production,
         vec![json!([{"role":"user","text":"production"}])]
     );
+    let filter = wormation_db::runs::ExecutionFilter {
+        tenant,
+        from: chrono::Utc::now() - chrono::Duration::days(2),
+        to: chrono::Utc::now() + chrono::Duration::seconds(1),
+        flow: Some(flow.id),
+        status: None,
+        source: None,
+    };
+    for expired in [false, true] {
+        if expired {
+            sqlx::query("UPDATE runs SET created_at=now()-interval '25 hours' WHERE tenant_id=$1 AND flow_id=$2")
+                .bind(tenant).bind(flow.id).execute(&pool).await.unwrap();
+            assert_eq!(
+                wormation_db::retention::prune(&pool).await.unwrap(),
+                Some(5)
+            );
+        }
+        let stats = wormation_db::runs::execution_statistics(&pool, filter)
+            .await
+            .unwrap();
+        assert_eq!(stats.summary.total, 0);
+    }
     provider.abort();
 }
 

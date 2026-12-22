@@ -229,7 +229,7 @@ pub struct ExecutionStatistics {
 
 macro_rules! execution_predicate {
     () => {
-        "r.tenant_id = $1 AND r.agent_preview IS NULL AND r.created_at >= $2 AND r.created_at < $3
+        "r.tenant_id = $1 AND r.created_at >= $2 AND r.created_at < $3
          AND ($4::uuid IS NULL OR r.flow_id = $4)
          AND ($5::text IS NULL OR r.status = $5::text::run_status)
          AND ($6::text IS NULL OR r.trigger = $6)"
@@ -309,7 +309,7 @@ macro_rules! aggregates {
               CASE WHEN status IN ('succeeded','failed','cancelled')
                    THEN extract(epoch FROM finished_at-started_at)*1000000 END AS us,
               (status IN ('succeeded','failed','cancelled') AND started_at IS NOT NULL AND finished_at IS NOT NULL)::int AS samples
-            FROM runs r WHERE ",execution_predicate!(),
+            FROM runs r WHERE r.agent_preview IS NULL AND ",execution_predicate!(),
         " UNION ALL SELECT created_at,status,1,1,0,duration_us,(duration_us IS NOT NULL)::int FROM execution_facts r WHERE ",execution_predicate!(),
         " UNION ALL SELECT created_at,status,executions,executions,CASE resolution WHEN 'day' THEN 2 ELSE 1 END,total_us,samples FROM execution_buckets r WHERE ",execution_predicate!(),
         ") SELECT counts.*, succeeded::float8 / nullif(succeeded + failed, 0) AS success_rate,
@@ -564,7 +564,7 @@ async fn execution_rows<'e>(
         "WITH page AS MATERIALIZED (
              SELECT r.id, r.flow_id, r.created_at, r.status, r.trigger,
                     r.trigger_node, r.retry_of, r.started_at, r.finished_at, r.data_policy
-               FROM runs r WHERE ",
+               FROM runs r WHERE r.agent_preview IS NULL AND ",
         execution_predicate!(),
         "       AND ($7::timestamptz IS NULL OR (r.created_at, r.id) < ($7, $8::uuid))
               ORDER BY r.created_at DESC, r.id DESC
@@ -685,7 +685,7 @@ pub async fn delete(pool: &PgPool, tenant: Uuid, id: Uuid) -> Result<bool> {
     let deleted = sqlx::query(
         "WITH owner AS MATERIALIZED (
              SELECT f.id FROM flows f JOIN runs r ON r.flow_id = f.id AND r.tenant_id = f.tenant_id
-             WHERE f.tenant_id = $1 AND r.id = $2 FOR KEY SHARE OF f
+              WHERE f.tenant_id = $1 AND r.id = $2 AND r.agent_preview IS NULL FOR KEY SHARE OF f
          )
          DELETE FROM runs r USING owner WHERE r.tenant_id = $1 AND r.id = $2 AND r.flow_id = owner.id
             AND r.status IN ('succeeded', 'failed', 'cancelled')",
@@ -707,8 +707,8 @@ pub async fn delete_before(
         "WITH owner AS MATERIALIZED (
              SELECT id FROM flows WHERE tenant_id = $1 AND id = $2 FOR KEY SHARE
          )
-         DELETE FROM runs r USING owner WHERE r.tenant_id = $1 AND r.flow_id = owner.id AND r.created_at < $3
-            AND r.status IN ('succeeded', 'failed', 'cancelled')",
+          DELETE FROM runs r USING owner WHERE r.tenant_id = $1 AND r.flow_id = owner.id AND r.created_at < $3
+            AND r.agent_preview IS NULL AND r.status IN ('succeeded', 'failed', 'cancelled')",
     )
     .bind(tenant)
     .bind(flow)

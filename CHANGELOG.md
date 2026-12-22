@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **AI → Usage** shows monthly tokens and estimated costs. Administrators
+  can set or remove a tenant token budget.
+- Flow bundles and packages include pinned skill revisions. Review the
+  instructions and resolve name conflicts before importing.
+- AI Agent v2 requests structured results directly from supported providers
+  and validates them locally. Existing agents keep their original behavior.
+
 - **AI Agent Preview** lets you try draft skills, inspect model and tool steps,
   and approve, simulate or stop a tool call. Preview conversations are private
   and separate from the flow’s session memory.

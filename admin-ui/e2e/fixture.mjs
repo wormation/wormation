@@ -103,17 +103,18 @@ createServer(async (request, response) => {
     }
     return response.writeHead(404).end()
   }
-  if (request.method === 'POST' && ['/mcp', '/v1/chat/completions'].includes(request.url)) {
+  if (request.url === '/mcp/unauthorized') return response.writeHead(401).end('private-response')
+  if (request.method === 'POST' && ['/mcp', '/mcp/empty', '/v1/chat/completions'].includes(request.url)) {
     let raw = ''
     for await (const chunk of request) raw += chunk
     const body = JSON.parse(raw)
     const send = value => response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value))
-    if (request.url === '/mcp') {
+    if (request.url.startsWith('/mcp')) {
       const result = { resultType: 'complete', ttlMs: 0, cacheScope: 'private' }
       if (body.method === 'server/discover') {
         Object.assign(result, { supportedVersions: ['2026-07-28'], capabilities: { tools: {} } })
       } else if (body.method === 'tools/list') {
-        result.tools = [{ name: 'lookup', description: 'Check the order status', inputSchema: { type: 'object', required: ['order'], properties: { order: { type: 'integer' } } } }]
+        result.tools = request.url === '/mcp/empty' ? [] : [{ name: 'lookup', description: 'Check the order status', inputSchema: { type: 'object', required: ['order'], properties: { order: { type: 'integer' } } } }]
       } else if (body.method === 'tools/call' && body.params.name === 'lookup' && body.params.arguments.order === 8) {
         mcpCalls++
         result.content = [{ type: 'text', text: 'Ready to collect' }]

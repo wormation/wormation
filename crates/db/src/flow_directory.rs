@@ -70,7 +70,7 @@ pub async fn list(
                 latest.started_at AS last_started_at,
                 ($4 AND f.activity_since <= f.created_at) AS history_complete,
                 ($4 AND EXISTS (
-                    SELECT 1 FROM runs WHERE tenant_id = $1 AND flow_id = f.id
+                    SELECT 1 FROM runs WHERE tenant_id = $1 AND flow_id = f.id AND agent_preview IS NULL
                       AND status IN ('queued', 'running', 'waiting') AND (NOT $5 OR mode = 'trigger')
                 )) AS in_flight
          FROM flows f
@@ -80,7 +80,7 @@ pub async fn list(
          CROSS JOIN LATERAL (SELECT CASE WHEN $2 THEN v.definition ELSE f.definition END AS definition) g
          LEFT JOIN LATERAL (
              SELECT id, status, created_at, started_at, finished_at FROM runs
-             WHERE tenant_id = $1 AND flow_id = f.id ORDER BY created_at DESC LIMIT 1
+             WHERE tenant_id = $1 AND flow_id = f.id AND agent_preview IS NULL ORDER BY created_at DESC LIMIT 1
          ) r ON true
          LEFT JOIN flow_activity a ON $4 AND a.tenant_id = $1 AND a.flow_id = f.id
          LEFT JOIN LATERAL (
@@ -91,7 +91,7 @@ pub async fn list(
                       AND started_at IS NOT NULL AND mode = 'trigger' ORDER BY started_at DESC LIMIT 1
                 ) ELSE (
                     SELECT started_at FROM runs WHERE tenant_id = $1 AND flow_id = f.id
-                      AND started_at IS NOT NULL ORDER BY started_at DESC LIMIT 1
+                      AND agent_preview IS NULL AND started_at IS NOT NULL ORDER BY started_at DESC LIMIT 1
                 ) END
              ) AS started_at WHERE $4
          ) latest ON true

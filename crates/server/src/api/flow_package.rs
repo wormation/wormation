@@ -163,6 +163,11 @@ fn bindings(
     let input = input.ok_or_else(|| {
         Status::invalid_argument("select an environment and bind the package credentials")
     })?;
+    if !input.skill_choices.is_empty() && !principal.allows(Scope::FlowsRead) {
+        return Err(Status::permission_denied(
+            "binding skills requires flow read access",
+        ));
+    }
     if !input.credentials.is_empty() && !principal.allows(Scope::CredentialsRead) {
         return Err(Status::permission_denied(
             "binding requires credential access",
@@ -183,6 +188,7 @@ fn bindings(
         })
         .collect::<Result<_, Status>>()?;
     Ok(packages::Bindings {
+        skill_choices: input.skill_choices.into_iter().collect(),
         environment: input.environment,
         credentials,
     })
@@ -692,6 +698,9 @@ impl FlowPackageService for FlowPackageApi {
         let text = packages::export(&self.0.pool, tenant, &input.package_name, &input.version)
             .await
             .map_err(app_err)?;
+        if packages::export_requires_skill_read(&text) {
+            auth::require_scope(&req, Scope::FlowsRead)?;
+        }
         Ok(Response::new(pb::ExportPackageResponse {
             artifact: text.into_bytes(),
         }))

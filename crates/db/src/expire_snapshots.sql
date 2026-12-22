@@ -1,6 +1,11 @@
 -- Stage 0: age and count. Capture boundary keys with index probes; do not
 -- rank or fetch definitions. Stages 1/2: flow then tenant byte targets.
 WITH candidates AS (
+    (SELECT tenant_id,flow_id,id,created_at AS priority FROM runs
+     WHERE $2=0 AND agent_preview IS NOT NULL AND created_at<=now()-interval '24 hours'
+       AND status IN ('succeeded','failed','cancelled')
+     ORDER BY created_at,id LIMIT $1)
+    UNION ALL
     SELECT p.tenant_id,p.flow_id,r.id,r.finished_at AS priority
     FROM history_policy p
     CROSS JOIN LATERAL (
@@ -10,14 +15,14 @@ WITH candidates AS (
     ) pool
     CROSS JOIN LATERAL (
         (SELECT id,finished_at FROM runs
-         WHERE tenant_id=p.tenant_id AND flow_id=p.flow_id
+         WHERE tenant_id=p.tenant_id AND flow_id=p.flow_id AND agent_preview IS NULL
            AND status IN ('succeeded','failed','cancelled')
            AND (pool.success IS NULL OR (status='succeeded')=pool.success)
            AND finished_at < now()-make_interval(days=>least(pool.days,100000000))
          ORDER BY finished_at,id LIMIT $1)
         UNION ALL
         (SELECT id,finished_at FROM runs
-         WHERE tenant_id=p.tenant_id AND flow_id=p.flow_id
+         WHERE tenant_id=p.tenant_id AND flow_id=p.flow_id AND agent_preview IS NULL
            AND status IN ('succeeded','failed','cancelled')
            AND (pool.success IS NULL OR (status='succeeded')=pool.success)
          ORDER BY created_at DESC,id DESC OFFSET pool.cap LIMIT $1)
@@ -59,6 +64,10 @@ WITH candidates AS (
     DELETE FROM runs r USING locked l WHERE r.tenant_id=l.tenant_id AND r.id=l.id
       AND ($2=0 OR (SELECT count(*) FROM locked)=(SELECT count(*) FROM batch))
     RETURNING r.tenant_id,r.id,r.flow_id,r.created_at,r.trigger,r.status,
-              (extract(epoch FROM r.finished_at-r.started_at)*1000000)::bigint AS duration_us
+              (extract(epoch FROM r.finished_at-r.started_at)*1000000)::bigint AS duration_us,
+              r.agent_preview IS NULL AS public_execution
+), recorded AS (
+    INSERT INTO execution_facts
+    SELECT tenant_id,id,flow_id,created_at,trigger,status,duration_us FROM deleted WHERE public_execution
 )
-INSERT INTO execution_facts SELECT * FROM deleted
+SELECT count(*) FROM deleted

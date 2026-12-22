@@ -100,6 +100,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.VersionService/GetGitSync"
         | "/wormation.v1.CredentialService/CreateCredential"
         | "/wormation.v1.CredentialService/SetMcpPolicy"
+        | "/wormation.v1.CredentialService/SetAiBudget"
         | "/wormation.v1.CredentialService/UpdateCredential"
         | "/wormation.v1.CredentialService/DeleteCredential"
         | "/wormation.v1.CredentialService/TestCredential"
@@ -304,6 +305,10 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.PluginService/UploadPlugin"
         | "/wormation.v1.PluginService/SetPluginActivation"
         | "/wormation.v1.PluginService/DeletePlugin" => scoped(Scope::Admin),
+        "/wormation.v1.VersionService/ExportAgentDraft" => {
+            scoped(Scope::FlowsRead) && scoped(Scope::FlowsWrite) && scoped(Scope::CredentialsRead)
+        }
+        "/wormation.v1.CredentialService/GetAiUsage" => scoped(Scope::FlowsWrite),
         "/wormation.v1.CredentialService/AgentLibrary"
         | "/wormation.v1.CredentialService/ListAgentSkills"
         | "/wormation.v1.CredentialService/GetAgentSkillHistory"
@@ -568,6 +573,91 @@ pub fn tenant<T>(request: &tonic::Request<T>) -> Result<Uuid, Status> {
 mod tests {
     use super::*;
     use wormation_auth::{ApiToken, Role};
+
+    #[test]
+    fn agent_workspace_roles_and_delegated_scopes() {
+        let mut caller = Principal {
+            user_id: Some(Uuid::new_v4()),
+            tenant_id: Uuid::new_v4(),
+            email: "editor@example.test".into(),
+            display_name: "Editor".into(),
+            api_token: None,
+            role: Role::Viewer,
+            super_admin: false,
+        };
+        for role in [Role::Viewer, Role::Operator, Role::Editor, Role::Admin] {
+            caller.role = role;
+            for operation in [
+                "ListAgentSkills",
+                "GetAgentSkillHistory",
+                "GetAgentSkillUsage",
+            ] {
+                assert!(permitted(
+                    &format!("/wormation.v1.CredentialService/{operation}"),
+                    &caller
+                ));
+            }
+            for operation in [
+                "SaveAgentSkill",
+                "PublishAgentSkill",
+                "ArchiveAgentSkill",
+                "RestoreAgentSkill",
+                "GetAiUsage",
+                "TryMcpTool",
+                "CheckMcpBindings",
+                "DiscoverMcpTools",
+                "GetMcpPolicy",
+            ] {
+                assert_eq!(
+                    permitted(
+                        &format!("/wormation.v1.CredentialService/{operation}"),
+                        &caller
+                    ),
+                    role >= Role::Editor,
+                    "{operation}"
+                );
+            }
+            for path in [
+                "/wormation.v1.VersionService/ExportAgentDraft",
+                "/wormation.v1.RunService/GetAgentPreview",
+                "/wormation.v1.RunService/DecideAgentTool",
+            ] {
+                assert_eq!(permitted(path, &caller), role >= Role::Editor);
+            }
+            for operation in ["SetAiBudget", "SetMcpPolicy"] {
+                assert_eq!(
+                    permitted(
+                        &format!("/wormation.v1.CredentialService/{operation}"),
+                        &caller
+                    ),
+                    role == Role::Admin
+                );
+            }
+        }
+        caller.api_token = Some(ApiToken {
+            id: Uuid::new_v4(),
+            scopes: [
+                Scope::Admin,
+                Scope::FlowsRead,
+                Scope::FlowsWrite,
+                Scope::CredentialsRead,
+            ]
+            .into_iter()
+            .collect(),
+        });
+        assert!(permitted(
+            "/wormation.v1.CredentialService/DiscoverMcpTools",
+            &caller
+        ));
+        for path in [
+            "/wormation.v1.CredentialService/TryMcpTool",
+            "/wormation.v1.CredentialService/SetAiBudget",
+            "/wormation.v1.CredentialService/SetMcpPolicy",
+            "/wormation.v1.RunService/DecideAgentTool",
+        ] {
+            assert!(!permitted(path, &caller));
+        }
+    }
 
     #[test]
     fn first_admin_requires_matching_loopback_origin() {

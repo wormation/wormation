@@ -171,6 +171,7 @@ message PackageCredentialBinding {
 message PackageBindings {
   string environment = 1;
   repeated PackageCredentialBinding credentials = 2;
+  map<string, string> skill_choices = 3;
 }
 message PackagePreview {
   PackageReleaseSummary summary = 1;

@@ -527,9 +527,13 @@ async fn fleet_bundle_restores_133_graphs_with_cross_batch_links_and_credential_
             .unwrap()
     };
     assert!(bundles::export_workflows(rows().await, &metadata, &registry).is_err());
-    let json = bundles::export_fleet(rows().await, &metadata, &registry).unwrap();
+    let json = bundles::export_fleet(&pool, TENANT, rows().await, &metadata, &registry)
+        .await
+        .unwrap();
     assert_eq!(
-        bundles::export_fleet(rows().await, &metadata, &registry).unwrap(),
+        bundles::export_fleet(&pool, TENANT, rows().await, &metadata, &registry)
+            .await
+            .unwrap(),
         json
     );
     let encoded: Value = serde_json::from_str(&json).unwrap();

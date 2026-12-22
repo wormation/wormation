@@ -46,6 +46,7 @@ export const topics = {
   library: { title: 'Library', slug: 'library', load: () => import('./articles/library') },
   skills: { title: 'Skills', slug: 'ai/skills', load: () => import('./articles/skills') },
   'mcp-servers': { title: 'MCP servers', slug: 'ai/mcp-servers', load: () => import('./articles/mcp-servers') },
+  'ai-usage': { title: 'AI usage', slug: 'ai/usage', load: () => import('./articles/ai-usage') },
   'skill-editor': { title: 'Edit skill', slug: 'ai/skills/edit', load: () => import('./articles/skill-editor') },
   'package-draft': { title: 'Package draft', slug: 'library/package-draft', load: () => import('./articles/package-draft') },
   tables: { title: 'Tables', slug: 'tables', load: () => import('./articles/tables') },

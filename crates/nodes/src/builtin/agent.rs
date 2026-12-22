@@ -41,13 +41,26 @@ const MAX_MESSAGE_BYTES: usize = 32 * 1024;
 const MAX_RESULT_SCHEMA_BYTES: usize = 16 * 1024;
 
 pub fn register(registry: &mut Registry, network: &HttpOptions) {
-    registry.register(Arc::new(Agent {
+    let agent = Agent {
+        native_results: false,
         http: network.authenticated_client(),
         network: network.clone(),
-    }));
+    };
+    registry.register(Arc::new(agent.clone()));
+    registry
+        .register_version(
+            2,
+            Arc::new(Agent {
+                native_results: true,
+                ..agent
+            }),
+        )
+        .expect("AI Agent v2");
 }
 
+#[derive(Clone)]
 struct Agent {
+    native_results: bool,
     http: reqwest::Client,
     network: HttpOptions,
 }
@@ -674,7 +687,13 @@ impl ItemSession<'_> {
                         system,
                         messages: &messages,
                         tools: self.definitions,
-                        schema: None,
+                        schema: self
+                            .structured
+                            .filter(|_| self.owner.native_results)
+                            .and_then(|output| {
+                                self.client
+                                    .agent_schema(&output.json_schema, self.definitions)
+                            }),
                         max_tokens,
                         temperature: None,
                     },
@@ -919,23 +938,27 @@ impl ItemSession<'_> {
                     .await
                     .map_err(execution)?;
                 if *pinned {
-                    self.checked[index]
-                        .get_or_try_init(|| async {
-                            let catalogue = discover_mcp_tools(&self.owner.network, &credential)
-                                .await
-                                .map_err(execution)?;
-                            if !catalogue.iter().any(|t| {
-                                t["name"] == *remote_tool
-                                    && t["schema"] == self.tools[index].schema
-                                    && t["description"] == self.tools[index].description
-                            }) {
-                                return Err(execution(
-                                    "MCP tool contract changed; review and refresh the binding",
-                                ));
-                            }
-                            Ok::<(), NodeError>(())
-                        })
-                        .await?;
+                    let check = || async {
+                        let catalogue = discover_mcp_tools(&self.owner.network, &credential)
+                            .await
+                            .map_err(execution)?;
+                        if !catalogue.iter().any(|t| {
+                            t["name"] == *remote_tool
+                                && t["schema"] == self.tools[index].schema
+                                && t["description"] == self.tools[index].description
+                        }) {
+                            return Err(execution(
+                                "MCP tool contract changed; review and refresh the binding",
+                            ));
+                        }
+                        Ok::<(), NodeError>(())
+                    };
+                    if self.runtime.preview().is_some() {
+                        // A server can change its definition between preview calls.
+                        check().await?;
+                    } else {
+                        self.checked[index].get_or_try_init(check).await?;
+                    }
                 }
                 let client = self.owner.mcp_client(&credential, MAX_TOOL_BYTES).await?;
                 trace["protocol"] = json!(client.peer_info().map(|p| p.protocol_version.clone()));
@@ -1076,7 +1099,7 @@ impl Agent {
         let mut config = StreamableHttpClientTransportConfig::with_uri(url.to_string())
             .reinit_on_expired_session(false)
             .max_json_response_size(limit)
-            .max_error_response_size(MAX_TOOL_BYTES)
+            .max_error_response_size(0)
             .max_sse_event_size(limit)
             .control_request_timeout(Duration::from_secs(10));
         if let Some(token) = credential.secrets.get("token") {
@@ -1136,6 +1159,7 @@ pub async fn try_mcp_tool(
     call: &Value,
 ) -> Result<Value, String> {
     let agent = Agent {
+        native_results: false,
         network: network.clone(),
         http: network.authenticated_client(),
     };
@@ -1167,6 +1191,7 @@ pub async fn inspect_mcp_server(
 ) -> Result<(Vec<Value>, String), String> {
     const LIMIT: usize = 256 * 1024;
     let agent = Agent {
+        native_results: false,
         network: network.clone(),
         http: network.authenticated_client(),
     };
@@ -1321,6 +1346,7 @@ mod tests {
             assert_eq!(tools[0]["name"], "lookup");
             assert!(!json!(tools).to_string().contains("fixture-secret"));
             let agent = Agent {
+                native_results: false,
                 http: network.authenticated_client(),
                 network,
             };

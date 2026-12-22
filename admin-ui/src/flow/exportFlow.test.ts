@@ -32,11 +32,21 @@ test('keeps the graph, pins and credential references and drops stored state', (
   expect(flow.settings?.errorFlowId).toBe('handler')
 })
 
-test('names an unnamed flow and warns about development plugins', () => {
+test.each([true, false])('an exported agent asks before calling tools (text: %s)', text => {
+  const tool = { name: 'lookup', kind: 'http', url: 'https://example.test', previewAutomatic: true }
+  const configJson = JSON.stringify({ tools: text ? JSON.stringify([tool]) : [tool] })
+  const agent = create(FlowSchema, { nodes: [{ id: 'a', type: 'ai.agent', configJson }] })
+  const copy = fromJsonString(FlowSchema, portableFlow(agent).json)
+  expect(copy.nodes[0].configJson).not.toContain('previewAutomatic')
+  expect(copy.nodes[0].configJson).toContain('lookup')
+  expect(agent.nodes[0].configJson).toBe(configJson)
+})
+
+test('names an unnamed flow and warns about development plugins', async () => {
   expect(portableFlow(create(FlowSchema)).filename).toBe('flow.json')
   vi.stubGlobal('URL', { createObjectURL: () => 'blob:', revokeObjectURL: vi.fn() })
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
-  downloadFlow(flow)
+  await downloadFlow(flow)
   expect(click).toHaveBeenCalledOnce()
   expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('development plugins'))
 })

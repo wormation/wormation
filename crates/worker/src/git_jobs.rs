@@ -128,7 +128,9 @@ async fn execute(
             .iter()
             .map(|row| (row.portable_id, row.version))
             .collect();
-        let workflows = bundles::export_workflows(rows, &metadata, &registry)?;
+        let mut workflows = bundles::export_workflows(rows, &metadata, &registry)?;
+        bundles::skills::attach(&mut *pool.acquire().await?, claim.tenant_id, &mut workflows)
+            .await?;
         let (updates, baseline) = prepare_push(config.baseline.0, &remote, workflows, &versions)?;
         let count = updates.len();
         repo.push(head.as_deref(), updates).await?;
@@ -158,17 +160,21 @@ async fn execute(
 fn decode_git_flow(bytes: &[u8]) -> Result<bundles::Workflow> {
     if let Ok(flow) = serde_json::from_slice::<bundles::Workflow>(bytes) {
         ensure!(
-            flow.definition
-                .nodes
-                .iter()
-                .all(|n| n.behavior_version.is_none()),
+            flow.skills.is_empty()
+                && flow
+                    .definition
+                    .nodes
+                    .iter()
+                    .all(|n| n.behavior_version.is_none()),
             "pinned Git flows require bundle format 3"
         );
         return Ok(flow);
     }
     let mut bundle = bundles::decode(std::str::from_utf8(bytes)?)?;
     ensure!(
-        bundle.format == 3 && bundle.variables.is_empty() && bundle.flows.len() == 1,
+        matches!(bundle.format, 3 | bundles::WITH_SKILLS)
+            && bundle.variables.is_empty()
+            && bundle.flows.len() == 1,
         "expected a single versioned Git flow"
     );
     Ok(bundle.flows.remove(0))
@@ -187,11 +193,12 @@ fn prepare_push(
         let version = versions[&key];
         let previous = baseline.get(&key);
         let remote_flow = remote.get(&key);
-        let mut bytes = if flow
-            .definition
-            .nodes
-            .iter()
-            .any(|n| n.behavior_version.is_some())
+        let mut bytes = if !flow.skills.is_empty()
+            || flow
+                .definition
+                .nodes
+                .iter()
+                .any(|n| n.behavior_version.is_some())
         {
             bundles::canonical_json(&bundles::bundle(vec![flow.clone()], BTreeMap::new()))?
         } else {
@@ -288,6 +295,8 @@ async fn apply_pull(
         digests.insert(key, item.digest);
         changes.push(item.workflow);
     }
+    let mut tx = pool.begin().await?;
+    bundles::skills::resolve(&mut tx, claim.tenant_id, claim.actor_id, &mut changes, None).await?;
     let imports = bundles::prepare_import(
         changes,
         Some(&config.environment),
@@ -295,7 +304,6 @@ async fn apply_pull(
         metadata,
         registry,
     )?;
-    let mut tx = pool.begin().await?;
     let updated = bundles::write(
         &mut tx,
         claim.tenant_id,

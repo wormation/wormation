@@ -18,6 +18,20 @@ use crate::{AppState, auth};
 
 pub struct VersionApi(pub AppState);
 
+fn require_skill_read(allowed: bool, rows: &[versions::Portable]) -> Result<(), Status> {
+    if !allowed
+        && rows
+            .iter()
+            .flat_map(|row| &row.definition.nodes)
+            .any(|node| node.kind == "ai.agent" && !node.config["skills"].is_null())
+    {
+        return Err(Status::permission_denied(
+            "exporting skills requires flow read access",
+        ));
+    }
+    Ok(())
+}
+
 fn state_owner<T>(
     req: &Request<T>,
     scope: Option<&pb::WorkflowVariableScope>,
@@ -567,11 +581,62 @@ impl VersionService for VersionApi {
         Ok(Response::new(pb::SetVariableResponse {}))
     }
 
+    async fn export_agent_draft(
+        &self,
+        req: Request<pb::ExportAgentDraftRequest>,
+    ) -> Result<Response<pb::ExportAgentDraftResponse>, Status> {
+        let tenant = auth::tenant(&req)?;
+        let draft = req
+            .get_ref()
+            .draft
+            .as_ref()
+            .ok_or_else(|| Status::invalid_argument("Provide a draft"))?;
+        let definition = super::convert::definition_from_pb(draft)?;
+        let mut settings = draft
+            .settings
+            .as_ref()
+            .map(super::convert::settings_from_pb)
+            .transpose()?
+            .unwrap_or_default();
+        settings.error_flow_id = None;
+        let row = versions::Portable {
+            id: if draft.id.is_empty() {
+                wormation_db::Uuid::new_v4()
+            } else {
+                parse_id(&draft.id)?
+            },
+            portable_id: wormation_db::Uuid::new_v4(),
+            name: draft.name.clone(),
+            definition: Json(definition),
+            settings: Json(settings),
+            version: 0,
+        };
+        let registry = self.0.tenant_nodes(tenant, None).await?;
+        let pool = &self.0.pool;
+        let metadata = credentials::list(pool, tenant).await.map_err(db_err)?;
+        let mut flows =
+            bundles::export_workflows(vec![row], &metadata, &registry).map_err(app_err)?;
+        bundles::skills::attach(
+            &mut *pool.acquire().await.map_err(database)?,
+            tenant,
+            &mut flows,
+        )
+        .await
+        .map_err(app_err)?;
+        let bundle_json = bundles::canonical_json(&bundles::bundle(flows, BTreeMap::new()))
+            .map_err(|_| Status::internal("Cannot encode draft"))?;
+        if bundle_json.len() > bundles::MAX_BYTES {
+            return Err(Status::resource_exhausted("bundle exceeds 2 MiB"));
+        }
+        Ok(Response::new(pb::ExportAgentDraftResponse { bundle_json }))
+    }
+
     async fn export_bundle(
         &self,
         req: Request<pb::ExportBundleRequest>,
     ) -> Result<Response<pb::ExportBundleResponse>, Status> {
         let tenant = auth::tenant(&req)?;
+        let can_read_skills = auth::principal(&req)?.allows(Scope::FlowsRead);
         let input = req.into_inner();
         let pool = &self.0.pool;
         if input.published_fleet {
@@ -589,9 +654,12 @@ impl VersionService for VersionApi {
             )
             .await
             .map_err(db_err)?;
+            require_skill_read(can_read_skills, &rows)?;
             let registry = self.0.tenant_nodes(tenant, None).await?;
             let metadata = credentials::list(pool, tenant).await.map_err(db_err)?;
-            let bundle_json = bundles::export_fleet(rows, &metadata, &registry).map_err(app_err)?;
+            let bundle_json = bundles::export_fleet(pool, tenant, rows, &metadata, &registry)
+                .await
+                .map_err(app_err)?;
             if bundle_json.len() > bundles::MAX_BYTES {
                 return Err(Status::resource_exhausted("fleet bundle exceeds 2 MiB"));
             }
@@ -611,9 +679,18 @@ impl VersionService for VersionApi {
         if filter.is_some_and(|ids| ids.len() != rows.len()) {
             return Err(Status::not_found("one or more flows are unavailable"));
         }
+        require_skill_read(can_read_skills, &rows)?;
         let registry = self.0.tenant_nodes(tenant, None).await?;
         let metadata = credentials::list(pool, tenant).await.map_err(db_err)?;
-        let workflows = bundles::export_workflows(rows, &metadata, &registry).map_err(app_err)?;
+        let mut workflows =
+            bundles::export_workflows(rows, &metadata, &registry).map_err(app_err)?;
+        bundles::skills::attach(
+            &mut *pool.acquire().await.map_err(database)?,
+            tenant,
+            &mut workflows,
+        )
+        .await
+        .map_err(app_err)?;
         let variables = if input.environment.is_empty() {
             BTreeMap::new()
         } else {
@@ -640,7 +717,10 @@ impl VersionService for VersionApi {
         let caller = auth::principal(&req)?;
         let tenant = caller.tenant_id;
         let input = req.get_ref();
-        let bundle = bundles::decode(&input.bundle_json).map_err(app_err)?;
+        let mut bundle = bundles::decode(&input.bundle_json).map_err(app_err)?;
+        if bundles::skills::included(&bundle.flows) {
+            auth::require_scope(&req, Scope::FlowsRead)?;
+        }
         if !bundle.variables.is_empty() {
             auth::require_scope(&req, Scope::Admin)?;
         }
@@ -664,10 +744,20 @@ impl VersionService for VersionApi {
         let metadata = credentials::list(pool, tenant).await.map_err(db_err)?;
         let registry = self.0.tenant_nodes(tenant, None).await?;
         let registry = registry.with_credential_access(caller.allows(Scope::CredentialsRead));
+        let mut tx = pool.begin().await.map_err(database)?;
+        let choices = input.skill_choices.clone().into_iter().collect();
+        bundles::skills::resolve(
+            &mut tx,
+            tenant,
+            caller.user_id,
+            &mut bundle.flows,
+            Some(&choices),
+        )
+        .await
+        .map_err(app_err)?;
         let imports =
             bundles::prepare_draft_import(bundle.flows, Some(environment), &metadata, &registry)
                 .map_err(app_err)?;
-        let mut tx = pool.begin().await.map_err(database)?;
         if !bundle.variables.is_empty() {
             bundles::write_variables(&mut tx, tenant, environment, bundle.variables)
                 .await

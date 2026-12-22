@@ -5,6 +5,7 @@ package wormation.v1;
 import "wormation/v1/flow.proto";
 
 service VersionService {
+  rpc ExportAgentDraft(ExportAgentDraftRequest) returns (ExportAgentDraftResponse);
   rpc GetRetention(GetRetentionRequest) returns (GetRetentionResponse);
   rpc UpdateRetention(UpdateRetentionRequest) returns (UpdateRetentionResponse);
   rpc ListVersions(ListVersionsRequest) returns (ListVersionsResponse);
@@ -226,10 +227,14 @@ message ExportBundleRequest {
   bool published_fleet = 3;
 }
 message ExportBundleResponse { string bundle_json = 1; }
+message ExportAgentDraftRequest { Flow draft = 1; }
+message ExportAgentDraftResponse { string bundle_json = 1; }
 
 message ImportBundleRequest {
   string bundle_json = 1;
   string environment = 2;
+  // name@revision -> create:new-name or reuse:published-revision-uuid
+  map<string, string> skill_choices = 3;
 }
 message ImportBundleResponse { repeated string flow_ids = 1; }
 

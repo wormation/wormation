@@ -404,7 +404,9 @@ impl Artifact {
         version(&self.version)?;
         draft(&self.draft)?;
         if self.format
-            != (if bundles::pinned(&self.members) {
+            != (if bundles::skills::included(&self.members) {
+                3
+            } else if bundles::pinned(&self.members) {
                 2
             } else {
                 FORMAT

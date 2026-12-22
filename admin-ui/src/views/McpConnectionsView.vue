@@ -101,7 +101,9 @@ onMounted(load)
         Refresh
       </Button>
     </header>
-    <p class="text-sm text-muted-foreground">These clients access Wormation. To manage tools your agents call, open AI → MCP servers.</p>
+    <p class="text-sm text-muted-foreground">
+      These clients access Wormation. To manage tools your agents call, open AI → MCP servers.
+    </p>
     <p
       v-if="error"
       role="alert"

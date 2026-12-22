@@ -767,7 +767,8 @@ export default {
         'Use AI Extract to read fields from text in one call. Use AI Agent with Structured when you need tools or skills. Connect AI Extract after AI Agent to have a second model read fields from its answer.',
         'Under Result, choose Structured. Add fields or use Create from example with a JSON object. Check required fields, choices and list item types. Edit as JSON preserves schemas outside the field editor’s subset.',
         'Use the declared fields in the next node even before a run. For AI Agent use $json.result.found; for AI Extract use $json.found. Choose Text for the usual text and usage output.',
-        'Turn on Repair an invalid final result to allow one additional model call when the answer does not match the schema. It uses the same limits and does not call any tools.',
+        'AI Agent v2 also sends the schema directly to supported models. Choose a model that supports the combination of tools and structured output. Both versions validate the final answer locally.',
+        'New agents enable Repair an invalid final result when you choose Structured. This allows one additional model call under the same limits, with no tools. Existing agents keep their setting.',
       ],
     },
     {

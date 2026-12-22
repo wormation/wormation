@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import { toast } from 'vue-sonner'
 
 import { errorMessage, versionClient } from '@/api/client'
+import SkillImport from '@/components/ai/SkillImport.vue'
 import EnvironmentSelect from '@/components/EnvironmentSelect.vue'
 import EnvironmentVariables from '@/components/EnvironmentVariables.vue'
 import { Button } from '@/components/ui/button'
@@ -70,6 +71,7 @@ function exportBundle() {
   })
 }
 
+const skillImport = useTemplateRef('skillImport')
 function importBundle() {
   const input = bundleFile.value
   const file = input?.files?.[0]
@@ -81,8 +83,11 @@ function importBundle() {
       return
     }
     const bundleJson = await file.text()
-    if (!await confirmTenantReferences(JSON.parse(bundleJson))) return
-    const { flowIds } = await versionClient.importBundle({ bundleJson, environment })
+    const document: unknown = JSON.parse(bundleJson)
+    if (!await confirmTenantReferences(document)) return
+    const skillChoices = await skillImport.value?.review(document)
+    if (!skillChoices) return
+    const { flowIds } = await versionClient.importBundle({ bundleJson, environment, skillChoices })
     input.value = ''
     toast.success(`Imported ${flowIds.length} inactive draft(s)`)
     await Promise.all([catalog.load(true), loadFlows()])
@@ -92,6 +97,7 @@ function importBundle() {
 
 <template>
   <div class="h-full overflow-auto">
+    <SkillImport ref="skillImport" />
     <div class="mx-auto max-w-5xl space-y-8 p-6">
       <h1 class="text-2xl font-semibold">
         Environments

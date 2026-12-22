@@ -173,7 +173,7 @@ pub async fn execution(
         "SELECT r.id::text AS id, f.name, f.id AS flow_id, r.status::text AS execution_status,
                 r.created_at AS execution_created_at
          FROM runs r JOIN flows f ON f.tenant_id = $1 AND f.id = r.flow_id
-         WHERE r.tenant_id = $1 AND r.id = $2 AND f.archive_id IS NULL
+         WHERE r.tenant_id = $1 AND r.id = $2 AND f.archive_id IS NULL AND r.agent_preview IS NULL
            AND ($3 OR f.package_name IS NULL)",
     )
     .bind(tenant)

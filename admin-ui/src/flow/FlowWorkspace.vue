@@ -55,7 +55,7 @@ import { type DebugSession, type RunView, toRecord, useRunSources } from './useR
 import { NOTE_INITIAL_WIDTH, noteSize } from './stickyNote'
 import type { ResizeParams } from '@xyflow/vue'
 import { useNodeDiagnostics } from './nodeDiagnostics'
-import { downloadFlow } from './exportFlow'
+import { downloadFlow, resetPreviewPolicy } from './exportFlow'
 import FlowRowMenu, { type RowAction } from './FlowRowMenu.vue'
 import DebugSessionBar from './DebugSessionBar.vue'
 import PinnedNodes from './PinnedNodes.vue'
@@ -917,7 +917,7 @@ async function pasteSelection() {
     return
   }
   try {
-    appendGraph(fromJsonString(FlowSchema, text))
+    appendGraph(resetPreviewPolicy(fromJsonString(FlowSchema, text)))
   } catch {
     notifyError('Could not paste nodes', { message: 'Copy a valid Wormation selection of up to 200 nodes and try again.' })
   }
@@ -2969,10 +2969,10 @@ async function openExecutionFromRoute() {
 }
 watch([() => route.query.run, () => route.query.debugExecution], openExecutionFromRoute)
 
-function exportJson() {
+async function exportJson() {
   try {
     flushNote()
-    downloadFlow(draft())
+    await downloadFlow(draft())
     if (unsaved.value) toast.success('Exported with unsaved changes')
   } catch (error) {
     notifyError('Could not export the flow', { error })

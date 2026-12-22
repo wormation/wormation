@@ -280,6 +280,23 @@ In *Add tool → MCP tool*, allow a read-only order lookup. In *AI → Skills*, 
 Save, publish, map `lookup` to the allowed tool and attach the revision before running.
 The sample deliberately leaves both the remote connection and tenant revision unbound.
 
+=== Move skills between tenants
+
+Export the flow or package to include its pinned revisions. Include any
+sub-flows used as tools in the same flow bundle. Anyone with the file can
+read the instructions and tool purposes. Draft skills, tenant skill IDs and
+automatic tool permissions stay behind.
+
+Review each skill before confirming the import. Matching revisions are reused.
+For a name conflict, select a local revision with matching aliases or choose
+a new skill name. The import publishes new skills and keeps the agent's tool
+bindings. Cancel to leave the tenant unchanged.
+
+Files with skills use flow bundle format 5, published fleet format 6 or
+package format 3. Upgrade the destination server before importing. Other
+files keep their previous formats. Git pull requires matching published
+skills in the destination. Import the skills first if a match is missing.
+
 == Preview an agent
 
 Upgrade the server and all active workers before deploying the Admin UI.
@@ -338,7 +355,15 @@ Downstream nodes can read typed fields such as `{{ $json.result.found }}`.
 The output also includes `text` and `usage`. If you leave the schema blank,
 the existing text-and-usage output is unchanged.
 
-*Repair an invalid final result* is off by default. When enabled, the node
+AI Agent v1 describes the schema in the prompt. With versioned nodes enabled,
+v2 also sends a native schema to the official OpenAI endpoint, OpenRouter
+and Anthropic (set `additionalProperties` to `false` on every object).
+Gemini and Opper receive a native schema only without tools. Other adapters
+keep the prompt-based request. Choose a model that supports the requested
+combination. A rejected request fails without retrying in a different mode.
+
+Selecting *Structured* for a new agent enables *Repair an invalid final result*.
+Existing agents keep their setting. When enabled, the node
 can ask the model to repair the result once, using a separate request with
 no tools. The call consumes the original step, token, and time budgets and
 never repeats completed tools. The repaired reply must pass the same
@@ -410,6 +435,15 @@ cost for those tokens. The `wormation_ai_tokens_total` metric counts provider-re
 A nonempty session key enables a separate bounded history of ten exchanges for that tenant,
 flow, node, and key. Use separate session keys for unrelated conversations. By default the AI
 Agent stops after ten model calls, 16,384 reported tokens, or 120 seconds per item, whichever
-limit it reaches first. An optional monthly token budget in `tenant_settings.ai_token_budget`
-blocks new model work once recorded usage reaches it; concurrent in-flight calls can still
-finish.
+limit it reaches first.
+
+== Review AI usage
+
+Editors can open *AI → Usage* for monthly input and output tokens and
+estimated USD costs, including Preview and the flow assistant. Months start
+at midnight UTC. Costs include only calls with configured prices.
+
+Administrators can select *Save budget* to set a monthly token limit or
+*Remove budget* to clear it. Zero blocks new model requests. Once recorded
+usage reaches the limit, requests already running can still finish and take
+the total above the limit.

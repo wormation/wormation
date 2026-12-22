@@ -11,7 +11,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     Chat, ChatModel, Completion, Embedding, EmbeddingModel, Error, MAX_OUTPUT_TOKENS,
-    MAX_RESPONSE_BYTES, Message, ModelPurpose, ToolCall, Usage,
+    MAX_RESPONSE_BYTES, Message, ModelPurpose, Tool, ToolCall, Usage,
 };
 
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
@@ -289,12 +289,35 @@ fn contains_secret(value: &Value, key: &str) -> bool {
     }
 }
 
-#[async_trait::async_trait]
-impl ChatModel for Client {
-    #[tracing::instrument(target = "wormation", name = "gen_ai.chat", skip_all,
-        fields(otel.kind = "client", gen_ai.operation.name = "chat", gen_ai.provider.name = ?self.provider,
-        gen_ai.usage.input_tokens = tracing::field::Empty, gen_ai.usage.output_tokens = tracing::field::Empty))]
-    async fn complete(&self, request: Chat<'_>) -> Result<Completion, Error> {
+impl Client {
+    /// Only opt in where the adapter can request this combination. Arbitrary
+    /// compatible endpoints have no common tool + structured output contract.
+    pub fn agent_schema<'a>(&self, schema: &'a Value, tools: &[Tool]) -> Option<&'a Value> {
+        fn closed(schema: &Value) -> bool {
+            match schema["type"].as_str() {
+                Some("object") => {
+                    schema["additionalProperties"] == false
+                        && schema["properties"]
+                            .as_object()
+                            .is_some_and(|p| p.values().all(closed))
+                }
+                Some("array") => closed(&schema["items"]),
+                Some(_) => true,
+                None => false,
+            }
+        }
+        match self.provider {
+            Provider::Anthropic if closed(schema) => Some(schema),
+            Provider::OpenRouter => Some(schema),
+            Provider::Compatible if self.base.as_str() == "https://api.openai.com/v1/" => {
+                Some(schema)
+            }
+            Provider::Gemini | Provider::Opper if tools.is_empty() => Some(schema),
+            _ => None,
+        }
+    }
+
+    fn chat_body(&self, request: &Chat<'_>) -> Value {
         let anthropic = self.provider == Provider::Anthropic;
         let mut messages = Vec::with_capacity(request.messages.len() + 1);
         let deepseek_schema = request
@@ -358,7 +381,18 @@ impl ChatModel for Client {
         {
             body["provider"] = json!({"require_parameters": true});
         }
-        let path = if anthropic {
+        body
+    }
+}
+
+#[async_trait::async_trait]
+impl ChatModel for Client {
+    #[tracing::instrument(target = "wormation", name = "gen_ai.chat", skip_all,
+        fields(otel.kind = "client", gen_ai.operation.name = "chat", gen_ai.provider.name = ?self.provider,
+        gen_ai.usage.input_tokens = tracing::field::Empty, gen_ai.usage.output_tokens = tracing::field::Empty))]
+    async fn complete(&self, request: Chat<'_>) -> Result<Completion, Error> {
+        let body = self.chat_body(&request);
+        let path = if self.provider == Provider::Anthropic {
             "messages"
         } else {
             "chat/completions"

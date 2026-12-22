@@ -13,7 +13,10 @@ use opentelemetry_sdk::{Resource, propagation::TraceContextPropagator, trace::Sd
 use tracing::{Instrument, Span, field};
 use tracing_opentelemetry::OpenTelemetrySpanExt;
 use tracing_subscriber::{
-    EnvFilter, Layer, filter::dynamic_filter_fn, layer::SubscriberExt, util::SubscriberInitExt,
+    EnvFilter, Layer,
+    filter::{dynamic_filter_fn, filter_fn},
+    layer::SubscriberExt,
+    util::SubscriberInitExt,
 };
 
 pub fn init(service: &'static str) -> anyhow::Result<Option<SdkTracerProvider>> {
@@ -51,9 +54,16 @@ fn subscriber(
             }))
     });
     tracing_subscriber::registry()
-        .with(tracing_subscriber::fmt::layer().with_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn".into()),
-        ))
+        .with(
+            tracing_subscriber::fmt::layer()
+                // The outbound MCP library logs peer-supplied metadata and HTTP
+                // error bodies before the adapter can redact them. The server
+                // can also run the worker in-process.
+                .with_filter(filter_fn(|meta| !meta.target().starts_with("rmcp::")))
+                .with_filter(
+                    EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn".into()),
+                ),
+        )
         .with(otel)
 }
 

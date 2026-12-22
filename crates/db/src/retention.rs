@@ -276,12 +276,11 @@ pub async fn prune(pool: &PgPool) -> Result<Option<u64>> {
             .execute(&mut *tx)
             .await?;
         }
-        deleted += sqlx::query(include_str!("expire_snapshots.sql"))
+        deleted += sqlx::query_scalar::<_, i64>(include_str!("expire_snapshots.sql"))
             .bind(BATCH_SIZE - deleted)
             .bind(stage)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected() as i64;
+            .fetch_one(&mut *tx)
+            .await?;
         if deleted == BATCH_SIZE {
             break;
         }
