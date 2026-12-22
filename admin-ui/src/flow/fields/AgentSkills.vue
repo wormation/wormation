@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useLibraryPage } from '@/composables/useLibraryPage'
 import type { AgentSkill, AgentSkillSummary } from '@/gen/wormation/v1/credential_pb'
+import { folderPath } from '../directory'
 import NodeEditorDialog from '../NodeEditorDialog.vue'
 import { record } from './agentLibrary'
 
@@ -252,6 +253,12 @@ function close() {
       >
         <strong>{{ s.name }} {{ s.latest ? `v${s.latest}` : '(draft)' }}</strong>
         <p>{{ s.description }}</p>
+        <p
+          v-if="s.folderPath.length"
+          class="text-xs text-muted-foreground"
+        >
+          {{ folderPath(s.folderPath) }}
+        </p>
       </button>
       <Button
         v-if="nextOffset"

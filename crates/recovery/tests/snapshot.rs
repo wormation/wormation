@@ -401,6 +401,19 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         .unwrap();
     let customer = linked_table(&pool, "Customer", None).await;
     let order = linked_table(&pool, "Order", Some(customer)).await;
+    // The child sorts before its parent, so restoring must not depend on row order.
+    sqlx::query(
+        "WITH child AS (INSERT INTO agent_skill_folders(tenant_id,id,parent_id,name)
+             VALUES($1,'00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002','Returns')),
+         parent AS (INSERT INTO agent_skill_folders(tenant_id,id,name)
+             VALUES($1,'00000000-0000-0000-0000-000000000002','Support'))
+         INSERT INTO agent_skills(tenant_id,name,revision,description,instructions,aliases,actor,folder_id)
+         VALUES($1,'refund',0,'Refund','Check','{}','fixture','00000000-0000-0000-0000-000000000001')",
+    )
+    .bind(TENANT)
+    .execute(&pool)
+    .await
+    .unwrap();
     let mut seed = pool.begin().await.unwrap();
     sqlx::query("UPDATE tenants SET timezone='Europe/Berlin' WHERE id=$1")
         .bind(TENANT)
@@ -516,6 +529,15 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         .bind(restored).fetch_one(&pool).await.unwrap();
     assert_ne!(id, flow);
     assert!(!enabled);
+    let path: Vec<String> = sqlx::query_scalar(
+        "SELECT f.path FROM agent_skills s JOIN agent_skill_folder_tree($1) f ON f.id=s.folder_id
+         WHERE s.tenant_id=$1 AND s.name='refund'",
+    )
+    .bind(restored)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(path, ["Support", "Returns"]);
     let dedup_restored: bool = sqlx::query_scalar(
         "SELECT EXISTS(
              SELECT 1 FROM workflow_dedup_keys
@@ -666,4 +688,84 @@ async fn table_only_snapshot_is_verified_isolated_and_fenced(pool: PgPool) {
         recovery::freeze(&pool, TENANT, actor, &[1; 32], false).await,
         Err(recovery::GateError::Busy)
     ));
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn skills_from_an_archive_without_folders_restore_unfiled(pool: PgPool) {
+    let dir = tempfile::tempdir().unwrap();
+    let owner: Uuid = sqlx::query_scalar(
+        "INSERT INTO users(tenant_id,email,password_hash,super_admin)
+         VALUES($1,'owner@example.test','unused',true) RETURNING id",
+    )
+    .bind(TENANT)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "WITH folder AS (INSERT INTO agent_skill_folders(tenant_id,name) VALUES($1,'Support') RETURNING id)
+         INSERT INTO agent_skills(tenant_id,name,revision,description,instructions,aliases,actor,folder_id)
+         SELECT $1,'refund',0,'Refund','Check','{}','fixture',id FROM folder",
+    )
+    .bind(TENANT)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let op = recovery::freeze(&pool, TENANT, owner, &[2; 32], false)
+        .await
+        .unwrap();
+    snapshot::backup(
+        pool.clone(),
+        TENANT,
+        op,
+        dir.path().to_owned(),
+        Zeroizing::new([3; 32]),
+    )
+    .await
+    .unwrap();
+
+    // Rewrite the archive as a server without skill folders would have written it.
+    let current = std::fs::read(dir.path().join(format!("{op}.wormation-backup"))).unwrap();
+    let mut rows = Vec::new();
+    let (manifest, _) = verify(&current[..], &[3; 32], |name, data| {
+        rows.push((name.to_owned(), data.to_vec()));
+        Ok(())
+    })
+    .unwrap();
+    let path = dir.path().join("older.wormation-backup");
+    let mut older =
+        wormation_recovery::Archive::create(std::fs::File::create(&path).unwrap(), &[3; 32])
+            .unwrap();
+    for (name, data) in rows {
+        match name.as_str() {
+            "agent_skill_folders" => {}
+            "agent_skills" => {
+                let mut row: serde_json::Value = serde_json::from_slice(&data).unwrap();
+                assert!(row.as_object_mut().unwrap().remove("folder_id").is_some());
+                older.row(&name, row.to_string().as_bytes()).unwrap();
+            }
+            _ => older.row(&name, &data).unwrap(),
+        }
+    }
+    let (manifest, digest) = older.finish(manifest).unwrap();
+    assert!(!manifest.entries.contains_key("agent_skill_folders"));
+
+    let mut tx = pool.begin().await.unwrap();
+    let dest = wormation_recovery::restore::Destination {
+        owner,
+        slug: "restored",
+        name: "Restored",
+        expected: &digest,
+    };
+    let restored = wormation_recovery::restore::apply(&mut tx, &path, &[3; 32], dest)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let skills: Vec<(String, Option<Uuid>)> =
+        sqlx::query_as("SELECT name,folder_id FROM agent_skills WHERE tenant_id=$1")
+            .bind(restored)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(skills, [("refund".into(), None)]);
 }

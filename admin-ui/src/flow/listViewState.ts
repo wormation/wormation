@@ -1,6 +1,6 @@
 import type { LocationQuery, LocationQueryRaw } from 'vue-router'
 
-import { FlowActivityFilter, FlowVersionView, SubflowRole, type FlowDirectoryFilters, type FlowFolder, type FlowListState } from '@/gen/wormation/v1/flow_pb'
+import { FlowActivityFilter, FlowVersionView, SubflowRole, type FlowDirectoryFilters, type FlowListState } from '@/gen/wormation/v1/flow_pb'
 
 const stateKeys = ['view', 'version', 'q', 'folder', 'subfolders', 'status', 'role', 'tag', 'untagged', 'activity', 'days', 'mode']
 
@@ -19,8 +19,8 @@ export function folderSelection(value: LocationQuery['folder'] | undefined): Fol
   return { kind: 'invalid', id: '' }
 }
 
-export function folderTrail(id: string, catalogue: ReadonlyMap<string, FlowFolder>): FlowFolder[] | undefined {
-  const trail: FlowFolder[] = []
+export function folderTrail<T extends { id: string; parentId: string }>(id: string, catalogue: ReadonlyMap<string, T>): T[] | undefined {
+  const trail: T[] = []
   const seen = new Set<string>()
   while (id) {
     const folder = catalogue.get(id)

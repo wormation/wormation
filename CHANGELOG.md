@@ -34,6 +34,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   resolve draft conflicts and see which agents use a skill. The `agent_library`
   MCP tool also supports search, history, usage and restore.
 
+- **AI → Skills** organizes skills in nested folders. Open a folder to browse
+  it, search across folders and move skills by dragging or with **Move to
+  folder**. Moving a skill changes neither its revisions nor the agents using it.
+  The `agent_library` MCP tool offers the same folder operations.
+
 - **HTTP Request** lets you map and preview each query parameter or header
   name and value independently. Whole-list expressions remain available.
 

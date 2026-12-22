@@ -1,6 +1,6 @@
 import { onBeforeUnmount, shallowRef, watch } from 'vue'
 
-type DirectoryKind = 'flow' | 'table' | 'folder'
+type DirectoryKind = 'flow' | 'table' | 'skill' | 'folder'
 
 export type DirectoryItem<Kind extends DirectoryKind = 'flow' | 'folder'> = {
   kind: Kind

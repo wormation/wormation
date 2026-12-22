@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use wormation_db::{PgPool, Uuid};
 
+pub mod folders;
 #[cfg(test)]
 mod tests;
 
@@ -19,6 +20,13 @@ pub struct Skill {
     pub version: i32,
     pub archived: bool,
     pub updated_at: chrono::DateTime<chrono::Utc>,
+    /// Only the draft has a folder. Published revisions never do.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<Uuid>,
+    /// Filled when reading the history.
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub folder_path: Vec<String>,
 }
 
 #[derive(serde::Serialize, sqlx::FromRow)]
@@ -30,6 +38,16 @@ pub struct Summary {
     pub changed: bool,
     pub flows: i32,
     pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub folder_id: Option<Uuid>,
+    pub folder_path: Vec<String>,
+}
+
+/// The default covers every folder.
+#[derive(Default, Clone, Copy)]
+pub struct Location {
+    pub folder: Option<Uuid>,
+    pub subfolders: bool,
+    pub unfiled: bool,
 }
 
 #[derive(serde::Serialize, sqlx::FromRow)]
@@ -52,7 +70,8 @@ fn page<T>(mut rows: Vec<T>) -> (Vec<T>, bool) {
 #[derive(serde::Deserialize, schemars::JsonSchema, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Request {
-    /// directory, history, usage, list (flat), get, save, publish, archive or restore.
+    /// directory, history, usage, list (flat), get, save, publish, archive, restore,
+    /// folders, save_folder, delete_folder or move.
     pub operation: String,
     pub id: String,
     pub name: String,
@@ -66,13 +85,24 @@ pub struct Request {
     pub version: Option<i32>,
     /// Tool alias to purpose for the editor. Never sent to a model.
     pub purposes: HashMap<String, String>,
+    /// Directory: list this folder. Save: place a new skill. Move: destination, omit for
+    /// Unfiled. Save_folder and delete_folder: the folder, omit to create one.
+    #[schemars(with = "Option<String>")]
+    pub folder_id: Option<Uuid>,
+    /// Save_folder: the parent, omit for the top level.
+    #[schemars(with = "Option<String>")]
+    pub parent_id: Option<Uuid>,
+    /// Directory: with folder_id, also list its subfolders.
+    pub include_subfolders: bool,
+    /// Directory: list only skills without a folder.
+    pub unfiled: bool,
 }
 
 impl Request {
     pub fn writes(&self) -> bool {
         !matches!(
             self.operation.as_str(),
-            "get" | "list" | "directory" | "history" | "usage"
+            "get" | "list" | "directory" | "history" | "usage" | "folders"
         )
     }
 }
@@ -83,19 +113,39 @@ pub(crate) fn valid_name(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
+fn optional_id(id: &str) -> Result<Option<Uuid>> {
+    if id.is_empty() {
+        return Ok(None);
+    }
+    id.parse()
+        .map(Some)
+        .map_err(|_| Error::Invalid("invalid skill ID".into()))
+}
+
 pub async fn directory(
     pool: &PgPool,
     tenant: Uuid,
     search: &str,
     archived: bool,
     offset: u32,
+    location: Location,
 ) -> Result<(Vec<Summary>, bool)> {
+    if location.unfiled && location.folder.is_some() {
+        return Err(Error::Invalid("select a folder or Unfiled".into()));
+    }
     Ok(page(
         sqlx::query_as(
-            "WITH drafts AS (
-            SELECT * FROM agent_skills WHERE tenant_id=$1 AND revision=0 AND archived=$2
-            AND (strpos(lower(name),lower($3))>0 OR strpos(lower(description),lower($3))>0)
-            ORDER BY name LIMIT 21 OFFSET $4
+            "WITH folders AS MATERIALIZED (
+            SELECT id,path,ancestors FROM agent_skill_folder_tree($1)
+        ), drafts AS (
+            SELECT s.*,coalesce(f.path,'{}') AS folder_path
+            FROM agent_skills s LEFT JOIN folders f ON f.id=s.folder_id
+            WHERE s.tenant_id=$1 AND s.revision=0 AND s.archived=$2
+            AND (strpos(lower(s.name),lower($3))>0 OR strpos(lower(s.description),lower($3))>0
+                 OR strpos(lower(array_to_string(f.path,' › ')),lower($3))>0)
+            AND ($5::uuid IS NULL OR s.folder_id=$5 OR ($6 AND $5=ANY(f.ancestors)))
+            AND (NOT $7 OR s.folder_id IS NULL)
+            ORDER BY s.name,s.id LIMIT 21 OFFSET $4
         ), counts AS (
             SELECT name,count(DISTINCT flow_id)::int AS flows FROM agent_skill_usage
             WHERE tenant_id=$1 AND name IN (SELECT name FROM drafts) GROUP BY name
@@ -103,15 +153,19 @@ pub async fn directory(
         SELECT d.id,d.name,d.description,coalesce(p.revision,0) AS latest,
         (d.description,d.instructions,d.aliases,d.purposes) IS DISTINCT FROM
         (p.description,p.instructions,p.aliases,p.purposes) AS changed,
-        coalesce(c.flows,0) AS flows,greatest(d.updated_at,p.updated_at) AS updated_at
+        coalesce(c.flows,0) AS flows,greatest(d.updated_at,p.updated_at) AS updated_at,
+        d.folder_id,d.folder_path
         FROM drafts d LEFT JOIN counts c USING(name)
         LEFT JOIN LATERAL (SELECT * FROM agent_skills WHERE tenant_id=$1 AND name=d.name
-            AND revision>0 ORDER BY revision DESC LIMIT 1) p ON true ORDER BY d.name",
+            AND revision>0 ORDER BY revision DESC LIMIT 1) p ON true ORDER BY d.name,d.id",
         )
         .bind(tenant)
         .bind(archived)
         .bind(search.trim())
         .bind(i64::from(offset))
+        .bind(location.folder)
+        .bind(location.subfolders)
+        .bind(location.unfiled)
         .fetch_all(pool)
         .await?,
     ))
@@ -124,19 +178,22 @@ pub async fn history(
     id: &str,
     offset: u32,
 ) -> Result<(Vec<Skill>, bool)> {
-    let id = if id.is_empty() {
-        None
-    } else {
-        Some(
-            id.parse::<Uuid>()
-                .map_err(|_| Error::Invalid("invalid skill ID".into()))?,
-        )
-    };
-    Ok(page(sqlx::query_as(
-        "SELECT * FROM agent_skills WHERE tenant_id=$1 AND name=CASE WHEN $2::uuid IS NULL THEN $3
+    let id = optional_id(id)?;
+    Ok(page(
+        sqlx::query_as(
+            "SELECT s.*,coalesce((SELECT path FROM agent_skill_folder_tree($1) f
+             WHERE f.id=s.folder_id),'{}') AS folder_path
+         FROM agent_skills s WHERE tenant_id=$1 AND name=CASE WHEN $2::uuid IS NULL THEN $3
          ELSE (SELECT name FROM agent_skills WHERE tenant_id=$1 AND id=$2) END
-         ORDER BY (revision=0) DESC, revision DESC LIMIT 21 OFFSET $4"
-    ).bind(tenant).bind(id).bind(name).bind(i64::from(offset)).fetch_all(pool).await?))
+         ORDER BY (revision=0) DESC, revision DESC LIMIT 21 OFFSET $4",
+        )
+        .bind(tenant)
+        .bind(id)
+        .bind(name)
+        .bind(i64::from(offset))
+        .fetch_all(pool)
+        .await?,
+    ))
 }
 
 pub async fn usage(
@@ -160,6 +217,8 @@ pub async fn usage(
 
 const CHANGED: Error =
     Error::Conflict("The draft changed. Review the saved draft before continuing.");
+
+const PLACED: Error = Error::Conflict("The skill already exists. Move it to change its folder.");
 
 pub(crate) fn validate(req: &mut Request) -> Result<()> {
     req.aliases.sort();
@@ -190,6 +249,9 @@ pub async fn save(pool: &PgPool, tenant: Uuid, actor: Uuid, mut req: Request) ->
     if let Some(version) = req.version
         && (version != 0 || !req.id.is_empty())
     {
+        if req.folder_id.is_some() {
+            return Err(PLACED);
+        }
         let id = req.id.parse::<Uuid>().map_err(|_| CHANGED)?;
         return sqlx::query_as(
             "UPDATE agent_skills d SET name=$4,description=$5,instructions=$6,aliases=$7,purposes=$8,
@@ -205,16 +267,21 @@ pub async fn save(pool: &PgPool, tenant: Uuid, actor: Uuid, mut req: Request) ->
                 } else { e.into() }
             })?.ok_or(CHANGED);
     }
+    let mut tx = pool.begin().await?;
+    folders::require(&mut tx, tenant, req.folder_id).await?;
     // Legacy callers save by name. Versioned callers must never overwrite on create.
-    sqlx::query_as(
-        "INSERT INTO agent_skills(tenant_id,name,revision,description,instructions,aliases,actor,purposes)
-         VALUES ($1,$2,0,$3,$4,$5,$6,$7) ON CONFLICT(tenant_id,name,revision) DO UPDATE SET
+    let saved = sqlx::query_as(
+        "INSERT INTO agent_skills(tenant_id,name,revision,description,instructions,aliases,actor,purposes,folder_id)
+         VALUES ($1,$2,0,$3,$4,$5,$6,$7,$9) ON CONFLICT(tenant_id,name,revision) DO UPDATE SET
          description=excluded.description,instructions=excluded.instructions,aliases=excluded.aliases,
          purposes=excluded.purposes,version=agent_skills.version+1,actor=excluded.actor,
-         updated_at=now(),archived=false WHERE $8 RETURNING *"
+         updated_at=now(),archived=false WHERE $8 AND $9::uuid IS NULL RETURNING *"
     ).bind(tenant).bind(req.name).bind(req.description).bind(req.instructions).bind(req.aliases)
         .bind(actor.to_string()).bind(purposes).bind(req.version.is_none())
-        .fetch_optional(pool).await?.ok_or(CHANGED)
+        .bind(req.folder_id).fetch_optional(&mut *tx).await?
+        .ok_or(if req.version.is_none() { PLACED } else { CHANGED })?;
+    tx.commit().await?;
+    Ok(saved)
 }
 
 pub async fn publish(
@@ -283,8 +350,20 @@ pub async fn set_archived(pool: &PgPool, tenant: Uuid, name: &str, archived: boo
 pub async fn execute(pool: &PgPool, tenant: Uuid, actor: Uuid, req: Request) -> Result<Value> {
     match req.operation.as_str() {
         "directory" => {
-            let (skills, more) =
-                directory(pool, tenant, &req.search, req.archived, req.offset).await?;
+            let location = Location {
+                folder: req.folder_id,
+                subfolders: req.include_subfolders,
+                unfiled: req.unfiled,
+            };
+            let (skills, more) = directory(
+                pool,
+                tenant,
+                &req.search,
+                req.archived,
+                req.offset,
+                location,
+            )
+            .await?;
             Ok(json!({ "skills": skills, "more": more }))
         }
         "history" => {
@@ -339,6 +418,23 @@ pub async fn execute(pool: &PgPool, tenant: Uuid, actor: Uuid, req: Request) -> 
             } else {
                 json!({"restored":count})
             })
+        }
+        "folders" => Ok(json!({ "folders": folders::list(pool, tenant).await? })),
+        "save_folder" => {
+            let name = Some(req.name.as_str()).filter(|n| !n.is_empty());
+            let folder = folders::save(pool, tenant, req.folder_id, req.parent_id, name).await?;
+            Ok(json!({ "folder": folder }))
+        }
+        "delete_folder" => {
+            let id = req
+                .folder_id
+                .ok_or_else(|| Error::Invalid("provide a folder_id".into()))?;
+            folders::delete(pool, tenant, id).await?;
+            Ok(json!({ "deleted": true }))
+        }
+        "move" => {
+            folders::move_skill(pool, tenant, &req.name, &req.id, req.folder_id).await?;
+            Ok(json!({ "moved": true }))
         }
         _ => Err(Error::Invalid("unknown skill operation".into())),
     }

@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { create, fromJsonString } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { Activity, Archive, ChevronRight, Copy, Download, Ellipsis, FolderClosed, FolderInput, FolderPlus, ListTree, Pencil, Plus, Search, Shapes, Tags, Trash2, Upload, X } from '@lucide/vue'
-import { useMediaQuery } from '@vueuse/core'
+import { Activity, Archive, Copy, Download, FolderInput, FolderPlus, ListTree, Pencil, Plus, Search, Shapes, Tags, Trash2, Upload, X } from '@lucide/vue'
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger } from 'reka-ui'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
@@ -30,6 +29,8 @@ import { downloadFlow, resetPreviewPolicy } from '@/flow/exportFlow'
 import FlowRowMenu, { type RowAction } from '@/flow/FlowRowMenu.vue'
 import FlowSubflowRows from '@/flow/FlowSubflowRows.vue'
 import FolderPicker from '@/flow/FolderPicker.vue'
+import FolderRow from '@/flow/FolderRow.vue'
+import FolderTrail from '@/flow/FolderTrail.vue'
 import SavedFlowViews from '@/flow/SavedFlowViews.vue'
 import TagPicker from '@/flow/TagPicker.vue'
 import { folderPath, type SubflowPage } from '@/flow/directory'
@@ -65,7 +66,6 @@ const refreshNumber = ref(0)
 const catalogueReady = ref(false)
 const heading = ref<HTMLElement>()
 const directory = ref<HTMLElement>()
-const wide = useMediaQuery('(min-width: 48rem)')
 const expandedFlows = reactive(new Set<string>())
 const pages = ref(new Map<string, SubflowPage>())
 let branchRequest = new AbortController()
@@ -255,8 +255,6 @@ const ancestors = computed(() => {
   if (selection.value.kind === 'root') return []
   return [{ id: '', name: 'Flows' }, ...(trail.value?.slice(0, -1) ?? [])]
 })
-const overflow = computed(() => ancestors.value.length > (wide.value ? 4 : 1) ? ancestors.value.slice(0, -1) : [])
-const visibleParents = computed(() => ancestors.value.slice(overflow.value.length))
 
 function folderQuery(id: string) {
   return { view: 'folders', folder: id || undefined, subfolders: id ? route.query.subfolders : undefined }
@@ -264,12 +262,6 @@ function folderQuery(id: string) {
 
 function folderHref(id: string) {
   return router.resolve({ name: 'flows', query: { ...route.query, ...folderQuery(id) } }).href
-}
-
-function followFolder(event: MouseEvent, id: string) {
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-  event.preventDefault()
-  void setQuery(folderQuery(id))
 }
 
 watch(folderValue, (_, previous) => {
@@ -972,75 +964,24 @@ registerQuickActions('Flow list actions', [
       </Button>
     </div>
     <div class="sticky top-0 z-10 mb-1 flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 border-b bg-background pb-1 text-sm">
-      <nav
+      <FolderTrail
         v-if="view === 'folders' && locationReady"
-        aria-label="Flow folders"
-        class="flex min-w-0 max-w-full items-center gap-1"
+        label="Flow folders"
+        :ancestors="ancestors"
+        :current="locationName"
+        :href="folderHref"
+        :hovered="hoveredFolder"
+        @follow="(id) => setQuery(folderQuery(id))"
+        @hover="(event, id) => hoverFolder(event, id, false)"
+        @leave="leaveFolder"
+        @drop="dropOnFolder"
       >
-        <DropdownMenuRoot
-          v-if="overflow.length"
-          :modal="false"
-        >
-          <DropdownMenuTrigger as-child>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Show parent folders"
-            >
-              <Ellipsis />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuPortal>
-            <DropdownMenuContent
-              align="start"
-              :side-offset="4"
-              class="z-50 max-h-(--reka-dropdown-menu-content-available-height) min-w-40 max-w-72 overflow-y-auto rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-md"
-            >
-              <DropdownMenuItem
-                v-for="parent in overflow"
-                :key="parent.id"
-                as-child
-              >
-                <a
-                  :href="folderHref(parent.id)"
-                  class="block rounded-sm px-2 py-1.5 wrap-anywhere outline-none data-highlighted:bg-accent"
-                  @click="followFolder($event, parent.id)"
-                >{{ parent.name }}</a>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenuPortal>
-        </DropdownMenuRoot>
-        <ChevronRight
-          v-if="overflow.length"
-          class="size-4 shrink-0 text-muted-foreground"
-        />
-        <template
-          v-for="parent in visibleParents"
-          :key="parent.id"
-        >
-          <a
-            :href="folderHref(parent.id)"
-            :title="parent.name"
-            :data-drop-active="hoveredFolder === parent.id"
-            class="truncate rounded-sm px-1.5 py-1 font-medium text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[drop-active=true]:bg-primary/15 data-[drop-active=true]:ring-2 data-[drop-active=true]:ring-primary"
-            @click="followFolder($event, parent.id)"
-            @dragover="hoverFolder($event, parent.id, false)"
-            @dragleave="leaveFolder($event, parent.id)"
-            @drop="dropOnFolder($event, parent.id)"
-          >{{ parent.name }}</a>
-          <ChevronRight class="size-4 shrink-0 text-muted-foreground" />
-        </template>
-        <span
-          aria-current="page"
-          :title="locationName"
-          class="truncate px-1 font-semibold"
-        >{{ locationName }}</span>
         <FlowRowMenu
           v-if="currentFolder && auth.editor"
           :label="`Actions for folder ${currentFolder.name}`"
           :actions="folderActions(currentFolder)"
         />
-      </nav>
+      </FolderTrail>
       <p
         role="status"
         class="ms-auto tabular-nums text-muted-foreground"
@@ -1124,50 +1065,33 @@ registerQuickActions('Flow list actions', [
         </TableRow>
       </TableHeader>
       <TableBody>
-        <TableRow
+        <FolderRow
           v-for="folder in children"
           :key="`folder:${folder.id}`"
-          class="bg-muted/35 data-[drop-active=true]:bg-primary/15 data-[drop-active=true]:outline data-[drop-active=true]:-outline-offset-1 data-[drop-active=true]:outline-primary"
-          :data-drop-active="hoveredFolder === folder.id"
+          :folder="folder"
+          :href="folderHref(folder.id)"
+          :colspan="5"
+          :drop-active="hoveredFolder === folder.id"
+          :draggable="auth.editor"
+          :drag-enabled="!movingItem && !loading"
+          @follow="setQuery(folderQuery(folder.id))"
+          @dragstart="startDrag($event, { kind: 'folder', id: folder.id, name: folder.name, parentId: folder.parentId })"
+          @dragend="endDrag"
           @dragover="hoverFolder($event, folder.id, false)"
           @dragleave="leaveFolder($event, folder.id)"
           @drop="dropOnFolder($event, folder.id)"
         >
-          <TableCell v-if="auth.editor" />
-          <TableCell :colspan="5">
-            <div class="flex items-center gap-2">
-              <FlowDragHandle
-                v-if="auth.editor"
-                :label="`Drag folder ${folder.name}`"
-                :enabled="!movingItem && !loading"
-                @dragstart="startDrag($event, { kind: 'folder', id: folder.id, name: folder.name, parentId: folder.parentId })"
-                @dragend="endDrag"
-              />
-              <a
-                :href="folderHref(folder.id)"
-                :data-folder-id="folder.id"
-                :title="folder.name"
-                class="inline-flex items-center gap-1.5 rounded-sm py-1 font-semibold hover:text-primary-text hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                @click="followFolder($event, folder.id)"
-              >
-                <FolderClosed class="size-4 text-muted-foreground" />
-                <span class="max-w-72 truncate 2xl:max-w-lg">{{ folder.name }}</span>
-                <ChevronRight class="size-3.5 text-muted-foreground" />
-              </a>
-              <small
-                v-if="!folder.hasContents"
-                class="text-muted-foreground"
-              >Empty folder</small>
-            </div>
-          </TableCell>
-          <TableCell class="text-right">
+          <template #leading>
+            <TableCell v-if="auth.editor" />
+          </template>
+          <template #actions>
             <FlowRowMenu
               v-if="auth.editor"
               :label="`Actions for folder ${folder.name}`"
               :actions="folderActions(folder)"
             />
-          </TableCell>
-        </TableRow>
+          </template>
+        </FolderRow>
         <template
           v-for="flow in flows"
           :key="flow.id"

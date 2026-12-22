@@ -4304,7 +4304,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Manage AI Agent skills. Use directory (search, archived), history (name or revision id) or usage (name); page with offset. List returns individual revisions; get by id. Save with name, description, instructions, aliases and optional purposes; use version 0 to create or send the loaded draft id and version to save or publish. Archive or restore by name. Writes require flows:write."
+        description = "Manage AI Agent skills. Use directory (search, archived), history (name or revision id) or usage (name); page with offset. List returns individual revisions; get by id. Save with name, description, instructions, aliases and optional purposes; use version 0 to create or send the loaded draft id and version to save or publish. Archive or restore by name. Organize skills with folders, save_folder (folder_id to edit, parent_id, name), delete_folder (empty folders only) and move (name or id, folder_id; omit it for Unfiled). Directory accepts folder_id with include_subfolders, or unfiled; save accepts folder_id for a new skill. Moving a skill never changes its revisions or pins. Writes require flows:write."
     )]
     async fn agent_library(
         &self,

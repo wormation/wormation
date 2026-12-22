@@ -53,7 +53,23 @@ fn skill(s: library::Skill) -> pb::AgentSkill {
         version: s.version,
         archived: s.archived,
         updated_at: s.updated_at.to_rfc3339(),
+        folder_id: s.folder_id.map(|id| id.to_string()).unwrap_or_default(),
+        folder_path: s.folder_path,
     }
+}
+
+fn skill_folder(f: library::folders::Folder) -> pb::AgentSkillFolder {
+    pb::AgentSkillFolder {
+        id: f.id.to_string(),
+        parent_id: f.parent_id.map(|id| id.to_string()).unwrap_or_default(),
+        name: f.name,
+        path: f.path,
+        has_contents: f.has_contents,
+    }
+}
+
+fn optional_id(id: &str) -> Result<Option<Uuid>, Status> {
+    (!id.is_empty()).then(|| parse_id(id)).transpose()
 }
 
 enum Schema {
@@ -264,10 +280,21 @@ impl CredentialService for CredentialApi {
     ) -> Result<Response<pb::ListAgentSkillsResponse>, Status> {
         let (tenant, _) = skill_access(&req, false)?;
         let q = req.into_inner();
-        let (rows, more) =
-            library::directory(&self.state.pool, tenant, &q.search, q.archived, q.offset)
-                .await
-                .map_err(app_err)?;
+        let location = library::Location {
+            folder: optional_id(&q.folder_id)?,
+            subfolders: q.include_subfolders,
+            unfiled: q.unfiled,
+        };
+        let (rows, more) = library::directory(
+            &self.state.pool,
+            tenant,
+            &q.search,
+            q.archived,
+            q.offset,
+            location,
+        )
+        .await
+        .map_err(app_err)?;
         let skills = rows
             .into_iter()
             .map(|s| pb::AgentSkillSummary {
@@ -278,6 +305,8 @@ impl CredentialService for CredentialApi {
                 changed: s.changed,
                 flows: s.flows,
                 updated_at: s.updated_at.to_rfc3339(),
+                folder_id: s.folder_id.map(|id| id.to_string()).unwrap_or_default(),
+                folder_path: s.folder_path,
             })
             .collect();
         Ok(Response::new(pb::ListAgentSkillsResponse { skills, more }))
@@ -327,8 +356,9 @@ impl CredentialService for CredentialApi {
         req: Request<pb::SaveAgentSkillRequest>,
     ) -> Result<Response<pb::SaveAgentSkillResponse>, Status> {
         let (tenant, actor) = skill_access(&req, true)?;
+        let req = req.into_inner();
+        let folder_id = optional_id(&req.folder_id)?;
         let d = req
-            .into_inner()
             .draft
             .filter(|d| d.revision == 0)
             .ok_or_else(|| Status::invalid_argument("expected a skill draft"))?;
@@ -344,6 +374,7 @@ impl CredentialService for CredentialApi {
                 aliases: d.aliases,
                 purposes: d.purposes,
                 version: Some(d.version),
+                folder_id,
                 ..Default::default()
             },
         )
@@ -397,11 +428,78 @@ impl CredentialService for CredentialApi {
         Ok(Response::new(pb::RestoreAgentSkillResponse {}))
     }
 
+    async fn move_agent_skill(
+        &self,
+        req: Request<pb::MoveAgentSkillRequest>,
+    ) -> Result<Response<pb::MoveAgentSkillResponse>, Status> {
+        let (tenant, _) = skill_access(&req, true)?;
+        let q = req.get_ref();
+        let id = parse_id(&q.id)?.to_string();
+        let folder = optional_id(&q.folder_id)?;
+        library::folders::move_skill(&self.state.pool, tenant, "", &id, folder)
+            .await
+            .map_err(app_err)?;
+        Ok(Response::new(pb::MoveAgentSkillResponse {}))
+    }
+
+    async fn list_agent_skill_folders(
+        &self,
+        req: Request<pb::ListAgentSkillFoldersRequest>,
+    ) -> Result<Response<pb::ListAgentSkillFoldersResponse>, Status> {
+        let (tenant, _) = skill_access(&req, false)?;
+        let folders = library::folders::list(&self.state.pool, tenant)
+            .await
+            .map_err(app_err)?;
+        Ok(Response::new(pb::ListAgentSkillFoldersResponse {
+            folders: folders.into_iter().map(skill_folder).collect(),
+        }))
+    }
+
+    async fn save_agent_skill_folder(
+        &self,
+        req: Request<pb::SaveAgentSkillFolderRequest>,
+    ) -> Result<Response<pb::SaveAgentSkillFolderResponse>, Status> {
+        let (tenant, _) = skill_access(&req, true)?;
+        let q = req.get_ref();
+        let folder = library::folders::save(
+            &self.state.pool,
+            tenant,
+            optional_id(&q.id)?,
+            optional_id(&q.parent_id)?,
+            (!q.keep_name).then_some(q.name.as_str()),
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::SaveAgentSkillFolderResponse {
+            folder: Some(skill_folder(folder)),
+        }))
+    }
+
+    async fn delete_agent_skill_folder(
+        &self,
+        req: Request<pb::DeleteAgentSkillFolderRequest>,
+    ) -> Result<Response<pb::DeleteAgentSkillFolderResponse>, Status> {
+        let (tenant, _) = skill_access(&req, true)?;
+        library::folders::delete(&self.state.pool, tenant, parse_id(&req.get_ref().id)?)
+            .await
+            .map_err(app_err)?;
+        Ok(Response::new(pb::DeleteAgentSkillFolderResponse {}))
+    }
+
     async fn agent_library(
         &self,
         req: Request<pb::AgentLibraryRequest>,
     ) -> Result<Response<pb::AgentLibraryResponse>, Status> {
         let input = req.get_ref();
+        // This request has no folder fields, so a move would silently unfile the skill.
+        if matches!(
+            input.operation.as_str(),
+            "save_folder" | "delete_folder" | "move"
+        ) {
+            return Err(Status::invalid_argument(
+                "use the dedicated skill folder methods",
+            ));
+        }
         let command = wormation_app::agent_library::Request {
             operation: input.operation.clone(),
             name: input.name.clone(),

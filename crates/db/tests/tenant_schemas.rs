@@ -256,3 +256,108 @@ async fn avoids_existing_schema_names_and_identifier_truncation(pool: PgPool) {
         assert!(schemas.insert(schema));
     }
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs Postgres (just test-db)"]
+async fn skill_folders_reach_existing_and_new_tenants(pool: PgPool) {
+    let create = |slug: &'static str| {
+        sqlx::query_scalar::<_, Uuid>(
+            "INSERT INTO tenants (slug, name) VALUES ($1, $1) RETURNING id",
+        )
+        .bind(slug)
+        .fetch_one(&pool)
+    };
+    let skills = |tenant: Uuid| {
+        sqlx::query_scalar::<_, serde_json::Value>(
+            "SELECT jsonb_agg(to_jsonb(s) - 'folder_id' ORDER BY revision)
+             FROM agent_skills s WHERE tenant_id = $1",
+        )
+        .bind(tenant)
+        .fetch_one(&pool)
+    };
+    MIGRATOR.run_to(20261222060000, &pool).await.unwrap();
+    let old = create("old").await.unwrap();
+    sqlx::query(
+        "INSERT INTO agent_skills (tenant_id, name, revision, description, instructions, aliases, actor)
+         SELECT $1, 'refund', r, 'Refund', 'Check', '{}', 'fixture' FROM generate_series(0, 2) r",
+    )
+    .bind(old)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let before = skills(old).await.unwrap();
+
+    MIGRATOR.run(&pool).await.unwrap();
+    assert_eq!(skills(old).await.unwrap(), before);
+    let filed: i64 = sqlx::query_scalar("SELECT count(folder_id) FROM agent_skills")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(filed, 0);
+
+    let new = create("new").await.unwrap();
+    let owner: Uuid = sqlx::query_scalar(
+        "INSERT INTO users (tenant_id, email, password_hash, super_admin)
+         VALUES ($1, 'owner@example.test', 'unused', true) RETURNING id",
+    )
+    .bind(new)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let mut shapes = Vec::new();
+    for tenant in [old, new] {
+        let folder: Uuid = sqlx::query_scalar(
+            "INSERT INTO agent_skill_folders (tenant_id, name) VALUES ($1, 'Support') RETURNING id",
+        )
+        .bind(tenant)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        // Constraints and triggers of both partitions, without generated names.
+        // Provisioning adds a check that only repeats the partition bound.
+        let shape: Vec<String> = sqlx::query_scalar(
+            "WITH part AS (
+                 SELECT DISTINCT tableoid AS id FROM agent_skill_folders WHERE tenant_id = $1
+             )
+             SELECT regexp_replace(pg_get_constraintdef(c.oid), 'tenant_[a-z0-9_]+\\.', '', 'g')
+             FROM pg_constraint c JOIN part ON c.conrelid = part.id WHERE c.contype <> 'n'
+                 AND pg_get_constraintdef(c.oid) NOT LIKE 'CHECK ((tenant_id = %'
+             UNION ALL
+             SELECT t.tgfoid::regproc::text || t.tgtype || t.tgenabled::text
+             FROM pg_trigger t JOIN part ON t.tgrelid = part.id
+             ORDER BY 1",
+        )
+        .bind(tenant)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert!(shape.iter().any(|s| s.contains("check_recovery_gate")));
+        shapes.push(shape);
+
+        let published = sqlx::query(
+            "INSERT INTO agent_skills (tenant_id, name, revision, description, instructions, aliases, actor, folder_id)
+             VALUES ($1, 'filed', 1, '', '', '{}', 'fixture', $2)",
+        )
+        .bind(tenant)
+        .bind(folder)
+        .execute(&pool)
+        .await
+        .unwrap_err();
+        assert!(published.as_database_error().unwrap().is_check_violation());
+
+        wormation_db::recovery::freeze(&pool, tenant, owner, &[2; 32], false)
+            .await
+            .unwrap();
+        let frozen =
+            sqlx::query("UPDATE agent_skill_folders SET name = 'Blocked' WHERE tenant_id = $1")
+                .bind(tenant)
+                .execute(&pool)
+                .await
+                .unwrap_err();
+        assert_eq!(
+            frozen.as_database_error().unwrap().code().as_deref(),
+            Some("55P03")
+        );
+    }
+    assert_eq!(shapes[0], shapes[1]);
+}

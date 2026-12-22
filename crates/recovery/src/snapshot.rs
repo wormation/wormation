@@ -146,6 +146,7 @@ pub const TABLES: &[&str] = &[
     "trigger_registrations",
     "git_sync_config",
     "mcp_workflow_endpoints",
+    "agent_skill_folders",
     "agent_skills",
     "assistant_settings",
     "runs",

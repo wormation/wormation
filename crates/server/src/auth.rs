@@ -312,9 +312,13 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         "/wormation.v1.CredentialService/AgentLibrary"
         | "/wormation.v1.CredentialService/ListAgentSkills"
         | "/wormation.v1.CredentialService/GetAgentSkillHistory"
+        | "/wormation.v1.CredentialService/ListAgentSkillFolders"
         | "/wormation.v1.CredentialService/GetAgentSkillUsage" => scoped(Scope::FlowsRead),
         "/wormation.v1.CredentialService/SaveAgentSkill"
         | "/wormation.v1.CredentialService/PublishAgentSkill"
+        | "/wormation.v1.CredentialService/MoveAgentSkill"
+        | "/wormation.v1.CredentialService/SaveAgentSkillFolder"
+        | "/wormation.v1.CredentialService/DeleteAgentSkillFolder"
         | "/wormation.v1.CredentialService/ArchiveAgentSkill"
         | "/wormation.v1.CredentialService/RestoreAgentSkill" => {
             scoped(Scope::FlowsRead) && scoped(Scope::FlowsWrite)
@@ -590,6 +594,7 @@ mod tests {
             for operation in [
                 "ListAgentSkills",
                 "GetAgentSkillHistory",
+                "ListAgentSkillFolders",
                 "GetAgentSkillUsage",
             ] {
                 assert!(permitted(
@@ -600,6 +605,9 @@ mod tests {
             for operation in [
                 "SaveAgentSkill",
                 "PublishAgentSkill",
+                "MoveAgentSkill",
+                "SaveAgentSkillFolder",
+                "DeleteAgentSkillFolder",
                 "ArchiveAgentSkill",
                 "RestoreAgentSkill",
                 "GetAiUsage",

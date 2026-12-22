@@ -17,10 +17,12 @@ import SkillDiff from './SkillDiff.vue'
 import SkillMarkdown from './SkillMarkdown.vue'
 import { skillText } from './skillText'
 
-const props = defineProps<{ id: string }>()
+const props = defineProps<{ id: string; folder?: string }>()
 const emit = defineEmits<{ created: [id: string]; published: [skill: AgentSkill] }>()
 const confirm = useConfirm()
 const saved = ref(create(AgentSkillSchema))
+/** Folder of the saved skill, or the one a new skill is created in. */
+const folderId = ref(props.folder ?? '')
 const name = ref('')
 const description = ref('')
 const instructions = ref('')
@@ -62,7 +64,7 @@ const title = computed(() => {
   if (!ready.value && props.id !== 'new') return error.value ? 'Skill unavailable' : 'Loading skill…'
   return name.value.trim() || (saved.value.id ? 'Untitled skill' : 'New skill')
 })
-defineExpose({ canLeave, title, dirty })
+defineExpose({ canLeave, title, dirty, folderId })
 useEventListener(window, 'beforeunload', event => {
   if (dirty.value) event.preventDefault()
 })
@@ -83,6 +85,7 @@ async function load() {
     const current = history.items.value[0]
     if (!current || current.revision !== 0) throw new Error('Skill draft unavailable.')
     saved.value = current
+    folderId.value = current.folderId
     fill(current)
     from.value = latest.value?.id ?? ''
     to.value = current.id
@@ -115,7 +118,14 @@ function resolve(current: AgentSkill, keep: boolean) {
 }
 
 async function save() {
-  const { draft } = await api.saveAgentSkill({ draft: { ...data.value, id: saved.value.id, version: saved.value.version } })
+  const { id, version } = saved.value
+  const { draft } = await api.saveAgentSkill({
+    draft: { ...data.value, id, version }, folderId: id ? '' : folderId.value,
+  }).catch((e: unknown) => {
+    if (id || !folderId.value || !(e instanceof ConnectError) || e.code !== Code.NotFound) throw e
+    folderId.value = ''
+    throw new Error('The folder is no longer available. Save again to create the skill without a folder.', { cause: e })
+  })
   if (!draft) throw new Error('Missing saved draft.')
   const created = !saved.value.id
   saved.value = draft

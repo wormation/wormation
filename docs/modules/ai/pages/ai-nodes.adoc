@@ -282,8 +282,19 @@ available to reproduce the client checks.
 
 === Reusable skills
 
-In *AI → Skills*, search by name or description and select a skill name to
-open it. Select *Skills* above the editor to return to the filtered list.
+In *AI → Skills*, select a folder to see its subfolders and skills, or a skill
+name to open it. The breadcrumb above the editor leads back to the folder and
+the filtered list. *Flat list* shows every skill with its folder.
+Search matches names, descriptions and folder paths. It covers all folders from
+the top level, or the open folder and its subfolders. *Archived* works the same way.
+
+Folders only organize the list. Moving a skill keeps its name, revisions and
+pins, and does not conflict with someone editing its draft. Skill names stay
+unique across the tenant. Drag skills and folders, or use *Move to folder* and
+*Edit folder* in the row menus. Only empty folders can be deleted. Archived
+skills keep their folder and count as contents. Imported skills start unfiled,
+and exported files contain no folders. A tenant backup includes them.
+
 Use the row menu to archive a skill. Select *Archived* to find a retired
 skill and choose *Restore* from its menu.
 
@@ -319,6 +330,14 @@ version on subsequent saves and on `publish` with the skill name. Reload history
 after publishing. Use `archive` and `restore` by name. Older clients can still
 `list` individual revisions, `get` by ID and save by name without conflict checks.
 Reading requires flow read access; changes also require flow write access.
+
+Use `folders` to list folders with their paths. `save_folder` creates a folder
+from `name` and an optional `parent_id`. Add `folder_id` to edit one: without
+`name` it keeps its name, and without `parent_id` it moves to the top level.
+`delete_folder` removes an empty folder by `folder_id`. `move` places a skill,
+given by `name` or `id`, in `folder_id`; omit it to unfile the skill.
+`directory` accepts `folder_id` with `include_subfolders`, or `unfiled`.
+`save` accepts `folder_id` only when it creates a skill.
 
 Up to eight revisions share one reserved `load_skill` slot out of the 16 allowed tools.
 The model sees the catalogue first; a load returns the selected instructions and bindings

@@ -22,8 +22,8 @@ const search = defineModel<string>({ required: true })
 const directory = useTemplateRef('directory')
 const heading = useTemplateRef('heading')
 function focusRow(id?: string) {
-  const links = directory.value?.querySelectorAll<HTMLAnchorElement>('a[data-resource-id]')
-  const link = Array.from(links ?? []).find(el => el.dataset.resourceId === id)
+  const links = directory.value?.querySelectorAll<HTMLAnchorElement>('a[data-resource-id], a[data-folder-id]')
+  const link = Array.from(links ?? []).find(el => id && (el.dataset.resourceId ?? el.dataset.folderId) === id)
   const target = link ?? heading.value
   target?.focus()
 }
@@ -77,6 +77,7 @@ defineExpose({ focusRow })
         Reload list
       </Button>
     </div>
+    <slot name="location" />
     <Table
       :aria-label="title"
       :aria-busy="pending"

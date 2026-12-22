@@ -7,6 +7,8 @@ import { credentialClient as api } from '@/api/client'
 import { UserSchema } from '@/gen/wormation/v1/auth_pb'
 import {
   GetAgentSkillHistoryResponseSchema,
+  GetAgentSkillUsageResponseSchema,
+  ListAgentSkillFoldersResponseSchema,
   ListAgentSkillsResponseSchema,
   ListCredentialsResponseSchema,
   ListCredentialFlowsResponseSchema,
@@ -18,7 +20,8 @@ import SkillView from './SkillView.vue'
 
 vi.mock('@/api/client', () => ({
   credentialClient: {
-    listAgentSkills: vi.fn(), getAgentSkillHistory: vi.fn(), listCredentials: vi.fn(),
+    listAgentSkills: vi.fn(), listAgentSkillFolders: vi.fn(), moveAgentSkill: vi.fn(),
+    saveAgentSkill: vi.fn(), getAgentSkillUsage: vi.fn(), getAgentSkillHistory: vi.fn(), listCredentials: vi.fn(),
     listCredentialFlows: vi.fn(), discoverMcpTools: vi.fn(),
   },
   errorMessage: () => 'Could not load list',
@@ -37,6 +40,7 @@ beforeEach(() => {
     credentials: [server, { id: 'other', name: 'Private credential', type: 'openAiApi' }],
   }))
   vi.mocked(api.listAgentSkills).mockResolvedValue(create(ListAgentSkillsResponseSchema))
+  vi.mocked(api.listAgentSkillFolders).mockResolvedValue(create(ListAgentSkillFoldersResponseSchema))
 })
 
 async function open(path: string, role = 'editor') {
@@ -85,7 +89,7 @@ it('keeps the name, icon and restore menu for archived skills', async () => {
   expect(view.text()).toContain('Unpublished changes')
   await view.get('[aria-label="Actions for skill second"]').trigger('keydown', { key: 'Enter' })
   await flushPromises()
-  expect(document.querySelector('[role=menuitem]')?.textContent).toContain('Restore')
+  expect(Array.from(document.querySelectorAll('[role=menuitem]'), el => el.textContent?.trim())).toEqual(['Move to folder', 'Restore'])
 })
 
 it('offers a safe list link for unavailable skills', async () => {
@@ -154,4 +158,89 @@ it('rejects unavailable and non-MCP server IDs before discovery', async () => {
   await router.push('/ai/mcp-servers?server=missing')
   expect(view.get('[role=alert] a').attributes('href')).toBe('/ai/mcp-servers')
   expect(api.discoverMcpTools).not.toHaveBeenCalled()
+})
+
+const support = '12345678-0000-0000-0000-000000000001'
+const returns = '12345678-0000-0000-0000-000000000002'
+function seedFolders() {
+  vi.mocked(api.listAgentSkillFolders).mockResolvedValue(create(ListAgentSkillFoldersResponseSchema, {
+    folders: [
+      { id: support, name: 'Support', path: ['Support'], hasContents: true },
+      { id: returns, parentId: support, name: 'Returns', path: ['Support', 'Returns'], hasContents: true },
+    ],
+  }))
+  vi.mocked(api.listAgentSkills).mockImplementation(async ({ folderId, unfiled, includeSubfolders }) => {
+    const skills = [
+      { id: 'refund', name: 'refund', folderId: returns, folderPath: ['Support', 'Returns'] },
+      { id: 'greeting', name: 'greeting' },
+    ].filter(s => (!unfiled || !s.folderId)
+      && (!folderId || s.folderId === folderId || (includeSubfolders && s.folderId === returns)))
+    return create(ListAgentSkillsResponseSchema, { skills })
+  })
+}
+const last = () => vi.mocked(api.listAgentSkills).mock.lastCall?.[0]
+
+it('browses one folder level and widens the request only while filtering', async () => {
+  seedFolders()
+  const { view, router } = await open('/ai/skills')
+  expect(view.findAll('tbody a').map(a => a.text())).toEqual(['Support', 'greeting'])
+  expect(last()).toMatchObject({ unfiled: true, folderId: '' })
+  await view.get(`[data-folder-id="${support}"]`).trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.query.folder).toBe(support)
+  expect(view.findAll('tbody a').map(a => a.text())).toEqual(['Returns'])
+  expect(last()).toMatchObject({ unfiled: false, folderId: support, includeSubfolders: false })
+  await view.get('input[type=search]').setValue('ref')
+  await flushPromises()
+  expect(last()).toMatchObject({ folderId: support, includeSubfolders: true })
+  expect(view.text()).toContain('Support › Returns')
+  await view.findAll('input[type=checkbox]')[0].trigger('change')
+  await flushPromises()
+  expect(last()).toMatchObject({ includeSubfolders: false })
+  expect(view.get('[role=status]').text()).toContain('No matching')
+  router.back()
+  await flushPromises()
+  expect(view.get('input[type=search]').element).toHaveProperty('value', '')
+  await router.push('/ai/skills?view=flat')
+  await flushPromises()
+  expect(view.findAll('tbody a').map(a => a.text())).toEqual(['refund', 'greeting'])
+  expect(view.text()).toContain('Unfiled')
+})
+
+it('never lists the root for an unknown folder', async () => {
+  seedFolders()
+  const { view } = await open('/ai/skills?folder=12345678-0000-0000-0000-00000000dead')
+  expect(view.get('[role=alert]').text()).toContain('Folder unavailable')
+  expect(view.findAll('tbody a')).toHaveLength(0)
+  expect(view.text()).not.toContain('New skill')
+  await view.get('[role=alert] button').trigger('click')
+  await flushPromises()
+  expect(view.findAll('tbody a').map(a => a.text())).toEqual(['Support', 'greeting'])
+})
+
+it('drops the folders of the previous tenant', async () => {
+  seedFolders()
+  const { view, auth, router } = await open(`/ai/skills?folder=${support}&q=ref`)
+  vi.mocked(api.listAgentSkillFolders).mockResolvedValue(create(ListAgentSkillFoldersResponseSchema))
+  vi.mocked(api.listAgentSkills).mockResolvedValue(create(ListAgentSkillsResponseSchema))
+  auth.user = create(UserSchema, { id: 'user', tenantId: 'other', role: 'editor' })
+  await flushPromises()
+  expect(view.text()).not.toMatch(/Support|refund/)
+  expect(router.currentRoute.value.fullPath).toBe('/ai/skills')
+  expect(last()).toMatchObject({ search: '', folderId: '', unfiled: true })
+})
+
+it('links the folder of a skill and restores the search it was opened from', async () => {
+  seedFolders()
+  vi.mocked(api.getAgentSkillUsage).mockResolvedValue(create(GetAgentSkillUsageResponseSchema))
+  vi.mocked(api.getAgentSkillHistory).mockResolvedValue(create(GetAgentSkillHistoryResponseSchema, {
+    skills: [{ id: 'refund', name: 'refund', folderId: returns }],
+  }))
+  const { view } = await open(`/ai/skills/refund?folder=${support}&q=ref`)
+  const links = view.findAll('nav[aria-label="Skills breadcrumbs"] a').map(a => a.attributes('href'))
+  // Narrow screens keep only the closest folder. The menu holds the others.
+  expect(links).toEqual(['/ai/skills', `/ai/skills?folder=${returns}`])
+  await view.get('[aria-label="Show parent folders"]').trigger('keydown', { key: 'Enter' })
+  await flushPromises()
+  expect(document.querySelector('[role=menuitem]')?.getAttribute('href')).toBe(`/ai/skills?q=ref&folder=${support}`)
 })

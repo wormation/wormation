@@ -83,6 +83,12 @@ async fn portable_skill_choices_are_atomic_across_tenants(pool: wormation_db::Pg
         agent_library::publish(&pool, source, actor, "support", &draft.id.to_string(), None)
             .await
             .unwrap();
+    let folder = agent_library::folders::save(&pool, source, None, None, Some("Private shelf"))
+        .await
+        .unwrap();
+    agent_library::folders::move_skill(&pool, source, "support", "", Some(folder.id))
+        .await
+        .unwrap();
     let mut bundle = super::decode(include_str!(
         "../../../../examples/agent-skills/order-support.json"
     ))
@@ -98,6 +104,7 @@ async fn portable_skill_choices_are_atomic_across_tenants(pool: wormation_db::Pg
     .unwrap();
     let wire = super::canonical_json(&super::bundle(bundle.flows, Default::default())).unwrap();
     assert!(!wire.contains(&published.id.to_string()) && !wire.contains(&source.to_string()));
+    assert!(!wire.contains(&folder.id.to_string()) && !wire.contains("Private shelf"));
     let mut decoded = super::decode(&wire).unwrap();
     assert_eq!(decoded.format, super::WITH_SKILLS);
     decoded.format = 1;

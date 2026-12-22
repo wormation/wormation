@@ -1203,6 +1203,62 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         .unwrap();
     assert_eq!(directory["skills"][0]["latest"], 1);
     assert_eq!(directory["skills"][0]["changed"], false);
+    let folder = json!({"operation":"save_folder","name":"Tickets"});
+    assert!(
+        reader_client
+            .call_tool(tool("agent_library", folder.clone()))
+            .await
+            .is_err()
+    );
+    let folder = writer_client
+        .call_tool(tool("agent_library", folder))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap()["folder"]["id"]
+        .clone();
+    writer_client
+        .call_tool(tool(
+            "agent_library",
+            json!({"operation":"move","name":"support","folder_id":folder}),
+        ))
+        .await
+        .unwrap();
+    let filed = writer_client
+        .call_tool(tool(
+            "agent_library",
+            json!({"operation":"directory","folder_id":folder}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(filed["skills"][0]["folder_path"], json!(["Tickets"]));
+    let folders = writer_client
+        .call_tool(tool("agent_library", json!({"operation":"folders"})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(folders["folders"][0]["has_contents"], true);
+    let delete = json!({"operation":"delete_folder","folder_id":folder});
+    assert!(
+        writer_client
+            .call_tool(tool("agent_library", delete.clone()))
+            .await
+            .is_err()
+    );
+    writer_client
+        .call_tool(tool(
+            "agent_library",
+            json!({"operation":"move","name":"support"}),
+        ))
+        .await
+        .unwrap();
+    writer_client
+        .call_tool(tool("agent_library", delete))
+        .await
+        .unwrap();
     let denied = writer_client
         .call_tool(tool("create_environment", json!({"name":"qa"})))
         .await
