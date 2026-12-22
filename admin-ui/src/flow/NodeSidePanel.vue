@@ -199,9 +199,14 @@ provide(expressionInputPage, computed(() => {
 }))
 provide(expressionNodes, computed(() => props.upstreamNodes))
 const mapping = inject(mappingContext, undefined)
-const resultFields = computed<DataField[]>(() => (mapping?.value.resultFields ?? []).map(({ path, type }) => ({
-  label: path[path.length - 1], path: `$json${path.map(fieldSegment).join('')}`, type, depth: path.length - 1,
-})))
+// The mapping context changes with every edit. Keep the same array while the fields
+// are equal, because expression editors close their suggestions when it is replaced.
+const resultFields = computed<DataField[]>((previous) => {
+  const next = (mapping?.value.resultFields ?? []).map(({ path, type }) => ({
+    label: path[path.length - 1], path: `$json${path.map(fieldSegment).join('')}`, type, depth: path.length - 1,
+  }))
+  return previous && JSON.stringify(previous) === JSON.stringify(next) ? previous : next
+})
 provide(expressionRunFields, computed(() => [...props.triggerFields, ...resultFields.value]))
 const mappingPaneId = useId()
 const mappingHeading = useTemplateRef<HTMLHeadingElement>('mappingHeading')

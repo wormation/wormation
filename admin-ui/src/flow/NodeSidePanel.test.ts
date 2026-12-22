@@ -1,10 +1,12 @@
 import { create } from '@bufbuild/protobuf'
 import { EditorView } from '@codemirror/view'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { defineComponent, inject, nextTick, ref, watch } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import { NodeTypeSchema } from '@/gen/wormation/v1/flow_pb'
 import { NodeRunStateSchema } from '@/gen/wormation/v1/run_pb'
+import { expressionRunFields } from './dataMapping'
+import { mappingContext } from './fields/mapping'
 import NodeSidePanel from './NodeSidePanel.vue'
 import RunDataPanel from './RunDataPanel.vue'
 
@@ -119,4 +121,37 @@ it('keeps pinned input loaded while the draft changes', async () => {
   expect(data.props('localSources')).toBe(loaded)
   await wrapper.setProps({ inputs: pinned('second') })
   expect(data.props('localSources')).not.toBe(loaded)
+})
+
+it('replaces the suggested fields only when they differ, not on every edit', async () => {
+  const replaced = vi.fn()
+  const context = (type: string) => ({
+    flowId: 'flow', tables: [], unconfiguredOutputs: [], unconfiguredInternal: [], mappedKeys: new Set<string>(),
+    resultFields: [{ path: ['decision', 'answer'], type }],
+  })
+  const mapping = ref(context('boolean'))
+  mount(NodeSidePanel, {
+    props: {
+      nodeId: 'original', config: {}, maxWidth: 850,
+      inputs: [], outputs: [], inputSources: [], inputTriggers: [], upstreamNodes: [], triggerFields: [],
+    },
+    global: {
+      provide: { [mappingContext as symbol]: mapping },
+      stubs: {
+        NodeConfigPanel: defineComponent({
+          setup() {
+            const fields = inject(expressionRunFields)
+            watch(() => fields?.value, value => replaced(value?.map(field => field.type)))
+            return () => null
+          },
+        }),
+      },
+    },
+  })
+  mapping.value = context('boolean')
+  await nextTick()
+  expect(replaced).not.toHaveBeenCalled()
+  mapping.value = context('string')
+  await nextTick()
+  expect(replaced).toHaveBeenCalledExactlyOnceWith(['string'])
 })
