@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "variables": {},
+  "flows": [{
+    "key": "94dae699-215c-4a43-92cb-4e9571986616",
+    "name": "63 · AI Yes/No — filter spam",
+    "credentials": [{"type":"openAiApi","name":"Decision fixture"}],
+    "settings": {"tags":["node-smoke-test"]},
+    "definition": {
+      "nodes": [
+        {"id":"start","type":"trigger.start","position":{"x":0,"y":0},"config":{}},
+        {"id":"filter","type":"ai.yesNo","position":{"x":300,"y":0},"config":{
+          "credential":"rustmation:credential:0","model":"fixture-decision",
+          "input":"Win a free holiday! Click here now.","question":"Is this spam?"
+        }},
+        {"id":"spam","name":"Review spam","type":"core.noop","position":{"x":600,"y":-80},"config":{}},
+        {"id":"inbox","name":"Keep in inbox","type":"core.noop","position":{"x":600,"y":80},"config":{}}
+      ],
+      "edges":[{"from":"start","to":"filter"},{"from":"filter","from_port":"true","to":"spam"},{"from":"filter","from_port":"false","to":"inbox"}]
+    }
+  }]
+}

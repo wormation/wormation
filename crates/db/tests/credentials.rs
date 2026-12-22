@@ -361,11 +361,32 @@ async fn ai_model_jobs_preserve_purpose_and_tenant_scope(pool: PgPool) {
             None,
             Some(ModelPurpose::Chat),
             Some(ModelPurpose::Embedding),
+            Some(ModelPurpose::Decision),
         ] {
             let id = Uuid::new_v4();
             credential_jobs::models(&pool, address, id, purpose)
                 .await
                 .unwrap();
+            let legacy: Option<bool> = sqlx::query_scalar(
+                "SELECT model_list_embeddings FROM credential_jobs WHERE tenant_id=$1 AND id=$2",
+            )
+            .bind(tenant)
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(
+                legacy,
+                match purpose {
+                    Some(ModelPurpose::Chat) => Some(false),
+                    Some(ModelPurpose::Embedding) => Some(true),
+                    _ => None,
+                }
+            );
+            if legacy.is_some() {
+                sqlx::query("UPDATE credential_jobs SET model_list_purpose=NULL WHERE tenant_id=$1 AND id=$2")
+                    .bind(tenant).bind(id).execute(&pool).await.unwrap();
+            }
             let job = credential_jobs::claim(&pool).await.unwrap().unwrap();
             assert_eq!(job.id, id);
             assert_eq!(job.tenant_id, address.tenant);

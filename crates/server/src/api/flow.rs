@@ -1149,7 +1149,11 @@ impl FlowService for FlowApi {
             .map_err(|_| Status::resource_exhausted("too many node port requests"))?;
         let ports = tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            if input.behavior_version.is_some() || input.r#type == "core.internal_table" {
+            // The decision editor needs ports before the credential, model and
+            // questions are complete. InspectNodeConfigs still reports those errors.
+            if (input.behavior_version.is_some() || input.r#type == "core.internal_table")
+                && !matches!(input.r#type.as_str(), "ai.yesNo" | "ai.decide")
+            {
                 node.check_config(&config)
                     .map_err(Status::invalid_argument)?;
             }

@@ -16,6 +16,7 @@ use crate::{
 
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const MAX_MODELS: usize = 200;
+pub(crate) mod decision;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Provider {
@@ -34,6 +35,8 @@ pub struct Client {
     key: Option<Zeroizing<String>>,
     default_model: Option<String>,
     rates: Option<(f64, f64)>,
+    decision_rate: Option<f64>,
+    decision_api: Option<decision::Api>,
 }
 
 impl Client {
@@ -93,10 +96,12 @@ impl Client {
             provider
         };
         Ok(Self {
+            decision_api: decision::Api::for_endpoint(&credential.kind, &base),
             http,
             provider,
             base,
             key,
+            decision_rate: rate(credential, "inputPricePerMillion"),
             default_model: credential
                 .public
                 .get("model")
@@ -122,6 +127,9 @@ impl Client {
     }
 
     pub async fn models(&self, purpose: Option<ModelPurpose>) -> Result<Vec<String>, Error> {
+        if purpose == Some(ModelPurpose::Decision) {
+            return self.decision_models().await;
+        }
         let path = match (self.provider, purpose) {
             // Opper applies the bearer key's allowlist in every view. Ask for
             // provider-specific IDs even when the default view is curated.
@@ -158,7 +166,13 @@ impl Client {
 
     fn request(&self, method: Method, path: &str) -> Result<RequestBuilder, Error> {
         let url = self.base.join(path).map_err(|_| Error::Endpoint)?;
-        if url.origin() != self.base.origin() || !url.path().starts_with(self.base.path()) {
+        let evaluation = self.provider == Provider::Opper
+            && method == Method::GET
+            && url.path() == "/v3/models"
+            && path.starts_with("/v3/models?type=evaluation&");
+        if url.origin() != self.base.origin()
+            || !(evaluation || url.path().starts_with(self.base.path()))
+        {
             return Err(Error::Endpoint);
         }
         let mut request = self
@@ -183,6 +197,15 @@ impl Client {
 
     async fn send(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value, Error> {
         let body = body.map(|body| serde_json::to_vec(&body).expect("JSON value serializes"));
+        self.send_bytes(method, path, body).await
+    }
+
+    async fn send_bytes(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+    ) -> Result<Value, Error> {
         if body
             .as_ref()
             .is_some_and(|body| body.len() > MAX_REQUEST_BYTES)
@@ -230,6 +253,9 @@ impl Client {
                 return Err(Error::ResponseSize);
             }
             buffer.extend_from_slice(&bytes);
+        }
+        if matches!(path, "decisions" | "systemone") {
+            decision::check_keys(&buffer)?;
         }
         let value: Value =
             serde_json::from_slice(&buffer).map_err(|_| Error::Response("invalid JSON"))?;

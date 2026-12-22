@@ -104,11 +104,22 @@ createServer(async (request, response) => {
     return response.writeHead(404).end()
   }
   if (request.url === '/mcp/unauthorized') return response.writeHead(401).end('private-response')
-  if (request.method === 'POST' && ['/mcp', '/mcp/empty', '/v1/chat/completions'].includes(request.url)) {
+  if (request.url === '/v1/models') return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({data:[{id:'fixture-decision'}]}))
+  if (request.method === 'POST' && ['/mcp', '/mcp/empty', '/v1/chat/completions', '/v1/decisions'].includes(request.url)) {
     let raw = ''
     for await (const chunk of request) raw += chunk
     const body = JSON.parse(raw)
     const send = value => response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(value))
+    if (request.url === '/v1/decisions') {
+      if (body.model !== 'fixture-decision' || !body.questions?.length) return response.writeHead(422).end()
+      const answers = body.questions.map(({ name, type, choices }) => {
+        if (type === 'predicate') return { name, type, probability: body.input.includes('holiday') ? 0.95 : 0.05 }
+        if (type === 'score') return { name, type, score: 0.7 }
+        const choice = choices.find(o => o.value === 'billing')?.value ?? choices[0].value
+        return { name, type, choice, probabilities: choices.map(o => ({value:o.value, probability:o.value === choice ? 0.9 : 0.1})) }
+      })
+      return send({ model: 'fixture-resolved', answers, usage: { input_tokens: 12, output_tokens: 0 } })
+    }
     if (request.url.startsWith('/mcp')) {
       const result = { resultType: 'complete', ttlMs: 0, cacheScope: 'private' }
       if (body.method === 'server/discover') {

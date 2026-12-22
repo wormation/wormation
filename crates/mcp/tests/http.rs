@@ -1640,6 +1640,8 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         "ai.chat",
         "ai.extract",
         "ai.classify",
+        "ai.yesNo",
+        "ai.decide",
         "ai.agent",
         "ai.embed",
     ] {

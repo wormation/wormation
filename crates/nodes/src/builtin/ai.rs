@@ -372,7 +372,7 @@ fn provider(error: wormation_ai::Error) -> NodeError {
     NodeError::Execution(error.to_string())
 }
 
-fn record_error(
+pub(super) fn record_error(
     ctx: &NodeContext<'_>,
     errors: &mut Vec<crate::ItemError>,
     index: usize,

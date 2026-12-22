@@ -4727,7 +4727,10 @@ impl Mcp {
             can_read_credentials,
         );
         if let Some(config) = config {
-            if matches!(kind, "core.internal_table" | "core.loop") {
+            if matches!(
+                kind,
+                "core.internal_table" | "core.loop" | "ai.decide" | "ai.yesNo"
+            ) {
                 node.check_config(config)
                     .map_err(|error| ErrorData::invalid_params(error, None))?;
             }

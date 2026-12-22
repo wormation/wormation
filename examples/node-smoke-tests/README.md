@@ -2,6 +2,16 @@
 
 Import these flow bundles using **Flows → Import JSON** or **Environments → Flow bundles → Import bundle**.
 
+## Decision models
+
+Start `E2E_FIXTURE_PORT=18382 node admin-ui/e2e/fixture.mjs` at the repository root. Create an OpenAI-compatible
+credential named `Decision fixture` with base URL `http://127.0.0.1:18382/v1` and
+dummy key `fixture-only`. Run the worker on the same host with loopback access.
+Import [63 · Filter spam](63-ai-yes-no.json) and [64 · Route a ticket](64-ai-decide.json).
+Run both with no input. The first selects Review spam. The second selects Billing;
+raise the minimum to 0.95 to reach the approval instead. Set the approver to your
+account or wait for expiry. Stop the fixture and remove the test flows and credential.
+
 ## Code
 
 With Code installed and versioned writes enabled, import [62 · Validate a bookmark ID](fixtures/62-code-bookmark.json).

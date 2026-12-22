@@ -72,6 +72,8 @@ details = {
         'Strings in that array stay literal. Select *Plain* above the list to restore the saved rows.'
     ),
     'ai.classify': 'Each configured category adds an output; unmatched items go to other.',
+    'ai.yesNo': 'Routes to `true` or `false`. Enable `uncertain` for declined or low-probability answers.',
+    'ai.decide': 'Use `main`, or route by one predicate or choice. Choice ports start at `0` in option order. Enable `uncertain` for declined, missing-probability or low-probability answers.',
     'ai.extract': 'Supply an object schema and check the returned fields. See xref:tutorials:extract.adoc[] for a failure check.',
     'trigger.webhook': 'Behavior v2 splits a JSON array body into ordered items. Read each order with `$json.body.id`, or enable *Use raw data* and read `$json.id`. Legacy and v1 nodes keep one request item. See xref:nodes:triggers.adoc#_webhook[authentication and response limits] and xref:tutorials:echo.adoc[].',
     'trigger.kafka': 'Behavior v2 splits a JSON array in `payload` into one item per element, keeping the record metadata. Legacy and v1 nodes keep one item per record.',

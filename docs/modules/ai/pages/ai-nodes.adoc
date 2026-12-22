@@ -40,6 +40,46 @@ Boolean `additionalProperties`. Unsupported schema keywords are rejected instead
 ignored. A provider and model must support structured JSON responses to use AI Extract.
 For AI Agent tools, choose a model and upstream route that support function calling.
 
+== Route items with decision models
+
+Use *AI Yes/No* for a single question such as “Is this message spam?”.
+Use *AI Decide* for up to 32 questions about the same input in one request per item.
+*AI Classify* asks a chat model for a category. *AI Extract* reads fields into a JSON schema.
+
+. Select an OpenAI-compatible, Opper AI or OpenRouter credential and choose *Find models*
+  or enter a decision model ID. For TypeSafe, use `https://api.typesafe.ai/v1` as the
+  OpenAI-compatible base URL. Custom model lists can include unrelated models.
+  The credential's chat default never applies.
+. Set *Input* to only the text you want to send, for example `{{ $json.subject }}`.
+  The default sends the whole item. Instructions and descriptions can include expressions.
+. In AI Decide give each question a unique name starting with a letter, using up to
+  64 letters, digits or underscores. Use literal option values and level labels.
+  The *Output field* replaces an existing field of the same name and keeps the remaining input.
+. Leave *Route by* empty to send everything to `main`, or pick a Yes/No or Choice question.
+  Only the selected question controls routing. For example, route by `team` and use
+  `{{ $json.decision.team.answer }}` in the next node.
+
+* *Yes/No*: `probability` always means yes. At 0.5 or above, `answer` is true.
+  AI Yes/No writes directly to `decision.answer`. With *uncertain* enabled and the
+  default minimum of 0.8, probabilities up to 0.2 go to `false` and 0.8 or above go
+  to `true`. Everything in between goes to `uncertain`.
+* *Choice*: supply 2–50 options. Each option has its own output when routing.
+  The threshold uses the chosen option's probability, even when `confidence` differs.
+  A missing probability goes to `uncertain` when enabled.
+* *Score*: order 2–10 levels from lowest to highest. `answer` is the weighted score
+  starting at zero. With a full probability distribution, `level` gives the most
+  likely label, preferring the lower one on ties. Use Switch to route scores.
+
+A declined question has `type: refusal` and a null answer. A routed refusal goes
+to `uncertain` when enabled and otherwise raises an item error. Other answers remain
+available for unrouted refusals. An invalid or truncated reply fails the item.
+A retry repeats the entire node. Up to four calls run concurrently. The tenant
+budget is checked before execution. OpenRouter's reported cost takes precedence;
+otherwise the credential's input price applies to every model using that credential.
+
+WARNING: Probabilities do not guarantee correctness. Input text can influence the
+answer. Require an independent check or human approval before consequential actions.
+
 == Connect directly to Gemini, DeepSeek, or Mistral
 
 Create an *OpenAI-compatible API* credential with the provider's API key and

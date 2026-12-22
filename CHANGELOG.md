@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **AI Yes/No and AI Decide** route items by probability with an optional
+  uncertain output. Ask yes/no, choice and score questions in one request
+  using OpenAI, Opper AI, OpenRouter or TypeSafe decision models.
 - **AI → Usage** shows monthly tokens and estimated costs. Administrators
   can set or remove a tenant token budget.
 - Flow bundles and packages include pinned skill revisions. Review the

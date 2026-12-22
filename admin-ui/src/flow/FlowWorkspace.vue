@@ -56,6 +56,7 @@ import { NOTE_INITIAL_WIDTH, noteSize } from './stickyNote'
 import type { ResizeParams } from '@xyflow/vue'
 import { useNodeDiagnostics } from './nodeDiagnostics'
 import { downloadFlow, resetPreviewPolicy } from './exportFlow'
+import { remapDecision } from './fields/decisions'
 import FlowRowMenu, { type RowAction } from './FlowRowMenu.vue'
 import DebugSessionBar from './DebugSessionBar.vue'
 import PinnedNodes from './PinnedNodes.vue'
@@ -404,7 +405,7 @@ watch(() => nodes.value.flatMap((node) =>
       request.outputs = outputs
       setRuntimePorts(id, outputs)
     }).catch((error: unknown) => {
-      if (!abort.signal.aborted) notifyError('Could not load plugin ports', { error })
+      if (!abort.signal.aborted) notifyError('Could not load node ports', { error })
     })
   }
 })
@@ -1616,6 +1617,21 @@ async function updateConfig(config: Config) {
     || sqlTransition && (edges.value.some(e => e.source === id && !proposed.includes(port(e.sourceHandle)))
       || Object.keys(parseConfig(data.pinData || '{}')).some(key => !proposed.includes(key)))
   if (hasRuntimePorts(type) && !inspect) {
+    if (type?.type === 'ai.decide' || type?.type === 'ai.yesNo') {
+      const remap = remapDecision(data.config, config)
+      edges.value = edges.value.flatMap(edge => {
+        if (edge.source !== id) return [edge]
+        const sourceHandle = remap(port(edge.sourceHandle))
+        return sourceHandle === undefined ? [] : [{ ...edge, sourceHandle }]
+      })
+      if (data.pinData) {
+        const pins = Object.entries(parseConfig(data.pinData)).flatMap(([key, value]) => {
+          const target = remap(key)
+          return target === undefined ? [] : [[target, value]]
+        })
+        data.pinData = pins.length ? JSON.stringify(Object.fromEntries(pins)) : ''
+      }
+    }
     nodes.value = nodes.value.map((node) => node.id === id && node.data
       ? { ...node, data: { ...node.data, config } } : node)
     return

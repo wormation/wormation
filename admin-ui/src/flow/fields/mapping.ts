@@ -4,6 +4,7 @@ import { InternalColumnKind, type InternalColumn } from '@/gen/wormation/v1/tabl
 import type { Config } from '../schema'
 import { fieldSegment } from '../dataMapping'
 import { resultFields } from './resultSchema'
+import { questions } from './decisions'
 import type { Flow } from '@/gen/wormation/v1/flow_pb'
 
 export type Field = { path: string[]; type: string; displayName?: string; conversion?: string; required?: boolean; generated?: boolean; hasDefault?: boolean; nullable?: boolean }
@@ -30,6 +31,25 @@ export function mappingNeighbors(
   const downstream = new Set(edges.filter(e => e.source === selected && (!e.sourceHandle || e.sourceHandle === 'main')).map(e => e.target))
   for (const { id, data } of nodes) {
     const { type, config } = data
+    if ((type === 'ai.decide' || type === 'ai.yesNo') && inputs.some(e => e.source === id && e.sourceHandle !== 'error')) {
+      const root = String(config.outputField ?? 'decision')
+      const rows = type === 'ai.yesNo' ? [{ name: '', type: 'predicate' }] : questions(config) ?? []
+      for (const q of rows) {
+        const path = q.name ? [root, q.name] : [root]
+        const add = (name: string, type: string) => {
+          const field = { path: [...path, name], type }
+          declared.set(key(field.path), field)
+        }
+        add('type', 'string')
+        add('answer', q.type === 'predicate' ? 'boolean' : q.type === 'choice' ? 'string' : 'number')
+        if (q.type === 'predicate') add('probability', 'number')
+        else {
+          add('confidence', 'number')
+          add('probabilities', 'object')
+          if (q.type === 'score') add('level', 'string')
+        }
+      }
+    }
     if (upstream.has(id)) {
       for (const field of resultFields(type, config.outputSchema)) declared.set(key(field.path), field)
     }

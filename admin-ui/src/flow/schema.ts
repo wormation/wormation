@@ -1,6 +1,7 @@
 // Node metadata helpers: config form schema, ports and labels.
 import { type NodeSettings, type NodeType, OnError } from '@/gen/wormation/v1/flow_pb'
 import type { WorkflowOperator } from './fields/operators'
+import { routedValues } from './fields/decisions'
 
 export const MAIN = 'main'
 export const ERROR = 'error'
@@ -27,6 +28,7 @@ export type FieldType =
   | 'packageEntry'
   | 'subflowMapping'
   | 'aiModel'
+  | 'questions'
   | 'hidden'
   | 'databaseTarget'
   | 'databaseSelect'
@@ -52,7 +54,8 @@ export type Field = {
   required?: boolean
   description?: string
   placeholder?: string
-  widget?: 'timezone' | 'checkbox' | 'agentTools' | 'agentSkills' | 'agentLimits' | 'agentLimit' | 'agentResult' | 'agentRepair' | 'extractResult'
+  purpose?: 'decision'
+  widget?: 'timezone' | 'checkbox' | 'agentTools' | 'agentSkills' | 'agentLimits' | 'agentLimit' | 'agentResult' | 'agentRepair' | 'extractResult' | 'decisionRoute' | 'decisionUncertain' | 'decisionMinimum' | 'decisionField'
   httpCredentials?: string[]
   clearable?: boolean
   expression?: boolean
@@ -296,6 +299,7 @@ export function bypassPort(type: NodeType | undefined, config: Config, runtimePo
 export function portLabel(port: string, config: Config): string {
   if (port === MAIN) return ''
   if (/^\d+$/.test(port)) {
+    if (config.routeBy) return routedValues(config)[Number(port)] || `Option ${Number(port) + 1}`
     const cfg = config as RoutingConfig
     const rule = (cfg.rules ?? cfg.categories)?.[Number(port)]
     return rule?.name || `Rule ${Number(port) + 1}`

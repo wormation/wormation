@@ -109,6 +109,16 @@ documents. See xref:ai:ai-nodes.adoc[] for provider options and setup.
 |Route an item by meaning, such as assigning a support category.
 |Configurable category names and descriptions; one output per category plus `other` for unrecognized results.
 
+|*AI Decide* +
+`ai.decide`
+|Evaluate a ticket with several questions in one request.
+|Mix Yes/No, Choice and Score questions. Route by one Yes/No or Choice answer and optionally separate uncertain items.
+
+|*AI Yes/No* +
+`ai.yesNo`
+|Branch on one question about an item.
+|Returns a boolean and the probability of Yes. Optionally route uncertain or declined answers to a third output.
+
 |*AI Extract* +
 `ai.extract`
 |Turn unstructured text into typed fields.

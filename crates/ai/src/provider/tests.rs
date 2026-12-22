@@ -14,6 +14,7 @@ use wormation_credentials::descriptor;
 
 use super::*;
 
+mod decisions;
 mod direct;
 
 #[test]

@@ -21,6 +21,11 @@
   },
   {
     "category": "AI",
+    "icon": "scale",
+    "kind": "ai.decide"
+  },
+  {
+    "category": "AI",
     "icon": "files",
     "kind": "ai.documentChunks"
   },
@@ -38,6 +43,11 @@
     "category": "AI",
     "icon": "database-search",
     "kind": "ai.vectorStore"
+  },
+  {
+    "category": "AI",
+    "icon": "circle-help",
+    "kind": "ai.yesNo"
   },
   {
     "category": "Data",

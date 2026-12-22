@@ -9,6 +9,7 @@ mod compute_metrics;
 mod conditional;
 mod conversation;
 mod data_ops;
+mod decision;
 mod document_chunks;
 mod document_transform;
 mod faker;
@@ -134,6 +135,7 @@ pub fn register(registry: &mut Registry, options: &BuiltinOptions) {
         options.binary_store.clone(),
     )));
     ai::register(registry, &options.http);
+    decision::register(registry, &options.http);
     agent::register(registry, &options.http);
     registry.register(Arc::new(screen_text::ScreenText));
     if options.enable_vector_store {

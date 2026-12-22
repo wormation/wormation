@@ -154,6 +154,18 @@ export default {
       ],
     },
     {
+      title: 'Route items with AI Yes/No or AI Decide',
+      id: 'decision-models',
+      steps: [
+        'Use AI Yes/No for one question and AI Decide for up to 32 questions in one request per item. AI Classify uses a chat model for a category; AI Extract returns fields from a schema.',
+        'Choose an OpenAI-compatible, Opper AI or OpenRouter credential. For TypeSafe use https://api.typesafe.ai/v1. Find models or enter an exact decision model ID. Input defaults to the whole item.',
+        'Name each question. Add 2–50 options for Choice or 2–10 levels from low to high for Score. Route by a Yes/No or Choice question. Use Switch on a score or its most probable level when available.',
+        'Read $json.decision.answer for AI Yes/No or $json.decision.team.answer for a question named team. The output field replaces any previous value. Yes starts at 0.5. With uncertain enabled at 0.8, Yes needs 0.8 or more and No needs 0.2 or less.',
+        'For Choice the minimum applies to the selected option’s probability. Low or missing probabilities and declined answers use uncertain. Without that output, a declined routed answer fails the item. An unrouted refusal has a null answer.',
+        'Probabilities are estimates. Input text can influence answers, so check important actions with a rule or approval. Retries repeat all items. The input price applies across models unless OpenRouter reports the cost.',
+      ],
+    },
+    {
       title: 'Use Gemini, DeepSeek, or Mistral directly',
       id: 'direct-ai-providers',
       steps: [

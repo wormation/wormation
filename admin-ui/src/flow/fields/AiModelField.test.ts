@@ -17,10 +17,13 @@ test('model discovery follows the editor purpose and keeps manual entry availabl
   const begin = vi.mocked(credentialClient.beginModelList)
   begin.mockResolvedValueOnce({ $typeName: 'wormation.v1.BeginModelListResponse', jobId: 'chat' })
   begin.mockResolvedValueOnce({ $typeName: 'wormation.v1.BeginModelListResponse', jobId: 'embed' })
+  begin.mockResolvedValueOnce({ $typeName: 'wormation.v1.BeginModelListResponse', jobId: 'decision' })
   vi.mocked(credentialClient.watchCredentialJob).mockImplementation(async function* ({ jobId }) {
     const job = jobId === 'chat'
       ? { status: 'succeeded', models: ['aws/chat', 'dynamic/support', 'aws/chat', 'azure:eu/chat'] }
-      : { status: 'failed', error: 'Catalogue unavailable' }
+      : jobId === 'decision'
+        ? { status: 'succeeded', models: ['gpt-6-luna'] }
+        : { status: 'failed', error: 'Catalogue unavailable' }
     yield create(WatchCredentialJobResponseSchema, { job })
   })
 
@@ -46,6 +49,14 @@ test('model discovery follows the editor purpose and keeps manual entry availabl
   expect(field.text()).toContain('Catalogue unavailable')
   await field.get('input').setValue('vendor/embed-v1')
   expect(field.emitted('update:modelValue')).toEqual([['vendor/embed-v1']])
+  await field.setProps({ purpose: ModelListPurpose.DECISION })
+  await field.get('button').trigger('click')
+  await flushPromises()
+  expect(begin.mock.calls[2]?.[0]).toEqual({ id: 'gateway-id', purpose: ModelListPurpose.DECISION })
+  expect(field.text()).toContain('unfiltered list')
+  expect(field.getComponent(SearchableSelect).props('options')).toEqual([
+    { value: 'gpt-6-luna', label: 'gpt-6-luna' },
+  ])
   field.unmount()
 })
 

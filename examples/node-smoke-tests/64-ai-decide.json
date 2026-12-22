@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "variables": {},
+  "flows": [{
+    "key": "82a218dc-298c-41d0-aad1-823581bb0cbc",
+    "name": "64 · AI Decide — route a ticket",
+    "credentials": [{"type":"openAiApi","name":"Decision fixture"}],
+    "settings": {"tags":["node-smoke-test"]},
+    "definition": {
+      "nodes": [
+        {"id":"start","type":"trigger.start","position":{"x":0,"y":0},"config":{}},
+        {"id":"decide","type":"ai.decide","position":{"x":300,"y":0},"config":{
+          "credential":"rustmation:credential:0","model":"fixture-decision","input":"My demo invoice was charged twice.",
+          "questions":[
+            {"name":"spam","type":"predicate","instructions":"Is this spam?"},
+            {"name":"team","type":"choice","instructions":"Which team?","options":[{"value":"shipping"},{"value":"billing"}]},
+            {"name":"severity","type":"score","instructions":"How serious?","levels":[{"label":"low"},{"label":"medium"},{"label":"high"}]}
+          ],
+          "routeBy":"team","uncertainOutput":true,"minProbability":0.8
+        }},
+        {"id":"shipping","name":"Shipping","type":"core.noop","position":{"x":600,"y":-160},"config":{}},
+        {"id":"billing","name":"Billing","type":"core.noop","position":{"x":600,"y":0},"config":{}},
+        {"id":"review","name":"Review uncertain ticket","type":"core.approval","position":{"x":600,"y":160},"config":{"approverEmail":"approver@example.invalid","prompt":"Forward the ticket to billing?","timeoutSeconds":30}}
+      ],
+      "edges":[{"from":"start","to":"decide"},{"from":"decide","from_port":"0","to":"shipping"},{"from":"decide","from_port":"1","to":"billing"},{"from":"decide","from_port":"uncertain","to":"review"},{"from":"review","from_port":"approved","to":"billing"}]
+    }
+  }]
+}

@@ -6,12 +6,12 @@ import type { Choice } from '../schema'
 import SearchableSelect from './SearchableSelect.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import type { ModelListPurpose } from '@/gen/wormation/v1/credential_pb'
+import { ModelListPurpose } from '@/gen/wormation/v1/credential_pb'
 
 const props = defineProps<{
   inputId: string
   credential?: string
-  purpose: ModelListPurpose.CHAT | ModelListPurpose.EMBEDDING
+  purpose: ModelListPurpose.CHAT | ModelListPurpose.EMBEDDING | ModelListPurpose.DECISION
   readonly?: boolean
   placeholder?: string
 }>()
@@ -51,6 +51,7 @@ async function load() {
         const others = ids.filter(id => !id.startsWith('dynamic/')).sort()
         models.value = [...routes, ...others].map(value => ({ value, label: value }))
         if (!models.value.length) message.value = 'The provider returned no models.'
+        else if (props.purpose === ModelListPurpose.DECISION) message.value = 'Custom OpenAI-compatible endpoints return an unfiltered list. Choose a decision model.'
         return
       }
     }
@@ -68,7 +69,7 @@ async function load() {
       :id="inputId"
       :model-value="model ?? ''"
       :disabled="readonly"
-      :placeholder="placeholder ?? 'Use credential default'"
+      :placeholder="placeholder ?? (purpose === ModelListPurpose.DECISION ? 'Enter a decision model ID' : 'Use credential default')"
       class="h-8"
       @update:model-value="model = String($event)"
     />

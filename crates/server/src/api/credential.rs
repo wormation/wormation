@@ -1606,6 +1606,7 @@ impl CredentialService for CredentialApi {
             Ok(pb::ModelListPurpose::Unspecified) => None,
             Ok(pb::ModelListPurpose::Chat) => Some(wormation_ai::ModelPurpose::Chat),
             Ok(pb::ModelListPurpose::Embedding) => Some(wormation_ai::ModelPurpose::Embedding),
+            Ok(pb::ModelListPurpose::Decision) => Some(wormation_ai::ModelPurpose::Decision),
             Err(_) => return Err(Status::invalid_argument("invalid model list purpose")),
         };
         let address = Address {
@@ -1616,7 +1617,12 @@ impl CredentialService for CredentialApi {
             .await
             .map_err(db_err)?
             .ok_or_else(|| Status::not_found("credential not found"))?;
-        let (allowed, message) = if purpose == Some(wormation_ai::ModelPurpose::Embedding) {
+        let (allowed, message) = if purpose == Some(wormation_ai::ModelPurpose::Decision) {
+            (
+                wormation_ai::DECISION_CREDENTIALS,
+                "select a credential that supports decisions",
+            )
+        } else if purpose == Some(wormation_ai::ModelPurpose::Embedding) {
             (
                 wormation_ai::EMBEDDING_CREDENTIALS,
                 "select a credential that supports embeddings",

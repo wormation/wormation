@@ -5,6 +5,7 @@ mod runtime;
 mod schema;
 
 pub use provider::Client;
+pub use provider::decision::{Choice, Decision, DecisionModel, Level, Question, QuestionKind};
 pub use runtime::{
     DocumentVectors, FlowToolResult, Runtime, SkillBinding, Step, ToolDecision, VectorInput,
     VectorMatch, skill_bindings,
@@ -24,6 +25,7 @@ pub const CHAT_CREDENTIALS: &[&str] = &[
     OPENROUTER_API,
 ];
 pub const EMBEDDING_CREDENTIALS: &[&str] = &["openAiApi", "ollama", OPPER_API, OPENROUTER_API];
+pub const DECISION_CREDENTIALS: &[&str] = &["openAiApi", OPPER_API, OPENROUTER_API];
 pub const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_OUTPUT_TOKENS: u32 = 8192;
 
@@ -31,6 +33,7 @@ pub const MAX_OUTPUT_TOKENS: u32 = 8192;
 pub enum ModelPurpose {
     Chat,
     Embedding,
+    Decision,
 }
 
 #[derive(Debug, thiserror::Error)]

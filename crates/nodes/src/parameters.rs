@@ -39,6 +39,7 @@ fn runtime_type(descriptor: &NodeDescriptor, field: &Value) -> Option<&'static s
                 | ("core.deduplicate", "scope")
                 | ("core.code", "source")
                 | ("ai.classify", "categories")
+                | ("ai.yesNo" | "ai.decide", _)
                 | ("ai.agent", "tools")
                 | (
                     EXECUTE_KIND,

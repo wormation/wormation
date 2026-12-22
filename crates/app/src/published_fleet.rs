@@ -436,7 +436,13 @@ fn entry(
         }
         if matches!(
             kind,
-            "ai.chat" | "ai.extract" | "ai.classify" | "ai.embed" | "ai.agent"
+            "ai.chat"
+                | "ai.extract"
+                | "ai.classify"
+                | "ai.embed"
+                | "ai.agent"
+                | "ai.yesNo"
+                | "ai.decide"
         ) {
             models.push(Fact::Model(Model {
                 node_id: label(&node.id),

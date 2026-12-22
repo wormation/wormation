@@ -26,6 +26,7 @@ import ScheduleField from './fields/ScheduleField.vue'
 import MergeFields from './fields/MergeFields.vue'
 import PackageEntryField from './fields/PackageEntryField.vue'
 import ExpressionButton from './fields/ExpressionButton.vue'
+import QuestionsField from './fields/QuestionsField.vue'
 import ExpressionModeField from './fields/ExpressionModeField.vue'
 import SubflowField from './fields/SubflowField.vue'
 import SubflowInputSchemaField from './fields/SubflowInputSchemaField.vue'
@@ -113,6 +114,7 @@ const visibilityConfig = computed(() => isMerge.value
   ? { ...props.config, combineInputCount: inputPorts(props.nodeType, props.config).length }
   : props.config)
 const visible = computed(() => all.value
+  .filter(f => f.widget !== 'decisionRoute' && f.widget !== 'decisionMinimum' && f.widget !== 'decisionField')
   .filter(f => f.widget !== 'agentRepair' && f.widget !== 'agentLimit')
   .filter(f => !(scheduleZone.value && (f.name === 'expression' || f === scheduleZone.value)))
   .filter(f => !(graphql.value && f.name === 'operation'))
@@ -490,16 +492,27 @@ function applyExpanded() {
           v-slot="{ control }"
           class="field"
           :input-id="`${nodeId}-${field.name}`"
-          :label="field.widget === 'agentLimits' || (graphql && field.name === 'body') || field.type === 'mergeFields' || field.type.startsWith('database') || isSubflowInputSchema(field)
+          :label="field.type === 'questions' || field.widget === 'decisionUncertain' || field.widget === 'agentLimits' || (graphql && field.name === 'body') || field.type === 'mergeFields' || field.type.startsWith('database') || isSubflowInputSchema(field)
             ? undefined : graphql && field.name === 'baseUrl' ? 'Endpoint' : field.label || field.name"
-          :inline="field.type === 'boolean' && !field.runtimeType"
+          :inline="field.type === 'boolean' && !field.runtimeType && field.widget !== 'decisionUncertain'"
           :required="plugin && field.required"
           :description="(plugin || nodeType?.type === 'core.log' || field.widget === 'checkbox') && typeof field.description === 'string' ? field.description : undefined"
           :error="fieldError(field)"
           @leave="touched.add(field.name)"
         >
+          <QuestionsField
+            v-if="field.type === 'questions' || field.widget === 'decisionUncertain'"
+            :key="nodeId"
+            :routing="field.widget === 'decisionUncertain'"
+            :single="nodeType?.type === 'ai.yesNo'"
+            :node-id="nodeId"
+            :run-id="runId"
+            :config="config"
+            :readonly="readonly"
+            @change="change"
+          />
           <AgentLibrary
-            v-if="field.widget === 'agentTools' || field.widget === 'agentSkills'"
+            v-else-if="field.widget === 'agentTools' || field.widget === 'agentSkills'"
             :key="`${nodeId}:${field.name}`"
             :node-id="nodeId"
             :config="config"
@@ -591,7 +604,7 @@ function applyExpanded() {
             v-else-if="field.type === 'aiModel' && !field.runtimeType"
             :input-id="`${nodeId}-${field.name}`"
             :credential="stringValue('credential')"
-            :purpose="nodeType?.type === 'ai.embed' ? ModelListPurpose.EMBEDDING : ModelListPurpose.CHAT"
+            :purpose="field.purpose === 'decision' ? ModelListPurpose.DECISION : nodeType?.type === 'ai.embed' ? ModelListPurpose.EMBEDDING : ModelListPurpose.CHAT"
             :model-value="stringValue(field.name)"
             :readonly="readonly"
             @update:model-value="set(field.name, $event)"

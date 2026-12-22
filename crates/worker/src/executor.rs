@@ -695,7 +695,12 @@ impl Execution<'_> {
             let budget_ok = pinned
                 || !matches!(
                     node.kind.as_str(),
-                    "ai.chat" | "ai.extract" | "ai.classify" | "ai.embed"
+                    "ai.chat"
+                        | "ai.extract"
+                        | "ai.classify"
+                        | "ai.embed"
+                        | "ai.yesNo"
+                        | "ai.decide"
                 )
                 || wormation_db::ai::within_budget(self.pool, self.tenant).await?;
             // Select and map only when scheduling a new call. Expressions may

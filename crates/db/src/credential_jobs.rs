@@ -27,6 +27,7 @@ pub struct Job {
     pub redirect_uri: Option<String>,
     pub sealed_payload: Json<SealedFields>,
     model_list_embeddings: Option<bool>,
+    model_list_purpose: Option<String>,
     pub database_catalog_request: Option<Json<DatabaseCatalogRequest>>,
     pub credential_version: Option<DateTime<Utc>>,
     pub draft_meta: Option<Json<DraftTestMeta>>,
@@ -49,6 +50,12 @@ impl Job {
     }
 
     pub fn model_purpose(&self) -> Option<ModelPurpose> {
+        match self.model_list_purpose.as_deref() {
+            Some("decision") => return Some(ModelPurpose::Decision),
+            Some("chat") => return Some(ModelPurpose::Chat),
+            Some("embedding") => return Some(ModelPurpose::Embedding),
+            _ => {}
+        }
         self.model_list_embeddings.map(|embeddings| {
             if embeddings {
                 ModelPurpose::Embedding
@@ -243,14 +250,19 @@ async fn queue(
     purpose: Option<ModelPurpose>,
 ) -> Result<()> {
     sqlx::query(
-        "INSERT INTO credential_jobs (tenant_id, credential_id, id, kind, status, model_list_embeddings)
-          VALUES ($1, $2, $3, $4, 'queued', $5)",
+        "INSERT INTO credential_jobs (tenant_id, credential_id, id, kind, status, model_list_embeddings,model_list_purpose)
+          VALUES ($1, $2, $3, $4, 'queued', $5,$6)",
     )
     .bind(address.tenant)
     .bind(address.credential)
     .bind(id)
     .bind(kind)
-    .bind(purpose.map(|purpose| purpose == ModelPurpose::Embedding))
+    .bind(purpose.filter(|p| *p != ModelPurpose::Decision).map(|p| p == ModelPurpose::Embedding))
+    .bind(purpose.map(|p| match p {
+        ModelPurpose::Chat => "chat",
+        ModelPurpose::Embedding => "embedding",
+        ModelPurpose::Decision => "decision",
+    }))
     .execute(pool)
     .await?;
     Ok(())
@@ -337,7 +349,7 @@ pub async fn claim(pool: &PgPool) -> Result<Option<Job>> {
              ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1
          )
           RETURNING id, tenant_id, credential_id, kind, attempts, redirect_uri, sealed_payload,
-                     model_list_embeddings, database_catalog_request, credential_version, draft_meta, mcp_call",
+                     model_list_embeddings, model_list_purpose, database_catalog_request, credential_version, draft_meta, mcp_call",
     ).fetch_optional(pool).await?)
 }
 

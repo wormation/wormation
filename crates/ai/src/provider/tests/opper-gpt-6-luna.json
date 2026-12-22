@@ -1,0 +1,53 @@
+{
+  "answers": [
+    {
+      "name": "spam",
+      "probability": 0.03,
+      "type": "predicate"
+    },
+    {
+      "choice": "billing",
+      "confidence": 1.0,
+      "name": "team",
+      "probabilities": [
+        {
+          "probability": 0.0,
+          "value": "shipping"
+        },
+        {
+          "probability": 1.0,
+          "value": "billing"
+        }
+      ],
+      "type": "choice"
+    },
+    {
+      "confidence": 0.56,
+      "name": "severity",
+      "probabilities": [
+        {
+          "label": "low",
+          "probability": 0.15,
+          "value": 0
+        },
+        {
+          "label": "medium",
+          "probability": 0.71,
+          "value": 1
+        },
+        {
+          "label": "high",
+          "probability": 0.14,
+          "value": 2
+        }
+      ],
+      "score": 0.99,
+      "type": "score"
+    }
+  ],
+  "model": "gpt-6-luna",
+  "usage": {
+    "input_tokens": 363,
+    "output_tokens": 0
+  }
+}
