@@ -340,7 +340,7 @@ test('select a recorded execution and pause at breakpoints with Execute', async 
   const bar = page.getByRole('region', { name: 'Debugging execution' })
   await page.getByRole('button', { name: 'Executions', exact: true }).click()
   await page.getByRole('dialog', { name: 'Executions' }).getByRole('button', { name: /succeeded/ }).click()
-  await page.getByRole('button', { name: 'Copy to canvas' }).click()
+  await page.getByRole('button', { name: 'Copy to canvas', exact: true }).click()
   await expect(bar).toContainText('Execute uses this execution’s event')
   await expect(page.getByRole('textbox', { name: 'Flow name' })).toHaveValue('Recorded data test draft')
   await limit.locator('.node-tile').dblclick()
