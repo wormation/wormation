@@ -12,6 +12,15 @@ pub use documentation::fetch_documentation;
 
 const MAX_CONTEXT_BYTES: usize = 96 * 1024;
 const MAX_PROMPT_BYTES: usize = 8 * 1024;
+/// Matches the script limit of the Code node.
+pub const MAX_SCRIPT_BYTES: usize = 64 * 1024;
+const SANDBOX: &str = "The script is the body of a synchronous JavaScript function. \
+mode all: runs once, items is an array of objects, return an array of objects; $json and $index are undefined. \
+mode each: runs once per item, $json is the current item, $index its zero-based position, items holds all input, return one object. \
+mode expression: the mode is decided at run time, so handle both and test $index === undefined. \
+fetch(url) makes a synchronous GET and returns {status, body} with body as text; never use await or promises. \
+expr(name, ...args) calls an expression function. Loops are limited to 100000 iterations. \
+There are no imports, console, timers, URL, Intl, process or files.";
 const SYSTEM: &str = r#"You help build and debug Wormation DAGs.
 Return a JSON object with "answer" (a concise plain-text explanation),
 "operations" (ordered draft edits if requested, otherwise []), "expression"
@@ -47,6 +56,11 @@ Supported operations:
 - {"op":"rename","name":"New flow name"}
 - {"op":"move","node":"set","position":{"x":200,"y":100}}
 
+In code mode, help with the script of one Code node. "operations" is [] and
+"expression" is null. When asked to write or fix it, return the complete
+replacement in "code" as plain JavaScript without Markdown. When asked to explain
+it, omit "code". Follow "script.mode" and the rules in "sandbox" exactly.
+
 Leave credential secrets out of the draft. When selecting a credential, use an
 explicitly supplied ID. Use the catalogue's exact fields, node IDs, types, and ports.
 Every valid flow needs a trigger root. Expressions use double braces, for example
@@ -58,6 +72,8 @@ pub enum Error {
     Prompt,
     #[error("assistant context exceeds 96 KiB; select a smaller draft or run sample")]
     Context,
+    #[error("select a Code node in the draft with a script of up to 64 KiB")]
+    Script,
     #[error("the assistant returned an invalid draft proposal")]
     Reply,
     #[error("Check the proposed date or time. {0}")]
@@ -80,6 +96,7 @@ pub enum Purpose {
     Explain,
     Expression,
     Configure,
+    Code,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -101,6 +118,7 @@ pub struct Reply {
     pub operations: Vec<Patch>,
     pub expression: Option<String>,
     pub question: Option<String>,
+    pub code: Option<String>,
     pub trace_node_ids: Vec<String>,
 }
 
@@ -195,7 +213,7 @@ pub fn prompt_in_zone(
     request: &Request,
     timezone: wormation_expr::Tz,
 ) -> std::result::Result<String, Error> {
-    if matches!(request.purpose, Purpose::PluginUpgrade) {
+    if matches!(request.purpose, Purpose::PluginUpgrade | Purpose::Code) {
         return Err(Error::Context);
     }
     if request.prompt.trim().is_empty() || request.prompt.len() > MAX_PROMPT_BYTES {
@@ -249,6 +267,44 @@ pub fn prompt_in_zone(
         context["flow_timezone"] = timezone.name().into();
     }
     let message = context.to_string();
+    if message.len() > MAX_CONTEXT_BYTES {
+        return Err(Error::Context);
+    }
+    Ok(message)
+}
+
+/// Shares one script. Other nodes, pins and run data stay out of the prompt.
+pub fn code_prompt(
+    draft: &FlowDefinition,
+    node: &str,
+    goal: &str,
+    history: Vec<Value>,
+) -> std::result::Result<String, Error> {
+    if goal.trim().is_empty() || goal.len() > MAX_PROMPT_BYTES {
+        return Err(Error::Prompt);
+    }
+    let node = draft
+        .node(node)
+        .filter(|node| node.kind == "core.code")
+        .ok_or(Error::Script)?;
+    let source = node.config["source"].as_str().unwrap_or("return items;");
+    if source.len() > MAX_SCRIPT_BYTES {
+        return Err(Error::Script);
+    }
+    let mode = if node.config["$expressions"]["mode"].is_string() {
+        "expression"
+    } else {
+        match node.config["mode"].as_str() {
+            Some("each") => "each",
+            _ => "all",
+        }
+    };
+    let message = json!({
+        "goal": goal, "purpose": Purpose::Code, "history": history, "sandbox": SANDBOX,
+        "script": {"name": node.name, "mode": mode, "source": source},
+        "expression_functions": wormation_expr::FUNCTIONS.iter().map(|f| f.signature).collect::<Vec<_>>(),
+    })
+    .to_string();
     if message.len() > MAX_CONTEXT_BYTES {
         return Err(Error::Context);
     }

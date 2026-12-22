@@ -1,124 +1,247 @@
 <script setup lang="ts">
-import { autocompletion, closeCompletion } from '@codemirror/autocomplete'
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
-import { javascript } from '@codemirror/lang-javascript'
-import { bracketMatching } from '@codemirror/language'
-import { EditorView, keymap } from '@codemirror/view'
-import { EditorState } from '@codemirror/state'
-import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
+import { BookOpen, ChevronDown, Sparkles } from '@lucide/vue'
+import type { EditorView } from '@codemirror/view'
+import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger } from 'reka-ui'
+import { computed, defineAsyncComponent, inject, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 
 import { Button } from '@/components/ui/button'
-import { DATA_FIELD, dataFields, expressionInputPage } from '../dataMapping'
-import { codeAppearance } from './codeAppearance'
-import { javascriptCompletion } from './javascriptCompletion'
+import { guideHref } from '@/help/topics'
+import { dataFields, expressionInputPage } from '../dataMapping'
+import contract from './codeContract.json'
+import type { CodeMode } from './codeScope'
 
-const props = defineProps<{ inputId: string; nodeId: string; mode: 'all' | 'each' | 'dynamic'; readonly?: boolean; expanded?: boolean }>()
+const CodeAssistant = defineAsyncComponent(() => import('./CodeAssistant.vue'))
+const props = defineProps<{
+  inputId: string; nodeId: string; mode: CodeMode; readonly?: boolean; expanded?: boolean
+  /** Focus this line once the editor is ready. */
+  line?: number
+  /** The error of the last test of this script. */
+  error?: string
+}>()
+const emit = defineEmits<{ 'switch-mode': [mode: 'all' | 'each']; 'line-shown': [] }>()
 const model = defineModel<string>({ default: '' })
 const element = ref<HTMLElement>()
-let editor: EditorView | undefined
+const failed = ref(false)
+const reference = ref(false)
+const assistant = ref(false)
+const editor = shallowRef<EditorView>()
+const tools = shallowRef<typeof import('./javascriptEditor')>()
+
 const input = inject(expressionInputPage, undefined)
 const sample = computed(() => input?.value?.nodeId === props.nodeId ? input.value : undefined)
 const fields = computed(() => dataFields(sample.value?.items ?? [], false, ''))
-const each = computed(() => props.mode === 'each')
-const starter = computed(() => each.value ? 'return $json;' : 'return items;')
-const canReset = computed(() => !props.readonly && props.mode !== 'dynamic' && (!model.value.trim()
-  || model.value.trim() === (each.value ? 'return items;' : 'return $json;')))
+const examples = computed(() => contract.examples.filter(({ mode }) => mode === props.mode))
+const names = computed(() => [
+  { name: 'items', text: 'All input items, as an array of objects.' },
+  ...(props.mode === 'all' ? [] : [
+    { name: '$json', text: `The current item.${props.mode === 'dynamic' ? ' Each item only.' : ''}` },
+    { name: '$index', text: `Position of the current item, from 0.${props.mode === 'dynamic' ? ' Each item only.' : ''}` },
+  ]),
+  { name: 'fetch(url)', text: 'GET request to an allowed host. Returns { status, body } directly, without await.' },
+  { name: 'expr(name, ...args)', text: 'Calls a Wormation expression function.' },
+])
+const MAX_BYTES = 64 * 1024
+const bytes = computed(() => new TextEncoder().encode(model.value).length)
 
 function useStarter() {
-  if (!editor || !canReset.value) return
-  editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: starter.value },
-    selection: { anchor: starter.value.length }, userEvent: 'input' })
-  editor.focus()
+  const example = examples.value[0]
+  if (example) insert(example)
+}
+function insert({ label, code }: { label: string; code: string }) {
+  if (editor.value && !props.readonly) tools.value?.insertExample(editor.value, label, code)
+}
+function useScript(source: string) {
+  if (props.readonly) return
+  if (editor.value) tools.value?.replaceScript(editor.value, source)
+  else model.value = source
+}
+function focusChosen(event: Event) {
+  // Continue in the editor after choosing an example.
+  if (!chosen) return
+  chosen = false
+  event.preventDefault()
+  editor.value?.focus()
+}
+let chosen = false
+
+function showLine() {
+  if (props.line === undefined || !editor.value) return
+  tools.value?.goToLine(editor.value, props.line)
+  emit('line-shown')
 }
 
-watch([() => props.mode, sample], () => { if (editor) closeCompletion(editor) })
-
-onMounted(() => {
-  editor = new EditorView({
-    doc: model.value,
-    parent: element.value,
-    extensions: [
-      javascript(), history(), bracketMatching(), codeAppearance,
-      keymap.of(props.readonly ? [] : [...defaultKeymap, ...historyKeymap]),
-      autocompletion({ override: [ctx => javascriptCompletion(ctx, each.value, fields.value)] }),
-      EditorView.domEventHandlers({
-        drop(event) {
-          // The mapping pane's text fallback contains expression braces, not JavaScript.
-          if (!event.dataTransfer?.types.includes(DATA_FIELD)) return false
-          event.preventDefault()
-          return true
-        },
-      }),
-      EditorState.readOnly.of(!!props.readonly),
-      EditorView.editable.of(!props.readonly),
-      EditorView.contentAttributes.of({ id: props.inputId, 'aria-label': 'JavaScript', 'aria-describedby': `${props.inputId}-help` }),
-      EditorView.lineWrapping,
-      EditorView.updateListener.of((update) => {
-        if (update.docChanged && update.state.doc.toString() !== model.value) model.value = update.state.doc.toString()
-      }),
-    ],
-  })
-  if (props.expanded) editor.focus()
-})
-
-watch(model, (source) => {
-  if (editor && source !== editor.state.doc.toString()) {
-    editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: source } })
+onMounted(async () => {
+  try {
+    tools.value = await import('./javascriptEditor')
+    if (!element.value) return
+    editor.value = tools.value.createJavascriptEditor({
+      parent: element.value,
+      doc: model.value,
+      inputId: props.inputId,
+      readonly: !!props.readonly,
+      expanded: !!props.expanded,
+      context: () => ({ mode: props.mode, fields: fields.value }),
+      actions: { switchMode: mode => { emit('switch-mode', mode) }, useStarter },
+      change: (source) => { model.value = source },
+    })
+    if (props.expanded) editor.value.focus()
+    showLine()
+  } catch {
+    failed.value = true
   }
 })
-onUnmounted(() => editor?.destroy())
+// Reloading the same input must not close open suggestions.
+const fieldKey = computed(() => JSON.stringify(fields.value.map(({ path, type }) => [path, type])))
+watch([() => props.mode, () => props.nodeId, fieldKey], () => { if (editor.value) tools.value?.refreshContext(editor.value) }, { flush: 'post' })
+watch(model, (source) => { if (editor.value) tools.value?.setSource(editor.value, source) })
+watch(() => props.line, showLine)
+onBeforeUnmount(() => editor.value?.destroy())
 </script>
 
 <template>
   <div
-    :id="`${inputId}-help`"
-    class="grid min-w-0 gap-1 text-xs leading-relaxed text-muted-foreground wrap-anywhere"
-    :class="{ 'max-h-[28dvh] overflow-auto px-3 py-2': expanded }"
+    class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs"
+    :class="{ 'px-3 py-2': expanded }"
   >
-    <template v-if="mode === 'dynamic'">
-      <p><strong class="text-foreground">Mode from expression</strong> · Return an array for All items or one object for Each item. Only Each item supplies <code>$json</code> and <code>$index</code>.</p>
-      <code class="text-foreground">return $index === undefined ? items : $json;</code>
-    </template>
-    <template v-else-if="each">
-      <p><strong class="text-foreground">Each item</strong> · Return one object per call. <code>$json</code> is the current item, <code>$index</code> starts at 0 and <code>items</code> holds all inputs.</p>
-      <code class="text-foreground">return { id: $json.bookmark_id, index: $index };</code>
-    </template>
-    <template v-else>
-      <p><strong class="text-foreground">All items</strong> · Runs once. <code>items</code> is the array of input objects. Check <code>items.length</code> and read the first ID with <code>items[0].bookmark_id</code>. Return an array of objects or <code>[]</code>.</p>
-      <code class="text-foreground">return items.map(item =&gt; ({ id: item.bookmark_id }));</code>
-    </template>
-    <div
-      v-if="mode !== 'dynamic'"
-      class="flex flex-wrap items-center gap-x-2"
+    <p
+      :id="`${inputId}-help`"
+      class="min-w-0 flex-1 basis-56 text-muted-foreground wrap-anywhere"
     >
-      <span>Pass through: <code>{{ starter }}</code></span>
+      <template v-if="mode === 'dynamic'">
+        Mode is decided at run time · handle both cases
+      </template>
+      <template v-else-if="mode === 'each'">
+        Runs once per item · <code class="text-foreground">$json</code> is the current item · return one object
+      </template>
+      <template v-else>
+        Runs once · <code class="text-foreground">items</code> is an array · return an array of objects
+      </template>
+    </p>
+    <div class="flex flex-wrap items-center gap-1">
+      <DropdownMenuRoot v-if="!readonly && !failed">
+        <DropdownMenuTrigger as-child>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+          >
+            Examples <ChevronDown />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuPortal>
+          <DropdownMenuContent
+            align="end"
+            :side-offset="4"
+            :collision-padding="8"
+            class="z-50 max-h-(--reka-dropdown-menu-content-available-height) max-w-[min(28rem,90vw)] overflow-y-auto rounded-md border bg-popover p-1 text-sm text-popover-foreground shadow-md"
+            @close-auto-focus="focusChosen"
+          >
+            <DropdownMenuItem
+              v-for="example in examples"
+              :key="example.label"
+              class="cursor-default rounded-sm px-2 py-1.5 outline-none data-highlighted:bg-accent"
+              @select="chosen = true; insert(example)"
+            >
+              <span class="block font-medium">{{ example.label }}</span>
+              <code class="block text-xs text-muted-foreground wrap-anywhere">{{ example.code }}</code>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenuPortal>
+      </DropdownMenuRoot>
       <Button
-        v-if="canReset"
+        v-if="!readonly"
         type="button"
         size="sm"
         variant="outline"
-        @click="useStarter"
+        :aria-expanded="assistant"
+        :aria-controls="`${inputId}-assistant`"
+        @click="assistant = !assistant"
       >
-        Use starter
+        <Sparkles /> AI Assistant
+      </Button>
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        :aria-expanded="reference"
+        :aria-controls="`${inputId}-reference`"
+        @click="reference = !reference"
+      >
+        <BookOpen /> Reference
       </Button>
     </div>
-    <p v-if="sample">
-      Suggestions: {{ sample.label }}, items {{ sample.offset + 1 }}–{{ sample.offset + sample.items.length }} on this page. Press Ctrl+Space after <code>{{ each ? '$json.' : 'items[0].' }}</code>
-    </p>
-    <p v-else-if="!readonly">
-      Use Load input to see field suggestions.
-    </p>
   </div>
   <div
+    v-if="reference"
+    :id="`${inputId}-reference`"
+    class="min-w-0 space-y-2 rounded-md border bg-muted/40 p-3 text-xs wrap-anywhere"
+    :class="{ 'mx-3 mb-2 max-h-[35dvh] shrink-0 overflow-auto': expanded }"
+    role="region"
+    aria-label="Code reference"
+  >
+    <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+      <template
+        v-for="{ name, text } in names"
+        :key="name"
+      >
+        <dt><code>{{ name }}</code></dt>
+        <dd class="text-muted-foreground">
+          {{ text }}
+        </dd>
+      </template>
+    </dl>
+    <p class="text-muted-foreground">
+      The script runs in a sandbox without packages, files, timers or <code>console</code>. Limits: 64 KiB source and 100,000 iterations per loop. Test this node runs the script and can make allowed HTTP requests.
+    </p>
+    <p class="text-muted-foreground">
+      <kbd>Ctrl+Space</kbd> suggestions · <kbd>Ctrl/⌘+F</kbd> find and replace · <kbd>F8</kbd> next problem · <kbd>Ctrl/⌘+Shift+M</kbd> all problems · <kbd>Ctrl/⌘+/</kbd> comment
+      <template v-if="expanded">
+        · <kbd>Tab</kbd> indents, <kbd>Ctrl+M</kbd> (Mac: <kbd>⇧⌥M</kbd>) lets it move focus instead
+      </template>
+    </p>
+    <a
+      :href="guideHref({ topic: 'flow', section: 'code-node' })"
+      target="_blank"
+      rel="noopener"
+      class="underline underline-offset-2"
+    >Open the Code node guide</a>
+  </div>
+  <CodeAssistant
+    v-if="assistant && !readonly"
+    :id="`${inputId}-assistant`"
+    :class="{ 'mx-3 mb-2 max-h-[45dvh] shrink-0 overflow-auto': expanded }"
+    :node-id="nodeId"
+    :source="model"
+    :mode="mode"
+    :fields="fields"
+    :error="error"
+    @use="useScript"
+  />
+  <textarea
+    v-if="failed"
+    :id="inputId"
+    v-model="model"
+    aria-label="JavaScript"
+    :aria-describedby="`${inputId}-help`"
+    :readonly="readonly"
+    class="min-h-32 w-full flex-1 border p-2 font-mono text-xs"
+  />
+  <div
+    v-else
     ref="element"
     class="min-w-0 overflow-hidden rounded-md border bg-background text-xs"
-    :class="expanded ? 'min-h-0 flex-1 [&_.cm-editor]:h-full' : '[&_.cm-content]:min-h-32 [&_.cm-scroller]:max-h-96'"
+    :class="expanded ? 'min-h-0 flex-1 [&_.cm-editor]:h-full' : '[&_.cm-scroller]:max-h-96'"
   />
   <p
     v-if="!readonly"
-    class="text-xs text-muted-foreground"
+    class="flex flex-wrap justify-between gap-x-3 text-xs text-muted-foreground"
     :class="{ 'px-3 py-2': expanded }"
   >
-    Test this node runs the script with the available input and can make allowed HTTP requests.
+    <span v-if="sample">Fields from {{ sample.label }}</span>
+    <span v-else>Load input to get field suggestions.</span>
+    <span
+      v-if="bytes > MAX_BYTES * 0.9"
+      :class="{ 'text-destructive': bytes > MAX_BYTES }"
+    >{{ (bytes / 1024).toFixed(1) }} of 64 KiB</span>
   </p>
 </template>

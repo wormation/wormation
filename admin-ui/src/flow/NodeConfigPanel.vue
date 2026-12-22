@@ -8,6 +8,7 @@ import LogPreview from './fields/LogPreview.vue'
 import { mappingContext } from './fields/mapping'
 import { changeMode, loopContext, loopFields } from './iteration'
 
+import SegmentedControl from '@/components/SegmentedControl.vue'
 import JsonTextarea from '@/components/JsonTextarea.vue'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -46,8 +47,8 @@ const DocumentFlow = defineAsyncComponent(() => import('./fields/DocumentFlow.vu
 const MappingEditor = defineAsyncComponent(() => import('./fields/MappingEditor.vue'))
 const StickyNoteEditor = defineAsyncComponent(() => import('./fields/StickyNoteEditor.vue'))
 const documentOpen = ref(false)
-const props = defineProps<{ nodeId: string; nodeName?: string; nodeType?: NodeType; compiling?: boolean; config: Config; readonly?: boolean; runId?: string; workflowChatInput?: boolean; inputCount?: number; scheduleError?: string }>()
-const emit = defineEmits<{ 'update:config': [Config]; 'flush-note': []; 'use-inline-loop': [] }>()
+const props = defineProps<{ nodeId: string; nodeName?: string; nodeType?: NodeType; compiling?: boolean; config: Config; readonly?: boolean; runId?: string; workflowChatInput?: boolean; inputCount?: number; scheduleError?: string; codeLine?: number; codeError?: string }>()
+const emit = defineEmits<{ 'update:config': [Config]; 'code-line-shown': []; 'flush-note': []; 'use-inline-loop': [] }>()
 const confirm = useConfirm()
 
 const loops = inject(loopContext, undefined)
@@ -68,6 +69,7 @@ function updateMapping(text: string) {
 const source = computed(() => loopV2.value ? loops?.source(props.nodeId) : undefined)
 const codeMode = computed(() => parameterExpression(props.config, 'mode') !== undefined
   ? 'dynamic' : value('mode') === 'each' ? 'each' : 'all')
+const codeModes = [{ value: 'all', label: 'All items' }, { value: 'each', label: 'Each item' }]
 const all = computed(() => loopV2.value ? loopFields(fields(props.nodeType), props.config, source.value) : editorFields(props.nodeType))
 const plugin = computed(() => isPlugin(props.nodeType))
 const needsApproval = computed(() => needsPluginApproval(props.nodeType))
@@ -309,7 +311,11 @@ const expanded = ref(false)
 const editingJson = ref(false)
 const buffer = ref('')
 const bufferError = ref('')
-let original = ''
+// The mode belongs to the expanded Code draft. Expressions stay as they are.
+const bufferMode = ref('all')
+const original = ref('')
+const originalMode = ref('')
+watch(() => props.codeLine, (line) => { if (line !== undefined) showJson.value = false }, { immediate: true })
 watch([() => props.nodeId, () => props.nodeType?.type, () => props.readonly, () => context?.value.flowId], () => {
   expanded.value = false
   jsonError.value = ''
@@ -318,8 +324,10 @@ watch([() => props.nodeId, () => props.nodeType?.type, () => props.readonly, () 
 function expand(json: boolean) {
   if (props.readonly) return
   editingJson.value = json
-  original = json ? jsonText.value : stringValue('source') ?? ''
-  buffer.value = original
+  original.value = json ? jsonText.value : stringValue('source') ?? ''
+  buffer.value = original.value
+  originalMode.value = codeMode.value
+  bufferMode.value = originalMode.value
   bufferError.value = ''
   expanded.value = true
 }
@@ -348,8 +356,13 @@ function applyExpanded() {
       const parsed = parseJson(buffer.value)
       jsonText.value = buffer.value
       jsonError.value = ''
-      if (buffer.value !== original && JSON.stringify(parsed) !== JSON.stringify(props.config)) emit('update:config', parsed)
-    } else if (buffer.value !== original) set('source', buffer.value)
+      if (buffer.value !== original.value && JSON.stringify(parsed) !== JSON.stringify(props.config)) emit('update:config', parsed)
+    } else {
+      const patch: Partial<Config> = {}
+      if (buffer.value !== original.value) patch.source = buffer.value
+      if (codeMode.value !== 'dynamic' && bufferMode.value !== originalMode.value) patch.mode = bufferMode.value
+      if (Object.keys(patch).length) change(patch)
+    }
     expanded.value = false
   } catch (err) {
     bufferError.value = err instanceof Error ? err.message : String(err)
@@ -647,8 +660,12 @@ function applyExpanded() {
               :mode="codeMode"
               :input-id="`${nodeId}-${field.name}`"
               :readonly="readonly"
+              :line="codeLine"
+              :error="codeError"
               :model-value="stringValue(field.name) || ''"
               @update:model-value="set(field.name, $event)"
+              @switch-mode="set('mode', $event)"
+              @line-shown="emit('code-line-shown')"
             />
             <Button
               v-if="!readonly"
@@ -940,6 +957,21 @@ function applyExpanded() {
       :title="editingJson ? 'Node configuration JSON' : 'JavaScript'"
       description="Apply changes to this node in the draft."
     >
+      <template
+        v-if="!editingJson"
+        #toolbar
+      >
+        <span
+          v-if="codeMode === 'dynamic'"
+          class="text-sm text-muted-foreground"
+        >Mode from expression: <code>{{ parameterExpression(config, 'mode') }}</code></span>
+        <SegmentedControl
+          v-else
+          v-model="bufferMode"
+          :options="codeModes"
+          aria-label="Mode"
+        />
+      </template>
       <JsonTextarea
         v-if="editingJson"
         v-model="buffer"
@@ -951,9 +983,11 @@ function applyExpanded() {
         v-else
         v-model="buffer"
         :node-id="nodeId"
-        :mode="codeMode"
+        :mode="codeMode === 'dynamic' ? codeMode : bufferMode === 'each' ? 'each' : 'all'"
         expanded
+        :error="buffer === original && bufferMode === originalMode ? codeError : undefined"
         :input-id="`${nodeId}-expanded-source`"
+        @switch-mode="bufferMode = $event"
       />
       <p
         v-if="bufferError"

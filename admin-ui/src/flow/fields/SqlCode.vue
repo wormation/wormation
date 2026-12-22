@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { autocompletion, type Completion } from '@codemirror/autocomplete'
-import { defaultKeymap, history, historyKeymap, isolateHistory } from '@codemirror/commands'
-import { bracketMatching, indentOnInput } from '@codemirror/language'
-import { EditorState, Transaction } from '@codemirror/state'
-import { dropCursor, EditorView, keymap, lineNumbers, placeholder } from '@codemirror/view'
+import { defaultKeymap, historyKeymap, isolateHistory } from '@codemirror/commands'
+import { Transaction } from '@codemirror/state'
+import { dropCursor, EditorView, keymap, placeholder } from '@codemirror/view'
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { codeAppearance } from './codeAppearance'
+import { codeEditor } from './codeEditor'
 import { sqlDragType, type Dialect } from './sql'
 
 const props = defineProps<{
@@ -27,14 +26,13 @@ onMounted(async () => {
     editor = new EditorView({
       parent: host.value, doc: model.value,
       extensions: [
-        codeAppearance, lineNumbers(), bracketMatching(), indentOnInput(), history(),
+        ...codeEditor(!!props.readonly),
         sql({ dialect, upperCaseKeywords: true }),
-        EditorState.readOnly.of(!!props.readonly), EditorView.editable.of(!props.readonly),
         EditorView.contentAttributes.of({
           id: props.inputId, 'aria-label': props.label, 'aria-required': String(!!props.required),
           'aria-readonly': String(!!props.readonly), tabindex: '0',
         }),
-        placeholder(props.example ?? ''), EditorView.lineWrapping,
+        placeholder(props.example ?? ''),
         ...(props.expanded && !props.readonly ? [
           dropCursor(),
           EditorView.theme({

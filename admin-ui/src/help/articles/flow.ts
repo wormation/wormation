@@ -241,12 +241,17 @@ export default {
       ],
     },
     {
-      title: 'Read input in a Code node',
+      title: 'Write a Code node script',
+      id: 'code-node',
       steps: [
-        'Choose Load input and inspect Input. In All items, the script runs once. For [{"bookmark_id":1484}], items.length is 1 and items[0].bookmark_id is 1484. Return an array of objects: return items.map(item => ({ id: item.bookmark_id }));',
-        'In Each item, return one object per call: return { id: $json.bookmark_id, index: $index }; The index starts at zero. Use return $json; to pass the current item through.',
-        'Press Ctrl+Space after items[0]. or $json. to suggest fields from the visible input page. Switching modes keeps your script. Choose Use starter to switch the default pass-through script.',
-        'Apply updates the draft without running the script. Choose Test this node to run it with the available input. The script can make allowed HTTP requests. Inspect Output before publishing.',
+        'Choose a Mode. All items runs the script once: items is an array, and you return an array of objects such as return items.map((item, index) => ({ ...item, position: index + 1 }));. Return [] for no results.',
+        'Each item runs the script once per item: $json is the current item, $index is its position from 0, and you return one object such as return { ...$json, position: $index + 1 };. items still holds all input.',
+        'Choose Examples to start from a script for the mode. It replaces an untouched script. In an edited script it is added as a comment. Reference lists the available names, limits and shortcuts.',
+        'Load input to get field suggestions while you type, for example after items[0]. or item. inside items.map(item => …). Press Ctrl+Space to open suggestions. They use the visible input page and never insert sample values.',
+        'Problems are marked beside the line numbers. Point at a marker or press F8 for the message and a fix, such as switching the mode. They never block editing or saving. Changing the mode keeps your script.',
+        'Choose AI Assistant to Write, Explain or Fix the script. Clear Share input field names to leave them out. Review the suggestion, then choose Use script. Undo restores your script. The assistant never runs or saves it. If it is unavailable, ask a tenant admin to enable the Flow assistant.',
+        'Choose Expand editor for longer scripts. You can change the mode there too. Apply updates mode and script together without running them; Cancel discards both.',
+        'Choose Test this node to run the script with the available input. It can make allowed HTTP requests. If the script fails, choose Go to line to jump to the error. Inspect Output before publishing.',
         "For a node with ID validateId, use https://bookmarks.example.test/api/bookmarks/{{ $('validateId').item.id }}/ in the next HTTP Request. Replace the example host with your own. A numeric ID of 1543 gives /bookmarks/1543/.",
         'Code v2 writes safe whole numbers as integers. Keep long identifiers and leading zeros as strings. For older Code and Edit Fields nodes choose Preview upgrade to v2, then Upgrade draft. Test URLs that previously included .0 before publishing.',
       ],
@@ -254,7 +259,7 @@ export default {
     {
       title: 'Edit a large node configuration',
       steps: [
-        'Choose Expand editor beside JavaScript in Code or under Edit as JSON. The editor starts with your current text. For JSON, correct any errors and enter a JSON object.',
+        'Choose Expand editor below JavaScript in Code or under Edit as JSON. The editor starts with your current text. For JSON, correct any errors and enter a JSON object.',
         'For Map Fields, choose Edit field mapping. Search and scroll each pane independently, then select a source followed by a target. On a small screen, scroll down to reach the next pane. Undo removes the last rule change. Collapse Preview results to see more rules.',
         'Apply returns your changes to the draft without running the node. Save the draft separately. Cancel, Close editor or Escape discards only changes made in the expanded editor.',
       ],

@@ -1,5 +1,9 @@
+#[cfg(any(test, target_arch = "wasm32"))]
+mod position;
+
 #[cfg(target_arch = "wasm32")]
 mod component {
+    use super::position::{PREFIX, parse_error, runtime_error};
     use boa_engine::{
         Context as JsContext, JsNativeError, JsResult, JsValue, NativeFunction, Source, js_string,
     };
@@ -65,10 +69,11 @@ mod component {
                     NativeFunction::from_fn_ptr(expression_function),
                 )
                 .map_err(js_error)?;
-            let program = format!("(function(items, $json, $index) {{\n{source}\n}})");
+            // The newline before the brace keeps a trailing line comment valid.
+            let program = format!("{PREFIX}{source}\n}})");
             let function = context
                 .eval(Source::from_bytes(program.as_bytes()))
-                .map_err(js_error)?
+                .map_err(|error| NodeError::Execution(parse_error(&error.to_string())))?
                 .as_callable()
                 .ok_or_else(|| NodeError::Config("expected a JavaScript function body".into()))?;
             let items = match mode {
@@ -128,7 +133,7 @@ mod component {
     }
 
     fn js_error(error: boa_engine::JsError) -> NodeError {
-        NodeError::Execution(error.to_string())
+        NodeError::Execution(runtime_error(&error.to_string()))
     }
 
     fn expression_function(

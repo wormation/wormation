@@ -41,6 +41,8 @@ enum AssistantPurpose {
   ASSISTANT_PURPOSE_CONFIGURE = 4;
   ASSISTANT_PURPOSE_GUIDE = 5;
   ASSISTANT_PURPOSE_PLUGIN_UPGRADE = 6;
+  // Requires node_id of a Code node in the draft. Only its script is shared.
+  ASSISTANT_PURPOSE_CODE = 7;
 }
 
 message AssistantTurn {
@@ -69,6 +71,8 @@ message ChatResponse {
   // Preview only. ApplyProposal revalidates the draft independently.
   Flow proposal = 5;
   repeated AssistantTraceNode trace_nodes = 6;
+  // Complete replacement script for CODE. Preview only.
+  string code = 7;
 }
 
 message AssistantTraceNode {

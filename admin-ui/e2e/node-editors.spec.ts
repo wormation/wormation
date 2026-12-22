@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { createClient } from '@connectrpc/connect'
 import { create, toBinary } from '@bufbuild/protobuf'
@@ -7,6 +8,7 @@ import { grpcSuccess } from './grpc'
 import { createTestTransport } from './transport'
 import { expect, test, type Page } from '@playwright/test'
 import { presets } from '../src/appearance/presets'
+import { AssistantService } from '../src/gen/wormation/v1/assistant_pb'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
 import { FlowService } from '../src/gen/wormation/v1/flow_pb'
@@ -751,8 +753,7 @@ test('Code reads pinned fields and tests a saved JavaScript draft', async ({ pag
   await page.getByRole('button', { name: 'Preview upgrade to v2' }).click()
   await expect(page.getByText(/A URL such as/)).toContainText('/bookmarks/1543/')
   await page.getByRole('button', { name: 'Upgrade draft' }).click()
-  await page.getByRole('region', { name: 'Input', exact: true }).getByRole('button', { name: 'Load input' }).click()
-  await expect(page.getByText(/Suggestions: .*items 1–1/)).toBeVisible()
+  await expect(page.getByText(/^Fields from /)).toBeVisible()
   const inline = page.locator('.cm-content[aria-label="JavaScript"]')
   await inline.press('ControlOrMeta+a')
   await page.keyboard.insertText('return items[0].')
@@ -769,7 +770,6 @@ test('Code reads pinned fields and tests a saved JavaScript draft', async ({ pag
   await page.reload()
   await tile.dblclick()
   await expect(inline).toContainText('(\\.0+)?')
-  await page.getByRole('region', { name: 'Input', exact: true }).getByRole('button', { name: 'Load input' }).click()
   const testNode = page.getByRole('button', { name: 'Test this node', exact: true })
   await testNode.click()
   await expect(page.getByRole('tabpanel', { name: 'Output', exact: true })).toContainText('1484')
@@ -779,6 +779,207 @@ test('Code reads pinned fields and tests a saved JavaScript draft', async ({ pag
   await expect(inline).toContainText('bookmarkId')
   await testNode.click()
   await expect(page.getByText(/Each item: item 0 must return an object/).first()).toBeVisible()
+})
+
+test('Code help, completion and checks follow the mode', async ({ page, browser, baseURL }) => {
+  requireCode()
+  if (!baseURL) throw new Error('Missing fixture URL')
+  const transport = createTestTransport(baseURL)
+  const { token } = await createClient(AuthService, transport).login(account)
+  const caller = { headers: { Authorization: `Bearer ${token}` } }
+  const { flow } = await createClient(FlowService, transport).saveFlow({ flow: {
+    name: 'Code modes',
+    nodes: [
+      { id: 'start', type: 'trigger.start' },
+      { id: 'sample', type: 'core.noop', x: 240, pinDataJson: '{"main":[{"customer":"Ada","total":3},{"customer":"Lin","total":4}]}' },
+      { id: 'script', type: 'core.code', behaviorVersion: 2, x: 480, configJson: '{"mode":"all","source":"return items;"}' },
+    ],
+    edges: [{ from: 'start', to: 'sample' }, { from: 'sample', to: 'script' }],
+  } }, caller)
+  if (!flow) throw Error('Missing Code flow')
+  async function signIn(target: Page, email: string) {
+    await target.goto(`/flows/${flow?.id}`)
+    await target.getByLabel('Email', { exact: true }).fill(email)
+    await target.getByLabel('Password', { exact: true }).fill(account.password)
+    await target.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await target.locator('.rm-node').filter({ hasText: 'Code' }).locator('.node-tile').dblclick()
+  }
+  await signIn(page, account.email)
+  const inline = page.locator('.cm-content[aria-label="JavaScript"]')
+  const dialog = page.getByRole('dialog', { name: 'JavaScript' })
+  const expanded = dialog.locator('.cm-content')
+  const mode = page.getByRole('combobox', { name: 'Mode', exact: true })
+  const write = async (editor: typeof inline, text: string) => {
+    await editor.press('ControlOrMeta+a')
+    await page.keyboard.insertText(text)
+  }
+
+  await expect(inline).toHaveAccessibleDescription('Runs once · items is an array · return an array of objects')
+  await expect(page.getByText(/^Fields from /)).toBeVisible()
+  await write(inline, 'return items.map(item => ({ label: item. }));')
+  for (let i = 0; i < 5; i++) await inline.press('ArrowLeft')
+  await inline.press('Control+Space')
+  await expect(page.getByRole('option', { name: /customer/ })).toBeVisible()
+  await expect(page.getByRole('option', { name: /Ada/ })).toHaveCount(0)
+  await page.keyboard.type('cust')
+  await expect(page.getByRole('option')).toHaveCount(1)
+  // CodeMirror ignores accepting a list that has only just appeared.
+  await expect(async () => {
+    await inline.press('Tab')
+    await expect(inline).toContainText('item.customer', { timeout: 200 })
+  }).toPass()
+  await expect(inline).toHaveText('return items.map(item => ({ label: item.customer }));')
+  // Without a suggestion, Tab leaves the inspector's editor.
+  await inline.press('Tab')
+  await expect(inline).not.toBeFocused()
+
+  // A failed test links to the line shown in the editor.
+  await write(inline, 'const first = items[0];\nreturn first.missing.name;')
+  const testNode = page.getByRole('button', { name: 'Test this node', exact: true })
+  await testNode.click()
+  await page.getByRole('button', { name: 'Go to line 2' }).click()
+  await expect(inline).toBeFocused()
+  await expect(page.locator('.cm-activeLine')).toHaveText('return first.missing.name;')
+  await page.keyboard.type(' ')
+  await expect(page.getByRole('button', { name: 'Go to line 2' })).toHaveCount(0)
+
+  // A diagnostic switches the mode and keeps the script.
+  await write(inline, 'return { label: $json.customer, position: $index + 1 };')
+  await expect(page.locator('.cm-lint-marker').first()).toBeVisible()
+  await inline.press('F8')
+  await page.getByRole('button', { name: /Switch to Each item/ }).first().click()
+  await expect(mode).toHaveText('Each item')
+  await expect(inline).toHaveText('return { label: $json.customer, position: $index + 1 };')
+  await expect(inline).toHaveAccessibleDescription(/^Runs once per item/)
+  await expect(page.locator('.cm-lint-marker')).toHaveCount(0)
+
+  // The expanded draft holds mode and script until Apply.
+  const opener = page.getByRole('button', { name: 'Expand editor' })
+  for (const action of ['Cancel', 'Apply']) {
+    await opener.click()
+    await dialog.getByRole('button', { name: 'All items' }).click()
+    await write(expanded, 'return [{ count: items.length }];')
+    await expanded.press('Home')
+    await expanded.press('Tab')
+    await expect(expanded).toHaveText(/^\s+return/)
+    await expanded.press('Shift+Tab')
+    await expanded.press('ControlOrMeta+f')
+    await expect(dialog.locator('.cm-search')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog.locator('.cm-search')).toHaveCount(0)
+    await dialog.getByRole('button', { name: action, exact: true }).click()
+    await expect(mode).toHaveText(action === 'Apply' ? 'All items' : 'Each item')
+  }
+  await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
+
+  const team = createClient(TeamService, transport)
+  const email = 'code-viewer@example.test'
+  const invitation = await team.invite({ email, role: 'viewer' }, caller)
+  await team.redeemInvitation({ token: invitation.token, displayName: 'Code viewer', password: account.password })
+  const viewer = await browser.newPage()
+  try {
+    await signIn(viewer, email)
+    const source = viewer.locator('.cm-content[aria-label="JavaScript"]')
+    await expect(source).toHaveText('return [{ count: items.length }];')
+    await expect(source).not.toBeEditable()
+    await expect(viewer.locator('.cm-lineNumbers')).toBeVisible()
+    await expect(viewer.getByRole('button', { name: 'Examples' })).toHaveCount(0)
+    await source.press('ControlOrMeta+f')
+    await expect(viewer.locator('.cm-search')).toBeVisible()
+  } finally {
+    await viewer.close()
+  }
+
+  // Choose an example with the keyboard, then check a narrow page and both themes.
+  await page.reload()
+  await page.locator('.rm-node').filter({ hasText: 'Code' }).locator('.node-tile').dblclick()
+  await page.getByRole('button', { name: 'Examples' }).press('Enter')
+  await page.getByRole('menuitem', { name: /Remove empty items/ }).press('Enter')
+  await expect(inline).toBeFocused()
+  await expect(inline).toContainText('// Remove empty items:')
+  await page.getByRole('button', { name: 'Reference' }).click()
+  await expect(page.getByRole('region', { name: 'Code reference' })).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(() => inline.evaluate(e => e.getBoundingClientRect().right <= innerWidth)).toBe(true)
+  await page.setViewportSize({ width: 1280, height: 900 })
+  const background = () => page.locator('.cm-gutters').evaluate(e => getComputedStyle(e).backgroundColor)
+  await page.emulateMedia({ colorScheme: 'light' })
+  const light = await background()
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect.poll(background).not.toBe(light)
+  await testNode.click()
+  await expect(page.getByRole('tabpanel', { name: 'Output', exact: true })).toContainText('count')
+})
+
+test('AI Assistant fixes a Code script after review', async ({ page, baseURL }) => {
+  requireCode()
+  const requests: string[] = []
+  const fixed = 'return { label: $json.customer, position: $index + 1 };'
+  const provider = createServer(async (request, response) => {
+    let raw = ''
+    for await (const chunk of request) raw += chunk
+    requests.push(raw)
+    response.writeHead(200, { 'Content-Type': 'application/json' })
+    const content = JSON.stringify({ answer: 'Reads the current item.', code: fixed })
+    response.end(JSON.stringify({ choices: [{ message: { content } }], usage: { prompt_tokens: 8, completion_tokens: 4 } }))
+  })
+  await new Promise<void>((resolve) => provider.listen(0, '127.0.0.1', resolve))
+  const transport = createTestTransport(baseURL ?? '')
+  const { token } = await createClient(AuthService, transport).login(account)
+  const caller = { headers: { Authorization: `Bearer ${token}` } }
+  const assistant = createClient(AssistantService, transport)
+  try {
+    const address = provider.address()
+    if (typeof address !== 'object' || !address) throw Error('Missing provider address')
+    const { credential } = await createClient(CredentialService, transport).createCredential({
+      name: 'Code assistant provider', type: 'openAiApi',
+      fields: { apiKey: 'fixture-only', baseUrl: `http://127.0.0.1:${address.port}/v1` },
+    }, caller)
+    await assistant.saveAssistantSettings({ settings: { enabled: true, credentialId: credential?.id, model: 'fixture' } }, caller)
+    const { flow } = await createClient(FlowService, transport).saveFlow({ flow: {
+      name: 'Code assistant',
+      nodes: [
+        { id: 'start', type: 'trigger.start' },
+        { id: 'sample', type: 'core.noop', x: 240, pinDataJson: '{"main":[{"customer":"private-value"}]}' },
+        { id: 'script', type: 'core.code', behaviorVersion: 2, x: 480, configJson: '{"mode":"each","source":"return $json.customer.missing.name;"}' },
+      ],
+      edges: [{ from: 'start', to: 'sample' }, { from: 'sample', to: 'script' }],
+    } }, caller)
+    await page.goto(`/flows/${flow?.id}`)
+    await page.getByLabel('Email', { exact: true }).fill(account.email)
+    await page.getByLabel('Password', { exact: true }).fill(account.password)
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await page.locator('.rm-node').filter({ hasText: 'Code' }).locator('.node-tile').dblclick()
+    const inline = page.locator('.cm-content[aria-label="JavaScript"]')
+    const testNode = page.getByRole('button', { name: 'Test this node', exact: true })
+    await testNode.click()
+    await expect(page.getByRole('button', { name: 'Go to line 1' })).toBeVisible()
+    await page.getByRole('button', { name: 'AI Assistant', exact: true }).click()
+    const panel = page.getByRole('region', { name: 'AI Assistant' })
+    await panel.getByRole('button', { name: 'Fix', exact: true }).click()
+    await expect(panel.getByText('customer (string)')).toBeVisible()
+    await expect(panel.getByText('Includes the error of your last test.')).toBeVisible()
+    await panel.getByRole('button', { name: 'Ask', exact: true }).click()
+    await expect(panel.getByRole('region', { name: 'Suggested script' })).toHaveText(fixed)
+    await expect(inline).toHaveText('return $json.customer.missing.name;')
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).toContain('customer (string)')
+    expect(requests[0]).toContain('unknown at :1:')
+    expect(requests[0]).toMatch(/mode\W+each/)
+    expect(requests[0]).not.toContain('private-value')
+    await panel.getByRole('button', { name: 'Use script' }).click()
+    await expect(inline).toHaveText(fixed)
+    await inline.press('ControlOrMeta+z')
+    await expect(inline).toHaveText('return $json.customer.missing.name;')
+    await inline.press('ControlOrMeta+Shift+z')
+    await expect(inline).toHaveText(fixed)
+    await testNode.click()
+    await expect(page.getByRole('tabpanel', { name: 'Output', exact: true })).toContainText('position')
+  } finally {
+    await assistant.saveAssistantSettings({ settings: { enabled: false } }, caller)
+    provider.close()
+  }
 })
 
 test('Code and Number produce exact bookmark request paths after persistence', async ({ baseURL }) => {

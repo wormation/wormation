@@ -1,6 +1,6 @@
 use serde_json::json;
 use wormation_app::flows::{Patch, default_definition};
-use wormation_assistant::{Purpose, Request, fetch_documentation, prompt, proposal};
+use wormation_assistant::{Purpose, Request, code_prompt, fetch_documentation, prompt, proposal};
 use wormation_nodes::{BuiltinOptions, Registry};
 
 #[test]
@@ -212,5 +212,40 @@ async fn documentation_fetch_rejects_nonpublic_addresses_before_connecting() {
         "file:///etc/hosts",
     ] {
         assert!(fetch_documentation(location).await.is_err());
+    }
+}
+
+#[test]
+fn code_context_shares_only_the_selected_script() {
+    let mut draft = default_definition();
+    draft.nodes[0]
+        .pin_data
+        .insert("main".into(), vec![json!({"sample": "private-pin"})]);
+    for node in [
+        json!({"id":"other", "type":"core.code", "config":{"source":"private-script"}}),
+        json!({"id":"script", "type":"core.code", "config":{"mode":"each", "source":"return $json;"}}),
+        json!({"id":"dynamic", "type":"core.code", "config":{"$expressions":{"mode":"{{ $json.mode }}"}}}),
+        json!({"id":"long", "type":"core.code", "config":{"source":"x".repeat(64 * 1024 + 1)}}),
+    ] {
+        draft.nodes.push(serde_json::from_value(node).unwrap());
+    }
+    let ask = |node: &str, goal: &str| code_prompt(&draft, node, goal, vec![]);
+    let text = ask("script", "Add a position").unwrap();
+    assert!(!text.contains("private-pin") && !text.contains("private-script"));
+    let context: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(context["purpose"], "code");
+    assert_eq!(context["script"]["mode"], "each");
+    assert_eq!(context["script"]["source"], "return $json;");
+    let context: serde_json::Value =
+        serde_json::from_str(&ask("dynamic", "Explain").unwrap()).unwrap();
+    assert_eq!(context["script"]["mode"], "expression");
+    for (node, goal) in [
+        ("start", "Explain"),
+        ("missing", "Explain"),
+        ("long", "Explain"),
+        ("script", " "),
+        ("script", &"x".repeat(8193)),
+    ] {
+        assert!(ask(node, goal).is_err(), "{node}");
     }
 }

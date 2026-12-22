@@ -1,0 +1,37 @@
+{
+  "examples": [
+    { "mode": "all", "label": "Pass through", "code": "return items;" },
+    { "mode": "all", "label": "Add a field", "code": "return items.map((item, index) => ({ ...item, position: index + 1 }));" },
+    { "mode": "all", "label": "Remove empty items", "code": "return items.filter(item => Object.keys(item).length > 0);" },
+    { "mode": "all", "label": "Summarize", "code": "return [{ count: items.length }];" },
+    { "mode": "each", "label": "Pass through", "code": "return $json;" },
+    { "mode": "each", "label": "Add a field", "code": "return { ...$json, position: $index + 1 };" },
+    { "mode": "dynamic", "label": "Pass through", "code": "return $index === undefined ? items : $json;" }
+  ],
+  "globals": {
+    "Array": ["from", "isArray", "of"],
+    "Boolean": [],
+    "Date": ["UTC", "now", "parse"],
+    "Error": [],
+    "JSON": ["parse", "stringify"],
+    "Map": [],
+    "Math": ["PI", "abs", "ceil", "floor", "max", "min", "pow", "random", "round", "sign", "sqrt", "trunc"],
+    "Number": ["MAX_SAFE_INTEGER", "MIN_SAFE_INTEGER", "isFinite", "isInteger", "isNaN", "isSafeInteger", "parseFloat", "parseInt"],
+    "Object": ["assign", "entries", "fromEntries", "keys", "values"],
+    "RegExp": [],
+    "Set": [],
+    "String": ["fromCharCode", "raw"],
+    "decodeURIComponent": [],
+    "encodeURIComponent": [],
+    "isNaN": [],
+    "parseFloat": [],
+    "parseInt": []
+  },
+  "members": {
+    "array": ["at", "concat", "every", "filter", "find", "findIndex", "flat", "flatMap", "forEach", "includes", "indexOf", "join", "length", "map", "pop", "push", "reduce", "reverse", "shift", "slice", "some", "sort", "splice", "unshift"],
+    "string": ["at", "charAt", "endsWith", "includes", "indexOf", "length", "match", "padEnd", "padStart", "repeat", "replace", "replaceAll", "slice", "split", "startsWith", "substring", "toLowerCase", "toUpperCase", "trim", "trimEnd", "trimStart"],
+    "number": ["toFixed", "toString"],
+    "object": ["hasOwnProperty"]
+  },
+  "unavailable": ["AbortController", "Buffer", "Intl", "URL", "URLSearchParams", "XMLHttpRequest", "alert", "clearInterval", "clearTimeout", "console", "document", "localStorage", "module", "process", "require", "setInterval", "setTimeout", "structuredClone", "window"]
+}

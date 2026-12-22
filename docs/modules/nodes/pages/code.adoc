@@ -11,21 +11,31 @@ No saved credential is required. Input and output use `main`. The default
 source is `return items;`. Keep source within 64 KiB. A thrown exception or
 an invalid return shape fails execution. Use *Expand editor* for longer scripts.
 
-Choose *Load input* and inspect the Input pane. Press Ctrl+Space after
-`items[0].` or, in *Each item*, `$json.` to suggest keys from the visible page.
-Suggestions use sample keys; the script receives the full input batch.
-Write JavaScript directly in the editor. Switching modes keeps your script.
-With the original pass-through script, *Use starter* switches to the matching return value.
+The editor follows the *Mode*. A line above the script states what it receives and
+must return. *Examples* offers scripts for the mode: an example replaces an untouched
+script and is added to an edited one as a comment. *Reference* lists the available names,
+limits and keyboard shortcuts. Switching modes keeps your script.
+
+Choose *Load input* to get field suggestions while typing, for example after `items[0].`,
+`$json.` or `item.` inside `items.map(item => ...)`. Press Ctrl+Space to open them.
+Suggestions use keys from the visible page; the script receives the full input batch.
+
+Markers beside the line numbers show syntax errors, a return value that does not fit the
+mode, and names the sandbox lacks. They are advice and never block saving. Some offer a
+fix, such as switching the mode. In the expanded editor, *Apply* saves mode and script together.
+
+*AI Assistant* writes, explains or fixes the script when the
+xref:ai:flow-assistant.adoc[Flow assistant] is enabled. Review a suggestion before
+choosing *Use script*, which you can undo. It never runs or saves the script.
 
 == All items
 
 The default mode runs once. `items` is an ordered array of plain objects.
-For `[{"bookmark_id":1484}]`, `items.length` is `1` and `items[0].bookmark_id`
-is `1484`. Return an array of objects. Return `[]` for no results.
+Return an array of objects. Return `[]` for no results.
 
 [source,javascript]
 ----
-return items.map(item => ({ id: item.bookmark_id }));
+return items.map((item, index) => ({ ...item, position: index + 1 }));
 ----
 
 == Each item
@@ -36,13 +46,17 @@ Use `return $json;` to pass the item through.
 
 [source,javascript]
 ----
-return { id: $json.bookmark_id, index: $index };
+return { ...$json, position: $index + 1 };
 ----
 
 == Test the result
 
 *Apply* updates the draft. *Test this node* runs the script against the available
 input, including any permitted HTTP requests. Check Output before publishing.
+Errors report the line and column of your script. After a failed test, *Go to line*
+focuses that line in the editor until you change the script. Update the Code component
+on the server and all workers together with the Admin UI: components from earlier
+releases report a line number that is one too high.
 Code v2 writes whole numbers from `-9007199254740991` through `9007199254740991`
 as JSON integers, including in nested results. Fractions stay unchanged.
 Keep larger IDs as strings from the start to avoid losing digits.

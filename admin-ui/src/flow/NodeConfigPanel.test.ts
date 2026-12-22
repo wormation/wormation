@@ -1,4 +1,5 @@
 import { create } from '@bufbuild/protobuf'
+import { EditorView } from '@codemirror/view'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { computed } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -16,12 +17,12 @@ vi.mock('@/api/client', () => ({
 }))
 enableAutoUnmount(afterEach)
 
-it('isolates Code starter changes in the expanded draft until Apply', async () => {
+it('applies the expanded Code mode and script together', async () => {
   const nodeType = create(NodeTypeSchema, { type: 'core.code', configSchemaJson: JSON.stringify({
     fields: [{ name: 'source', label: 'JavaScript', type: 'code', default: 'return items;' }],
   }) })
   const wrapper = mount(NodeConfigPanel, {
-    props: { nodeId: 'code', nodeType, config: { mode: 'each', source: 'return items;' } },
+    props: { nodeId: 'code', nodeType, config: { mode: 'all', source: 'return items;', other: 1 } },
     global: { stubs: {
       Dialog: { props: ['open'], template: '<div v-if="open" role="dialog"><slot /></div>' },
       DialogContent: { template: '<div><slot /></div>' }, DialogTitle: true, DialogDescription: true,
@@ -35,13 +36,19 @@ it('isolates Code starter changes in the expanded draft until Apply', async () =
   await vi.waitFor(() => expect(wrapper.find('.cm-editor').exists()).toBe(true))
   for (const action of ['Cancel', 'Apply']) {
     await click('Expand editor')
-    await flushPromises()
-    await click('Use starter')
-    expect(wrapper.get('[role=dialog] .cm-content').text()).toBe('return $json;')
+    await vi.waitFor(() => expect(wrapper.find('[role=dialog] .cm-editor').exists()).toBe(true))
+    await click('Each item')
+    expect(wrapper.get('[role=dialog]').text()).toContain('Runs once per item')
+    const view = EditorView.findFromDOM(wrapper.get<HTMLElement>('[role=dialog] .cm-editor').element)
+    view?.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'return $json;' } })
     expect(wrapper.emitted('update:config')).toBeUndefined()
     await click(action)
   }
-  expect(wrapper.emitted('update:config')).toEqual([[{ mode: 'each', source: 'return $json;' }]])
+  expect(wrapper.emitted('update:config')).toEqual([[{ mode: 'each', source: 'return $json;', other: 1 }]])
+
+  await click('Expand editor')
+  await click('Apply')
+  expect(wrapper.emitted('update:config')).toHaveLength(1)
 })
 
 async function panel() {

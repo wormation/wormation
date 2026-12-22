@@ -23,7 +23,7 @@ of the bundled article. The UI does not attach live records, form values or the 
 Page help cannot apply edits. Closing the panel or navigating away clears the local
 conversation. Already queued requests can finish.
 
-When upgrading separate services, update workers before exposing the new UI.
+When upgrading separate services, update the server and workers before exposing the new UI.
 Page questions use the `guide` assistant job kind and require the server migration.
 
 == Work in the flow editor
@@ -40,6 +40,9 @@ Page questions use the `guide` assistant job kind and require the server migrati
   replacement in context without sharing preview results with the provider.
   *Insert* makes one undoable edit. *Apply expression* updates the field.
   *Cancel* discards dialog edits. Explanations never change the expression.
+* *AI Assistant* in a Code node offers *Write*, *Explain* and *Fix* for the script in the
+  editor, including changes you have not applied yet. *Fix* includes the error of your last
+  test of that script. *Use script* replaces the script as one undoable edit.
 * *Configure from API docs* can read a public text or HTML documentation URL and recommend
   node settings. The fetch does not follow redirects or send credentials.
 
@@ -71,6 +74,10 @@ the relevant catalogue and expression reference. If a run is selected, it also s
 status and bounded error messages. For *Explain an execution*, it replaces draft
 configuration with bounded timing evidence. The assistant can distinguish queue delay,
 node work and waits and indicate when the trace is basic, partial, or truncated.
+For *AI Assistant* in a Code node it sends only that node's name, script and mode with your
+message, the sandbox rules and the expression function signatures. Input field names are listed
+before you ask and can be excluded. Item values, other nodes and run samples are not sent.
+Text you write in a script, including secrets, is part of the request.
 Pinned output is omitted from the draft sent to the model. Run input samples are off by default.
 When a tenant administrator enables *Share a run input sample*, a request can include one input
 item (up to 2 KiB) from the selected node.

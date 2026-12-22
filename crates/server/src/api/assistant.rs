@@ -319,6 +319,7 @@ impl AssistantService for AssistantApi {
                 Ok(pb::AssistantPurpose::Expression) => Purpose::Expression,
                 Ok(pb::AssistantPurpose::Configure) => Purpose::Configure,
                 Ok(pb::AssistantPurpose::PluginUpgrade) => Purpose::PluginUpgrade,
+                Ok(pb::AssistantPurpose::Code) => Purpose::Code,
                 _ => return Err(Status::invalid_argument("select an assistant purpose")),
             };
             let base = input
@@ -337,6 +338,12 @@ impl AssistantService for AssistantApi {
                     .map_err(db_err)?,
             };
             let explain = matches!(purpose, Purpose::Explain);
+            let code = matches!(purpose, Purpose::Code);
+            if code && !input.run_id.is_empty() {
+                return Err(Status::invalid_argument(
+                    "script requests do not accept a run",
+                ));
+            }
             let (run, trace_evidence) = self
                 .run_context(tenant, flow, &input, settings.include_run_data, explain)
                 .await?;
@@ -359,6 +366,8 @@ impl AssistantService for AssistantApi {
                     .map(|s| (s.source.as_str(), s.target.as_str()))
                     .collect::<Vec<_>>();
                 plan::upgrade_prompt(&registry, &pins)
+            } else if code {
+                plan::code_prompt(&draft, &input.node_id, &input.prompt, history)
             } else {
                 plan::prompt_in_zone(
                     &registry,
@@ -388,6 +397,7 @@ impl AssistantService for AssistantApi {
                     draft,
                     registry,
                     trace_evidence,
+                    code,
                     allow_patch: matches!(purpose, Purpose::Edit | Purpose::Configure),
                     check_expression: matches!(
                         purpose,
@@ -534,6 +544,7 @@ struct FlowContext {
     draft: FlowDefinition,
     allow_patch: bool,
     check_expression: bool,
+    code: bool,
     trace_evidence: Vec<pb::AssistantTraceNode>,
 }
 
@@ -557,6 +568,7 @@ fn event(
             draft,
             allow_patch,
             check_expression,
+            code,
             trace_evidence,
             ..
         }) = context
@@ -564,6 +576,15 @@ fn event(
             response.message = result.reply.answer;
             return Ok(response);
         };
+        if *code {
+            response.message = result.reply.answer;
+            response.code = result
+                .reply
+                .code
+                .filter(|code| code.len() <= plan::MAX_SCRIPT_BYTES)
+                .unwrap_or_default();
+            return Ok(response);
+        }
         response.trace_nodes = trace_evidence
             .iter()
             .filter(|node| result.reply.trace_node_ids.contains(&node.node_id))
@@ -663,6 +684,7 @@ mod tests {
                 draft: draft.clone(),
                 allow_patch,
                 check_expression: true,
+                code: false,
                 trace_evidence: vec![],
             };
             event(Uuid::nil(), row, Some(&ctx)).unwrap()
@@ -693,5 +715,42 @@ mod tests {
         assert!(!base.nodes.iter().any(|node| node.id == "next"));
 
         assert!(event_for(operation, false).proposal.is_none());
+    }
+
+    #[test]
+    fn code_events_return_a_bounded_script_without_a_draft_change() {
+        let event_for = |code: String| {
+            let row = jobs::Status {
+                status: "succeeded".into(),
+                flow_id: Some(Uuid::nil()),
+                kind: jobs::JobKind::Flow,
+                draft_hash: vec![],
+                result: Some(sqlx::types::Json(json!({
+                    "reply": {
+                        "answer": "Adds a position.", "code": code, "expression": "ignored",
+                        "operations": [{"op": "rename", "name": "Ignored"}],
+                    },
+                    "usage": wormation_ai::Usage::default(),
+                }))),
+                error: None,
+            };
+            let ctx = FlowContext {
+                timezone: wormation_expr::Tz::UTC,
+                registry: Registry::with_builtins(&BuiltinOptions::default()),
+                flow: Uuid::nil(),
+                base: pb::Flow::default(),
+                draft: flows::default_definition(),
+                allow_patch: false,
+                check_expression: false,
+                code: true,
+                trace_evidence: vec![],
+            };
+            event(Uuid::nil(), row, Some(&ctx)).unwrap()
+        };
+        let response = event_for("return items;".into());
+        assert_eq!(response.message, "Adds a position.");
+        assert_eq!(response.code, "return items;");
+        assert!(response.proposal.is_none() && response.expression.is_empty());
+        assert!(event_for("x".repeat(64 * 1024 + 1)).code.is_empty());
     }
 }

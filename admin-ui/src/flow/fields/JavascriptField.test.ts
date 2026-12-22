@@ -1,76 +1,136 @@
 // @vitest-environment jsdom
-import { CompletionContext } from '@codemirror/autocomplete'
 import { undo } from '@codemirror/commands'
-import { EditorState } from '@codemirror/state'
+import { forEachDiagnostic, forceLinting } from '@codemirror/lint'
 import { EditorView } from '@codemirror/view'
-import { enableAutoUnmount, mount } from '@vue/test-utils'
-import { afterEach, expect, it } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, expect, it, vi } from 'vitest'
 import { nextTick, shallowRef } from 'vue'
-import { dataFields, expressionInputPage, type InputPage } from '../dataMapping'
+import { expressionInputPage, type InputPage } from '../dataMapping'
+import { insertExample } from './javascriptEditor'
 import JavascriptField from './JavascriptField.vue'
-import { javascriptCompletion } from './javascriptCompletion'
 
 enableAutoUnmount(afterEach)
+// jsdom cannot measure text. The browser tests cover layout.
+Range.prototype.getClientRects = () => Object.assign([], { item: () => null })
+
 const props = { nodeId: 'code', inputId: 'code-source', mode: 'all', modelValue: 'return items;' } satisfies InstanceType<typeof JavascriptField>['$props']
 const sample = {
-  nodeId: 'code', sourceNodeId: 'start', sourcePort: 'main', label: 'Start',
-  offset: 20, items: [{ bookmark_id: 'secret', 'a-"b': 123, nested: { key: true } }],
+  nodeId: 'code', sourceNodeId: 'start', sourcePort: 'main', label: 'Start', offset: 0, items: [{ name: 'secret' }],
 }
 
-it('suggests only in-scope bindings and inserts JavaScript paths without sample values', async () => {
-  const complete = (doc: string, each = false) => javascriptCompletion(
-    new CompletionContext(EditorState.create({ doc }), doc.length, true), each, dataFields(sample.items, false, ''),
-  )
-  expect((await complete(''))?.options.map(o => o.label)).toEqual(['items', 'fetch', 'expr'])
-  expect((await complete('', true))?.options.map(o => o.label)).toContain('$index')
-  expect(await complete('$json.')).toBeNull()
-  for (const root of ['items[0]', '$json']) {
-    const doc = `return ${root}.`
-    const options = (await complete(doc, root === '$json'))?.options
-    expect(options?.map(o => o.label)).toEqual(['bookmark_id', '["a-\\"b"]', 'nested', 'nested.key'])
-    expect(JSON.stringify(options)).not.toContain('secret')
-    const key = options?.[1]
-    if (typeof key?.apply !== 'function') throw Error('Missing property completion')
-    const view = new EditorView({ doc })
-    try {
-      key.apply(view, key, doc.length, doc.length)
-      expect(view.state.doc.toString()).toBe(`return ${root}["a-\\"b"]`)
-    } finally {
-      view.destroy()
-    }
-  }
-})
-
-it('changes help and starter without replacing the editor, leaking samples or losing undo', async () => {
-  const page = shallowRef<InputPage>()
-  const wrapper = mount(JavascriptField, { props, global: { provide: { [expressionInputPage]: page } } })
-  expect(wrapper.text()).toContain('Load input')
+async function field(patch: Partial<InstanceType<typeof JavascriptField>['$props']> = {}, page = shallowRef<InputPage>()) {
+  const wrapper = mount(JavascriptField, {
+    props: { ...props, ...patch }, global: { provide: { [expressionInputPage]: page } },
+  })
+  await vi.waitFor(() => { expect(wrapper.find('.cm-editor').exists()).toBe(true) })
   const view = EditorView.findFromDOM(wrapper.get<HTMLElement>('.cm-editor').element)
   if (!view) throw Error('Missing editor')
-  page.value = sample
-  await nextTick()
-  expect(wrapper.text()).toContain('Start, items 21–21')
-  expect(wrapper.text()).not.toContain('secret')
-  await wrapper.setProps({ mode: 'dynamic' })
-  expect(wrapper.text()).toContain('Mode from expression')
-  expect(wrapper.find('button').exists()).toBe(false)
+  return { wrapper, view }
+}
+
+async function problems(view: EditorView) {
+  const found: { message: string; actions: Map<string, () => void> }[] = []
+  forceLinting(view)
+  await flushPromises()
+  forEachDiagnostic(view.state, (d, from, to) => found.push({
+    message: d.message, actions: new Map(d.actions?.map(a => [a.name, () => { a.apply(view, from, to) }])),
+  }))
+  return found
+}
+
+it('explains the mode in one line and links it to the editor', async () => {
+  const { wrapper } = await field()
+  const help = () => wrapper.get('#code-source-help').text()
+  expect(help()).toBe('Runs once · items is an array · return an array of objects')
+  expect(wrapper.get('.cm-content').attributes('aria-describedby')).toBe('code-source-help')
+  expect(wrapper.find('.cm-lineNumbers').exists()).toBe(true)
   await wrapper.setProps({ mode: 'each' })
-  expect(wrapper.text()).toContain('$index')
-  expect(wrapper.emitted('update:modelValue')).toBeUndefined()
-  await wrapper.get('button').trigger('click')
-  expect(view.state.doc.toString()).toBe('return $json;')
-  expect(undo(view)).toBe(true)
-  expect(view.state.doc.toString()).toBe('return items;')
-  await wrapper.setProps({ nodeId: 'other', modelValue: 'return { id: 1 };' })
-  expect(wrapper.text()).toContain('Load input')
-  expect(wrapper.find('button').exists()).toBe(false)
-  page.value = undefined
-  await wrapper.setProps({ nodeId: 'code' })
-  expect(wrapper.text()).not.toContain('Start, items')
+  expect(help()).toBe('Runs once per item · $json is the current item · return one object')
+  await wrapper.setProps({ mode: 'dynamic' })
+  expect(help()).toContain('decided at run time')
 })
 
-it('keeps read-only sources immutable', () => {
-  const wrapper = mount(JavascriptField, { props: { ...props, mode: 'each', readonly: true } })
-  expect(wrapper.find('button').exists()).toBe(false)
-  expect(wrapper.get('.cm-content').attributes('contenteditable')).toBe('false')
+it('keeps the script, cursor and undo when the mode changes', async () => {
+  const { wrapper, view } = await field({ modelValue: 'const a = 1;\nreturn items;' })
+  view.dispatch({ changes: { from: 0, insert: '// x\n' }, selection: { anchor: 3 } })
+  await wrapper.setProps({ modelValue: view.state.doc.toString() })
+  expect(await problems(view)).toEqual([])
+  await wrapper.setProps({ mode: 'each' })
+  expect(EditorView.findFromDOM(wrapper.get<HTMLElement>('.cm-editor').element)).toBe(view)
+  expect(view.state.selection.main.anchor).toBe(3)
+  const [problem] = await problems(view)
+  expect(problem?.message).toContain('one object')
+  expect(problem?.actions.has('Use matching example')).toBe(false)
+  problem?.actions.get('Switch to All items')?.()
+  expect(wrapper.emitted('switch-mode')).toEqual([['all']])
+  expect(undo(view)).toBe(true)
+  expect(view.state.doc.toString()).toBe('const a = 1;\nreturn items;')
+})
+
+it('offers the matching example for an untouched script', async () => {
+  const { wrapper, view } = await field({ mode: 'each' })
+  ;(await problems(view))[0]?.actions.get('Use matching example')?.()
+  expect(view.state.doc.toString()).toBe('return $json;')
+  expect(wrapper.emitted('update:modelValue')).toEqual([['return $json;']])
+  expect(undo(view)).toBe(true)
+  expect(view.state.doc.toString()).toBe('return items;')
+})
+
+it('adds examples to edited scripts as comments', async () => {
+  const { view } = await field({ modelValue: 'const text = `a\nb`;\nreturn [{ text }];' })
+  view.dispatch({ selection: { anchor: view.state.doc.line(3).from + 4 } })
+  insertExample(view, 'Summarize', 'return [];')
+  expect(view.state.doc.toString()).toBe('const text = `a\nb`;\n// Summarize:\n// return [];\nreturn [{ text }];')
+  expect(undo(view)).toBe(true)
+  // The second line starts inside a template.
+  view.dispatch({ selection: { anchor: view.state.doc.line(2).from } })
+  insertExample(view, 'Summarize', 'return [];')
+  expect(view.state.doc.toString()).toMatch(/^\/\/ Summarize:\n\/\/ return \[\];\nconst text/)
+})
+
+it('names the input source without sample values and drops stale input', async () => {
+  const page = shallowRef<InputPage | undefined>(sample)
+  const { wrapper } = await field({}, page)
+  expect(wrapper.text()).toContain('Fields from Start')
+  expect(wrapper.text()).not.toContain('secret')
+  await wrapper.setProps({ nodeId: 'other' })
+  expect(wrapper.text()).toContain('Load input')
+  await wrapper.setProps({ nodeId: 'code' })
+  page.value = undefined
+  await nextTick()
+  expect(wrapper.text()).toContain('Load input')
+})
+
+it('lists the names of the mode in the reference', async () => {
+  const { wrapper } = await field()
+  const toggle = wrapper.findAll('button').find(b => b.text() === 'Reference')
+  expect(toggle?.attributes('aria-expanded')).toBe('false')
+  await toggle?.trigger('click')
+  const reference = wrapper.get('[aria-label="Code reference"]')
+  expect(reference.text()).toContain('fetch(url)')
+  expect(reference.text()).not.toContain('$json')
+  await wrapper.setProps({ mode: 'each' })
+  expect(reference.text()).toContain('$json')
+})
+
+it('shows the size near the limit', async () => {
+  const { wrapper } = await field()
+  expect(wrapper.text()).not.toContain('KiB')
+  await wrapper.setProps({ modelValue: 'x'.repeat(60_000) })
+  expect(wrapper.text()).toContain('58.6 of 64 KiB')
+})
+
+it('focuses a requested line once', async () => {
+  const { wrapper, view } = await field({ modelValue: 'a;\nb;\nc;', line: 2 })
+  await flushPromises()
+  expect(view.state.selection.main.head).toBe(3)
+  expect(wrapper.emitted('line-shown')).toHaveLength(1)
+})
+
+it('keeps read-only sources immutable but navigable', async () => {
+  const { wrapper, view } = await field({ mode: 'each', readonly: true })
+  expect(wrapper.text()).not.toContain('Examples')
+  expect(wrapper.get('.cm-content').attributes()).toMatchObject({ contenteditable: 'false', tabindex: '0' })
+  expect(wrapper.find('.cm-lineNumbers').exists()).toBe(true)
+  expect(await problems(view)).toEqual([])
 })

@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **AI Assistant** in the **Code** editor writes, explains or fixes the script for the
+  current mode. Review a suggestion and choose **Use script**. Update the server and
+  workers before the Admin UI.
+
 - **Copy to canvas** replaces **Debug** on executions. The draft shows the
   execution's input, output and errors on every node, and its trigger output is
   pinned. Test single nodes, use **Run from here** or **Execute** with the original event.
@@ -32,6 +36,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   to explore trends and daily failures, or use `get_execution_statistics` over MCP.
 
 ### Changed
+
+- The **Code** editor adds line numbers, folding, find and replace, and problem markers.
+  Help, examples, suggestions and checks follow **All items** or **Each item**, and
+  suggestions cover callbacks, local variables and `expr` functions. The expanded editor
+  can change the mode. Script errors report the correct line, and **Go to line** opens it
+  after a failed test. Update the Code component on the server and all workers.
 
 - **Tables** sets a column's index in **Edit column** instead of the column menu,
   and **Add column** offers an optional index. Name, settings and index are saved

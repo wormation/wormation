@@ -236,5 +236,71 @@ mod tests {
                 "{source:.40}: {error}"
             );
         }
+        editor_contract(node).await;
+    }
+
+    /// Error positions, examples and suggested names must match the editor.
+    async fn editor_contract(node: &dyn Node) {
+        for (mode, input) in [("all", "items"), ("each", "$json")] {
+            for (source, location) in [
+                ("return (;".into(), "at line 1, col 9"),
+                ("const a = 1;\nreturn (;".into(), "at line 2, col 9"),
+                ("throw new Error('x');".into(), "Error: x (unknown at :1:7)"),
+                (
+                    "const a = 1;\nthrow new Error('x');".into(),
+                    "Error: x (unknown at :2:7)",
+                ),
+                (format!("return {input}.a.b;"), "(unknown at :1:"),
+                (
+                    format!("const a = 1;\nreturn {input}.a.b;"),
+                    "(unknown at :2:",
+                ),
+                (
+                    "throw new Error('kept at line 1, col 99');".into(),
+                    "Error: kept at line 1, col 99 (unknown at :1:7)",
+                ),
+            ] {
+                let error = run(node, mode, &source, json!([{}])).await.unwrap_err();
+                assert!(error.contains(location), "{mode}: {source}: {error}");
+            }
+            let source = format!("return {input}; // trailing comment");
+            assert!(run(node, mode, &source, json!([{}])).await.is_ok());
+        }
+
+        let contract: Value = serde_json::from_str(include_str!(
+            "../../../admin-ui/src/flow/fields/codeContract.json"
+        ))
+        .unwrap();
+        for example in contract["examples"].as_array().unwrap() {
+            let source = example["code"].as_str().unwrap();
+            let modes = match example["mode"].as_str().unwrap() {
+                "dynamic" => vec!["all", "each"],
+                mode => vec![mode],
+            };
+            for mode in modes {
+                for items in [json!([]), json!([{"a":1}]), json!([{"a":1},{}])] {
+                    let result = run(node, mode, source, items).await;
+                    assert!(result.is_ok(), "{mode}: {source}: {result:?}");
+                }
+            }
+        }
+        let check = format!(
+            "const {{globals, members, unavailable}} = {contract};
+             const samples = {{array: [], string: '', number: 0, object: {{}}}};
+             return [{{
+               missing: [
+                 ...Object.entries(globals).flatMap(([name, keys]) => {{
+                   const value = globalThis[name];
+                   return value === undefined ? [name] : keys.filter(key => value[key] === undefined).map(key => name + '.' + key);
+                 }}),
+                 ...Object.entries(members).flatMap(([type, keys]) => keys.filter(key => samples[type][key] === undefined)),
+               ],
+               available: unavailable.filter(name => globalThis[name] !== undefined),
+             }}];"
+        );
+        assert_eq!(
+            run(node, "all", &check, json!([{}])).await.unwrap(),
+            [json!({"missing":[],"available":[]})]
+        );
     }
 }

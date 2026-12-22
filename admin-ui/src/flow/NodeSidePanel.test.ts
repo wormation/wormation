@@ -1,7 +1,12 @@
+import { create } from '@bufbuild/protobuf'
+import { EditorView } from '@codemirror/view'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+import { NodeTypeSchema } from '@/gen/wormation/v1/flow_pb'
+import { NodeRunStateSchema } from '@/gen/wormation/v1/run_pb'
 import NodeSidePanel from './NodeSidePanel.vue'
+import RunDataPanel from './RunDataPanel.vue'
 
 enableAutoUnmount(afterEach)
 
@@ -66,4 +71,52 @@ it('keeps inspection available when editing is revoked', async () => {
   await wrapper.get('[data-toggle-details]').trigger('click')
   await wrapper.get('[data-toggle-details]').trigger('click')
   expect(wrapper.get('[role=dialog]').find('[aria-label="Delete node"]').exists()).toBe(false)
+})
+
+it('links a failed Code test to its line until the script changes', async () => {
+  const wrapper = panel()
+  const failed = (runId: string) => ({
+    value: 'latest' as const, label: 'Test', runId, version: runId,
+    state: create(NodeRunStateSchema, {
+      nodeId: 'code', status: 'failed', error: 'Error: x (unknown at :2:7)\n    at <main> (unknown at :2:7)',
+    }),
+  })
+  const button = (text: string) => wrapper.findAll('button').find(b => b.text() === text)
+  const config = { mode: 'all', source: "const a = 1;\nthrow Error('x');" }
+  await wrapper.setProps({
+    nodeId: 'code', config, inputSources: [{ id: 'start', label: 'Start' }], runId: 'earlier', outputs: [failed('earlier')],
+    nodeType: create(NodeTypeSchema, { type: 'core.code', configSchemaJson: JSON.stringify({
+      fields: [{ name: 'source', label: 'JavaScript', type: 'code' }],
+    }) }),
+  })
+  expect(wrapper.text()).toContain('Error: x')
+  expect(button('Go to line 2')).toBeUndefined()
+
+  await button('Test this node')?.trigger('click')
+  expect(wrapper.emitted('run')).toEqual([['test']])
+  await wrapper.setProps({ runId: 'tested', outputs: [failed('tested')] })
+  await vi.waitFor(() => { expect(wrapper.find('.cm-editor').exists()).toBe(true) })
+  await button('Go to line 2')?.trigger('click')
+  const view = EditorView.findFromDOM(wrapper.get<HTMLElement>('.cm-editor').element)
+  await vi.waitFor(() => { expect(view?.state.selection.main.head).toBe(13) })
+
+  await wrapper.setProps({ config: { ...config, source: 'return items;' } })
+  expect(button('Go to line 2')).toBeUndefined()
+  await wrapper.setProps({ config, runId: 'later', outputs: [failed('later')] })
+  expect(button('Go to line 2')).toBeUndefined()
+})
+
+it('keeps pinned input loaded while the draft changes', async () => {
+  const wrapper = panel()
+  const pinned = (name: string) => [{
+    value: 'pinned' as const, label: 'Pinned', version: 'pinned',
+    sources: [{ nodeId: 'start', port: 'main', toPort: 'main', items: [{ [name]: 1 }] }],
+  }]
+  await wrapper.setProps({ inputSources: [{ id: 'start', label: 'Start' }], inputs: pinned('first') })
+  const data = wrapper.findComponent(RunDataPanel)
+  const loaded = data.props('localSources')
+  await wrapper.setProps({ config: { changed: true }, inputs: pinned('first') })
+  expect(data.props('localSources')).toBe(loaded)
+  await wrapper.setProps({ inputs: pinned('second') })
+  expect(data.props('localSources')).not.toBe(loaded)
 })

@@ -23,6 +23,7 @@ import PanelResizeHandle from './PanelResizeHandle.vue'
 import RunDataPanel from './RunDataPanel.vue'
 import type { DataView } from './nodeData'
 import ExecutionError from './ExecutionError.vue'
+import { codeErrorLine } from './fields/codeError'
 import ChildRuns from './ChildRuns.vue'
 import AgentTrace from './AgentTrace.vue'
 import { duration, formatTime, totalItems } from './runview'
@@ -88,6 +89,13 @@ const emit = defineEmits<{
 
 const tab = ref('params')
 const input = computed(() => props.inputs.find(({ value }) => value === props.inputChoice) ?? props.inputs[0])
+// Every draft edit plans the pins again. Keep unchanged items so typing does not reload them.
+const pinnedInput = computed<{ sources?: DataView['sources']; key?: string }>((previous) => {
+  const sources = input.value?.sources
+  const key = JSON.stringify(sources)
+  return previous && previous.key === key ? previous : { sources, key }
+})
+const inputItems = computed(() => pinnedInput.value.sources)
 const outputChoice = ref<DataView['value']>()
 const output = computed(() => props.outputs.find(({ value }) => value === outputChoice.value) ?? props.outputs[0])
 // Status, errors and traces describe a run, also while pinned items are shown.
@@ -129,6 +137,29 @@ const errorDetails = computed(() => [
   { label: 'Run ID', value: resultRunId.value ?? '' },
   { label: 'Node', value: props.name?.trim() || props.nodeType?.displayName || props.nodeId },
 ].filter(({ value }) => value))
+
+// Offer the error line only while the script is the one that was tested here.
+type TestedCode = { config: string; runId?: string }
+const testedCode = shallowRef<TestedCode>()
+const codeLine = ref<number>()
+const codeConfig = computed(() => JSON.stringify([props.config.mode, props.config.source]))
+function test() {
+  testedCode.value = props.nodeType?.type === 'core.code' ? { config: codeConfig.value } : undefined
+  emit('run', 'test')
+}
+watch(() => props.runId, (runId) => {
+  if (testedCode.value) testedCode.value = testedCode.value.runId ? undefined : { ...testedCode.value, runId }
+})
+const codeError = computed(() => testedCode.value?.runId && testedCode.value.runId === resultRunId.value
+  && testedCode.value.config === codeConfig.value && !props.readonly ? nodeError.value : '')
+const errorLine = computed(() => codeErrorLine(codeError.value))
+async function goToErrorLine() {
+  const line = errorLine.value
+  tab.value = 'params'
+  codeLine.value = undefined
+  await nextTick()
+  codeLine.value = line
+}
 
 const outputJump = ref(0)
 function openOutput(itemIndex?: number, latest = false) {
@@ -172,7 +203,7 @@ const editorId = useId()
 const canMap = computed(() => !note.value && !props.readonly && !props.nodeType?.trigger && !!props.inputSources.length)
 const paneVisible = computed(() => tab.value === 'params' && showMapping.value && canMap.value)
 const mappingRunId = computed(() => paneVisible.value ? input.value?.runId : undefined)
-watch([mappingRunId, () => input.value?.sources], () => { inputPage.value = undefined })
+watch([mappingRunId, inputItems], () => { inputPage.value = undefined })
 const loadsInput = computed(() => !input.value || !!input.value.stale)
 
 async function insertTriggerField(path: string) {
@@ -376,7 +407,7 @@ const usage = computed(() => {
         v-if="input && paneVisible"
         :key="input.runId"
         :run-id="input.runId"
-        :local-sources="input.sources"
+        :local-sources="inputItems"
         :can-pin="!readonly && !!input.runId"
         :node-id="nodeId"
         side="input"
@@ -529,10 +560,20 @@ const usage = computed(() => {
         class="mx-4 mt-2"
       >
         <template
-          v-if="nodeState?.error && assistant"
+          v-if="errorLine || (nodeState?.error && assistant)"
           #actions
         >
           <Button
+            v-if="errorLine"
+            variant="link"
+            size="sm"
+            class="h-auto p-0"
+            @click="goToErrorLine"
+          >
+            Go to line {{ errorLine }}
+          </Button>
+          <Button
+            v-if="nodeState?.error && assistant"
             variant="link"
             size="sm"
             class="h-auto p-0"
@@ -567,7 +608,7 @@ const usage = computed(() => {
           size="sm"
           :disabled="busy || !!testProblem"
           :aria-describedby="testProblem ? `${editorId}-test` : undefined"
-          @click="emit('run', 'test')"
+          @click="test"
         >
           <Play /> {{ testPackageFlow ? 'Test flow from here' : 'Test this node' }}
         </Button>
@@ -703,10 +744,13 @@ const usage = computed(() => {
             :compiling="compiling"
             :config="config"
             :readonly="readonly"
+            :code-line="codeLine"
+            :code-error="codeError"
             :run-id="input?.runId ?? resultRunId"
             :workflow-chat-input="workflowChatInput"
             @use-inline-loop="emit('use-inline-loop')"
             @flush-note="emit('flush-note')"
+            @code-line-shown="codeLine = undefined"
             @update:config="emit('update:config', $event)"
           />
           <slot
@@ -747,7 +791,7 @@ const usage = computed(() => {
             <RunDataPanel
               v-model:highlighted="highlighted"
               :run-id="input.runId"
-              :local-sources="input.sources"
+              :local-sources="inputItems"
               :node-id="nodeId"
               side="input"
               :version="input.version"

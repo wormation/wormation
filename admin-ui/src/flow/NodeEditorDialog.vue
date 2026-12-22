@@ -13,9 +13,10 @@ watch(open, visible => {
 function escape(event: KeyboardEvent) {
   // CodeMirror also binds Escape when no completion is open (e.g. to
   // simplify a selection). Handle that case before its keymap consumes it.
+  // Open panels, extra cursors and snippet fields use Escape themselves.
   if (event.isComposing || !(event.target instanceof Element)) return
   const editor = event.target.closest('.cm-editor')
-  if (!editor || editor.querySelector('.cm-tooltip-autocomplete, .cm-panel.cm-search')) return
+  if (!editor || editor.querySelector('.cm-tooltip-autocomplete, .cm-panel, .cm-cursor-secondary, .cm-snippetField')) return
   event.stopPropagation()
   event.preventDefault()
   open.value = false

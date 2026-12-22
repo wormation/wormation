@@ -37,6 +37,7 @@ shadcn-vue vendored | MIT | admin-ui | text-69f84f4ad77be299
 @codemirror/lang-sql 6.10.0 | MIT | admin-ui | text-05c6130cda97e760
 @codemirror/language 6.13.1 | MIT | admin-ui | text-05c6130cda97e760
 @codemirror/lint 6.9.8 | MIT | admin-ui | text-05c6130cda97e760
+@codemirror/search 6.7.3 | MIT | admin-ui | text-05c6130cda97e760
 @codemirror/state 6.7.6 | MIT | admin-ui | text-05c6130cda97e760
 @codemirror/streamparser 6.0.0 | MIT | admin-ui | text-05c6130cda97e760
 @codemirror/view 6.44.2 | MIT | admin-ui | text-05c6130cda97e760
@@ -760,6 +761,10 @@ https://code.haverbeke.berlin/codemirror/language
 npm:@codemirror/lint@6.9.8
 Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 https://code.haverbeke.berlin/codemirror/lint
+
+npm:@codemirror/search@6.7.3
+Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+https://code.haverbeke.berlin/codemirror/search
 
 npm:@codemirror/state@6.7.6
 Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
