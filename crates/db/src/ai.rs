@@ -67,6 +67,64 @@ pub struct Agent<'a> {
 }
 
 impl Agent<'_> {
+    /// Only the worker creates a question. Resume authorizes the exact checkpoint,
+    /// including when a sub-flow suspends the same call a second time.
+    pub async fn review(
+        &self,
+        pool: &PgPool,
+        ordinal: i32,
+        mut request: Value,
+        deadline: Option<DateTime<Utc>>,
+    ) -> Result<wormation_ai::ToolDecision> {
+        use wormation_ai::ToolDecision;
+        let mut tx = pool.begin().await?;
+        let decision:Option<Value>=sqlx::query_scalar("SELECT preview_decision FROM runs WHERE tenant_id=$1 AND id=$2
+            AND attempts=$3 AND status='running' AND NOT cancel_requested AND agent_preview IS NOT NULL AND stop_node=$4 FOR UPDATE")
+            .bind(self.tenant).bind(self.claim.id).bind(self.claim.attempt).bind(self.node).fetch_one(&mut *tx).await?;
+        if let Some(answer) = decision
+            && answer["step"] == ordinal
+            && answer["call_id"] == request["call_id"]
+        {
+            return Ok(if answer["action"] == "sample" {
+                ToolDecision::Sample(answer["sample"].clone())
+            } else {
+                ToolDecision::Run
+            });
+        }
+        let automatic = if request["kind"] == "mcp" {
+            let credential = request["credential"]
+                .as_str()
+                .and_then(|v| v.parse::<Uuid>().ok());
+            let reviewed:Option<(String,bool)>=sqlx::query_as("SELECT name,coalesce(mcp_automatic->>($3->>'remoteTool')=mcp_contract($3),false)
+                FROM credentials WHERE tenant_id=$1 AND id=$2 AND type='mcpServer' AND NOT protected_only")
+                .bind(self.tenant).bind(credential).bind(&request).fetch_optional(&mut *tx).await?;
+            if let Some((server, allow)) = reviewed {
+                request["server"] = Value::String(server);
+                allow && request["pinned"] == true
+            } else {
+                false
+            }
+        } else {
+            request["automatic"] == true
+        };
+        if automatic {
+            return Ok(ToolDecision::Run);
+        }
+        request["step"] = ordinal.into();
+        if let Some(object) = request.as_object_mut() {
+            object.remove("description");
+            object.remove("schema");
+        }
+        sqlx::query("UPDATE runs SET status='waiting',run_after='infinity',worker_id=NULL,
+            breakpoint_pause_id=gen_random_uuid(),breakpoint_node=stop_node,
+            breakpoint_expires_at=least(clock_timestamp()+interval '30 minutes',$4),
+            preview_pending=$3::jsonb || jsonb_build_object('since',clock_timestamp()),preview_decision=NULL
+            WHERE tenant_id=$1 AND id=$2")
+            .bind(self.tenant).bind(self.claim.id).bind(request).bind(deadline).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(ToolDecision::Waiting)
+    }
+
     // Fence dispatch on the preceding durable step. Only committing the result
     // releases the fence; a lost response must never be treated as a fresh call.
     pub async fn reserve_remote(&self, pool: &PgPool, item: i32, ordinal: i32) -> Result<()> {
@@ -176,14 +234,18 @@ impl Agent<'_> {
 
     pub async fn memory(&self, pool: &PgPool, session: &str) -> Result<Vec<Message>> {
         let mut rows: Vec<Json<Vec<Message>>> = sqlx::query_scalar(
-            "SELECT messages FROM ai_memory
-              WHERE tenant_id = $1 AND flow_id = $2 AND node_id = $3 AND session_key = $4
-              ORDER BY id DESC LIMIT 10",
+            "SELECT m.messages FROM ai_memory m JOIN runs r ON r.tenant_id=m.tenant_id AND r.id=$5
+              WHERE m.tenant_id = $1 AND m.flow_id = $2 AND m.node_id = $3 AND m.session_key = $4
+              AND m.preview_id IS NOT DISTINCT FROM (r.agent_preview->>'id')::uuid
+              AND m.preview_actor IS NOT DISTINCT FROM (r.agent_preview->>'actor')::uuid
+              AND (m.preview_id IS NULL OR m.preview_expires_at>now())
+              ORDER BY m.id DESC LIMIT 10",
         )
         .bind(self.tenant)
         .bind(self.flow)
         .bind(self.node)
         .bind(session)
+        .bind(self.claim.id)
         .fetch_all(pool)
         .await?;
         rows.reverse();
@@ -211,16 +273,28 @@ impl Agent<'_> {
         .fetch_one(&mut *tx)
         .await?;
         sqlx::query(
-            "INSERT INTO ai_memory (tenant_id, flow_id, node_id, session_key, run_id, item_index, messages)
-             VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING",
+            "INSERT INTO ai_memory (tenant_id, flow_id, node_id, session_key, run_id, item_index, messages,preview_id,preview_actor,preview_expires_at)
+             SELECT $1,$2,$3,$4,$5,$6,$7,(agent_preview->>'id')::uuid,(agent_preview->>'actor')::uuid,
+                CASE WHEN agent_preview IS NOT NULL THEN now()+interval '24 hours' END
+             FROM runs WHERE tenant_id=$1 AND id=$5 ON CONFLICT DO NOTHING",
         )
         .bind(self.tenant).bind(self.flow).bind(self.node).bind(session).bind(self.claim.id)
         .bind(item).bind(Json(messages)).execute(&mut *tx).await?;
         sqlx::query(
-            "DELETE FROM ai_memory WHERE tenant_id = $1 AND flow_id = $2 AND node_id = $3 AND session_key = $4
-              AND id < (SELECT id FROM ai_memory WHERE tenant_id = $1 AND flow_id = $2 AND node_id = $3 AND session_key = $4
-                        ORDER BY id DESC OFFSET 9 LIMIT 1)",
-        ).bind(self.tenant).bind(self.flow).bind(self.node).bind(session).execute(&mut *tx).await?;
+            "DELETE FROM ai_memory WHERE tenant_id=$1 AND id IN (
+              SELECT m.id FROM ai_memory m JOIN runs r ON r.tenant_id=m.tenant_id AND r.id=$5
+              WHERE m.tenant_id=$1 AND m.flow_id=$2 AND m.node_id=$3 AND m.session_key=$4
+              AND m.preview_id IS NOT DISTINCT FROM (r.agent_preview->>'id')::uuid
+              AND m.preview_actor IS NOT DISTINCT FROM (r.agent_preview->>'actor')::uuid
+              ORDER BY m.id DESC OFFSET 10)",
+        )
+        .bind(self.tenant)
+        .bind(self.flow)
+        .bind(self.node)
+        .bind(session)
+        .bind(self.claim.id)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(())
     }

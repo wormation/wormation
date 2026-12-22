@@ -177,7 +177,8 @@ pub async fn retained(
                     r.input <> '{}'::jsonb AS original_input
              FROM runs r LEFT JOIN node_run_outputs o ON o.tenant_id = r.tenant_id
                AND o.run_id = r.id AND o.node_id = r.trigger_node AND o.port = 'main'
-             WHERE r.tenant_id = $1 AND r.flow_id = $2 AND r.trigger_node = $3 AND r.id = $4
+              WHERE r.tenant_id = $1 AND r.flow_id = $2 AND r.trigger_node = $3 AND r.id = $4
+                AND r.agent_preview IS NULL
                AND r.trigger = $5 AND r.status IN ('succeeded','failed','cancelled')
                AND r.data_policy <> 'none' AND NOT (r.data_policy = 'on_error' AND r.status = 'succeeded')
          )

@@ -5,7 +5,7 @@ use tokio::sync::{broadcast, mpsc};
 use tokio_stream::Stream;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
-use wormation_app::{run_trace, runs as application};
+use wormation_app::{agent_preview, run_trace, runs as application};
 use wormation_db::{PgPool, Uuid, approvals, flows, queue, runs};
 
 use super::convert::{
@@ -337,6 +337,10 @@ impl RunService for RunApi {
         let tenant = auth::tenant(&req)?;
         let input = req.into_inner();
         let run = parse_id(&input.run_id)?;
+        runs::status(&self.state.pool, tenant, run)
+            .await
+            .map_err(db_err)?
+            .ok_or_else(|| Status::not_found("run"))?;
         let limit = if input.limit <= 0 {
             10
         } else {
@@ -396,6 +400,75 @@ impl RunService for RunApi {
         }))
     }
 
+    async fn get_agent_preview(
+        &self,
+        req: Request<pb::GetAgentPreviewRequest>,
+    ) -> Result<Response<pb::GetAgentPreviewResponse>, Status> {
+        let caller = super::trigger_sample::caller(auth::principal(&req)?)?;
+        let input = req.get_ref();
+        if input.run_id.is_empty() {
+            let supported = agent_preview::supported(&self.state.pool)
+                .await
+                .map_err(app_err)?;
+            return Ok(Response::new(pb::GetAgentPreviewResponse {
+                supported,
+                ..Default::default()
+            }));
+        }
+        auth::require_scope(&req, wormation_auth::Scope::RunsRead)?;
+        let result = agent_preview::state(
+            &self.state.pool,
+            caller.tenant,
+            caller.actor,
+            parse_id(&input.run_id)?,
+            input.offset,
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::GetAgentPreviewResponse {
+            supported: true,
+            status: result.status,
+            error: result.error,
+            pending_json: result.pending.map(|v| v.to_string()).unwrap_or_default(),
+            steps_json: result.steps.iter().map(|s| s.to_string()).collect(),
+            total: result.total,
+            offered_json: result.offered.to_string(),
+        }))
+    }
+
+    async fn decide_agent_tool(
+        &self,
+        req: Request<pb::DecideAgentToolRequest>,
+    ) -> Result<Response<pb::DecideAgentToolResponse>, Status> {
+        let caller = super::trigger_sample::caller(auth::principal(&req)?)?;
+        let input = req.into_inner();
+        let sample = if input.sample_json.is_empty() {
+            None
+        } else {
+            Some(
+                serde_json::from_str(&input.sample_json)
+                    .map_err(|_| Status::invalid_argument("invalid sample JSON"))?,
+            )
+        };
+        agent_preview::decide(
+            &self.state.pool,
+            caller.tenant,
+            caller.actor,
+            agent_preview::Decision {
+                run_id: parse_id(&input.run_id)?,
+                pause_id: parse_id(&input.pause_id)?,
+                step: input.step,
+                call_id: input.call_id,
+                action: input.action,
+                sample,
+            },
+        )
+        .await
+        .map_err(app_err)?;
+        self.state.events.wake_relay();
+        Ok(Response::new(pb::DecideAgentToolResponse {}))
+    }
+
     async fn start_run(
         &self,
         req: Request<pb::StartRunRequest>,
@@ -407,6 +480,27 @@ impl RunService for RunApi {
         let tenant = principal.tenant_id;
         let table_authority = principal.internal_table_authority();
         let can_use_credentials = principal.allows(wormation_auth::Scope::CredentialsRead);
+        let preview = req
+            .get_ref()
+            .agent_preview
+            .as_ref()
+            .map(|options| -> Result<_, Status> {
+                let caller = super::trigger_sample::caller(principal)?;
+                if !caller.can_test || !req.get_ref().trigger_sample_id.is_empty() {
+                    return Err(Status::permission_denied(
+                        "preview requires draft execution",
+                    ));
+                }
+                Ok((
+                    caller.actor,
+                    agent_preview::Options {
+                        preview_id: parse_id(&options.preview_id)?,
+                        message: options.message.clone(),
+                        draft_skills: options.draft_skills.clone(),
+                    },
+                ))
+            })
+            .transpose()?;
         let sample_caller = (!req.get_ref().trigger_sample_id.is_empty())
             .then(|| super::trigger_sample::caller(principal))
             .transpose()?;
@@ -495,7 +589,7 @@ impl RunService for RunApi {
                 draft_settings,
             )
         };
-        let run_id = application::start_authorized(
+        let run_id = application::start_with_preview(
             &self.state.pool,
             &registry,
             tenant,
@@ -518,6 +612,7 @@ impl RunService for RunApi {
                 input: &input,
             },
             table_authority,
+            preview,
         )
         .await
         .map_err(app_err)?;

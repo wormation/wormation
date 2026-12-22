@@ -142,6 +142,207 @@ fn workflow(base: &str, mode: &str) -> FlowDefinition {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn preview_http_approval_survives_reclaim_and_isolates_memory(pool: PgPool) {
+    use wormation_app::agent_preview as preview;
+    use wormation_db::workers;
+    let tenant = DEFAULT_TENANT_ID;
+    let actor = Uuid::new_v4();
+    let worker = Uuid::new_v4();
+    workers::heartbeat(&pool, worker, "test", "1", None, "", None)
+        .await
+        .unwrap();
+    assert!(!preview::supported(&pool).await.unwrap());
+    workers::report_capabilities(
+        &pool,
+        worker,
+        &[wormation_engine::AGENT_PREVIEW_CAPABILITY.into()],
+    )
+    .await
+    .unwrap();
+    let fixture = Fixture::default();
+    let api = Router::new()
+        .route("/v1/chat/completions", post(mock_completion))
+        .route(
+            "/lookup",
+            post(|State(f): State<Fixture>| async move {
+                f.tools.fetch_add(1, Ordering::SeqCst);
+                "Order found"
+            }),
+        )
+        .with_state(fixture.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let resolver = TestAiCredential(format!("{base}/v1"));
+    let provider = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    let mut definition = workflow(&base, "valid");
+    definition.nodes[1].config["sessionKey"] = json!("live");
+    let flow = flows::save(
+        &pool,
+        tenant,
+        flows::Save {
+            id: None,
+            name: "preview",
+            definition: &definition,
+            enabled: false,
+            settings: None,
+            credentials: &[],
+            registrations: &[],
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    sqlx::query("INSERT INTO ai_memory(tenant_id,flow_id,node_id,session_key,run_id,item_index,messages) VALUES($1,$2,'agent','live',gen_random_uuid(),0,'[{\"role\":\"user\",\"text\":\"production\"}]')")
+        .bind(tenant).bind(flow.id).execute(&pool).await.unwrap();
+    for (action, expected) in [
+        ("sample", 0),
+        ("run", 1),
+        ("automatic", 2),
+        ("stop", 2),
+        ("expire", 2),
+    ] {
+        fixture.calls.lock().unwrap().clear();
+        definition.nodes[1].config["tools"][0]["previewAutomatic"] = json!(action == "automatic");
+        let snapshot =
+            json!({"actor":actor,"id":Uuid::new_v4(),"message":"Look up order 8","offered":[]});
+        let id = queue::enqueue(
+            &pool,
+            tenant,
+            flow.id,
+            queue::Start {
+                agent_preview: Some(&snapshot),
+                stop_node: Some("agent"),
+                ..queue::Start::new("manual", queue::RunMode::Manual)
+            },
+            &json!({}),
+            Some(&definition),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let run = queue::claim_next(&pool, "worker-one")
+            .await
+            .unwrap()
+            .unwrap();
+        let mut claim = run.claim();
+        let mut outcome = crate::executor::run(&pool, &registry, LIMITS, run, &resolver)
+            .await
+            .unwrap();
+        assert!(
+            wormation_db::runs::get(&pool, tenant, id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            preview::state(&pool, tenant, Uuid::new_v4(), id, 0)
+                .await
+                .is_err()
+        );
+        if action != "automatic" {
+            assert!(matches!(outcome, Outcome::Suspended), "{outcome:?}");
+            assert!(queue::claim_next(&pool, "other").await.unwrap().is_none());
+            assert_eq!(
+                fixture.tools.load(Ordering::SeqCst),
+                if action == "stop" || action == "expire" {
+                    2
+                } else {
+                    0
+                }
+            );
+            let pending = preview::state(&pool, tenant, actor, id, 0)
+                .await
+                .unwrap()
+                .pending
+                .unwrap();
+            let decide = || preview::Decision {
+                run_id: id,
+                pause_id: pending["pause_id"].as_str().unwrap().parse().unwrap(),
+                step: 2,
+                call_id: "lookup-1".into(),
+                action: action.into(),
+                sample: (action == "sample").then(|| json!("Order found")),
+            };
+            if action == "expire" {
+                sqlx::query("UPDATE runs SET breakpoint_expires_at=now()-interval '1 second' WHERE tenant_id=$1 AND id=$2").bind(tenant).bind(id).execute(&pool).await.unwrap();
+                queue::requeue_stale(&pool, 60, 3).await.unwrap();
+                assert_eq!(
+                    preview::state(&pool, tenant, actor, id, 0)
+                        .await
+                        .unwrap()
+                        .status,
+                    "cancelled"
+                );
+                continue;
+            }
+            assert!(
+                preview::decide(&pool, tenant, Uuid::new_v4(), decide())
+                    .await
+                    .is_err()
+            );
+            assert!(
+                preview::decide(&pool, Uuid::new_v4(), actor, decide())
+                    .await
+                    .is_err()
+            );
+            let mut stale = decide();
+            stale.step += 1;
+            assert!(preview::decide(&pool, tenant, actor, stale).await.is_err());
+            // Move both persisted clocks back beyond the normal agent deadline.
+            sqlx::query("UPDATE runs SET preview_pending=jsonb_set(preview_pending,'{since}',to_jsonb(now()-interval '10 minutes'))
+                WHERE tenant_id=$1 AND id=$2").bind(tenant).bind(id).execute(&pool).await.unwrap();
+            sqlx::query("UPDATE agent_steps SET step=jsonb_set(step,'{created_at}',to_jsonb(now()-interval '10 minutes'))
+                WHERE tenant_id=$1 AND run_id=$2").bind(tenant).bind(id).execute(&pool).await.unwrap();
+            preview::decide(&pool, tenant, actor, decide())
+                .await
+                .unwrap();
+            assert!(
+                preview::decide(&pool, tenant, actor, decide())
+                    .await
+                    .is_err()
+            );
+            if action == "stop" {
+                continue;
+            }
+            let resumed = queue::claim_next(&pool, "worker-two")
+                .await
+                .unwrap()
+                .unwrap();
+            claim = resumed.claim();
+            assert!(resumed.preview_wait_ms >= 599_000);
+            outcome = crate::executor::run(&pool, &registry, LIMITS, resumed, &resolver)
+                .await
+                .unwrap();
+        }
+        assert_eq!(fixture.tools.load(Ordering::SeqCst), expected);
+        assert!(matches!(outcome, Outcome::Succeeded), "{outcome:?}");
+        queue::finish(&pool, claim, RunStatus::Succeeded, None)
+            .await
+            .unwrap();
+        assert!(
+            wormation_db::runs::pin_output(&pool, tenant, id, "agent", "main", None)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+    let production: Vec<Value> = sqlx::query_scalar(
+        "SELECT messages FROM ai_memory WHERE tenant_id=$1 AND preview_id IS NULL",
+    )
+    .bind(tenant)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        production,
+        vec![json!([{"role":"user","text":"production"}])]
+    );
+    provider.abort();
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn structured_agent_results_validate_and_repair_without_reissuing_tools(pool: PgPool) {
     let fixture = Fixture::default();
     let api = Router::new()

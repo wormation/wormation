@@ -78,7 +78,7 @@ pub async fn get(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> Result<Option<RunR
         summary_columns!(),
         ", r.definition, r.settings, r.variables, r.stop_node, r.stop_before_target, r.pinned_input, r.trace_detail, r.legacy_webhook_input
           FROM runs r JOIN flows f ON f.tenant_id = r.tenant_id AND f.id = r.flow_id
-         WHERE r.tenant_id = $1 AND r.id = $2"
+         WHERE r.tenant_id = $1 AND r.id = $2 AND r.agent_preview IS NULL"
     ))
     .bind(tenant_id)
     .bind(id)
@@ -93,7 +93,7 @@ pub async fn status(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> Result<Option<R
         summary_columns!(),
         "
           FROM runs r JOIN flows f ON f.tenant_id = r.tenant_id AND f.id = r.flow_id
-         WHERE r.tenant_id = $1 AND r.id = $2"
+         WHERE r.tenant_id = $1 AND r.id = $2 AND r.agent_preview IS NULL"
     ))
     .bind(tenant_id)
     .bind(id)
@@ -128,7 +128,7 @@ pub async fn list(
         summary_columns!(),
         "
           FROM runs r JOIN flows f ON f.tenant_id = r.tenant_id AND f.id = r.flow_id
-         WHERE r.tenant_id = $1 AND r.flow_id = $2
+         WHERE r.tenant_id = $1 AND r.flow_id = $2 AND r.agent_preview IS NULL
          ORDER BY r.created_at DESC LIMIT $3 OFFSET $4"
     ))
     .bind(tenant_id)
@@ -137,12 +137,13 @@ pub async fn list(
     .bind(offset)
     .fetch_all(pool)
     .await?;
-    let total =
-        sqlx::query_scalar("SELECT count(*) FROM runs WHERE tenant_id = $1 AND flow_id = $2")
-            .bind(tenant_id)
-            .bind(flow_id)
-            .fetch_one(pool)
-            .await?;
+    let total = sqlx::query_scalar(
+        "SELECT count(*) FROM runs WHERE tenant_id = $1 AND flow_id = $2 AND agent_preview IS NULL",
+    )
+    .bind(tenant_id)
+    .bind(flow_id)
+    .fetch_one(pool)
+    .await?;
     Ok((rows, total))
 }
 
@@ -228,7 +229,7 @@ pub struct ExecutionStatistics {
 
 macro_rules! execution_predicate {
     () => {
-        "r.tenant_id = $1 AND r.created_at >= $2 AND r.created_at < $3
+        "r.tenant_id = $1 AND r.agent_preview IS NULL AND r.created_at >= $2 AND r.created_at < $3
          AND ($4::uuid IS NULL OR r.flow_id = $4)
          AND ($5::text IS NULL OR r.status = $5::text::run_status)
          AND ($6::text IS NULL OR r.trigger = $6)"
@@ -650,6 +651,7 @@ pub async fn request_cancel(pool: &PgPool, tenant_id: Uuid, id: Uuid) -> Result<
     let updated: Option<(RunStatus, Option<f64>)> = sqlx::query_as(
         "WITH RECURSIVE tree AS (
              SELECT id, status FROM runs WHERE tenant_id = $1 AND id = $2
+               AND agent_preview IS NULL
                AND status IN ('queued', 'waiting', 'running')
              UNION ALL
              SELECT child.id, child.status FROM runs child JOIN tree p ON child.parent_run_id = p.id
@@ -831,8 +833,8 @@ pub async fn pin_output(
         .min(wormation_engine::MAX_PIN_BYTES as u32) as i32;
     Ok(sqlx::query_as(
         "SELECT o.size_bytes, CASE WHEN o.size_bytes <= $5 THEN o.items END
-            FROM node_run_outputs o
-           WHERE o.tenant_id = $1 AND o.run_id = $2 AND o.node_id = $3 AND o.port = $4",
+            FROM node_run_outputs o JOIN runs r ON r.tenant_id=o.tenant_id AND r.id=o.run_id
+           WHERE o.tenant_id = $1 AND o.run_id = $2 AND o.node_id = $3 AND o.port = $4 AND r.agent_preview IS NULL",
     )
     .bind(tenant)
     .bind(run)

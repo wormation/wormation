@@ -6,6 +6,9 @@ import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
 import { FlowService } from '../src/gen/wormation/v1/flow_pb'
 import { DataSide, RunService } from '../src/gen/wormation/v1/run_pb'
+import { record } from '../src/flow/fields/agentLibrary'
+
+test.use({ trace: 'off' })
 
 test('edit and publish a shared skill, resolve a conflict and restore it', async ({ page }) => {
   await page.goto('/ai/skills')
@@ -67,9 +70,11 @@ test('discover an MCP tool, pin a skill and execute the agent', async ({ page, b
     name: 'Skill fixture model', type: 'openAiApi', fields: { apiKey: 'fixture-only', baseUrl: 'http://127.0.0.1:18382/v1', model: 'fixture' },
   }, caller)
   if (!credential) throw new Error('Expected a model credential')
-  await createClient(CredentialService, transport).createCredential({
+  const credentials = createClient(CredentialService, transport)
+  const {credential:server} = await credentials.createCredential({
     name: 'Fixture order service', type: 'mcpServer', fields: { baseUrl: 'http://127.0.0.1:18382/mcp' },
   }, caller)
+  if (!server) throw new Error('Expected an MCP credential')
   await createClient(FlowService, transport).saveFlow({
     flow: { name: 'Ticket lookup', nodes: [{ id: 'start', type: 'trigger.subflow' }] },
   }, caller)
@@ -158,9 +163,56 @@ test('discover an MCP tool, pin a skill and execute the agent', async ({ page, b
   agent.configJson = original.replace('Check the order status', 'Old contract')
   const drift = await runs.startRun({ flowId: flow.id, draft: saved.flow }, caller)
   await expect.poll(async () => (await output(drift.runId)).error).toContain('MCP tool contract changed')
+  const count = async () => Number(await (await page.request.get('http://127.0.0.1:18382/mcp/count')).text())
+  const initial = await count()
+  const preview = page.getByRole('dialog', { name: 'Agent preview' })
+  async function ask() {
+    await preview.getByLabel('Preview message').fill('Check order 8')
+    await preview.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect(preview.getByText('Allow lookup on Fixture order service?')).toBeVisible({timeout:10000})
+  }
+  await page.getByRole('button', {name:'Preview',exact:true}).click()
+  await ask()
+  await expect(preview.getByText(/Loaded order-support · v1/)).toBeVisible()
+  expect(await count()).toBe(initial)
+  if (process.env.GUIDE_SCREENSHOTS || process.env.GUIDE_SCREENSHOT === 'agent-preview.png') {
+    await preview.screenshot({path:resolve(import.meta.dirname,'../public/help-screenshots/agent-preview.png')})
+  }
+  await preview.getByRole('button', {name:'Run',exact:true}).click()
+  await expect(preview.getByRole('status')).toHaveText('succeeded')
+  expect(await count()).toBe(initial+1)
+  const {checkId}=await credentials.discoverMcpTools({credentialId:server.id},caller)
+  const policy={credentialId:server.id,checkId,tools:['lookup']}
+  await credentials.setMcpPolicy({...policy,automatic:true},caller)
+  await preview.getByRole('button',{name:'Run last message again'}).click()
+  await expect.poll(count).toBe(initial+2)
+  await expect(preview.getByRole('status')).toHaveText('succeeded')
+  await credentials.setMcpPolicy({...policy,automatic:false},caller)
+  await page.keyboard.press('Escape')
+  await expect(preview).toHaveCount(0)
   await page.getByRole('article').filter({ hasText:'order-support v1' }).getByRole('button', { name:'Edit',exact:true }).click()
   await library.getByLabel('When to use it').fill('Order status, including delivery questions')
-  await publish()
+  await library.getByRole('button', { name: 'Save draft' }).click()
+  await library.getByRole('button', { name: 'Close editor' }).click()
+  await page.getByRole('button', { name:'Try draft' }).click()
+  await ask()
+  await expect(preview.getByText(/Loaded order-support · draft/)).toBeVisible()
+  await page.setViewportSize({width:390,height:844})
+  await preview.getByRole('button', {name:'Use sample reply'}).click()
+  await preview.getByLabel('Sample reply').fill('"Ready to collect"')
+  await preview.getByRole('button', {name:'Send sample'}).click()
+  await expect(preview.getByRole('status')).toHaveText('succeeded')
+  expect(await count()).toBe(initial+2)
+  await preview.getByRole('button', {name:'Steps'}).click()
+  await expect(preview.getByText('Validated result')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(preview).toHaveCount(0)
+  await page.setViewportSize({width:1280,height:800})
+  await page.getByRole('article').filter({ hasText:'order-support v1' }).getByRole('button', { name:'Edit',exact:true }).click()
+  await library.getByRole('button', { name: 'Publish', exact: true }).click()
+  await library.getByRole('button', { name: 'Confirm publication' }).click()
+  await expect(library.getByRole('button', { name: 'Confirm publication' })).toHaveCount(0)
+  await library.getByRole('button', { name: 'Close editor' }).click()
   await expect(page.getByText('order-support v1', { exact:true })).toBeVisible()
   await page.getByRole('button', { name:'Review update' }).click()
   if (process.env.GUIDE_SCREENSHOTS || process.env.GUIDE_SCREENSHOT === 'skill-update.png') {
@@ -171,6 +223,37 @@ test('discover an MCP tool, pin a skill and execute the agent', async ({ page, b
   await expect(page.getByLabel('Bind find_order')).toHaveValue('lookup')
   await page.getByRole('button', { name:'Update pin' }).click()
   await expect(page.getByText('order-support v2', { exact:true })).toBeVisible()
+  await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
+  await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible()
+  const auth=createClient(AuthService,transport)
+  const grant=await auth.issueApiToken({name:'Preview test',scopes:['flows:read','flows:write','credentials:read','runs:execute','runs:read']},caller)
+  async function mcp(name:string,args:Record<string,unknown>){
+    const response=await page.request.post('/mcp',{
+      headers:{Authorization:`Bearer ${grant.token}`,Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25'},
+      data:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}},
+    })
+    const body:unknown=await response.json()
+    if(!record(body)||!record(body.result)||!record(body.result.structuredContent))throw new Error(`Failed ${name}: ${JSON.stringify(body)}`)
+    return body.result.structuredContent
+  }
+  try {
+    const config:unknown=JSON.parse(original)
+    if(!record(config)) throw new Error('Missing config')
+    const published=await mcp('agent_library',{operation:'history',name:'order-support'})
+    if(!Array.isArray(published.skills)||!record(published.skills[1]))throw new Error('Missing revision')
+    const id=published.skills[1].id
+    config.skills=[{id,bindings:{find_order:'lookup'}}]
+    const started=await mcp('run_flow',{flow_id:flow.id,target_node:'agent',preserves_behavior_versions:true,
+      draft:{nodes:[{id:'agent',type:'ai.agent',config}]},agent_preview:{preview_id:crypto.randomUUID(),draft_skills:[id],message:'Check order 8'}})
+    const get=()=>mcp('get_agent_preview',{run_id:started.run_id})
+    await expect.poll(async()=>(await get()).status).toBe('waiting')
+    const {pending}=await get()
+    if(!record(pending)||typeof started.run_id!=='string')throw new Error('Missing preview decision')
+    await expect(runs.getAgentPreview({runId:started.run_id},caller)).rejects.toThrow(/preview/)
+    await mcp('decide_agent_tool',{run_id:started.run_id,step:pending.step,call_id:pending.call_id,pause_id:pending.pause_id,action:'sample',sample:'Ready to collect'})
+    await expect.poll(async()=>(await get()).status).toBe('succeeded')
+    expect(await count()).toBe(initial+2)
+  }finally{await auth.revokeApiToken({id:grant.metadata?.id},caller)}
   await page.getByRole('button', { name:'Remove skill' }).click()
   await expect(page.getByText('order-support v2', { exact:true })).toHaveCount(0)
 })

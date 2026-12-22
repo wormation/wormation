@@ -6,8 +6,8 @@ mod schema;
 
 pub use provider::Client;
 pub use runtime::{
-    DocumentVectors, FlowToolResult, Runtime, SkillBinding, Step, VectorInput, VectorMatch,
-    skill_bindings,
+    DocumentVectors, FlowToolResult, Runtime, SkillBinding, Step, ToolDecision, VectorInput,
+    VectorMatch, skill_bindings,
 };
 pub use schema::Schema;
 

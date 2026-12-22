@@ -9,6 +9,7 @@ const schema = buildSchema(`
   type Mutation { increment: Int! }
 `)
 let mutations = 0
+let mcpCalls = 0
 let introspections = 0
 let backfill = false
 
@@ -21,6 +22,7 @@ const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
 const items = Array.from({ length: 25 }, (_, index) => `fixture-row-${index + 1}`)
 
 createServer(async (request, response) => {
+  if (request.url === '/mcp/count') return response.end(String(mcpCalls))
   if (request.url.startsWith('/api/bookmarks/')) {
     return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ path: request.url }))
   }
@@ -113,6 +115,7 @@ createServer(async (request, response) => {
       } else if (body.method === 'tools/list') {
         result.tools = [{ name: 'lookup', description: 'Check the order status', inputSchema: { type: 'object', required: ['order'], properties: { order: { type: 'integer' } } } }]
       } else if (body.method === 'tools/call' && body.params.name === 'lookup' && body.params.arguments.order === 8) {
+        mcpCalls++
         result.content = [{ type: 'text', text: 'Ready to collect' }]
       } else return response.writeHead(400).end()
       return send({ jsonrpc: '2.0', id: body.id, result })

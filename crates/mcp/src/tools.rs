@@ -1036,6 +1036,8 @@ struct Validate {
 
 #[derive(Deserialize, JsonSchema)]
 struct Start {
+    /// Isolated AI Agent draft. Pass one item as input. Use get_agent_preview for steps and decisions.
+    agent_preview: Option<wormation_app::agent_preview::Options>,
     /// Set true only when preserving behaviorVersion on all draft nodes.
     preserves_behavior_versions: Option<bool>,
     flow_id: String,
@@ -1062,6 +1064,13 @@ struct Start {
     breakpoint_node_ids: Vec<String>,
     /// Wait up to this many seconds for the status, maximum 30.
     wait_seconds: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct PreviewPage {
+    run_id: Uuid,
+    #[serde(default)]
+    offset: u32,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -3718,6 +3727,18 @@ impl Mcp {
         Parameters(input): Parameters<Start>,
     ) -> Tool {
         let tenant = tenant(&parts, Scope::RunsExecute)?;
+        let preview = input
+            .agent_preview
+            .map(|options| -> Result<_, ErrorData> {
+                if input.trigger_sample_id.is_some() || input.wait_seconds.unwrap_or_default() > 0 {
+                    return Err(ErrorData::invalid_params(
+                        "preview uses get_agent_preview and a single input object",
+                        None,
+                    ));
+                }
+                Ok((sample_caller(&parts)?.actor, options))
+            })
+            .transpose()?;
         if input.draft.is_some() {
             crate::tenant(&parts, Scope::FlowsWrite)?;
             if self.registry.versioned_writes() && input.preserves_behavior_versions != Some(true) {
@@ -3787,7 +3808,7 @@ impl Mcp {
             (input.input.unwrap_or_else(|| json!({})), None)
         };
         let registry = self.authoring_nodes(tenant, &parts).await?;
-        let run = runs::start_authorized(
+        let run = runs::start_with_preview(
             &self.pool,
             &registry,
             tenant,
@@ -3806,6 +3827,7 @@ impl Mcp {
                 input: &run_input,
             },
             table_authority(&parts),
+            preview,
         )
         .await
         .map_err(app_error)?;
@@ -3818,6 +3840,45 @@ impl Mcp {
                 .map_err(app_error)?;
             output(json!({"run_id": run, "run": run_info(&record)}))
         }
+    }
+
+    #[tool(
+        description = "Inspect your own AI Agent preview by run_id, including offered skills, completed steps and pending tool call.",
+        annotations(read_only_hint = true)
+    )]
+    async fn get_agent_preview(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<PreviewPage>,
+    ) -> Tool {
+        let caller = sample_caller(&parts)?;
+        tenant(&parts, Scope::RunsRead)?;
+        let state = wormation_app::agent_preview::state(
+            &self.pool,
+            caller.tenant,
+            caller.actor,
+            input.run_id,
+            input.offset,
+        )
+        .await
+        .map_err(app_error)?;
+        output(json!(state))
+    }
+
+    #[tool(
+        description = "Decide one pending preview call using its step, call_id and pause_id. Choose run only after explicit approval, sample with a JSON reply to simulate it, or stop.",
+        annotations(destructive_hint = true)
+    )]
+    async fn decide_agent_tool(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<wormation_app::agent_preview::Decision>,
+    ) -> Tool {
+        let caller = sample_caller(&parts)?;
+        wormation_app::agent_preview::decide(&self.pool, caller.tenant, caller.actor, input)
+            .await
+            .map_err(app_error)?;
+        output(json!({"accepted":true}))
     }
 
     #[tool(

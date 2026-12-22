@@ -280,6 +280,35 @@ In *Add tool → MCP tool*, allow a read-only order lookup. In *AI → Skills*, 
 Save, publish, map `lookup` to the allowed tool and attach the revision before running.
 The sample deliberately leaves both the remote connection and tenant revision unbound.
 
+== Preview an agent
+
+Upgrade the server and all active workers before deploying the Admin UI.
+*Preview* needs draft editing and run access. Use *Input item* to render
+*Input text* from loaded data, or type a *Message* to replace it. The
+worker runs just this agent. Model requests count toward the monthly budget.
+Follow-up messages use private memory, separate from the session key.
+It expires after 24 hours and is excluded from tenant backups. Use *Start
+over* for a new conversation.
+
+Automatic tools run immediately. For *Ask first*, inspect the destination
+and arguments before choosing *Run*. This permits one real call, including
+all steps of an allowed sub-flow. *Use sample reply* supplies JSON without
+calling the tool. *Stop* cancels the run. Waiting consumes no worker slot
+or agent time. Unanswered questions expire after 30 minutes.
+
+*Steps* shows the skills offered and loaded, calls, replies, usage and
+structured result. Change the setup and select *Run last message again*.
+*Try draft* snapshots a saved skill draft when sending each message.
+Flow drafts still pin published revisions.
+
+With MCP, pass `run_flow` the `flow_id`, a `draft` containing only the
+agent, `target_node`, and `agent_preview` with a fresh UUID `preview_id`,
+optional `message` and `draft_skills` (attached revision IDs). Supply one
+object as `input`. Use `get_agent_preview` with the returned `run_id` and
+optional `offset`. Pass `run_id`, `step`, `call_id`, `pause_id` and `action`
+to `decide_agent_tool` using the same token. Actions are `run`, `sample`
+(include a JSON `sample`) and `stop`. Reuse `preview_id` for follow-ups.
+
 == Structured AI Agent results
 
 Choose *Result → Structured* when the AI Agent needs tools or skills.

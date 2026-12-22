@@ -147,6 +147,7 @@ watch(() => {
 provide(mappingContext, computed(() => ({
   flowId: props.id,
   flowName: name.value,
+  previewDraft: packageName.value ? undefined : draft,
   newNode: !savedNodeIds.value.has(selectedId.value ?? ''),
   ...mappingNeighbors(selectedId.value, nodes.value, edges.value),
 })))

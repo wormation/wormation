@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Maximize2, TriangleAlert } from '@lucide/vue'
-import { computed, defineAsyncComponent, inject, nextTick, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, inject, nextTick, provide,ref, watch } from 'vue'
+import { agentPreview } from './preview'
 import { toast } from 'vue-sonner'
 import FormFieldRow from '@/components/FormFieldRow.vue'
 import NodeEditorDialog from './NodeEditorDialog.vue'
@@ -43,6 +44,9 @@ const WorkflowVariables = defineAsyncComponent(() => import('@/components/Workfl
 const DatabaseArguments = defineAsyncComponent(() => import('./fields/DatabaseArguments.vue'))
 const GraphqlField = defineAsyncComponent(() => import('./graphql/GraphqlField.vue'))
 const AgentLibrary = defineAsyncComponent(() => import('./fields/AgentLibrary.vue'))
+const AgentPreview = defineAsyncComponent(() => import('./AgentPreview.vue'))
+const preview = {available:ref(false), open:ref(false), drafts:ref<string[]>([]) }
+provide(agentPreview,preview)
 const AgentResult = defineAsyncComponent(() => import('./fields/AgentResult.vue'))
 const AgentLimits = defineAsyncComponent(() => import('./fields/AgentLimits.vue'))
 const DocumentFlow = defineAsyncComponent(() => import('./fields/DocumentFlow.vue'))
@@ -420,6 +424,15 @@ function applyExpanded() {
         @update:model-value="emit('update:config', $event)"
       />
       <template v-else-if="!showJson">
+        <AgentPreview
+          v-if="!readonly && context?.previewDraft && visible.some(f=>f.widget==='agentTools')"
+          :key="nodeId"
+          :node-id="nodeId"
+          :config="config"
+          :draft="context.previewDraft"
+          :http-credentials="visible.find(f=>f.widget==='agentTools')?.httpCredentials"
+          @change="change"
+        />
         <ScheduleField
           v-if="scheduleZone"
           :key="nodeId"

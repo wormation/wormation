@@ -31,6 +31,7 @@ test('repair imported credentials and inspect other node configuration errors', 
   }, caller)
   await warnings.dblclick()
   await expect(page.getByText(/Check configuration:.*Order support model/)).toBeVisible()
+  await expect(page.getByLabel('Repair an invalid final result')).toBeChecked()
   await page.locator('#agent-credential').click()
   await page.getByRole('option', { name: 'Local repair model' }).click()
   await expect(warnings).toHaveCount(0)

@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **AI Agent Preview** lets you try draft skills, inspect model and tool steps,
+  and approve, simulate or stop a tool call. Preview conversations are private
+  and separate from the flow’s session memory.
+
 - **AI → MCP servers** lists outbound connections, checks saved tool
   bindings and lets administrators review automatic calls for Preview.
   Editors with run access can try a tool after confirming its arguments.

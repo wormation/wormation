@@ -5,6 +5,8 @@ use wormation_db::{DbError, PgPool, ai, flows, subflows};
 use wormation_triggers::subflow;
 
 pub struct Host<'a> {
+    pub preview: Option<&'a Value>,
+    pub preview_wait_ms: i64,
     pub pool: &'a PgPool,
     pub scope: ai::Agent<'a>,
     pub deadline: Option<DateTime<Utc>>,
@@ -13,11 +15,39 @@ pub struct Host<'a> {
 
 #[async_trait::async_trait]
 impl Runtime for Host<'_> {
+    fn preview(&self) -> Option<&Value> {
+        self.preview
+    }
+    fn preview_wait_ms(&self) -> i64 {
+        self.preview_wait_ms
+    }
+    async fn review(
+        &self,
+        ordinal: usize,
+        request: Value,
+    ) -> Result<wormation_ai::ToolDecision, String> {
+        self.scope
+            .review(self.pool, ordinal as i32, request, self.deadline)
+            .await
+            .map_err(database)
+    }
     async fn skill(
         &self,
         binding: &wormation_ai::SkillBinding,
         body: bool,
     ) -> Result<Value, String> {
+        if let Some(preview) = self.preview
+            && let Some(skill) = preview["drafts"].get(&binding.id)
+        {
+            let mut skill = skill.clone();
+            if !body {
+                skill
+                    .as_object_mut()
+                    .ok_or("invalid draft snapshot")?
+                    .remove("instructions");
+            }
+            return Ok(skill);
+        }
         wormation_db::agent_skills::resolve(self.pool, self.scope.tenant, binding, body)
             .await
             .map_err(|_| "skill revision unavailable or tool bindings do not match".into())

@@ -67,6 +67,8 @@ pub(super) fn requirements(name: &str) -> Option<(&'static str, Vec<Scope>)> {
         "run_flow" | "retry_run" | "cancel_run" | "continue_run" => {
             ("Run control", vec![RunsExecute])
         }
+        "get_agent_preview" => ("Run data", vec![FlowsWrite, RunsExecute, RunsRead]),
+        "decide_agent_tool" => ("Run control", vec![FlowsWrite, RunsExecute]),
         "prepare_trigger_sample"
         | "get_trigger_sample"
         | "cancel_trigger_sample"

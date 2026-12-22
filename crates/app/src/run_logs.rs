@@ -96,7 +96,7 @@ pub async fn list(
         .bind(i64::from(limit)+1)
         .fetch_all(pool).await?;
     if rows.is_empty() {
-        sqlx::query("SELECT 1 FROM runs WHERE tenant_id=$1 AND id=$2")
+        sqlx::query("SELECT 1 FROM runs WHERE tenant_id=$1 AND id=$2 AND agent_preview IS NULL")
             .bind(tenant)
             .bind(run)
             .fetch_optional(pool)

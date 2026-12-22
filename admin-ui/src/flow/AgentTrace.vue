@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 
-import JsonView from '@/components/JsonView.vue'
+import AgentStepDetail from './AgentStepDetail.vue'
 import { errorMessage, runClient } from '@/api/client'
 import ItemPager from '@/components/ItemPager.vue'
 import type { AgentStep } from '@/gen/wormation/v1/run_pb'
@@ -47,14 +47,6 @@ watch([() => props.runId, () => props.nodeId, () => props.version, first], async
   }
 }, { immediate: true })
 
-function formatted(step: string) {
-  try {
-    const value: unknown = JSON.parse(step)
-    return JSON.stringify(value, null, 2)
-  } catch {
-    return step
-  }
-}
 </script>
 
 <template>
@@ -81,10 +73,7 @@ function formatted(step: string) {
         <span class="text-muted-foreground">{{ summary(row.stepJson) }}</span>
       </summary>
       <time class="text-xs text-muted-foreground">{{ formatTime(row.recordedAt) }}</time>
-      <JsonView
-        class="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere] text-xs"
-        :text="formatted(row.stepJson)"
-      />
+      <AgentStepDetail :step="row.stepJson" />
     </details>
     <ItemPager
       v-if="total > pageSize"

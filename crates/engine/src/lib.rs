@@ -46,6 +46,7 @@ pub struct FlowDefinition {
 }
 
 pub const PIN_INPUT_CAPABILITY: &str = "draft:pinned-input:v1";
+pub const AGENT_PREVIEW_CAPABILITY: &str = "draft:agent-preview:v1";
 
 /// A structural plan only. Item payloads stay in the snapshot and per-port store.
 pub struct PinPlan<'a> {

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, inject,ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { agentPreview } from '../preview'
 import { credentialClient as api, errorMessage } from '@/api/client'
 import SkillEditor from '@/components/ai/SkillEditor.vue'
 import SkillDiff from '@/components/ai/SkillDiff.vue'
@@ -16,6 +17,13 @@ type Revision = { pinned: AgentSkill; latest: AgentSkill; draft: AgentSkill }
 const props = defineProps<{ skills: Row[]; tools: Row[]; readonly?: boolean }>()
 const emit = defineEmits<{ change: [value: Row[]] }>()
 const toolNames = computed(() => props.tools.flatMap(t => typeof t.name === 'string' ? [t.name] : []))
+const preview=inject(agentPreview,undefined)
+function tryDraft(id:string){
+  if(!preview?.available.value)return
+  const ids=preview.drafts.value
+  preview.drafts.value=ids.includes(id)?ids.filter(key=>key!==id):[...ids,id]
+  preview.open.value=true
+}
 const metadata = shallowRef(new Map<unknown, Revision>())
 const error = ref('')
 const picking = ref(false)
@@ -134,6 +142,15 @@ function close() {
           @click="editing = info.draft.id"
         >
           Edit
+        </Button>
+        <Button
+          v-if="preview?.available.value"
+          size="sm"
+          variant="outline"
+          :aria-pressed="preview.drafts.value.includes(info.pinned.id)"
+          @click="tryDraft(info.pinned.id)"
+        >
+          {{ preview.drafts.value.includes(info.pinned.id)?'Use published revision':'Try draft' }}
         </Button>
         <Button
           v-if="info.pinned.aliases.length"

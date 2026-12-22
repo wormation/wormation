@@ -112,6 +112,8 @@ impl StructuredResult {
 
 #[derive(Deserialize)]
 struct ToolSpec {
+    #[serde(default, rename = "previewAutomatic")]
+    preview_automatic: bool,
     name: String,
     #[serde(default)]
     description: String,
@@ -211,6 +213,7 @@ fn agent_tools(value: &Value, skills: &Value) -> Result<Vec<ToolSpec>, NodeError
         ));
     }
     allowed.push(ToolSpec {
+        preview_automatic: true,
         name: "load_skill".into(),
         description: String::new(),
         schema: json!({
@@ -449,16 +452,25 @@ impl Node for Agent {
         let mut sources = ctx.output_sources();
         for (index, item) in items.iter().enumerate() {
             let scope = ctx.scope().item(item, &items, index);
-            let prompt = wormation_expr::render_string(
-                cfg.prompt.as_deref().unwrap_or("{{ $json }}"),
-                &scope,
-            )?;
+            let prompt = if let Some(text) = runtime.preview().and_then(|p| p["message"].as_str()) {
+                text.to_owned()
+            } else {
+                wormation_expr::render_string(
+                    cfg.prompt.as_deref().unwrap_or("{{ $json }}"),
+                    &scope,
+                )?
+            };
             let mut system = wormation_expr::render_string(&cfg.system, &scope)?;
             if let Some(instructions) = &output_instructions {
                 system.push_str(instructions);
             }
-            let key = wormation_expr::render_string(&cfg.session_key, &scope)?;
-            if key.len() > 200 {
+            let key = if runtime.preview().is_some() {
+                // Outside the production key range, including after a downgrade.
+                "preview:".repeat(26)
+            } else {
+                wormation_expr::render_string(&cfg.session_key, &scope)?
+            };
+            if runtime.preview().is_none() && key.len() > 200 {
                 return Err(NodeError::Config("session key exceeds 200 bytes".into()));
             }
             match session.run(&ctx, index, &system, prompt, &key).await {
@@ -519,7 +531,9 @@ impl ItemSession<'_> {
             )
             .await?;
         }
-        let deadline = history[0].created_at + chrono::Duration::seconds(self.seconds);
+        let deadline = history[0].created_at
+            + chrono::Duration::seconds(self.seconds)
+            + chrono::Duration::milliseconds(self.runtime.preview_wait_ms());
         let mut messages = if key.is_empty() {
             Vec::new()
         } else {
@@ -812,6 +826,41 @@ impl ItemSession<'_> {
         self.schemas[index]
             .check(&call.arguments)
             .map_err(execution)?;
+        let tool = &self.tools[index];
+        if self.runtime.preview().is_some() && !matches!(tool.action, Action::LoadSkill(_)) {
+            let mut question = match &tool.action {
+                Action::Mcp {
+                    credential,
+                    remote_tool,
+                    pinned,
+                } => json!({"kind":"mcp","credential":credential,"remoteTool":remote_tool,
+                    "pinned":pinned,"description":tool.description,"schema":tool.schema}),
+                Action::Flow { flow_id } => {
+                    json!({"kind":"flow","server":flow_id,"automatic":tool.preview_automatic})
+                }
+                Action::Http { url, method, .. } => {
+                    json!({"kind":"http","server":self.owner.endpoint(url)?.origin().ascii_serialization(),
+                    "method":method.as_deref().unwrap_or("POST"),"automatic":tool.preview_automatic})
+                }
+                Action::LoadSkill(_) => unreachable!(),
+            };
+            question["name"] = json!(call.name);
+            question["call_id"] = json!(call.id);
+            question["arguments"] = call.arguments.clone();
+            match self
+                .runtime
+                .review(ordinal, question)
+                .await
+                .map_err(execution)?
+            {
+                wormation_ai::ToolDecision::Waiting => return Ok(FlowToolResult::Waiting),
+                wormation_ai::ToolDecision::Sample(reply) => {
+                    trace["sample"] = json!(true);
+                    return Ok(FlowToolResult::Output(vec![reply]));
+                }
+                wormation_ai::ToolDecision::Run => {}
+            }
+        }
         match &self.tools[index].action {
             Action::LoadSkill(bindings) => {
                 let binding = bindings

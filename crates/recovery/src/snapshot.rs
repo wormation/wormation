@@ -209,7 +209,17 @@ async fn capture(
         } else {
             "tenant_id"
         };
-        let query = format!("SELECT ({projection})::text FROM {table} r WHERE {scope}=$1");
+        let exclude = match table {
+            "ai_memory" => " AND preview_id IS NULL",
+            "runs" => " AND agent_preview IS NULL",
+            "subflow_calls" =>
+                " AND NOT EXISTS (SELECT 1 FROM runs p WHERE p.tenant_id=$1 AND p.id=r.parent_run_id AND p.agent_preview IS NOT NULL)",
+            "agent_steps" | "node_runs" | "node_run_outputs" | "run_trace_segments" => {
+                " AND NOT EXISTS (SELECT 1 FROM runs p WHERE p.tenant_id=$1 AND p.id=r.run_id AND p.agent_preview IS NOT NULL)"
+            }
+            _ => "",
+        };
+        let query = format!("SELECT ({projection})::text FROM {table} r WHERE {scope}=$1{exclude}");
         copy(&mut tx, tenant, table, query, archive).await?;
     }
     let tables: Vec<(Uuid, String, i32)> = sqlx::query_as(

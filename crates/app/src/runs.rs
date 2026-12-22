@@ -89,6 +89,51 @@ pub async fn start_authorized(
     input: Start<'_>,
     authority: wormation_db::internal_tables::Authority,
 ) -> Result<Uuid> {
+    start_with_preview(pool, registry, tenant, input, authority, None).await
+}
+
+pub async fn start_with_preview(
+    pool: &PgPool,
+    registry: &Registry,
+    tenant: Uuid,
+    input: Start<'_>,
+    authority: wormation_db::internal_tables::Authority,
+    preview: Option<(Uuid, crate::agent_preview::Options)>,
+) -> Result<Uuid> {
+    if let Some((actor, options)) = preview {
+        let (graph, snapshot) =
+            crate::agent_preview::prepare(pool, tenant, actor, &input, options).await?;
+        let settings = FlowSettings {
+            environment: input.settings.and_then(|s| s.environment.clone()),
+            timezone: input.settings.and_then(|s| s.timezone),
+            ..Default::default()
+        };
+        return start_inner(
+            pool,
+            registry,
+            tenant,
+            Start {
+                draft: Some(&graph),
+                settings: Some(&settings),
+                trace_detail: false,
+                ..input
+            },
+            authority,
+            Some(&snapshot),
+        )
+        .await;
+    }
+    start_inner(pool, registry, tenant, input, authority, None).await
+}
+
+async fn start_inner(
+    pool: &PgPool,
+    registry: &Registry,
+    tenant: Uuid,
+    input: Start<'_>,
+    authority: wormation_db::internal_tables::Authority,
+    agent_preview: Option<&Value>,
+) -> Result<Uuid> {
     if wormation_db::packages::membership(pool, tenant, input.flow)
         .await?
         .is_some()
@@ -393,6 +438,7 @@ pub async fn start_authorized(
     }
     let settings = draft_settings.as_ref().unwrap_or(&saved.settings.0);
     let start = queue::Start {
+        agent_preview,
         node: Some(&trigger.id),
         settings: Some(settings),
         stop_node: history_test.map(|source| source.node).or(input.target_node),

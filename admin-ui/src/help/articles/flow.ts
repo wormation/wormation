@@ -746,6 +746,21 @@ export default {
       ],
     },
     {
+      title: 'Preview an agent conversation',
+      id: 'agent-preview',
+      figures: [{
+        file: 'agent-preview.png', width: 1882, height: 1038,
+        alt: 'Agent preview with a loaded skill and a pending order lookup.',
+        caption: 'Check the destination and arguments before allowing a real tool call.',
+      }],
+      steps: [
+        'Select Preview on an AI Agent. Choose a loaded Input item to render Input text or write a Message. Model calls count toward the monthly budget. Only the agent runs; upstream nodes stay idle.',
+        'Ask first pauses for up to 30 minutes. Run sends the request, Use sample reply lets you supply JSON instead, and Stop ends the run. Automatic tools run immediately. Allowing a sub-flow runs all its steps without further prompts.',
+        'Open Steps for tool results, costs and the final answer. Send follow-ups or choose Start over. Your conversation memory expires after 24 hours and stays separate from ordinary run sessions.',
+        'Choose Try draft on an attached skill to use its latest saved draft for the next message. Edit the setup and choose Run last message again. Setup changes stay on the canvas. Trying a draft leaves the published pin unchanged.',
+      ],
+    },
+    {
       title: 'Get typed results from an AI Agent',
       id: 'structured-agent-results',
       steps: [

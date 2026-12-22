@@ -21,6 +21,8 @@ pub struct Claim {
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct ClaimedRun {
+    pub agent_preview: Option<Value>,
+    pub preview_wait_ms: i64,
     pub id: Uuid,
     pub tenant_id: Uuid,
     pub flow_id: Uuid,
@@ -78,6 +80,7 @@ impl RunMode {
 }
 
 pub struct Start<'a> {
+    pub agent_preview: Option<&'a Value>,
     pub trigger: &'a str,
     pub mode: RunMode,
     pub node: Option<&'a str>,
@@ -96,6 +99,7 @@ pub struct Start<'a> {
 impl<'a> Start<'a> {
     pub fn new(trigger: &'a str, mode: RunMode) -> Self {
         Self {
+            agent_preview: None,
             trigger,
             mode,
             node: None,
@@ -129,7 +133,7 @@ pub async fn enqueue<'e>(
          "INSERT INTO runs (tenant_id, flow_id, trigger, mode, input, definition, trace_parent, data_policy,
                             trigger_node, response_mode, response_until, settings, stop_node, flow_version, variables,
                             trace_detail, stop_before_target, history_run_id, history_node_id, history_test,
-                            breakpoint_nodes, internal_table_access, internal_table_actor, pinned_input, legacy_webhook_input)
+                            breakpoint_nodes, internal_table_access, internal_table_actor, pinned_input, legacy_webhook_input,agent_preview)
           SELECT f.tenant_id, f.id, $3, $4,
                    CASE WHEN $16::uuid IS NULL THEN $5 ELSE
                        (SELECT input FROM runs WHERE tenant_id = f.tenant_id AND flow_id = f.id AND id = $16)
@@ -147,7 +151,7 @@ pub async fn enqueue<'e>(
                       CASE WHEN $4 = 'manual' THEN $20 WHEN $6::jsonb IS NULL THEN p.internal_table_actor END, $21,
                       CASE WHEN $16::uuid IS NULL THEN $3 = 'webhook' AND $8::text IS NULL
                            ELSE (SELECT legacy_webhook_input FROM runs WHERE tenant_id = f.tenant_id AND flow_id = f.id AND id = $16)
-                      END
+                       END,$22
            FROM (SELECT * FROM flows WHERE tenant_id = $1 AND id = $2 AND package_name IS NULL
                    AND archive_id IS NULL FOR SHARE) f
            LEFT JOIN tenant_settings s ON s.tenant_id = f.tenant_id
@@ -178,6 +182,7 @@ pub async fn enqueue<'e>(
     .bind(start.table_authority.access.code())
     .bind(start.table_authority.actor)
     .bind(start.pinned_input)
+    .bind(start.agent_preview)
     .fetch_optional(executor)
     .await?)
 }
@@ -188,11 +193,13 @@ macro_rules! claim_sql {
     };
     ($prefix:literal, $label:literal, $predicate:literal) => {
         concat!($prefix,"UPDATE runs SET status = 'running', worker_id = ",$label,", attempts = attempts + 1,
+                 preview_claim=CASE WHEN agent_preview IS NOT NULL THEN attempts+1 END,
                 started_at = coalesce(started_at, now()), heartbeat_at = now(),
                 run_after = least(run_after, now()),
                 awaiting_node = NULL, awaiting_attempt = NULL
          WHERE ", $predicate, "
            RETURNING id, tenant_id, flow_id, input, legacy_webhook_input, definition, attempts, trace_parent, trigger_node, stop_node, stop_before_target, mode,
+                      agent_preview,coalesce(preview_wait_ms,0) AS preview_wait_ms,
                       settings, variables, started_at, heartbeat_at AS claimed_at, trace_detail, parallel_nodes, awaited_by_parent,
                        package_test_entry, history_test, pinned_input, breakpoint_nodes, internal_table_access,
                       response_mode IS NOT NULL AS response_expected,
@@ -393,6 +400,9 @@ pub async fn requeue_unleased(
         return Ok(0);
     }
     expire_breakpoints(&mut tx).await?;
+    sqlx::query("DELETE FROM ai_memory WHERE (tenant_id,id) IN
+        (SELECT tenant_id,id FROM ai_memory WHERE preview_id IS NOT NULL AND preview_expires_at<=now()
+         ORDER BY preview_expires_at LIMIT 1000)").execute(&mut *tx).await?;
     let done: Vec<(Uuid, RunStatus, Option<f64>)> = sqlx::query_as(
         "WITH stale AS MATERIALIZED (
              SELECT r.id, EXISTS (
@@ -488,6 +498,7 @@ pub async fn reuse_source<'e>(
                 trigger_node, mode = 'manual' AS manual, variables, settings->>'environment' AS environment,
                 coalesce(settings->>'timezone','UTC') AS timezone FROM runs
          WHERE tenant_id = $1 AND flow_id = $2 AND id = $3 AND status IN ('succeeded','failed','cancelled')
+           AND agent_preview IS NULL
            AND data_policy <> 'none' AND NOT (data_policy = 'on_error' AND status = 'succeeded')
          FOR SHARE",
     ).bind(tenant).bind(flow).bind(id).bind(historical).fetch_optional(executor).await?)
@@ -627,7 +638,7 @@ pub async fn retry_authorized(
     let source: Option<(RunStatus, DataPolicy, bool, bool)> = sqlx::query_as(
         "SELECT r.status, r.data_policy, $3 AND r.definition @> $4::jsonb, r.history_run_id IS NOT NULL
          FROM runs r JOIN flows f ON f.tenant_id = r.tenant_id AND f.id = r.flow_id
-          WHERE r.tenant_id = $1 AND r.id = $2 AND f.package_name IS NULL
+          WHERE r.tenant_id = $1 AND r.id = $2 AND f.package_name IS NULL AND r.agent_preview IS NULL
             AND f.archive_id IS NULL FOR SHARE OF r, f",
     )
     .bind(tenant)
@@ -930,6 +941,7 @@ pub async fn continue_breakpoint(
                 breakpoint_pause_id = NULL, breakpoint_node = NULL, breakpoint_expires_at = NULL
             WHERE tenant_id = $1 AND id = $2 AND status = 'waiting' AND NOT cancel_requested
               AND breakpoint_pause_id = $3 AND breakpoint_expires_at > clock_timestamp()
+              AND agent_preview IS NULL
             RETURNING id",
     )
     .bind(tenant)

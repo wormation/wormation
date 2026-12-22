@@ -86,9 +86,24 @@ pub struct VectorMatch {
     pub rank: usize,
 }
 
+pub enum ToolDecision {
+    Run,
+    Sample(Value),
+    Waiting,
+}
+
 /// Scope for a single node attempt, supplied by the worker.
 #[async_trait::async_trait]
 pub trait Runtime: Send + Sync {
+    fn preview(&self) -> Option<&Value> {
+        None
+    }
+    fn preview_wait_ms(&self) -> i64 {
+        0
+    }
+    async fn review(&self, _ordinal: usize, _request: Value) -> Result<ToolDecision, String> {
+        Err("preview policy unavailable".into())
+    }
     async fn skill(&self, _binding: &SkillBinding, _body: bool) -> Result<Value, String> {
         Err("skill library unavailable".into())
     }

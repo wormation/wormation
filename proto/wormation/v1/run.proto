@@ -8,6 +8,8 @@ import "wormation/v1/flow.proto";
 // data; node input/output is fetched page by page with GetNodeData.
 service RunService {
   rpc StartRun(StartRunRequest) returns (StartRunResponse);
+  rpc GetAgentPreview(GetAgentPreviewRequest) returns (GetAgentPreviewResponse);
+  rpc DecideAgentTool(DecideAgentToolRequest) returns (DecideAgentToolResponse);
   rpc RetryRun(RetryRunRequest) returns (RetryRunResponse);
   rpc CancelRun(CancelRunRequest) returns (CancelRunResponse);
   rpc ContinueRun(ContinueRunRequest) returns (ContinueRunResponse);
@@ -284,7 +286,39 @@ message StartRunRequest {
   string trigger_sample_id = 10;
   // Test only the draft target using its directly connected pinned outputs.
   bool pinned_input = 11;
+  AgentPreview agent_preview = 12;
 }
+
+message AgentPreview {
+  string preview_id = 1;
+  optional string message = 2;
+  // Attached revision IDs whose saved drafts should be snapshotted for this message.
+  repeated string draft_skills = 3;
+}
+
+message GetAgentPreviewRequest {
+  // Empty checks fleet compatibility only.
+  string run_id = 1;
+  uint32 offset = 2;
+}
+message GetAgentPreviewResponse {
+  bool supported = 1;
+  string status = 2;
+  string error = 3;
+  string pending_json = 4;
+  repeated string steps_json = 5;
+  uint32 total = 6;
+  string offered_json = 7;
+}
+message DecideAgentToolRequest {
+  string run_id = 1;
+  uint32 step = 2;
+  string call_id = 3;
+  string pause_id = 4;
+  string action = 5;
+  string sample_json = 6;
+}
+message DecideAgentToolResponse {}
 
 message HistoricalSource {
   string run_id = 1;

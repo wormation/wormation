@@ -260,7 +260,9 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.RunService/RetryRun"
         | "/wormation.v1.RunService/ContinueRun"
         | "/wormation.v1.RunService/CancelRun" => scoped(Scope::RunsExecute),
-        "/wormation.v1.FlowService/PrepareTriggerSample"
+        "/wormation.v1.RunService/GetAgentPreview"
+        | "/wormation.v1.RunService/DecideAgentTool"
+        | "/wormation.v1.FlowService/PrepareTriggerSample"
         | "/wormation.v1.FlowService/GetTriggerSample"
         | "/wormation.v1.FlowService/CancelTriggerSample" => {
             scoped(Scope::FlowsWrite) && scoped(Scope::RunsExecute)

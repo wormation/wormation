@@ -61,6 +61,8 @@ enum Step {
 }
 
 struct Execution<'a> {
+    agent_preview: Option<&'a serde_json::Value>,
+    preview_wait_ms: i64,
     definition: &'a wormation_engine::FlowDefinition,
     preview_loops: BTreeSet<&'a str>,
     pool: &'a PgPool,
@@ -160,6 +162,8 @@ pub async fn run(
         }
     }
     let mut execution = Execution {
+        agent_preview: run.agent_preview.as_ref(),
+        preview_wait_ms: run.preview_wait_ms,
         legacy_webhook_input: run.legacy_webhook_input,
         definition,
         preview_loops,
@@ -655,6 +659,8 @@ impl Execution<'_> {
                 .map(|ms| Utc::now() + chrono::Duration::milliseconds(ms as i64));
             let deadline = self.earlier_deadline(node_deadline);
             let host = crate::ai::Host {
+                preview: self.agent_preview,
+                preview_wait_ms: self.preview_wait_ms,
                 pool: self.pool,
                 scope: wormation_db::ai::Agent {
                     tenant: self.tenant,
