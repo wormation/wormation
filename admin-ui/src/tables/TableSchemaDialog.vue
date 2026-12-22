@@ -239,12 +239,12 @@ async function save() {
         v-else-if="adding"
         ref="form"
         novalidate
-        class="flex min-h-0 flex-col gap-4 [@media(max-height:30rem)]:gap-2"
+        class="flex min-h-0 flex-col gap-4 [@media(max-height:40rem)]:gap-3 [@media(max-height:30rem)]:gap-2"
         @submit.prevent="save"
       >
         <div
           data-fit-body
-          class="-m-1 min-h-0 space-y-4 overflow-y-auto p-1"
+          class="-m-1 min-h-0 space-y-4 overflow-y-auto p-1 [@media(max-height:40rem)]:space-y-2"
         >
           <div
             v-if="showColumn"
