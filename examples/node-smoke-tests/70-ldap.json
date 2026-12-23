@@ -1,0 +1,100 @@
+{
+  "flows": [
+    {
+      "credentials": [
+        {
+          "name": "Node Smoke Tests · LDAP fixture",
+          "type": "ldap"
+        }
+      ],
+      "definition": {
+        "edges": [
+          {
+            "from": "start",
+            "to": "person"
+          },
+          {
+            "from": "person",
+            "to": "groups"
+          }
+        ],
+        "nodes": [
+          {
+            "config": {
+              "text": "Run with no input against the local disposable LDAP server at 127.0.0.1:18481. The flow finds a person by email address and then the groups that contain this person. Expect Zoë Müller and the group approvers."
+            },
+            "id": "guide",
+            "name": "How to run and what to expect",
+            "position": {
+              "x": -20.0,
+              "y": -360.0
+            },
+            "type": "core.note"
+          },
+          {
+            "config": {},
+            "id": "start",
+            "name": "Start",
+            "position": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "type": "trigger.start"
+          },
+          {
+            "config": {
+              "credential": "rustmation:credential:0",
+              "filter": "(&(objectClass=person)(mail=:mail))",
+              "filterValues": [
+                {
+                  "name": "mail",
+                  "value": "zoe@example.test"
+                }
+              ],
+              "attributes": "cn, mail",
+              "limit": 1,
+              "onEmpty": "error"
+            },
+            "id": "person",
+            "name": "Find the person",
+            "position": {
+              "x": 310.0,
+              "y": 0.0
+            },
+            "type": "integration.ldap"
+          },
+          {
+            "config": {
+              "credential": "rustmation:credential:0",
+              "filter": "(&(objectClass=groupOfNames)(member=:dn))",
+              "filterValues": [
+                {
+                  "name": "dn",
+                  "value": "{{ $json.dn }}"
+                }
+              ],
+              "attributes": "cn"
+            },
+            "id": "groups",
+            "name": "Find their groups",
+            "position": {
+              "x": 620.0,
+              "y": 0.0
+            },
+            "type": "integration.ldap"
+          }
+        ]
+      },
+      "key": "7d2f9b14-3a85-4c1e-8f60-5b7c2e9a1d70",
+      "name": "70 · LDAP person and groups",
+      "settings": {
+        "tags": [
+          "node-smoke-test"
+        ],
+        "timeout_ms": 45000
+      }
+    }
+  ],
+  "format": 1,
+  "variables": {}
+}

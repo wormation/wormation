@@ -19,6 +19,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - **FTP / FTPS** downloads, uploads, lists, renames and deletes files on servers that
   do not offer SFTP. Explicit TLS is the default and protects commands and files. The
   node never falls back to plain FTP. Update the server and all workers before use.
+- **LDAP Search** finds people, groups and devices in OpenLDAP, Active Directory and
+  other LDAP directories. Values from your data match only literally, and a second
+  output shows when more entries exist than the limit allows. Update the server and
+  all workers before use.
 - **gRPC Request** calls a unary gRPC method with JSON for each item. Load the
   service definition from the server or upload `.proto` files. The node saves it,
   so later server changes do not alter a published flow. Update the server and all

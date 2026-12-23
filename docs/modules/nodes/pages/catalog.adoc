@@ -89,6 +89,7 @@ Use the browser search to find a display name or kind. Open the category to comp
 * xref:nodes:integrations/home-assistant.adoc[Home Assistant] (`integration.homeAssistant`)
 * xref:nodes:integrations/imap.adoc[IMAP Email] (`integration.imap`)
 * xref:nodes:integrations/kafka.adoc[Kafka Produce] (`integration.kafka`)
+* xref:nodes:integrations/ldap.adoc[LDAP Search] (`integration.ldap`)
 * xref:nodes:integrations/mariadb.adoc[MariaDB] (`integration.mariadb`)
 * xref:nodes:integrations/mcp-tool.adoc[MCP Tool Call] (`integration.mcpTool`)
 * xref:nodes:integrations/mqtt.adoc[MQTT Publish] (`integration.mqtt`)

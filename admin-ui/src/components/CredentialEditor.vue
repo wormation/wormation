@@ -79,7 +79,7 @@ const fixedFields = new Set([
   'host', 'port', 'database', 'tls', 'bucket', 'fingerprint',
 ])
 const mqttVersions = ['3.1', '3.1.1', '5.0'].map((version) => ({ value: version, label: version }))
-const defaultTlsMode = computed(() => ({ smtp: 'starttls', ftp: 'explicit' })[typeId.value ?? ''] ?? 'verify-full')
+const defaultTlsMode = computed(() => ({ smtp: 'starttls', ftp: 'explicit', ldap: 'ldaps' })[typeId.value ?? ''] ?? 'verify-full')
 const tlsModes = computed(() => {
   if (typeId.value === 'smtp') {
     return [
@@ -91,6 +91,13 @@ const tlsModes = computed(() => {
     return [
       { value: 'explicit', label: 'Explicit TLS (default)' },
       { value: 'implicit', label: 'Implicit TLS' },
+      { value: 'disable', label: 'None (unencrypted)' },
+    ]
+  }
+  if (typeId.value === 'ldap') {
+    return [
+      { value: 'ldaps', label: 'LDAPS (default)' },
+      { value: 'starttls', label: 'StartTLS' },
       { value: 'disable', label: 'None (unencrypted)' },
     ]
   }
@@ -1218,6 +1225,18 @@ async function submit() {
             class="text-xs font-normal text-muted-foreground"
           >
             {{ values.tls === 'disable' ? 'The password and messages travel unencrypted. Use only on a trusted network.' : 'The default port is 5671 with TLS and 5672 without.' }}
+          </span>
+          <span
+            v-else-if="field.name === 'tls' && typeId === 'ldap'"
+            class="text-xs font-normal text-muted-foreground"
+          >
+            {{ values.tls === 'disable' ? 'The password and results can be read in transit. Use LDAPS or StartTLS if the server supports it.' : values.tls === 'starttls' ? 'Switches to encryption before signing in. The default port is 389.' : 'Encrypted from the start. The default port is 636.' }}
+          </span>
+          <span
+            v-else-if="field.name === 'bindDn' && typeId === 'ldap'"
+            class="text-xs font-normal text-muted-foreground"
+          >
+            For example cn=reader,dc=example,dc=com. Active Directory also accepts reader@example.com. Leave Bind DN and Password blank for anonymous access.
           </span>
           <span
             v-else-if="field.name === 'tls' && typeId === 'ftp'"

@@ -94,6 +94,21 @@ export default {
       paragraphs: ['List folder returns name, path, type, size and modifiedAt. The last two are empty if the server does not report them reliably. A folder may have up to 10,000 entries.'],
     },
     {
+      title: 'Find people and groups in LDAP or Active Directory',
+      id: 'ldap',
+      steps: [
+        'Create an LDAP credential with an account that can only read. Keep LDAPS, enter the Base DN, such as dc=example,dc=com, and select Test connection.',
+        'Add LDAP Search, select the credential and enter a Filter with a name for each value, such as (&(objectClass=person)(mail=:mail)). For Active Directory, use (&(objectCategory=person)(objectClass=user)(mail=:mail)).',
+        'Under Filter values, set mail to {{ $json.email }}. The value matches literally, so a * in your data does not match everyone.',
+        'List the Attributes you need, such as cn, mail, manager. Read the first value with {{ $json.attributes.mail[0] }}.',
+        'To find the manager, add a second LDAP Search with {{ $json.attributes.manager[0] }} as Base DN and Only the base entry as Scope.',
+      ],
+      paragraphs: [
+        'main returns one item per entry. summary returns one item per search with returned, truncated and skippedReferrals. If truncated is true, more entries exist than the limit allows.',
+        'Attributes the account cannot read are missing, just like attributes without a value. Password attributes are never returned.',
+      ],
+    },
+    {
       title: 'Explore a GraphQL API',
       paragraphs: [
         'Enter the endpoint and optionally select an HTTP credential. Load schema enables Ctrl+Space suggestions. Open playground also loads the schema. Browse Query or Mutation, follow a return type and click + beside a field to insert it. Replace argument placeholders with values or declare variables in the document.',

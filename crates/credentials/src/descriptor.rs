@@ -57,7 +57,7 @@ pub const OPENROUTER_API: &str = "openRouterApi";
 const HOST: Field = field("host", "Host", false, true);
 const PORT: Field = field("port", "Port", false, false);
 const TLS: Field = field("tls", "TLS mode", false, false);
-const FTP_SECURITY: Field = field("tls", "Security", false, false);
+const SECURITY: Field = field("tls", "Security", false, false);
 const USERNAME: Field = field("username", "Username", false, true);
 const PASSWORD: Field = field("password", "Password", true, true);
 const SSH_PIN: Field = field(
@@ -101,6 +101,24 @@ impl FtpSecurity {
             Some("implicit") => Ok(Self::Implicit),
             Some("disable") => Ok(Self::Disable),
             Some(_) => Err(Error::InvalidFtpSecurity),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LdapSecurity {
+    Ldaps,
+    StartTls,
+    Disable,
+}
+
+impl LdapSecurity {
+    pub fn parse(value: Option<&str>) -> Result<Self, Error> {
+        match value {
+            None | Some("" | "ldaps") => Ok(Self::Ldaps),
+            Some("starttls") => Ok(Self::StartTls),
+            Some("disable") => Ok(Self::Disable),
+            Some(_) => Err(Error::InvalidLdapSecurity),
         }
     }
 }
@@ -386,7 +404,19 @@ pub const TYPES: &[CredentialType] = &[
     CredentialType {
         id: "ftp",
         label: "FTP / FTPS",
-        fields: &[HOST, PORT, USERNAME, PASSWORD, FTP_SECURITY],
+        fields: &[HOST, PORT, USERNAME, PASSWORD, SECURITY],
+    },
+    CredentialType {
+        id: "ldap",
+        label: "LDAP",
+        fields: &[
+            HOST,
+            PORT,
+            SECURITY,
+            field("bindDn", "Bind DN", false, false),
+            field("password", "Password", true, false),
+            field("baseDn", "Base DN", false, false),
+        ],
     },
     CredentialType {
         id: "imap",
@@ -471,6 +501,7 @@ impl CredentialType {
                     | "telegramBot"
                     | "s3"
                     | "ftp"
+                    | "ldap"
                     | "sftp"
                     | "sshPassword"
                     | "sshPrivateKey"
@@ -629,6 +660,9 @@ impl CredentialType {
                 if self.id == "ftp" && field.name == "tls" {
                     FtpSecurity::parse(Some(value))?;
                 }
+                if self.id == "ldap" && field.name == "tls" {
+                    LdapSecurity::parse(Some(value))?;
+                }
                 if self.id == "postgres" && field.name == "tls" {
                     PostgresTls::parse(Some(value))?;
                 }
@@ -667,6 +701,20 @@ impl CredentialType {
                     && !managed.contains(field.name)
                 {
                     return Err(Error::RequiredField(field.name));
+                }
+            }
+            // Servers may accept a name without a password as an anonymous sign-in.
+            if self.id == "ldap" {
+                let named = public.get("bindDn").is_some_and(|name| !name.is_empty());
+                let password = secrets.get("password").is_some()
+                    || external.contains_key("password")
+                    || managed.contains("password");
+                if named != password {
+                    return Err(Error::RequiredField(if named {
+                        "password"
+                    } else {
+                        "bindDn"
+                    }));
                 }
             }
         }
@@ -712,6 +760,30 @@ fn validate_url(field: &'static str, text: &str) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ldap_needs_a_name_and_a_password_or_neither() {
+        let kind = by_id("ldap").unwrap();
+        let split = |fields: &[(&str, &str)]| {
+            let fields = [("host", "directory.example.test")].iter().chain(fields);
+            let fields = fields.map(|(name, value)| (name.to_string(), value.to_string()));
+            kind.split(fields.collect(), true).map(|_| ())
+        };
+        split(&[]).unwrap();
+        split(&[("bindDn", "cn=a"), ("password", "secret")]).unwrap();
+        assert!(matches!(
+            split(&[("bindDn", "cn=a"), ("password", "")]),
+            Err(Error::RequiredField("password"))
+        ));
+        assert!(matches!(
+            split(&[("password", "secret")]),
+            Err(Error::RequiredField("bindDn"))
+        ));
+        assert!(matches!(
+            split(&[("tls", "verify-full")]),
+            Err(Error::InvalidLdapSecurity)
+        ));
+    }
 
     #[test]
     fn postgres_tls_rejects_unknown_modes_and_defaults_to_verification() {

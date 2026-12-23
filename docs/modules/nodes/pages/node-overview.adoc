@@ -419,6 +419,11 @@ xref:nodes:integrations.adoc[] for setup and xref:setup:credentials.adoc[] for a
 |Exchange files with a partner whose server does not offer SFTP.
 |Download, upload, list, rename, or delete; requires verified TLS by default; transfers use binary references; uploads use a temporary name before renaming.
 
+|*LDAP Search* +
+`integration.ldap`
+|Find a person's manager or groups in OpenLDAP or Active Directory.
+|Read only; one item per entry; filter values match literally; the `summary` output shows truncated results; requires verified TLS by default.
+
 |*Forgejo* +
 `integration.forgejo`
 |Work with issues, pull requests, or files on a Forgejo instance.

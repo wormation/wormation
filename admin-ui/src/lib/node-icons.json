@@ -406,6 +406,11 @@
   },
   {
     "category": "Integrations",
+    "icon": "contact-round",
+    "kind": "integration.ldap"
+  },
+  {
+    "category": "Integrations",
     "icon": "database",
     "kind": "integration.mariadb"
   },

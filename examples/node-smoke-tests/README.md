@@ -93,6 +93,19 @@ Create an *FTP / FTPS* credential named `Node Smoke Tests · FTP fixture` with h
 no input. Expect the row `{"sku": "PEN", "qty": "2"}` and an empty folder afterwards. Stop the server and remove
 `/tmp/wormation-ftp`.
 
+## LDAP search
+
+Start a disposable OpenLDAP server from this directory:
+
+```bash
+docker run --rm --name wormation-ldap -p 127.0.0.1:18481:389 -v "$PWD/fixtures/70-ldap.sh:/start.sh:ro" debian:trixie-slim sh /start.sh
+```
+
+Create an *LDAP* credential named `Node Smoke Tests · LDAP fixture` with host `127.0.0.1`, port `18481`, Security
+**None**, bind DN `cn=reader,dc=example,dc=test`, password `fixture-password` and base DN `dc=example,dc=test`. Import
+[70 · LDAP person and groups](70-ldap.json) and run it with no input. Expect Zoë Müller and then the group `approvers`.
+Press Ctrl+C to remove the server.
+
 ## WordPress draft
 
 Import [55 · Create a WordPress draft](55-wordpress-draft.json). Configure an isolated HTTPS test site and an HTTP Basic credential named `Node Smoke Tests · WordPress application password` with a WordPress application password for the exact origin. Run once and check the returned ID and draft status on the site. Each run creates a new draft.

@@ -598,6 +598,7 @@ resets its health and delivery history.
   and authenticates only when the server presents a matching key. If the server
   key changes, create a new credential with the verified fingerprint.
 * *FTP / FTPS*: download, upload, list, rename, or delete. See <<ftp>>.
+* *LDAP Search*: find people, groups and devices. See <<ldap>>.
 * *Send Email*: sends plain-text or HTML messages via SMTP using verified STARTTLS
   or implicit TLS. See <<send-email>>.
 
@@ -1224,6 +1225,102 @@ delete or direct upload, the operation may have completed. Check the server befo
 FTPS uses TLS 1.2, because many servers only accept file transfers that resume the TLS session of
 the control connection. TLS 1.3 is used with servers that require it. Such a server may refuse
 transfers after the first few if it also requires session reuse.
+
+[#ldap]
+== LDAP and Active Directory
+
+*LDAP Search* reads entries from a directory, for example to find a manager for an approval or to
+check a group membership. It cannot change the directory.
+
+=== Create the credential
+
+[cols="2,1,4",options="header"]
+|===
+|Security |Default port |Meaning
+|LDAPS (default) |636 |Encrypts from the start.
+|StartTLS |389 |Starts unencrypted and switches to TLS before signing in.
+|None |389 |Sends the password and results unencrypted. Use it only on a trusted network.
+|===
+
+TLS always verifies the certificate and host name. If the server refuses StartTLS, the connection
+fails before the password is sent. The server certificate must come from a certificate authority that the
+worker's operating system trusts.
+
+*Bind DN* is the account that signs in, such as `cn=reader,dc=example,dc=com`. Active Directory also accepts
+`reader@example.com`, and by default refuses passwords without encryption. Use an account that can
+only read. Leave both *Bind DN* and *Password* blank for anonymous access. *Base DN* is where searches
+start unless a node sets its own.
+
+=== Write a filter
+
+Filters use the standard LDAP syntax. Write `:name` for each value and set it under *Filter values*:
+
+[cols="3,3",options="header"]
+|===
+|Search |Filter
+|Person by email address |`(&(objectClass=person)(mail=:mail))`
+|Active Directory user by sign-in name |`(&(objectCategory=person)(objectClass=user)(sAMAccountName=:name))`
+|Names that start with a value |`(cn=:start*)`
+|Groups that contain a person |`(member=:dn)`
+|Active Directory user in a group, including nested groups |`(&(sAMAccountName=:name)(memberOf:1.2.840.113556.1.4.1941:=:group))`
+|Active Directory user that is not disabled |`(&(sAMAccountName=:name)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))`
+|===
+
+Values match only literally. A `*` or `)` in your data never changes the search. An empty value fails the
+item, because `(cn=:start*)` would otherwise match every entry. The filter itself takes no expressions.
+For special characters in the filter text, write a backslash and two hexadecimal digits, such as `\2a` for
+an asterisk or `\3a` for a colon before a name.
+
+=== Read the results
+
+Each input item runs one search. The `main` output returns one item per entry:
+
+[source,json]
+----
+{
+  "dn": "uid=zoe,ou=people,dc=example,dc=com",
+  "attributes": { "cn": ["Zoë Müller"], "mail": ["zoe@example.com"] }
+}
+----
+
+Every attribute is an array, even with one value. Read it with `{{ $json.attributes.mail[0] }}`.
+Attributes without a value, or that the account cannot read, are missing. `userPassword` and `unicodePwd`
+are never returned.
+
+The `summary` output returns one item per search:
+
+[cols="1,4",options="header"]
+|===
+|Field |Meaning
+|`returned` |Number of entries on `main`
+|`truncated` |`true` if more entries exist than *Limit* allows
+|`skippedReferrals` |Number of links to other directories. They are not followed.
+|===
+
+Values that are not valid text appear as `{ "base64": "…" }`. Other values are returned as the server stores
+them. These Active Directory values need conversion:
+
+[cols="2,4",options="header"]
+|===
+|Attribute |Format
+|`objectGUID` |16 bytes as Base64. The first 4, the next 2 and the next 2 bytes are each in reverse order compared to the usual text form.
+|`objectSid` |Security identifier in its binary form, as Base64.
+|`lastLogonTimestamp`, `pwdLastSet`, `accountExpires` |Intervals of 100 nanoseconds since January 1, 1601 UTC. `0` and `9223372036854775807` mean never or not set.
+|`whenCreated`, `whenChanged` |UTC time such as `20260131120000.0Z`.
+|`userAccountControl` |Sum of flags. The account is disabled if it includes 2.
+|===
+
+A short binary value can also be valid text by chance. To compare entries reliably, use `dn` or a text attribute.
+
+=== Limits and errors
+
+*Limit* is 100 entries per input item and can be raised to 10,000. One execution returns at most 10,000
+entries and 8 MiB, one value may have 1 MiB, and each search may take 30 seconds. Active Directory returns
+large groups in parts. The node fetches all of them or fails.
+
+A missing base DN, a server limit or a refused search fails its item, and the next item continues
+if you enabled that. Results are never shortened without `truncated`. If the connection is lost, the node
+reconnects for the next item.
 
 [#rabbitmq]
 == RabbitMQ

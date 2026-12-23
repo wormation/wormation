@@ -18,6 +18,7 @@ mod home_assistant;
 mod http;
 mod imap;
 mod kv;
+mod ldap;
 mod mail;
 mod mqtt;
 mod nocodb;
@@ -160,6 +161,7 @@ pub fn register(
     s3::register(registry, pool.clone());
     ssh::register(registry, pool.clone());
     ftp::register(registry, pool.clone());
+    ldap::register(registry);
     sftp::register(registry, pool);
     ssh_commands.register(registry);
 }
@@ -180,6 +182,7 @@ pub async fn test_credential(credential: &Resolved) -> Option<Result<ConnectionT
         "kafka" => brokers::test_kafka(credential).await,
         "mqtt" => mqtt::test(credential).await,
         "ftp" => ftp::test(credential).await,
+        "ldap" => ldap::test(credential).await,
         "amqp" => amqp::test(credential).await,
         _ => return None,
     };

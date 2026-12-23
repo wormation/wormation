@@ -2348,11 +2348,18 @@ async fn integration_nodes_can_be_added(pool: PgPool) {
         ))
         .await
         .unwrap();
-    for (kind, credential_type, mut config) in [(
-        "integration.ftp",
-        "ftp",
-        json!({"operation": "rename", "path": "/in/{{ $json.name }}", "newPath": "/done/{{ $json.name }}"}),
-    )] {
+    for (kind, credential_type, mut config) in [
+        (
+            "integration.ftp",
+            "ftp",
+            json!({"operation": "rename", "path": "/in/{{ $json.name }}", "newPath": "/done/{{ $json.name }}"}),
+        ),
+        (
+            "integration.ldap",
+            "ldap",
+            json!({"filter": "(mail=:mail)", "filterValues": [{"name": "mail", "value": "{{ $json.mail }}"}], "attributes": "cn"}),
+        ),
+    ] {
         let credential = Uuid::new_v4();
         sqlx::query(
             "INSERT INTO credentials (id, tenant_id, name, type, sealed_fields, key_id, public_meta)
