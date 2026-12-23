@@ -1,0 +1,105 @@
+{
+  "format": 3,
+  "variables": {},
+  "flows": [
+    {
+      "key": "6f0b1c52-3a0e-4c37-9b51-65a7d0c5e865",
+      "name": "65 · Send an HTML email",
+      "credentials": [
+        {
+          "name": "Node Smoke Tests · smtp fixture",
+          "type": "smtp"
+        }
+      ],
+      "settings": {
+        "tags": [
+          "node-smoke-test"
+        ],
+        "timeout_ms": 45000
+      },
+      "definition": {
+        "nodes": [
+          {
+            "id": "guide",
+            "type": "core.note",
+            "position": {
+              "x": 0,
+              "y": -300
+            },
+            "config": {
+              "text": "Run with no input against a local SMTP sink that never forwards mail. Expect code 250 and a messageId. The message has text and HTML versions plus news.txt."
+            }
+          },
+          {
+            "id": "start",
+            "type": "trigger.start",
+            "position": {
+              "x": 0,
+              "y": 0
+            },
+            "config": {}
+          },
+          {
+            "id": "file",
+            "name": "Create an attachment",
+            "type": "core.textFile",
+            "position": {
+              "x": 260,
+              "y": 0
+            },
+            "config": {
+              "operation": "write",
+              "text": "Hello from Wormation\n"
+            }
+          },
+          {
+            "id": "render",
+            "name": "Render the HTML version",
+            "type": "core.markdownToHtml",
+            "position": {
+              "x": 520,
+              "y": 0
+            },
+            "config": {
+              "markdown": "# News\n\nHello from **Wormation**"
+            }
+          },
+          {
+            "id": "smtp",
+            "name": "Send to the local sink",
+            "type": "integration.smtp",
+            "behaviorVersion": 2,
+            "position": {
+              "x": 780,
+              "y": 0
+            },
+            "config": {
+              "credential": "rustmation:credential:0",
+              "from": "source@example.invalid",
+              "to": "target@example.invalid",
+              "subject": "Synthetic HTML fixture",
+              "format": "both",
+              "html": "{{ $json.html }}",
+              "text": "# News\n\nHello from Wormation",
+              "attachments": "{{ [{filename: 'news.txt', contentType: 'text/plain', binary: {id: $('file').item.binary.id} }] }}"
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "start",
+            "to": "file"
+          },
+          {
+            "from": "file",
+            "to": "render"
+          },
+          {
+            "from": "render",
+            "to": "smtp"
+          }
+        ]
+      }
+    }
+  ]
+}

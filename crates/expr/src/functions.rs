@@ -73,6 +73,7 @@ catalog! {
         length(1) => "length(value)", "Count characters, items, or object keys.";
         padStart(2, 3) => "padStart(text, length, pad?)", "Pad with spaces or a supplied string.";
         urlEncode(1) => "urlEncode(text)", "Percent-encode a URL component.";
+        escapeHtml(1) => "escapeHtml(text)", "Escape text for HTML content and quoted attributes.";
         base64(1) => "base64(text)", "Encode UTF-8 bytes with Base64.";
         hash(1, 2) => "hash(text, algorithm?)", "Return a SHA-256 or MD5 hex digest.";
     }
@@ -557,6 +558,24 @@ pub fn call_in_zone(
             .collect::<String>()
             .replace('+', "%20")
             .into(),
+        "escapeHtml" => {
+            let source = text(first)?;
+            let mut out = String::with_capacity(source.len());
+            for c in source.chars() {
+                match c {
+                    '&' => out.push_str("&amp;"),
+                    '<' => out.push_str("&lt;"),
+                    '>' => out.push_str("&gt;"),
+                    '"' => out.push_str("&quot;"),
+                    '\'' => out.push_str("&#39;"),
+                    _ => out.push(c),
+                }
+                if out.len() > MAX_BYTES {
+                    return Err(ExprError::Limit("escaped text size"));
+                }
+            }
+            out.into()
+        }
         "base64" => STANDARD.encode(text(first)?).into(),
         "hash" => {
             let data = text(first)?.as_bytes();

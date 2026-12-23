@@ -517,7 +517,7 @@ xref:nodes:integrations.adoc[] for setup and xref:setup:credentials.adoc[] for a
 |*Send Email* +
 `integration.smtp`
 |Deliver a plain-text email notification.
-|Maps recipient, subject, and body; sends over SMTP with verified STARTTLS or implicit TLS.
+|Sends plain-text or HTML email with copies, attachments and replies over SMTP with verified STARTTLS or implicit TLS.
 
 |*SFTP* +
 `integration.sftp`

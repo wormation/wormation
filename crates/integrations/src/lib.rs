@@ -15,6 +15,7 @@ mod home_assistant;
 mod http;
 mod imap;
 mod kv;
+mod mail;
 mod mqtt;
 mod nocodb;
 mod postiz;
@@ -122,7 +123,7 @@ pub fn register(
     events::register(registry);
     kv::register(registry);
     rss::register(registry);
-    smtp::register(registry);
+    smtp::register(registry, pool.clone());
     imap::register(registry, pool.clone());
     csv::register(registry, pool.clone());
     s3::register(registry, pool.clone());

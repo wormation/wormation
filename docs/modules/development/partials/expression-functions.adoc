@@ -14,6 +14,7 @@
 |Text |`length(value)` → number |Count characters, items, or object keys. |`+length(" Hello ")+`
 |Text |`padStart(text, length, pad?)` → text |Pad with spaces or a supplied string. |`+padStart("7", 3, "0")+`
 |Text |`urlEncode(text)` → text |Percent-encode a URL component. |`+urlEncode(" Hello ")+`
+|Text |`escapeHtml(text)` → text |Escape text for HTML content and quoted attributes. |`+escapeHtml(" Hello ")+`
 |Text |`base64(text)` → text |Encode UTF-8 bytes with Base64. |`+base64(" Hello ")+`
 |Text |`hash(text, algorithm?)` → text |Return a SHA-256 or MD5 hex digest. |`+hash(" Hello ")+`
 |Numbers |`clamp(number, low, high)` → number |Limit a number to inclusive bounds. Low must not exceed high. |`+clamp(15, 0, 10)+`

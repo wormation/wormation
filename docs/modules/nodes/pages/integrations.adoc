@@ -510,8 +510,8 @@ resets its health and delivery history.
   select *Trust host key and retest*. Wormation saves the approved fingerprint
   and authenticates only when the server presents a matching key. If the server
   key changes, create a new credential with the verified fingerprint.
-* *Send Email*: sends plain-text messages via SMTP using verified STARTTLS or
-  implicit TLS.
+* *Send Email*: sends plain-text or HTML messages via SMTP using verified STARTTLS
+  or implicit TLS. See <<send-email>>.
 
 === Upload files to Google Drive
 
@@ -1112,6 +1112,79 @@ Clean up the old session on the broker after the cutover if it has no expiry.
 Upgrade all workers before selecting 3.1 or 5.0; older workers only use 3.1.1.
 Before rolling back workers, switch affected credentials to a tested 3.1.1
 connection if the broker supports it.
+
+[#send-email]
+== Send HTML email, attachments and replies
+
+*Send Email* v2 sends one message per input item. For an older node, choose
+*Preview upgrade to v2* in the draft. The server and all workers must support v2.
+
+Choose a *Format*:
+
+* *Plain text* sends *Message*.
+* *HTML* sends *HTML message*.
+* *HTML and plain text* sends both. The recipient's mail client chooses which to display.
+
+HTML is sent as written, without sanitizing or changing links and styles. Connect
+xref:nodes:data/markdown-to-html.adoc[Markdown to HTML], choose *Expression* above
+*HTML message* and enter `{{ $json.html }}` to send rendered Markdown. To insert other values as text, use `escapeHtml`:
+
+[source,xml]
+----
+<p>Hello <strong>{{ escapeHtml($json.name) }}</strong></p>
+----
+
+`escapeHtml` is safe for text and quoted attributes. It does not check URLs or CSS.
+
+=== Recipients and replies
+
+Separate several addresses in *To*, *Cc*, *Bcc* or *Reply-To* with commas. Quote names
+that contain a comma, for example `"Doe, Jane" <jane@example.org>`. A message can have up to
+100 recipients across To, Cc and Bcc. Bcc addresses do not appear in the message.
+If the server rejects one recipient, nobody receives that message.
+
+To reply to a message fetched by *IMAP Email*, set *In reply to* to
+`{{ $json.headers.messageId }}`. *References* defaults to the same ID. For a longer thread,
+enter its Message-IDs separated by spaces, oldest first.
+
+The output contains `code` and `messageId`. A `250` code means that the server accepted
+the message, not that it reached the inbox.
+
+=== Attachments and inline images
+
+Set *Attachments* to an expression that returns one file or a list of files. Use
+`{{ $json.attachments }}` to forward the files from *IMAP Email*. For other files, build the
+entries in the expression or in *Edit Fields*. For example, attach the file from a *Text file* node
+with the ID `file`:
+
+[source,text]
+----
+{{ [{filename: 'news.txt', contentType: 'text/plain', binary: {id: $('file').item.binary.id} }] }}
+----
+
+Each entry has this shape:
+
+[source,json]
+----
+[
+  {"filename": "invoice.pdf", "contentType": "application/pdf", "binary": {"id": "<file ID>"}},
+  {"filename": "logo.png", "contentType": "image/png", "contentId": "logo", "inline": true, "binary": {"id": "<file ID>"}}
+]
+----
+
+Show the inline image with `<img src="cid:logo">`. Inline files need an HTML format and a
+unique `contentId`. A message accepts up to 32 files and 10 MiB of file data. Your mail server
+may have a lower limit; encoding adds about one third to the size. Expired files and
+files from another tenant are reported as not found.
+
+=== Limits and retries
+
+Message bodies are limited to 1 MiB together and each address, subject or reply field to
+16 KiB. Address fields reject line breaks. Errors give the server's status code without
+recipient addresses.
+
+If the connection fails after the server accepted a message, a retry can send it again.
+Check whether it arrived before retrying.
 
 == Mailbox automation
 

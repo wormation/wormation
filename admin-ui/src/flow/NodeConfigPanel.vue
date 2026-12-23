@@ -496,7 +496,7 @@ function applyExpanded() {
             ? undefined : graphql && field.name === 'baseUrl' ? 'Endpoint' : field.label || field.name"
           :inline="field.type === 'boolean' && !field.runtimeType && field.widget !== 'decisionUncertain'"
           :required="plugin && field.required"
-          :description="(plugin || nodeType?.type === 'core.log' || field.widget === 'checkbox') && typeof field.description === 'string' ? field.description : undefined"
+          :description="(plugin || nodeType?.type === 'core.log' || nodeType?.type === 'integration.smtp' || field.widget === 'checkbox') && typeof field.description === 'string' ? field.description : undefined"
           :error="fieldError(field)"
           @leave="touched.add(field.name)"
         >
@@ -732,7 +732,7 @@ function applyExpanded() {
             :input-id="`${nodeId}-${field.name}`"
             :label="field.label"
             :model-value="value(field.name)"
-            :prefer-expression="!!dialect && field.name === 'parameters'"
+            :prefer-expression="(!!dialect && field.name === 'parameters') || (nodeType?.type === 'integration.smtp' && field.name === 'attachments')"
             :runtime-type="field.runtimeType"
             :map-array-path="field.mapArrayPath"
             :binding="parameterExpression(config, field.name)"

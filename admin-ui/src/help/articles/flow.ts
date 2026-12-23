@@ -286,6 +286,17 @@ export default {
       ],
     },
     {
+      title: 'Send an HTML email with attachments',
+      id: 'send-email',
+      steps: [
+        'In Send Email v2, choose HTML or HTML and plain text under Format. Write the HTML message. After Markdown to HTML, choose Expression and enter {{ $json.html }}. For an older node, choose Preview upgrade to v2, then Upgrade draft.',
+        'To insert a value as text, choose Expression above the HTML message and use {{ escapeHtml($json.name) }}. Without escapeHtml, markup in the value becomes part of the email.',
+        'Separate addresses in To, Cc and Bcc with commas. Only you see the Bcc addresses. If the server rejects one address, nobody receives that message.',
+        'Set Attachments to {{ $json.attachments }} to forward files from IMAP Email. To answer that email, set In reply to to {{ $json.headers.messageId }}. Each message can contain up to 32 files and 10 MiB.',
+        'Run the node with your own address first. The output code 250 means that the mail server accepted the message. Use messageId to refer to it later.',
+      ],
+    },
+    {
       title: 'Check a service from a worker',
       steps: [
         'Choose Network Diagnostics under Network. Enter one public hostname or {{ $json.service }}. By default DNS queries go to Cloudflare (1.1.1.1) and registration checks use the HTTPS registry listed by IANA. Ping requires unprivileged ICMP.',

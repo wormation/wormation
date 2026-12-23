@@ -13,6 +13,8 @@ use wormation_credentials::Resolved;
 use wormation_db::event_triggers::Event;
 
 pub use fetch::register;
+#[cfg(test)]
+pub(crate) use fetch::tests::{claim_run, stored_message};
 
 type MailSession = Session<ReadLimit<TlsStream<TcpStream>>>;
 

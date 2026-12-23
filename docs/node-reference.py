@@ -14,7 +14,7 @@ features = dict(re.findall(r'^`([\w.]+)`\n\|[^\n]+\n\|([^\n]+)', overview, re.M)
 for file in sorted(fixtures.glob('*.json')):
     for flow in json.loads(file.read_text())['flows']:
         for node in flow['definition']['nodes']:
-            if node['type'] != 'integration.discord' or node.get('behaviorVersion') == 2:
+            if node['type'] not in ('integration.discord', 'integration.smtp') or node.get('behaviorVersion') == 2:
                 examples.setdefault(node['type'], (file.name, node.get('config', {})))
 
 availability = {
@@ -48,6 +48,7 @@ details = {
     'integration.discordWebhook': 'Behavior v1. See xref:nodes:integrations.adoc#discord-webhook[webhook setup, limits and delivery errors].',
     'core.network': 'See xref:nodes:nodes.adoc#network-checks[worker permissions, service checks and result fields].',
     'integration.discord': 'Behavior v2. See xref:nodes:integrations.adoc#discord-actions[permissions, paging and responses]. Legacy and v1 nodes retain the generic Send contract.',
+    'integration.smtp': 'Behavior v2 adds HTML, Cc, Bcc, Reply-To, attachments, inline images and replies. See xref:nodes:integrations.adoc#send-email[formats, files and limits]. Legacy and v1 nodes send plain text and return only `code`.',
     'integration.wordpress': 'See xref:nodes:integrations.adoc#_wordpress[WordPress operations, permissions and pagination limits].',
     'core.htmlToMarkdown': 'Connect to xref:nodes:data/markdown-to-html.adoc[Markdown to HTML] to render the resulting Markdown.',
     'core.markdownToHtml': 'Reads `markdown` from xref:nodes:data/html-to-markdown.adoc[HTML to Markdown] by default. See xref:nodes:nodes.adoc#document-markdown[link policy and limits].',

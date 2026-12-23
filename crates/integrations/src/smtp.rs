@@ -7,16 +7,28 @@ use lettre::{
 };
 use serde_json::{Value, json};
 use wormation_credentials::Resolved;
+use wormation_db::PgPool;
 use wormation_expr::{Scope, render_string};
 use wormation_nodes::{
     CredentialField, Node, NodeContext, NodeDescriptor, NodeError, NodeResult, PortItems, Registry,
 };
 
+mod v2;
+
 struct Smtp;
 
-pub fn register(registry: &mut Registry) {
+pub fn register(registry: &mut Registry, pool: PgPool) {
     registry.register(Arc::new(Smtp));
+    registry
+        .register_version(2, Arc::new(v2::Smtp { pool }))
+        .expect("unique Send Email version");
 }
+
+const CREDENTIALS: &[CredentialField] = &[CredentialField {
+    field: "credential",
+    types: &["smtp"],
+    required: true,
+}];
 
 fn transport(credential: &Resolved) -> Result<AsyncSmtpTransport<Tokio1Executor>, String> {
     let host = super::field(credential, "host")?;
@@ -86,12 +98,16 @@ impl Node for Smtp {
                 {"name":"subject","label":"Subject","type":"string","expression":true,"required":true},
                 {"name":"text","label":"Message","type":"text","expression":true,"required":true}
             ]}),
-            credentials: &[CredentialField {
-                field: "credential",
-                types: &["smtp"],
-                required: true,
-            }],
+            credentials: CREDENTIALS,
         }
+    }
+
+    // v1 has always ignored these keys, so saved flows must keep running.
+    fn check_editor_config(&self, config: &Value) -> Result<(), String> {
+        if v2::OPTIONS.iter().any(|key| !config[key].is_null()) {
+            return Err("HTML, copies, replies and attachments require Send Email v2. Upgrade this node to use them.".into());
+        }
+        Ok(())
     }
 
     async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {

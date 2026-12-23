@@ -8,9 +8,9 @@ Credentials:: `credential` (required): smtp
 Inputs:: `main`
 Outputs:: `main`
 
-Maps recipient, subject, and body; sends over SMTP with verified STARTTLS or implicit TLS.
+Sends plain-text or HTML email with copies, attachments and replies over SMTP with verified STARTTLS or implicit TLS.
 
-
+Behavior v2 adds HTML, Cc, Bcc, Reply-To, attachments, inline images and replies. See xref:nodes:integrations.adoc#send-email[formats, files and limits]. Legacy and v1 nodes send plain text and return only `code`.
 
 == Options
 
@@ -26,17 +26,20 @@ Maps recipient, subject, and body; sends over SMTP with verified STARTTLS or imp
 
 == Example configuration
 
-From `examples/node-smoke-tests/22-mail-and-sftp-loopback-protocol-fixtures.json`. Replace fixture references with
+From `examples/node-smoke-tests/65-html-email.json`. Replace fixture references with
 local resources and select credentials in the editor before running.
 
 [source,json]
 ----
 {
-  "credential": "rustmation:credential:2",
+  "credential": "rustmation:credential:0",
   "from": "source@example.invalid",
-  "subject": "Synthetic fixture",
-  "text": "Synthetic fixture",
-  "to": "target@example.invalid"
+  "to": "target@example.invalid",
+  "subject": "Synthetic HTML fixture",
+  "format": "both",
+  "html": "{{ $json.html }}",
+  "text": "# News\n\nHello from Wormation",
+  "attachments": "{{ [{filename: 'news.txt', contentType: 'text/plain', binary: {id: $('file').item.binary.id} }] }}"
 }
 ----
 

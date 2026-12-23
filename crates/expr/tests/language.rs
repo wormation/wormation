@@ -30,6 +30,10 @@ fn evaluates_literals_operators_and_library() {
         ("slice('ébac', -3, -1)", json!("ba")),
         ("padStart('9', 3, '0')", json!("009")),
         ("urlEncode('a b+c')", json!("a%20b%2Bc")),
+        (
+            r#"escapeHtml('<a href="x">Zoë & \'co\'</a>')"#,
+            json!("&lt;a href=&quot;x&quot;&gt;Zoë &amp; &#39;co&#39;&lt;/a&gt;"),
+        ),
         ("base64('abc')", json!("YWJj")),
         (
             "hash('abc', 'md5')",

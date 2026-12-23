@@ -174,7 +174,22 @@ async fn stores_decoded_mime_attachments_and_original_as_binary_references(pool:
     assert_eq!(count, 2, "oversized mail must not stage files");
 }
 
-async fn claim_run(pool: &PgPool) -> Uuid {
+/// The Fetch message output for `MIME`, for tests of downstream nodes.
+pub(crate) async fn stored_message(pool: &PgPool) -> Value {
+    let run = claim_run(pool).await;
+    store_message(
+        pool,
+        DEFAULT_TENANT_ID,
+        run,
+        &locator(),
+        Bytes::from_static(MIME.as_bytes()),
+        false,
+    )
+    .await
+    .unwrap()
+}
+
+pub(crate) async fn claim_run(pool: &PgPool) -> Uuid {
     let tenant = DEFAULT_TENANT_ID;
     let flow = flows::save(
         pool,

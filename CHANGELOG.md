@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- **Send Email v2** sends HTML with an optional plain-text alternative, Cc, Bcc,
+  Reply-To, attachments, inline images and replies, and returns the Message-ID.
+  Existing nodes keep sending plain text until you upgrade them. Update the server
+  and all workers before using v2.
+- The `escapeHtml` expression function inserts values into HTML as text.
+
 ## [0.59.0] - 2026-12-22
 
 ### Added

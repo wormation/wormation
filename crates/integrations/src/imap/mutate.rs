@@ -1,7 +1,4 @@
-use lettre::{
-    Message,
-    message::{MultiPart, SinglePart, header::ContentType},
-};
+use lettre::Message;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use wormation_credentials::Resolved;
@@ -12,6 +9,7 @@ use super::{
     connect,
     fetch::{Locator, mailbox_name, render},
 };
+use crate::mail::Content;
 
 const MAX_DRAFT_BYTES: usize = 1024 * 1024;
 const MAX_HEADER_BYTES: usize = 4096;
@@ -80,16 +78,11 @@ fn draft(config: &Value, scope: &Scope<'_>, message_id: &str) -> Result<Message,
     if text.len() + html.len() > MAX_DRAFT_BYTES || (text.is_empty() && html.is_empty()) {
         return Err("provide a draft body of at most 1 MiB".into());
     }
-    match (text.is_empty(), html.is_empty()) {
-        (_, true) => builder.singlepart(SinglePart::plain(text)),
-        (true, false) => builder.singlepart(
-            SinglePart::builder()
-                .header(ContentType::TEXT_HTML)
-                .body(html),
-        ),
-        (false, false) => builder.multipart(MultiPart::alternative_plain_html(text, html)),
-    }
-    .map_err(|_| "could not assemble the draft email".into())
+    let present = |body: String| (!body.is_empty()).then_some(body);
+    Content::new(present(text), present(html), Vec::new())
+        .ok_or("provide a draft body of at most 1 MiB")?
+        .build(builder)
+        .map_err(|_| "could not assemble the draft email".into())
 }
 
 pub(super) async fn append_draft(

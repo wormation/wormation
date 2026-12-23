@@ -35,7 +35,7 @@ const UID: &str = "{{ $json.uid }}";
 const UID_VALIDITY: &str = "{{ $json.uidValidity }}";
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 struct ImapMail(PgPool);
 
