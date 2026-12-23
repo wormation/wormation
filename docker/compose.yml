@@ -63,7 +63,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wormation}
       POSTGRES_DB: ${POSTGRES_DB:-wormation}
     ports:
-      - "5432:5432"
+      - "${WORMATION_POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql
     healthcheck:
