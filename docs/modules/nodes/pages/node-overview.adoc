@@ -504,6 +504,11 @@ xref:nodes:integrations.adoc[] for setup and xref:setup:credentials.adoc[] for a
 |Read and write data in MariaDB.
 |Parameterized SQL, filtered and paginated row selection, inserts, and upserts; uses a MySQL credential.
 
+|*Microsoft SQL Server* +
+`integration.mssql`
+|Read and write data in Microsoft SQL Server.
+|Parameterized SQL, filtered and paginated row selection, row checks and counts, inserts, updates, deletes, upserts, functions and procedures.
+
 |*MQTT Publish* +
 `integration.mqtt`
 |Send a message to devices or other MQTT subscribers.

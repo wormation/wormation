@@ -542,8 +542,8 @@ resets its health and delivery history.
 
 == Data and files
 
-* *PostgreSQL*, *MySQL*, and *MariaDB*: run SQL, select rows, insert, or upsert.
-  MariaDB uses the MySQL credential type. See <<database-nodes>>.
+* *PostgreSQL*, *MySQL*, *MariaDB* and *Microsoft SQL Server*: run SQL, select rows, insert, or upsert.
+  MariaDB uses the MySQL credential type. See <<database-nodes>> and <<sql-server>>.
 * *Redis / Valkey*: get, set, or delete string keys. Set can apply a TTL.
 * *SSH directory browsing*: select a saved login, then use *Browse…* in
   plain mode for *Working Directory* or *Target Directory*. The worker
@@ -933,7 +933,8 @@ In PostgreSQL, MySQL or MariaDB, check the behavior version in the node header.
 For v1, choose *Preview upgrade to v2* in an editable draft. If the editor
 offers only legacy operations, ask an administrator to check deployment
 versions and xref:development:versioning.adoc[node behavior version activation]
-in *Workers*. Reopen the editor after activation.
+in *Workers*. Reopen the editor after activation. Microsoft SQL Server offers
+all operations in v1. See <<sql-server>> for its differences.
 
 On v2, choose *Operation → Row Exists* (previously *Record Exists*), select a table
 and filter `customer_id` by `{{ $json.id }}`. Each original item takes exactly
@@ -978,7 +979,7 @@ opens alongside the editor on desktop and loads in the background. On narrow
 screens, choose *Browse schema* to open it.
 
 The browser first tries the node's configured schema or database, then the
-last one browsed, then `public` for PostgreSQL or the connection database for
+last one browsed, then `public` for PostgreSQL, `dbo` for SQL Server or the connection database for
 MySQL/MariaDB. If only one namespace is visible, it opens automatically.
 Expand a table or view to see its columns. The editor remembers open branches
 and whether you hid the desktop pane while editing the same node and credential.
@@ -1101,6 +1102,100 @@ arrays retain `filterMatch` (`all` or `any`). A grouped `filters` object has
 condition with `column`, `operator`, and a `value` when required. Omit
 `filterMatch` for grouped filters. Upgrade servers and workers before deploying
 grouped queries; earlier workers only accept the flat array.
+
+[[sql-server]]
+== Microsoft SQL Server
+
+The node has the same operations, limits and editor as the other
+<<database-nodes,database nodes>>. All operations are available in v1. The node
+was tested with SQL Server 2019 and 2022. It was not tested with Azure SQL
+Database, which uses the same protocol.
+
+=== Connect
+
+Create a *Microsoft SQL Server* credential with host, port (1433 by default),
+SQL user name, password and database. For a named instance, enter its port.
+Windows, Kerberos and Microsoft Entra ID sign-in are not supported.
+
+The connection is always encrypted. *Verify certificate and hostname* is the
+default. A new SQL Server creates its own certificate, which this mode rejects.
+Install a certificate from an authority that the workers trust, or choose
+*Encrypt without verification*. That mode does not check which server answers,
+so use it only on a network you trust.
+
+=== Write SQL
+
+Use `@P1`, `@P2`, … for the values in *Bound parameters*, for example
+`SELECT id, name FROM dbo.customers WHERE city = @P1`. A statement can have up
+to 2,098 parameters.
+
+* Remove `GO`. It is a command of tools such as SSMS, not SQL. Use one node per
+  batch.
+* Give every result column a name, for example `COUNT(*) AS total`.
+* *Run SQL (return rows)* returns one result set. Use a procedure with *Call
+  Procedure* for several. To get the rows you changed, use `OUTPUT INSERTED.id`.
+* Do not begin, commit or roll back a transaction. The node runs all items in
+  one transaction and rolls it back on any error.
+
+=== Read and write rows
+
+*Paginate results* sorts by the primary key. If the table has none, add a
+column under *Sort*. Without pagination, *Select Rows* needs no sorting.
+
+*Upsert row* updates the rows that match the conflict keys, and inserts a row if
+there are none. Choose keys that identify one row, preferably with a unique
+index: without one, an upsert can update several rows and locks more of the
+table. Simultaneous upserts for the same key wait for each other.
+If a row has only key columns and already exists, `rowsAffected` is `0`.
+
+`rowsAffected` can include rows changed by a trigger. Start the trigger with
+`SET NOCOUNT ON` to leave them out.
+
+=== Functions and procedures
+
+Enter the schema, such as `dbo`, and the name. *Return rows* calls a
+table-valued function. *Call Procedure* passes values in order and returns all
+result sets in `resultSets`. `out` is always empty. To read `OUTPUT` parameters
+or the return code, declare variables in *Run SQL*:
+
+[source,sql]
+----
+DECLARE @total int;
+EXEC dbo.count_orders @P1, @total OUTPUT;
+SELECT @total AS total;
+----
+
+=== Data types
+
+[cols="2,3"]
+|===
+|SQL Server |Result
+
+|`int`, `smallint`, `tinyint`, `bigint`
+|Number. A `bigint` beyond ±9,007,199,254,740,991 is a string.
+
+|`decimal`, `numeric`, `money`, `smallmoney`
+|String without trailing zeros, such as `"12.5"`. For `money` beyond
+±900,000,000,000, cast to `decimal(19,4)` in the query.
+
+|`date`, `time`, `datetime`, `datetime2`, `smalldatetime`
+|ISO 8601 text without a time zone, such as `"2024-02-29T12:34:56"`
+
+|`datetimeoffset`
+|ISO 8601 text with the stored offset
+
+|`uniqueidentifier`
+|Lowercase text
+
+|`binary`, `varbinary`, `rowversion`
+|`{"base64":"…"}`
+
+|`xml`
+|Text
+
+|`hierarchyid`, `geometry`, `geography`
+|Not supported. Convert them in the query, for example with `.ToString() AS place`.
+|===
 
 == RSS Feed Read
 

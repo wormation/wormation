@@ -87,6 +87,23 @@ impl PostgresTls {
     }
 }
 
+/// SQL Server always encrypts. Only the check of the certificate is optional.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MssqlTls {
+    VerifyFull,
+    Require,
+}
+
+impl MssqlTls {
+    pub fn parse(value: Option<&str>) -> Result<Self, Error> {
+        match value {
+            None | Some("" | "verify-full") => Ok(Self::VerifyFull),
+            Some("require") => Ok(Self::Require),
+            Some(_) => Err(Error::InvalidMssqlTls),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FtpSecurity {
     Explicit,
@@ -351,6 +368,18 @@ pub const TYPES: &[CredentialType] = &[
         ],
     },
     CredentialType {
+        id: "mssql",
+        label: "Microsoft SQL Server",
+        fields: &[
+            HOST,
+            PORT,
+            USERNAME,
+            PASSWORD,
+            field("database", "Database", false, true),
+            TLS,
+        ],
+    },
+    CredentialType {
         id: "redis",
         label: "Redis / Valkey",
         fields: &[
@@ -497,6 +526,7 @@ impl CredentialType {
                     | "smtp"
                     | "postgres"
                     | "mysql"
+                    | "mssql"
                     | "redis"
                     | "telegramBot"
                     | "s3"
@@ -665,6 +695,9 @@ impl CredentialType {
                 }
                 if self.id == "postgres" && field.name == "tls" {
                     PostgresTls::parse(Some(value))?;
+                }
+                if self.id == "mssql" && field.name == "tls" {
+                    MssqlTls::parse(Some(value))?;
                 }
                 if matches!(self.id, "mqtt" | "amqp")
                     && field.name == "tls"

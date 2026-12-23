@@ -177,7 +177,7 @@ pub enum ConnectionTest {
 
 pub async fn test_credential(credential: &Resolved) -> Option<Result<ConnectionTest, String>> {
     let result = match credential.kind.as_str() {
-        "postgres" | "mysql" => database::test(credential).await,
+        "postgres" | "mysql" | "mssql" => database::test(credential).await,
         "redis" => kv::test(credential).await,
         "smtp" => smtp::test(credential).await,
         "s3" => s3::test(credential).await,

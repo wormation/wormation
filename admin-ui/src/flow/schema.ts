@@ -247,7 +247,12 @@ export function defaultConfig(type: NodeType | undefined): Config {
 type RoutingConfig = { rules?: { name?: string }[]; categories?: { name?: string }[]; fallback?: boolean }
 
 export function isDatabaseNode(type: string | undefined) {
-  return type === 'integration.postgres' || type === 'integration.mysql' || type === 'integration.mariadb'
+  return !!type && ['integration.postgres', 'integration.mysql', 'integration.mariadb', 'integration.mssql'].includes(type)
+}
+
+/** Row Exists and routines arrived with version 2. SQL Server had them from the start. */
+export function legacyDatabase(type: string | undefined, version = 1) {
+  return isDatabaseNode(type) && type !== 'integration.mssql' && version < 2
 }
 
 /** Output ports for a node; mirrors the server's `Node::output_ports`. */
@@ -262,7 +267,7 @@ export function outputPorts(type: NodeType | undefined, config: Config, settings
     if (type?.type === 'ai.classify') {
       ports = [...(cfg.categories ?? []).map((_, i) => String(i)), 'other']
     } else if (isDatabaseNode(type?.type)) {
-      if (config.operation === 'exists' && type.behaviorVersion === 2) ports = ['true', 'false']
+      if (config.operation === 'exists' && !legacyDatabase(type.type, type.behaviorVersion)) ports = ['true', 'false']
       else ports = config.operation === 'select' && config.pagination === true ? [MAIN, 'page'] : [MAIN]
     } else {
       ports = (cfg.rules ?? []).map((_, i) => String(i))

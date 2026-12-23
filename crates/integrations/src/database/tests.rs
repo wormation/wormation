@@ -6,6 +6,8 @@ use wormation_nodes::{NodeContext, PortItems, RunInfo, execute_with_parameters};
 
 use super::*;
 
+mod mssql_live;
+
 #[tokio::test]
 async fn postgres_tls_never_falls_back_to_plaintext() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -51,18 +53,30 @@ impl TestCredential {
                 ("port".into(), self.port.clone()),
                 (
                     "username".into(),
-                    if matches!(self.db, Database::Postgres) {
-                        "postgres".into()
-                    } else {
-                        "root".into()
+                    match self.db {
+                        Database::Postgres => "postgres".into(),
+                        Database::Mssql => "sa".into(),
+                        _ => "root".into(),
                     },
                 ),
                 ("database".into(), "wormation_test".into()),
-                ("tls".into(), "disable".into()),
+                (
+                    "tls".into(),
+                    if matches!(self.db, Database::Mssql) {
+                        "require".into()
+                    } else {
+                        "disable".into()
+                    },
+                ),
             ]),
             secrets: SecretFields::from_strings(BTreeMap::from([(
                 "password".into(),
-                "wormation-test".into(),
+                // SQL Server requires a digit and an uppercase letter.
+                if matches!(self.db, Database::Mssql) {
+                    "Wormation-test1".into()
+                } else {
+                    "wormation-test".into()
+                },
             )])),
         }
     }
@@ -835,6 +849,7 @@ async fn live_routine_deadline_and_redaction() {
 
 async fn live_actions(f: &TestCredential, ns: &str, relation: &str, table: &str) {
     let pg = matches!(f.db, Database::Postgres);
+    let mssql = matches!(f.db, Database::Mssql);
     let mut cfg = json!({"operation":"count","namespace":ns,"relation":relation,"limit":1,"pagination":true,"filters":[{"column":"sort group","operator":"eq","value":"{{ $json.id }}"}]});
     let input = vec![json!({"id":7}), json!({"id":9})];
     assert_eq!(
@@ -881,7 +896,11 @@ async fn live_actions(f: &TestCredential, ns: &str, relation: &str, table: &str)
         .join(",");
     f.sql(
         "execute",
-        &format!("INSERT INTO {table} (id) VALUES {bulk}"),
+        &if mssql {
+            format!("INSERT INTO {table} (id) SELECT id FROM (VALUES {bulk}) v(id)")
+        } else {
+            format!("INSERT INTO {table} (id) VALUES {bulk}")
+        },
     )
     .await;
     let count = json!({"operation":"count","namespace":ns,"relation":relation});
@@ -893,14 +912,22 @@ async fn live_actions(f: &TestCredential, ns: &str, relation: &str, table: &str)
         .await;
     let name = format!("r{}", Uuid::new_v4().simple());
     let mut call = json!({"operation":"function","routineNamespace":ns,"routine":name,"arguments":[{"expression":"{{ $json.id }}"}]});
+    // SQL Server needs `@` and a schema for functions.
+    let (x, function) = if mssql {
+        ("@x", format!("{ns}.{name}"))
+    } else {
+        ("x", name.clone())
+    };
     let body = if pg {
         "RETURNS bigint LANGUAGE sql AS 'SELECT NULLIF(x,9)'"
+    } else if mssql {
+        "RETURNS bigint AS BEGIN RETURN NULLIF(@x,9) END"
     } else {
         "RETURNS bigint DETERMINISTIC RETURN NULLIF(x,9)"
     };
     f.sql(
         "execute",
-        &format!("CREATE FUNCTION {name}(x bigint) {body}"),
+        &format!("CREATE FUNCTION {function}({x} bigint) {body}"),
     )
     .await;
     assert_eq!(
@@ -912,26 +939,38 @@ async fn live_actions(f: &TestCredential, ns: &str, relation: &str, table: &str)
         f.v2(call.clone(), input.clone()).await.unwrap()["main"],
         [json!({"result":7}), json!({"result":null})]
     );
-    f.sql("execute", &format!("DROP FUNCTION {name}")).await;
-    if pg {
-        f.sql("execute",&format!("CREATE FUNCTION {name}(x bigint) RETURNS TABLE(n bigint) LANGUAGE sql AS 'SELECT generate_series(x,8)'")).await;
+    f.sql("execute", &format!("DROP FUNCTION {function}")).await;
+    if pg || mssql {
+        let body = if pg {
+            "RETURNS TABLE(n bigint) LANGUAGE sql AS 'SELECT generate_series(x,8)'"
+        } else {
+            "RETURNS TABLE AS RETURN SELECT n FROM (VALUES (@x), (8)) t(n) WHERE n BETWEEN @x AND 8"
+        };
+        f.sql(
+            "execute",
+            &format!("CREATE FUNCTION {function}({x} bigint) {body}"),
+        )
+        .await;
         call["returns"] = json!("rows");
         assert_eq!(
             f.v2(call.clone(), input.clone()).await.unwrap()["main"],
             [json!({"n":7}), json!({"n":8})]
         );
-        f.sql("execute", &format!("DROP FUNCTION {name}")).await;
+        f.sql("execute", &format!("DROP FUNCTION {function}")).await;
     }
     call["operation"] = json!("procedure");
-    let insert = format!("INSERT INTO {table} (id) VALUES (x)");
+    let insert = format!("INSERT INTO {table} (id) VALUES ({x})");
+    let input_mode = if mssql { "" } else { "IN " };
     let body = if pg {
         format!("LANGUAGE plpgsql AS $$ BEGIN {insert}; END $$")
+    } else if mssql {
+        format!("AS {insert}")
     } else {
         insert
     };
     f.sql(
         "execute",
-        &format!("CREATE PROCEDURE {name}(IN x bigint) {body}"),
+        &format!("CREATE PROCEDURE {name}({input_mode}{x} bigint) {body}"),
     )
     .await;
     assert!(f.v2(call.clone(), vec![json!({"id":7}); 2]).await.is_err());
@@ -953,7 +992,16 @@ async fn live_actions(f: &TestCredential, ns: &str, relation: &str, table: &str)
             [json!({"out":{"x":8,"y":7},"resultSets":[]})]
         );
     } else {
-        f.sql("execute",&format!("CREATE PROCEDURE {name}(IN x bigint) BEGIN SELECT x AS n; SELECT 1 WHERE FALSE; SELECT 2 AS z; IF x=10 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='late failure'; END IF; END")).await;
+        let body = if mssql {
+            "AS BEGIN SELECT @x AS n; SELECT 1 AS z WHERE 1 = 0; SELECT 2 AS z; IF @x=10 THROW 50000, 'late failure', 1; END"
+        } else {
+            "BEGIN SELECT x AS n; SELECT 1 WHERE FALSE; SELECT 2 AS z; IF x=10 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='late failure'; END IF; END"
+        };
+        f.sql(
+            "execute",
+            &format!("CREATE PROCEDURE {name}({input_mode}{x} bigint) {body}"),
+        )
+        .await;
         let result = f.v2(call.clone(), input).await.unwrap();
         assert_eq!(
             result["main"],
@@ -974,10 +1022,11 @@ async fn live(db: Database, port_var: &str) {
         return;
     };
     let fixture = TestCredential { db, port };
-    let namespace = if matches!(db, Database::Postgres) {
-        "public"
-    } else {
-        "wormation_test"
+    let mssql = matches!(db, Database::Mssql);
+    let namespace = match db {
+        Database::Postgres => "public",
+        Database::Mssql => "dbo",
+        _ => "wormation_test",
     };
     let relation = format!("order rows {}", &Uuid::new_v4().simple().to_string()[..12]);
     let table = format!(
@@ -989,6 +1038,8 @@ async fn live(db: Database, port_var: &str) {
     let identity = match db {
         Database::Postgres => "GENERATED BY DEFAULT AS IDENTITY",
         Database::Mysql | Database::Mariadb => "AUTO_INCREMENT",
+        // An IDENTITY column refuses the explicit IDs used below.
+        Database::Mssql => "DEFAULT 0",
     };
     fixture
         .sql(
@@ -1126,7 +1177,7 @@ async fn live(db: Database, port_var: &str) {
         [json!({"rowsReturned":2,"hasMore":true,"nextOffset":2})]
     );
     let raw = Instant::now();
-    let equivalent = fixture.sql("query", &format!("SELECT id, name FROM {table} WHERE {sort_column} IS NOT NULL AND id IN (1,2,3,4) ORDER BY {sort_column}, id LIMIT 2")).await;
+    let equivalent = fixture.sql("query", &format!("SELECT id, name FROM {table} WHERE {sort_column} IS NOT NULL AND id IN (1,2,3,4) ORDER BY {sort_column}, id {}", if mssql { "OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY" } else { "LIMIT 2" })).await;
     eprintln!(
         "{} smoke timing: connect={connect_elapsed:?} select_rows={built_elapsed:?} raw_sql={:?}",
         db.kind(),
@@ -1171,9 +1222,14 @@ async fn live(db: Database, port_var: &str) {
             .await
             .unwrap();
         let bind = db.marker(1);
+        let page = if mssql {
+            format!("OFFSET {offset} ROWS FETCH NEXT 2 ROWS ONLY")
+        } else {
+            format!("LIMIT 2 OFFSET {offset}")
+        };
         let expected = fixture.execute(json!({
             "operation":"query", "sqlVersion":1, "sql":format!(
-                "SELECT id, name FROM {table} WHERE (name = {bind} OR id IN (1, 3)) AND {sort_column} IS NOT NULL ORDER BY {sort_column}, id LIMIT 2 OFFSET {offset}"
+                "SELECT id, name FROM {table} WHERE (name = {bind} OR id IN (1, 3)) AND {sort_column} IS NOT NULL ORDER BY {sort_column}, id {page}"
             ),
             "parameters": ["O'Reilly"]
         }), vec![json!({})]).await.unwrap();
@@ -1252,10 +1308,10 @@ async fn live(db: Database, port_var: &str) {
         )
         .await;
     assert_eq!(amount["main"][0]["amount"], "123456789012345.67");
-    let show = if matches!(db, Database::Postgres) {
-        "SHOW server_version"
-    } else {
-        "SHOW TABLES"
+    let show = match db {
+        Database::Postgres => "SHOW server_version",
+        Database::Mssql => "SELECT name FROM sys.tables",
+        _ => "SHOW TABLES",
     };
     assert!(!fixture.sql("query", show).await["main"].is_empty());
     if matches!(db, Database::Postgres) {
@@ -1268,13 +1324,23 @@ async fn live(db: Database, port_var: &str) {
         assert_eq!(changed["main"], [json!({"id":1})]);
     }
 
-    let sql = if matches!(db, Database::Postgres) {
-        "SELECT $1::text AS name"
-    } else {
-        "SELECT ? AS name"
+    if mssql {
+        let sql = format!(
+            "UPDATE {table} SET name = 'new' OUTPUT INSERTED.id, INSERTED.name WHERE id = 1"
+        );
+        assert_eq!(
+            fixture.sql("query", &sql).await["main"],
+            [json!({"id":1,"name":"new"})]
+        );
+    }
+
+    let sql = match db {
+        Database::Postgres => "SELECT $1::text AS name",
+        Database::Mssql => "SELECT @P1 AS name",
+        _ => "SELECT ? AS name",
     };
     for (options, expected) in [
-        (json!({}), 2),
+        (json!({}), if mssql { 1 } else { 2 }),
         (json!({"sqlVersion":1}), 1),
         (json!({"sqlVersion":1,"sqlMode":"each"}), 2),
     ] {
@@ -1302,7 +1368,7 @@ async fn live(db: Database, port_var: &str) {
             .is_err()
     );
     fixture.sql("execute", &format!("DROP TABLE {table}")).await;
-    fixture.sql("execute", &format!("CREATE TABLE {table} (id INTEGER PRIMARY KEY, name VARCHAR(64), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")).await;
+    fixture.sql("execute", &format!("CREATE TABLE {table} (id INTEGER PRIMARY KEY, name VARCHAR(64), created_at {} DEFAULT CURRENT_TIMESTAMP)", if mssql { "DATETIME2" } else { "TIMESTAMP" })).await;
     for fields in [true, false] {
         let mut config = json!({"operation":"insert","namespace":namespace,"relation":relation});
         if fields {
@@ -1331,7 +1397,7 @@ async fn live(db: Database, port_var: &str) {
                 .execute(config.clone(), vec![json!({"id":1,"name":name})])
                 .await
                 .unwrap();
-            let affected = if matches!(db, Database::Postgres) {
+            let affected = if mssql || matches!(db, Database::Postgres) {
                 1
             } else {
                 2
@@ -1466,6 +1532,7 @@ fn write_statements_cover_every_json_value_type() {
                 let expected: Vec<_> = values.as_object().unwrap().values().cloned().collect();
                 assert_eq!(insert_typed.params, expected);
             }
+            Database::Mssql => unreachable!("see mssql_writes_quote_names_and_bind_values"),
         }
     }
     let unsigned = json!({"operation": "insert", "relation": "t", "writeFields": [
@@ -1516,7 +1583,12 @@ fn invalid_write_fields_fail_before_sql() {
 
 #[test]
 fn database_fields_use_the_editor_visibility_contract() {
-    for db in [Database::Postgres, Database::Mysql, Database::Mariadb] {
+    for db in [
+        Database::Postgres,
+        Database::Mysql,
+        Database::Mariadb,
+        Database::Mssql,
+    ] {
         let schema = db.descriptor().config_schema;
         let fields = schema["fields"].as_array().unwrap();
         let sql = fields.iter().find(|field| field["name"] == "sql").unwrap();
@@ -1530,4 +1602,28 @@ fn database_fields_use_the_editor_visibility_contract() {
             ["main"]
         );
     }
+}
+
+#[test]
+fn mssql_writes_quote_names_and_bind_values() {
+    let scope = Scope::bare("test", &Value::Null);
+    let mut config = json!({"operation":"insert","namespace":"dbo","relation":"a]b","writeFields":[
+        {"column":"id","literal":1},{"column":"x]","literal":null},{"column":"n","literal":"'; --"}
+    ]});
+    let insert = Statement::new(Database::Mssql, &config, &scope).unwrap();
+    assert_eq!(
+        insert.sql,
+        "INSERT INTO [dbo].[a]]b] ([id], [n], [x]]]) VALUES (@P1, @P2, NULL)"
+    );
+    assert_eq!(insert.params, [json!(1), json!("'; --")]);
+    config["operation"] = json!("upsert");
+    config["keys"] = json!("id");
+    let upsert = Statement::new(Database::Mssql, &config, &scope).unwrap();
+    assert_eq!(
+        upsert.sql,
+        "UPDATE [dbo].[a]]b] WITH (UPDLOCK, HOLDLOCK) SET [n] = @P2, [x]]] = NULL WHERE [id] = @P1; \
+         IF @@ROWCOUNT = 0 INSERT INTO [dbo].[a]]b] ([id], [n], [x]]]) VALUES (@P1, @P2, NULL)"
+    );
+    config["relation"] = json!("n".repeat(129));
+    assert!(Statement::new(Database::Mssql, &config, &scope).is_err());
 }

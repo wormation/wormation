@@ -224,6 +224,7 @@ const dialect = computed(() => {
     case 'integration.postgres': return 'PostgreSQL'
     case 'integration.mysql': return 'MySQL'
     case 'integration.mariadb': return 'MariaDB'
+    case 'integration.mssql': return 'SQL Server'
     default: return undefined
   }
 })
@@ -951,7 +952,7 @@ function applyExpanded() {
             </p>
           </div>
           <div
-            v-if="database && field.name === 'sql' && props.config.sqlVersion !== 1 && !readonly"
+            v-if="database && dialect !== 'SQL Server' && field.name === 'sql' && props.config.sqlVersion !== 1 && !readonly"
             class="grid justify-items-start gap-1"
           >
             <p class="text-xs text-muted-foreground">

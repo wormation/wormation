@@ -21,6 +21,7 @@
 * xref:nodes:integrations/mariadb.adoc[MariaDB] (`integration.mariadb`)
 * xref:nodes:integrations/mcp-tool.adoc[MCP Tool Call] (`integration.mcpTool`)
 * xref:nodes:integrations/mqtt.adoc[MQTT Publish] (`integration.mqtt`)
+* xref:nodes:integrations/mssql.adoc[Microsoft SQL Server] (`integration.mssql`)
 * xref:nodes:integrations/mysql.adoc[MySQL] (`integration.mysql`)
 * xref:nodes:integrations/noco-db.adoc[NocoDB] (`integration.nocoDb`)
 * xref:nodes:integrations/notion.adoc[Notion] (`integration.notion`)

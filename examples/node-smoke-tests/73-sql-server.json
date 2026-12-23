@@ -1,0 +1,124 @@
+{
+  "flows": [
+    {
+      "credentials": [
+        {
+          "name": "Node Smoke Tests · SQL Server fixture",
+          "type": "mssql"
+        }
+      ],
+      "definition": {
+        "edges": [
+          {
+            "from": "start",
+            "to": "names"
+          },
+          {
+            "from": "names",
+            "to": "probe"
+          },
+          {
+            "from": "probe",
+            "from_port": "true",
+            "to": "known"
+          },
+          {
+            "from": "probe",
+            "from_port": "false",
+            "to": "missing"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "guide",
+            "type": "core.note",
+            "name": "How to run and what to expect",
+            "position": {
+              "x": -20.0,
+              "y": -360.0
+            },
+            "config": {
+              "text": "Run with no input. Two schema names becomes two items, dbo and an empty name. Known schema receives dbo and Missing schema receives the empty name. The flow only reads. Local fixture: port 18484."
+            }
+          },
+          {
+            "id": "start",
+            "type": "trigger.start",
+            "position": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "config": {}
+          },
+          {
+            "id": "names",
+            "type": "integration.mssql",
+            "name": "Two schema names",
+            "position": {
+              "x": 310.0,
+              "y": 0.0
+            },
+            "config": {
+              "credential": "rustmation:credential:0",
+              "operation": "query",
+              "sql": "SELECT @P1 AS schema_name, 1 AS position UNION ALL SELECT N'', 2 ORDER BY position",
+              "parameters": "[\"dbo\"]"
+            }
+          },
+          {
+            "id": "probe",
+            "type": "integration.mssql",
+            "name": "Does the schema exist?",
+            "position": {
+              "x": 620.0,
+              "y": 0.0
+            },
+            "config": {
+              "credential": "rustmation:credential:0",
+              "operation": "exists",
+              "namespace": "sys",
+              "relation": "schemas",
+              "filters": [
+                {
+                  "column": "name",
+                  "operator": "eq",
+                  "value": "{{ $json.schema_name }}"
+                }
+              ]
+            }
+          },
+          {
+            "id": "known",
+            "type": "core.noop",
+            "name": "Known schema",
+            "position": {
+              "x": 930.0,
+              "y": -80.0
+            },
+            "config": {}
+          },
+          {
+            "id": "missing",
+            "type": "core.noop",
+            "name": "Missing schema",
+            "position": {
+              "x": 930.0,
+              "y": 80.0
+            },
+            "config": {}
+          }
+        ]
+      },
+      "key": "7a0c4a5e-6f0b-4c53-9a7e-35300000073a",
+      "name": "73 · Microsoft SQL Server",
+      "settings": {
+        "tags": [
+          "node-smoke-test"
+        ],
+        "timeout_ms": 45000
+      }
+    }
+  ],
+  "format": 1,
+  "variables": {}
+}

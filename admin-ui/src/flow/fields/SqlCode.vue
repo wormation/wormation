@@ -20,9 +20,9 @@ let editor: EditorView | undefined
 
 onMounted(async () => {
   try {
-    const { PostgreSQL, MySQL, MariaSQL, sql } = await import('@codemirror/lang-sql')
+    const { PostgreSQL, MySQL, MariaSQL, MSSQL, sql } = await import('@codemirror/lang-sql')
     if (!host.value) return
-    const dialect = { PostgreSQL, MySQL, MariaDB: MariaSQL }[props.dialect]
+    const dialect = { PostgreSQL, MySQL, MariaDB: MariaSQL, 'SQL Server': MSSQL }[props.dialect]
     editor = new EditorView({
       parent: host.value, doc: model.value,
       extensions: [

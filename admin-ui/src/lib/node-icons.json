@@ -426,6 +426,11 @@
   },
   {
     "category": "Integrations",
+    "icon": "database-zap",
+    "kind": "integration.mssql"
+  },
+  {
+    "category": "Integrations",
     "icon": "brand:mysql",
     "kind": "integration.mysql"
   },

@@ -555,7 +555,7 @@ function chooseTable(side: Side, event: Event) {
             Connect the Map Fields output to <strong>Internal Table</strong> and select Insert row, Upsert row or Update row.
           </p>
           <p v-if="!missingInternal && !missingSetup">
-            To load columns, connect the <strong>Map Fields output</strong> to a PostgreSQL, MySQL or MariaDB node on the canvas. Choose <strong>Insert row</strong> or <strong>Upsert row</strong>, select a table, then reopen this editor.
+            To load columns, connect the <strong>Map Fields output</strong> to a PostgreSQL, MySQL, MariaDB or Microsoft SQL Server node on the canvas. Choose <strong>Insert row</strong> or <strong>Upsert row</strong>, select a table, then reopen this editor.
           </p>
         </details>
         <p

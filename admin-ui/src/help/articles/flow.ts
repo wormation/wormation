@@ -351,7 +351,7 @@ export default {
         'For older mappings, choose Preview upgrade to v2 and review before choosing Upgrade draft. This requires versioned writes and compatible workers. Test and publish the draft separately.',
         'For internal tables, connect Internal Table (Select Rows or Get row) → Map Fields → Internal Table (Insert row, Upsert row or Update row). Select a table on each node. Use the main output for rows. You can also use an external database on either side.',
         'In Edit field mapping, choose Refresh from table under Source and Load target columns from a table under Target. Confirm each schema. After applying your rules, open the destination Internal Table and choose Use mapped fields. Existing values and clears are preserved. For Update row, supply the destination row ID.',
-        'For database columns, connect the output of Map Fields directly to a PostgreSQL, MySQL or MariaDB node. Set that node to Insert row or Upsert row and select a table. Reopen Edit field mapping, choose Load target columns from a table and review the columns before choosing Use schema.',
+        'For database columns, connect the output of Map Fields directly to a PostgreSQL, MySQL, MariaDB or Microsoft SQL Server node. Set that node to Insert row or Upsert row and select a table. Reopen Edit field mapping, choose Load target columns from a table and review the columns before choosing Use schema.',
         'Use schema brings the first target columns into view. Choose Add or load fields beside Target to refresh the table or add more fields.',
         'To preserve IDs, map id to id when the target shows DB default. Leave it unmapped to generate new IDs. Computed columns and PostgreSQL GENERATED ALWAYS identities are read-only.',
         'Without a database, choose Add field under Target. Enter the output name and choose its data type. Select a source first to add and connect in one step. Keep source type preserves values such as “007”.',
@@ -460,10 +460,10 @@ export default {
     {
       title: 'Write a parameterized SQL statement',
       steps: [
-        'Choose either Run SQL operation. SQL is literal. For PostgreSQL enter SELECT $1::text AS value. For MySQL or MariaDB enter SELECT ? AS value. PostgreSQL positions start at one; each ? takes the next value.',
+        'Choose either Run SQL operation. SQL is literal. For PostgreSQL enter SELECT $1::text AS value. For MySQL or MariaDB enter SELECT ? AS value. For Microsoft SQL Server enter SELECT @P1 AS value. PostgreSQL and SQL Server positions start at one; each ? takes the next value.',
         'In Bound parameters, use Expression and enter ["{{ $json.value }}"]. If an existing node shows this array in Plain mode, choose Expression, check the array and save the flow. Plain keeps the braces and their contents as literal text.',
         'Choose Expand editor and press Ctrl+Space for suggestions. With a credential selected, Browse schema opens alongside the editor on desktop. On narrow screens, open it from the toolbar.',
-        'The browser tries the configured schema, the last one you browsed, then public for PostgreSQL or the connection database for MySQL and MariaDB. Expand a table or view for columns. Use the magnifying glass in the toolbar or beside an expanded name to search that list. Press Enter to apply and use × on the filter to clear it.',
+        'The browser tries the configured schema, the last one you browsed, then public for PostgreSQL, dbo for SQL Server or the connection database for MySQL and MariaDB. Expand a table or view for columns. Use the magnifying glass in the toolbar or beside an expanded name to search that list. Press Enter to apply and use × on the filter to clear it.',
         'Choose Refresh schema browser to reload metadata. The editor remembers open branches and whether you hid the desktop pane while editing this node.',
         'Drag a name to its place in the SQL, or select it and choose Insert to replace selected text or insert at the caret. Use arrow keys to navigate and Enter to insert. The editor quotes names and includes the schema or database for tables and views.',
         'In a standalone flow, choose Execute to try the entire draft statement with the selected credential. Test input is one JSON object for $json in Bound parameters, for example {"value":"sample"}. Other flow nodes do not run. Inspect rows or rowsAffected under Results. Stop requests cancellation.',
@@ -472,14 +472,25 @@ export default {
       ],
     },
     {
-      title: 'Insert or upsert rows in PostgreSQL, MariaDB, or MySQL',
+      title: 'Read and write Microsoft SQL Server',
+      id: 'sql-server',
+      steps: [
+        'Create a Microsoft SQL Server credential with host, port, SQL user name, password and database. The connection is always encrypted. If the server uses its own self-signed certificate, install a trusted one or choose Encrypt without verification on a network you trust.',
+        'Add Microsoft SQL Server and choose an operation. All operations are available in v1. The schema is usually dbo.',
+        'In Run SQL, use @P1 and @P2 for Bound parameters. Remove GO, name every result column and return one result set. The node runs all items in one transaction, so do not begin or commit your own.',
+        'Large bigint, decimal and money values arrive as text to stay exact. Dates use ISO 8601. Convert geometry, geography and hierarchyid to text in the query.',
+        'For Paginate results, a table without a primary key needs a sort column. For Upsert row, choose keys that identify one row.',
+      ],
+    },
+    {
+      title: 'Insert or upsert rows in a database',
       id: 'database-writes',
       steps: [
         'Choose Insert row or Upsert row. Select a credential, schema or database, and table. Under Fields, choose Add column, then Select column. Pick a column and set its value. Repeat for each column you want to write. If browsing is unavailable, type the name and choose Add.',
         'For a discovered PostgreSQL timestamp with time zone, choose Use current time to insert {{ $now }}. Date & time suggests expressions by column type. PostgreSQL validates the value when you write.',
         'Drop id from Input onto customer_id, or choose Expression and enter {{ $json.id }}. Type new into status. Choose Number, True or False for typed values. Text keeps leading zeros such as 007.',
         'Leave created_at out to use its database default on insert. Use × to remove a column. NULL writes an explicit null; Text with no characters writes an empty string.',
-        'For Upsert row, check Conflict key beside each mapped key column or enter the names separated by commas. PostgreSQL uses those columns for conflict detection. MySQL and MariaDB detect conflicts using their unique indexes.',
+        'For Upsert row, check Conflict key beside each mapped key column or enter the names separated by commas. PostgreSQL and SQL Server use those columns to find the existing row. MySQL and MariaDB detect conflicts using their unique indexes.',
         'Fields opens by default, including for an empty JSON object. Choose JSON for a whole object, including {{ $json }} in Expression mode. Populated JSON stays in this mode. If switching requires a reset, choose Cancel to keep your work. Running the node writes once per incoming item.',
       ],
     },
@@ -504,11 +515,11 @@ export default {
       steps: [
         'Choose Execute Function or Call Procedure on version 2. Enter the schema or database and routine name separately. Add arguments in signature order and select Text, Number / JSON, NULL or Expression. PostgreSQL procedures also allow OUT and INOUT.',
         'Once uses the first item. For each input item calls in order. Both operations can write; retries can repeat writes. Use routines without transaction control or implicit commits.',
-        'Read result for a function, or choose Return rows on PostgreSQL. Procedures return out and resultSets, including an empty object and array when there is no data.',
+        'Read result for a function, or choose Return rows on PostgreSQL and SQL Server. Procedures return out and resultSets, including an empty object and array when there is no data.',
       ],
     },
     {
-      title: 'Filter rows in PostgreSQL, MariaDB, or MySQL',
+      title: 'Filter rows in a database',
       id: 'database-filters',
       steps: [
         'Choose Select Rows, then browse or enter the schema or database and the table or view.',

@@ -2,6 +2,7 @@ import { create } from '@bufbuild/protobuf'
 import type { InjectionKey, Ref } from 'vue'
 import { FlowSchema, type FlowSettings } from '@/gen/wormation/v1/flow_pb'
 import type { NodeData } from '../convert'
+import { isDatabaseNode } from '../schema'
 
 export interface SqlRunContext {
   flowId: string
@@ -21,7 +22,7 @@ export function sqlRunBlocker(context: SqlRunContext, sql: string, input: string
   if (context.packageMember) return 'Use the package test to run this node.'
   if (context.busy) return 'Wait for the canvas run to finish.'
   if (data.disabled || data.pinData) return 'Enable and unpin this node to execute SQL.'
-  if (!['integration.postgres', 'integration.mysql', 'integration.mariadb'].includes(data.type)
+  if (!isDatabaseNode(data.type)
     || !['query', 'execute'].includes(String(data.config.operation ?? 'query'))) return 'Select a Run SQL operation.'
   if (!data.config.credential) return 'Select a database credential to execute SQL.'
   if (!sql.trim()) return 'Enter a SQL statement.'

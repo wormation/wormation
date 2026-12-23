@@ -16,6 +16,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   broker has routed and confirmed it. **RabbitMQ Trigger** starts a run for each
   message in a queue, at least once. Both use AMQP 0.9.1 and verified TLS by
   default. Update the server and all workers before activating the trigger.
+- **Microsoft SQL Server** runs SQL, reads, counts, writes, upserts and deletes rows and
+  calls functions and procedures, with the same editor and schema browser as the other
+  databases. The connection is always encrypted. Tested with SQL Server 2019 and 2022.
+  Update the server and all workers before use.
 - **SSE Trigger** starts a run for each event of a Server-Sent Events stream. A worker
   keeps the connection open and continues after the last saved event if the service
   supports it. Trigger health shows reconnects and possible gaps. Set the number of

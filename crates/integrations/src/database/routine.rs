@@ -35,8 +35,9 @@ pub(super) fn statement(
     {
         return Err("choose once or each".into());
     }
+    let mssql = matches!(db, Database::Mssql);
     let prefix = if procedure {
-        "CALL"
+        if mssql { "EXEC" } else { "CALL" }
     } else {
         match config
             .get("returns")
@@ -44,8 +45,8 @@ pub(super) fn statement(
             .unwrap_or("scalar")
         {
             "scalar" => "SELECT",
-            "rows" if pg => "SELECT * FROM",
-            _ => return Err("only PostgreSQL supports Return rows".into()),
+            "rows" if pg || mssql => "SELECT * FROM",
+            _ => return Err("choose Scalar: MySQL and MariaDB functions return no rows".into()),
         }
     };
     let mut params = Vec::new();
@@ -92,8 +93,13 @@ pub(super) fn statement(
         }
     }
     let alias = if prefix == "SELECT" { " AS result" } else { "" };
+    let slots = slots.join(", ");
     Ok(Statement {
-        sql: format!("{prefix} {qualified}({}){alias}", slots.join(", ")),
+        sql: if prefix == "EXEC" {
+            format!("EXEC {qualified} {slots}")
+        } else {
+            format!("{prefix} {qualified}({slots}){alias}")
+        },
         params,
         rows: true,
         modern: true,

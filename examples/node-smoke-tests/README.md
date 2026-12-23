@@ -119,6 +119,21 @@ Start `node admin-ui/e2e/sse-fixture.mjs` at the repository root. Import [72 · 
 and activate it. Expect one run per second with increasing order numbers. The fixture ends each connection after five
 events, and the numbers must continue without a gap. Deactivate the flow afterwards.
 
+For [73 · Microsoft SQL Server](73-sql-server.json), use any SQL Server you may access. SQL Server is proprietary
+software. If you accept [Microsoft's licence terms](https://go.microsoft.com/fwlink/?linkid=857698), you can run it locally:
+
+```sh
+docker run -d --name wormation-mssql-fixture --platform linux/amd64 -p 127.0.0.1:18484:1433 \
+  -e ACCEPT_EULA=Y -e MSSQL_PID=Developer -e MSSQL_SA_PASSWORD=Wormation-test1 \
+  mcr.microsoft.com/mssql/server:2022-latest
+```
+
+Create a **Microsoft SQL Server** credential named `Node Smoke Tests · SQL Server fixture` with host `127.0.0.1`,
+port `18484`, user `sa`, the password above and database `master`. Choose **Encrypt without verification**, because the
+fixture has a self-signed certificate. Import and run the flow with no input. **Known schema** receives `dbo` and
+**Missing schema** receives the empty name. Remove the container afterwards. `ACCEPT_EULA=Y just test-mssql` runs the
+full tests against its own container.
+
 ## WordPress draft
 
 Import [55 · Create a WordPress draft](55-wordpress-draft.json). Configure an isolated HTTPS test site and an HTTP Basic credential named `Node Smoke Tests · WordPress application password` with a WordPress application password for the exact origin. Run once and check the returned ID and draft status on the site. Each run creates a new draft.

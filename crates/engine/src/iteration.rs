@@ -112,7 +112,10 @@ impl Control {
                     && self.target == "cursor"
                     && config.get("operation").is_none_or(|v| v == "list")
             }
-            "integration.postgres" | "integration.mysql" | "integration.mariadb" => {
+            "integration.postgres"
+            | "integration.mysql"
+            | "integration.mariadb"
+            | "integration.mssql" => {
                 self.port == "page" && self.target == "offset" && config["operation"] == "select"
             }
             "core.http" => {

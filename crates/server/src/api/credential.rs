@@ -1743,7 +1743,7 @@ impl CredentialService for CredentialApi {
         let current = credentials::get(&self.state.pool, Address { tenant, credential })
             .await
             .map_err(db_err)?
-            .filter(|row| matches!(row.kind.as_str(), "postgres" | "mysql"))
+            .filter(|row| matches!(row.kind.as_str(), "postgres" | "mysql" | "mssql"))
             .ok_or_else(|| Status::not_found("database credential not found"))?;
         self.check_key(&current)?;
         let request = database_catalog::Request {
@@ -2278,10 +2278,10 @@ fn check_fixed_fields(
         if let Some(new) = incoming.get(field)
             && new != current.get(field).map_or("", String::as_str)
         {
-            if kind == "postgres" && field == "tls" {
+            if matches!(kind, "postgres" | "mssql") && field == "tls" {
                 if secrets.get("password").is_none() {
                     return Err(Status::invalid_argument(
-                        "re-enter the password to change PostgreSQL TLS mode",
+                        "re-enter the password to change the TLS mode",
                     ));
                 }
                 continue;
@@ -2556,17 +2556,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn postgres_tls_change_requires_fresh_password_and_keeps_destination_fixed() {
+    fn database_tls_change_requires_fresh_password_and_keeps_destination_fixed() {
         let current = BTreeMap::new();
-        let mut fields = BTreeMap::from([("tls".into(), "require".into())]);
-        let secrets = SecretFields::default();
-        assert!(check_fixed_fields("postgres", &fields, &current, &secrets, false).is_err());
+        let none = SecretFields::default();
         let secrets =
             SecretFields::from_strings(BTreeMap::from([("password".into(), "replacement".into())]));
-        assert!(check_fixed_fields("postgres", &fields, &current, &secrets, false).is_ok());
-        assert!(check_fixed_fields("mysql", &fields, &current, &secrets, false).is_err());
-        fields.insert("host".into(), "other.example".into());
-        assert!(check_fixed_fields("postgres", &fields, &current, &secrets, false).is_err());
+        for kind in ["postgres", "mssql"] {
+            let mut fields = BTreeMap::from([("tls".into(), "require".into())]);
+            assert!(check_fixed_fields(kind, &fields, &current, &none, false).is_err());
+            assert!(check_fixed_fields(kind, &fields, &current, &secrets, false).is_ok());
+            assert!(check_fixed_fields("mysql", &fields, &current, &secrets, false).is_err());
+            fields.insert("host".into(), "other.example".into());
+            assert!(check_fixed_fields(kind, &fields, &current, &secrets, false).is_err());
+        }
     }
 
     #[sqlx::test(migrator = "wormation_db::MIGRATOR")]

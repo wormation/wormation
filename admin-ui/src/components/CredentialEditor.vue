@@ -103,15 +103,15 @@ const tlsModes = computed(() => {
   }
   const verify = { value: 'verify-full', label: 'Verify certificate and hostname (default)' }
   const disable = { value: 'disable', label: 'Disable TLS (unencrypted)' }
-  return typeId.value === 'postgres'
-    ? [verify, { value: 'require', label: 'Encrypt without verification' }, disable]
-    : [verify, disable]
+  const encrypt = { value: 'require', label: 'Encrypt without verification' }
+  if (typeId.value === 'mssql') return [verify, encrypt]
+  return typeId.value === 'postgres' ? [verify, encrypt, disable] : [verify, disable]
 })
-const editableTls = computed(() => typeId.value === 'postgres' || typeId.value === 'mqtt')
+const editableTls = computed(() => ['postgres', 'mssql', 'mqtt'].includes(typeId.value ?? ''))
 const tlsChanged = computed(() => editableTls.value && !!activeCredential.value
   && (values.value.tls || 'verify-full') !== (activeCredential.value.publicMeta.tls || 'verify-full'))
 const tlsNeedsPassword = computed(() => tlsChanged.value && (
-  typeId.value === 'postgres' || activeCredential.value?.secretStorage !== CredentialSecretStorage.NONE
+  typeId.value !== 'mqtt' || activeCredential.value?.secretStorage !== CredentialSecretStorage.NONE
   || !!values.value.username?.trim() || sources.value.password === 'external' || sources.value.password === 'managed'
 ))
 const tokenAuthMethods = [

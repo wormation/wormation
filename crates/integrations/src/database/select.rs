@@ -295,7 +295,11 @@ impl Selection {
         let mut params = Vec::new();
         let predicate = self.predicate(scope, &mut params)?;
         Ok(Statement {
-            sql: format!("SELECT 1 FROM {}{predicate} LIMIT 1", self.table),
+            sql: if matches!(self.db, Database::Mssql) {
+                format!("SELECT TOP (1) 1 AS found FROM {}{predicate}", self.table)
+            } else {
+                format!("SELECT 1 FROM {}{predicate} LIMIT 1", self.table)
+            },
             params,
             rows: true,
             legacy_pg_rows: false,
@@ -308,6 +312,9 @@ impl Selection {
         let mut params = Vec::new();
         let op = super::operation(config);
         let prefix = match op {
+            "count" if matches!(self.db, Database::Mssql) => {
+                format!("SELECT COUNT_BIG(*) AS [count] FROM {}", self.table)
+            }
             "count" => format!("SELECT COUNT(*) AS count FROM {}", self.table),
             "delete" => format!("DELETE FROM {}", self.table),
             "update" => {
@@ -320,7 +327,10 @@ impl Selection {
                 for (name, value) in values {
                     let column = self.db.quote(&name)?;
                     let marker = self.db.marker(params.len() + 1);
-                    if matches!(self.db, Database::Postgres) {
+                    if matches!(self.db, Database::Mssql) {
+                        let marker = super::mssql_marker(&mut params, value);
+                        assignments.push(format!("{column} = {marker}"));
+                    } else if matches!(self.db, Database::Postgres) {
                         params.push(json!({name:value}));
                         assignments.push(format!("{column} = (jsonb_populate_record(NULL::{}, {marker}::jsonb)).{column}",self.table));
                     } else {
@@ -432,7 +442,13 @@ impl Selection {
                 .collect::<Result<Vec<_>, _>>()?
                 .join(", ")
         };
-        let mut sql = format!("SELECT {projection} FROM {}", self.table);
+        // SQL Server pages only sorted rows.
+        let top = if matches!(self.db, Database::Mssql) && !config.pagination {
+            format!("TOP ({}) ", config.limit.unwrap_or(100))
+        } else {
+            String::new()
+        };
+        let mut sql = format!("SELECT {top}{projection} FROM {}", self.table);
         let mut params = Vec::new();
         sql.push_str(&self.predicate(scope, &mut params)?);
         self.page(sql, params, scope, keys)
@@ -524,12 +540,19 @@ impl Selection {
         } else {
             0
         };
-        sql.push_str(&format!(
-            " LIMIT {} OFFSET {}",
-            self.db.marker(params.len() + 1),
-            self.db.marker(params.len() + 2)
-        ));
-        params.extend([json!(limit + u64::from(config.pagination)), json!(offset)]);
+        let limit_marker = self.db.marker(params.len() + 1);
+        let offset_marker = self.db.marker(params.len() + 2);
+        let page = match self.db {
+            Database::Mssql if !config.pagination => None,
+            Database::Mssql => Some(format!(
+                " OFFSET {offset_marker} ROWS FETCH NEXT {limit_marker} ROWS ONLY"
+            )),
+            _ => Some(format!(" LIMIT {limit_marker} OFFSET {offset_marker}")),
+        };
+        if let Some(page) = page {
+            sql.push_str(&page);
+            params.extend([json!(limit + u64::from(config.pagination)), json!(offset)]);
+        }
         Ok((
             Statement {
                 sql,

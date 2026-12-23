@@ -4,7 +4,7 @@ import { computed, nextTick, onScopeDispose, reactive, ref, shallowRef, watch } 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { databaseCatalog } from './databaseCatalog'
-import { identifier, sqlDragType, type Dialect, type SqlBrowserState } from './sql'
+import { defaultSchema, identifier, sqlDragType, type Dialect, type SqlBrowserState } from './sql'
 
 const props = defineProps<{
   credential: string; dialect: Dialect; namespace?: string; connectionDatabase?: string; previous?: SqlBrowserState
@@ -21,7 +21,7 @@ function branch(path: string[]) {
   const [namespace, relation] = path
   const page = databaseCatalog({ credential: props.credential, namespace, relation })
   const scope = relation ? `columns in ${quote(path)}` : namespace ? `tables in ${quote(path)}`
-    : props.dialect === 'PostgreSQL' ? 'schemas' : 'databases'
+    : defaultSchema(props.dialect) ? 'schemas' : 'databases'
   return reactive({ path, scope, ...page })
 }
 type Branch = ReturnType<typeof branch>
@@ -63,7 +63,7 @@ function snapshot(): SqlBrowserState {
 }
 
 async function preferredNamespace(page: Branch, previous?: SqlBrowserState) {
-  const fallback = props.dialect === 'PostgreSQL' ? 'public' : props.connectionDatabase
+  const fallback = defaultSchema(props.dialect) ?? props.connectionDatabase
   for (const name of new Set([props.namespace, previous?.namespace, fallback])) {
     if (!name) continue
     if (page.names.includes(name)) return name
@@ -114,7 +114,7 @@ function refresh() {
 void expand([], props.previous)
 watch(() => props.connectionDatabase, name => {
   const root = branches.get('[]')
-  if (name && props.dialect !== 'PostgreSQL' && root && !root.loading && !root.search
+  if (name && !defaultSchema(props.dialect) && root && !root.loading && !root.search
     && !root.currentOffset && !selected.value.length && branches.size === 1 && root.names.includes(name)) {
     selected.value = [name]
     void expand([name])

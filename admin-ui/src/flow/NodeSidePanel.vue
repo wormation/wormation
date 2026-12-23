@@ -31,7 +31,7 @@ import AgentTrace from './AgentTrace.vue'
 import { duration, formatTime, totalItems } from './runview'
 import { editorAssistant } from './assistant'
 import { categoryStyle } from './nodeCategories'
-import { type Config, ERROR, isDatabaseNode, outputPorts } from './schema'
+import { type Config, ERROR, legacyDatabase, outputPorts } from './schema'
 import { expressionInputPage, expressionNodes, expressionRunFields, mappingTarget, type DataField, type InputPage, type InsertMapping } from './dataMapping'
 
 const props = defineProps<{
@@ -742,7 +742,7 @@ const usage = computed(() => {
             <strong>Check configuration:</strong> {{ warning }}
           </p>
           <p
-            v-if="(isDatabaseNode(nodeType?.type) || nodeType?.type === 'core.internal_table') && (nodeType?.behaviorVersion ?? 1) === 1"
+            v-if="legacyDatabase(nodeType?.type, nodeType?.behaviorVersion) || (nodeType?.type === 'core.internal_table' && (nodeType.behaviorVersion ?? 1) === 1)"
             class="mb-3 text-sm text-muted-foreground"
           >
             <template v-if="nodeType?.type === 'core.internal_table'">

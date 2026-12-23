@@ -295,7 +295,7 @@ test('explains database discovery and supports a typed target without JSON or a 
   await wrapper.setProps({ config: { version: 1, rules: [] } })
   expect(wrapper.text()).toContain('connect the Map Fields output')
   await click('Edit field mapping')
-  expect(wrapper.text()).toContain('PostgreSQL, MySQL or MariaDB')
+  expect(wrapper.text()).toContain('PostgreSQL, MySQL, MariaDB or Microsoft SQL Server')
   expect(wrapper.find('#target-example').exists()).toBe(false)
   await wrapper.get('[data-end=\'source["customer_id"]\'] button').trigger('click')
   await wrapper.get('input[placeholder="e.g. customerId"]').setValue('contactId')

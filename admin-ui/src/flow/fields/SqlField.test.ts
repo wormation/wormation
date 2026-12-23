@@ -132,5 +132,6 @@ for (const [kind, dialect] of [['postgres', 'PostgreSQL'], ['mysql', 'MySQL'], [
 
 it('quotes each name independently', () => {
   expect(identifier('PostgreSQL', 'a.b', 'a"b')).toBe('"a.b"."a""b"')
+  expect(identifier('SQL Server', 'dbo', 'a]b')).toBe('[dbo].[a]]b]')
   expect(identifier('MariaDB', 'select', 'a`b')).toBe('`select`.`a``b`')
 })

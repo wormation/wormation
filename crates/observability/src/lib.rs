@@ -58,10 +58,11 @@ fn subscriber(
             tracing_subscriber::fmt::layer()
                 // The outbound MCP library logs peer-supplied metadata and HTTP
                 // error bodies before the adapter can redact them, and the FTP
-                // library traces passwords. The server can also run the worker
+                // library traces passwords. The SQL Server client logs
+                // database messages, which can contain row values. The server can also run the worker
                 // in-process.
                 .with_filter(filter_fn(|meta| {
-                    !["rmcp::", "suppaftp"]
+                    !["rmcp::", "suppaftp", "tiberius"]
                         .iter()
                         .any(|target| meta.target().starts_with(target))
                 }))

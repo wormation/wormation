@@ -1,7 +1,7 @@
 import type { InjectionKey, Ref } from 'vue'
 import { credentialClient, tableClient } from '@/api/client'
 import { InternalColumnKind, type InternalColumn } from '@/gen/wormation/v1/table_pb'
-import type { Config } from '../schema'
+import { isDatabaseNode, type Config } from '../schema'
 import { fieldSegment } from '../dataMapping'
 import { resultFields } from './resultSchema'
 import { questions } from './decisions'
@@ -59,7 +59,7 @@ export function mappingNeighbors(
       }
     }
     const internal = type === 'core.internal_table'
-    if (!internal && !['integration.mysql', 'integration.mariadb', 'integration.postgres'].includes(type)) continue
+    if (!internal && !isDatabaseNode(type)) continue
     const name = data.name || id
     const operation = config.operation ?? (internal ? 'list' : 'select')
     const readable = internal ? ['list', 'get', 'create', 'upsert', 'update'] : ['select']

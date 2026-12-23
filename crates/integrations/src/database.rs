@@ -19,6 +19,7 @@ use wormation_nodes::{
 
 mod catalog;
 mod extended;
+mod mssql;
 mod routine;
 mod select;
 pub use catalog::browse;
@@ -38,11 +39,18 @@ const MYSQL_AUTH: &[CredentialField] = &[CredentialField {
     required: true,
 }];
 
+const MSSQL_AUTH: &[CredentialField] = &[CredentialField {
+    field: "credential",
+    types: &["mssql"],
+    required: true,
+}];
+
 #[derive(Clone, Copy)]
 enum Database {
     Postgres,
     Mysql,
     Mariadb,
+    Mssql,
 }
 
 impl Database {
@@ -51,6 +59,7 @@ impl Database {
             Self::Postgres => "postgres",
             Self::Mysql => "mysql",
             Self::Mariadb => "mariadb",
+            Self::Mssql => "mssql",
         }
     }
 
@@ -77,12 +86,14 @@ impl Database {
         use wormation_db::credential_jobs::valid_database_identifier;
         if !valid_database_identifier(value)
             || (matches!(self, Self::Postgres) && value.len() > 63)
-            || (!matches!(self, Self::Postgres) && value.chars().count() > 64)
+            || (matches!(self, Self::Mysql | Self::Mariadb) && value.chars().count() > 64)
+            || (matches!(self, Self::Mssql) && value.encode_utf16().count() > 128)
         {
             return Err("select a valid schema, table or column identifier".into());
         }
         Ok(match self {
             Self::Postgres => format!("\"{}\"", value.replace('"', "\"\"")),
+            Self::Mssql => format!("[{}]", value.replace(']', "]]")),
             _ => format!("`{}`", value.replace('`', "``")),
         })
     }
@@ -90,11 +101,32 @@ impl Database {
     fn marker(self, index: usize) -> String {
         match self {
             Self::Postgres => format!("${index}"),
+            Self::Mssql => format!("@P{index}"),
             _ => "?".into(),
         }
     }
 
+    /// Earlier versions of the other nodes also run SQL in an older format.
+    fn modern_sql(self, config: &Value) -> bool {
+        matches!(self, Self::Mssql) || config["sqlVersion"].as_u64() == Some(1)
+    }
+
+    fn namespace(self) -> &'static str {
+        match self {
+            Self::Postgres => "public",
+            Self::Mssql => "dbo",
+            Self::Mysql | Self::Mariadb => "shop",
+        }
+    }
+
     async fn connect(self, credential: &Resolved) -> Result<DbConnection, String> {
+        if matches!(self, Self::Mssql) {
+            // The futures of this client are too large for the stack.
+            return Box::pin(mssql::connect(credential))
+                .await
+                .map(|conn| DbConnection::Mssql(Box::new(conn)))
+                .map_err(|error| credential.secrets.redact(&error));
+        }
         let host = super::field(credential, "host")?;
         let user = super::field(credential, "username")?;
         let database = super::field(credential, "database")?;
@@ -122,7 +154,7 @@ impl Database {
                     .await
                     .map(DbConnection::Postgres)
             }
-            Self::Mysql | Self::Mariadb => {
+            _ => {
                 let options = MySqlConnectOptions::new()
                     .host(host)
                     .port(super::port(credential, 3306)?)
@@ -150,13 +182,14 @@ pub fn register(registry: &mut Registry) {
             .register_version(2, Arc::new(extended::Extended(db)))
             .expect("unique database behavior");
     }
+    registry.register(Arc::new(extended::Extended(Database::Mssql)));
 }
 
 pub async fn test(credential: &Resolved) -> Result<(), String> {
-    let database = if credential.kind == "postgres" {
-        Database::Postgres
-    } else {
-        Database::Mysql
+    let database = match credential.kind.as_str() {
+        "postgres" => Database::Postgres,
+        "mssql" => Database::Mssql,
+        _ => Database::Mysql,
     };
     tokio::time::timeout(super::TIMEOUT, database.connect(credential))
         .await
@@ -167,19 +200,29 @@ pub async fn test(credential: &Resolved) -> Result<(), String> {
 enum DbConnection {
     Postgres(PgConnection),
     Mysql(MySqlConnection),
+    Mssql(Box<mssql::Connection>),
 }
 
 impl DbConnection {
-    async fn begin(&mut self) -> Result<DbTransaction<'_>, sqlx::Error> {
+    async fn begin(&mut self) -> Result<DbTransaction<'_>, String> {
         match self {
             Self::Postgres(conn) => {
-                let mut tx = conn.begin().await?;
+                let mut tx = conn.begin().await.map_err(db_error)?;
                 sqlx::query("SET LOCAL statement_timeout = '30s'")
                     .execute(&mut *tx)
-                    .await?;
+                    .await
+                    .map_err(db_error)?;
                 Ok(DbTransaction::Postgres(tx))
             }
-            Self::Mysql(conn) => conn.begin().await.map(DbTransaction::Mysql),
+            Self::Mysql(conn) => conn
+                .begin()
+                .await
+                .map(DbTransaction::Mysql)
+                .map_err(db_error),
+            Self::Mssql(conn) => {
+                Box::pin(conn.begin()).await?;
+                Ok(DbTransaction::Mssql(conn))
+            }
         }
     }
 }
@@ -187,18 +230,29 @@ impl DbConnection {
 enum DbTransaction<'a> {
     Postgres(Transaction<'a, Postgres>),
     Mysql(Transaction<'a, MySql>),
+    /// Rolls back when the connection is dropped, which every error does.
+    Mssql(&'a mut mssql::Connection),
 }
 
 impl DbTransaction<'_> {
-    async fn commit(self) -> Result<(), sqlx::Error> {
+    fn system(&self) -> &'static str {
         match self {
-            Self::Postgres(tx) => tx.commit().await,
-            Self::Mysql(tx) => tx.commit().await,
+            Self::Postgres(_) => "postgresql",
+            Self::Mysql(_) => "mysql",
+            Self::Mssql(_) => "microsoft.sql_server",
+        }
+    }
+
+    async fn commit(self) -> Result<(), String> {
+        match self {
+            Self::Postgres(tx) => tx.commit().await.map_err(db_error),
+            Self::Mysql(tx) => tx.commit().await.map_err(db_error),
+            Self::Mssql(conn) => Box::pin(conn.commit()).await,
         }
     }
 
     #[tracing::instrument(target = "wormation", name = "db.query", skip_all,
-        fields(otel.kind = "client", db.system.name = if matches!(self, Self::Postgres(_)) { "postgresql" } else { "mysql" },
+        fields(otel.kind = "client", db.system.name = self.system(),
             db.operation.name = if statement.rows { "query" } else { "execute" }))]
     async fn run(&mut self, statement: &Statement, output: &mut Output) -> Result<bool, String> {
         self.invoke(statement, output, Response::Normal).await
@@ -211,6 +265,7 @@ impl DbTransaction<'_> {
         response: Response,
     ) -> Result<bool, String> {
         match self {
+            Self::Mssql(conn) => return Box::pin(conn.invoke(statement, output, response)).await,
             Self::Postgres(tx) => {
                 let sql = if statement.legacy_pg_rows {
                     format!(
@@ -590,7 +645,7 @@ impl Statement {
             serde_json::from_str::<Value>(&text).map_err(|error| format!("{key}: {error}"))
         };
         if matches!(operation, "query" | "execute") {
-            let modern = modern_sql(config);
+            let modern = db.modern_sql(config);
             let sql = config["sql"].as_str().unwrap_or_default();
             let sql = if modern {
                 sql
@@ -599,6 +654,9 @@ impl Statement {
             };
             if sql.trim().is_empty() {
                 return Err("enter a SQL statement".into());
+            }
+            if matches!(db, Database::Mssql) {
+                mssql::check_sql(sql)?;
             }
             let params = if modern {
                 let source = &config["parameters"];
@@ -633,7 +691,8 @@ impl Statement {
         if !matches!(operation, "insert" | "upsert") {
             return Err("select a database operation".into());
         }
-        let structured = config["relation"].as_str().is_some_and(|s| !s.is_empty());
+        let structured = matches!(db, Database::Mssql)
+            || config["relation"].as_str().is_some_and(|s| !s.is_empty());
         let table = if structured {
             match config["namespace"].as_str().filter(|s| !s.is_empty()) {
                 Some(namespace) => format!(
@@ -673,6 +732,9 @@ impl Statement {
             .keys()
             .map(|name| identifier(name.as_str()))
             .collect::<Result<Vec<_>, _>>()?;
+        if matches!(db, Database::Mssql) {
+            return mssql_write(config, &table, data);
+        }
         let mut sql = match db {
             Database::Postgres => {
                 // Let PostgreSQL coerce the JSON values to the actual column
@@ -683,7 +745,7 @@ impl Statement {
                     "INSERT INTO {table} ({projection}) SELECT {projection} FROM jsonb_populate_record(NULL::{table}, $1::jsonb)"
                 )
             }
-            Database::Mysql | Database::Mariadb => {
+            _ => {
                 let markers: Vec<_> = (1..=columns.len()).map(|index| db.marker(index)).collect();
                 format!(
                     "INSERT INTO {table} ({}) VALUES ({})",
@@ -711,7 +773,7 @@ impl Statement {
                 .filter(|column| !key_columns.contains(column))
                 .map(|column| match db {
                     Database::Postgres => format!("{column} = EXCLUDED.{column}"),
-                    Database::Mysql | Database::Mariadb => format!("{column} = VALUES({column})"),
+                    _ => format!("{column} = VALUES({column})"),
                 })
                 .collect();
             match db {
@@ -723,7 +785,7 @@ impl Statement {
                         sql.push_str(&format!(" DO UPDATE SET {}", updates.join(", ")));
                     }
                 }
-                Database::Mysql | Database::Mariadb => {
+                _ => {
                     sql.push_str(" ON DUPLICATE KEY UPDATE ");
                     if updates.is_empty() {
                         sql.push_str(&format!("{} = {}", key_columns[0], key_columns[0]));
@@ -735,9 +797,7 @@ impl Statement {
         }
         let params = match db {
             Database::Postgres => vec![Value::Object(data)],
-            Database::Mysql | Database::Mariadb => {
-                data.into_iter().map(|(_, value)| value).collect()
-            }
+            _ => data.into_iter().map(|(_, value)| value).collect(),
         };
         Ok(Self {
             sql,
@@ -754,8 +814,72 @@ fn operation(config: &Value) -> &str {
     config["operation"].as_str().unwrap_or("query")
 }
 
-fn modern_sql(config: &Value) -> bool {
-    config["sqlVersion"].as_u64() == Some(1)
+/// One assignment per column. Without a type, a NULL parameter is text, which SQL Server does
+/// not convert to every column type.
+fn mssql_marker(params: &mut Vec<Value>, value: Value) -> String {
+    if value.is_null() {
+        return "NULL".into();
+    }
+    params.push(value);
+    Database::Mssql.marker(params.len())
+}
+
+fn mssql_write(config: &Value, table: &str, data: Map<String, Value>) -> Result<Statement, String> {
+    let db = Database::Mssql;
+    let mut params = Vec::new();
+    let mut names = Vec::new();
+    let mut columns = Vec::new();
+    let mut markers = Vec::new();
+    for (name, value) in data {
+        columns.push(db.quote(&name)?);
+        markers.push(mssql_marker(&mut params, value));
+        names.push(name);
+    }
+    let (projection, values) = (columns.join(", "), markers.join(", "));
+    let insert = format!("INSERT INTO {table} ({projection})");
+    let sql = if operation(config) == "upsert" {
+        let keys: Vec<_> = config["keys"]
+            .as_str()
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .collect();
+        if keys.iter().any(|key| !names.iter().any(|name| name == key)) {
+            return Err("each conflict key must also be present in values".into());
+        }
+        let (mut matches, mut updates) = (Vec::new(), Vec::new());
+        for ((name, column), marker) in names.iter().zip(&columns).zip(&markers) {
+            let list = if keys.contains(&name.as_str()) {
+                &mut matches
+            } else {
+                &mut updates
+            };
+            list.push(format!("{column} = {marker}"));
+        }
+        let matches = matches.join(" AND ");
+        // The range lock also covers a missing key, so concurrent upserts wait for each other.
+        let locks = "WITH (UPDLOCK, HOLDLOCK)";
+        if updates.is_empty() {
+            format!(
+                "{insert} SELECT {values} WHERE NOT EXISTS (SELECT 1 FROM {table} {locks} WHERE {matches})"
+            )
+        } else {
+            format!(
+                "UPDATE {table} {locks} SET {} WHERE {matches}; IF @@ROWCOUNT = 0 {insert} VALUES ({values})",
+                updates.join(", ")
+            )
+        }
+    } else {
+        format!("{insert} VALUES ({values})")
+    };
+    Ok(Statement {
+        sql,
+        params,
+        rows: false,
+        legacy_pg_rows: false,
+        modern: true,
+        page_limit: None,
+    })
 }
 
 #[async_trait]
@@ -766,16 +890,17 @@ impl Node for Database {
             Self::Postgres => ("PostgreSQL", "brand:postgresql"),
             Self::Mysql => ("MySQL", "brand:mysql"),
             Self::Mariadb => ("MariaDB", "database"),
+            Self::Mssql => ("Microsoft SQL Server", "database-zap"),
         };
-        let namespace = if matches!(self, Self::Postgres) {
+        let namespace = if matches!(self, Self::Postgres | Self::Mssql) {
             "Schema"
         } else {
             "Database"
         };
-        let example = if matches!(self, Self::Postgres) {
-            "SELECT $1::text AS value"
-        } else {
-            "SELECT ? AS value"
+        let example = match self {
+            Self::Postgres => "SELECT $1::text AS value",
+            Self::Mssql => "SELECT @P1 AS value",
+            Self::Mysql | Self::Mariadb => "SELECT ? AS value",
         };
         NodeDescriptor {
             kind: format!("integration.{kind}").into(),
@@ -793,11 +918,11 @@ impl Node for Database {
                         {"column":"id","expression":"{{ $json.id }}"},{"column":"status","literal":"new"}]},
                     {"operation":"insert","relation":"customers","values":"{{ $json }}"},
                     {"operation":"query","sqlVersion":1,"sqlMode":"once","sql":example,"parameters":["{{ $json.value }}"]},
-                    {"operation":"select","namespace":if matches!(self, Self::Postgres) {"public"} else {"shop"},
+                    {"operation":"select","namespace":self.namespace(),
                      "relation":"orders","columns":["id","status"],
                      "filters":[{"column":"status","operator":"eq","value":"paid"}],"filterMatch":"all",
                      "sort":[{"column":"id","direction":"asc"}],"limit":100,"pagination":true,"offset":0},
-                    {"operation":"select","namespace":if matches!(self, Self::Postgres) {"public"} else {"shop"},
+                    {"operation":"select","namespace":self.namespace(),
                      "relation":"orders","filters":{"combinator":"and","children":[
                         {"combinator":"or","children":[
                             {"column":"status","operator":"eq","value":"paid"},
@@ -830,6 +955,7 @@ impl Node for Database {
             credentials: match self {
                 Self::Postgres => POSTGRES_AUTH,
                 Self::Mysql | Self::Mariadb => MYSQL_AUTH,
+                Self::Mssql => MSSQL_AUTH,
             },
         }
     }
@@ -841,12 +967,15 @@ impl Node for Database {
             && config.get("writeFields").is_some()
         {
             write_fields(*self, config, None)?;
-        } else if modern_sql(config) && matches!(operation(config), "query" | "execute") {
+        } else if self.modern_sql(config) && matches!(operation(config), "query" | "execute") {
             if config["sql"]
                 .as_str()
                 .is_none_or(|sql| sql.trim().is_empty())
             {
                 return Err("enter a SQL statement".into());
+            }
+            if matches!(self, Self::Mssql) {
+                mssql::check_sql(config["sql"].as_str().unwrap_or_default())?;
             }
             if !matches!(
                 config["sqlMode"].as_str().unwrap_or("once"),
@@ -891,9 +1020,10 @@ impl Node for Database {
                 .connect(&credential)
                 .await
                 .map_err(NodeError::Execution)?;
-            let mut tx = conn.begin().await.map_err(|error| {
-                NodeError::Execution(credential.secrets.redact(&error.to_string()))
-            })?;
+            let mut tx = conn
+                .begin()
+                .await
+                .map_err(|error| NodeError::Execution(credential.secrets.redact(&error)))?;
             let mut output = Output::default();
             if operation(ctx.config) == "select"
                 && let Some(item) = items.first()
@@ -904,16 +1034,16 @@ impl Node for Database {
                     .run(&mut tx, &scope.item(item, &items, 0), &mut output)
                     .await
                     .map_err(|error| NodeError::Execution(credential.secrets.redact(&error)))?;
-                tx.commit().await.map_err(|error| {
-                    NodeError::Execution(credential.secrets.redact(&error.to_string()))
-                })?;
+                tx.commit()
+                    .await
+                    .map_err(|error| NodeError::Execution(credential.secrets.redact(&error)))?;
                 let mut ports = BTreeMap::from([("main".into(), output.rows)]);
                 if let Some(page) = page {
                     ports.insert("page".into(), vec![page]);
                 }
                 return Ok(NodeResult::Output(ports));
             }
-            let once = modern_sql(ctx.config)
+            let once = self.modern_sql(ctx.config)
                 && matches!(operation(ctx.config), "query" | "execute")
                 && ctx.config["sqlMode"] != "each";
             let count = if once { 1 } else { items.len() };
@@ -924,9 +1054,9 @@ impl Node for Database {
                     .await
                     .map_err(|error| NodeError::item(index, credential.secrets.redact(&error)))?;
             }
-            tx.commit().await.map_err(|error| {
-                NodeError::Execution(credential.secrets.redact(&error.to_string()))
-            })?;
+            tx.commit()
+                .await
+                .map_err(|error| NodeError::Execution(credential.secrets.redact(&error)))?;
             Ok(NodeResult::main(output.rows))
         };
         tokio::time::timeout(super::TIMEOUT, execute)

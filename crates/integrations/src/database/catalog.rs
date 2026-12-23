@@ -11,13 +11,17 @@ pub async fn browse(
     let db = match credential.kind.as_str() {
         "postgres" => Database::Postgres,
         "mysql" => Database::Mysql,
-        _ => return Err("select a PostgreSQL or MySQL-compatible credential".into()),
+        "mssql" => Database::Mssql,
+        _ => return Err("select a PostgreSQL, MySQL-compatible or SQL Server credential".into()),
     };
     let fetch = async {
         let mut connection = db.connect(credential).await?;
-        let mut entries = catalog_entries(&mut connection, request)
-            .await
-            .map_err(db_error)?;
+        let mut entries = match &mut connection {
+            DbConnection::Mssql(connection) => Box::pin(connection.catalog(request)).await?,
+            connection => catalog_entries(connection, request)
+                .await
+                .map_err(db_error)?,
+        };
         let next_offset = (entries.len() > request.limit as usize)
             .then_some(request.offset + request.limit)
             .filter(|offset| *offset <= 1_000_000);
@@ -58,6 +62,7 @@ async fn catalog_entries(
     let limit = i64::from(request.limit) + 1;
     let offset = i64::from(request.offset);
     match conn {
+        DbConnection::Mssql(_) => unreachable!("has its own catalog"),
         DbConnection::Postgres(conn) => {
             let sql = match (namespace, relation) {
                 (Some(_), Some(_)) => concat!(
@@ -171,6 +176,7 @@ pub(super) async fn primary_key(
     relation: &str,
 ) -> Result<Vec<String>, String> {
     match tx {
+        DbTransaction::Mssql(conn) => return Box::pin(conn.primary_key(namespace, relation)).await,
         DbTransaction::Postgres(tx) => {
             sqlx::query_scalar(concat!(
                 "SELECT a.attname::text

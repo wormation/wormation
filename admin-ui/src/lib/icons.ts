@@ -32,6 +32,7 @@ import {
   CopyMinus,
   Database,
   DatabaseSearch,
+  DatabaseZap,
   Diff,
   File,
   FileCode,
@@ -145,6 +146,7 @@ export const NODE_ICONS: Record<string, Component> = {
   'shield-check': ShieldCheck,
   binary: Binary,
   'database-search': DatabaseSearch,
+  'database-zap': DatabaseZap,
   files: Files,
   // Flow
   split: Split,

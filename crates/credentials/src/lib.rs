@@ -139,6 +139,8 @@ pub enum Error {
     InvalidLdapSecurity,
     #[error("choose verify-full, require or disable for PostgreSQL TLS")]
     InvalidPostgresTls,
+    #[error("choose verify-full or require for SQL Server TLS")]
+    InvalidMssqlTls,
     #[error("choose OAuth token authentication method post or basic")]
     InvalidTokenAuthMethod,
     #[error("unknown credential preset or incompatible credential type")]

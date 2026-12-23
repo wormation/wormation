@@ -29,7 +29,8 @@ function toggleBrowser() {
   if (isDesktop()) desktopVisible = browse.value
 }
 const hint = computed(() => `SQL is literal. ${props.example} · Bound parameters: ["{{ $json.value }}"]. ${
-  props.dialect === 'PostgreSQL' ? 'Positions start at $1.' : 'Each ? consumes the next value in order.'
+  { PostgreSQL: 'Positions start at $1.', 'SQL Server': 'Positions start at @P1.' }[props.dialect as string]
+    ?? 'Each ? consumes the next value in order.'
 }`)
 watch([() => auth.user?.tenantId, () => auth.tenantContextStale, () => props.readonly], () => {
   open.value = false
@@ -78,7 +79,7 @@ function apply() {
   <NodeEditorDialog
     v-if="!readonly"
     v-model:open="open"
-    :title="`${dialect} SQL`"
+    :title="dialect === 'SQL Server' ? 'SQL Server query' : `${dialect} SQL`"
     :description="hint"
   >
     <template #toolbar>

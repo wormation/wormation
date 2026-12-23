@@ -48,6 +48,19 @@ impl Node for Extended {
     fn descriptor(&self) -> NodeDescriptor {
         let mut d = self.0.descriptor();
         let schema = &mut d.config_schema;
+        if matches!(self.0, Database::Mssql) {
+            // There is no older SQL format to choose.
+            let fields = schema["fields"].as_array_mut().unwrap();
+            fields.retain(|field| field["name"] != "sqlVersion");
+            for field in fields {
+                if let Some(show) = field["showIf"].as_object_mut() {
+                    show.remove("sqlVersion");
+                }
+            }
+            for example in schema["examples"].as_array_mut().unwrap() {
+                example.as_object_mut().unwrap().remove("sqlVersion");
+            }
+        }
         for field in schema["fields"].as_array_mut().unwrap() {
             match field["name"].as_str() {
                 Some("operation") => {
@@ -74,20 +87,21 @@ impl Node for Extended {
             }
         }
         schema["examples"].as_array_mut().unwrap().push(json!({
-            "operation":"exists","namespace":if matches!(self.0,Database::Postgres) {"public"} else {"shop"},
+            "operation":"exists","namespace":self.0.namespace(),
             "relation":"customers","filters":[{"column":"customer_id","operator":"eq","value":"{{ $json.id }}"}]
         }));
         let pg = matches!(self.0, Database::Postgres);
-        let namespace = if pg { "public" } else { "shop" };
+        let namespace = self.0.namespace();
+        let schemas = pg || matches!(self.0, Database::Mssql);
         let fields = schema["fields"].as_array_mut().unwrap();
         let show = json!({"operation":["function","procedure"]});
         fields.extend([
-            json!({"name":"routineNamespace","label":if pg{"Schema"}else{"Database"},"type":"string","runtimeExpression":false,"required":true,"showIf":show}),
+            json!({"name":"routineNamespace","label":if schemas {"Schema"} else {"Database"},"type":"string","runtimeExpression":false,"required":true,"showIf":show}),
             json!({"name":"routine","label":"Routine name","type":"string","runtimeExpression":false,"required":true,"showIf":show}),
             json!({"name":"routineMode","label":"Run","type":"select","default":"once","runtimeExpression":false,"options":[{"value":"once","label":"Once"},{"value":"each","label":"For each input item"}],"showIf":show}),
             json!({"name":"arguments","label":"Ordered arguments","type":"databaseArguments","showIf":show}),
         ]);
-        if pg {
+        if schemas {
             fields.push(json!({"name":"returns","label":"Return","type":"select","runtimeExpression":false,"default":"scalar","options":[{"value":"scalar","label":"Scalar"},{"value":"rows","label":"Return rows"}],"showIf":{"operation":["function"]}}));
         }
         let examples = schema["examples"].as_array_mut().unwrap();
@@ -175,9 +189,7 @@ impl Node for Extended {
                     .connect(&credential)
                     .await
                     .map_err(NodeError::Execution)?;
-                let redact = |e: sqlx::Error| {
-                    NodeError::Execution(credential.secrets.redact(&e.to_string()))
-                };
+                let redact = |e: String| NodeError::Execution(credential.secrets.redact(&e));
                 let mut tx = conn.begin().await.map_err(redact)?;
                 let mut decisions = Vec::with_capacity(items.len().min(MAX_ROWS));
                 let limit = if target.is_none() && config["routineMode"] != "each" {

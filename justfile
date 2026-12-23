@@ -220,6 +220,29 @@ test-db: target-check dev-deps
     cargo test --workspace -- --include-ignored
     pnpm -C admin-ui test
 
+# Test the SQL Server node on a disposable local server. Needs acceptance of Microsoft's licence terms
+test-mssql tag="2022-latest": target-check
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ "${ACCEPT_EULA:-}" != Y ]]; then
+      echo "SQL Server is proprietary. Read https://go.microsoft.com/fwlink/?linkid=857698 and, if you accept the terms, run: ACCEPT_EULA=Y just test-mssql" >&2
+      exit 1
+    fi
+    name="wormation-test-mssql-$$"
+    password=Wormation-test1
+    trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+    docker run -d --platform linux/amd64 --name "$name" -p 127.0.0.1::1433 -e ACCEPT_EULA=Y \
+      -e MSSQL_PID=Developer -e "MSSQL_SA_PASSWORD=$password" "mcr.microsoft.com/mssql/server:{{tag}}" >/dev/null
+    for _ in {1..60}; do
+      if docker exec "$name" /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$password" -b \
+        -Q "CREATE DATABASE wormation_test" >/dev/null 2>&1; then ready=1; break; fi
+      sleep 2
+    done
+    if [[ -z "${ready:-}" ]]; then docker logs --tail 20 "$name" >&2; exit 1; fi
+    port=$(docker port "$name" 1433/tcp)
+    WORMATION_TEST_DATABASE_MSSQL_PORT="${port##*:}" \
+      cargo test --locked -p wormation-integrations --lib -- --include-ignored mssql
+
 # Run the browser smoke test on an isolated local stack (install Playwright Chromium first)
 test-e2e *args: target-check
     bash admin-ui/e2e/run.sh {{args}}
