@@ -57,9 +57,14 @@ fn subscriber(
         .with(
             tracing_subscriber::fmt::layer()
                 // The outbound MCP library logs peer-supplied metadata and HTTP
-                // error bodies before the adapter can redact them. The server
-                // can also run the worker in-process.
-                .with_filter(filter_fn(|meta| !meta.target().starts_with("rmcp::")))
+                // error bodies before the adapter can redact them, and the FTP
+                // library traces passwords. The server can also run the worker
+                // in-process.
+                .with_filter(filter_fn(|meta| {
+                    !["rmcp::", "suppaftp"]
+                        .iter()
+                        .any(|target| meta.target().starts_with(target))
+                }))
                 .with_filter(
                     EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,sqlx=warn".into()),
                 ),

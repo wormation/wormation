@@ -82,6 +82,18 @@ export default {
       ],
     },
     {
+      title: 'Exchange files over FTP or FTPS',
+      id: 'ftp',
+      steps: [
+        'Use SFTP if the server offers it. Otherwise create an FTP / FTPS credential, keep Explicit TLS and select Test connection. Choose None only if the server has no encryption.',
+        'Add FTP / FTPS and select the credential. Choose an operation, then Browse… beside Remote path, or enter a path or expression.',
+        'To fetch new files, use List folder on a schedule, then Remove Duplicates with Scope set to Across runs, Expiry 0 and {{ $json.path }} as the key, then a second FTP / FTPS node with Download and {{ $json.path }}.',
+        'Upload writes to a temporary name and then renames it, so others never see a partial file. If the server forbids renaming, turn on Upload directly.',
+        'If an error says that a file may already have been renamed or deleted, check the server before you run the flow again.',
+      ],
+      paragraphs: ['List folder returns name, path, type, size and modifiedAt. The last two are empty if the server does not report them reliably. A folder may have up to 10,000 entries.'],
+    },
+    {
       title: 'Explore a GraphQL API',
       paragraphs: [
         'Enter the endpoint and optionally select an HTTP credential. Load schema enables Ctrl+Space suggestions. Open playground also loads the schema. Browse Query or Mutation, follow a return type and click + beside a field to insert it. Replace argument placeholders with values or declare variables in the document.',

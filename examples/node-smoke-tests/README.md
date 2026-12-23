@@ -78,6 +78,21 @@ port `18479`, username and password `guest`, and **Disable TLS**. Import [68 · 
 and run it with no input. Expect the routing key and a message ID. Publish and activate the flow, and expect a second
 run from the queue within ten seconds. Remove the broker with `docker rm -f wormation-rabbitmq-fixture`.
 
+## FTP file exchange
+
+Start a disposable server that serves an empty folder:
+
+```bash
+python3 -m venv /tmp/wormation-ftp && /tmp/wormation-ftp/bin/pip install pyftpdlib
+mkdir -p /tmp/wormation-ftp/files
+/tmp/wormation-ftp/bin/python -m pyftpdlib -i 127.0.0.1 -p 18480 -w -d /tmp/wormation-ftp/files -u fixture -P fixture-password
+```
+
+Create an *FTP / FTPS* credential named `Node Smoke Tests · FTP fixture` with host `127.0.0.1`, port `18480`, username
+`fixture`, password `fixture-password` and Security **None**. Import [69 · FTP file exchange](69-ftp.json) and run it with
+no input. Expect the row `{"sku": "PEN", "qty": "2"}` and an empty folder afterwards. Stop the server and remove
+`/tmp/wormation-ftp`.
+
 ## WordPress draft
 
 Import [55 · Create a WordPress draft](55-wordpress-draft.json). Configure an isolated HTTPS test site and an HTTP Basic credential named `Node Smoke Tests · WordPress application password` with a WordPress application password for the exact origin. Run once and check the returned ID and draft status on the site. Each run creates a new draft.

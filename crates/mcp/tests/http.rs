@@ -2310,3 +2310,77 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
     server.abort();
 }
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn integration_nodes_can_be_added(pool: PgPool) {
+    let owner = user(&pool, "default").await;
+    let (token, _) = api_tokens::issue(
+        &pool,
+        &owner,
+        "writer",
+        false,
+        [Scope::FlowsRead, Scope::FlowsWrite].into(),
+        None,
+    )
+    .await
+    .unwrap();
+    let mut registry = Registry::with_builtins(&BuiltinOptions::default());
+    wormation_integrations::register(
+        &mut registry,
+        pool.clone(),
+        Default::default(),
+        &Default::default(),
+    );
+    let router = wormation_mcp::router(
+        pool.clone(),
+        registry,
+        RunEvents::start(pool.clone()),
+        vec![],
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let client = ()
+        .serve(StreamableHttpClientTransport::with_client(
+            reqwest::Client::new(),
+            StreamableHttpClientTransportConfig::with_uri(url).auth_header(token),
+        ))
+        .await
+        .unwrap();
+    for (kind, credential_type, mut config) in [(
+        "integration.ftp",
+        "ftp",
+        json!({"operation": "rename", "path": "/in/{{ $json.name }}", "newPath": "/done/{{ $json.name }}"}),
+    )] {
+        let credential = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO credentials (id, tenant_id, name, type, sealed_fields, key_id, public_meta)
+             VALUES ($1, $2, $3, $3, '{}', 'fixture', '{}')",
+        )
+        .bind(credential)
+        .bind(owner.tenant_id)
+        .bind(credential_type)
+        .execute(&pool)
+        .await
+        .unwrap();
+        config["credential"] = json!(credential);
+        let created = client
+            .call_tool(tool("create_flow", json!({"name": kind, "operations": [
+                {"op": "add_node", "type": kind, "id": "node", "after": "start", "config": config}
+            ]})))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        let flow = client
+            .call_tool(tool("get_flow", json!({"id": created["id"]})))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(flow["nodes"][1]["type"], kind);
+        assert_eq!(flow["nodes"][1]["config"], config);
+    }
+    server.abort();
+}

@@ -261,7 +261,8 @@ function setRelation(relation: string | undefined, fromPicker: boolean) {
 }
 
 // Built-in nodes whose field descriptions are written for the form.
-const DESCRIBED = new Set(['core.log', 'integration.smtp', 'integration.rabbitmq', 'trigger.rabbitmq'])
+const DESCRIBED = new Set(['core.log', 'integration.smtp', 'integration.rabbitmq', 'trigger.rabbitmq', 'integration.ftp'])
+const remoteProtocol = computed(() => props.nodeType?.type === 'integration.sftp' ? 'sftp' : props.nodeType?.type === 'integration.ftp' ? 'ftp' : 'ssh')
 
 // JSON with expressions inside its values. Plain mode would save them as literal text.
 const JSON_TEMPLATES: Record<string, string> = {
@@ -785,14 +786,16 @@ function applyExpanded() {
               />
               <RemotePathField
                 v-else-if="(nodeType?.type === 'integration.ssh' && ['workingDirectory', 'targetDirectory', 'path'].includes(field.name))
-                  || (nodeType?.type === 'integration.sftp' && field.name === 'path')"
-                :file="field.name === 'path'"
-                :sftp="nodeType.type === 'integration.sftp'"
+                  || (nodeType?.type === 'integration.sftp' && field.name === 'path')
+                  || (nodeType?.type === 'integration.ftp' && ['path', 'newPath'].includes(field.name))"
+                :file="field.name === 'newPath' || (field.name === 'path' && !(nodeType.type === 'integration.ftp' && config.operation === 'list'))"
+                :protocol="remoteProtocol"
                 :label="field.label"
                 :input-id="`${nodeId}-${field.name}`"
                 :credential="stringValue('credential')"
                 :jump="stringValue('jumpCredential')"
                 :operation="stringValue('operation')"
+                :destination="field.name === 'newPath' || stringValue('operation') === 'upload'"
                 :model-value="typeof plainValue === 'string' ? plainValue : ''"
                 :readonly="readonly"
                 @update:model-value="update"

@@ -5,7 +5,7 @@ function directory(path: string): Directory {
   return { kind: 'directory', name: path.split('/').at(-1) || '/', key: path, value: path }
 }
 
-function provider(protocol: 'ssh' | 'sftp', credentialId: string, jumpId?: string, files = false): FileProvider {
+function provider(protocol: 'ssh' | 'sftp' | 'ftp', credentialId: string, jumpId?: string, files = false): FileProvider {
   return {
     start(value) {
       if (!value || value.includes('{{')) return
@@ -36,3 +36,4 @@ function provider(protocol: 'ssh' | 'sftp', credentialId: string, jumpId?: strin
 
 export const SshDirectoryProvider = (credential: string, jump?: string, files = false) => provider('ssh', credential, jump || undefined, files)
 export const SftpDirectoryProvider = (credential: string, files = false) => provider('sftp', credential, undefined, files)
+export const FtpDirectoryProvider = (credential: string, files = false) => provider('ftp', credential, undefined, files)

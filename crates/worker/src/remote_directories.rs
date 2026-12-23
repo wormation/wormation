@@ -60,14 +60,14 @@ async fn execute(resolver: &Resolver<'_>, job: &Job) -> Result<Listing, &'static
     if version != job.credential_version
         || !matches!(
             target.kind.as_str(),
-            "sshPrivateKey" | "sshPassword" | "sftp"
+            "sshPrivateKey" | "sshPassword" | "sftp" | "ftp"
         )
     {
         return Err(CHANGED);
     }
     let jump = if let Some(id) = job.jump_id {
         let (version, login) = resolver.load(address(id)).await.map_err(|_| CHANGED)?;
-        if target.kind == "sftp"
+        if matches!(target.kind.as_str(), "sftp" | "ftp")
             || Some(version) != job.jump_version
             || !matches!(login.kind.as_str(), "sshPrivateKey" | "sshPassword")
         {
@@ -82,6 +82,9 @@ async fn execute(resolver: &Resolver<'_>, job: &Job) -> Result<Listing, &'static
         .map_err(|_| CHANGED)?
     {
         return Err(CHANGED);
+    }
+    if target.kind == "ftp" {
+        return wormation_integrations::browse_ftp(&target, &job.path, job.include_files).await;
     }
     wormation_integrations::browse_remote(&target, jump.as_ref(), &job.path, job.include_files)
         .await

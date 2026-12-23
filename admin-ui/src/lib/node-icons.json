@@ -351,6 +351,11 @@
   },
   {
     "category": "Integrations",
+    "icon": "folder-sync",
+    "kind": "integration.ftp"
+  },
+  {
+    "category": "Integrations",
     "icon": "brand:github",
     "kind": "integration.github"
   },

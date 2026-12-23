@@ -16,6 +16,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   broker has routed and confirmed it. **RabbitMQ Trigger** starts a run for each
   message in a queue, at least once. Both use AMQP 0.9.1 and verified TLS by
   default. Update the server and all workers before activating the trigger.
+- **FTP / FTPS** downloads, uploads, lists, renames and deletes files on servers that
+  do not offer SFTP. Explicit TLS is the default and protects commands and files. The
+  node never falls back to plain FTP. Update the server and all workers before use.
 - **gRPC Request** calls a unary gRPC method with JSON for each item. Load the
   service definition from the server or upload `.proto` files. The node saves it,
   so later server changes do not alter a published flow. Update the server and all

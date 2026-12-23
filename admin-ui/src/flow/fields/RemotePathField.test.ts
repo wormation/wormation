@@ -33,3 +33,18 @@ it('invalidates jump navigation and keeps a manual path on SSH-only servers', as
   expect(view.emitted('update:modelValue')).toEqual([['/manual']])
   view.unmount()
 })
+
+it('browses FTP folders and files with the selected credential', async () => {
+  const browse = vi.mocked(credentialClient.browseRemoteDirectory).mockReset()
+    .mockResolvedValue(create(BrowseRemoteDirectoryResponseSchema, { path: '/in', files: ['/in/a.csv'], filesIncluded: true }))
+  for (const file of [true, false]) {
+    const view = mount(RemotePathField, { props: {
+      label: 'Remote path', inputId: 'path', modelValue: '', credential: 'login', protocol: 'ftp', file,
+    } })
+    await view.get('button').trigger('click')
+    await flushPromises()
+    expect(browse.mock.lastCall?.[0]).toMatchObject({ credentialId: 'login', jumpId: undefined, protocol: 'ftp', includeFiles: file })
+    expect(view.text().includes('a.csv')).toBe(file)
+    view.unmount()
+  }
+})

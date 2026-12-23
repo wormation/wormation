@@ -79,12 +79,19 @@ const fixedFields = new Set([
   'host', 'port', 'database', 'tls', 'bucket', 'fingerprint',
 ])
 const mqttVersions = ['3.1', '3.1.1', '5.0'].map((version) => ({ value: version, label: version }))
-const defaultTlsMode = computed(() => typeId.value === 'smtp' ? 'starttls' : 'verify-full')
+const defaultTlsMode = computed(() => ({ smtp: 'starttls', ftp: 'explicit' })[typeId.value ?? ''] ?? 'verify-full')
 const tlsModes = computed(() => {
   if (typeId.value === 'smtp') {
     return [
       { value: 'starttls', label: 'STARTTLS (default)' },
       { value: 'implicit', label: 'Implicit TLS' },
+    ]
+  }
+  if (typeId.value === 'ftp') {
+    return [
+      { value: 'explicit', label: 'Explicit TLS (default)' },
+      { value: 'implicit', label: 'Implicit TLS' },
+      { value: 'disable', label: 'None (unencrypted)' },
     ]
   }
   const verify = { value: 'verify-full', label: 'Verify certificate and hostname (default)' }
@@ -1211,6 +1218,12 @@ async function submit() {
             class="text-xs font-normal text-muted-foreground"
           >
             {{ values.tls === 'disable' ? 'The password and messages travel unencrypted. Use only on a trusted network.' : 'The default port is 5671 with TLS and 5672 without.' }}
+          </span>
+          <span
+            v-else-if="field.name === 'tls' && typeId === 'ftp'"
+            class="text-xs font-normal text-muted-foreground"
+          >
+            {{ values.tls === 'disable' ? 'The password and files can be read in transit. Use SFTP or FTPS if the server supports it.' : values.tls === 'implicit' ? 'Encrypted from the start. The default port is 990.' : 'Encrypts commands and files before signing in. The default port is 21.' }}
           </span>
           <span
             v-else-if="field.name === 'tls' && typeId === 'mqtt'"

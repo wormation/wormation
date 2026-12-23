@@ -552,11 +552,11 @@ resets its health and delivery history.
   entries. Keep typing paths or expressions if SFTP is disabled.
   Upgrade workers before the server and UI. MCP `browse_remote_directory`
   requires `flows:write` and `credentials:read`. Supply `credential_id`,
-  `protocol` (`ssh` or `sftp`), optional literal `path` and, for SSH only,
+  `protocol` (`ssh`, `sftp` or `ftp`), optional literal `path` and, for SSH only,
   optional `jump_id`.
-* *Remote files*: choose *Browse…* beside SSH download *Path* or SFTP
-  *Remote path*. Filter by part of a filename and confirm with *Use this file*.
-  SFTP uploads also accept a new filename. Existing destinations can be
+* *Remote files*: choose *Browse…* beside SSH download *Path* or the
+  *Remote path* of SFTP and FTP / FTPS. Filter by part of a filename and confirm with *Use this file*.
+  Uploads also accept a new filename. Existing destinations can be
   overwritten at execution. Picking a path never transfers or deletes a file.
   MCP `include_files: true` requests immediate regular file paths only in
   addition to directories. Upgrade workers first; manual paths and expressions
@@ -597,6 +597,7 @@ resets its health and delivery history.
   select *Trust host key and retest*. Wormation saves the approved fingerprint
   and authenticates only when the server presents a matching key. If the server
   key changes, create a new credential with the verified fingerprint.
+* *FTP / FTPS*: download, upload, list, rename, or delete. See <<ftp>>.
 * *Send Email*: sends plain-text or HTML messages via SMTP using verified STARTTLS
   or implicit TLS. See <<send-email>>.
 
@@ -1161,6 +1162,68 @@ saved. See xref:nodes:integrations.adoc#rabbitmq[RabbitMQ].
 Changing the source configuration or deactivating the trigger discards the
 registration. Enabling it again starts a new cursor or deduplication history.
 Use *MQTT Publish*, *Kafka Produce* and *RabbitMQ Publish* to send messages from flows.
+
+[#ftp]
+== FTP and FTPS
+
+Use *FTP / FTPS* for partners that offer neither SFTP nor an API. SFTP runs over SSH
+and is a different protocol. If the server supports it, prefer the *SFTP* node.
+
+=== Create the credential
+
+[cols="2,1,4",options="header"]
+|===
+|Security |Default port |Meaning
+|Explicit TLS (default) |21 |Starts unencrypted and switches to TLS before signing in.
+|Implicit TLS |990 |Encrypts from the start. Common on older FTPS servers.
+|None |21 |Sends the password and files unencrypted. Use it only on a trusted network.
+|===
+
+TLS always verifies the certificate and host name and protects file data as well as commands.
+If the server refuses either, the connection fails before the password is sent. The node never
+falls back to plain FTP. For anonymous access, use the username `anonymous` and any password.
+
+The node opens data connections to the server (passive mode). The server's firewall must allow
+its passive port range. Wormation always connects to the credential's host and ignores any other
+address the server announces.
+
+=== Operations
+
+Each input item runs the operation once, in order, over one connection.
+
+[cols="2,4",options="header"]
+|===
+|Operation |Output
+|Download |`{ path, binary }`, up to 64 MiB
+|Upload |`{ path, size }`
+|List folder |One item per entry: `{ name, path, type, size, modifiedAt }`
+|Rename or move |`{ path, newPath }`
+|Delete file |`{ path, deleted: true }`
+|===
+
+*Upload* writes to a temporary name in the same folder and then renames the file, so others never
+see a partial file. Some servers refuse to replace an existing file. Then delete it first, or turn
+on *Upload directly*. That option also helps with servers that forbid renaming, but others may see
+a partial file during the upload or after a failure.
+
+*List folder* returns `file`, `directory`, `link` or `other` as `type`. `size` and `modifiedAt` are
+`null` if the server does not report them reliably. Servers without the `MLSD` command, such as
+vsftpd, never provide a time. A folder with more than 10,000 entries, an unknown format or a file
+name that is not UTF-8 fails instead of returning a partial list.
+
+To process new files, run *List folder* on a schedule, then *Remove Duplicates* across runs with
+the path as the key, then *Download*. A file whose download fails is not listed as new again, so
+watch for failed runs.
+
+=== Errors
+
+A refused command fails its item and the next item continues if you enabled that. If the connection
+is lost, the remaining items fail without being attempted. After a lost connection during a rename,
+delete or direct upload, the operation may have completed. Check the server before you run it again.
+
+FTPS uses TLS 1.2, because many servers only accept file transfers that resume the TLS session of
+the control connection. TLS 1.3 is used with servers that require it. Such a server may refuse
+transfers after the first few if it also requires session reuse.
 
 [#rabbitmq]
 == RabbitMQ

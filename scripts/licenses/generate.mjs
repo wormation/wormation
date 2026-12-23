@@ -60,7 +60,7 @@ function clarification(p) {
   if (p.name === 'cms') return sibling('x509-cert')
   if (/^(base64-simd|uuid-simd|vsimd)$/.test(p.name)) return upstream('simd')
   if (p.repository === 'https://github.com/boa-dev/boa') return upstream('boa')
-  if (/^(cookie-factory|tiktoken-rs)$/.test(p.name)) return upstream(p.name)
+  if (/^(cookie-factory|suppaftp|tiktoken-rs)$/.test(p.name)) return upstream(p.name)
   if (/^(opentelemetry|p12-keystore$|rumqttc|russh|stop-token)/.test(p.name)) return upstream('apache')
   throw Error(`Missing license: ${p.name} ${p.version}`)
 }

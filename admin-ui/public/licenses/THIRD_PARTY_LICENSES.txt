@@ -443,6 +443,7 @@ jsonschema-regex 0.65.0 | MIT | server, worker | text-117829c3ca21efb1
 jsonschema-value 0.65.0 | MIT | server, worker | text-117829c3ca21efb1
 jsonschema 0.65.0 | MIT | server, worker | text-117829c3ca21efb1
 lapin 4.13.0 | MIT | server, worker | text-f53008b3f99d8214
+lazy-regex 3.6.2 | MIT | server, worker | text-89461664ce2aee7d
 lazy_static 1.5.1 | MIT OR Apache-2.0 | server, worker | text-f59856240099aec5
 leb128fmt 0.1.0 | MIT OR Apache-2.0 | server, worker | text-f59856240099aec5
 lettre 0.11.26 | MIT | server, worker | text-9a51230200e4e3ea
@@ -656,6 +657,7 @@ stringprep 0.1.5 | MIT OR Apache-2.0 | server, worker | text-0b88feca64dcd96f
 strsim 0.11.1 | MIT | server, worker | text-1e697ce8d21401fb
 strum 0.28.0 | MIT | server, worker, code-wasm | text-8bce3b45e49ecd14
 subtle 2.6.1 | BSD-3-Clause | server, worker | text-d1fc1bc0d155df60
+suppaftp 13.1.0 | MIT OR Apache-2.0 | server, worker | text-4e883a0c89656afe
 sync_wrapper 1.0.3 | Apache-2.0 | server, worker | text-0d542e0c8804e39a
 sysinfo 0.38.4 | MIT | server, worker | text-1f14f9ce70a5fded
 target-lexicon 0.13.5 | Apache-2.0 WITH LLVM-exception | server, worker | text-268872b9816f90fd
@@ -2438,6 +2440,10 @@ rust:lapin@4.13.0
 Copyright (c) 2017-2026, Marc-Antoine Perennou <Marc-Antoine@Perennou.com>
 https://github.com/amqp-rs/lapin
 
+rust:lazy-regex@3.6.2
+Copyright (c) 2018 Canop
+https://github.com/Canop/lazy-regex
+
 rust:lazy_static@1.5.1
 copyright license to reproduce, prepare Derivative Works of,
 https://github.com/rust-lang-nursery/lazy-static.rs
@@ -3296,6 +3302,10 @@ https://github.com/Peternator7/strum
 rust:subtle@2.6.1
 Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved.
 https://github.com/dalek-cryptography/subtle
+
+rust:suppaftp@13.1.0
+Copyright (c) 2015 The rust-ftp Developers
+https://github.com/veeso/suppaftp
 
 rust:sync_wrapper@1.0.3
 copyright license to reproduce, prepare Derivative Works of,
@@ -24127,6 +24137,28 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 
+text-4e883a0c89656afe
+Copyright (c) 2015 The rust-ftp Developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
 text-4f221aee6e072336
 The MIT License (MIT)
 
@@ -35720,6 +35752,30 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+
+text-89461664ce2aee7d
+MIT License
+
+Copyright (c) 2018 Canop
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 
 text-898b1ae9821e98da

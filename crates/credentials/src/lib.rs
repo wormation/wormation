@@ -133,6 +133,8 @@ pub enum Error {
     InvalidMqttVersion,
     #[error("choose verify-full or disable for TLS")]
     InvalidBrokerTls,
+    #[error("choose explicit, implicit or disable for FTP security")]
+    InvalidFtpSecurity,
     #[error("choose verify-full, require or disable for PostgreSQL TLS")]
     InvalidPostgresTls,
     #[error("choose OAuth token authentication method post or basic")]

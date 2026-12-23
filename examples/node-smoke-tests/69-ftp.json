@@ -1,0 +1,191 @@
+{
+  "flows": [
+    {
+      "credentials": [
+        {
+          "name": "Node Smoke Tests · FTP fixture",
+          "type": "ftp"
+        }
+      ],
+      "definition": {
+        "edges": [
+          {
+            "from": "start",
+            "to": "rows"
+          },
+          {
+            "from": "rows",
+            "to": "file"
+          },
+          {
+            "from": "file",
+            "to": "upload"
+          },
+          {
+            "from": "upload",
+            "to": "list"
+          },
+          {
+            "from": "list",
+            "to": "rename"
+          },
+          {
+            "from": "rename",
+            "to": "download"
+          },
+          {
+            "from": "download",
+            "to": "read"
+          },
+          {
+            "from": "download",
+            "to": "delete"
+          }
+        ],
+        "nodes": [
+          {
+            "config": {
+              "text": "Run with no input against the local disposable FTP server at 127.0.0.1:18480. The flow uploads a small CSV file, lists the folder, renames the file, downloads it, reads the row and deletes the file. Expect sku PEN and qty 2."
+            },
+            "id": "guide",
+            "name": "How to run and what to expect",
+            "position": {
+              "x": -20.0,
+              "y": -360.0
+            },
+            "type": "core.note"
+          },
+          {
+            "config": {},
+            "id": "start",
+            "name": "Run with synthetic data",
+            "position": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "type": "trigger.start"
+          },
+          {
+            "config": {
+              "source": "text",
+              "text": "sku,qty\nPEN,2\n"
+            },
+            "id": "rows",
+            "name": "Create one row",
+            "position": {
+              "x": 310.0,
+              "y": 0.0
+            },
+            "type": "core.readCsv"
+          },
+          {
+            "config": {
+              "columns": "sku\nqty"
+            },
+            "id": "file",
+            "name": "Write a CSV file",
+            "position": {
+              "x": 620.0,
+              "y": 0.0
+            },
+            "type": "core.writeCsv"
+          },
+          {
+            "config": {
+              "binaryId": "{{ $json.binary.id }}",
+              "credential": "rustmation:credential:0",
+              "operation": "upload",
+              "path": "/node-smoke-test.csv"
+            },
+            "id": "upload",
+            "name": "Upload the file",
+            "position": {
+              "x": 930.0,
+              "y": 0.0
+            },
+            "type": "integration.ftp"
+          },
+          {
+            "config": {
+              "credential": "rustmation:credential:0",
+              "operation": "list",
+              "path": "/"
+            },
+            "id": "list",
+            "name": "List the folder",
+            "position": {
+              "x": 1240.0,
+              "y": 0.0
+            },
+            "type": "integration.ftp"
+          },
+          {
+            "config": {
+              "credential": "rustmation:credential:0",
+              "newPath": "{{ $json.path }}.done",
+              "operation": "rename",
+              "path": "{{ $json.path }}"
+            },
+            "id": "rename",
+            "name": "Mark the file as done",
+            "position": {
+              "x": 1550.0,
+              "y": 0.0
+            },
+            "type": "integration.ftp"
+          },
+          {
+            "config": {
+              "credential": "rustmation:credential:0",
+              "path": "{{ $json.newPath }}"
+            },
+            "id": "download",
+            "name": "Download the file",
+            "position": {
+              "x": 1860.0,
+              "y": 0.0
+            },
+            "type": "integration.ftp"
+          },
+          {
+            "config": {
+              "binaryId": "{{ $json.binary.id }}",
+              "source": "binary"
+            },
+            "id": "read",
+            "name": "Read the row",
+            "position": {
+              "x": 2170.0,
+              "y": 0.0
+            },
+            "type": "core.readCsv"
+          },
+          {
+            "config": {
+              "credential": "rustmation:credential:0",
+              "operation": "delete",
+              "path": "{{ $json.path }}"
+            },
+            "id": "delete",
+            "name": "Delete the file",
+            "position": {
+              "x": 2170.0,
+              "y": 200.0
+            },
+            "type": "integration.ftp"
+          }
+        ]
+      },
+      "key": "0f8a3c52-6c0e-4e6b-9a57-3b9d6f1f2a69",
+      "name": "69 · FTP file exchange",
+      "settings": {
+        "tags": [
+          "node-smoke-test"
+        ],
+        "timeout_ms": 45000
+      }
+    }
+  ],
+  "format": 1,
+  "variables": {}
+}

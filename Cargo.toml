@@ -130,6 +130,8 @@ russh = { version = "0.66", default-features = false, features = ["ring", "ciphe
 russh-sftp = "4"
 async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
 rskafka = { version = "0.6", features = ["transport-tls"] }
+# `deprecated` provides implicit TLS, which older FTPS servers still need.
+suppaftp = { version = "13.1.0", default-features = false, features = ["tokio-rustls-aws-lc-rs", "deprecated"] }
 # Without `rustls`: that feature replaces the native certificate roots with the platform verifier.
 lapin = { version = "4.13.0", default-features = false, features = ["tokio", "rustls--aws_lc_rs", "rustls-native-certs"] }
 rumqttc = { version = "0.25", default-features = false, features = ["use-rustls-no-provider"] }

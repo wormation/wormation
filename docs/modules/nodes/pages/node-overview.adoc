@@ -414,6 +414,11 @@ xref:nodes:integrations.adoc[] for setup and xref:setup:credentials.adoc[] for a
 |Send text to a Discord channel without a bot.
 |Send one confirmed message per input with mentions disabled. Returns message and channel IDs.
 
+|*FTP / FTPS* +
+`integration.ftp`
+|Exchange files with a partner whose server does not offer SFTP.
+|Download, upload, list, rename, or delete; requires verified TLS by default; transfers use binary references; uploads use a temporary name before renaming.
+
 |*Forgejo* +
 `integration.forgejo`
 |Work with issues, pull requests, or files on a Forgejo instance.

@@ -10,6 +10,7 @@ mod discord_webhook;
 pub mod events;
 mod external_agent;
 mod fixed_http;
+mod ftp;
 mod google_calendar;
 mod google_drive;
 pub mod grpc;
@@ -24,6 +25,7 @@ mod postiz;
 mod rss;
 mod s3;
 mod sftp;
+pub use ftp::browse as browse_ftp;
 pub use sftp::browse_remote;
 mod smtp;
 mod ssh;
@@ -132,6 +134,7 @@ pub fn register(
     csv::register(registry, pool.clone());
     s3::register(registry, pool.clone());
     ssh::register(registry, pool.clone());
+    ftp::register(registry, pool.clone());
     sftp::register(registry, pool);
     ssh_commands.register(registry);
 }
@@ -151,6 +154,7 @@ pub async fn test_credential(credential: &Resolved) -> Option<Result<ConnectionT
         "imap" => imap::test(credential).await,
         "kafka" => brokers::test_kafka(credential).await,
         "mqtt" => mqtt::test(credential).await,
+        "ftp" => ftp::test(credential).await,
         "amqp" => amqp::test(credential).await,
         _ => return None,
     };

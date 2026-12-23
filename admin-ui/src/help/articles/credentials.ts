@@ -35,6 +35,7 @@ export default {
       paragraphs: [
         'PostgreSQL, MySQL, Redis/Valkey, Kafka, MQTT and RabbitMQ default to verifying the server certificate and hostname (verify-full). Disable TLS (disable) uses an unencrypted connection. Only PostgreSQL offers Encrypt without verification (require), which requires TLS but does not check the server’s identity.',
         'SMTP uses STARTTLS by default (port 587). Choose Implicit TLS if your server expects encryption from the start of the connection (port 465). An explicit port overrides these defaults.',
+        'FTP / FTPS uses Explicit TLS by default (port 21). Choose Implicit TLS for older servers that encrypt from the start (port 990). None sends the password and files unencrypted.',
         'To change TLS mode on a saved MQTT or PostgreSQL credential, choose Stored in Wormation and re-enter the password before testing or saving. Anonymous MQTT connections need no password. To keep an external or managed password source, create a new credential.',
         'For a plain MQTT listener on port 1883, choose Disable TLS (unencrypted) only on a trusted network. Select Test connection, then Save credential. Every linked flow uses the new mode on its next connection. The saved host and explicit port stay fixed.',
       ],

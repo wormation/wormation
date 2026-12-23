@@ -39,18 +39,13 @@ async fn remote_listing_checks_tenant_version_and_cancellation(pool: PgPool) {
         jump_id: None,
     };
     assert!(browse(&pool, Uuid::new_v4(), request()).await.is_err());
-    assert!(
-        browse(
-            &pool,
-            tenant,
-            Request {
-                protocol: "sftp".into(),
-                ..request()
-            }
-        )
-        .await
-        .is_err()
-    );
+    for protocol in ["sftp", "ftp", "telnet"] {
+        let request = Request {
+            protocol: protocol.into(),
+            ..request()
+        };
+        assert!(browse(&pool, tenant, request).await.is_err());
+    }
     assert!(
         browse(
             &pool,
@@ -135,9 +130,10 @@ pub async fn browse(pool: &PgPool, tenant: Uuid, input: Request) -> Result<Listi
     };
     let credential = parse(&input.credential_id)?;
     let jump = input.jump_id.as_deref().map(parse).transpose()?;
-    let ssh = match input.protocol.as_str() {
-        "ssh" if jump != Some(credential) => true,
-        "sftp" if jump.is_none() => false,
+    let kinds: &[&str] = match input.protocol.as_str() {
+        "ssh" if jump != Some(credential) => &["sshPassword", "sshPrivateKey"],
+        "sftp" if jump.is_none() => &["sftp"],
+        "ftp" if jump.is_none() => &["ftp"],
         _ => return Err(Error::Invalid("Check protocol and jump credential".into())),
     };
     let path = input.path.unwrap_or_default();
@@ -149,8 +145,8 @@ pub async fn browse(pool: &PgPool, tenant: Uuid, input: Request) -> Result<Listi
         SELECT $1,c.tenant_id,c.id,c.updated_at,h.id,h.updated_at,$5,$7 FROM credentials c
         LEFT JOIN credentials h ON h.tenant_id=c.tenant_id AND h.id=$4 AND h.type IN ('sshPassword','sshPrivateKey')
         WHERE c.tenant_id=$2 AND c.id=$3 AND ($4 IS NULL OR h.id IS NOT NULL)
-        AND CASE WHEN $6 THEN c.type IN ('sshPassword','sshPrivateKey') ELSE c.type='sftp' END")
-        .bind(id).bind(tenant).bind(credential).bind(jump).bind(path).bind(ssh).bind(input.include_files).execute(pool).await?;
+        AND c.type=ANY($6)")
+        .bind(id).bind(tenant).bind(credential).bind(jump).bind(path).bind(kinds).bind(input.include_files).execute(pool).await?;
     if inserted.rows_affected() != 1 {
         return Err(Error::NotFound("remote credential"));
     }

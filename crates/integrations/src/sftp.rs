@@ -195,6 +195,26 @@ pub(super) async fn subsystem(ssh: &client::Handle<HostKey>) -> Result<SftpSessi
         .map_err(|error| error.to_string())
 }
 
+/// Normalizes a server's absolute path and lists its parent folders, from the root down.
+pub(super) fn ancestors(current: &str) -> Option<(String, Vec<String>)> {
+    if !current.starts_with('/')
+        || current.len() > 4096
+        || current.contains('\0')
+        || current.split('/').any(|p| matches!(p, "." | ".."))
+    {
+        return None;
+    }
+    let current = current.trim_end_matches('/');
+    if current.is_empty() {
+        return Some(("/".into(), Vec::new()));
+    }
+    let parents = current
+        .match_indices('/')
+        .map(|(i, _)| current[..i.max(1)].to_owned())
+        .collect();
+    Some((current.into(), parents))
+}
+
 /// Bound the scan at the protocol level: SftpSession::read_dir collects the
 /// entire remote directory before returning an iterator.
 pub async fn browse_remote(
@@ -230,26 +250,12 @@ pub async fn browse_remote(
         .map_err(|_| FAILED)?;
     let current = std::str::from_utf8(canonical.files.first().ok_or(FAILED)?.filename.as_bytes())
         .map_err(|_| FAILED)?;
-    if !current.starts_with('/')
-        || current.len() > 4096
-        || current.contains('\0')
-        || current.split('/').any(|p| matches!(p, "." | ".."))
-    {
-        return Err(FAILED);
-    }
-    let current = current.trim_end_matches('/');
-    let current = if current.is_empty() { "/" } else { current };
-    let ancestors = current
-        .match_indices('/')
-        .filter_map(|(i, _)| {
-            if current == "/" {
-                None
-            } else {
-                Some(current[..i.max(1)].to_owned())
-            }
-        })
-        .collect();
-    let handle = session.opendir(current).await.map_err(|_| FAILED)?.handle;
+    let (current, ancestors) = ancestors(current).ok_or(FAILED)?;
+    let handle = session
+        .opendir(current.as_str())
+        .await
+        .map_err(|_| FAILED)?
+        .handle;
     let mut directories = Vec::new();
     let mut files = Vec::new();
     let mut count = 0;
@@ -294,7 +300,7 @@ pub async fn browse_remote(
     directories.sort();
     files.sort();
     Ok(Listing {
-        path: current.into(),
+        path: current,
         ancestors,
         directories,
         files: include_files.then_some(files),

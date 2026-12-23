@@ -78,6 +78,7 @@ Use the browser search to find a display name or kind. Open the category to comp
 * xref:nodes:integrations/discord-webhook.adoc[Discord Webhook] (`integration.discordWebhook`)
 * xref:nodes:integrations/discord.adoc[Discord] (`integration.discord`)
 * xref:nodes:integrations/forgejo.adoc[Forgejo] (`integration.forgejo`)
+* xref:nodes:integrations/ftp.adoc[FTP / FTPS] (`integration.ftp`)
 * xref:nodes:integrations/github.adoc[GitHub] (`integration.github`)
 * xref:nodes:integrations/gitlab.adoc[GitLab] (`integration.gitlab`)
 * xref:nodes:integrations/gmail.adoc[Gmail] (`integration.gmail`)

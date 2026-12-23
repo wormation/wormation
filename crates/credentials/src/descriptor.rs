@@ -57,6 +57,7 @@ pub const OPENROUTER_API: &str = "openRouterApi";
 const HOST: Field = field("host", "Host", false, true);
 const PORT: Field = field("port", "Port", false, false);
 const TLS: Field = field("tls", "TLS mode", false, false);
+const FTP_SECURITY: Field = field("tls", "Security", false, false);
 const USERNAME: Field = field("username", "Username", false, true);
 const PASSWORD: Field = field("password", "Password", true, true);
 const SSH_PIN: Field = field(
@@ -82,6 +83,24 @@ impl PostgresTls {
             Some("require") => Ok(Self::Require),
             Some("disable") => Ok(Self::Disable),
             Some(_) => Err(Error::InvalidPostgresTls),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FtpSecurity {
+    Explicit,
+    Implicit,
+    Disable,
+}
+
+impl FtpSecurity {
+    pub fn parse(value: Option<&str>) -> Result<Self, Error> {
+        match value {
+            None | Some("" | "explicit") => Ok(Self::Explicit),
+            Some("implicit") => Ok(Self::Implicit),
+            Some("disable") => Ok(Self::Disable),
+            Some(_) => Err(Error::InvalidFtpSecurity),
         }
     }
 }
@@ -365,6 +384,11 @@ pub const TYPES: &[CredentialType] = &[
         fields: &[HOST, PORT, USERNAME, PASSWORD, SSH_PIN],
     },
     CredentialType {
+        id: "ftp",
+        label: "FTP / FTPS",
+        fields: &[HOST, PORT, USERNAME, PASSWORD, FTP_SECURITY],
+    },
+    CredentialType {
         id: "imap",
         label: "IMAP",
         fields: &[HOST, PORT, USERNAME, PASSWORD],
@@ -446,6 +470,7 @@ impl CredentialType {
                     | "redis"
                     | "telegramBot"
                     | "s3"
+                    | "ftp"
                     | "sftp"
                     | "sshPassword"
                     | "sshPrivateKey"
@@ -600,6 +625,9 @@ impl CredentialType {
                         crate::forge::root(value).ok_or(Error::InvalidUrl("baseUrl"))?,
                     );
                     continue;
+                }
+                if self.id == "ftp" && field.name == "tls" {
+                    FtpSecurity::parse(Some(value))?;
                 }
                 if self.id == "postgres" && field.name == "tls" {
                     PostgresTls::parse(Some(value))?;
