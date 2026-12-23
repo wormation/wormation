@@ -400,6 +400,7 @@ fn entry(
                 | event::IMAP
                 | event::KAFKA
                 | event::MQTT
+                | event::RABBITMQ
                 | wormation_triggers::github::KIND
                 | wormation_triggers::strava::KIND
         );

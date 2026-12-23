@@ -57,10 +57,11 @@ function clarification(p) {
   if (p.name.startsWith('jsonschema-')) return sibling('jsonschema')
   if (p.name === 'tonic-prost') return sibling('tonic')
   if (p.name === 'selectors') return sibling('cssparser')
+  if (p.name === 'cms') return sibling('x509-cert')
   if (/^(base64-simd|uuid-simd|vsimd)$/.test(p.name)) return upstream('simd')
   if (p.repository === 'https://github.com/boa-dev/boa') return upstream('boa')
-  if (p.name === 'tiktoken-rs') return upstream(p.name)
-  if (/^(opentelemetry|rumqttc|russh|stop-token)/.test(p.name)) return upstream('apache')
+  if (/^(cookie-factory|tiktoken-rs)$/.test(p.name)) return upstream(p.name)
+  if (/^(opentelemetry|p12-keystore$|rumqttc|russh|stop-token)/.test(p.name)) return upstream('apache')
   throw Error(`Missing license: ${p.name} ${p.version}`)
 }
 

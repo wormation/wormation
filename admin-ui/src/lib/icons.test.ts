@@ -9,6 +9,7 @@ const FAMILIES = [
   ['integration.discord', 'integration.discordWebhook'],
   ['integration.kafka', 'trigger.kafka'],
   ['integration.mqtt', 'trigger.mqtt'],
+  ['integration.rabbitmq', 'trigger.rabbitmq'],
   ['integration.rss', 'trigger.rss'],
 ]
 

@@ -49,6 +49,11 @@ xref:nodes:triggers.adoc[] and xref:nodes:integrations.adoc#_event_sources[Event
 |Start runs from a Kafka event stream.
 |Reads one configured topic partition from the earliest retained offset; stores the offset in PostgreSQL as runs are queued.
 
+|*RabbitMQ Trigger* +
+`trigger.rabbitmq`
+|Start runs from a RabbitMQ queue.
+|Polls an existing queue over AMQP 0.9.1; acknowledges messages after their runs are saved; deduplicates messages that have a message ID.
+
 |*MQTT Trigger* +
 `trigger.mqtt`
 |React to messages from devices or other MQTT publishers.
@@ -463,6 +468,11 @@ xref:nodes:integrations.adoc[] for setup and xref:setup:credentials.adoc[] for a
 `integration.imap`
 |Fetch or organize mail, or save a draft for review.
 |Fetches decoded headers, body, and attachments by UID without marking mail as read; can keep the original EML, move a message, or save a draft.
+
+|*RabbitMQ Publish* +
+`integration.rabbitmq`
+|Send workflow events to a RabbitMQ exchange or queue.
+|Publishes one persistent message per item with a mapped routing key, message ID and headers; waits for the broker to route and confirm it.
 
 |*Kafka Produce* +
 `integration.kafka`

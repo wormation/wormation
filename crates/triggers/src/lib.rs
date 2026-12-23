@@ -319,9 +319,12 @@ pub fn registrations(definition: &FlowDefinition) -> Result<Vec<Registration>, E
                 strava::Activity::parse(&node.config).map(Kind::StravaActivity)
             }
             CRON => Cron::parse(&node.config).map(Kind::Cron),
-            event::RSS | event::FILE | event::IMAP | event::KAFKA | event::MQTT => {
-                event::Poll::parse(&node.kind, &node.config).map(Kind::Poll)
-            }
+            event::RSS
+            | event::FILE
+            | event::IMAP
+            | event::KAFKA
+            | event::MQTT
+            | event::RABBITMQ => event::Poll::parse(&node.kind, &node.config).map(Kind::Poll),
             subflow::KIND => {
                 if has_subflow {
                     return Err(Error::Subflow(

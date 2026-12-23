@@ -350,7 +350,7 @@ provide(loopContext, {
 watch(selectedId, id => {
   if (!id) detailsOpen.value = false
 })
-const eventTriggerKinds = new Set(['trigger.rss', 'trigger.file', 'trigger.imap', 'trigger.kafka', 'trigger.mqtt'])
+const eventTriggerKinds = new Set(['trigger.rss', 'trigger.file', 'trigger.imap', 'trigger.kafka', 'trigger.mqtt', 'trigger.rabbitmq'])
 const selectedTriggerPanel = computed(() => {
   const kind = selected.value?.data?.type
   if (!kind || stash.value) return undefined

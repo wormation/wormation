@@ -37,6 +37,7 @@ const sources = [
   { value: 'imap', label: 'IMAP' },
   { value: 'kafka', label: 'Kafka' },
   { value: 'mqtt', label: 'MQTT' },
+  { value: 'rabbitmq', label: 'RabbitMQ' },
   { value: 'event', label: 'Event' },
 ]
 const periods = [

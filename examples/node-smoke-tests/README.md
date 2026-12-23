@@ -62,6 +62,22 @@ Start `node admin-ui/e2e/grpc-fixture.mjs` at the repository root. Import [67 ·
 and run it with no input. Expect `{"id": "7", "status": "ready"}`. To load the definition yourself, open the node and
 choose **Load from server**, or upload [orders.proto](../../admin-ui/e2e/orders.proto).
 
+## RabbitMQ publish and trigger
+
+Start a disposable broker and create the queue:
+
+```bash
+docker run -d --name wormation-rabbitmq-fixture -p 127.0.0.1:18479:5672 rabbitmq:4
+docker exec wormation-rabbitmq-fixture rabbitmqctl await_startup
+echo '{"queues":[{"name":"wormation-node-fixture","vhost":"/","durable":true,"auto_delete":false,"arguments":{}}]}' \
+  | docker exec -i wormation-rabbitmq-fixture rabbitmqctl import_definitions
+```
+
+Create a *RabbitMQ (AMQP 0.9.1)* credential named `Node Smoke Tests · RabbitMQ fixture` with host `127.0.0.1`,
+port `18479`, username and password `guest`, and **Disable TLS**. Import [68 · RabbitMQ publish and trigger](68-rabbitmq.json)
+and run it with no input. Expect the routing key and a message ID. Publish and activate the flow, and expect a second
+run from the queue within ten seconds. Remove the broker with `docker rm -f wormation-rabbitmq-fixture`.
+
 ## WordPress draft
 
 Import [55 · Create a WordPress draft](55-wordpress-draft.json). Configure an isolated HTTPS test site and an HTTP Basic credential named `Node Smoke Tests · WordPress application password` with a WordPress application password for the exact origin. Run once and check the returned ID and draft status on the site. Each run creates a new draft.

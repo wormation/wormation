@@ -37,6 +37,7 @@ reqwest = { workspace = true, features = ["stream"] }
 russh.workspace = true
 russh-sftp.workspace = true
 rskafka.workspace = true
+lapin.workspace = true
 rumqttc.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true

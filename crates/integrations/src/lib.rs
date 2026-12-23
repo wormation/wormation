@@ -1,3 +1,4 @@
+mod amqp;
 mod binary;
 mod brokers;
 mod capacities;
@@ -122,6 +123,7 @@ pub fn register(
     todoist::register(registry, network);
     database::register(registry);
     brokers::register(registry);
+    amqp::register(registry);
     events::register(registry);
     kv::register(registry);
     rss::register(registry);
@@ -149,6 +151,7 @@ pub async fn test_credential(credential: &Resolved) -> Option<Result<ConnectionT
         "imap" => imap::test(credential).await,
         "kafka" => brokers::test_kafka(credential).await,
         "mqtt" => mqtt::test(credential).await,
+        "amqp" => amqp::test(credential).await,
         _ => return None,
     };
     Some(result.map(|()| ConnectionTest::Passed))

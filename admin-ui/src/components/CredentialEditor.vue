@@ -1207,6 +1207,12 @@ async function submit() {
             Only the path is saved. Leave blank to use {{ selectedPreset ? 'the service default' : '/' }}.
           </span>
           <span
+            v-else-if="field.name === 'tls' && typeId === 'amqp'"
+            class="text-xs font-normal text-muted-foreground"
+          >
+            {{ values.tls === 'disable' ? 'The password and messages travel unencrypted. Use only on a trusted network.' : 'The default port is 5671 with TLS and 5672 without.' }}
+          </span>
+          <span
             v-else-if="field.name === 'tls' && typeId === 'mqtt'"
             class="text-xs font-normal text-muted-foreground"
           >

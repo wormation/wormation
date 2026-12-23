@@ -236,6 +236,22 @@ pub fn contract(kind: &str) -> Option<Contract> {
             Some(Capture::Source),
             "Messages must have a stable, nonempty string payload.id. Capture uses a separate clean session.",
         ),
+        event::RABBITMQ => (
+            vec![
+                field("queue", String),
+                field("exchange", String),
+                field("routingKey", String),
+                field("messageId", String).nullable(),
+                field("redelivered", Boolean),
+                field("timestamp", String).nullable(),
+                field("contentType", String).nullable(),
+                field("headers", Object),
+                field("payload", Any).nullable(),
+                field("payloadEncoding", String).optional(),
+            ],
+            Some(Capture::Source),
+            "Fetching a sample returns the message to the queue. It is then marked as redelivered and may change position.",
+        ),
         _ => return None,
     };
     Some(Contract {
@@ -323,6 +339,11 @@ pub fn example_in_zone(
         event::MQTT => {
             json!({"topic":text("topic", "example/events"),"payload":{"id":"example-event","state":"ready"}})
         }
+        event::RABBITMQ => json!({
+            "queue":text("queue", "example"),"exchange":"","routingKey":text("queue", "example"),
+            "messageId":"example-message","redelivered":false,"timestamp":now,
+            "contentType":"application/json","headers":{},"payload":{"orderId":"example-order"},
+        }),
         github::KIND => json!({
             "deliveryId":Uuid::new_v4(),"action":"opened","repository":{"full_name":"example/project"},
             "issue":{"number":42,"title":"Example issue","state":"open","html_url":"https://github.com/example/project/issues/42"},
@@ -412,6 +433,7 @@ mod tests {
             event::IMAP,
             event::KAFKA,
             event::MQTT,
+            event::RABBITMQ,
         ] {
             let sample = example(kind, &json!({}), now).unwrap();
             validate_example(kind, &json!({}), &sample)

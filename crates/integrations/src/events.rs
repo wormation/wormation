@@ -16,7 +16,7 @@ use wormation_nodes::{
 };
 use wormation_triggers::{
     Kind,
-    event::{FILE, IMAP, KAFKA, MQTT, RSS, Source},
+    event::{FILE, IMAP, KAFKA, MQTT, RABBITMQ, RSS, Source},
 };
 
 use super::rss::{ReadMode, RssClient};
@@ -69,6 +69,15 @@ pub fn register(registry: &mut Registry) {
             )
             .expect("event trigger v2");
     }
+    registry.register(Arc::new(Trigger {
+        legacy: false,
+        kind: RABBITMQ,
+        title: "RabbitMQ Trigger",
+        icon: "brand:rabbitmq",
+        field: "queue",
+        label: "Queue",
+        rss,
+    }));
 }
 
 #[async_trait]
@@ -90,6 +99,7 @@ impl Node for Trigger {
                 types: &["mqtt"],
                 required: true,
             }],
+            RABBITMQ => super::amqp::CREDENTIAL,
             _ => &[],
         };
         let mut fields = vec![
@@ -106,12 +116,22 @@ impl Node for Trigger {
             fields
                 .push(json!({"name":"partition","label":"Partition","type":"number","default":0}));
         }
+        if self.kind == RABBITMQ {
+            fields[0]["description"] =
+                json!("An existing queue. Every message it delivers starts a run.");
+            fields.push(json!({"name":"oversized","label":"Oversized messages","type":"select","default":"stop","options":[
+                {"value":"stop","label":"Stop the trigger"},
+                {"value":"reject","label":"Reject"},
+            ],"description":"Applies above 256 KiB. Stop leaves the message in the queue and reports an error. Reject discards it, or moves it to the dead-letter exchange if the queue has one."}));
+        }
         NodeDescriptor {
             kind: self.kind.into(),
             display_name: self.title.into(),
             category: "Triggers".into(),
             description: if self.kind == RSS {
                 "Start a run for each new feed entry. Run manually to fetch the latest entry."
+            } else if self.kind == RABBITMQ {
+                "Start a run for each message in a queue, at least once. A redelivered message starts no second run if it has a message ID."
             } else {
                 "Start a run for each newly discovered event."
             }
@@ -234,6 +254,16 @@ where
                 .await
                 .map_err(|error| credential.secrets.redact(&error))
         }
+        Source::Rabbitmq {
+            credential: id,
+            queue,
+            ..
+        } => {
+            let credential = credential(*id, "amqp").await?;
+            super::amqp::sample(&credential, queue)
+                .await
+                .map_err(|error| credential.secrets.redact(&error))
+        }
     }
 }
 
@@ -320,10 +350,25 @@ where
 struct Batch {
     events: Vec<Event>,
     cursor: Option<Value>,
-    mqtt: Option<super::mqtt::MqttDelivery>,
+    delivery: Option<Delivery>,
 }
 
-async fn poll<F>(
+/// Messages that the broker keeps until their runs are committed.
+enum Delivery {
+    Mqtt(super::mqtt::MqttDelivery),
+    RabbitMq(Box<super::amqp::Delivery>),
+}
+
+impl Delivery {
+    async fn acknowledge(self) -> Result<(), String> {
+        match self {
+            Self::Mqtt(delivery) => delivery.acknowledge().await,
+            Self::RabbitMq(delivery) => delivery.acknowledge().await,
+        }
+    }
+}
+
+pub(super) async fn poll<F>(
     pool: &PgPool,
     rss: &RssClient,
     root: Option<Arc<Dir>>,
@@ -387,7 +432,7 @@ async fn poll<F>(
                 Batch {
                     events,
                     cursor: Some(cursor),
-                    mqtt: None,
+                    delivery: None,
                 }
             }
             Source::Kafka {
@@ -403,7 +448,7 @@ async fn poll<F>(
                 Batch {
                     events,
                     cursor: Some(cursor),
-                    mqtt: None,
+                    delivery: None,
                 }
             }
             Source::Mqtt {
@@ -417,7 +462,22 @@ async fn poll<F>(
                 Batch {
                     events,
                     cursor: None,
-                    mqtt: Some(mqtt),
+                    delivery: Some(Delivery::Mqtt(mqtt)),
+                }
+            }
+            Source::Rabbitmq {
+                credential: id,
+                queue,
+                oversized,
+            } => {
+                let credential = credential(*id, "amqp").await?;
+                let (events, delivery) = super::amqp::read(&credential, queue, *oversized)
+                    .await
+                    .map_err(|error| credential.secrets.redact(&error))?;
+                Batch {
+                    events,
+                    cursor: None,
+                    delivery: Some(Delivery::RabbitMq(Box::new(delivery))),
                 }
             }
         };
@@ -429,7 +489,7 @@ async fn poll<F>(
                 events: batch.events,
                 cursor: batch.cursor,
             },
-            batch.mqtt,
+            batch.delivery,
         ),
         Ok(Err(error)) => {
             tracing::warn!(%error, flow_id = %claim.flow_id, node_id = %claim.node_id, "event poll failed");
@@ -445,7 +505,7 @@ async fn poll<F>(
             if let Some(delivery) = delivery
                 && let Err(error) = delivery.acknowledge().await
             {
-                tracing::warn!(%error, flow_id = %claim.flow_id, "could not acknowledge committed MQTT deliveries");
+                tracing::warn!(%error, flow_id = %claim.flow_id, "could not acknowledge committed deliveries");
             }
         }
         Ok(None) => {}
@@ -528,7 +588,7 @@ mod tests {
     use wormation_nodes::{HttpOptions, RunInfo};
 
     #[test]
-    fn full_catalog_declares_all_thirteen_trigger_inputs() {
+    fn full_catalog_declares_all_fourteen_trigger_inputs() {
         let mut registry = Registry::with_builtins(&wormation_nodes::BuiltinOptions::default());
         register(&mut registry);
         let descriptors = registry.descriptors();
@@ -536,7 +596,7 @@ mod tests {
             .iter()
             .filter(|node| node.trigger)
             .collect::<Vec<_>>();
-        assert_eq!(triggers.len(), 13);
+        assert_eq!(triggers.len(), 14);
         for node in triggers {
             assert!(
                 node.trigger_input().is_some(),

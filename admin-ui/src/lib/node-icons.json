@@ -441,6 +441,11 @@
   },
   {
     "category": "Integrations",
+    "icon": "brand:rabbitmq",
+    "kind": "integration.rabbitmq"
+  },
+  {
+    "category": "Integrations",
     "icon": "brand:redis",
     "kind": "integration.redis"
   },
@@ -543,6 +548,11 @@
     "category": "Triggers",
     "icon": "brand:mqtt",
     "kind": "trigger.mqtt"
+  },
+  {
+    "category": "Triggers",
+    "icon": "brand:rabbitmq",
+    "kind": "trigger.rabbitmq"
   },
   {
     "category": "Triggers",

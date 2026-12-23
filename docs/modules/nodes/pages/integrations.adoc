@@ -1154,11 +1154,63 @@ partition when you need all partitions.
 |MQTT |Uses a durable broker session and QoS 1. Publish JSON objects with a unique
 string `id` per topic. Commits before acknowledging; a broker redelivery with
 the same topic and ID does not enqueue a second run.
+|RabbitMQ |Reads an existing queue and acknowledges messages after their runs are
+saved. See xref:nodes:integrations.adoc#rabbitmq[RabbitMQ].
 |===
 
 Changing the source configuration or deactivating the trigger discards the
 registration. Enabling it again starts a new cursor or deduplication history.
-Use *MQTT Publish* and *Kafka Produce* to send messages from flows.
+Use *MQTT Publish*, *Kafka Produce* and *RabbitMQ Publish* to send messages from flows.
+
+[#rabbitmq]
+== RabbitMQ
+
+*RabbitMQ Publish* and *RabbitMQ Trigger* use AMQP 0.9.1, which RabbitMQ and compatible
+brokers such as LavinMQ support. AMQP 1.0 is a different protocol. Create a
+*RabbitMQ (AMQP 0.9.1)* credential with host, username, password and virtual host
+(default `/`). TLS is verified by default. The default port is 5671 with TLS and 5672
+without. Wormation never creates or changes exchanges, queues or bindings.
+
+=== Publish messages
+
+. Enter the *Exchange* and *Routing key*. To send directly to a queue, leave the exchange
+  blank and enter the queue name as the routing key.
+. Fill in the *Payload*, up to 256 KiB. The default is the whole item as JSON.
+. Map a stable *Message ID*, such as an order number, if the message may be sent again.
+  Without one, each attempt gets a new random ID.
+
+The node succeeds after the broker has routed the message to a queue and confirmed it.
+The output is `{"exchange": "…", "routingKey": "…", "messageId": "…"}`. A message without
+a matching queue fails with `NO_ROUTE`.
+
+WARNING: If the connection fails before the confirmation, the message may already be in
+the queue. A retry or a repeated run can publish it twice. A mapped message ID lets the
+consumer detect that.
+
+=== Start runs from a queue
+
+The trigger takes up to 100 messages or 512 KiB per poll and starts one run for each. The
+item contains `queue`, `exchange`, `routingKey`, `messageId`, `redelivered`, `timestamp`,
+`contentType`, `headers` and `payload`. A JSON payload is parsed, and other UTF-8 stays
+text. Other bytes, and content with NUL characters, are returned as Base64 together with
+`payloadEncoding: "base64"`.
+
+Delivery is at least once:
+
+* A redelivered message with a message ID starts no second run. Different messages must
+  therefore have different IDs.
+* Without a message ID, a worker failure between saving the run and acknowledging the
+  message can start a second run.
+* If runs cannot be saved, the messages return to the queue. Quorum queues count these
+  deliveries and may drop or dead-letter a message at their delivery limit.
+
+A message above 256 KiB stops the trigger by default. It stays in the queue, and
+*Published trigger health* shows a source error. Set *Oversized messages* to *Reject* to
+continue. The broker then moves such messages to the queue's dead-letter exchange. *If the
+queue has none, they are discarded.*
+
+*Fetch one message* reads a sample and returns it to the queue. The message is then marked
+as redelivered and may change position.
 
 == MQTT protocol versions
 

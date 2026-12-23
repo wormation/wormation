@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   Reply-To, attachments, inline images and replies, and returns the Message-ID.
   Existing nodes keep sending plain text until you upgrade them. Update the server
   and all workers before using v2.
+- **RabbitMQ Publish** sends one persistent message per item and waits until the
+  broker has routed and confirmed it. **RabbitMQ Trigger** starts a run for each
+  message in a queue, at least once. Both use AMQP 0.9.1 and verified TLS by
+  default. Update the server and all workers before activating the trigger.
 - **gRPC Request** calls a unary gRPC method with JSON for each item. Load the
   service definition from the server or upload `.proto` files. The node saves it,
   so later server changes do not alter a published flow. Update the server and all

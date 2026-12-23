@@ -1,0 +1,85 @@
+{
+  "flows": [
+    {
+      "credentials": [
+        {
+          "name": "Node Smoke Tests · RabbitMQ fixture",
+          "type": "amqp"
+        }
+      ],
+      "definition": {
+        "edges": [
+          {
+            "from": "start",
+            "to": "publish"
+          }
+        ],
+        "nodes": [
+          {
+            "config": {
+              "text": "Run with no input to publish one synthetic message to the queue `wormation-node-fixture` on the local disposable RabbitMQ at 127.0.0.1:18479. Expect the exchange, routing key and message ID. Publish and activate the flow to start a second run from the queue. That run stops at the trigger."
+            },
+            "id": "guide",
+            "name": "How to run and what to expect",
+            "position": {
+              "x": -20.0,
+              "y": -360.0
+            },
+            "type": "core.note"
+          },
+          {
+            "config": {},
+            "id": "start",
+            "name": "Run with synthetic data",
+            "position": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "type": "trigger.start"
+          },
+          {
+            "config": {
+              "credential": "rustmation:credential:0",
+              "headers": {
+                "source": "node-smoke-test"
+              },
+              "payload": "{\"fixture\":\"node-smoke-test\"}",
+              "routingKey": "wormation-node-fixture"
+            },
+            "id": "publish",
+            "name": "Publish one synthetic message",
+            "position": {
+              "x": 310.0,
+              "y": 0.0
+            },
+            "type": "integration.rabbitmq"
+          },
+          {
+            "config": {
+              "credential": "rustmation:credential:0",
+              "intervalSeconds": 10,
+              "queue": "wormation-node-fixture"
+            },
+            "id": "queue",
+            "name": "Start from the queue",
+            "position": {
+              "x": 0.0,
+              "y": 200.0
+            },
+            "type": "trigger.rabbitmq"
+          }
+        ]
+      },
+      "key": "d05b1e05-bfe5-4d32-be2c-1fe693788df7",
+      "name": "68 · RabbitMQ publish and trigger",
+      "settings": {
+        "tags": [
+          "node-smoke-test"
+        ],
+        "timeout_ms": 45000
+      }
+    }
+  ],
+  "format": 1,
+  "variables": {}
+}

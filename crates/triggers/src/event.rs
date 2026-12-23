@@ -9,6 +9,18 @@ pub const FILE: &str = "trigger.file";
 pub const IMAP: &str = "trigger.imap";
 pub const KAFKA: &str = "trigger.kafka";
 pub const MQTT: &str = "trigger.mqtt";
+pub const RABBITMQ: &str = "trigger.rabbitmq";
+
+/// What a poll does with a message above the payload limit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Oversized {
+    /// Leave it in the queue and report a source error.
+    #[default]
+    Stop,
+    /// Discard it, or let the broker move it to a dead-letter exchange.
+    Reject,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "source", rename_all = "camelCase")]
@@ -32,6 +44,12 @@ pub enum Source {
     Mqtt {
         credential: uuid::Uuid,
         topic: String,
+    },
+    Rabbitmq {
+        credential: uuid::Uuid,
+        queue: String,
+        #[serde(default)]
+        oversized: Oversized,
     },
 }
 
@@ -101,6 +119,11 @@ impl Poll {
                     ));
                 }
             }
+            Source::Rabbitmq { queue, .. } => {
+                if queue.is_empty() || queue.len() > 255 || queue.contains('\0') {
+                    return Err(Error::Event("enter a queue name of at most 255 bytes"));
+                }
+            }
         }
         Ok(poll)
     }
@@ -112,6 +135,7 @@ impl Poll {
             Source::Imap { .. } => "imap",
             Source::Kafka { .. } => "kafka",
             Source::Mqtt { .. } => "mqtt",
+            Source::Rabbitmq { .. } => "rabbitmq",
         }
     }
 }

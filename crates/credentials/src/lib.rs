@@ -131,8 +131,8 @@ pub enum Error {
     InvalidTestPath,
     #[error("choose MQTT protocol version 3.1, 3.1.1, or 5.0")]
     InvalidMqttVersion,
-    #[error("choose verify-full or disable for MQTT TLS")]
-    InvalidMqttTls,
+    #[error("choose verify-full or disable for TLS")]
+    InvalidBrokerTls,
     #[error("choose verify-full, require or disable for PostgreSQL TLS")]
     InvalidPostgresTls,
     #[error("choose OAuth token authentication method post or basic")]

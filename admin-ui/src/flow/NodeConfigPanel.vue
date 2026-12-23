@@ -260,6 +260,9 @@ function setRelation(relation: string | undefined, fromPicker: boolean) {
   change({ ...clearedColumns, table: useLegacy ? relation : undefined, relation: useLegacy ? undefined : relation })
 }
 
+// Built-in nodes whose field descriptions are written for the form.
+const DESCRIBED = new Set(['core.log', 'integration.smtp', 'integration.rabbitmq', 'trigger.rabbitmq'])
+
 // JSON with expressions inside its values. Plain mode would save them as literal text.
 const JSON_TEMPLATES: Record<string, string> = {
   'integration.smtp': 'attachments', 'integration.mcpTool': 'arguments', 'integration.grpc': 'message',
@@ -503,7 +506,7 @@ function applyExpanded() {
             ? undefined : graphql && field.name === 'baseUrl' ? 'Endpoint' : field.label || field.name"
           :inline="field.type === 'boolean' && !field.runtimeType && field.widget !== 'decisionUncertain'"
           :required="plugin && field.required"
-          :description="(plugin || nodeType?.type === 'core.log' || nodeType?.type === 'integration.smtp' || field.widget === 'checkbox') && typeof field.description === 'string' ? field.description : undefined"
+          :description="(plugin || DESCRIBED.has(nodeType?.type ?? '') || field.widget === 'checkbox') && typeof field.description === 'string' ? field.description : undefined"
           :error="fieldError(field)"
           @leave="touched.add(field.name)"
         >

@@ -82,6 +82,10 @@ export const BRAND_ICONS: Record<string, LucideIcon> = {
     ['path', { d: 'M9.5 9.5h.01' }],
     ['path', { d: 'M14.5 9.5h.01' }],
   ]),
+  rabbitmq: createLucideIcon('brand-rabbitmq', [
+    ['path', { d: 'M4 20V4.5a1 1 0 0 1 1-1h2.5a1 1 0 0 1 1 1V10h3.5V4.5a1 1 0 0 1 1-1h2.5a1 1 0 0 1 1 1V10H19a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1Z' }],
+    ['circle', { cx: '15.5', cy: '15.5', r: '1' }],
+  ]),
   redis: createLucideIcon('brand-redis', [
     ['path', { d: 'M12 3 3 7l9 4 9-4Z' }],
     ['path', { d: 'M3 7v3l9 4 9-4V7' }],

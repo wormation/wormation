@@ -509,6 +509,18 @@ export default {
       ],
     },
     {
+      title: 'Exchange messages with RabbitMQ',
+      id: 'rabbitmq',
+      steps: [
+        'Create a RabbitMQ (AMQP 0.9.1) credential and select Test connection. The exchanges and queues must already exist.',
+        'To send, add RabbitMQ Publish and enter an exchange and routing key. To send directly to a queue, leave the exchange blank and enter the queue name as the routing key.',
+        'Map a stable message ID, such as an order number. If a connection fails before the broker confirms, a retry can send the message twice, and the ID lets the receiver notice.',
+        'To receive, add RabbitMQ Trigger and enter the queue. Each message starts one run. A redelivered message starts no second run if it has a message ID.',
+        'Choose Fetch one message to map real fields. The message returns to the queue, is marked as redelivered and may change position.',
+        'A message above 256 KiB stops the trigger and stays in the queue. Set Oversized messages to Reject to continue. The broker then discards such messages unless the queue has a dead-letter exchange.',
+      ],
+    },
+    {
       title: 'Call a gRPC method',
       id: 'grpc-request',
       steps: [

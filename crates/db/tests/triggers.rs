@@ -587,3 +587,26 @@ async fn only_one_request_consumes_an_editor_listener(pool: PgPool) {
             .is_none()
     );
 }
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn a_source_from_a_newer_release_does_not_block_other_triggers(pool: PgPool) {
+    let graph: FlowDefinition = serde_json::from_value(json!({"nodes": [
+        {"id":"newer","type":"trigger.rss","config":{"url":"https://example.org/newer"}},
+        {"id":"known","type":"trigger.rss","config":{"url":"https://example.org/known"}},
+    ]}))
+    .unwrap();
+    save(&pool, TENANT, None, true, &graph).await.unwrap();
+    sqlx::query(
+        "UPDATE trigger_registrations SET config = jsonb_set(config, '{source}', '\"future\"'),
+             next_fire_at = now() - interval '1 minute' WHERE node_id = 'newer'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    // The lease of the unreadable trigger still advances, so the next claim moves on.
+    assert!(event_triggers::claim(&pool).await.is_err());
+    let known = event_triggers::claim(&pool).await.unwrap().unwrap();
+    assert_eq!(known.node_id, "known");
+    assert!(event_triggers::claim(&pool).await.unwrap().is_none());
+}

@@ -49,6 +49,7 @@ const captureLabel = computed(() => ({
   'trigger.imap': 'Read recent message metadata',
   'trigger.kafka': 'Read recent record',
   'trigger.mqtt': 'Listen for one message',
+  'trigger.rabbitmq': 'Fetch one message',
 }[props.trigger.kind] ?? 'Capture for mapping'))
 const chooseRetained = ref(false)
 const runs = ref<Option[]>([])

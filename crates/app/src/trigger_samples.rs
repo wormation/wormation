@@ -250,6 +250,9 @@ pub async fn prepare(
                         Source::Kafka { credential, .. } => {
                             caller.credential(pool, *credential, &["kafka"]).await?
                         }
+                        Source::Rabbitmq { credential, .. } => {
+                            caller.credential(pool, *credential, &["amqp"]).await?
+                        }
                         Source::Mqtt { credential, topic } => {
                             if topic.starts_with("$share/") || topic.starts_with("$queue/") {
                                 return Err(Error::Invalid(

@@ -381,6 +381,18 @@ pub const TYPES: &[CredentialType] = &[
         ],
     },
     CredentialType {
+        id: "amqp",
+        label: "RabbitMQ (AMQP 0.9.1)",
+        fields: &[
+            HOST,
+            PORT,
+            USERNAME,
+            PASSWORD,
+            field("virtualHost", "Virtual host", false, false),
+            TLS,
+        ],
+    },
+    CredentialType {
         id: "mqtt",
         label: "MQTT",
         fields: &[
@@ -440,6 +452,7 @@ impl CredentialType {
                     | "imap"
                     | "kafka"
                     | "mqtt"
+                    | "amqp"
             )
     }
 
@@ -591,11 +604,11 @@ impl CredentialType {
                 if self.id == "postgres" && field.name == "tls" {
                     PostgresTls::parse(Some(value))?;
                 }
-                if self.id == "mqtt"
+                if matches!(self.id, "mqtt" | "amqp")
                     && field.name == "tls"
                     && !matches!(value, "" | "verify-full" | "disable")
                 {
-                    return Err(Error::InvalidMqttTls);
+                    return Err(Error::InvalidBrokerTls);
                 }
                 if field.name == MQTT_PROTOCOL_VERSION {
                     MqttVersion::parse(Some(value))?;

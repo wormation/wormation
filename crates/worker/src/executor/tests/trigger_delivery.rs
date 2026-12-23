@@ -170,6 +170,7 @@ fn trigger_config(kind: &str) -> Value {
         event::FILE => json!({"directory":"incoming"}),
         event::IMAP => json!({"credential":Uuid::new_v4(),"mailbox":"INBOX"}),
         event::KAFKA | event::MQTT => json!({"credential":Uuid::new_v4(),"topic":"events"}),
+        event::RABBITMQ => json!({"credential":Uuid::new_v4(),"queue":"events"}),
         triggers::MANUAL | triggers::CONVERSATION | triggers::ERROR | triggers::subflow::KIND => {
             json!({})
         }
@@ -444,7 +445,7 @@ async fn every_trigger_delivers_its_event_to_the_next_node_and_debug_pages(pool:
         }
         checked.insert(descriptor.kind);
     }
-    assert_eq!(checked.len(), 13);
+    assert_eq!(checked.len(), 14);
 }
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]

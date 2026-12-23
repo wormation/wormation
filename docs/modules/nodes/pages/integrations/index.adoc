@@ -24,6 +24,7 @@
 * xref:nodes:integrations/notion.adoc[Notion] (`integration.notion`)
 * xref:nodes:integrations/postgres.adoc[PostgreSQL] (`integration.postgres`)
 * xref:nodes:integrations/postiz.adoc[Postiz] (`integration.postiz`)
+* xref:nodes:integrations/rabbitmq.adoc[RabbitMQ Publish] (`integration.rabbitmq`)
 * xref:nodes:integrations/redis.adoc[Redis / Valkey] (`integration.redis`)
 * xref:nodes:integrations/rss.adoc[RSS Feed Read] (`integration.rss`)
 * xref:nodes:integrations/s3.adoc[S3 Storage] (`integration.s3`)
