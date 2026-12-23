@@ -331,12 +331,25 @@ message InternalRowFilterGroup {
   repeated InternalRowFilterClause children = 2;
 }
 
+enum InternalSortDirection {
+  INTERNAL_SORT_DIRECTION_UNSPECIFIED = 0;
+  INTERNAL_SORT_DIRECTION_ASCENDING = 1;
+  INTERNAL_SORT_DIRECTION_DESCENDING = 2;
+}
+
+// Up to three levels in priority order. Empty cells are last in both directions.
+message InternalRowSort {
+  string column_id = 1;
+  InternalSortDirection direction = 2;
+}
+
 message InternalTableView {
   string id = 1;
   string name = 2;
   repeated InternalRowFilter filters = 3;
   // Only returned by the group-capable RPCs; mutually exclusive with filters.
   InternalRowFilterGroup filter_group = 4;
+  repeated InternalRowSort sort = 5;
 }
 
 message ListViewsRequest { string table_id = 1; }
@@ -345,6 +358,7 @@ message ListViewsResponse { repeated InternalTableView views = 1; }
 message CreateInternalTableView {
   string name = 1;
   repeated InternalRowFilter filters = 2;
+  repeated InternalRowSort sort = 3;
 }
 
 message EditViewRequest {
@@ -360,6 +374,7 @@ message CreateFilterViewRequest {
   string table_id = 1;
   string name = 2;
   InternalRowFilterGroup filter_group = 3;
+  repeated InternalRowSort sort = 4;
 }
 message CreateFilterViewResponse { InternalTableView view = 1; }
 message ListFilterViewsRequest { string table_id = 1; }
@@ -373,6 +388,7 @@ message ListRowsRequest {
   // Search by row ID and optionally a text label in a link picker.
   string search = 5;
   string label_column = 6;
+  repeated InternalRowSort sort = 7;
 }
 message ListRowsResponse {
   repeated InternalRow rows = 1;
@@ -386,6 +402,7 @@ message ListRowsWithFilterGroupRequest {
   InternalRowFilterGroup filter_group = 4;
   string search = 5;
   string label_column = 6;
+  repeated InternalRowSort sort = 7;
 }
 message ListRowsWithFilterGroupResponse {
   repeated InternalRow rows = 1;

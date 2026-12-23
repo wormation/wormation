@@ -61,6 +61,7 @@ async fn indexes_keep_saved_group_pages_and_allow_key_reuse(pool: PgPool) {
         ViewEdit::Create {
             name: "Nested".into(),
             filters,
+            sort: Vec::new(),
         },
     )
     .await
@@ -255,6 +256,7 @@ async fn collections_keep_legacy_selections_and_paged_membership(pool: PgPool) {
         ViewEdit::Create {
             name: "Red".into(),
             filters,
+            sort: Vec::new(),
         },
     )
     .await
@@ -641,6 +643,7 @@ async fn scalar_index_transitions_and_comparison_rules(pool: PgPool) {
             ViewEdit::Create {
                 name: format!("{kind:?}"),
                 filters: query.filters.clone(),
+                sort: Vec::new(),
             },
         )
         .await

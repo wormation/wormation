@@ -3,6 +3,7 @@ mod folders;
 mod indexes;
 mod rows;
 mod settings;
+mod sort;
 mod values;
 mod views;
 
@@ -25,8 +26,9 @@ pub use settings::{CheckboxGlyph, ColorSwatch, FieldSettings, RatingGlyph, Selec
 pub use values::{Kind, validate_temporal, value as validate_cell};
 pub use views::{View, ViewEdit, edit_view, list_views};
 pub use wormation_engine::internal_table::{
-    Cells as CellPatch, Combinator as FilterCombinator, Edit as RowEdit, Filter, FilterClause,
-    FilterGroup, Filters, Operator as FilterOperator, Query as RowQuery,
+    Cells as CellPatch, Combinator as FilterCombinator, Direction as SortDirection,
+    Edit as RowEdit, Filter, FilterClause, FilterGroup, Filters, Operator as FilterOperator,
+    Query as RowQuery, Sort,
 };
 
 pub use wormation_engine::internal_table::BATCH_LIMIT as ROW_LIMIT;

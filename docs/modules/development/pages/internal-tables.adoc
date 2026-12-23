@@ -52,17 +52,28 @@ optional `folder_id`. Reading requires `tables:read`; organizing requires
   single-line input, and Escape discards the current edit. Use *Clear cell* or
   press Delete on a selected cell to empty it. An empty string, false, zero, and
   JSON `null` are stored values.
+. For a longer value in a *Long text* or *JSON* cell, choose *Open editor* while
+  editing, or press Shift+F2 on the selected cell. The dialog highlights and
+  indents JSON and marks syntax errors. *Format* changes only the whitespace.
+  Save with *Save* or Ctrl+Enter (Cmd+Enter on macOS). If someone else changed
+  the row, your text stays until you choose *Reload row*.
 . Choose *Filters* to add conditions and nested *All (AND)* or *Any (OR)*
   groups. Choose *Apply filters* to start at the first page, or *Cancel* to
   keep the current results. For a simple condition, use the filter button in
   the column header. Page through matches with *Previous* and *Next*. Refresh to see
   changes from other users or flows. If someone changed the row while you were
   editing it, use *Reload row* to review the current value and edit again.
-. Choose *Save as view* to name the current filters. Use the view picker or
-  bookmark its URL to return to the same filters. Changing filters in a saved
-  view keeps the saved settings; choose *Reset to saved filters* to restore them
+. Use the sort button in a column header to sort ascending, then descending,
+  then not at all. Choose *Sort* to combine up to three columns. Sorting covers
+  all pages, and empty cells come last in both directions. JSON, Multi-select,
+  Tags, Color and Link to table columns cannot be sorted. After an edit, a row
+  moves to its new position when you finish editing.
+. Choose *Save as view* to name the current filters and sort. Use the view picker or
+  bookmark its URL to return to them. Changing the filters or sort of a saved
+  view keeps the saved settings; choose *Reset to saved view* to restore them
   or *Save as view* to give the new combination its own name. If a filtered
   column is deleted, the view shows an error until you choose another view.
+  If only a sorted column is deleted, the view opens without that sort.
 . To link a row, choose a target table and optionally a text label column when
   creating the Link column. Use the row picker to search by ID or label.
   The grid opens the linked row from its label; if the label is empty or removed,
@@ -416,7 +427,15 @@ audited without cell or filter values.
 A tenant can have 50 tables. A table can have up to 64 active columns and 100,000
 rows, with 64 KiB of encoded data per row. Pages are capped at 100 rows and 1 MiB.
 Each table can have up to 50 saved views, with up to 16 KiB of filters per view.
-Paging sees live data. Schema or filter changes invalidate previous cursors.
+Paging sees live data. Schema, filter or sort changes invalidate previous cursors.
+
+API callers can pass up to three `sort` levels, each with a column and a direction.
+Text sorts by its first 256 characters without regard to case, using the ICU
+collation `und-x-icu`. The official PostgreSQL images include ICU; a custom build
+needs it too. Single select columns follow the order of their options. Rows with
+equal values keep append order. Upgrade all servers before the Admin UI: an
+earlier server ignores `sort`. The Internal Table node keeps append order.
+
 Row listings keep the relative order of records that existed before append order
 was introduced, and list newly added rows after them. Cursors issued before the
 change must restart from the first page.

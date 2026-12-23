@@ -167,6 +167,22 @@ async fn indexed_tables_restore_across_majors(pool: PgPool) {
     )
     .await
     .unwrap();
+    let sort: Vec<Sort> =
+        serde_json::from_value(json!([{"column": s.columns[1].id, "direction": "descending"}]))
+            .unwrap();
+    edit_view(
+        &pool,
+        TENANT,
+        None,
+        table,
+        ViewEdit::Create {
+            name: "Sorted".into(),
+            filters: Filters::default(),
+            sort: sort.clone(),
+        },
+    )
+    .await
+    .unwrap();
     let op = recovery::freeze(&pool, TENANT, owner, &[2; 32], false)
         .await
         .unwrap();
@@ -218,6 +234,9 @@ async fn indexed_tables_restore_across_majors(pool: PgPool) {
                 let mut item: serde_json::Value = serde_json::from_slice(body).unwrap();
                 if name == "internal_table_columns" && variant == "legacy" {
                     item.as_object_mut().unwrap().remove("index_mode");
+                }
+                if name == "internal_table_views" && variant == "legacy" {
+                    item.as_object_mut().unwrap().remove("sort").unwrap();
                 }
                 if name == format!("it_{}", catalog.simple()) && variant == "invalid-tags" {
                     item[format!("c_{}", tags.simple())] = json!(["x", " x"]);
@@ -286,6 +305,21 @@ async fn indexed_tables_restore_across_majors(pool: PgPool) {
             assert_eq!(r.id, original.id);
             assert_eq!(r.values.0, original.values.0);
         }
+        let restored_sort: sqlx::types::Json<Vec<Sort>> = sqlx::query_scalar(
+            "SELECT sort FROM internal_table_views WHERE tenant_id = $1 AND name = 'Sorted'",
+        )
+        .bind(target)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        assert_eq!(
+            restored_sort.0,
+            if variant == "legacy" {
+                Vec::new()
+            } else {
+                sort.clone()
+            }
+        );
         let restored = row_schema(&mut tx, target, table, true).await.unwrap();
         for col in &s.columns {
             let mode = if variant == "legacy" {

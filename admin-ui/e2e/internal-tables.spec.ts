@@ -403,7 +403,7 @@ test('create, link, filter and conditionally edit internal table rows', async ({
   await expect(page.getByText('No matching rows.')).toBeVisible()
   await page.getByRole('button', { name: 'Clear filters' }).click()
   await expect(page.getByRole('link', { name: 'Münch_100%' })).toBeVisible()
-  await page.getByRole('button', { name: 'Reset to saved filters' }).click()
+  await page.getByRole('button', { name: 'Reset to saved view' }).click()
   await expect(page.getByText('No matching rows.')).toBeVisible()
 
   await page.getByRole('button', { name: 'Filter Data' }).click()
@@ -426,7 +426,7 @@ test('create, link, filter and conditionally edit internal table rows', async ({
   await api.editRow({
     tableId: requests, rowId: filteredOut.id, revision: filteredOut.revision, change: { case: 'delete', value: true },
   }, auth)
-  await page.getByRole('button', { name: 'Reset to saved filters' }).click()
+  await page.getByRole('button', { name: 'Reset to saved view' }).click()
   await expect(page.getByText('No matching rows.')).toBeVisible()
 
   await page.getByRole('button', { name: 'Actions for Data' }).click()

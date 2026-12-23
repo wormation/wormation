@@ -4,7 +4,7 @@ import { computed, defineAsyncComponent, inject, nextTick, provide,ref, watch } 
 import { agentPreview } from './preview'
 import { toast } from 'vue-sonner'
 import FormFieldRow from '@/components/FormFieldRow.vue'
-import NodeEditorDialog from './NodeEditorDialog.vue'
+import NodeEditorDialog from '@/components/NodeEditorDialog.vue'
 import LogPreview from './fields/LogPreview.vue'
 import { mappingContext } from './fields/mapping'
 import { changeMode, loopContext, loopFields } from './iteration'

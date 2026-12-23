@@ -11,6 +11,8 @@ mod indexes;
 mod numeric;
 #[path = "internal_tables/settings.rs"]
 mod settings;
+#[path = "internal_tables/sorting.rs"]
+mod sorting;
 
 async fn create(pool: &PgPool, name: &str) -> Schema {
     update_schema(
@@ -861,6 +863,7 @@ async fn saved_views_validate_filters_and_belong_to_one_table_and_tenant(pool: P
     let save = |name: &str, filters: Vec<Filter>| ViewEdit::Create {
         name: name.into(),
         filters: Filters::Flat(filters),
+        sort: Vec::new(),
     };
     assert!(matches!(
         edit_view(
@@ -907,6 +910,7 @@ async fn saved_views_validate_filters_and_belong_to_one_table_and_tenant(pool: P
         ViewEdit::Create {
             name: "Grouped".into(),
             filters: grouped.clone(),
+            sort: Vec::new(),
         },
     )
     .await
@@ -926,6 +930,7 @@ async fn saved_views_validate_filters_and_belong_to_one_table_and_tenant(pool: P
         ViewEdit::Create {
             name: "Representable group".into(),
             filters: flat_group,
+            sort: Vec::new(),
         },
     )
     .await

@@ -589,7 +589,10 @@ struct TableViewsQuery {
 struct CreateTableView {
     table_id: String,
     name: String,
+    #[serde(default)]
     filters: table_store::Filters,
+    #[serde(default)]
+    sort: Vec<table_store::Sort>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -2750,7 +2753,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Page internal table rows in append order. Use query.filters as an AND list or as nested groups with combinator (and/or) and children. Filter operands are literal. For tags and multi_select use contains_any, contains_all or contains_none with a nonempty string array. Continue with next_cursor; SQL empty values are omitted.",
+        description = "Page internal table rows in append order, or by query.sort with up to three {column, direction} levels, direction ascending or descending. Empty cells sort last. JSON, tags, multi_select, color and link columns cannot be sorted. Use query.filters as an AND list or as nested groups with combinator (and/or) and children. Filter operands are literal. For tags and multi_select use contains_any, contains_all or contains_none with a nonempty string array. Continue with next_cursor and the same filters and sort; SQL empty values are omitted.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_internal_rows(
@@ -2773,7 +2776,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "List saved flat and grouped filters for an internal table. Use next_offset to continue.",
+        description = "List saved views of an internal table with their filters and sort. Use next_offset to continue.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_internal_table_views(
@@ -2797,7 +2800,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Save a named internal table view with a flat AND list or a nested filter group. Operands are literal."
+        description = "Save a named internal table view with filters, a sort or both. Filters are a flat AND list or a nested group with literal operands. sort takes up to three {column, direction} levels."
     )]
     async fn create_internal_table_view(
         &self,
@@ -2813,6 +2816,7 @@ impl Mcp {
             table_store::ViewEdit::Create {
                 name: input.name,
                 filters: input.filters,
+                sort: input.sort,
             },
         )
         .await

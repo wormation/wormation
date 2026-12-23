@@ -11,7 +11,7 @@ import { agentPreview } from './preview'
 import type { Config } from './schema'
 import { entries,record } from './fields/agentLibrary'
 import AgentLibrary from './fields/AgentLibrary.vue'
-import NodeEditorDialog from './NodeEditorDialog.vue'
+import NodeEditorDialog from '@/components/NodeEditorDialog.vue'
 import AgentStepDetail from './AgentStepDetail.vue'
 
 const props=defineProps<{nodeId:string;config:Config;draft:()=>Flow;httpCredentials?:string[]}>()

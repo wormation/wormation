@@ -148,6 +148,11 @@ export function columnKindLabel(spec?: InternalColumnSpec) {
   return spec?.settings?.presentation.case === 'checkbox' ? 'Checkbox' : kindLabels[spec?.kind ?? Kind.UNSPECIFIED]
 }
 
+/** Types whose values often need more room than a cell. */
+export function isLongValue(kind: Kind | undefined) {
+  return kind === Kind.TEXT || kind === Kind.JSON
+}
+
 export function isText(kind: Kind | undefined) {
   return kind === Kind.TEXT || kind === Kind.VARCHAR
 }

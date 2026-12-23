@@ -255,6 +255,12 @@ pub async fn apply(
     )
     .execute(&mut **tx)
     .await?;
+    sqlx::query(
+        "UPDATE pg_temp.recovery_rows SET body = body || '{\"sort\":[]}'::jsonb
+        WHERE category='internal_table_views' AND NOT (body ? 'sort')",
+    )
+    .execute(&mut **tx)
+    .await?;
     for &table in TABLES {
         if table == "tenants" || !manifest.entries.contains_key(table) {
             continue;

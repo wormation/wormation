@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input'
 import { useLibraryPage } from '@/composables/useLibraryPage'
 import type { AgentSkill, AgentSkillSummary } from '@/gen/wormation/v1/credential_pb'
 import { folderPath } from '../directory'
-import NodeEditorDialog from '../NodeEditorDialog.vue'
+import NodeEditorDialog from '@/components/NodeEditorDialog.vue'
 import { record } from './agentLibrary'
 
 type Row = Record<string, unknown>

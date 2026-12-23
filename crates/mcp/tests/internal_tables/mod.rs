@@ -226,7 +226,27 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         .structured_content
         .unwrap();
     assert_eq!(page["rows"], json!([created]));
-    let view = json!({"table_id":table, "name":"Grouped", "filters":grouped["query"]["filters"]});
+    let lower = json!({"table_id": table, "change":{"operation":"create","cells":{"values":{(column):"7"}}}});
+    let lower = manager
+        .call_tool(tool("edit_internal_row", lower))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let sort = json!([{"column": column, "direction": "ascending"}]);
+    let mut sorted = json!({"table_id": table, "query": {"limit": 1, "sort": sort}});
+    for (expected, more) in [(&lower, true), (&created, false)] {
+        let page = reader
+            .call_tool(tool("list_internal_rows", sorted.clone()))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(page["rows"], json!([expected]));
+        assert_eq!(page["has_more"], more);
+        sorted["query"]["cursor"] = page["next_cursor"].clone();
+    }
+    let view = json!({"table_id":table, "name":"Grouped", "filters":grouped["query"]["filters"], "sort": sort});
     assert!(
         reader
             .call_tool(tool("create_internal_table_view", view.clone()))

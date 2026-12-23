@@ -19,6 +19,34 @@ insert measures physical write overhead without application or network batching.
 Local Docker, Alpine images, 2026-12-21. Each pair is baseline → Standard.
 Compare within one PostgreSQL major. Timing includes database round trips.
 
+## Sorting (361)
+
+```sh
+WORMATION_SORT_BENCH=1 CARGO_INCREMENTAL=0 cargo test -p wormation-db --test internal_tables sort_benchmark -- --ignored --nocapture
+```
+
+100,000 rows with a mixed-case text column and an integer column holding 50,000
+distinct values. Each query reads 100 rows through `list_rows` with five warmups
+and 30 measured calls. The deep page continues from the middle of the table.
+Measured on 2026-12-24 with local Alpine containers and tmpfs storage, on a
+machine with other work running, so treat small differences as noise.
+
+p95 in ms, first page / deep page:
+
+| Order | 17, no index | 17, Standard | 18, no index | 18, Standard |
+|---|---:|---:|---:|---:|
+| Append order | 1.6 / 2.7 | 1.2 / 1.2 | 1.6 / 1.4 | 5.0 / 5.3 |
+| Number, ascending | 49.0 / 28.3 | 1.5 / 16.8 | 41.4 / 24.3 | 7.2 / 43.6 |
+| Number, descending | 53.0 / 23.8 | 41.4 / 23.7 | 77.6 / 24.2 | 51.9 / 28.6 |
+| Text, ascending | 78.8 / 81.4 | 84.1 / 77.7 | 78.7 / 105.9 | 107.2 / 94.4 |
+
+A Standard index serves only the first pages of an ascending sort on a number or
+date (104 blocks instead of 1,592). Descending order needs a sort because ties
+keep append order, and text sorts by a collated prefix that no managed index
+covers. Those queries scan the table and keep only the requested rows, which
+stays well below the 10-second statement timeout. Append order generates the
+same SQL as before this change.
+
 ## Collections (331)
 
 The current fixture adds a Tags column and a fourth index (GIN). Each row

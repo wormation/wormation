@@ -216,6 +216,7 @@ async fn configured_fields_keep_values_filters_and_concurrent_settings_consisten
         ViewEdit::Create {
             name: "Needs review".into(),
             filters: filter,
+            sort: Vec::new(),
         },
     )
     .await

@@ -7,10 +7,10 @@ use sqlx::types::Json;
 use crate::{PgPool, Uuid, team};
 
 use super::{
-    Error, FilterClause, FilterCombinator, Filters, Result,
+    Error, FilterClause, FilterCombinator, Filters, Result, Sort,
     catalog::{Lock, load, name},
     rows::saved_filter,
-    set_timeouts,
+    set_timeouts, sort,
 };
 
 const VIEW_LIMIT: i64 = 50;
@@ -21,11 +21,18 @@ pub struct View {
     pub id: Uuid,
     pub name: String,
     pub filters: Json<Filters>,
+    pub sort: Json<Vec<Sort>>,
 }
 
 pub enum ViewEdit {
-    Create { name: String, filters: Filters },
-    Delete { id: Uuid },
+    Create {
+        name: String,
+        filters: Filters,
+        sort: Vec<Sort>,
+    },
+    Delete {
+        id: Uuid,
+    },
 }
 
 pub async fn list_views(pool: &PgPool, tenant: Uuid, table: Uuid) -> Result<Vec<View>> {
@@ -33,7 +40,7 @@ pub async fn list_views(pool: &PgPool, tenant: Uuid, table: Uuid) -> Result<Vec<
     set_timeouts(&mut tx).await?;
     load(&mut tx, tenant, table, Lock::Read).await?;
     let views = sqlx::query_as(
-        "SELECT id, name, filters FROM internal_table_views
+        "SELECT id, name, filters, sort FROM internal_table_views
          WHERE tenant_id = $1 AND table_id = $2 ORDER BY lower(name), id",
     )
     .bind(tenant)
@@ -59,8 +66,10 @@ pub async fn edit_view(
         ViewEdit::Create {
             name: input,
             mut filters,
+            sort,
         } => {
             let name = name(&input)?;
+            sort::check(&sort, &schema)?;
             if serde_json::to_vec(&filters)
                 .expect("filters serialize")
                 .len()
@@ -72,9 +81,11 @@ pub async fn edit_view(
             }
             match &mut filters {
                 Filters::Flat(filters) => {
-                    if filters.is_empty() || filters.len() > schema.columns.len() {
+                    if (filters.is_empty() && sort.is_empty())
+                        || filters.len() > schema.columns.len()
+                    {
                         return Err(Error::Invalid(
-                            "provide at least one filter and at most one per column".into(),
+                            "provide a sort or at least one filter, and at most one filter per column".into(),
                         ));
                     }
                     let mut columns = BTreeSet::new();
@@ -123,13 +134,14 @@ pub async fn edit_view(
                 return Err(Error::Limit("a table can have at most 50 saved views"));
             }
             let view: View = sqlx::query_as(
-                "INSERT INTO internal_table_views (tenant_id, table_id, name, filters)
-                 VALUES ($1, $2, $3, $4) RETURNING id, name, filters",
+                "INSERT INTO internal_table_views (tenant_id, table_id, name, filters, sort)
+                 VALUES ($1, $2, $3, $4, $5) RETURNING id, name, filters, sort",
             )
             .bind(tenant)
             .bind(table)
             .bind(name)
             .bind(Json(filters))
+            .bind(Json(sort))
             .fetch_one(&mut *tx)
             .await?;
             ("table.view.create", view.id, Some(view))

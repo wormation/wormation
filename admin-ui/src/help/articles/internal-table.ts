@@ -1,7 +1,7 @@
 import type { GuideArticle } from '../topics'
 
 export default {
-  intro: 'Read and edit rows in the grid, follow links to other tables, and save filters as views your team can reopen.',
+  intro: 'Read and edit rows in the grid, follow links to other tables, and save filters and sorting as views your team can reopen.',
   sections: [
     {
       title: 'Import CSV rows',
@@ -29,12 +29,30 @@ export default {
       }],
     },
     {
-      title: 'Save a filtered view',
+      title: 'Edit long text and JSON',
+      id: 'edit-long-values',
+      steps: [
+        'Select a Long text or JSON cell and choose Open editor, or press Shift+F2 on the selected cell. Unsaved text from the cell moves into the dialog.',
+        'JSON is indented and colored, and syntax errors are marked beside the line. Format tidies the whitespace and leaves the values alone.',
+        'Choose Save or press Ctrl+Enter (Cmd+Enter on macOS). Clear cell leaves the cell empty, which differs from JSON null. If someone else changed the row, your text stays open until you choose Reload row.',
+      ],
+    },
+    {
+      title: 'Sort rows',
+      id: 'sort',
+      steps: [
+        'Choose Sort in a column header for ascending order. Choose it again for descending, and once more to remove the sort.',
+        'Choose Sort above the grid to combine up to three columns. Use the arrows to change which column counts first.',
+        'Sorting covers every page, and empty cells come last. Single select follows the order of its options. JSON, Multi-select, Tags, Color and Link to table cannot be sorted. An edited row moves when you finish editing.',
+      ],
+    },
+    {
+      title: 'Save a view',
       id: 'views',
       steps: [
         'Choose Filters above the grid. Add conditions, then choose All (AND) or Any (OR). Use Add group to combine the two, such as Priority greater than 2 AND (Status starts with open OR Status ends with review).',
         'Choose Apply filters to update the grid from the first page, or Cancel to keep your current results. For a simple filter on one column, use Filter in the column header.',
-        'Select Save as view, name the view, and select Save view. Reopen it from the table’s view selector, or choose All rows to return to the unfiltered view.',
+        'Select Save as view, name the view, and select Save view. It keeps the current filters and sort. Reopen it from the table’s view selector, or choose All rows to clear both.',
       ],
       figures: [{
         file: 'table-view.png',

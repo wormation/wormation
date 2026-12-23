@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Code, ConnectError } from '@connectrpc/connect'
-import { ArrowDownRight, ArrowLeft, Bookmark, ChevronLeft, ChevronRight, Ellipsis, Filter, Plus, RotateCw, Trash2, X } from '@lucide/vue'
+import { ArrowDown, ArrowDownRight, ArrowLeft, ArrowUp, ArrowUpDown, Bookmark, ChevronLeft, ChevronRight, Ellipsis, Filter, Plus, RotateCw, Trash2, X } from '@lucide/vue'
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger } from 'reka-ui'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -11,9 +11,10 @@ import SimpleSelect from '@/components/SimpleSelect.vue'
 import { Button } from '@/components/ui/button'
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useConfirm } from '@/composables/useConfirm'
-import type { EditTableRequest, InternalColumn, InternalRow, InternalRowFilter, InternalTableSchema, InternalTableView } from '@/gen/wormation/v1/table_pb'
+import type { EditTableRequest, InternalColumn, InternalRow, InternalRowFilter, InternalRowSort, InternalTableSchema, InternalTableView } from '@/gen/wormation/v1/table_pb'
 import { useAuthStore } from '@/stores/auth'
 import { type GridFilters, gridFilterLeaves, noGridFilters, sameGridFilters, viewFilters } from '@/tables/gridFilters'
+import { cycleSort, Direction, isSortable, sameSort } from '@/tables/gridSort'
 import SaveTableViewDialog from '@/tables/SaveTableViewDialog.vue'
 import TableFiltersDialog from '@/tables/TableFiltersDialog.vue'
 import TableCellValue from '@/tables/TableCellValue.vue'
@@ -25,7 +26,8 @@ import TableImportDialog from '@/tables/TableImportDialog.vue'
 import TableQuickFilter from '@/tables/TableQuickFilter.vue'
 import TableRowDialog from '@/tables/TableRowDialog.vue'
 import TableSchemaDialog from '@/tables/TableSchemaDialog.vue'
-import { collectionEntries, columnKindLabel, controlValue, isCollection, isNumeric, Kind, selectOptions } from '@/tables/values'
+import TableSortDialog from '@/tables/TableSortDialog.vue'
+import { collectionEntries, columnKindLabel, controlValue, isCollection, isLongValue, isNumeric, Kind, selectOptions } from '@/tables/values'
 
 const props = defineProps<{ id: string }>()
 const auth = useAuthStore()
@@ -39,6 +41,7 @@ const schemaAction = ref<SchemaAction>()
 const importing = ref(false)
 const rowDetail = ref<InternalRow>()
 const activeCell = shallowRef<CellAddress>()
+const expandCell = ref(false)
 const selectedCell = shallowRef<CellAddress>()
 const newRowId = ref('')
 const rowCreation = shallowRef<AbortController>()
@@ -60,7 +63,14 @@ const quickFilters = computed(() => filters.value.kind === 'flat'
   ? new Map(filters.value.filters.map((filter) => [filter.columnId, filter])) : undefined)
 const filterDraft = ref<{ column?: string }>()
 const applyingFilters = shallowRef<AbortController>()
-let appliedPage: { filters: GridFilters; response: Awaited<ReturnType<typeof fetchRows>> } | undefined
+const sort = shallowRef<InternalRowSort[]>([])
+// A deleted column cannot be sorted, but the same rows still match.
+const activeSort = computed(() => {
+  const columns = new Set(schema.value?.columns.map((column) => column.id))
+  return sort.value.filter(({ columnId }) => columns.has(columnId))
+})
+const sorting = ref(false)
+let appliedPage: { filters: GridFilters; sort: InternalRowSort[]; response: Awaited<ReturnType<typeof fetchRows>> } | undefined
 const views = ref<InternalTableView[]>([])
 const viewsLoading = ref(true)
 const viewsError = ref('')
@@ -83,7 +93,7 @@ const viewOptions = computed(() => [
 ])
 const viewModified = computed(() => {
   const view = selectedView.value
-  return view && !sameGridFilters(viewFilters(view), filters.value)
+  return view && !(sameGridFilters(viewFilters(view), filters.value) && sameSort(view.sort, sort.value))
 })
 const pages = ref([{ cursor: '', offset: 0 }])
 const size = ref('50')
@@ -123,6 +133,7 @@ watch([() => props.id, () => auth.user?.tenantId, reloadSchema], async ([id, ten
     viewsLoading.value = true
     viewsError.value = ''
     filters.value = noGridFilters
+    sort.value = []
   }
   rows.value = []
   next.value = ''
@@ -161,8 +172,9 @@ watch([tableId, () => auth.user?.tenantId, viewsRequest], async ([id], _, onClea
   }
 })
 
-function resetViewFilters() {
+function resetView() {
   filters.value = selectedView.value ? viewFilters(selectedView.value) : noGridFilters
+  sort.value = selectedView.value?.sort ?? []
 }
 
 watch([viewId, () => selectedView.value?.id], () => {
@@ -170,10 +182,10 @@ watch([viewId, () => selectedView.value?.id], () => {
   rows.value = []
   next.value = ''
   resetEditing()
-  resetViewFilters()
+  resetView()
 })
 
-watch([filters, size], () => { pages.value = [{ cursor: '', offset: 0 }] }, { flush: 'sync' })
+watch([filters, sort, size], () => { pages.value = [{ cursor: '', offset: 0 }] }, { flush: 'sync' })
 
 function missingFilterColumn(leaves: InternalRowFilter[]) {
   const columns = new Set(schema.value?.columns.map((column) => column.id))
@@ -182,11 +194,12 @@ function missingFilterColumn(leaves: InternalRowFilter[]) {
 
 function closeFilterDraft() {
   filterDraft.value = undefined
+  sorting.value = false
   applyingFilters.value?.abort()
 }
 
-function fetchRows(tableId: string, limit: number, cursor: string, filters: GridFilters, signal: AbortSignal) {
-  const request = { tableId, limit, cursor }
+function fetchRows(tableId: string, limit: number, cursor: string, filters: GridFilters, sort: InternalRowSort[], signal: AbortSignal) {
+  const request = { tableId, limit, cursor, sort }
   return filters.kind === 'group'
     ? tableClient.listRowsWithFilterGroup({ ...request, filterGroup: filters.group }, { signal })
     : tableClient.listRows({ ...request, filters: filters.filters }, { signal })
@@ -209,7 +222,7 @@ function nextPage() {
   pages.value = [...pages.value, { cursor: next.value, offset: rowOffset.value + rows.value.length }]
 }
 
-watch([schema, cursor, filters, size, changed, viewError, viewId], async (_, __, onCleanup) => {
+watch([schema, cursor, filters, sort, size, changed, viewError, viewId], async (_, __, onCleanup) => {
   const abort = new AbortController()
   onCleanup(() => abort.abort())
   const table = schema.value?.table
@@ -229,9 +242,9 @@ watch([schema, cursor, filters, size, changed, viewError, viewId], async (_, __,
   try {
     const staged = appliedPage
     appliedPage = undefined
-    const response = staged?.filters === filters.value
+    const response = staged?.filters === filters.value && staged.sort === sort.value
       ? staged.response
-      : await fetchRows(table.id, Number(size.value), cursor.value, filters.value, abort.signal)
+      : await fetchRows(table.id, Number(size.value), cursor.value, filters.value, activeSort.value, abort.signal)
     if (abort.signal.aborted) return
     if (response.rows.length === 0 && pages.value.length > 1) {
       previousPage()
@@ -269,7 +282,7 @@ watch([() => route.query.row, schema], async ([row, current], _, onCleanup) => {
   }
 })
 
-async function applyGridFilters(candidate: GridFilters, draftSignal?: AbortSignal): Promise<boolean> {
+async function applyGridFilters(candidate: GridFilters, draftSignal?: AbortSignal, order = activeSort.value): Promise<boolean> {
   const currentSchema = schema.value
   const table = currentSchema?.table
   if (!table || gridLocked.value || viewError.value) return false
@@ -277,17 +290,20 @@ async function applyGridFilters(candidate: GridFilters, draftSignal?: AbortSigna
   const currentTenant = auth.user?.tenantId
   const currentSize = size.value
   const currentFilters = filters.value
+  const currentSort = sort.value
   const abort = new AbortController()
   applyingFilters.value = abort
   const signal = draftSignal ? AbortSignal.any([draftSignal, abort.signal]) : abort.signal
   try {
-    const response = await fetchRows(table.id, Number(currentSize), '', candidate, signal)
+    const response = await fetchRows(table.id, Number(currentSize), '', candidate, order, signal)
     if (signal.aborted || currentSchema !== schema.value || currentView !== viewId.value
       || currentTenant !== auth.user?.tenantId
-      || currentSize !== size.value || currentFilters !== filters.value || viewError.value) return false
+      || currentSize !== size.value || currentFilters !== filters.value
+      || currentSort !== sort.value || viewError.value) return false
     const applied = { ...candidate }
-    appliedPage = { filters: applied, response }
+    appliedPage = { filters: applied, sort: order, response }
     filters.value = applied
+    sort.value = order
     return true
   } catch (failure) {
     if (signal.aborted) return false
@@ -295,6 +311,38 @@ async function applyGridFilters(candidate: GridFilters, draftSignal?: AbortSigna
   } finally {
     if (applyingFilters.value === abort) applyingFilters.value = undefined
   }
+}
+
+function applySort(order: InternalRowSort[], signal?: AbortSignal) {
+  return applyGridFilters(filters.value, signal, order)
+}
+
+async function sortBy(column: InternalColumn) {
+  try {
+    await applySort(cycleSort(activeSort.value, column.id))
+  } catch (error) {
+    notifyError('Could not sort the rows', { error })
+  }
+}
+
+function sortState(column: InternalColumn) {
+  const index = activeSort.value.findIndex(({ columnId }) => columnId === column.id)
+  if (index < 0) return
+  return { priority: index + 1, descending: activeSort.value[index]?.direction === Direction.DESCENDING }
+}
+
+function ariaSort(column: InternalColumn) {
+  const state = sortState(column)
+  // Only the first level describes the order of the whole table.
+  if (state?.priority !== 1) return isSortable(column) ? 'none' : undefined
+  return state.descending ? 'descending' : 'ascending'
+}
+
+function sortHint(column: InternalColumn) {
+  const state = sortState(column)
+  if (!state) return 'Not sorted'
+  const direction = state.descending ? 'Descending' : 'Ascending'
+  return activeSort.value.length > 1 ? `${direction}, level ${state.priority} of ${activeSort.value.length}` : direction
 }
 
 async function applyFilter(id: string, filter: InternalRowFilter | undefined) {
@@ -361,8 +409,9 @@ function cellValue(row: InternalRow, column: InternalColumn) {
   return option ? `${option.label}${option.archived ? ' (Archived)' : ''}` : raw
 }
 
-function startCell(row: InternalRow, column: InternalColumn) {
+function startCell(row: InternalRow, column: InternalColumn, expand = false) {
   if (!canEditCell.value) return
+  expandCell.value = expand && !activeCell.value && isLongValue(column.spec?.kind)
   const destination = { row: row.id, column: column.id }
   if (activeCell.value) {
     if (!isEditing(row, column)) void commitCell(destination)
@@ -411,6 +460,7 @@ function refreshEditedRows() {
 }
 
 async function closeCell(boundary?: 'before' | 'after') {
+  expandCell.value = false
   const cell = activeCell.value
   activeCell.value = undefined
   refreshEditedRows()
@@ -427,21 +477,26 @@ function replaceRow(row: InternalRow) {
   rows.value = rows.value.map((current) => current.id === row.id ? row : current)
 }
 
-async function reloadCell(row: InternalRow) {
+function rowChanged(row: InternalRow) {
   replaceRow(row)
-  refreshAfterEdit ||= activeFilters.value.length > 0
+  // The row can leave the filter or move. Wait until editing ends to refresh.
+  refreshAfterEdit ||= activeFilters.value.length > 0 || activeSort.value.length > 0
+}
+
+async function reloadCell(row: InternalRow) {
+  rowChanged(row)
   await closeCell()
 }
 
 async function commitCell(destination?: CellDestination, clear = false) {
   const cell = activeCell.value
   const editor = cellEditors.value?.[0]
+  expandCell.value = false
   if (!cell || !editor || rowCreation.value) return
   const result = await editor.commit(clear)
   if (activeCell.value !== cell || result.status === 'blocked') return
   if (result.status === 'saved') {
-    replaceRow(result.row)
-    refreshAfterEdit ||= activeFilters.value.length > 0
+    rowChanged(result.row)
   }
   if (destination === 'new') {
     activeCell.value = undefined
@@ -717,16 +772,43 @@ async function removeRow(row: InternalRow) {
             <X /> Clear filters
           </Button>
           <Button
+            variant="outline"
+            size="sm"
+            :disabled="gridLocked || !!viewError || !!(viewId && !selectedView)"
+            @click="sorting = true"
+          >
+            <ArrowUpDown /> Sort
+          </Button>
+          <span
+            v-if="activeSort.length && !viewError"
+            class="inline-flex items-center gap-1 rounded-sm bg-primary/10 px-2 py-1 text-xs font-medium text-primary-text"
+          >
+            <ArrowUpDown
+              class="size-3"
+              aria-hidden="true"
+            />
+            {{ activeSort.length }} {{ activeSort.length === 1 ? 'sort' : 'sorts' }}
+          </span>
+          <Button
+            v-if="activeSort.length && !viewError"
+            variant="ghost"
+            size="sm"
+            :disabled="gridLocked"
+            @click="sort = []"
+          >
+            <X /> Clear sort
+          </Button>
+          <Button
             v-if="viewModified && !viewError"
             variant="ghost"
             size="sm"
             :disabled="gridLocked"
-            @click="resetViewFilters"
+            @click="resetView"
           >
-            Reset to saved filters
+            Reset to saved view
           </Button>
           <Button
-            v-if="auth.editor && activeFilters.length && !viewError && !rowsError && (!selectedView || viewModified)"
+            v-if="auth.editor && (activeFilters.length || activeSort.length) && !viewError && !rowsError && (!selectedView || viewModified)"
             variant="outline"
             size="sm"
             :disabled="gridLocked"
@@ -763,6 +845,13 @@ async function removeRow(row: InternalRow) {
         class="text-sm text-destructive"
       >
         Could not load saved views: {{ viewsError }}
+      </p>
+      <p
+        v-if="schema && sort.length > activeSort.length && !viewError"
+        role="status"
+        class="text-sm text-muted-foreground"
+      >
+        A column used for sorting was deleted. The rows are shown without it.
       </p>
       <div class="table-sheet flex min-h-40 flex-1 flex-col overflow-hidden rounded-lg border bg-background">
         <div
@@ -803,6 +892,7 @@ async function removeRow(row: InternalRow) {
                   scope="col"
                   class="sheet-heading h-12 border-e px-2.5"
                   :class="{ 'sheet-heading-active': markedCell?.column === column.id }"
+                  :aria-sort="ariaSort(column)"
                 >
                   <div class="flex items-center justify-between gap-1">
                     <div class="min-w-0">
@@ -819,6 +909,36 @@ async function removeRow(row: InternalRow) {
                       </div>
                     </div>
                     <div class="flex shrink-0 items-center gap-px">
+                      <Button
+                        v-if="isSortable(column) && !viewError && (!viewId || selectedView)"
+                        variant="ghost"
+                        size="icon"
+                        class="relative size-7"
+                        :class="sortState(column) ? 'bg-primary/15 text-primary-text' : 'text-muted-foreground'"
+                        :disabled="gridLocked"
+                        :aria-label="`Sort ${column.spec?.name ?? column.key}`"
+                        :aria-description="sortHint(column)"
+                        :title="`Sort ${column.spec?.name ?? column.key} (${sortHint(column)})`"
+                        @click="sortBy(column)"
+                      >
+                        <ArrowUpDown
+                          v-if="!sortState(column)"
+                          aria-hidden="true"
+                        />
+                        <ArrowDown
+                          v-else-if="sortState(column)?.descending"
+                          aria-hidden="true"
+                        />
+                        <ArrowUp
+                          v-else
+                          aria-hidden="true"
+                        />
+                        <span
+                          v-if="sortState(column) && activeSort.length > 1"
+                          class="absolute end-0.5 bottom-0 text-[0.625rem] leading-none tabular-nums"
+                          aria-hidden="true"
+                        >{{ sortState(column)?.priority }}</span>
+                      </Button>
                       <TableQuickFilter
                         v-if="quickFilters && !viewError && (!viewId || selectedView)"
                         :column="column"
@@ -937,10 +1057,12 @@ async function removeRow(row: InternalRow) {
                     :row="row"
                     :column-id="column.id"
                     :spec="column.spec"
+                    :expand="expandCell"
                     @close="closeCell()"
                     @save="commitCell(undefined, $event)"
                     @move="stepCell"
                     @reloaded="reloadCell"
+                    @refreshed="rowChanged"
                   />
                   <div
                     v-else
@@ -961,7 +1083,7 @@ async function removeRow(row: InternalRow) {
                       @focus="!activeCell && (selectedCell = { row: row.id, column: column.id })"
                       @click="startCell(row, column)"
                       @keydown="selectWithArrow($event, index, column)"
-                      @keydown.f2.prevent="startCell(row, column)"
+                      @keydown.f2.prevent="startCell(row, column, $event.shiftKey)"
                       @keydown.delete.prevent="clearSelectedCell(row, column)"
                     >
                       <TableCellValue
@@ -1139,10 +1261,18 @@ async function removeRow(row: InternalRow) {
         :apply="applyGridFilters"
         @close="closeFilterDraft"
       />
+      <TableSortDialog
+        v-if="sorting"
+        :columns="editableColumns"
+        :active="activeSort"
+        :apply="applySort"
+        @close="closeFilterDraft"
+      />
       <SaveTableViewDialog
         v-if="saveViewFilters"
         :table-id="id"
         :filters="saveViewFilters"
+        :sort="activeSort"
         @close="saveViewFilters = undefined"
         @saved="viewSaved"
       />

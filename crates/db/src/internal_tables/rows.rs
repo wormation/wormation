@@ -14,7 +14,7 @@ use crate::{Uuid, team};
 
 use super::{
     CellPatch, Column, Error, Filter, FilterOperator, Kind, PAGE_BYTES, ROW_BYTES, ROW_LIMIT,
-    Result, RowEdit, RowQuery, Schema, catalog::column_sql, values,
+    Result, RowEdit, RowQuery, Schema, catalog::column_sql, sort, values,
 };
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -23,6 +23,10 @@ pub struct Row {
     pub revision: i32,
     #[serde(skip)]
     row_position: i64,
+    // Comparison values of a sorted page, kept only to build cursors.
+    #[serde(skip)]
+    #[sqlx(default)]
+    sort_keys: Vec<Option<String>>,
     pub values: Json<BTreeMap<Uuid, Value>>,
 }
 
@@ -40,6 +44,7 @@ impl RowPage {
         Cursor {
             fingerprint: self.fingerprint,
             after: (row.row_position, row.id),
+            keys: row.sort_keys.clone(),
         }
         .encode()
     }
@@ -148,16 +153,22 @@ pub(super) fn saved_filter(filter: &Filter, schema: &Schema) -> Result<Filter> {
 struct Cursor {
     fingerprint: [u8; 32],
     after: (i64, Uuid),
+    // Absent without a sort, so cursors from earlier versions stay valid.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    keys: Vec<Option<String>>,
 }
 
 impl Cursor {
-    fn decode(encoded: &str, fingerprint: [u8; 32]) -> Result<(i64, Uuid)> {
-        if encoded.len() <= 512
+    fn decode(encoded: &str, fingerprint: [u8; 32], levels: usize) -> Result<Self> {
+        // Three 256-character text values fit in 8 KiB, including escapes.
+        let limit = if levels == 0 { 512 } else { 8192 };
+        if encoded.len() <= limit
             && let Ok(raw) = URL_SAFE_NO_PAD.decode(encoded)
             && let Ok(cursor) = serde_json::from_slice::<Self>(&raw)
             && cursor.fingerprint == fingerprint
+            && cursor.keys.len() == levels
         {
-            return Ok(cursor.after);
+            return Ok(cursor);
         }
         Err(Error::Conflict(
             "the row cursor is stale or doesn't match this query; restart paging".into(),
@@ -321,36 +332,34 @@ pub async fn list_rows(
         .label_column
         .and_then(|id| schema.column(id).ok())
         .filter(|column| column.kind.is_text());
-    let fingerprint: [u8; 32] = Sha256::digest(
-        serde_json::to_vec(&(
-            tenant,
-            schema.table.id,
-            schema.table.revision,
-            &filters,
-            search,
-            label.map(|column| column.id),
-        ))
-        .expect("validated query fields serialize"),
-    )
-    .into();
+    let levels = sort::check(&input.sort, schema)?;
+    let mut identity = serde_json::to_vec(&(
+        tenant,
+        schema.table.id,
+        schema.table.revision,
+        &filters,
+        search,
+        label.map(|column| column.id),
+    ))
+    .expect("validated query fields serialize");
+    if !levels.is_empty() {
+        identity.extend(serde_json::to_vec(&input.sort).expect("sort serializes"));
+    }
+    let fingerprint: [u8; 32] = Sha256::digest(identity).into();
     let after = input
         .cursor
         .as_deref()
-        .map(|cursor| Cursor::decode(cursor, fingerprint))
+        .map(|cursor| Cursor::decode(cursor, fingerprint, levels.len()))
         .transpose()?;
     let fields = row_fields(&schema.columns);
-    let mut query = QueryBuilder::new(format!(
-        "SELECT {fields} FROM {} WHERE tenant_id = ",
-        schema.relation
-    ));
-    query.push_bind(tenant);
-    if let Some((position, id)) = after {
-        query
-            .push(" AND (row_position, id) > (")
-            .push_bind(position)
-            .push(", ")
-            .push_bind(id)
-            .push(")");
+    let mut query = QueryBuilder::new(format!("SELECT {fields}"));
+    sort::select_keys(&mut query, &levels);
+    query
+        .push(format!(" FROM {} WHERE tenant_id = ", schema.relation))
+        .push_bind(tenant);
+    if let Some(cursor) = &after {
+        query.push(" AND ");
+        sort::push_after(&mut query, &levels, &cursor.keys, cursor.after);
     }
     apply_filters(&mut query, schema, &filters)?;
     if let Some(search) = search {
@@ -368,12 +377,11 @@ pub async fn list_rows(
         }
         query.push(")");
     }
-    query
-        .push(" ORDER BY row_position, id LIMIT ")
-        .push_bind((limit + 1) as i64);
+    sort::push_order(&mut query, &levels);
+    query.push(" LIMIT ").push_bind((limit + 1) as i64);
     let mut records = query
         .build_query_as::<Row>()
-        .persistent(cache_statement(&filters))
+        .persistent(levels.is_empty() && cache_statement(&filters))
         .fetch(&mut **tx);
     let mut rows = Vec::new();
     let mut used = 2;
@@ -567,6 +575,7 @@ pub fn validate_create_size(cells: &CellPatch) -> Result<()> {
         id: Uuid::nil(),
         revision: 1,
         row_position: 0,
+        sort_keys: Vec::new(),
         values: Json(cells.values.clone()),
     };
     if encoded_size(&row)? > ROW_BYTES {

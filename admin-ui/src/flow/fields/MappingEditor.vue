@@ -4,7 +4,7 @@ import { computed, inject, nextTick, onBeforeUnmount, ref, watch, watchEffect } 
 import { ArrowRight, Cable, Database, Maximize2, Trash2, Undo2 } from '@lucide/vue'
 import { errorMessage, flowClient } from '@/api/client'
 import { Button } from '@/components/ui/button'
-import NodeEditorDialog from '../NodeEditorDialog.vue'
+import NodeEditorDialog from '@/components/NodeEditorDialog.vue'
 import { editorAssistant } from '../assistant'
 import { expressionInputPage } from '../dataMapping'
 import type { Config } from '../schema'

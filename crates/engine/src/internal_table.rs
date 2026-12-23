@@ -52,6 +52,22 @@ pub struct Query {
     pub filters: Filters,
     pub search: Option<String>,
     pub label_column: Option<Uuid>,
+    /// Up to three levels in priority order. Omit for append order.
+    #[serde(default)]
+    pub sort: Vec<Sort>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+pub struct Sort {
+    pub column: Uuid,
+    pub direction: Direction,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    Ascending,
+    Descending,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]

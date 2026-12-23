@@ -1,25 +1,30 @@
 <script setup lang="ts">
 import { Code, ConnectError } from '@connectrpc/connect'
-import { Check, Eraser, LoaderCircle, X } from '@lucide/vue'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { Check, Eraser, LoaderCircle, Maximize2, X } from '@lucide/vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import { errorMessage, tableClient } from '@/api/client'
 import { Button } from '@/components/ui/button'
+import { useConfirm } from '@/composables/useConfirm'
 import type { InternalColumnSpec, InternalRow } from '@/gen/wormation/v1/table_pb'
+import { layoutJson } from '@/lib/jsonLayout'
 import TableValueInput from '@/tables/TableValueInput.vue'
-import { controlValue, encodeValue, isCollection } from '@/tables/values'
+import { controlValue, encodeValue, isCollection, isLongValue, Kind } from '@/tables/values'
 
+const TableValueDialog = defineAsyncComponent(() => import('@/tables/TableValueDialog.vue'))
 const props = defineProps<{
   tableId: string
   row: InternalRow
   columnId: string
   spec: InternalColumnSpec
+  expand?: boolean
 }>()
 const emit = defineEmits<{
   close: []
   save: [clear?: boolean]
   move: [direction: -1 | 1]
   reloaded: [row: InternalRow]
+  refreshed: [row: InternalRow]
 }>()
 type CommitResult = { status: 'blocked' } | { status: 'unchanged' } | { status: 'saved'; row: InternalRow }
 const encoded = computed(() => props.row.valuesJson[props.columnId])
@@ -29,7 +34,9 @@ const error = ref('')
 const busy = ref(false)
 const conflict = ref(false)
 const missing = ref(false)
-const revision = props.row.revision
+const confirm = useConfirm()
+const expanded = ref(false)
+let revision = props.row.revision
 const field = ref<HTMLFieldSetElement>()
 const reloadButton = ref<HTMLButtonElement>()
 const abort = new AbortController()
@@ -39,7 +46,39 @@ function focusValue() {
   field.value?.querySelector<HTMLElement>('input, textarea, select, button')?.focus()
 }
 
-onMounted(focusValue)
+onMounted(() => props.expand ? openDialog() : focusValue())
+
+function openDialog() {
+  if (busy.value || expanded.value || !isLongValue(props.spec.kind)) return
+  // Changing the layout alone is not an edit.
+  if (props.spec.kind === Kind.JSON) draft.value = layoutJson(draft.value)
+  expanded.value = true
+}
+
+function isUnchanged(updated: string | undefined) {
+  if (updated === undefined || encoded.value === undefined || props.spec.kind !== Kind.JSON) return updated === encoded.value
+  return layoutJson(updated, 0) === layoutJson(encoded.value, 0)
+}
+
+function isDirty() {
+  if (!touched.value) return false
+  try {
+    return !isUnchanged(encodeValue(draft.value, props.spec.kind))
+  } catch {
+    return true
+  }
+}
+
+async function closeDialog() {
+  if (busy.value) return
+  if (isDirty() && !await confirm({
+    title: 'Discard changes',
+    message: `Discard your changes to “${props.spec.name}”?`,
+    confirmLabel: 'Discard',
+    destructive: true,
+  })) return
+  emit('close')
+}
 
 function move(event: KeyboardEvent) {
   if (conflict.value || missing.value || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
@@ -58,7 +97,7 @@ async function commit(clear = false): Promise<CommitResult> {
     }
     if (!clear && !touched.value) return { status: 'unchanged' }
     const updated = clear ? undefined : encodeValue(draft.value, props.spec.kind)
-    if (updated === encoded.value && revision === props.row.revision) return { status: 'unchanged' }
+    if (isUnchanged(updated) && revision === props.row.revision) return { status: 'unchanged' }
     const { row } = await tableClient.editRow({
       tableId: props.tableId, rowId: props.row.id, revision,
       change: {
@@ -77,6 +116,7 @@ async function commit(clear = false): Promise<CommitResult> {
     busy.value = false
   }
   await nextTick()
+  if (expanded.value) return { status: 'blocked' }
   if (conflict.value) reloadButton.value?.focus()
   else focusValue()
   return { status: 'blocked' }
@@ -84,12 +124,30 @@ async function commit(clear = false): Promise<CommitResult> {
 
 async function reload() {
   if (busy.value) return
+  if (expanded.value && isDirty() && !await confirm({
+    title: 'Reload row',
+    message: 'Replace your unsaved text with the latest value of this cell?',
+    confirmLabel: 'Reload row',
+    destructive: true,
+  })) return
   busy.value = true
   try {
     const { row } = await tableClient.getRow({
       tableId: props.tableId, rowId: props.row.id,
     }, { signal: abort.signal })
-    if (row && !abort.signal.aborted) emit('reloaded', row)
+    if (!row || abort.signal.aborted) return
+    if (!expanded.value) {
+      emit('reloaded', row)
+      return
+    }
+    // Keep the dialog open with the latest value.
+    revision = row.revision
+    const latest = controlValue(row.valuesJson[props.columnId], props.spec.kind)
+    draft.value = props.spec.kind === Kind.JSON ? layoutJson(latest) : latest
+    touched.value = false
+    conflict.value = false
+    error.value = ''
+    emit('refreshed', row)
   } catch (failure) {
     if (abort.signal.aborted) return
     error.value = errorMessage(failure)
@@ -110,6 +168,7 @@ defineExpose({ commit })
     @keydown.esc.stop="!busy && !$event.isComposing && emit('close')"
     @keydown.ctrl.enter.prevent="emit('save')"
     @keydown.meta.enter.prevent="emit('save')"
+    @keydown.shift.f2.prevent="openDialog"
   >
     <div
       class="flex min-h-9 items-start"
@@ -130,6 +189,19 @@ defineExpose({ commit })
         />
       </fieldset>
       <div class="flex shrink-0 items-center gap-px py-1 pe-1">
+        <Button
+          v-if="isLongValue(spec.kind)"
+          type="button"
+          size="icon"
+          variant="ghost"
+          class="size-7 text-muted-foreground"
+          aria-label="Open editor"
+          title="Open editor (Shift+F2)"
+          :disabled="busy || conflict || missing"
+          @click="openDialog"
+        >
+          <Maximize2 />
+        </Button>
         <Button
           v-if="encoded !== undefined && !conflict && !missing"
           type="button"
@@ -172,8 +244,23 @@ defineExpose({ commit })
         </Button>
       </div>
     </div>
+    <TableValueDialog
+      v-if="expanded"
+      :model-value="draft"
+      :name="spec.name"
+      :json="spec.kind === Kind.JSON"
+      :busy="busy"
+      :error="error"
+      :clearable="encoded !== undefined"
+      :conflict="conflict"
+      :missing="missing"
+      @update:model-value="draft = $event; touched = true"
+      @save="emit('save', $event)"
+      @reload="reload"
+      @close="closeDialog"
+    />
     <div
-      v-if="error"
+      v-if="error && !expanded"
       class="space-y-1.5 px-2.5 pb-2"
     >
       <p

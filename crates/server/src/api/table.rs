@@ -374,6 +374,34 @@ fn filter(input: pb::InternalRowFilter) -> Result<store::Filter, Status> {
     })
 }
 
+fn sort(input: Vec<pb::InternalRowSort>) -> Result<Vec<store::Sort>, Status> {
+    input
+        .into_iter()
+        .map(|level| {
+            Ok(store::Sort {
+                column: parse_id(&level.column_id)?,
+                direction: match pb::InternalSortDirection::try_from(level.direction) {
+                    Ok(pb::InternalSortDirection::Ascending) => store::SortDirection::Ascending,
+                    Ok(pb::InternalSortDirection::Descending) => store::SortDirection::Descending,
+                    _ => return Err(Status::invalid_argument("select a sort direction")),
+                },
+            })
+        })
+        .collect::<Result<Vec<_>, Status>>()
+        .map_err(|error| Status::invalid_argument(format!("sort: {}", error.message())))
+}
+
+fn sort_pb(sort: store::Sort) -> pb::InternalRowSort {
+    pb::InternalRowSort {
+        column_id: sort.column.to_string(),
+        direction: match sort.direction {
+            store::SortDirection::Ascending => pb::InternalSortDirection::Ascending,
+            store::SortDirection::Descending => pb::InternalSortDirection::Descending,
+        }
+        .into(),
+    }
+}
+
 fn filter_pb(filter: store::Filter) -> pb::InternalRowFilter {
     use store::FilterOperator::*;
     let operator = match filter.operator {
@@ -501,6 +529,7 @@ fn view_pb(view: store::View) -> pb::InternalTableView {
         name: view.name,
         filters,
         filter_group,
+        sort: view.sort.0.into_iter().map(sort_pb).collect(),
     }
 }
 
@@ -777,6 +806,7 @@ impl TableService for TableApi {
                 ),
                 search: (!input.search.is_empty()).then_some(input.search),
                 label_column: optional_id(&input.label_column)?,
+                sort: sort(input.sort)?,
             },
             store::PAGE_BYTES,
             true,
@@ -806,6 +836,7 @@ impl TableService for TableApi {
                 filters: grouped(input.filter_group)?,
                 search: (!input.search.is_empty()).then_some(input.search),
                 label_column: optional_id(&input.label_column)?,
+                sort: sort(input.sort)?,
             },
             store::PAGE_BYTES,
             true,
@@ -920,6 +951,7 @@ impl TableService for TableApi {
             store::ViewEdit::Create {
                 name: input.name,
                 filters: grouped(input.filter_group)?,
+                sort: sort(input.sort)?,
             },
         )
         .await
@@ -945,6 +977,7 @@ impl TableService for TableApi {
                         .map(filter)
                         .collect::<Result<_, _>>()?,
                 ),
+                sort: sort(view.sort)?,
             },
             Some(DeleteViewId(id)) => store::ViewEdit::Delete { id: parse_id(&id)? },
             None => return Err(Status::invalid_argument("select a saved view change")),

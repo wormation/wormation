@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Sort table rows by up to three columns, from a column header or with **Sort**.
+  Saved views keep the sort with the filters, and MCP `list_internal_rows` and
+  `create_internal_table_view` accept `sort`. Update all servers before the
+  Admin UI. Text sorting needs a PostgreSQL build with ICU, such as the official
+  images.
+- Edit Long text and JSON table cells in a large dialog with **Open editor** or
+  Shift+F2. JSON is highlighted there and in the row form.
+
 ## [0.60.0] - 2026-12-23
 
 ### Removed

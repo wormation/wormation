@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, useTemplateRef, watch } from 'vue'
-import NodeEditorDialog from './NodeEditorDialog.vue'
+import NodeEditorDialog from '@/components/NodeEditorDialog.vue'
 
 defineProps<{ title: string; width: number; horizontal: boolean }>()
 const expanded = ref(false)

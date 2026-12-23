@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { Code, ConnectError } from '@connectrpc/connect'
-import { ref } from 'vue'
+import { defineAsyncComponent, ref } from 'vue'
 
 import { errorMessage, tableClient } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type { InternalColumn, InternalRow } from '@/gen/wormation/v1/table_pb'
+import { layoutJson } from '@/lib/jsonLayout'
 import TableValueInput from '@/tables/TableValueInput.vue'
 import { collectionEntries, controlValue, encodeValue, isCollection, Kind } from '@/tables/values'
 
+const TableCodeEditor = defineAsyncComponent(() => import('@/tables/TableCodeEditor.vue'))
 const props = defineProps<{ table: string; columns: InternalColumn[]; row: InternalRow; readOnly?: boolean }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const current = ref(props.row)
@@ -20,10 +22,15 @@ const loading = ref(false)
 const conflict = ref(false)
 const unavailable = ref(false)
 
+function displayValue(encoded: string | undefined, kind: Kind) {
+  const value = controlValue(encoded, kind)
+  return kind === Kind.JSON ? layoutJson(value) : value
+}
+
 function reset(row: InternalRow) {
   current.value = row
   values.value = Object.fromEntries(props.columns.map((column) => [
-    column.id, controlValue(row.valuesJson[column.id], column.spec?.kind ?? Kind.UNSPECIFIED),
+    column.id, displayValue(row.valuesJson[column.id], column.spec?.kind ?? Kind.UNSPECIFIED),
   ]))
   empty.value = Object.fromEntries(props.columns.map((column) => [
     column.id, row.valuesJson[column.id] === undefined,
@@ -31,8 +38,12 @@ function reset(row: InternalRow) {
 }
 reset(props.row)
 
+function isUnchanged(raw: string, original: string, kind: Kind) {
+  return kind === Kind.JSON ? layoutJson(raw, 0) === layoutJson(original, 0) : raw === controlValue(original, kind)
+}
+
 async function save() {
-  if (props.readOnly) return
+  if (props.readOnly || loading.value || conflict.value || unavailable.value) return
   errors.value = {}
   requestError.value = ''
   const fields: Record<string, string> = {}
@@ -46,7 +57,7 @@ async function save() {
     if (!column.spec) continue
     try {
       const raw = values.value[column.id] ?? ''
-      if (original !== undefined && raw === controlValue(original, column.spec.kind)) continue
+      if (original !== undefined && isUnchanged(raw, original, column.spec.kind)) continue
       fields[column.id] = encodeValue(raw, column.spec.kind)
     } catch (failure) {
       errors.value[column.id] = failure instanceof Error ? failure.message : 'Invalid value.'
@@ -135,8 +146,18 @@ async function reload() {
                 Empty
               </label>
             </div>
+            <TableCodeEditor
+              v-if="column.spec.kind === Kind.JSON && !empty[column.id]"
+              :id="`row-${column.id}`"
+              :model-value="values[column.id] ?? ''"
+              :label="column.spec.name"
+              :readonly="readOnly"
+              json
+              @update:model-value="values[column.id] = $event"
+              @save="save"
+            />
             <p
-              v-if="readOnly"
+              v-else-if="readOnly"
               class="whitespace-pre-wrap break-all text-sm"
             >
               <template v-if="isCollection(column.spec.kind)">
