@@ -57,6 +57,16 @@ test('publish to a queue, sample it and start runs from it', async ({ page, base
     edges: [{ from: 'start', to: 'publish' }],
   } }, caller)
   if (!flow) throw new Error('Expected a flow')
+  // The form must read and write the headers that the node sends.
+  await page.goto(`/flows/${flow.id}`)
+  await page.locator('.rm-node').filter({ hasText: 'Publish one synthetic message' }).last().locator('.node-tile').dblclick()
+  await expect(page.getByLabel('Value 1')).toHaveValue('node-smoke-test')
+  await page.getByRole('button', { name: 'Add Headers' }).click()
+  await page.getByLabel('Name 2').fill('added')
+  await page.getByLabel('Value 2').fill('in the form')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
   const { runId } = await runs.startRun({ flowId: flow.id, inputJson: '{}' }, caller)
   await expect.poll(async () => (await runs.getRun({ runId }, caller)).state?.run?.status).toBe('succeeded')
 
@@ -85,7 +95,7 @@ test('publish to a queue, sample it and start runs from it', async ({ page, base
   const event = await runs.getNodeData({ runId: (await started())?.id, nodeId: 'queue', side: DataSide.OUTPUT }, caller)
   expect(JSON.parse(event.itemsJson)).toMatchObject([{
     queue: 'wormation-node-fixture', exchange: '', redelivered: true,
-    headers: { source: 'node-smoke-test' }, payload: { fixture: 'node-smoke-test' },
+    headers: { source: 'node-smoke-test', added: 'in the form' }, payload: { fixture: 'node-smoke-test' },
   }])
   await page.reload()
   await page.locator('.rm-node').filter({ hasText: 'Start from the queue' }).locator('.node-tile').dblclick()

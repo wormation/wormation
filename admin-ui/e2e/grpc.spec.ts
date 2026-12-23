@@ -65,6 +65,9 @@ test('load a gRPC definition by reflection and upload, call the method and build
     await page.locator('#order-message').click()
     await page.keyboard.press('ControlOrMeta+a')
     await page.keyboard.insertText('{"id": "{{ $json.order }}"}')
+    await page.getByRole('button', { name: 'Add Metadata' }).click()
+    await page.getByLabel('Name 1').fill('X-Note')
+    await page.getByLabel('Value 1').fill('order {{ $json.order }}')
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
@@ -74,6 +77,7 @@ test('load a gRPC definition by reflection and upload, call the method and build
     await expect(page.locator('#order-message')).toContainText('$json.order')
     // Reflection stays off, so the run uses only the saved definition.
     expect(await execute(id, '[{"order":1},{"order":2}]', 'order')).toEqual([{ id: '1', status: 'ready' }, { id: '2', status: 'ready' }])
+    expect(server.state.calls.slice(-2).map(call => call.note)).toEqual(['order 1', 'order 2'])
 
     const issued = await createClient(AuthService, transport).issueApiToken({
       name: 'gRPC', scopes: ['flows:read', 'flows:write', 'credentials:read', 'runs:execute'],

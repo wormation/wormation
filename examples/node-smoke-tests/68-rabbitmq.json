@@ -40,9 +40,12 @@
           {
             "config": {
               "credential": "rustmation:credential:0",
-              "headers": {
-                "source": "node-smoke-test"
-              },
+              "headers": [
+                {
+                  "name": "source",
+                  "value": "node-smoke-test"
+                }
+              ],
               "payload": "{\"fixture\":\"node-smoke-test\"}",
               "routingKey": "wormation-node-fixture"
             },

@@ -38,6 +38,7 @@ pub use binary::PostgresBinaryStore;
 pub use database::browse as browse_database;
 pub use ssh_command::SshCommands;
 
+use serde_json::Value;
 use std::time::Duration;
 use wormation_credentials::Resolved;
 use wormation_nodes::{HttpOptions, NodeContext, NodeError, Registry};
@@ -73,6 +74,30 @@ fn tls(credential: &Resolved) -> Result<bool, String> {
         Some("disable") => Ok(false),
         Some(_) => Err("choose verify-full or disable for TLS".into()),
     }
+}
+
+/// The rows of a `keyValue` field: `[{"name": "…", "value": …}]`.
+fn name_values<'a>(rows: &'a Value, label: &str) -> Result<Vec<(&'a str, &'a Value)>, String> {
+    let rows = match rows {
+        Value::Null => return Ok(Vec::new()),
+        Value::Array(rows) => rows.as_slice(),
+        _ => &[Value::Null],
+    };
+    let mut pairs: Vec<(&str, &Value)> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let name = row["name"]
+            .as_str()
+            .ok_or_else(|| format!("{label} must be a list of objects with `name` and `value`"))?;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(format!("{label}: enter a name in each row"));
+        }
+        if pairs.iter().any(|(other, _)| *other == name) {
+            return Err(format!("{label}: `{name}` is set twice"));
+        }
+        pairs.push((name, &row["value"]));
+    }
+    Ok(pairs)
 }
 
 async fn credential(ctx: &NodeContext<'_>, kind: &str) -> Result<Resolved, NodeError> {

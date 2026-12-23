@@ -135,14 +135,14 @@ impl Message {
         }
         let mut headers = FieldTable::default();
         let mut size = 0;
-        for (name, value) in config["headers"].as_object().into_iter().flatten() {
+        for (name, value) in crate::name_values(&config["headers"], "headers")? {
             let text = match value {
                 Value::String(text) => {
                     render_string(text, scope).map_err(|error| error.to_string())?
                 }
                 other => other.to_string(),
             };
-            let name = short("header name", name.clone())?;
+            let name = short("header name", name.to_owned())?;
             size += name.len() + text.len();
             headers.insert(name.into(), AMQPValue::LongString(text.into()));
         }

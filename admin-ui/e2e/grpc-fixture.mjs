@@ -38,7 +38,7 @@ export function serve(tls) {
     stream.on('end', () => {
       const message = Buffer.concat(chunks).subarray(5)
       if (path === '/shop.v1.Orders/Get') {
-        state.calls.push({ message, authorization: headers.authorization })
+        state.calls.push({ message, authorization: headers.authorization, note: headers['x-note'] })
         return reply(Buffer.concat([message, field(2, Buffer.from('ready'))]))
       }
       if (path === '/grpc.reflection.v1.ServerReflection/ServerReflectionInfo' && state.reflection) {

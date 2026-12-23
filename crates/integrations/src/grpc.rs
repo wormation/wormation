@@ -73,19 +73,17 @@ impl Config {
         }
         let method = definition::saved(text("schema"), text("method"))?;
         let mut metadata = Vec::new();
-        match &config["metadata"] {
-            Value::Null => {}
-            Value::Object(entries) => {
-                for (name, value) in entries {
-                    metadata.push((
-                        metadata_name(name)?,
-                        value
-                            .as_str()
-                            .map_or_else(|| value.to_string(), str::to_owned),
-                    ));
-                }
+        for (name, value) in super::name_values(&config["metadata"], "metadata")? {
+            let name = metadata_name(name)?;
+            if metadata.iter().any(|(other, _)| *other == name) {
+                return Err(format!("metadata: `{name}` is set twice"));
             }
-            _ => return Err("metadata must be names with values".into()),
+            metadata.push((
+                name,
+                value
+                    .as_str()
+                    .map_or_else(|| value.to_string(), str::to_owned),
+            ));
         }
         let seconds = match &config["timeoutSeconds"] {
             Value::Null => 30,

@@ -214,8 +214,12 @@ async fn invalid_messages_are_refused_before_connecting() {
             "exceeds 256 KiB",
         ),
         (
-            json!({"routingKey":"q","headers":{"a":"x".repeat(MAX_HEADERS)}}),
+            json!({"routingKey":"q","headers":[{"name":"a","value":"x".repeat(MAX_HEADERS)}]}),
             "headers exceed 32 KiB",
+        ),
+        (
+            json!({"routingKey":"q","headers":{"a":"b"}}),
+            "list of objects",
         ),
     ] {
         let error = publish(broker, config, vec![json!({})], false)
@@ -261,7 +265,7 @@ async fn publishes_confirmed_messages_and_reports_refused_ones() {
 
     let config = json!({
         "exchange":"{{ $json.exchange }}","routingKey":"{{ $json.key }}","messageId":"{{ $json.id }}",
-        "headers":{"source":"flow {{ $json.id }}"},
+        "headers":[{"name":"source","value":"flow {{ $json.id }}"}],
     });
     let items = vec![
         json!({"exchange":"","key":fixture.queue,"id":"a"}),

@@ -385,7 +385,7 @@ async fn sends_credentials_deadline_and_metadata_and_returns_the_full_response()
     config["credential"] = json!(Uuid::nil());
     config["useRawData"] = json!(true);
     config["message"] = json!({"mode": "secret"});
-    config["metadata"] = json!({"X-Order": "{{ $json.id }}"});
+    config["metadata"] = json!([{"name": "X-Order", "value": "{{ $json.id }}"}]);
     let item = vec![json!({"id": 7})];
     let (output, _) = run(
         Default::default(),
@@ -438,7 +438,7 @@ async fn sends_credentials_deadline_and_metadata_and_returns_the_full_response()
         error.contains("exact origin") && !error.contains(TOKEN),
         "{error}"
     );
-    config["metadata"] = json!({"Authorization": "mine"});
+    config["metadata"] = json!([{"name": "Authorization", "value": "mine"}]);
     let error = run(Default::default(), &bearer(&url), &config, item, false)
         .await
         .unwrap_err()
@@ -478,7 +478,7 @@ async fn invalid_messages_and_metadata_send_nothing() {
     assert!(errors[5].error.contains("exceeds 4 MiB"));
     let mut metadata = config(&url);
     metadata["message"] = json!("{}");
-    metadata["metadata"] = json!({"x-note": "{{ $json.mode }}"});
+    metadata["metadata"] = json!([{"name": "x-note", "value": "{{ $json.mode }}"}]);
     let items = vec![json!({"mode": "zwölf"}), json!({"mode": "x".repeat(9000)})];
     let (_, errors) = run(Default::default(), &bearer(&url), &metadata, items, true)
         .await
@@ -799,10 +799,15 @@ fn checks_the_configuration_before_a_run() {
         ("method", json!("shop.v1.Orders/Watch")),
         ("method", json!("Echo")),
         ("message", json!("[]")),
-        ("metadata", json!({"grpc-timeout": "1S"})),
-        ("metadata", json!({"trace-bin": "AA"})),
-        ("metadata", json!({"content-type": "x"})),
-        ("metadata", json!({"not valid": "x"})),
+        ("metadata", json!([{"name": "grpc-timeout", "value": "1S"}])),
+        ("metadata", json!([{"name": "trace-bin", "value": "AA"}])),
+        ("metadata", json!([{"name": "content-type", "value": "x"}])),
+        ("metadata", json!([{"name": "not valid", "value": "x"}])),
+        ("metadata", json!({"x-note": "x"})),
+        (
+            "metadata",
+            json!([{"name": "a", "value": ""}, {"name": "A", "value": ""}]),
+        ),
         ("timeoutSeconds", json!(0)),
         ("timeoutSeconds", json!(301)),
         ("useRawData", json!("yes")),
