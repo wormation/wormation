@@ -491,7 +491,16 @@ async fn pages_stop_at_the_limit() {
     assert_eq!(results.main[0], json!({"dn": "cn=x", "attributes": {}}));
     assert_eq!(results.summary[1]["truncated"], true);
 
-    config["limit"] = json!(6_000);
+    // Exercise the execution-wide cap with full pages. Two-entry pages would
+    // require thousands of TCP round trips within the test search deadline.
+    let server = Server::start(directory(|_| {
+        let mut reply = vec![(entry("cn=x", &[]), None); 500];
+        reply.push((done(0x65, 0, ""), cookie(b"next")));
+        Some(reply)
+    }))
+    .await;
+    // The last entry on page 12 proves truncation for the first input.
+    config["limit"] = json!(5_999);
     let results = run(
         &server.login(),
         &untrusting(),
@@ -501,7 +510,10 @@ async fn pages_stop_at_the_limit() {
     )
     .await
     .unwrap();
-    assert_eq!(results.summary.len(), 1);
+    assert_eq!(results.summary.len(), 1, "{:?}", results.errors);
+    assert_eq!(results.main.len(), 5_999);
+    assert_eq!(results.summary[0]["truncated"], true);
+    assert_eq!(results.errors.len(), 1);
     assert!(results.errors[0].error.contains("at most 10,000 entries"));
 }
 
