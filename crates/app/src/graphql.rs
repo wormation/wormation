@@ -1,10 +1,11 @@
 use crate::{Error, Result};
-use wormation_db::{PgPool, Uuid, graphql};
+use wormation_db::{PgPool, Uuid, graphql, graphql::Kind};
 
 pub async fn begin(
     pool: &PgPool,
     tenant: Uuid,
     actor: Uuid,
+    kind: Kind,
     endpoint: &str,
     credential: Option<Uuid>,
 ) -> Result<Uuid> {
@@ -17,10 +18,17 @@ pub async fn begin(
                 && url.password().is_none()
                 && url.query().is_none()
                 && url.fragment().is_none()
+                && (kind == Kind::Graphql || url.path() == "/")
         })
     {
         return Err(Error::Invalid(
-            "Use an HTTP(S) endpoint without credentials, query, expressions or fragment".into(),
+            match kind {
+                Kind::Graphql => {
+                    "Use an HTTP(S) endpoint without credentials, query, expressions or fragment"
+                }
+                Kind::Grpc => "Use an http:// or https:// server URL without a path, credentials or expressions",
+            }
+            .into(),
         ));
     }
     if let Some(credential) = credential {
@@ -29,13 +37,19 @@ pub async fn begin(
             .filter(|c| wormation_nodes::HTTP_CREDENTIALS.contains(&c.kind.as_str()))
             .ok_or(Error::NotFound("HTTP credential"))?;
     }
-    graphql::enqueue(pool, tenant, actor, endpoint, credential)
+    graphql::enqueue(pool, tenant, actor, kind, endpoint, credential)
         .await?
         .ok_or(Error::NotFound("HTTP credential"))
 }
 
-pub async fn get(pool: &PgPool, tenant: Uuid, actor: Uuid, id: Uuid) -> Result<graphql::Page> {
-    graphql::get(pool, tenant, actor, id)
+pub async fn get(
+    pool: &PgPool,
+    tenant: Uuid,
+    actor: Uuid,
+    kind: Kind,
+    id: Uuid,
+) -> Result<graphql::Page> {
+    graphql::get(pool, tenant, actor, kind, id)
         .await?
         .ok_or(Error::NotFound(
             "schema job (expired or credential changed)",

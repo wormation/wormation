@@ -11,6 +11,7 @@ mod external_agent;
 mod fixed_http;
 mod google_calendar;
 mod google_drive;
+pub mod grpc;
 mod home_assistant;
 mod http;
 mod imap;
@@ -114,6 +115,7 @@ pub fn register(
     external_agent::register(registry, network);
     google_calendar::register(registry, network);
     google_drive::register(registry, pool.clone(), network);
+    grpc::register(registry, network);
     home_assistant::register(registry, network);
     nocodb::register(registry, network);
     postiz::register(registry, network);

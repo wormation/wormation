@@ -108,6 +108,7 @@ import {
   Repeat,
   Group,
   Wrench,
+  ArrowLeftRight,
 } from '@lucide/vue'
 import type { Component } from 'vue'
 
@@ -226,6 +227,7 @@ export const NODE_ICONS: Record<string, Component> = {
   sparkles: Sparkles,
   box: Box,
   wrench: Wrench,
+  'arrow-left-right': ArrowLeftRight,
 }
 
 const warned = new Set<string>()

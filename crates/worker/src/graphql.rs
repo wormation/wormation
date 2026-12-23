@@ -1,7 +1,7 @@
 use crate::credential_resolver::{Resolver, Services};
 use std::{sync::Arc, time::Duration};
-use wormation_credentials::{Address, CredentialResolver, OpenKey};
-use wormation_db::{PgPool, credentials, graphql};
+use wormation_credentials::{Address, CredentialResolver, OpenKey, Resolved};
+use wormation_db::{PgPool, credentials, graphql, graphql::Kind};
 use wormation_nodes::{HttpOptions, apply_http_credential, redact_http_json};
 
 pub async fn run(
@@ -20,22 +20,60 @@ pub async fn run(
                     key: key.as_deref(),
                     services: &services,
                 };
-                let result = tokio::time::timeout(
-                    Duration::from_secs(20),
-                    introspect(&job, &resolver, &network, &client),
-                )
+                let result = tokio::time::timeout(Duration::from_secs(20), async {
+                    match job.kind {
+                        Kind::Graphql => introspect(&job, &resolver, &network, &client).await,
+                        Kind::Grpc => reflect(&job, &resolver, &network).await,
+                    }
+                })
                 .await
                 .unwrap_or_else(|_| Err("Schema request timed out".into()));
                 if let Err(err) = graphql::finish(&pool, &job, result).await {
-                    tracing::warn!(%err, "could not record GraphQL schema");
+                    tracing::warn!(%err, "could not record schema");
                 }
                 continue;
             }
-            Err(err) => tracing::warn!(%err, "could not claim GraphQL job"),
+            Err(err) => tracing::warn!(%err, "could not claim schema job"),
             Ok(None) => {}
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
+}
+
+async fn reflect(
+    job: &graphql::Job,
+    resolver: &Resolver<'_>,
+    network: &HttpOptions,
+) -> Result<String, String> {
+    let credential = resolve(job, resolver).await?;
+    let definition =
+        wormation_integrations::grpc::reflect(&job.endpoint, network, credential.as_ref()).await?;
+    serde_json::to_string(&definition).map_err(|_| "Invalid service definition".into())
+}
+
+async fn resolve(job: &graphql::Job, resolver: &Resolver<'_>) -> Result<Option<Resolved>, String> {
+    let Some(credential) = job.credential_id else {
+        return Ok(None);
+    };
+    credentials::get(
+        resolver.pool,
+        Address {
+            tenant: job.tenant_id,
+            credential,
+        },
+    )
+    .await
+    .map_err(|_| "Cannot load credential")?
+    .filter(|c| {
+        Some(c.updated_at) == job.credential_version
+            && wormation_nodes::HTTP_CREDENTIALS.contains(&c.kind.as_str())
+    })
+    .ok_or("Credential changed; reload schema")?;
+    resolver
+        .resolve(credential)
+        .await
+        .map(Some)
+        .map_err(|_| "Cannot resolve HTTP credential".into())
 }
 
 async fn introspect(
@@ -52,29 +90,12 @@ async fn introspect(
     if !network.allows(request.url()) {
         return Err("Endpoint blocked by network policy".into());
     }
-    let auth = if let Some(credential) = job.credential_id {
-        credentials::get(
-            resolver.pool,
-            Address {
-                tenant: job.tenant_id,
-                credential,
-            },
-        )
-        .await
-        .map_err(|_| "Cannot load credential")?
-        .filter(|c| {
-            Some(c.updated_at) == job.credential_version
-                && wormation_nodes::HTTP_CREDENTIALS.contains(&c.kind.as_str())
-        })
-        .ok_or("Credential changed; reload schema")?;
-        let resolved = resolver
-            .resolve(credential)
-            .await
-            .map_err(|_| "Cannot resolve HTTP credential")?;
-        let encoded = apply_http_credential(&mut request, &resolved)?;
-        Some((resolved, encoded))
-    } else {
-        None
+    let auth = match resolve(job, resolver).await? {
+        Some(resolved) => {
+            let encoded = apply_http_credential(&mut request, &resolved)?;
+            Some((resolved, encoded))
+        }
+        None => None,
     };
     let mut response = client
         .execute(request)
@@ -154,6 +175,7 @@ mod tests {
         let mut job = graphql::Job {
             id: Uuid::new_v4(),
             tenant_id: DEFAULT_TENANT_ID,
+            kind: Kind::Graphql,
             endpoint: format!("{origin}/ok"),
             credential_id: None,
             credential_version: None,

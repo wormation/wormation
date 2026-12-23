@@ -449,6 +449,11 @@ xref:nodes:integrations.adoc[] for setup and xref:setup:credentials.adoc[] for a
 |Call a GraphQL API.
 |Sends a JSON operation with a query or mutation and optional variables to a configured endpoint; supports an optional credential.
 
+|*gRPC Request* +
+`integration.grpc`
+|Call a service that offers only gRPC.
+|Calls a unary method with a JSON message; loads the definition by reflection or from `.proto` files and saves it in the node; supports an optional credential and metadata.
+
 |*Home Assistant* +
 `integration.homeAssistant`
 |Look up a sensor or other entity before deciding what to do.

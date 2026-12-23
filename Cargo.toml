@@ -69,6 +69,8 @@ futures-util = "0.3"
 # api
 tonic = "0.14"
 tonic-prost = "0.14"
+prost-reflect = { version = "0.16.5", features = ["serde"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 tonic-web = "0.14"
 tonic-health = "0.14"
 http = "1"

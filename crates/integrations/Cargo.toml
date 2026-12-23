@@ -21,11 +21,16 @@ emojis.workspace = true
 feed-rs.workspace = true
 futures-util = { workspace = true, features = ["sink"] }
 hex.workspace = true
+http.workspace = true
+hyper-util.workspace = true
 lettre.workspace = true
 mail-parser.workspace = true
 mime.workspace = true
 object_store.workspace = true
 percent-encoding.workspace = true
+prost.workspace = true
+prost-reflect.workspace = true
+protox.workspace = true
 quick-xml = { workspace = true, features = ["serialize"] }
 redis.workspace = true
 reqwest = { workspace = true, features = ["stream"] }
@@ -48,11 +53,17 @@ sha2.workspace = true
 sqlx = { workspace = true, features = ["bigdecimal", "mysql", "tls-rustls-aws-lc-rs-native-roots"] }
 tokio.workspace = true
 tokio-rustls.workspace = true
+tokio-stream.workspace = true
 tokio-util = { workspace = true, features = ["codec", "io"] }
+tonic = { workspace = true, features = ["tls-native-roots", "tls-ring"] }
+tonic-prost.workspace = true
+tower-service.workspace = true
 tracing.workspace = true
 url.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
+tokio-stream = { workspace = true, features = ["net"] }
 wormation-db = { workspace = true, features = ["claim-fixtures"] }
 tracing-subscriber.workspace = true
 axum.workspace = true

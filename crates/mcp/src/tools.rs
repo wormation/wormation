@@ -172,6 +172,36 @@ fn actor(parts: &Parts) -> Option<wormation_db::Uuid> {
         .and_then(|principal| principal.user_id)
 }
 
+/// The method list, or the node config for one method. The full descriptor stays out
+/// of the model's context.
+async fn grpc_config(
+    definition: wormation_integrations::grpc::Definition,
+    method: Option<String>,
+) -> Tool {
+    let Some(method) = method else {
+        return output(json!({"methods": definition.methods, "config": null, "error": null}));
+    };
+    let name = method.clone();
+    let selected = tokio::task::spawn_blocking(move || {
+        wormation_integrations::grpc::select(&definition.descriptor, Some(&name))
+    })
+    .await
+    .map_err(|_| ErrorData::internal_error("could not read the service definition", None))?
+    .map_err(|error| ErrorData::invalid_params(error, None))?;
+    // Leaves room for the message template and the envelope.
+    if selected.descriptor.len() > RESPONSE_LIMIT / 2 {
+        return Err(ErrorData::invalid_params(
+            "this service definition is too large to pass through MCP; choose the method in the flow editor",
+            None,
+        ));
+    }
+    output(json!({
+        "methods": null,
+        "config": {"schema": selected.descriptor, "method": method, "message": selected.message},
+        "error": null,
+    }))
+}
+
 fn sample_caller(parts: &Parts) -> Result<trigger_samples::Caller, ErrorData> {
     let tenant = tenant(parts, Scope::FlowsWrite)?;
     crate::tenant(parts, Scope::RunsExecute)?;
@@ -831,6 +861,32 @@ struct UpdateFlowIcon {
 struct BeginGraphqlSchema {
     endpoint: String,
     credential_id: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct BeginGrpcReflection {
+    /// `https://host:port`, or `http://` for plaintext HTTP/2.
+    endpoint: String,
+    /// An httpBearer, httpBasic or httpHeader credential for the same origin.
+    credential_id: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GetGrpcReflection {
+    id: String,
+    /// A unary method from the list, such as `orders.v1.Orders/Get`.
+    method: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CompileGrpcDefinition {
+    /// File name to `.proto` source, imports included. Google's well-known types are built in.
+    files: std::collections::BTreeMap<String, String>,
+    /// A unary method from the list, such as `orders.v1.Orders/Get`.
+    method: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -4510,6 +4566,7 @@ impl Mcp {
             &self.pool,
             caller.tenant,
             caller.actor,
+            wormation_db::graphql::Kind::Graphql,
             &input.endpoint,
             input.credential_id.as_deref().map(id).transpose()?,
         )
@@ -4528,13 +4585,91 @@ impl Mcp {
     ) -> Tool {
         tenant(&parts, Scope::CredentialsRead)?;
         let caller = sample_caller(&parts)?;
-        let page =
-            wormation_app::graphql::get(&self.pool, caller.tenant, caller.actor, id(&input.id)?)
-                .await
-                .map_err(app_error)?;
+        let page = wormation_app::graphql::get(
+            &self.pool,
+            caller.tenant,
+            caller.actor,
+            wormation_db::graphql::Kind::Graphql,
+            id(&input.id)?,
+        )
+        .await
+        .map_err(app_error)?;
         output(
             json!({"schema":page.schema_json.and_then(|s| serde_json::from_str::<Value>(&s).ok()), "error":page.error}),
         )
+    }
+
+    #[tool(
+        description = "Ask a gRPC server for its service definition through reflection. Poll get_grpc_reflection with the returned ID. Without reflection, use compile_grpc_definition.",
+        annotations(open_world_hint = true)
+    )]
+    async fn begin_grpc_reflection(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<BeginGrpcReflection>,
+    ) -> Tool {
+        tenant(&parts, Scope::CredentialsRead)?;
+        tenant(&parts, Scope::FlowsWrite)?;
+        let caller = sample_caller(&parts)?;
+        let job = wormation_app::graphql::begin(
+            &self.pool,
+            caller.tenant,
+            caller.actor,
+            wormation_db::graphql::Kind::Grpc,
+            &input.endpoint,
+            input.credential_id.as_deref().map(id).transpose()?,
+        )
+        .await
+        .map_err(app_error)?;
+        output(json!({"id": job}))
+    }
+
+    #[tool(
+        description = "Read a gRPC reflection result. Lists the methods first. Call again with method to get the schema, method and message for the config of an integration.grpc node. Everything is null while pending.",
+        annotations(read_only_hint = true)
+    )]
+    async fn get_grpc_reflection(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<GetGrpcReflection>,
+    ) -> Tool {
+        tenant(&parts, Scope::CredentialsRead)?;
+        tenant(&parts, Scope::FlowsWrite)?;
+        let caller = sample_caller(&parts)?;
+        let page = wormation_app::graphql::get(
+            &self.pool,
+            caller.tenant,
+            caller.actor,
+            wormation_db::graphql::Kind::Grpc,
+            id(&input.id)?,
+        )
+        .await
+        .map_err(app_error)?;
+        let Some(json) = page.schema_json else {
+            return output(json!({"methods": null, "config": null, "error": page.error}));
+        };
+        let definition = serde_json::from_str(&json)
+            .map_err(|_| ErrorData::internal_error("invalid service definition", None))?;
+        grpc_config(definition, input.method).await
+    }
+
+    #[tool(
+        description = "Compile .proto files for an integration.grpc node. Lists the methods first. Call again with method to get the schema, method and message for the node's config.",
+        annotations(read_only_hint = true)
+    )]
+    async fn compile_grpc_definition(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<CompileGrpcDefinition>,
+    ) -> Tool {
+        tenant(&parts, Scope::FlowsWrite)?;
+        let definition = tokio::task::spawn_blocking(move || {
+            wormation_integrations::grpc::compile(input.files.into_iter().collect())
+        })
+        .await
+        .map_err(|_| ErrorData::internal_error("could not compile the files", None))?
+        .map_err(|error| ErrorData::invalid_params(error, None))?;
+        grpc_config(definition, input.method).await
     }
 
     #[tool(

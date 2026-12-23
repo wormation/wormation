@@ -1,0 +1,66 @@
+{
+  "flows": [
+    {
+      "credentials": [],
+      "definition": {
+        "edges": [
+          {
+            "from": "start",
+            "to": "order"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "guide",
+            "type": "core.note",
+            "name": "Fixture setup",
+            "position": {
+              "x": -20,
+              "y": -240
+            },
+            "config": {
+              "text": "Start node admin-ui/e2e/grpc-fixture.mjs. Run with no input. Expect one item with id \"7\" and status ready."
+            }
+          },
+          {
+            "id": "start",
+            "type": "trigger.start",
+            "name": "Start",
+            "position": {
+              "x": 0,
+              "y": 0
+            },
+            "config": {}
+          },
+          {
+            "id": "order",
+            "type": "integration.grpc",
+            "name": "Get order 7",
+            "position": {
+              "x": 330,
+              "y": 0
+            },
+            "config": {
+              "endpoint": "http://127.0.0.1:18477",
+              "schema": "CqwBCgxvcmRlcnMucHJvdG8SB3Nob3AudjEiLwoFT3JkZXISDgoCaWQYASABKANSAmlkEhYKBnN0YXR1cxgCIAEoCVIGc3RhdHVzMloKBk9yZGVycxIlCgNHZXQSDi5zaG9wLnYxLk9yZGVyGg4uc2hvcC52MS5PcmRlchIpCgVXYXRjaBIOLnNob3AudjEuT3JkZXIaDi5zaG9wLnYxLk9yZGVyMAFiBnByb3RvMw==",
+              "method": "shop.v1.Orders/Get",
+              "message": "{\"id\": 7}",
+              "timeoutSeconds": 30,
+              "useRawData": false
+            }
+          }
+        ]
+      },
+      "key": "5b0d4c1e-6a55-4c53-9f63-0f4c7f9b0e67",
+      "name": "67 · gRPC Request — get an order",
+      "settings": {
+        "tags": [
+          "node-smoke-test"
+        ],
+        "timeout_ms": 45000
+      }
+    }
+  ],
+  "format": 1,
+  "variables": {}
+}

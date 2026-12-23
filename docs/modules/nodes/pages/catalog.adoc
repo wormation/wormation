@@ -84,6 +84,7 @@ Use the browser search to find a display name or kind. Open the category to comp
 * xref:nodes:integrations/google-calendar.adoc[Google Calendar] (`integration.googleCalendar`)
 * xref:nodes:integrations/google-drive.adoc[Google Drive] (`integration.googleDrive`)
 * xref:nodes:integrations/graphql.adoc[GraphQL] (`integration.graphql`)
+* xref:nodes:integrations/grpc.adoc[gRPC Request] (`integration.grpc`)
 * xref:nodes:integrations/home-assistant.adoc[Home Assistant] (`integration.homeAssistant`)
 * xref:nodes:integrations/imap.adoc[IMAP Email] (`integration.imap`)
 * xref:nodes:integrations/kafka.adoc[Kafka Produce] (`integration.kafka`)

@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   Reply-To, attachments, inline images and replies, and returns the Message-ID.
   Existing nodes keep sending plain text until you upgrade them. Update the server
   and all workers before using v2.
+- **gRPC Request** calls a unary gRPC method with JSON for each item. Load the
+  service definition from the server or upload `.proto` files. The node saves it,
+  so later server changes do not alter a published flow. Update the server and all
+  workers before using it.
 - **MCP Tool Call** runs one chosen tool on an MCP server for each item, without
   a language model. It checks arguments against the saved tool definition and
   returns structured results as items. **AI → MCP servers** also reports these

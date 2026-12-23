@@ -228,6 +228,24 @@ impl CredentialApi {
     }
 }
 
+fn grpc_definition(definition: wormation_integrations::grpc::Definition) -> pb::GrpcDefinition {
+    pb::GrpcDefinition {
+        descriptor: definition.descriptor,
+        methods: definition
+            .methods
+            .into_iter()
+            .map(|method| pb::GrpcMethod {
+                name: method.name,
+                streaming: method.streaming,
+            })
+            .collect(),
+        message_json: definition
+            .message
+            .map(|message| message.to_string())
+            .unwrap_or_default(),
+    }
+}
+
 #[tonic::async_trait]
 impl CredentialService for CredentialApi {
     async fn get_ai_usage(
@@ -1574,6 +1592,7 @@ impl CredentialService for CredentialApi {
             &self.state.pool,
             p.tenant_id,
             actor,
+            wormation_db::graphql::Kind::Graphql,
             &input.endpoint,
             input.credential_id.as_deref().map(parse_id).transpose()?,
         )
@@ -1596,6 +1615,7 @@ impl CredentialService for CredentialApi {
             &self.state.pool,
             p.tenant_id,
             actor,
+            wormation_db::graphql::Kind::Graphql,
             parse_id(&req.get_ref().job_id)?,
         )
         .await
@@ -1603,6 +1623,84 @@ impl CredentialService for CredentialApi {
         Ok(Response::new(pb::GetGraphqlSchemaResponse {
             schema_json: page.schema_json.unwrap_or_default(),
             error: page.error.unwrap_or_default(),
+        }))
+    }
+
+    async fn begin_grpc_reflection(
+        &self,
+        req: Request<pb::BeginGrpcReflectionRequest>,
+    ) -> Result<Response<pb::BeginGrpcReflectionResponse>, Status> {
+        let p = auth::principal(&req)?;
+        let actor = p
+            .user_id
+            .ok_or_else(|| Status::permission_denied("missing actor"))?;
+        let input = req.get_ref();
+        let id = wormation_app::graphql::begin(
+            &self.state.pool,
+            p.tenant_id,
+            actor,
+            wormation_db::graphql::Kind::Grpc,
+            &input.endpoint,
+            input.credential_id.as_deref().map(parse_id).transpose()?,
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::BeginGrpcReflectionResponse {
+            job_id: id.to_string(),
+        }))
+    }
+
+    async fn get_grpc_reflection(
+        &self,
+        req: Request<pb::GetGrpcReflectionRequest>,
+    ) -> Result<Response<pb::GetGrpcReflectionResponse>, Status> {
+        let p = auth::principal(&req)?;
+        let actor = p
+            .user_id
+            .ok_or_else(|| Status::permission_denied("missing actor"))?;
+        let page = wormation_app::graphql::get(
+            &self.state.pool,
+            p.tenant_id,
+            actor,
+            wormation_db::graphql::Kind::Grpc,
+            parse_id(&req.get_ref().job_id)?,
+        )
+        .await
+        .map_err(app_err)?;
+        let definition = page
+            .schema_json
+            .map(|json| serde_json::from_str(&json))
+            .transpose()
+            .map_err(|_| Status::internal("invalid service definition"))?;
+        Ok(Response::new(pb::GetGrpcReflectionResponse {
+            definition: definition.map(grpc_definition),
+            error: page.error.unwrap_or_default(),
+        }))
+    }
+
+    async fn inspect_grpc_definition(
+        &self,
+        req: Request<pb::InspectGrpcDefinitionRequest>,
+    ) -> Result<Response<pb::InspectGrpcDefinitionResponse>, Status> {
+        use wormation_integrations::grpc;
+        let input = req.into_inner();
+        let definition = tokio::task::spawn_blocking(move || {
+            let method = Some(input.method.as_str()).filter(|method| !method.is_empty());
+            if input.files.is_empty() {
+                return grpc::select(&input.descriptor, method);
+            }
+            let files = input.files.into_iter().map(|file| (file.name, file.text));
+            let all = grpc::compile(files.collect())?;
+            match method {
+                Some(_) => grpc::select(&all.descriptor, method),
+                None => Ok(all),
+            }
+        })
+        .await
+        .map_err(|_| Status::internal("could not read the service definition"))?
+        .map_err(Status::invalid_argument)?;
+        Ok(Response::new(pb::InspectGrpcDefinitionResponse {
+            definition: Some(grpc_definition(definition)),
         }))
     }
 

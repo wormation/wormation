@@ -28,6 +28,7 @@ import PackageEntryField from './fields/PackageEntryField.vue'
 import ExpressionButton from './fields/ExpressionButton.vue'
 import QuestionsField from './fields/QuestionsField.vue'
 import ExpressionModeField from './fields/ExpressionModeField.vue'
+import GrpcDefinitionField from './fields/GrpcDefinitionField.vue'
 import McpToolField from './fields/McpToolField.vue'
 import SubflowField from './fields/SubflowField.vue'
 import SubflowInputSchemaField from './fields/SubflowInputSchemaField.vue'
@@ -116,7 +117,7 @@ const visibilityConfig = computed(() => isMerge.value
   : props.config)
 const visible = computed(() => all.value
   .filter(f => f.widget !== 'decisionRoute' && f.widget !== 'decisionMinimum' && f.widget !== 'decisionField')
-  .filter(f => f.widget !== 'agentRepair' && f.widget !== 'agentLimit')
+  .filter(f => f.widget !== 'agentRepair' && f.widget !== 'agentLimit' && f.widget !== 'grpcMethod')
   .filter(f => !(scheduleZone.value && (f.name === 'expression' || f === scheduleZone.value)))
   .filter(f => !(graphql.value && f.name === 'operation'))
   .filter((f) => f.type !== 'subflowMapping' && isVisible(f, visibilityConfig.value, all.value))
@@ -257,6 +258,11 @@ const legacyWrite = computed(() => ['insert', 'upsert'].includes(stringValue('op
 function setRelation(relation: string | undefined, fromPicker: boolean) {
   const useLegacy = !fromPicker && legacyWrite.value && !stringValue('namespace') && typeof props.config.table === 'string'
   change({ ...clearedColumns, table: useLegacy ? relation : undefined, relation: useLegacy ? undefined : relation })
+}
+
+// JSON with expressions inside its values. Plain mode would save them as literal text.
+const JSON_TEMPLATES: Record<string, string> = {
+  'integration.smtp': 'attachments', 'integration.mcpTool': 'arguments', 'integration.grpc': 'message',
 }
 
 function hasValueMode(field: Field) {
@@ -522,6 +528,18 @@ function applyExpanded() {
             :field="field.widget === 'agentTools' ? 'tools' : 'skills'"
             @change="set(field.name, $event)"
           />
+          <GrpcDefinitionField
+            v-else-if="field.widget === 'grpcDefinition'"
+            :key="`${nodeId}:${field.name}`"
+            :input-id="`${nodeId}-${field.name}`"
+            :endpoint="stringValue('endpoint') ?? ''"
+            :credential="stringValue('credential') || undefined"
+            :schema="stringValue('schema') ?? ''"
+            :method="stringValue('method') ?? ''"
+            :message="config.message"
+            :readonly="readonly"
+            @change="change"
+          />
           <McpToolField
             v-else-if="field.widget === 'mcpTool'"
             :key="`${nodeId}:${field.name}`"
@@ -743,7 +761,7 @@ function applyExpanded() {
             :input-id="`${nodeId}-${field.name}`"
             :label="field.label"
             :model-value="value(field.name)"
-            :prefer-expression="(!!dialect && field.name === 'parameters') || (nodeType?.type === 'integration.smtp' && field.name === 'attachments')"
+            :prefer-expression="(!!dialect && field.name === 'parameters') || (!!nodeType && JSON_TEMPLATES[nodeType.type] === field.name)"
             :runtime-type="field.runtimeType"
             :map-array-path="field.mapArrayPath"
             :binding="parameterExpression(config, field.name)"

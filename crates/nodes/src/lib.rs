@@ -5,6 +5,7 @@
 //! `wormation_engine` for the graph model.
 
 mod builtin;
+mod json_template;
 mod parameters;
 mod util;
 
@@ -30,6 +31,7 @@ pub use builtin::mcp::{discover_mcp_tools, inspect_mcp_server, try_mcp_tool};
 pub use builtin::network::NetworkPolicy;
 pub use builtin::parsers::preview_document;
 pub use builtin::{HttpOptions, SHELL_KIND, download_metadata, is_public};
+pub use json_template::JsonTemplate;
 pub use parameters::{execute_with_parameters, has_parameter_expressions, parameter_input_port};
 pub use wormation_engine::MAIN_PORT as MAIN;
 

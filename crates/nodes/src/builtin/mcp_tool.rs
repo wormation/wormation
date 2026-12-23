@@ -5,12 +5,12 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use wormation_credentials::Resolved;
-use wormation_expr::{Scope, is_template, render, render_bounded_value, value_size};
+use wormation_expr::{Scope, value_size};
 
 use super::{descriptor, mcp};
 use crate::{
-    CredentialField, HttpOptions, Items, MAIN, Node, NodeContext, NodeDescriptor, NodeError,
-    NodeResult, PortItems, util::schema,
+    CredentialField, HttpOptions, Items, JsonTemplate, MAIN, Node, NodeContext, NodeDescriptor,
+    NodeError, NodeResult, PortItems, util::schema,
 };
 
 #[cfg(test)]
@@ -40,7 +40,7 @@ impl McpToolCall {
 struct Config {
     tool: String,
     schema: jsonschema::Validator,
-    arguments: Value,
+    arguments: JsonTemplate,
     timeout: Duration,
     raw: bool,
 }
@@ -80,25 +80,14 @@ impl Config {
         Ok(Self {
             tool: name.to_owned(),
             schema,
-            arguments: arguments(config.get("arguments"))?,
+            arguments: JsonTemplate::new("arguments", config.get("arguments"), MAX_ARGUMENT_BYTES)?,
             timeout: Duration::from_secs(seconds),
             raw,
         })
     }
 
     fn render(&self, scope: &Scope<'_>) -> Result<Value, String> {
-        let arguments = match &self.arguments {
-            Value::String(template) => render(template, scope),
-            object => render_bounded_value(object, scope, MAX_ARGUMENT_BYTES),
-        }
-        .map_err(|error| format!("could not map arguments: {error}"))?;
-        if !arguments.is_object() {
-            return Err("arguments must be a JSON object".into());
-        }
-        if serde_json::to_vec(&arguments).map_or(usize::MAX, |json| json.len()) > MAX_ARGUMENT_BYTES
-        {
-            return Err("arguments exceed 32 KiB".into());
-        }
+        let arguments = self.arguments.render(scope)?;
         mcp::check_arguments(&self.schema, &arguments)
             .map_err(|error| format!("arguments do not match the tool's schema: {error}"))?;
         Ok(arguments)
@@ -120,34 +109,6 @@ impl Config {
             Some(value) => vec![wrap(value)],
         }
     }
-}
-
-/// An object with templates in its values, or one template for the whole object.
-fn arguments(value: Option<&Value>) -> Result<Value, String> {
-    let invalid =
-        "arguments must be a JSON object. Put expressions in quotes, such as \"{{ $json.id }}\"";
-    let object = match value {
-        None | Some(Value::Null) => json!({}),
-        Some(Value::String(text)) if text.len() > MAX_ARGUMENT_BYTES => {
-            return Err("arguments exceed 32 KiB".into());
-        }
-        Some(Value::String(text)) if text.trim().is_empty() => json!({}),
-        Some(Value::String(text)) => match serde_json::from_str(text) {
-            Ok(object) => object,
-            Err(_) if is_template(text) && text.trim_start().starts_with("{{") => {
-                return Ok(Value::String(text.trim().to_owned()));
-            }
-            Err(_) => return Err(invalid.into()),
-        },
-        Some(value) => value.clone(),
-    };
-    if !object.is_object() {
-        return Err(invalid.into());
-    }
-    if !value_size(&object).is_ok_and(|bytes| bytes <= MAX_ARGUMENT_BYTES) {
-        return Err("arguments exceed 32 KiB".into());
-    }
-    Ok(object)
 }
 
 /// One connection per execution, opened for the first valid call. It is only

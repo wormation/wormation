@@ -49,6 +49,10 @@ test('pick an MCP tool, map its arguments, run it and create the same node over 
   await page.getByRole('option', { name: 'lookup' }).click()
   await expect(page.getByText('The server does not mark this tool as read-only.')).toBeVisible()
   await expect(page.locator('#call-arguments')).toContainText('{{ $json.order }}')
+  // Typed expressions are evaluated, not kept as literal text.
+  await page.locator('#call-arguments').click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.insertText('{"order":"{{ $json.order }}"}')
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()

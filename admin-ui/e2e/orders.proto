@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package shop.v1;
+
+message Order {
+  int64 id = 1;
+  string status = 2;
+}
+
+service Orders {
+  rpc Get(Order) returns (Order);
+  rpc Watch(Order) returns (stream Order);
+}

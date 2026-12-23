@@ -86,7 +86,7 @@ pub(super) fn requirements(name: &str) -> Option<(&'static str, Vec<Scope>)> {
         "list_credentials" | "begin_graphql_schema" | "get_graphql_schema" => {
             ("Credentials", vec![CredentialsRead])
         }
-        "try_mcp_tool" => (
+        "try_mcp_tool" | "begin_grpc_reflection" | "get_grpc_reflection" => (
             "Credentials",
             vec![CredentialsRead, FlowsWrite, RunsExecute],
         ),
@@ -96,6 +96,7 @@ pub(super) fn requirements(name: &str) -> Option<(&'static str, Vec<Scope>)> {
         | "review_plugin_replacement" => {
             ("Credentials", vec![CredentialsRead, FlowsRead, FlowsWrite])
         }
+        "compile_grpc_definition" => ("Credentials", vec![FlowsWrite]),
         "browse_remote_directory"
         | "lookup_plugin_choices"
         | "begin_database_catalog"

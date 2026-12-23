@@ -142,11 +142,16 @@ fn permitted(path: &str, principal: &Principal) -> bool {
             session && scoped(Scope::CredentialsRead)
         }
         "/wormation.v1.CredentialService/BeginGraphqlSchema"
-        | "/wormation.v1.CredentialService/GetGraphqlSchema" => {
+        | "/wormation.v1.CredentialService/GetGraphqlSchema"
+        | "/wormation.v1.CredentialService/BeginGrpcReflection"
+        | "/wormation.v1.CredentialService/GetGrpcReflection" => {
             session
                 && scoped(Scope::CredentialsRead)
                 && scoped(Scope::FlowsWrite)
                 && scoped(Scope::RunsExecute)
+        }
+        "/wormation.v1.CredentialService/InspectGrpcDefinition" => {
+            session && scoped(Scope::FlowsWrite)
         }
         "/wormation.v1.PluginService/LookupPluginChoices"
         | "/wormation.v1.CredentialService/BeginDatabaseCatalog"

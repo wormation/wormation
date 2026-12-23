@@ -509,6 +509,18 @@ export default {
       ],
     },
     {
+      title: 'Call a gRPC method',
+      id: 'grpc-request',
+      steps: [
+        'Add gRPC Request and enter the server URL, for example https://api.example.com:443. Select an HTTP Bearer, HTTP Basic or HTTP Header credential if the server needs one.',
+        'Choose Load from server. If the server does not offer reflection, choose Upload .proto files and select the service file with its imports.',
+        'Choose a method. Streaming methods are not available. The node saves the definition, so a later server change does not alter a published flow.',
+        'Fill in Message (JSON). An empty field gets the default values. Put expressions in quotes, for example {"id": "{{ $json.id }}"}.',
+        'Test the node. 64-bit integers appear as strings in the output. Turn on Raw data (full response) to see metadata and trailers.',
+        'After a deadline or lost connection, check the server before running again. Turn on Retry on failure only for methods that are safe to repeat.',
+      ],
+    },
+    {
       title: 'Call one MCP tool without a model',
       id: 'mcp-tool-call',
       steps: [

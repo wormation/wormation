@@ -232,6 +232,47 @@ even with HTTP 200: `data` can be partial.
 Confirm mutations before sending. Closing the playground cannot undo a request.
 *Apply to node* copies the authored request, not the test values, to the draft.
 
+[#grpc-request]
+=== gRPC Request
+
+*gRPC Request* calls one unary gRPC method for each input item. The message and the
+response are JSON.
+
+. Enter the *Server URL*, such as `https://api.example.com:443`. Use `http://` for
+  plaintext HTTP/2.
+. Optionally select an *HTTP Bearer*, *HTTP Basic* or *HTTP Header* credential for the same
+  origin. It is sent as metadata. Plaintext servers accept a credential only on loopback.
+. Choose *Load from server*, or *Upload .proto files* if the server does not offer
+  reflection. Upload imported files as well. Google's well-known types are included.
+. Choose the *Method*. Streaming methods are listed but not available.
+. Fill in *Message (JSON)*. An empty field gets the message's default values. Put
+  expressions in quotes: `{"id": "{{ $json.id }}"}`.
+
+The node saves the definition of the chosen method. Running a flow never loads it again,
+so a later change on the server does not alter a published flow. To adopt a change, load
+the definition again and publish.
+
+Messages follow the https://protobuf.dev/programming-guides/json/[Protobuf JSON mapping].
+Unknown fields and wrong types fail the item before anything is sent. In the output,
+64-bit integers are strings, bytes are Base64 and enums are names. Fields with a default
+value, such as `0`, are included. Unset `optional` and message fields are omitted.
+
+*Raw data (full response)* returns `{"message": …, "metadata": …, "trailers": …}`.
+*Metadata* names must not end in `-bin`, belong to gRPC or be set by the credential.
+
+A status other than `OK` fails the item with its name and message, for example
+`NOT_FOUND: no such order`. The *Deadline* covers the whole call and is also sent to the
+server. Limits: 4 MiB for each message, 8 MiB of responses per execution, 32 files and
+1 MiB per upload, and 256 KiB for a saved definition.
+
+WARNING: After `DEADLINE_EXCEEDED`, a lost connection or a lost worker, the method may
+already have acted. Wormation does not repeat the call by itself. *Retry on failure* calls
+the method again for every item of the node. Enable it only for methods that are safe to repeat.
+
+To create the node over MCP, call `begin_grpc_reflection` and `get_grpc_reflection`, or
+`compile_grpc_definition` with the files. Name a method to receive the node's `schema`,
+`method` and `message`.
+
 [#mcp-tool-call]
 === MCP Tool Call
 

@@ -46,6 +46,7 @@ availability = {
 details = {
     'core.loop': 'Behavior v2 adds Pagination and Condition. Use one seed and a sequential body. See xref:development:subflows.adoc#controlled-loops[control bindings and checkpoints].',
     'integration.discordWebhook': 'Behavior v1. See xref:nodes:integrations.adoc#discord-webhook[webhook setup, limits and delivery errors].',
+    'integration.grpc': 'See xref:nodes:integrations.adoc#grpc-request[definitions, messages, limits and errors].',
     'integration.mcpTool': 'See xref:nodes:integrations.adoc#mcp-tool-call[result shapes, limits and repeated calls].',
     'core.network': 'See xref:nodes:nodes.adoc#network-checks[worker permissions, service checks and result fields].',
     'integration.discord': 'Behavior v2. See xref:nodes:integrations.adoc#discord-actions[permissions, paging and responses]. Legacy and v1 nodes retain the generic Send contract.',

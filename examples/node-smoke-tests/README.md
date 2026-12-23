@@ -56,6 +56,12 @@ named `Node Smoke Tests · MCP fixture` with the URL `http://127.0.0.1:18382/mcp
 [66 · MCP Tool Call](66-mcp-tool-call.json) and run it with no input. Expect one item with
 `content[0].text` of `Ready to collect`. No model provider is needed.
 
+## gRPC Request
+
+Start `node admin-ui/e2e/grpc-fixture.mjs` at the repository root. Import [67 · gRPC Request](67-grpc-request.json)
+and run it with no input. Expect `{"id": "7", "status": "ready"}`. To load the definition yourself, open the node and
+choose **Load from server**, or upload [orders.proto](../../admin-ui/e2e/orders.proto).
+
 ## WordPress draft
 
 Import [55 · Create a WordPress draft](55-wordpress-draft.json). Configure an isolated HTTPS test site and an HTTP Basic credential named `Node Smoke Tests · WordPress application password` with a WordPress application password for the exact origin. Run once and check the returned ID and draft status on the site. Each run creates a new draft.

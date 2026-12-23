@@ -381,6 +381,11 @@
   },
   {
     "category": "Integrations",
+    "icon": "arrow-left-right",
+    "kind": "integration.grpc"
+  },
+  {
+    "category": "Integrations",
     "icon": "house-plug",
     "kind": "integration.homeAssistant"
   },
