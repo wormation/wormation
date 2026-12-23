@@ -31,6 +31,7 @@ service FlowService {
   rpc CountNodeDedupData(CountNodeDedupDataRequest) returns (CountNodeDedupDataResponse);
   rpc ClearNodeDedupData(ClearNodeDedupDataRequest) returns (ClearNodeDedupDataResponse);
   rpc ReviewPluginReplacement(ReviewPluginReplacementRequest) returns (ReviewPluginReplacementResponse);
+  rpc ListNativeReferences(ListNativeReferencesRequest) returns (ListNativeReferencesResponse);
   rpc ReviewPluginUpgrade(ReviewPluginUpgradeRequest) returns (ReviewPluginUpgradeResponse);
   rpc ListPluginUpgradeFlows(ListPluginUpgradeFlowsRequest) returns (ListPluginUpgradeFlowsResponse);
   rpc ApplyPluginUpgrade(ApplyPluginUpgradeRequest) returns (ApplyPluginUpgradeResponse);
@@ -991,6 +992,30 @@ message ReviewPluginUpgradeResponse {
   repeated PluginUpgradeSelection patch = 3;
   string review = 4;
 }
+message ListNativeReferencesRequest {
+  string cursor = 1;
+}
+
+message NativeReference {
+  string source = 1;
+  string object_id = 2;
+  string revision = 3;
+  string member = 4;
+  string node_id = 5;
+  string kind = 6;
+  optional uint32 behavior = 7;
+  bool implicit = 8;
+  string status = 9;
+  string action = 10;
+  bool editable = 11;
+}
+
+message ListNativeReferencesResponse {
+  repeated NativeReference references = 1;
+  string next_cursor = 2;
+  uint32 documents = 3;
+}
+
 message ReviewPluginReplacementRequest {
   string flow_id = 1;
   string node_id = 2;

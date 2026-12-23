@@ -422,7 +422,9 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         .unwrap();
     let flow: Uuid = sqlx::query_scalar(
         "INSERT INTO flows(tenant_id,name,definition,enabled,published_version,settings)
-        VALUES($1,'Fixture','{\"nodes\":[],\"edges\":[]}',true,1,'{\"timezone\":\"tenant\"}') RETURNING id",
+        VALUES($1,'Fixture','{\"nodes\":[{\"id\":\"start\",\"type\":\"trigger.start\"},
+             {\"id\":\"legacy\",\"type\":\"integration.googleCalendar\"}],
+             \"edges\":[{\"from\":\"start\",\"to\":\"legacy\"}]}',true,1,'{\"timezone\":\"tenant\"}') RETURNING id",
     )
     .bind(TENANT)
     .fetch_one(&mut *seed)
@@ -579,6 +581,17 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         ON e.tenant_id=r.tenant_id AND e.member=r.flow_id WHERE r.tenant_id=$1 AND r.flow_id=$2 AND r.status='succeeded'")
         .bind(restored).bind(id).fetch_one(&pool).await.unwrap();
     assert_ne!(copy, run);
+    // An offline restore can reintroduce a native dependency even when
+    // execution is disabled. Preserve the implicit behavior on all copies.
+    let sources: Vec<String> = sqlx::query_scalar(
+        "SELECT source FROM node_behavior_references($1)
+         WHERE kind='integration.googleCalendar' AND behavior IS NULL AND uses=1 ORDER BY source",
+    )
+    .bind(restored)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(sources, ["draft", "published", "run:succeeded"]);
     let disabled:bool=sqlx::query_scalar("SELECT NOT enabled AND cardinality(approved_hosts)=0
         AND component='fixture'::bytea FROM plugin_versions WHERE tenant_id=$1 AND package='example'")
         .bind(restored).fetch_one(&pool).await.unwrap();

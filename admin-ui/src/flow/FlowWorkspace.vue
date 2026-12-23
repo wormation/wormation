@@ -3993,7 +3993,7 @@ async function copyLocal() {
       </template>
       <template #replacement>
         <PluginReplacement
-          v-if="store.resolve(selected.data)?.replacement && !readonly && !packageName"
+          v-if="store.resolve(selected.data)?.replacement && !readonly"
           :flow-id="props.id"
           :node-id="selected.id"
           :draft-version="draftVersion"

@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Plugins → Native integrations**, MCP `list_native_references` and
+  `wormation-server node-versions --retirement --all-tenants` identify saved
+  references to 19 services moving to plugins. Review replacements in drafts,
+  test and publish separately. Existing native versions remain executable for
+  published flows, retained runs and rollback. No removal date has been set.
 - **Send Email v2** sends HTML with an optional plain-text alternative, Cc, Bcc,
   Reply-To, attachments, inline images and replies, and returns the Message-ID.
   Existing nodes keep sending plain text until you upgrade them. Update the server

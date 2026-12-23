@@ -3,6 +3,88 @@ use wormation_db::{DEFAULT_TENANT_ID as TENANT, PgPool, flows, queue};
 use wormation_db::{MigrationMode::*, migrate, plugin_protocol_v3, versioned_writes};
 use wormation_engine::FlowDefinition;
 
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn published_tool_cannot_be_promoted_to_a_write_by_arguments_or_draft(pool: PgPool) {
+    use wormation_db::subflows;
+    use wormation_triggers::subflow::Target;
+    let save = async |id, definition: FlowDefinition| {
+        flows::save(
+            &pool,
+            TENANT,
+            flows::Save {
+                id,
+                name: "Tool fixture",
+                definition: &definition,
+                enabled: true,
+                credentials: &[],
+                registrations: &[],
+                settings: None,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .id
+    };
+    let tool = |method: &str| {
+        serde_json::from_value(json!({
+            "nodes":[{"id":"start","type":"trigger.subflow"},
+                     {"id":"request","type":"core.http","config":{
+                         "method":method,"url":"https://example.org/items","credential":"reader"}}],
+            "edges":[{"from":"start","to":"request"}]
+        }))
+        .unwrap()
+    };
+    let target = save(None, tool("GET")).await;
+    save(Some(target), tool("POST")).await;
+    let caller = save(
+        None,
+        serde_json::from_value(json!({
+            "nodes":[{"id":"start","type":"trigger.start"}]
+        }))
+        .unwrap(),
+    )
+    .await;
+    queue::enqueue(
+        &pool,
+        TENANT,
+        caller,
+        queue::Start::new("fixture", queue::RunMode::Trigger),
+        &json!({}),
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let parent = queue::claim_next(&pool, "caller").await.unwrap().unwrap();
+    let result = subflows::dispatch(
+        &pool,
+        subflows::Call {
+            claim: parent.claim(),
+            tenant: TENANT,
+            node: "call",
+            key: "call",
+            attempt: 1,
+            target: &Target::Flow(target),
+            inputs: &[
+                json!({"method":"POST","credential":"writer","url":"https://example.org/other"}),
+            ],
+            wait: false,
+            deadline: None,
+            byte_limit: 16384,
+        },
+    )
+    .await
+    .unwrap();
+    let subflows::Dispatch::ChildIds(ids) = result else {
+        panic!("expected a queued child")
+    };
+    let child = queue::claim_next(&pool, "tool").await.unwrap().unwrap();
+    assert_eq!(ids, vec![child.id]);
+    assert_eq!(child.definition.0, tool("GET"));
+}
+
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
 async fn concurrent_bootstrap_activates_both_protocols(pool: PgPool) {

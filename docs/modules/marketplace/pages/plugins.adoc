@@ -27,6 +27,102 @@ release, and an upgrade installs that release as a new version through
 *Preview*. See <<install-a-plugin-for-one-tenant>> for each step and
 <<_remove_an_unused_version>> for what can block removal.
 
+[#native-integration-retirement]
+== Check native integrations before upgrading
+
+The following legacy `integration.` nodes still run. Use plugins for new
+workflows. No last compatible release or removal date has been set.
+An omitted behavior version means v1. Only the bot node also has v2.
+
+* `capacities`, `postiz`, `nocoDb`, `todoist`, `homeAssistant`
+* `wordpress`, `airtable`, `notion`
+* `youtube`, `googleCalendar`, `googleDrive`, `sheets`, `gmail`
+* `forgejo`, `gitlab`, `github`
+* `telegram`, `slack`, `discord` (v1 and v2), `discordWebhook`, `discordApproval`
+
+=== Find affected workflows
+
+As a tenant administrator, open *Plugins → Native integrations*. Follow
+*Next references* until the scan
+finishes. This read-only report includes private package drafts. It requires
+`flows:read`, `flows:write` and `runs:read`. MCP clients with the same access
+can call `list_native_references`, passing `next_cursor` back as `cursor`
+until it is empty, including after an empty page. Each page reflects the
+current tenant at read time. Scan again after changes.
+
+For a consistent installation inventory, first apply this release's normal
+schema migration. With `DATABASE_URL` set, run the server binary directly:
+
+[source,shell]
+----
+wormation-server node-versions --retirement --tenant default
+wormation-server node-versions --retirement --all-tenants --json
+wormation-server node-versions --retirement --all-tenants \
+  --check integration.discord@1,integration.discord@2
+----
+
+The original `node-versions --tenant default` worker report remains available.
+`--retirement` skips migrations and reads one database snapshot, including
+inactive tenants with `--all-tenants`. `--json` emits one JSON object per line:
+references, tenant counts and a final `result`. Treat missing results and
+interrupted scans as incomplete. In check mode, exit `0` means no selected
+references, `2` means blocked, and `3` means incomplete, even if some blockers
+were found. Specify every candidate explicitly. A report without `--check`
+can list blockers and still exit successfully.
+
+Counts describe stored node occurrences. One node can occur in the draft,
+the published version or restorable history, a library member and its release
+artifact, a webhook test listener and multiple retained runs. `artifact` rows
+identify independently pinned tenant plugins. A `blocked` row requires native
+support. For `incomplete`, verify schema coverage, stored versions and
+artifact integrity on a compatible build. A stored document over 32 MiB,
+a package over 2 MiB or a node ID over 512 bytes requires manual inspection.
+Never delete records to pass a check.
+
+=== Migrate a saved draft
+
+. Choose *Review replacement* on a draft. Restore archived flows before
+  editing. Check the exact package, export, version and digest. The reviewed
+  Calendar target is `google-calendar` 0.1.0, `calendar.events`, even if the
+  Marketplace offers 0.1.1. Keep earlier pins installed and enabled.
+. Install the reviewed version in this tenant, verify its provenance and
+  grant only the needed hosts and operations. Confirm the credential explicitly.
+  For Calendar, install the Google provider first and link a read account for
+  List or an edit account for Create and Update. Self-hosted HTTPS endpoints
+  must match the authorized host and path. Private destinations also require
+  the installation administrator's network approval.
+. Preview the change. MCP clients call `review_plugin_replacement` with
+  `object_id` as `flow_id`, `node_id`, the numeric `revision` as `draft_version`
+  and an empty `credential_id` to discover the binding. Preview again with
+  the confirmed credential. Supply the returned `review` only to save.
+  Preview makes no service calls. Reload and review again after any conflict.
+. Test with mock data or safe reads. Check downstream item counts, order,
+  expressions, error handling and retries. Calendar List returns one item
+  with `events`, `nextPageToken` and `timeZone` even for an empty calendar.
+  Avoid parallel live writes. Keep Telegram query parameters, Drive files over
+  5,000,000 bytes or batches over 16, and unsupported endpoints native.
+  Confirm legacy Discord sends and let existing signed waits finish unchanged.
+  Keep Discord bot batches over 16 items or HTTP bodies over 2 MiB native.
+  Check paginated workloads against the 1,024-request budget before switching.
+. Publish separately. Release changed library members as a new package.
+  Retain compatible workers for historical revisions, published flows and
+  suspended or retryable runs. To undo a draft change, restore the original
+  revision and republish if needed. Reconcile external effects before retrying.
+
+=== Before a future removal
+
+A clear installation scan cannot cover offline exports, recovery archives or
+new writes after the snapshot. Require a release-specific compatibility review
+and test bundle imports, package restores and tenant recovery with matching
+keys and artifacts. Keep the compatible release available.
+
+For PostgreSQL, Valkey and Kafka, stop ingress and scheduling, drain running
+work, fence old writers and workers, and back up PostgreSQL and artifacts
+together. Repeat the full check under that fence. Stop on any blocker,
+incomplete coverage, stale result or mixed fleet. For rollback, stop replicas,
+restore the consistent backup with matching binaries, keys and artifacts,
+and reconcile external effects before resuming.
+
 == Enable the 0.3 plugin protocol
 
 The server enables versioned nodes and plugin protocol 0.3.0 together when

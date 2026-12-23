@@ -255,7 +255,7 @@ pub async fn review(
         draft_version: flow.draft_version,
     };
     let discord_bot = release.native == "integration.discord";
-    if !(preview.behavior_version == 1 || discord_bot && preview.behavior_version == 2)
+    if !crate::native_retirement::candidate(registry, release.native, preview.behavior_version)
         || !node.config.is_object()
     {
         return Err(Error::Invalid(
@@ -514,6 +514,7 @@ pub async fn review(
     let installation: Option<(Uuid, Vec<String>)> = sqlx::query_as(
         "SELECT installation, approved_hosts FROM plugin_versions WHERE tenant_id=$1 AND enabled
          AND $2=ANY(kinds) AND manifest_hash=decode($3,'hex') AND digest=sha256(component)
+         AND digest=decode(split_part($2::text, ':', 2),'hex')
           AND (NOT (operation_requests ? $2) OR
                coalesce(operation_grants -> $2::text, '[]'::jsonb) @>
                CASE WHEN $6 THEN (operation_requests -> $2::text) - 'http-alternative'::text
@@ -629,6 +630,8 @@ pub async fn review(
         installation,
         previous,
         binding,
+        flow.updated_at,
+        &flow.definition,
         &preview,
     ))
     .map_err(|_| Error::Invalid("invalid review".into()))?;

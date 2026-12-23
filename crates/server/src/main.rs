@@ -6,6 +6,7 @@ mod github_webhooks;
 mod mcp_oauth;
 mod oauth_callback;
 mod oidc_login;
+mod retirement;
 mod strava_webhooks;
 mod updates;
 mod webhooks;
@@ -66,8 +67,20 @@ enum Command {
     },
     /// Inventory pinned and legacy node references before retiring implementations.
     NodeVersions {
-        #[arg(long, default_value = "default")]
-        tenant: String,
+        #[arg(long, conflicts_with = "all_tenants")]
+        tenant: Option<String>,
+        /// Include inactive tenants in an installation-wide inventory.
+        #[arg(long, requires = "retirement")]
+        all_tenants: bool,
+        /// Read-only inventory of legacy integrations and retained plugin pins.
+        #[arg(long)]
+        retirement: bool,
+        /// Stream newline-delimited JSON, ending with a result record.
+        #[arg(long, requires = "retirement")]
+        json: bool,
+        /// Check explicit integration.kind@version candidates (repeat or comma-separate).
+        #[arg(long, requires = "retirement", value_delimiter = ',')]
+        check: Vec<String>,
     },
     /// Package or test a WASM node locally without a database.
     Plugin {
@@ -262,6 +275,20 @@ async fn main() -> anyhow::Result<()> {
     if cli.verify_changelog {
         return changelog::verify();
     }
+    // Preflight must not bootstrap, migrate, activate protocols or write logs
+    // into the machine-readable output, even when the schema is missing.
+    if let Some(Command::NodeVersions {
+        retirement: true,
+        tenant,
+        all_tenants,
+        json,
+        check,
+    }) = &cli.command
+    {
+        let slug = (!all_tenants).then(|| tenant.as_deref().unwrap_or("default"));
+        let code = retirement::run(&cli, slug, *json, check).await;
+        std::process::exit(code);
+    }
     let provider = observability::init("wormation-server")?;
     let result = match cli.command {
         None | Some(Command::Serve | Command::All) => run(cli).await,
@@ -421,7 +448,8 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             let apps = strava_webhooks::Apps::load(cli.serve.strava_apps_file.as_deref())?;
             strava_webhooks::athlete_command(&pool, &apps, application_id, athlete_id, action).await
         }
-        Some(Command::NodeVersions { tenant }) => {
+        Some(Command::NodeVersions { tenant, .. }) => {
+            let tenant = tenant.unwrap_or_else(|| "default".into());
             let id = wormation_db::users::tenant_by_slug(&pool, &tenant)
                 .await?
                 .context("tenant not found")?;
@@ -678,6 +706,7 @@ async fn server_registry(pool: &PgPool, config: &ServeArgs) -> anyhow::Result<Re
         ssh_commands,
         &Default::default(),
     );
+    wormation_app::native_retirement::require_native_support(&registry)?;
     wormation_plugin_host::load_directory(
         &mut registry,
         wormation_nodes::HttpOptions {

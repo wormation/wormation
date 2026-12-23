@@ -3607,6 +3607,29 @@ impl Mcp {
     }
 
     #[tool(
+        description = "Inventory native integration blockers and separate plugin pins in this tenant. Follow next_cursor until empty. For editable rows preview with review_plugin_replacement using object_id as flow_id, revision as draft_version, node_id and an empty credential_id. A draft replacement leaves publications, history and runs unchanged.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_native_references(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<wormation_app::native_retirement::Request>,
+    ) -> Tool {
+        let tenant_id = tenant(&parts, Scope::FlowsRead)?;
+        tenant(&parts, Scope::FlowsWrite)?;
+        tenant(&parts, Scope::RunsRead)?;
+        let page = wormation_app::native_retirement::list(
+            &self.pool,
+            &self.registry,
+            tenant_id,
+            &input.cursor,
+        )
+        .await
+        .map_err(app_error)?;
+        output(json!(page))
+    }
+
+    #[tool(
         description = "Preview replacing one legacy integration with its exact official plugin. Only the kind, behavior pin and credential change. Pass an empty credential_id to discover the required type. Omit review for preview; repeat with the returned review hash to save the draft without publishing.",
         annotations(
             read_only_hint = false,

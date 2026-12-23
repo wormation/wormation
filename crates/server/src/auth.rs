@@ -187,6 +187,10 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.FlowService/PreviewMapping"
         | "/wormation.v1.RunService/PreviewLog"
         | "/wormation.v1.FlowService/PreviewExpression" => scoped(Scope::FlowsRead),
+        // The retirement report includes private package member drafts.
+        "/wormation.v1.FlowService/ListNativeReferences" => {
+            scoped(Scope::FlowsRead) && scoped(Scope::FlowsWrite) && scoped(Scope::RunsRead)
+        }
         "/wormation.v1.FlowService/ListPublishedFleet" => {
             scoped(Scope::FlowsRead) && scoped(Scope::RunsRead)
         }
@@ -713,6 +717,27 @@ mod tests {
         }
         caller.role = Role::Viewer;
         assert!(!permitted(apply, &caller));
+    }
+
+    #[test]
+    fn retirement_requires_run_access_and_package_member_access() {
+        let path = "/wormation.v1.FlowService/ListNativeReferences";
+        let scopes = [Scope::FlowsRead, Scope::FlowsWrite, Scope::RunsRead];
+        for missing in scopes.into_iter().map(Some).chain([None]) {
+            let principal = Principal {
+                user_id: Some(Uuid::new_v4()),
+                tenant_id: Uuid::new_v4(),
+                email: "editor@example.test".into(),
+                display_name: "Editor".into(),
+                api_token: Some(ApiToken {
+                    id: Uuid::new_v4(),
+                    scopes: scopes.into_iter().filter(|s| Some(*s) != missing).collect(),
+                }),
+                role: Role::Editor,
+                super_admin: false,
+            };
+            assert_eq!(permitted(path, &principal), missing.is_none());
+        }
     }
 
     #[test]

@@ -18,6 +18,7 @@ pub mod mapping;
 pub mod marketplace;
 pub mod mcp_servers;
 pub mod mcp_workflows;
+pub mod native_retirement;
 pub mod node_diagnostics;
 pub mod packages;
 pub mod plugin_credentials;

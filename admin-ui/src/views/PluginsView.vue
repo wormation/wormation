@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import PluginRemoval from '@/components/PluginRemoval.vue'
 import ProtectedBindings from '@/components/ProtectedBindings.vue'
 import PluginUpgradeAssistant from '@/components/PluginUpgradeAssistant.vue'
+import NativeReferences from '@/components/NativeReferences.vue'
 import type { PluginCredentialCandidate, PluginCredentialRequest, PluginVersion } from '@/gen/wormation/v1/plugin_pb'
 import { useFlowStore } from '@/stores/flows'
 import PluginMarketplace from '@/components/PluginMarketplace.vue'
@@ -285,12 +286,18 @@ async function reloadPlugins(removed: boolean) {
         hidden
         @change="upload"
       >
-      <Button
-        :disabled="busy"
-        @click="fileInput?.click()"
-      >
-        <Upload /> Upload package
-      </Button>
+      <div class="flex flex-wrap gap-2">
+        <NativeReferences
+          v-if="tenant && auth.editor && auth.operator"
+          :key="tenant"
+        />
+        <Button
+          :disabled="busy"
+          @click="fileInput?.click()"
+        >
+          <Upload /> Upload package
+        </Button>
+      </div>
     </div>
     <p
       v-if="error"

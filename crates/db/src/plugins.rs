@@ -659,8 +659,8 @@ pub async fn inspect_removal(
            SELECT coalesce(sum(uses) FILTER (WHERE source='draft'),0)::bigint draft_nodes,
                   coalesce(sum(uses) FILTER (WHERE source='published'),0)::bigint published_nodes,
                   coalesce(sum(uses) FILTER (WHERE source='package'),0)::bigint package_nodes,
-                  coalesce(sum(uses) FILTER (WHERE source LIKE 'run:%'
-                    AND source NOT IN ('run:succeeded','run:failed','run:cancelled','run:skipped')),0)::bigint pending_nodes,
+                  coalesce(sum(uses) FILTER (WHERE source='listener' OR (source LIKE 'run:%'
+                    AND source NOT IN ('run:succeeded','run:failed','run:cancelled','run:skipped'))),0)::bigint pending_nodes,
                   coalesce(sum(uses) FILTER (WHERE source IN
                     ('history','run:succeeded','run:failed','run:cancelled','run:skipped')),0)::bigint historical_nodes
            FROM node_behavior_references($1) ref WHERE ref.kind=ANY(p.kinds)

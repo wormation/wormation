@@ -145,10 +145,13 @@ def tenant(respond, *, tls=None, discord_application=None, log=None, trace=False
             cutover.ready(lambda: urllib.request.urlopen(url + "/healthz", timeout=1).status == 200,
                           child)
 
-        with cutover.process(SERVER, server_env, tmp, log=log) as server:
+        # Released Telegram and Discord fixtures wrap process() to capture
+        # diagnostics themselves and accept only its three positional arguments.
+        options = {} if log is None else {"log": log}
+        with cutover.process(SERVER, server_env, tmp, **options) as server:
             wait(server)
         assert sql("SELECT EXISTS (SELECT FROM plugin_protocol_epoch)") == "t"
-        with cutover.process(SERVER, server_env, tmp, log=log) as server, cutover.process(WORKER, worker_env, tmp, log=log) as worker:
+        with cutover.process(SERVER, server_env, tmp, **options) as server, cutover.process(WORKER, worker_env, tmp, **options) as worker:
             wait(server)
             cutover.ready(lambda: sql("SELECT EXISTS (SELECT FROM worker_registrations WHERE NOT stopped)") == "t", worker)
             token = call("AuthService/Login", email=cutover.EMAIL, password=cutover.PASSWORD)["token"]
@@ -253,13 +256,11 @@ def migration(call, accounts, config, activation, *, expected_note=None):
     """Exercise the same saved draft through editor RPCs and a scoped MCP token."""
     (native, old), (target, new) = accounts
     token = call("AuthService/IssueApiToken", name="Migration fixture",
-                 scopes=["flows:read", "flows:write", "credentials:read"])["token"]
+                 scopes=["flows:read", "flows:write", "credentials:read", "runs:read"])["token"]
 
-    def mcp(version, **options):
-        args = dict(flow_id=flow_id, node_id="step", credential_id=new,
-                    draft_version=int(version), **options)
+    def tool(name, args):
         body = dict(jsonrpc="2.0", id=1, method="tools/call",
-                    params=dict(name="review_plugin_replacement", arguments=args))
+                    params=dict(name=name, arguments=args))
         req = urllib.request.Request(call.url + "/mcp", json.dumps(body).encode(), {
             "Authorization": "Bearer " + token, "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18"})
@@ -270,6 +271,32 @@ def migration(call, accounts, config, activation, *, expected_note=None):
         result = json.loads(data)
         assert "result" in result, result.get("error")
         return result["result"]["structuredContent"]
+
+    def mcp(version, **options):
+        return tool("review_plugin_replacement", dict(
+            flow_id=flow_id, node_id="step", credential_id=new,
+            draft_version=int(version), **options))
+
+    def inventory(channel, draft_kind):
+        cursor = ""
+        found = {}
+        while True:
+            if channel == "editor":
+                page = call("FlowService/ListNativeReferences", cursor=cursor)
+                cursor = page.get("nextCursor", "")
+            else:
+                page = tool("list_native_references", {"cursor": cursor})
+                cursor = page["next_cursor"]
+            for row in page.get("references", []):
+                if (row.get("objectId", row.get("object_id")) == flow_id
+                        and row.get("nodeId", row.get("node_id")) == "step"
+                        and row["source"] in ("draft", "published")):
+                    found[row["source"]] = (row["kind"], row["status"], row.get("editable", False))
+            if not cursor or len(found) == 2:
+                break
+        assert found["draft"] == (draft_kind, "blocked" if draft_kind == native else "artifact",
+                                  draft_kind == native)
+        assert found["published"] == (native, "blocked", False)
 
     flow = call("FlowService/CreateFlow", name="Replacement fixture")["flow"]
     flow_id = flow["id"]
@@ -328,11 +355,13 @@ def migration(call, accounts, config, activation, *, expected_note=None):
         raise AssertionError("accepted stale review")
     for apply in ("editor", "mcp"):
         version = read()["draftVersion"]
+        inventory(apply, native)
         if apply == "editor":
             editor(version, review=editor(version)["review"])
         else:
             mcp(version, review=mcp(version)["review"])
         updated = read()
+        inventory(apply, target)
         assert updated["publishedVersion"] == original and updated["edges"] == saved["edges"]
         step = next(n for n in updated["nodes"] if n["id"] == "step")
         assert step["type"] == target and step["name"] == "Keep this"

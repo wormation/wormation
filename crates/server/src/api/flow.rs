@@ -991,6 +991,44 @@ impl FlowService for FlowApi {
         }))
     }
 
+    async fn list_native_references(
+        &self,
+        req: Request<pb::ListNativeReferencesRequest>,
+    ) -> Result<Response<pb::ListNativeReferencesResponse>, Status> {
+        auth::require_scope(&req, Scope::FlowsRead)?;
+        auth::require_scope(&req, Scope::FlowsWrite)?;
+        let tenant = auth::require_scope(&req, Scope::RunsRead)?.tenant_id;
+        let page = wormation_app::native_retirement::list(
+            &self.state.pool,
+            &self.state.registry,
+            tenant,
+            &req.get_ref().cursor,
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::ListNativeReferencesResponse {
+            documents: page.documents,
+            next_cursor: page.next_cursor,
+            references: page
+                .references
+                .into_iter()
+                .map(|r| pb::NativeReference {
+                    source: r.source,
+                    object_id: r.object_id.to_string(),
+                    revision: r.revision,
+                    member: r.member.map(|id| id.to_string()).unwrap_or_default(),
+                    node_id: r.node_id,
+                    kind: r.kind,
+                    behavior: r.behavior,
+                    implicit: r.implicit,
+                    status: r.status.into(),
+                    action: r.action.into(),
+                    editable: r.editable,
+                })
+                .collect(),
+        }))
+    }
+
     async fn review_plugin_replacement(
         &self,
         req: Request<pb::ReviewPluginReplacementRequest>,
