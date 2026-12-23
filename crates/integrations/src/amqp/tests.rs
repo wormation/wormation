@@ -686,3 +686,54 @@ async fn unsaved_messages_return_to_the_queue(pool: PgPool) {
     assert_eq!(trigger.outcome().await, Some(Outcome::SourceError));
     assert_eq!(fixture.count(&fixture.queue).await, 1);
 }
+
+#[tokio::test]
+#[ignore = "needs RabbitMQ on WORMATION_TEST_AMQP_PORT"]
+async fn queues_that_cannot_be_polled_are_explained() {
+    let Some(fixture) = Fixture::new(FieldTable::default()).await else {
+        return;
+    };
+    let stream = format!("wormation-test-{}", Uuid::new_v4());
+    let mut arguments = FieldTable::default();
+    arguments.insert(
+        "x-queue-type".into(),
+        AMQPValue::LongString("stream".into()),
+    );
+    let durable = QueueDeclareOptions {
+        durable: true,
+        ..Default::default()
+    };
+    fixture
+        .channel
+        .queue_declare(stream.as_str().into(), durable, arguments)
+        .await
+        .unwrap();
+    let exclusive = format!("wormation-test-{}", Uuid::new_v4());
+    let options = QueueDeclareOptions {
+        exclusive: true,
+        ..Default::default()
+    };
+    fixture
+        .channel
+        .queue_declare(exclusive.as_str().into(), options, FieldTable::default())
+        .await
+        .unwrap();
+    for (queue, expected) in [
+        (stream.as_str(), "not supported by stream queues"),
+        (exclusive.as_str(), "exclusive access"),
+        ("missing", "no queue 'missing'"),
+    ] {
+        let error = read(&fixture.credential, queue, Oversized::Stop)
+            .await
+            .err()
+            .unwrap();
+        assert!(error.contains(expected), "{error}");
+        let error = sample(&fixture.credential, queue).await.unwrap_err();
+        assert!(error.contains(expected), "{error}");
+    }
+    fixture
+        .channel
+        .queue_delete(stream.as_str().into(), Default::default())
+        .await
+        .unwrap();
+}

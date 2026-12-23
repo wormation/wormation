@@ -1417,6 +1417,9 @@ consumer detect that.
 
 === Start runs from a queue
 
+Use a classic or quorum queue. Stream queues and queues that are exclusive to another
+connection cannot be polled, and the trigger then reports a source error.
+
 The trigger takes up to 100 messages or 512 KiB per poll and starts one run for each. The
 item contains `queue`, `exchange`, `routingKey`, `messageId`, `redelivered`, `timestamp`,
 `contentType`, `headers` and `payload`. A JSON payload is parsed, and other UTF-8 stays
