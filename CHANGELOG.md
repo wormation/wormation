@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.60.0] - 2026-12-23
+
 ### Removed
 
 - **Breaking:** Removed 21 native service actions across 19 Marketplace
@@ -57,6 +59,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   returns structured results as items. **AI → MCP servers** also reports these
   nodes when a tool changes. Update the server and all workers before using it.
 - The `escapeHtml` expression function inserts values into HTML as text.
+- Local development can use a different PostgreSQL host port by setting
+  `WORMATION_POSTGRES_PORT` and the matching port in `DATABASE_URL`.
 
 ### Fixed
 
@@ -1246,7 +1250,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.59.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.60.0...main
+[0.60.0]: https://github.com/wormation/wormation/compare/v0.59.0...v0.60.0
 [0.59.0]: https://github.com/wormation/wormation/compare/v0.58.0...v0.59.0
 [0.58.0]: https://github.com/wormation/wormation/compare/v0.57.0...v0.58.0
 [0.57.0]: https://github.com/wormation/wormation/compare/v0.56.0...v0.57.0
