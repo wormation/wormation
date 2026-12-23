@@ -113,6 +113,12 @@ Start `node admin-ui/e2e/soap-fixture.mjs` at the repository root. Create an *HT
 `fixture-password`. Import [71 · SOAP Request](71-soap-request.json) and run it with no input. Expect order `7` with the
 status `ready` and then `confirmed`.
 
+## SSE trigger
+
+Start `node admin-ui/e2e/sse-fixture.mjs` at the repository root. Import [72 · SSE trigger](72-sse-trigger.json), publish
+and activate it. Expect one run per second with increasing order numbers. The fixture ends each connection after five
+events, and the numbers must continue without a gap. Deactivate the flow afterwards.
+
 ## WordPress draft
 
 Import [55 · Create a WordPress draft](55-wordpress-draft.json). Configure an isolated HTTPS test site and an HTTP Basic credential named `Node Smoke Tests · WordPress application password` with a WordPress application password for the exact origin. Run once and check the returned ID and draft status on the site. Each run creates a new draft.

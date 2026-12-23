@@ -133,7 +133,8 @@ pub async fn enqueue<'e>(
          "INSERT INTO runs (tenant_id, flow_id, trigger, mode, input, definition, trace_parent, data_policy,
                             trigger_node, response_mode, response_until, settings, stop_node, flow_version, variables,
                             trace_detail, stop_before_target, history_run_id, history_node_id, history_test,
-                            breakpoint_nodes, internal_table_access, internal_table_actor, pinned_input, legacy_webhook_input,agent_preview)
+                            breakpoint_nodes, internal_table_access, internal_table_actor, pinned_input, legacy_webhook_input,agent_preview,
+                            run_after)
           SELECT f.tenant_id, f.id, $3, $4,
                    CASE WHEN $16::uuid IS NULL THEN $5 ELSE
                        (SELECT input FROM runs WHERE tenant_id = f.tenant_id AND flow_id = f.id AND id = $16)
@@ -151,7 +152,9 @@ pub async fn enqueue<'e>(
                       CASE WHEN $4 = 'manual' THEN $20 WHEN $6::jsonb IS NULL THEN p.internal_table_actor END, $21,
                       CASE WHEN $16::uuid IS NULL THEN $3 = 'webhook' AND $8::text IS NULL
                            ELSE (SELECT legacy_webhook_input FROM runs WHERE tenant_id = f.tenant_id AND flow_id = f.id AND id = $16)
-                       END,$22
+                       END,$22,
+                      -- Not now(): runs from one transaction must keep their order in the queue.
+                      clock_timestamp()
            FROM (SELECT * FROM flows WHERE tenant_id = $1 AND id = $2 AND package_name IS NULL
                    AND archive_id IS NULL FOR SHARE) f
            LEFT JOIN tenant_settings s ON s.tenant_id = f.tenant_id

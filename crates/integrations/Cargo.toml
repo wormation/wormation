@@ -63,6 +63,7 @@ tonic-prost.workspace = true
 tower-service.workspace = true
 tracing.workspace = true
 url.workspace = true
+rand.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
@@ -70,4 +71,3 @@ tokio-stream = { workspace = true, features = ["net"] }
 wormation-db = { workspace = true, features = ["claim-fixtures"] }
 tracing-subscriber.workspace = true
 axum.workspace = true
-rand.workspace = true

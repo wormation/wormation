@@ -1,0 +1,69 @@
+{
+  "flows": [
+    {
+      "credentials": [],
+      "definition": {
+        "edges": [
+          {
+            "from": "stream",
+            "to": "order"
+          }
+        ],
+        "nodes": [
+          {
+            "config": {
+              "text": "Start the local SSE fixture on 127.0.0.1:18483. Publish and activate the flow. Expect one run per second with increasing order numbers. The fixture ends each connection after five events. The numbers must continue without a gap. Deactivate the flow afterwards."
+            },
+            "id": "guide",
+            "name": "How to run and what to expect",
+            "position": {
+              "x": -20.0,
+              "y": -360.0
+            },
+            "type": "core.note"
+          },
+          {
+            "config": {
+              "url": "http://127.0.0.1:18483/events"
+            },
+            "id": "stream",
+            "name": "Order events",
+            "position": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "type": "trigger.sse"
+          },
+          {
+            "config": {
+              "assignments": [
+                {
+                  "name": "order",
+                  "value": "{{ $json.data.order }}"
+                }
+              ],
+              "keepOnlySet": true
+            },
+            "id": "order",
+            "name": "Keep the order number",
+            "position": {
+              "x": 310.0,
+              "y": 0.0
+            },
+            "type": "core.set"
+          }
+        ]
+      },
+      "key": "7a0c4a5e-6f0b-4c53-9a7e-35400000072a",
+      "name": "72 · SSE trigger",
+      "settings": {
+        "tags": [
+          "node-smoke-test"
+        ],
+        "timeout_ms": 45000
+      }
+    }
+  ],
+  "format": 1,
+  "variables": {}
+}

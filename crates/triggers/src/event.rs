@@ -10,6 +10,7 @@ pub const IMAP: &str = "trigger.imap";
 pub const KAFKA: &str = "trigger.kafka";
 pub const MQTT: &str = "trigger.mqtt";
 pub const RABBITMQ: &str = "trigger.rabbitmq";
+pub const SSE: &str = "trigger.sse";
 
 /// What a poll does with a message above the payload limit.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +52,41 @@ pub enum Source {
         #[serde(default)]
         oversized: Oversized,
     },
+    Sse {
+        url: String,
+        #[serde(default, deserialize_with = "optional_id")]
+        credential: Option<uuid::Uuid>,
+        /// Empty for all types.
+        #[serde(default, rename = "eventTypes", deserialize_with = "names")]
+        event_types: Vec<String>,
+    },
+}
+
+fn optional_id<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<uuid::Uuid>, D::Error> {
+    match Option::<String>::deserialize(input)?.as_deref() {
+        None | Some("") => Ok(None),
+        Some(id) => id.parse().map(Some).map_err(serde::de::Error::custom),
+    }
+}
+
+/// The form saves a comma-separated text and a registration a list.
+fn names<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Input {
+        List(Vec<String>),
+        Text(String),
+    }
+    let mut names = match Option::deserialize(input)? {
+        None => Vec::new(),
+        Some(Input::List(names)) => names,
+        Some(Input::Text(text)) => text.split([',', '\n']).map(str::to_owned).collect(),
+    };
+    for name in &mut names {
+        *name = name.trim().to_owned();
+    }
+    names.retain(|name| !name.is_empty());
+    Ok(names)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,19 +102,47 @@ fn interval() -> u32 {
     60
 }
 
+fn parse<T: serde::de::DeserializeOwned>(kind: &str, config: &Value) -> Result<T, Error> {
+    let mut config = config.as_object().cloned().unwrap_or_default();
+    let source = kind.strip_prefix("trigger.").unwrap_or(kind);
+    config.insert("source".into(), Value::String(source.into()));
+    Ok(serde_json::from_value(Value::Object(config))?)
+}
+
 impl Poll {
     pub fn parse(kind: &str, config: &Value) -> Result<Self, Error> {
-        let config = config.as_object().cloned().unwrap_or_default();
-        let mut config = config;
-        let source = kind.strip_prefix("trigger.").unwrap_or(kind);
-        config.insert("source".into(), Value::String(source.into()));
-        let poll: Self = serde_json::from_value(Value::Object(config))?;
+        let poll: Self = parse(kind, config)?;
         if !(10..=86_400).contains(&poll.interval_seconds) {
             return Err(Error::Event(
                 "use a poll interval between 10 and 86400 seconds",
             ));
         }
-        match &poll.source {
+        poll.source.validate()?;
+        Ok(poll)
+    }
+
+    pub fn label(&self) -> &'static str {
+        self.source.label()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stream {
+    #[serde(flatten)]
+    pub source: Source,
+}
+
+impl Stream {
+    pub fn parse(kind: &str, config: &Value) -> Result<Self, Error> {
+        let stream: Self = parse(kind, config)?;
+        stream.source.validate()?;
+        Ok(stream)
+    }
+}
+
+impl Source {
+    fn validate(&self) -> Result<(), Error> {
+        match self {
             Source::Rss { url } => {
                 parse_rss_url(url)?;
             }
@@ -119,29 +183,42 @@ impl Poll {
                     ));
                 }
             }
+            Source::Sse {
+                url, event_types, ..
+            } => {
+                parse_url(url, "enter an HTTP(S) stream URL without user info")?;
+                if event_types.len() > 50 || event_types.iter().any(|name| name.len() > 200) {
+                    return Err(Error::Event("enter at most 50 event types"));
+                }
+            }
             Source::Rabbitmq { queue, .. } => {
                 if queue.is_empty() || queue.len() > 255 || queue.contains('\0') {
                     return Err(Error::Event("enter a queue name of at most 255 bytes"));
                 }
             }
         }
-        Ok(poll)
+        Ok(())
     }
 
     pub fn label(&self) -> &'static str {
-        match self.source {
+        match self {
             Source::Rss { .. } => "rss",
             Source::File { .. } => "file",
             Source::Imap { .. } => "imap",
             Source::Kafka { .. } => "kafka",
             Source::Mqtt { .. } => "mqtt",
             Source::Rabbitmq { .. } => "rabbitmq",
+            Source::Sse { .. } => "sse",
         }
     }
 }
 
 pub fn parse_rss_url(url: &str) -> Result<Url, Error> {
-    let invalid = || Error::Event("enter an HTTP(S) feed URL without user info");
+    parse_url(url, "enter an HTTP(S) feed URL without user info")
+}
+
+fn parse_url(url: &str, message: &'static str) -> Result<Url, Error> {
+    let invalid = || Error::Event(message);
     if url.len() > 2048 {
         return Err(invalid());
     }

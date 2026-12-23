@@ -7,6 +7,7 @@ use wormation_db::{
     PgPool, Uuid,
     event_triggers::Outcome,
     published_fleet as store,
+    stream_triggers::Status,
     triggers::{self, SavedTrigger},
 };
 use wormation_engine::FlowDefinition;
@@ -84,11 +85,16 @@ pub enum TriggerStatus {
     Polling,
     Overdue,
     Failed,
+    Connecting,
+    Disconnected,
 }
 
 impl TriggerStatus {
     fn issue(self) -> bool {
-        matches!(self, Self::Unregistered | Self::Overdue | Self::Failed)
+        matches!(
+            self,
+            Self::Unregistered | Self::Overdue | Self::Failed | Self::Disconnected
+        )
     }
 }
 
@@ -356,6 +362,13 @@ fn trigger_status(
     let Some(row) = registered else {
         return Unregistered;
     };
+    if let Some(stream) = &row.stream {
+        return match stream.0.status {
+            Status::Connected => Ready,
+            Status::Waiting | Status::Connecting => Connecting,
+            Status::Reconnecting | Status::Failed | Status::Stopped => Disconnected,
+        };
+    }
     if !row.is_poll {
         return Ready;
     }
@@ -401,6 +414,7 @@ fn entry(
                 | event::KAFKA
                 | event::MQTT
                 | event::RABBITMQ
+                | event::SSE
                 | wormation_triggers::github::KIND
                 | wormation_triggers::strava::KIND
         );
@@ -419,11 +433,13 @@ fn entry(
                 last_attempt_at: registration.and_then(|row| {
                     row.poll
                         .last_attempt_at
+                        .or_else(|| row.stream.as_ref()?.0.connected_at)
                         .or(row.delivery.delivery_received_at)
                 }),
                 last_success_at: registration.and_then(|row| {
                     row.poll
                         .last_success_at
+                        .or_else(|| row.stream.as_ref()?.0.last_event_at)
                         .or(row.delivery.delivery_received_at)
                 }),
                 next_at: registration.and_then(|row| {

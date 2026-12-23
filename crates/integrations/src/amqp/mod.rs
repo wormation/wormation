@@ -438,7 +438,7 @@ fn input(queue: &str, message: &BasicGetMessage) -> Value {
 
 /// JSON, otherwise text. `None` for bytes that PostgreSQL cannot store as JSON:
 /// invalid UTF-8 and NUL characters, which would block the queue forever.
-fn payload(data: &[u8]) -> Option<Value> {
+pub(super) fn payload(data: &[u8]) -> Option<Value> {
     let text = std::str::from_utf8(data).ok()?;
     let value = serde_json::from_str(text).unwrap_or_else(|_| text.into());
     storable(&value).then_some(value)
@@ -455,7 +455,7 @@ fn storable(value: &Value) -> bool {
     }
 }
 
-fn clean(text: &str) -> String {
+pub(super) fn clean(text: &str) -> String {
     text.replace('\0', "\u{fffd}")
 }
 

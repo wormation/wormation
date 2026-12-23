@@ -91,6 +91,7 @@ const VARIABLES: &[(&str, &[(&str, Exposure)])] = &[
             ("WORMATION_MAX_RUN_ATTEMPTS", Plain),
             ("WORMATION_WORKER_CONCURRENCY", Plain),
             ("WORMATION_WORKER_PARALLEL_NODE_SLOTS", Plain),
+            ("WORMATION_WORKER_EVENT_STREAMS", Plain),
             ("WORMATION_WORKER_ID", Plain),
             ("WORMATION_REDIS_LEASE_SECS", Plain),
             ("WORMATION_REDIS_EPHEMERAL_TTL_SECS", Plain),

@@ -105,6 +105,7 @@ Scrape the API's `/metrics` and the optional worker listeners' `/metrics`. Keep 
 * `wormation_plugin_operation_duration_seconds` groups plugin invocations by declared operation and outcome. Its `_count` includes failed invocations. Operation labels are shared across plugins and limited to 128 distinct values per process plus `other`.
 * `wormation_plugin_work_total` counts HTTP attempts and guest-reported item and fallback events by operation. Item events count execution targets, so a batch can be one item event.
 * `wormation_queue_depth` is shared database state; use `max` across server replicas. Add `wormation_worker_active_runs` across workers to see occupied slots.
+* `wormation_worker_event_streams` and `wormation_worker_event_stream_slots` show how many event stream connections each worker holds and can hold.
 * `wormation_db_pool_size`, `wormation_db_pool_idle`, and `wormation_db_pool_max` describe each process's pool.
 
 Import `bench/observability/grafana.json` into Grafana and select the Prometheus data source that scrapes these endpoints.

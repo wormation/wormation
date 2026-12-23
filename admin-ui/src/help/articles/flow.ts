@@ -559,6 +559,17 @@ export default {
       ],
     },
     {
+      title: 'Start runs from an event stream (SSE)',
+      id: 'sse-trigger',
+      steps: [
+        'Add SSE Trigger and enter the stream URL. The service must offer Server-Sent Events. Select an HTTP credential if it needs a sign-in. WebSocket is not supported.',
+        'To include only some events, enter their types separated by commas. Events without a type have the type message.',
+        'Choose Capture one event to map real fields. It opens its own connection and waits up to 15 seconds.',
+        'Publish and activate the flow. A worker keeps the connection open, and each event starts one run.',
+        'Check Published trigger health. After an interruption, the trigger continues with the next event only if the service sends event IDs and keeps past events. Otherwise, events sent in the meantime are lost.',
+      ],
+    },
+    {
       title: 'Call a gRPC method',
       id: 'grpc-request',
       steps: [

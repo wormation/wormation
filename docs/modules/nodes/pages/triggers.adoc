@@ -28,7 +28,7 @@ including lists that mix objects and scalars. Their v1 versions drop a mixed lis
 
 * *Paste example* previews the shape of your JSON as you edit it. *Use example* validates and selects it. *Generate example* uses the trigger's contract, including the draft input schema for Sub-flow or the next occurrence for Schedule.
 * *Capture one request* accepts one valid Webhook request on a temporary URL, with the draft's method and authentication checks and the same header exclusions as production.
-* RSS fetches the latest feed entry. File and IMAP return metadata only. Kafka reads the configured partition without committing an offset. MQTT listens on a separate clean session and requires a concrete, non-shared topic and a stable string `payload.id`. RabbitMQ reads one message and returns it to the queue, which marks it as redelivered and can change its position.
+* RSS fetches the latest feed entry. File and IMAP return metadata only. Kafka reads the configured partition without committing an offset. MQTT listens on a separate clean session and requires a concrete, non-shared topic and a stable string `payload.id`. RabbitMQ reads one message and returns it to the queue, which marks it as redelivered and can change its position. SSE opens a separate connection and takes the first matching event.
 * GitHub Issues and Strava can use a retained event from the same flow and trigger. If just the trigger output remains, inspect it in the mapper or use the recorded output in Executions.
 
 Samples do not run the workflow or change production trigger state. The mapper shows the sample's source and time and reveals extra keys, such as a Webhook body field or a Kafka JSON payload field.
@@ -195,3 +195,5 @@ time is set when it completes.
 Health applies to the published registration. Changing its configuration and
 republishing resets health for that registration. Deactivating the flow removes
 the registration. Older workers may poll without reporting an outcome.
+
+The SSE trigger holds a connection instead of polling. See xref:nodes:integrations.adoc#sse[SSE] for its health.

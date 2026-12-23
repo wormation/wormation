@@ -92,6 +92,23 @@ impl HttpOptions {
             .expect("static authenticated HTTP client config")
     }
 
+    /// For responses that stay open. TCP keepalive notices a peer that is gone.
+    pub fn streaming_client(&self) -> reqwest::Client {
+        self.client_builder()
+            .no_proxy()
+            .no_gzip()
+            .http1_only()
+            .pool_max_idle_per_host(0)
+            .connect_timeout(Duration::from_secs(15))
+            .tcp_keepalive(Duration::from_secs(30))
+            .tcp_keepalive_interval(Duration::from_secs(10))
+            .tcp_keepalive_retries(3)
+            .retry(reqwest::retry::never())
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("static streaming HTTP client config")
+    }
+
     pub fn allows(&self, url: &reqwest::Url) -> bool {
         if !matches!(url.scheme(), "http" | "https") {
             return false;

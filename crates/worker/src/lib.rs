@@ -61,6 +61,9 @@ struct Config {
         default_value_t = 0
     )]
     parallel_node_slots: usize,
+    /// Event stream connections held by this worker. Zero disables stream triggers on it.
+    #[arg(long, env = "WORMATION_WORKER_EVENT_STREAMS", default_value_t = 50)]
+    event_streams: usize,
     /// Fallback poll interval when no NOTIFY arrives.
     #[arg(long, env = "WORMATION_WORKER_POLL_SECS", default_value_t = 5)]
     poll_secs: u64,
@@ -220,7 +223,8 @@ async fn run(config: Config, shutdown: CancellationToken) -> anyhow::Result<()> 
     // External workers have no dedicated LISTEN connection. Budget three
     // connections for four slots so twenty workers leave room for API replicas.
     let connections = if config.queue.queue_backend == wormation_queue::Kind::Postgres {
-        config.concurrency as u32 + 2
+        // One more for saving events from streams.
+        config.concurrency as u32 + 2 + u32::from(config.event_streams > 0)
     } else {
         (config.concurrency as u32).div_ceil(2) + 1
     };
@@ -303,7 +307,8 @@ async fn run(config: Config, shutdown: CancellationToken) -> anyhow::Result<()> 
         network.clone(),
         external,
     ));
-    let (event_poller, trigger_samples) = {
+    let stream_shutdown = CancellationToken::new();
+    let (event_poller, event_streams, trigger_samples) = {
         use wormation_credentials::CredentialResolver;
         let resolver_pool = pool.clone();
         let resolver_key = credential_key.clone();
@@ -329,9 +334,20 @@ async fn run(config: Config, shutdown: CancellationToken) -> anyhow::Result<()> 
                 pool.clone(),
                 resolve.clone(),
             )),
+            tokio::spawn(wormation_integrations::sse::streams::run(
+                pool.clone(),
+                wormation_integrations::sse::streams::Options {
+                    worker: instance_id,
+                    slots: config.event_streams,
+                    network: network.clone(),
+                },
+                resolve.clone(),
+                stream_shutdown.clone(),
+            )),
             tokio::spawn(wormation_integrations::events::run_samples(
                 pool.clone(),
                 resolve,
+                network.clone(),
             )),
         )
     };
@@ -551,6 +567,9 @@ async fn run(config: Config, shutdown: CancellationToken) -> anyhow::Result<()> 
 
     tracing::info!("waiting for in-flight runs");
     event_poller.abort();
+    // Hand the connections over at once instead of after the runs in progress.
+    stream_shutdown.cancel();
+    let _ = event_streams.await;
     graphql_jobs.abort();
     trigger_samples.abort();
     git_jobs.abort();

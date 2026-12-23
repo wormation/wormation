@@ -11,7 +11,7 @@ use wormation_db::{
 use wormation_engine::{FlowDefinition, Node};
 use wormation_triggers::{
     Webhook,
-    event::{Poll, Source},
+    event::{self, Poll, Source, Stream},
     sample::{self, Capture},
 };
 
@@ -241,14 +241,26 @@ pub async fn prepare(
                     .await?
                 }
                 Some(Capture::Source) => {
-                    let poll = Poll::parse(&node.kind, &node.config)
-                        .map_err(|error| Error::Invalid(error.to_string()))?;
-                    match &poll.source {
+                    let source = if node.kind == event::SSE {
+                        Stream::parse(&node.kind, &node.config).map(|stream| stream.source)
+                    } else {
+                        Poll::parse(&node.kind, &node.config).map(|poll| poll.source)
+                    }
+                    .map_err(|error| Error::Invalid(error.to_string()))?;
+                    match &source {
                         Source::Imap { credential, .. } => {
                             caller.credential(pool, *credential, &["imap"]).await?
                         }
                         Source::Kafka { credential, .. } => {
                             caller.credential(pool, *credential, &["kafka"]).await?
+                        }
+                        Source::Sse {
+                            credential: Some(credential),
+                            ..
+                        } => {
+                            caller
+                                .credential(pool, *credential, wormation_nodes::HTTP_CREDENTIALS)
+                                .await?
                         }
                         Source::Rabbitmq { credential, .. } => {
                             caller.credential(pool, *credential, &["amqp"]).await?
@@ -263,7 +275,7 @@ pub async fn prepare(
                         }
                         _ => {}
                     }
-                    store::create(pool, selection, Acquisition::Read(&poll.source)).await?
+                    store::create(pool, selection, Acquisition::Read(&source)).await?
                 }
                 _ => {
                     return Err(Error::Invalid(

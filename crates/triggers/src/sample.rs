@@ -252,6 +252,16 @@ pub fn contract(kind: &str) -> Option<Contract> {
             Some(Capture::Source),
             "Fetching a sample returns the message to the queue. It is then marked as redelivered and may change position.",
         ),
+        event::SSE => (
+            vec![
+                field("id", String).nullable(),
+                field("event", String),
+                field("data", Any).nullable(),
+                field("receivedAt", String),
+            ],
+            Some(Capture::Source),
+            "Listens on a separate connection for up to 15 seconds and takes the next event.",
+        ),
         _ => return None,
     };
     Some(Contract {
@@ -344,6 +354,9 @@ pub fn example_in_zone(
             "messageId":"example-message","redelivered":false,"timestamp":now,
             "contentType":"application/json","headers":{},"payload":{"orderId":"example-order"},
         }),
+        event::SSE => json!({
+            "id":"42","event":"message","data":{"orderId":"example-order"},"receivedAt":now,
+        }),
         github::KIND => json!({
             "deliveryId":Uuid::new_v4(),"action":"opened","repository":{"full_name":"example/project"},
             "issue":{"number":42,"title":"Example issue","state":"open","html_url":"https://github.com/example/project/issues/42"},
@@ -434,6 +447,7 @@ mod tests {
             event::KAFKA,
             event::MQTT,
             event::RABBITMQ,
+            event::SSE,
         ] {
             let sample = example(kind, &json!({}), now).unwrap();
             validate_example(kind, &json!({}), &sample)

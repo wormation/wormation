@@ -1159,6 +1159,8 @@ string `id` per topic. Commits before acknowledging; a broker redelivery with
 the same topic and ID does not enqueue a second run.
 |RabbitMQ |Reads an existing queue and acknowledges messages after their runs are
 saved. See xref:nodes:integrations.adoc#rabbitmq[RabbitMQ].
+|SSE |Keeps a connection open instead of polling. See
+xref:nodes:integrations.adoc#sse[SSE].
 |===
 
 Changing the source configuration or deactivating the trigger discards the
@@ -1442,6 +1444,55 @@ queue has none, they are discarded.*
 
 *Fetch one message* reads a sample and returns it to the queue. The message is then marked
 as redelivered and may change position.
+
+[#sse]
+== SSE
+
+*SSE Trigger* starts a run for each event of a Server-Sent Events stream. Use it for
+services that push updates but offer no webhook. WebSocket is a different protocol and is
+not supported.
+
+. Enter the *Stream URL*. If the service needs a sign-in, select an HTTP Bearer, Basic,
+  Header, Query key or OAuth 2.0 credential with the same origin. Credentials require
+  HTTPS, except on loopback.
+. To include only some events, list their *Event types*. Events without a type have the
+  type `message`.
+. Publish and activate the flow. One worker then keeps the connection open.
+
+The item contains `id`, `event`, `data` and `receivedAt`. JSON in `data` is parsed, and
+other data stays text. `id` is `null` if the event has no ID of its own.
+
+=== Delivery
+
+[cols="1,2"]
+|===
+|The service |After an interruption
+
+|Sends event IDs and keeps past events |Continues after the last saved event. An event
+with a known ID starts no second run.
+|Does neither, or only one of them |Events sent in the meantime are lost.
+|===
+
+An interruption includes worker restarts and deployments, which take a few seconds. If a
+worker fails without shutting down, another one takes over after up to 30 seconds.
+
+Runs are queued in the order of the events. They can still overlap or finish in another
+order. To process them one at a time, limit the concurrent runs of the flow to one.
+
+=== Limits and health
+
+*Published trigger health* shows the connection status, the last event, reconnects and
+possible gaps.
+
+* Events above 256 KiB are skipped and counted.
+* After a failure, the trigger waits between 1 second and about 6 minutes. A refused sign-in (401
+  or 403) always waits at least 5 minutes. Redirects are not followed.
+* With status 204, the service asks clients not to reconnect. The trigger then stops until
+  you deactivate and activate the flow.
+* *Waiting* means that no worker has a free connection. See
+  xref:setup:deployment.adoc#event-streams[Event stream connections].
+
+Update the server and all workers before you activate an SSE trigger. Older workers ignore it.
 
 == MQTT protocol versions
 

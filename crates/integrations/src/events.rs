@@ -12,7 +12,8 @@ use wormation_db::{
     trigger_samples::{self, Outcome},
 };
 use wormation_nodes::{
-    CredentialField, Node, NodeContext, NodeDescriptor, NodeError, NodeResult, Registry,
+    CredentialField, HttpOptions, Node, NodeContext, NodeDescriptor, NodeError, NodeResult,
+    Registry,
 };
 use wormation_triggers::{
     Kind,
@@ -192,6 +193,7 @@ pub async fn sample<F>(
     source: &Source,
     tenant: Uuid,
     resolve: impl Fn(Uuid, Uuid) -> F,
+    network: &HttpOptions,
 ) -> Result<Option<Value>, String>
 where
     F: Future<Output = Result<Resolved, String>>,
@@ -210,6 +212,7 @@ where
         }
     };
     match source {
+        Source::Sse { .. } => super::sse::sample(source, tenant, &resolve, network).await,
         Source::Rss { url } => latest_rss(&RssClient::new(), url)
             .await
             .map_err(|error| error.to_string()),
@@ -313,7 +316,7 @@ where
     }
 }
 
-pub async fn run_samples<F>(pool: PgPool, resolve: impl Fn(Uuid, Uuid) -> F)
+pub async fn run_samples<F>(pool: PgPool, resolve: impl Fn(Uuid, Uuid) -> F, network: HttpOptions)
 where
     F: Future<Output = Result<Resolved, String>>,
 {
@@ -331,7 +334,7 @@ where
         };
         let result = tokio::time::timeout(
             Duration::from_secs(15),
-            sample(&job.worker_source.0, job.tenant_id, &resolve),
+            sample(&job.worker_source.0, job.tenant_id, &resolve, &network),
         )
         .await;
         let outcome = match result {
@@ -394,6 +397,7 @@ pub(super) async fn poll<F>(
     };
     let discover = async {
         let batch = match &poll.source {
+            Source::Sse { .. } => return Err("this source is not polled".into()),
             Source::Rss { url } => Batch {
                 events: rss
                     .read(url, ReadMode::Trigger)
@@ -585,18 +589,19 @@ mod tests {
         net::TcpListener,
     };
     use wormation_credentials::NoCredentials;
-    use wormation_nodes::{HttpOptions, RunInfo};
+    use wormation_nodes::RunInfo;
 
     #[test]
-    fn full_catalog_declares_all_fourteen_trigger_inputs() {
+    fn full_catalog_declares_all_trigger_inputs() {
         let mut registry = Registry::with_builtins(&wormation_nodes::BuiltinOptions::default());
         register(&mut registry);
+        crate::sse::register(&mut registry);
         let descriptors = registry.descriptors();
         let triggers = descriptors
             .iter()
             .filter(|node| node.trigger)
             .collect::<Vec<_>>();
-        assert_eq!(triggers.len(), 14);
+        assert_eq!(triggers.len(), 15);
         for node in triggers {
             assert!(
                 node.trigger_input().is_some(),
@@ -676,7 +681,11 @@ mod tests {
         .unwrap()
         .unwrap();
         let started = tokio::time::Instant::now();
-        let worker = tokio::spawn(run_samples(pool.clone(), |_, _| std::future::pending()));
+        let worker = tokio::spawn(run_samples(
+            pool.clone(),
+            |_, _| std::future::pending(),
+            HttpOptions::default(),
+        ));
         let status = tokio::time::timeout(Duration::from_secs(20), async {
             loop {
                 let result = trigger_samples::get(&pool, tenant, actor, sample.id)

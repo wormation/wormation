@@ -1224,6 +1224,7 @@ impl FlowService for FlowApi {
                 }),
                 kind: r.kind,
                 next_fire_at: super::convert::time(r.next_fire_at),
+                stream_health: r.stream.map(|stream| stream_health(stream.0)),
                 poll_health: r.is_poll.then(|| pb::EventPollHealth {
                     outcome: match r.poll.outcome {
                         None => pb::EventPollOutcome::Unspecified,
@@ -1529,5 +1530,35 @@ impl FlowService for FlowApi {
         super::expressions::preview(&self.state.pool, tenant, req.into_inner())
             .await
             .map(Response::new)
+    }
+}
+
+fn stream_health(health: wormation_db::stream_triggers::Health) -> pb::EventStreamHealth {
+    use pb::{EventStreamProblem as PbProblem, EventStreamStatus as PbStatus};
+    use wormation_db::stream_triggers::{Problem, Status};
+    pb::EventStreamHealth {
+        status: match health.status {
+            Status::Waiting => PbStatus::Waiting,
+            Status::Connecting => PbStatus::Connecting,
+            Status::Connected => PbStatus::Connected,
+            Status::Reconnecting => PbStatus::Reconnecting,
+            Status::Failed => PbStatus::Failed,
+            Status::Stopped => PbStatus::Stopped,
+        } as i32,
+        problem: match health.problem {
+            None => PbProblem::Unspecified,
+            Some(Problem::Credential) => PbProblem::Credential,
+            Some(Problem::Address) => PbProblem::Address,
+            Some(Problem::Network) => PbProblem::Network,
+            Some(Problem::Response) => PbProblem::Response,
+            Some(Problem::Ended) => PbProblem::Ended,
+        } as i32,
+        http_status: health.http_status.unwrap_or_default().into(),
+        connected_at: super::convert::time(health.connected_at),
+        last_event_at: super::convert::time(health.last_event_at),
+        reconnects: health.reconnects,
+        possible_gaps: health.possible_gaps,
+        skipped_events: health.skipped_events,
+        resumable: health.resumable,
     }
 }

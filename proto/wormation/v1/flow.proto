@@ -120,6 +120,8 @@ enum PublishedTriggerStatus {
   PUBLISHED_TRIGGER_STATUS_POLLING = 6;
   PUBLISHED_TRIGGER_STATUS_OVERDUE = 7;
   PUBLISHED_TRIGGER_STATUS_FAILED = 8;
+  PUBLISHED_TRIGGER_STATUS_CONNECTING = 9;
+  PUBLISHED_TRIGGER_STATUS_DISCONNECTED = 10;
 }
 
 message PublishedFleetDependency {
@@ -347,6 +349,43 @@ message TriggerRegistration {
   string next_fire_at = 4;
   EventPollHealth poll_health = 5;
   WebhookDeliveryHealth delivery_health = 6;
+  EventStreamHealth stream_health = 7;
+}
+
+message EventStreamHealth {
+  EventStreamStatus status = 1;
+  EventStreamProblem problem = 2;
+  // The refused HTTP status, or 0.
+  uint32 http_status = 3;
+  string connected_at = 4;
+  string last_event_at = 5;
+  uint64 reconnects = 6;
+  // Reconnects without an event ID to continue from.
+  uint64 possible_gaps = 7;
+  // Events above the size limit.
+  uint64 skipped_events = 8;
+  bool resumable = 9;
+}
+
+enum EventStreamStatus {
+  EVENT_STREAM_STATUS_UNSPECIFIED = 0;
+  // No worker has a free connection slot yet.
+  EVENT_STREAM_STATUS_WAITING = 1;
+  EVENT_STREAM_STATUS_CONNECTING = 2;
+  EVENT_STREAM_STATUS_CONNECTED = 3;
+  EVENT_STREAM_STATUS_RECONNECTING = 4;
+  EVENT_STREAM_STATUS_FAILED = 5;
+  // The server asked clients not to reconnect.
+  EVENT_STREAM_STATUS_STOPPED = 6;
+}
+
+enum EventStreamProblem {
+  EVENT_STREAM_PROBLEM_UNSPECIFIED = 0;
+  EVENT_STREAM_PROBLEM_CREDENTIAL = 1;
+  EVENT_STREAM_PROBLEM_ADDRESS = 2;
+  EVENT_STREAM_PROBLEM_NETWORK = 3;
+  EVENT_STREAM_PROBLEM_RESPONSE = 4;
+  EVENT_STREAM_PROBLEM_ENDED = 5;
 }
 
 message WebhookDeliveryHealth {

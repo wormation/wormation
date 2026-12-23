@@ -66,7 +66,7 @@ pub async fn pending(
          WHEN EXISTS (SELECT FROM graphql_schema_jobs WHERE tenant_id=$1 AND schema_json IS NULL AND error IS NULL) THEN 'GraphQL'
          WHEN EXISTS (SELECT FROM plugin_fetches WHERE tenant_id=$1 AND result IS NULL AND error IS NULL
               AND (expires_at>now() OR lease_until>now())) THEN 'plugin downloads'
-         WHEN EXISTS (SELECT FROM trigger_registrations WHERE tenant_id=$1 AND poll_lease_until>now()) THEN 'trigger polling'
+         WHEN EXISTS (SELECT FROM trigger_registrations WHERE tenant_id=$1 AND (poll_lease_until>now() OR stream_lease_until>now())) THEN 'trigger polling'
          END",
     ).bind(tenant).fetch_one(&mut **tx).await
 }

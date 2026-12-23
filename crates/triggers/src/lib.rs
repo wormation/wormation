@@ -285,6 +285,8 @@ pub enum Kind {
     StravaActivity(strava::Activity),
     Cron(Cron),
     Poll(event::Poll),
+    /// Keeps a connection open instead of polling.
+    Stream(event::Stream),
 }
 
 #[derive(Clone)]
@@ -325,6 +327,7 @@ pub fn registrations(definition: &FlowDefinition) -> Result<Vec<Registration>, E
             | event::KAFKA
             | event::MQTT
             | event::RABBITMQ => event::Poll::parse(&node.kind, &node.config).map(Kind::Poll),
+            event::SSE => event::Stream::parse(&node.kind, &node.config).map(Kind::Stream),
             subflow::KIND => {
                 if has_subflow {
                     return Err(Error::Subflow(

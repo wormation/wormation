@@ -54,6 +54,11 @@ xref:nodes:triggers.adoc[] and xref:nodes:integrations.adoc#_event_sources[Event
 |Start runs from a RabbitMQ queue.
 |Polls an existing queue over AMQP 0.9.1; acknowledges messages after their runs are saved; deduplicates messages that have a message ID.
 
+|*SSE Trigger* +
+`trigger.sse`
+|Start runs from a service that streams updates and offers no webhook.
+|Holds a Server-Sent Events connection open; starts one run per event; resumes after the last saved event if the service supports it.
+
 |*MQTT Trigger* +
 `trigger.mqtt`
 |React to messages from devices or other MQTT publishers.

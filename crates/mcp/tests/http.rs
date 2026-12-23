@@ -1831,6 +1831,40 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         .unwrap();
     assert_eq!(health["active"], false);
     assert_eq!(health["triggers"], json!([]));
+    let stream = serde_json::from_value(json!({"nodes":[
+        {"id":"stream","type":"trigger.sse","config":{"url":"https://example.org/events"}}
+    ]}))
+    .unwrap();
+    let stream = wormation_triggers::registrations(&stream).unwrap();
+    for (registrations, expected) in [
+        (
+            &stream[..],
+            json!([{"node_id":"stream","kind":"sse","health":{
+                "status":"waiting","connected_at":null,"last_event_at":null,"reconnects":0,
+                "possible_gaps":0,"skipped_events":0,"resumable":false
+            }}]),
+        ),
+        (&[], json!([])),
+    ] {
+        let mut tx = pool.begin().await.unwrap();
+        let flow: Uuid = flow.to_string().parse().unwrap();
+        let tenant: Uuid = sqlx::query_scalar("SELECT tenant_id FROM flows WHERE id = $1")
+            .bind(flow)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        wormation_db::triggers::replace(&mut tx, tenant, flow, registrations)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let health = writer_client
+            .call_tool(tool("get_event_trigger_health", json!({"id":flow})))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(health["triggers"], expected);
+    }
     assert!(
         reader_client
             .call_tool(tool("get_event_trigger_health", json!({"id":flow})))

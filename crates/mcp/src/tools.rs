@@ -3357,7 +3357,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Read polling and signed delivery health for a flow's active published event triggers. Reports timing and safe outcome codes without event payloads.",
+        description = "Read polling, event stream and signed delivery health for a flow's active published event triggers. Reports timing and safe outcome codes without event payloads.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_event_trigger_health(
@@ -3375,6 +3375,8 @@ impl Mcp {
             .filter_map(|r| {
                 if r.is_poll {
                     Some(json!({"node_id": r.node_id, "kind": r.kind, "health": r.poll}))
+                } else if let Some(stream) = r.stream {
+                    Some(json!({"node_id": r.node_id, "kind": r.kind, "health": stream}))
                 } else if r.kind == wormation_triggers::github::REGISTRATION {
                     Some(json!({"node_id": r.node_id, "kind": r.kind, "health": r.delivery}))
                 } else {

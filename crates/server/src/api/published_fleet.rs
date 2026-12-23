@@ -50,6 +50,8 @@ fn fact(fact: fleet::Fact) -> pb::PublishedFleetFact {
                 Polling => Status::Polling,
                 Overdue => Status::Overdue,
                 Failed => Status::Failed,
+                Connecting => Status::Connecting,
+                Disconnected => Status::Disconnected,
             };
             Detail::Trigger(pb::PublishedFleetTrigger {
                 node_id: row.node_id,

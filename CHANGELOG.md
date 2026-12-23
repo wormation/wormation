@@ -16,6 +16,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   broker has routed and confirmed it. **RabbitMQ Trigger** starts a run for each
   message in a queue, at least once. Both use AMQP 0.9.1 and verified TLS by
   default. Update the server and all workers before activating the trigger.
+- **SSE Trigger** starts a run for each event of a Server-Sent Events stream. A worker
+  keeps the connection open and continues after the last saved event if the service
+  supports it. Trigger health shows reconnects and possible gaps. Set the number of
+  connections per worker with `WORMATION_WORKER_EVENT_STREAMS` (default `50`). Update
+  the server and all workers before activating the trigger.
 - **FTP / FTPS** downloads, uploads, lists, renames and deletes files on servers that
   do not offer SFTP. Explicit TLS is the default and protects commands and files. The
   node never falls back to plain FTP. Update the server and all workers before use.
@@ -36,6 +41,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   returns structured results as items. **AI → MCP servers** also reports these
   nodes when a tool changes. Update the server and all workers before using it.
 - The `escapeHtml` expression function inserts values into HTML as text.
+
+### Fixed
+
+- Several events saved from one poll are queued in their original order.
 
 ## [0.59.0] - 2026-12-22
 

@@ -6,7 +6,7 @@ import { toast } from 'vue-sonner'
 import { errorMessage, flowClient } from '@/api/client'
 import { notifyError } from '@/lib/errorNotifications'
 import { Button } from '@/components/ui/button'
-import { EventPollOutcome, type Flow, type GetFlowTriggersResponse } from '@/gen/wormation/v1/flow_pb'
+import { EventPollOutcome, EventStreamProblem, EventStreamStatus, type Flow, type GetFlowTriggersResponse } from '@/gen/wormation/v1/flow_pb'
 
 const props = defineProps<{
   flowId: string
@@ -47,6 +47,34 @@ const pollOutcome = computed(() => {
     case EventPollOutcome.SOURCE_ERROR: return 'Failed · could not read the event source'
     case EventPollOutcome.TIMED_OUT: return 'Failed · poll timed out'
     default: return current?.previouslyPolled ? 'No outcome reported' : 'No completed poll yet'
+  }
+})
+const stream = computed(() =>
+  `trigger.${registration.value?.kind}` === props.nodeType ? registration.value?.streamHealth : undefined,
+)
+const streamStatus = computed(() => {
+  switch (stream.value?.status) {
+    case EventStreamStatus.WAITING: return 'Waiting · no worker has a free connection'
+    case EventStreamStatus.CONNECTING: return 'Connecting'
+    case EventStreamStatus.CONNECTED: return 'Connected'
+    case EventStreamStatus.RECONNECTING: return 'Reconnecting'
+    case EventStreamStatus.FAILED: return 'Failed · trying again later'
+    case EventStreamStatus.STOPPED: return 'Stopped'
+    default: return 'Unknown'
+  }
+})
+const streamProblem = computed(() => {
+  const code = stream.value?.httpStatus ? ` (HTTP ${stream.value.httpStatus})` : ''
+  if (stream.value?.status === EventStreamStatus.STOPPED) {
+    return 'The server asked not to reconnect (HTTP 204). Deactivate and activate the flow to try again.'
+  }
+  switch (stream.value?.problem) {
+    case EventStreamProblem.CREDENTIAL: return `The sign-in failed${code}. Check the credential. The next attempt follows after 5 minutes.`
+    case EventStreamProblem.ADDRESS: return 'The URL is invalid or blocked by the network policy.'
+    case EventStreamProblem.NETWORK: return 'The connection failed or was interrupted.'
+    case EventStreamProblem.RESPONSE: return `The server did not return an event stream${code}. Redirects are not followed.`
+    case EventStreamProblem.ENDED: return 'The server closed the connection.'
+    default: return ''
   }
 })
 const deliveryHealth = computed(() => registration.value?.deliveryHealth)
@@ -271,8 +299,37 @@ async function copy(url: string) {
           v-if="!saved.active"
           class="text-muted-foreground"
         >
-          Polling is disabled while the flow is inactive.
+          {{ nodeType === 'trigger.sse' ? 'The connection is closed' : 'Polling is disabled' }} while the flow is inactive.
         </p>
+        <template v-else-if="stream">
+          <p
+            v-if="streamProblem"
+            :class="stream.status === EventStreamStatus.RECONNECTING ? 'text-muted-foreground' : 'text-destructive'"
+          >
+            {{ streamProblem }}
+          </p>
+          <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+            <dt>Status</dt>
+            <dd>{{ streamStatus }}</dd>
+            <dt>Connected since</dt>
+            <dd>{{ stream.status === EventStreamStatus.CONNECTED ? displayTime(stream.connectedAt) : '—' }}</dd>
+            <dt>Last event</dt>
+            <dd>{{ displayTime(stream.lastEventAt) }}</dd>
+            <dt>Reconnects</dt>
+            <dd>{{ stream.reconnects }}</dd>
+            <dt>After an interruption</dt>
+            <dd>{{ stream.resumable ? 'Resumes after the last saved event if the server still has it' : 'Events sent in the meantime are lost' }}</dd>
+          </dl>
+          <p v-if="stream.possibleGaps">
+            Events may be missing after {{ stream.possibleGaps }} {{ stream.possibleGaps === 1n ? 'reconnect' : 'reconnects' }}, because the last event had no ID.
+          </p>
+          <p
+            v-if="stream.skippedEvents"
+            class="text-destructive"
+          >
+            Skipped {{ stream.skippedEvents }} {{ stream.skippedEvents === 1n ? 'event' : 'events' }} above 256 KiB.
+          </p>
+        </template>
         <template v-else-if="health">
           <p
             v-if="health.overdue"
@@ -298,7 +355,7 @@ async function copy(url: string) {
           v-else
           class="text-muted-foreground"
         >
-          No matching poll is registered on the published flow.
+          {{ nodeType === 'trigger.sse' ? 'This stream is not registered on the published flow.' : 'No matching poll is registered on the published flow.' }}
         </p>
       </template>
     </template>

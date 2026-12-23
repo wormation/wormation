@@ -47,6 +47,7 @@ pub mod runs;
 pub mod search;
 pub mod secret_managers;
 pub mod sessions;
+pub mod stream_triggers;
 pub mod subflows;
 pub mod team;
 pub mod trace;

@@ -83,7 +83,8 @@ command-line flag (`--help` lists them); the environment variable is the deploym
 |`WORMATION_DB_MAX_CONNECTIONS`
 |`10`
 |Server. Maximum connections in the API's PostgreSQL pool. Workers size their pool as
-`WORMATION_WORKER_CONCURRENCY + 2` and do not read this variable.
+`WORMATION_WORKER_CONCURRENCY + 3`, or `+ 2` if `WORMATION_WORKER_EVENT_STREAMS` is `0`,
+and do not read this variable.
 
 |`WORMATION_WORKER_ID`
 |(instance ID)
@@ -418,6 +419,15 @@ set the variable under `worker.env`; the Docker Compose stack reads it from the 
 
 Setting the worker limit back to `0` keeps newly claimed opted-in runs ordered. Reclaimed
 runs keep their recorded mode but can only overlap nodes where a worker has an extra slot.
+
+[#event-streams]
+=== Event stream connections
+
+`WORMATION_WORKER_EVENT_STREAMS` limits how many connections each worker holds for SSE
+triggers. The default is `50`. These connections do not use run slots. Set it to `0` on
+workers that must not hold any. If all slots of all workers are in use, further triggers wait and
+show the status *Waiting*. Keep enough free slots for the remaining workers to take over
+during a deployment.
 
 == Installation single sign-on
 

@@ -8,7 +8,7 @@ use wormation_triggers::{Kind, Missed, Registration, ResponseMode, Webhook, gith
 
 use crate::{
     DbError, PgPool, Result, Uuid, event_triggers::Outcome, maintenance, queue,
-    retention::FlowSettings,
+    retention::FlowSettings, stream_triggers::Health,
 };
 
 pub mod strava_ingress;
@@ -93,6 +93,7 @@ pub async fn replace(
                 cron.next_after(saved_at)?,
             ),
             Kind::Poll(_) => ("poll", registration.node_id.as_str(), Some(saved_at)),
+            Kind::Stream(_) => ("stream", registration.node_id.as_str(), None),
         };
         let result = sqlx::query(
             "INSERT INTO trigger_registrations (tenant_id, flow_id, node_id, kind, key, config, next_fire_at)
@@ -139,6 +140,8 @@ pub struct SavedTrigger {
     pub is_poll: bool,
     #[sqlx(flatten)]
     pub poll: PollHealth,
+    /// Only for triggers that keep a connection open.
+    pub stream: Option<Json<Health>>,
     #[sqlx(flatten)]
     pub delivery: DeliveryHealth,
 }
@@ -172,6 +175,9 @@ pub async fn list_for_flows(
     Ok(sqlx::query_as(
         "SELECT flow_id, node_id, coalesce(config->>'source', kind) AS kind, key, next_fire_at,
                 kind = 'poll' AS is_poll,
+                CASE WHEN kind = 'stream' THEN CASE
+                    WHEN stream_health->>'status' = 'stopped' OR stream_lease_until > now() THEN stream_health
+                    ELSE stream_health || jsonb_build_object('status', 'waiting') END END AS stream,
                 poll_last_attempt_at AS last_attempt_at,
                 poll_last_success_at AS last_success_at,
                 CASE WHEN kind = 'poll' AND poll_lease_until IS DISTINCT FROM next_fire_at
@@ -509,7 +515,7 @@ pub async fn lookup_ingress(
                 generation,
                 config,
             })),
-            Kind::Cron(_) | Kind::Poll(_) | Kind::StravaActivity(_) => None,
+            Kind::Cron(_) | Kind::Poll(_) | Kind::Stream(_) | Kind::StravaActivity(_) => None,
         },
     ))
 }
@@ -594,7 +600,7 @@ pub async fn deliver_github_issues(
     Ok(Some(result))
 }
 
-async fn claim_delivery(
+pub(crate) async fn claim_delivery(
     tx: &mut Transaction<'_, Postgres>,
     tenant: Uuid,
     flow: Uuid,

@@ -80,6 +80,7 @@ details = {
     'ai.extract': 'Supply an object schema and check the returned fields. See xref:tutorials:extract.adoc[] for a failure check.',
     'trigger.webhook': 'Behavior v2 splits a JSON array body into ordered items. Read each order with `$json.body.id`, or enable *Use raw data* and read `$json.id`. Legacy and v1 nodes keep one request item. See xref:nodes:triggers.adoc#_webhook[authentication and response limits] and xref:tutorials:echo.adoc[].',
     'trigger.rabbitmq': 'See xref:nodes:integrations.adoc#rabbitmq[delivery, message format and oversized messages].',
+    'trigger.sse': 'See xref:nodes:integrations.adoc#sse[delivery, limits and connection health].',
     'integration.ftp': 'See xref:nodes:integrations.adoc#ftp[encryption, uploads and listings].',
     'integration.ldap': 'See xref:nodes:integrations.adoc#ldap[filters, results and Active Directory].',
     'integration.soap': 'See xref:nodes:integrations.adoc#soap[messages, faults and WS-Security].',

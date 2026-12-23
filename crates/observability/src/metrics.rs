@@ -112,6 +112,20 @@ static ACTIVE: LazyLock<IntGauge> = LazyLock::new(|| {
     )
     .unwrap()
 });
+pub static STREAMS: LazyLock<IntGauge> = LazyLock::new(|| {
+    register_int_gauge!(
+        "wormation_worker_event_streams",
+        "Event stream connections held by this worker"
+    )
+    .unwrap()
+});
+pub static STREAM_SLOTS: LazyLock<IntGauge> = LazyLock::new(|| {
+    register_int_gauge!(
+        "wormation_worker_event_stream_slots",
+        "Event stream connections this worker can hold"
+    )
+    .unwrap()
+});
 static AI_TOKENS: LazyLock<IntCounterVec> = LazyLock::new(|| {
     register_int_counter_vec!(
         "wormation_ai_tokens_total",

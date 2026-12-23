@@ -576,6 +576,11 @@
   },
   {
     "category": "Triggers",
+    "icon": "radio-tower",
+    "kind": "trigger.sse"
+  },
+  {
+    "category": "Triggers",
     "icon": "circle-play",
     "kind": "trigger.start"
   },

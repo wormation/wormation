@@ -43,6 +43,8 @@ const triggerLabels: Record<PublishedTriggerStatus, string> = {
   [PublishedTriggerStatus.POLLING]: 'Polling',
   [PublishedTriggerStatus.OVERDUE]: 'Poll overdue',
   [PublishedTriggerStatus.FAILED]: 'Poll failed',
+  [PublishedTriggerStatus.CONNECTING]: 'Connecting',
+  [PublishedTriggerStatus.DISCONNECTED]: 'Disconnected',
 }
 const dependencyLabels: Record<PublishedDependencyStatus, string> = {
   [PublishedDependencyStatus.UNSPECIFIED]: 'Unknown',
