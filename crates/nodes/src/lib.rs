@@ -21,12 +21,12 @@ use wormation_engine::{MAIN_PORT, NodeCatalog};
 
 pub mod binary;
 
-pub use builtin::agent::{discover_mcp_tools, inspect_mcp_server, try_mcp_tool};
 pub use builtin::http_auth::{
     HTTP_CREDENTIALS, apply as apply_http_credential, forge_types, redact_json as redact_http_json,
 };
 pub use builtin::log::preview_log;
 pub use builtin::mapping::{preview_mapping, preview_mapping_in_zone};
+pub use builtin::mcp::{discover_mcp_tools, inspect_mcp_server, try_mcp_tool};
 pub use builtin::network::NetworkPolicy;
 pub use builtin::parsers::preview_document;
 pub use builtin::{HttpOptions, SHELL_KIND, download_metadata, is_public};
@@ -377,6 +377,13 @@ pub trait Node: Send + Sync {
     /// Whether a failed or worker-interrupted invocation can be repeated automatically.
     fn allows_automatic_retry(&self) -> bool {
         true
+    }
+
+    /// Whether an invocation interrupted by a lost worker is repeated when the
+    /// author has not enabled Retry on failure. Return false for calls whose
+    /// outcome is then unknown, such as a write to an external service.
+    fn repeats_after_worker_loss(&self) -> bool {
+        self.allows_automatic_retry()
     }
 
     /// Whether a node failure may forward input through the default error handling.

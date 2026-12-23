@@ -4328,7 +4328,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "List tools available on an MCP Server credential by id without invoking them. Requires credentials:read and flows:write."
+        description = "List tools available on an MCP Server credential by id without invoking them. To call one tool as a fixed step, copy its name, description and schema into config.tool of an integration.mcpTool node and set config.credential and config.arguments. Requires credentials:read and flows:write."
     )]
     async fn discover_mcp_tools(
         &self,

@@ -21,6 +21,8 @@ mod internal_table;
 pub(crate) mod log;
 mod lorem_ipsum;
 pub(crate) mod mapping;
+pub(crate) mod mcp;
+mod mcp_tool;
 mod merge;
 pub(crate) mod network;
 pub(crate) mod parsers;
@@ -137,6 +139,7 @@ pub fn register(registry: &mut Registry, options: &BuiltinOptions) {
     ai::register(registry, &options.http);
     decision::register(registry, &options.http);
     agent::register(registry, &options.http);
+    registry.register(Arc::new(mcp_tool::McpToolCall::new(&options.http)));
     registry.register(Arc::new(screen_text::ScreenText));
     if options.enable_vector_store {
         registry.register(Arc::new(vector::VectorStore));

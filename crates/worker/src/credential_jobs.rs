@@ -769,7 +769,8 @@ mod tests {
         .unwrap();
         let network = HttpOptions::default();
         let services = Arc::new(Services::new(network.clone(), Default::default()));
-        let worker = tokio::spawn(run(pool.clone(), Arc::new(key), services, network));
+        let key = Arc::new(key);
+        let worker = tokio::spawn(run(pool.clone(), key.clone(), services.clone(), network));
         use wormation_app::mcp_servers as servers;
         let id = address.credential.to_string();
         let check = servers::check(&pool, tenant, &id).await.unwrap();
@@ -823,6 +824,56 @@ mod tests {
                 .await
                 .unwrap()
                 .is_empty()
+        );
+        // A node resolves its credential in the tenant that runs the flow.
+        for (caller, found) in [(tenant, true), (Uuid::new_v4(), false)] {
+            let resolver = Resolver {
+                pool: &pool,
+                tenant: caller,
+                key: Some(&key),
+                services: &services,
+            };
+            assert_eq!(resolver.resolve(address.credential).await.is_ok(), found);
+        }
+        // An MCP Tool Call node pins the same contract in its own config.
+        for (name, description) in [
+            ("Current", &result[0]["description"]),
+            ("Outdated", &json!("Old")),
+        ] {
+            let definition: wormation_engine::FlowDefinition = serde_json::from_value(json!({
+                "nodes":[{"id":"start","type":"trigger.start"},{"id":"call","type":"integration.mcpTool","name":name,
+                    "config":{"credential":id,"tool":{"name":"lookup","description":description,"schema":result[0]["schema"]}}}],
+                "edges":[{"from":"start","to":"call"}]
+            }))
+            .unwrap();
+            wormation_db::flows::save(
+                &pool,
+                tenant,
+                wormation_db::flows::Save {
+                    id: None,
+                    name,
+                    definition: &definition,
+                    enabled: true,
+                    settings: None,
+                    credentials: &[],
+                    registrations: &[],
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        }
+        let changed = servers::changes(&pool, tenant, &id, &review, 0)
+            .await
+            .unwrap();
+        assert_eq!(changed.len(), 1);
+        assert_eq!(
+            (
+                changed[0].flow_name.as_str(),
+                changed[0].node_id.as_str(),
+                changed[0].tool.as_str()
+            ),
+            ("Outdated", "call", "lookup")
         );
         let reply = servers::try_tool(
             &pool,

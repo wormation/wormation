@@ -401,6 +401,11 @@
   },
   {
     "category": "Integrations",
+    "icon": "wrench",
+    "kind": "integration.mcpTool"
+  },
+  {
+    "category": "Integrations",
     "icon": "brand:mqtt",
     "kind": "integration.mqtt"
   },

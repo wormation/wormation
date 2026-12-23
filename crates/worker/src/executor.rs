@@ -523,7 +523,9 @@ impl Execution<'_> {
                 "this node requires Retry on failure to be disabled".into(),
             ));
         }
-        if !allows_retry && previous.is_some_and(|state| state.status == RunStatus::Running) {
+        let repeats = allows_retry
+            && (node.settings.retry.is_some() || implementation.repeats_after_worker_loss());
+        if !repeats && previous.is_some_and(|state| state.status == RunStatus::Running) {
             return Ok(Step::Failed(
                 "worker lost during a node invocation; its result is unknown and it was not repeated".into(),
             ));

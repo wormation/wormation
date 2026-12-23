@@ -22,6 +22,7 @@ mod internal_tables;
 mod limit;
 mod log;
 mod mapping;
+mod mcp_tool;
 mod plugin_protocol;
 mod postiz;
 mod screen_text;

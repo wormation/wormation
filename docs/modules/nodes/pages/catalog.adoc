@@ -88,6 +88,7 @@ Use the browser search to find a display name or kind. Open the category to comp
 * xref:nodes:integrations/imap.adoc[IMAP Email] (`integration.imap`)
 * xref:nodes:integrations/kafka.adoc[Kafka Produce] (`integration.kafka`)
 * xref:nodes:integrations/mariadb.adoc[MariaDB] (`integration.mariadb`)
+* xref:nodes:integrations/mcp-tool.adoc[MCP Tool Call] (`integration.mcpTool`)
 * xref:nodes:integrations/mqtt.adoc[MQTT Publish] (`integration.mqtt`)
 * xref:nodes:integrations/mysql.adoc[MySQL] (`integration.mysql`)
 * xref:nodes:integrations/noco-db.adoc[NocoDB] (`integration.nocoDb`)

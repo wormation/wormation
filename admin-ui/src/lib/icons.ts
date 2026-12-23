@@ -107,6 +107,7 @@ import {
   Workflow,
   Repeat,
   Group,
+  Wrench,
 } from '@lucide/vue'
 import type { Component } from 'vue'
 
@@ -224,6 +225,7 @@ export const NODE_ICONS: Record<string, Component> = {
   radio: Radio,
   sparkles: Sparkles,
   box: Box,
+  wrench: Wrench,
 }
 
 const warned = new Set<string>()

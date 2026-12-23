@@ -509,6 +509,18 @@ export default {
       ],
     },
     {
+      title: 'Call one MCP tool without a model',
+      id: 'mcp-tool-call',
+      steps: [
+        'Add MCP Tool Call and select an MCP Server credential. Choose Find tools, then pick a tool. The node saves the tool’s definition, so a later server change does not alter a published flow.',
+        'Fill in Arguments (JSON). Required properties are added for you. Put expressions in quotes, for example {"id": "{{ $json.id }}"}. Numbers stay numbers. Arguments that do not match the tool’s schema are not sent.',
+        'Test the node. Structured results become items: an object is one item, an array one item per element. Tools that return only text give you content. Turn on Raw data (full result) to keep both.',
+        'The read-only hint comes from the server and is not verified. A test calls the real tool.',
+        'After a timeout or lost connection, check the server before running again. Turn on Retry on failure only for tools that are safe to repeat.',
+        'To find nodes whose tool changed, open AI → MCP servers, check the server and choose Check bindings.',
+      ],
+    },
+    {
       title: 'Map and test trigger input',
       id: 'trigger-input',
       steps: [

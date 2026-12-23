@@ -49,6 +49,13 @@ SMTP credential named `Node Smoke Tests · smtp fixture`. Use a local sink that 
 TLS certificate the worker trusts. Run without input. Expect `code: 250` and a `messageId`. The received
 message has a plain-text and an HTML version with a News heading, plus `news.txt` containing `Hello from Wormation`.
 
+## MCP Tool Call
+
+Start `E2E_FIXTURE_PORT=18382 node admin-ui/e2e/fixture.mjs` at the repository root. Create an MCP Server credential
+named `Node Smoke Tests · MCP fixture` with the URL `http://127.0.0.1:18382/mcp` and no token. Import
+[66 · MCP Tool Call](66-mcp-tool-call.json) and run it with no input. Expect one item with
+`content[0].text` of `Ready to collect`. No model provider is needed.
+
 ## WordPress draft
 
 Import [55 · Create a WordPress draft](55-wordpress-draft.json). Configure an isolated HTTPS test site and an HTTP Basic credential named `Node Smoke Tests · WordPress application password` with a WordPress application password for the exact origin. Run once and check the returned ID and draft status on the site. Each run creates a new draft.

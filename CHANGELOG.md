@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   Reply-To, attachments, inline images and replies, and returns the Message-ID.
   Existing nodes keep sending plain text until you upgrade them. Update the server
   and all workers before using v2.
+- **MCP Tool Call** runs one chosen tool on an MCP server for each item, without
+  a language model. It checks arguments against the saved tool definition and
+  returns structured results as items. **AI → MCP servers** also reports these
+  nodes when a tool changes. Update the server and all workers before using it.
 - The `escapeHtml` expression function inserts values into HTML as text.
 
 ## [0.59.0] - 2026-12-22

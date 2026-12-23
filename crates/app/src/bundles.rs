@@ -868,6 +868,38 @@ mod tests {
     }
 
     #[test]
+    fn mcp_tool_calls_keep_their_pin_and_map_the_credential() {
+        let registry = Registry::with_builtins(&BuiltinOptions::default());
+        let text = include_str!("../../../examples/node-smoke-tests/66-mcp-tool-call.json");
+        let bundle = decode(text).unwrap();
+        let pinned = |workflow: &Workflow| {
+            let node = workflow.definition.nodes.iter().find(|n| n.id == "lookup");
+            node.unwrap().config.clone()
+        };
+        let source = pinned(&bundle.flows[0]);
+        let id = Uuid::new_v4();
+        let imports = prepare_import_with(
+            bundle.flows,
+            None,
+            &LocalFlows::new(),
+            &registry,
+            |credential| {
+                assert_eq!(credential.kind, "mcpServer");
+                Ok(id)
+            },
+        )
+        .unwrap();
+        let config = pinned(&imports[0].workflow);
+        assert_eq!(config["tool"], source["tool"]);
+        assert_eq!(config["credential"], id.to_string());
+        assert_eq!(imports[0].prepared.credentials[0].id, id);
+        assert_eq!(
+            imports[0].prepared.credentials[0].allowed_types,
+            ["mcpServer"]
+        );
+    }
+
+    #[test]
     fn importing_a_webhook_does_not_bypass_other_trigger_checks() {
         let registry = Registry::with_builtins(&BuiltinOptions::default());
         let mut definition = flows::default_definition();

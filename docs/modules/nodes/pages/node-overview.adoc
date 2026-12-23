@@ -474,6 +474,11 @@ xref:nodes:integrations.adoc[] for setup and xref:setup:credentials.adoc[] for a
 |Send a message to devices or other MQTT subscribers.
 |Publishes a mapped topic and payload per item with QoS 1; waits for broker acknowledgement; protocol version comes from the credential.
 
+|*MCP Tool Call* +
+`integration.mcpTool`
+|Look up or change data through one tool on an MCP server.
+|Calls a fixed tool once per item without a model; checks arguments against the saved tool definition; returns structured results as items.
+
 |*MySQL* +
 `integration.mysql`
 |Read and write data in MySQL.

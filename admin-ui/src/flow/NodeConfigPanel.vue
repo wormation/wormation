@@ -28,6 +28,7 @@ import PackageEntryField from './fields/PackageEntryField.vue'
 import ExpressionButton from './fields/ExpressionButton.vue'
 import QuestionsField from './fields/QuestionsField.vue'
 import ExpressionModeField from './fields/ExpressionModeField.vue'
+import McpToolField from './fields/McpToolField.vue'
 import SubflowField from './fields/SubflowField.vue'
 import SubflowInputSchemaField from './fields/SubflowInputSchemaField.vue'
 import AiModelField from './fields/AiModelField.vue'
@@ -520,6 +521,16 @@ function applyExpanded() {
             :http-credentials="field.httpCredentials"
             :field="field.widget === 'agentTools' ? 'tools' : 'skills'"
             @change="set(field.name, $event)"
+          />
+          <McpToolField
+            v-else-if="field.widget === 'mcpTool'"
+            :key="`${nodeId}:${field.name}`"
+            :input-id="`${nodeId}-${field.name}`"
+            :credential="stringValue('credential')"
+            :tool="config[field.name]"
+            :arguments="config.arguments"
+            :readonly="readonly"
+            @change="change"
           />
           <AgentResult
             v-else-if="field.widget === 'agentResult' || field.widget === 'extractResult'"

@@ -1,0 +1,84 @@
+{
+  "flows": [
+    {
+      "credentials": [
+        {
+          "name": "Node Smoke Tests · MCP fixture",
+          "type": "mcpServer"
+        }
+      ],
+      "definition": {
+        "edges": [
+          {
+            "from": "start",
+            "to": "lookup"
+          }
+        ],
+        "nodes": [
+          {
+            "id": "guide",
+            "type": "core.note",
+            "name": "Fixture setup",
+            "position": {
+              "x": -20,
+              "y": -240
+            },
+            "config": {
+              "text": "Start E2E_FIXTURE_PORT=18382 node admin-ui/e2e/fixture.mjs. Before importing, create an MCP Server credential named Node Smoke Tests · MCP fixture with the URL http://127.0.0.1:18382/mcp. Run with no input. Expect one item whose content holds Ready to collect."
+            }
+          },
+          {
+            "id": "start",
+            "type": "trigger.start",
+            "name": "Start",
+            "position": {
+              "x": 0,
+              "y": 0
+            },
+            "config": {}
+          },
+          {
+            "id": "lookup",
+            "type": "integration.mcpTool",
+            "name": "Look up order 8",
+            "position": {
+              "x": 330,
+              "y": 0
+            },
+            "config": {
+              "credential": "rustmation:credential:0",
+              "tool": {
+                "name": "lookup",
+                "description": "Check the order status",
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "order"
+                  ],
+                  "properties": {
+                    "order": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              },
+              "arguments": "{\"order\": 8}",
+              "timeoutSeconds": 30,
+              "useRawData": false
+            }
+          }
+        ]
+      },
+      "key": "c0f5b8a4-3a0e-4e0c-9a35-8c5d5f1f9a66",
+      "name": "66 · MCP Tool Call — look up an order",
+      "settings": {
+        "tags": [
+          "node-smoke-test"
+        ],
+        "timeout_ms": 45000
+      }
+    }
+  ],
+  "format": 1,
+  "variables": {}
+}

@@ -3,25 +3,19 @@ use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use reqwest::{Method, Url};
-use rmcp::{
-    ClientLifecycleMode, ClientServiceExt,
-    model::{CallToolRequestParams, PaginatedRequestParams, ProtocolVersion},
-    transport::{
-        StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
-    },
-};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use wormation_ai::{
     CHAT_CREDENTIALS, Chat, ChatModel, Client, Completion, FlowToolResult, Message, Runtime,
     Schema, Step, Tool, ToolCall, Usage,
 };
-use wormation_credentials::Reference;
+use wormation_credentials::{Reference, Resolved};
 
 use super::{
     ai::parse_structured_result,
     descriptor,
     http_auth::{self, HTTP_CREDENTIALS},
+    mcp::{self, discover_mcp_tools, mcp_schema},
 };
 use crate::{
     CredentialField, HttpOptions, Node, NodeContext, NodeDescriptor, NodeError, NodeResult,
@@ -34,8 +28,7 @@ const KEY: &[CredentialField] = &[CredentialField {
     types: CHAT_CREDENTIALS,
     required: true,
 }];
-const MCP_CREDENTIALS: &[&str] = &["mcpServer"];
-const MAX_TOOL_BYTES: usize = 16 * 1024;
+const MAX_TOOL_BYTES: usize = mcp::AGENT_RESULT_BYTES;
 const MAX_TRANSCRIPT_BYTES: usize = 512 * 1024;
 const MAX_MESSAGE_BYTES: usize = 32 * 1024;
 const MAX_RESULT_SCHEMA_BYTES: usize = 16 * 1024;
@@ -205,40 +198,9 @@ impl ArgumentCheck {
     fn check(&self, arguments: &Value) -> Result<(), String> {
         match self {
             Self::Local(schema) => schema.check(arguments),
-            // Masked errors keep argument values out of run errors.
-            Self::Mcp(validator) => validator
-                .validate(arguments)
-                .map_err(|error| format!("${}: {}", error.instance_path(), error.masked())),
+            Self::Mcp(validator) => mcp::check_arguments(validator, arguments),
         }
     }
-}
-
-/// Compiles a remote schema without references, so validation never fetches
-/// anything and its cost cannot grow through nested definitions.
-fn mcp_schema(schema: &Value) -> Result<jsonschema::Validator, String> {
-    if schema["type"] != "object" {
-        return Err("it must declare type object".into());
-    }
-    let mut pending = vec![schema];
-    while let Some(value) = pending.pop() {
-        match value {
-            Value::Object(object) => {
-                if ["$ref", "$dynamicRef", "$recursiveRef"]
-                    .iter()
-                    .any(|key| object.get(*key).is_some_and(Value::is_string))
-                {
-                    return Err("schema references are not supported".into());
-                }
-                pending.extend(object.values());
-            }
-            Value::Array(array) => pending.extend(array),
-            _ => {}
-        }
-    }
-    jsonschema::options()
-        .with_pattern_options(jsonschema::PatternOptions::regex())
-        .build(schema)
-        .map_err(|error| error.to_string())
 }
 
 fn agent_tools(value: &Value, skills: &Value) -> Result<Vec<ToolSpec>, NodeError> {
@@ -386,7 +348,7 @@ impl Node for Agent {
                     credential: Some(id),
                     ..
                 } => Some((id, HTTP_CREDENTIALS)),
-                Action::Mcp { credential, .. } => Some((credential, MCP_CREDENTIALS)),
+                Action::Mcp { credential, .. } => Some((credential, mcp::CREDENTIALS)),
                 _ => None,
             })
             .map(|(id, allowed_types)| {
@@ -1047,16 +1009,7 @@ fn execution(error: impl std::fmt::Display) -> NodeError {
 
 impl Agent {
     fn endpoint(&self, value: &str) -> Result<Url, NodeError> {
-        let url = Url::parse(value).map_err(|_| execution("invalid tool URL"))?;
-        if !self.network.allows(&url)
-            || url.host().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.fragment().is_some()
-        {
-            return Err(execution("tool URL is blocked by network policy"));
-        }
-        Ok(url)
+        mcp::tool_url(&self.network, value).map_err(execution)
     }
 
     async fn http_tool(
@@ -1139,168 +1092,25 @@ impl Agent {
 
     async fn mcp_client(
         &self,
-        credential: &wormation_credentials::Resolved,
+        credential: &Resolved,
         limit: usize,
-    ) -> Result<McpClient, NodeError> {
-        if credential.kind != "mcpServer" {
-            return Err(execution("select an MCP Server credential"));
-        }
-        let url = self.endpoint(
-            credential
-                .public
-                .get("baseUrl")
-                .ok_or_else(|| execution("missing MCP URL"))?,
-        )?;
-        let mut config = StreamableHttpClientTransportConfig::with_uri(url.to_string())
-            .reinit_on_expired_session(false)
-            .max_json_response_size(limit)
-            .max_error_response_size(0)
-            .max_sse_event_size(limit)
-            .control_request_timeout(Duration::from_secs(10));
-        if let Some(token) = credential.secrets.get("token") {
-            config = config.auth_header(token.to_owned());
-        }
-        let transport = StreamableHttpClientTransport::with_client(self.http.clone(), config);
-        ().serve_with_lifecycle(
-            transport,
-            ClientLifecycleMode::Auto {
-                preferred_versions: vec![ProtocolVersion::V_2026_07_28],
-                legacy_version: Some(ProtocolVersion::V_2025_11_25),
-            },
-        )
-        .await
-        .map_err(|_| execution("could not connect to MCP tool server"))
+    ) -> Result<mcp::Client, NodeError> {
+        mcp::connect(&self.http, &self.network, credential, limit)
+            .await
+            .map_err(execution)
     }
 
     async fn mcp_tool(
         &self,
-        client: McpClient,
-        credential: &wormation_credentials::Resolved,
+        client: mcp::Client,
+        credential: &Resolved,
         remote_tool: &str,
         args: &Value,
     ) -> Result<Value, NodeError> {
-        let arguments = args
-            .as_object()
-            .cloned()
-            .ok_or_else(|| execution("MCP arguments must be an object"))?;
-        let response = client
-            .call_tool(CallToolRequestParams::new(remote_tool.to_owned()).with_arguments(arguments))
+        mcp::agent_call(&client, credential, remote_tool, args)
             .await
-            .map_err(|_| execution("MCP outcome unknown; reconcile before retrying"))?;
-        if response.is_error == Some(true) {
-            return Ok(json!({"isError":true,"error":"MCP tool reported an error"}));
-        }
-        let response = serde_json::to_value(response)
-            .map_err(|_| execution("could not read MCP tool result"))?;
-        Ok(http_auth::redact_json(
-            &credential.secrets.redactor(&[]),
-            response,
-        ))
+            .map_err(execution)
     }
-}
-
-type McpClient = rmcp::service::RunningService<rmcp::RoleClient, ()>;
-
-pub async fn discover_mcp_tools(
-    network: &HttpOptions,
-    credential: &wormation_credentials::Resolved,
-) -> Result<Vec<Value>, String> {
-    Ok(inspect_mcp_server(network, credential).await?.0)
-}
-
-pub async fn try_mcp_tool(
-    network: &HttpOptions,
-    credential: &wormation_credentials::Resolved,
-    call: &Value,
-) -> Result<Value, String> {
-    let agent = Agent {
-        native_results: false,
-        network: network.clone(),
-        http: network.authenticated_client(),
-    };
-    let name = call["name"].as_str().ok_or("missing MCP tool name")?;
-    let args = &call["arguments"];
-    let schema = mcp_schema(&call["schema"])
-        .map_err(|error| format!("unsupported MCP input schema: {error}"))?;
-    if !schema.is_valid(args) {
-        return Err("arguments do not match this tool's schema".into());
-    }
-    let send = async {
-        let client = agent
-            .mcp_client(credential, MAX_TOOL_BYTES)
-            .await
-            .map_err(|e| e.to_string())?;
-        agent
-            .mcp_tool(client, credential, name, args)
-            .await
-            .map_err(|e| e.to_string())
-    };
-    tokio::time::timeout(Duration::from_secs(10), send)
-        .await
-        .map_err(|_| "MCP outcome unknown; check the external service before trying again")?
-}
-
-pub async fn inspect_mcp_server(
-    network: &HttpOptions,
-    credential: &wormation_credentials::Resolved,
-) -> Result<(Vec<Value>, String), String> {
-    const LIMIT: usize = 256 * 1024;
-    let agent = Agent {
-        native_results: false,
-        network: network.clone(),
-        http: network.authenticated_client(),
-    };
-    let discover = async {
-        let client = agent
-            .mcp_client(credential, LIMIT)
-            .await
-            .map_err(|_| "Could not connect to MCP server. Check the URL and network policy. For authorization, use a bearer token; OAuth sign-in is unavailable.")?;
-        let protocol = client
-            .peer_info()
-            .map(|p| p.protocol_version.as_str().to_owned())
-            .unwrap_or_default();
-        let mut cursors = BTreeSet::new();
-        let mut names = BTreeSet::new();
-        let mut cursor = None;
-        let mut result = Vec::new();
-        let mut bytes = 0;
-        let redactor = credential.secrets.redactor(&[]);
-        for _ in 0..10 {
-            let params = PaginatedRequestParams::default().with_cursor(cursor);
-            let page = client
-                .list_tools(Some(params))
-                .await
-                .map_err(|_| "MCP tools/list failed. Check permissions and the bearer token; OAuth sign-in is unavailable.")?;
-            bytes += serde_json::to_vec(&page)
-                .map_err(|_| "invalid MCP tools")?
-                .len();
-            if bytes > LIMIT || result.len() + page.tools.len() > 100 {
-                return Err("MCP catalogue exceeds 100 tools or 256 KiB".into());
-            }
-            for tool in page.tools {
-                if !names.insert(tool.name.to_string()) {
-                    return Err("duplicate MCP tool name".into());
-                }
-                let value = json!({
-                    "name":tool.name, "description":tool.description.unwrap_or_default(),
-                    "schema":tool.input_schema,
-                    "readOnlyHint":tool.annotations.as_ref().and_then(|a|a.read_only_hint)
-                });
-                result.push(http_auth::redact_json(&redactor, value));
-            }
-            cursor = page.next_cursor;
-            let Some(next) = &cursor else {
-                return Ok((result, protocol));
-            };
-            if !cursors.insert(next.clone()) {
-                return Err("repeated MCP catalogue cursor".into());
-            }
-        }
-        Err("MCP catalogue exceeds ten pages".into())
-    };
-    tokio::time::timeout(Duration::from_secs(10), discover)
-        .await
-        .map_err(|_| "MCP discovery timed out")?
 }
 
 #[cfg(test)]

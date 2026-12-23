@@ -55,7 +55,7 @@ export type Field = {
   description?: string
   placeholder?: string
   purpose?: 'decision'
-  widget?: 'timezone' | 'checkbox' | 'agentTools' | 'agentSkills' | 'agentLimits' | 'agentLimit' | 'agentResult' | 'agentRepair' | 'extractResult' | 'decisionRoute' | 'decisionUncertain' | 'decisionMinimum' | 'decisionField'
+  widget?: 'timezone' | 'checkbox' | 'agentTools' | 'agentSkills' | 'agentLimits' | 'agentLimit' | 'agentResult' | 'agentRepair' | 'mcpTool' | 'extractResult' | 'decisionRoute' | 'decisionUncertain' | 'decisionMinimum' | 'decisionField'
   httpCredentials?: string[]
   clearable?: boolean
   expression?: boolean

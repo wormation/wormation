@@ -232,6 +232,52 @@ even with HTTP 200: `data` can be partial.
 Confirm mutations before sending. Closing the playground cannot undo a request.
 *Apply to node* copies the authored request, not the test values, to the draft.
 
+[#mcp-tool-call]
+=== MCP Tool Call
+
+*MCP Tool Call* runs one chosen tool on an MCP server for each input item. Use it when the
+flow already knows the tool and its arguments. To let a model choose between tools, use
+xref:ai:ai-nodes.adoc[AI Agent].
+
+. Select an *MCP Server* credential and choose *Find tools*. The worker loads the list.
+. Choose a tool. The node saves its name, description and input schema. Running a flow
+  never reads the list again.
+. Map *Arguments (JSON)*. An empty field is filled with the tool's required properties.
+  Put expressions in quotes: `{"id": "{{ $json.id }}"}` keeps a number a number. A single
+  expression such as `{{ $json }}` can supply the whole object.
+. Test the node, then publish the flow.
+
+The picker shows whether the server marks the tool as read-only. The server supplies this
+hint and Wormation does not verify it. Tests and published flows call the tool directly.
+The *Ask first* policy applies only to AI Agent previews.
+
+[cols="1,2",options="header"]
+|===
+|Tool result |Output
+|Structured object |One item with its fields
+|Structured array |One item per element. Other values become `{"value": …}`
+|Other structured value |`{"value": …}`
+|No structured content |`{"content": […]}`
+|*Raw data (full result)* |One item per call: `{"content": […], "structuredContent": …}`
+|===
+
+Calls run in input order over one connection. Arguments that do not match the saved schema
+are not sent. Limits: 32 KiB of arguments, 1 MiB for each complete server reply, 8 MiB of
+results per execution and 1 to 300 seconds per call. A larger result fails the item.
+An error reported by the tool fails the item with the tool's text, up to 2 KiB.
+
+WARNING: After a timeout, a lost connection or a lost worker, the tool may already have
+acted. Wormation does not repeat the call by itself. *Retry on failure* calls the tool again
+for every item of the node, which can repeat a write. Enable it only for tools that are safe to repeat.
+
+If the server changes the tool, published flows keep running with the saved definition.
+Open *AI → MCP servers*, check the server and choose *Check bindings* to list affected
+nodes. Then choose *Find tools* in the node and *Use the new definition*.
+
+To create the node over MCP, call `discover_mcp_tools` with the credential ID and copy the
+tool's `name`, `description` and `schema` into `config.tool`. Tools that ask for more input
+or start a long-running task are not supported.
+
 [#discord-webhook]
 === Send a Discord message without a bot
 
