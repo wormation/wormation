@@ -50,7 +50,6 @@ pub struct ServicePreset {
     pub icon: &'static str,
     pub credential_type: &'static str,
     pub provider_id: Option<&'static str>,
-    pub node_kinds: &'static [&'static str],
     pub fixed_fields: &'static [(&'static str, &'static str)],
     pub default_fields: &'static [(&'static str, &'static str)],
     pub scope_options: &'static [ScopeOption],
@@ -102,7 +101,6 @@ pub const PRESETS: &[ServicePreset] = &[
         icon: "calendar-days",
         credential_type: oauth::AUTHORIZATION_CODE,
         provider_id: Some("google"),
-        node_kinds: &["integration.googleCalendar"],
         fixed_fields: &[
             ("origin", "https://www.googleapis.com"),
             (
@@ -138,7 +136,6 @@ pub const PRESETS: &[ServicePreset] = &[
         icon: "cloud-upload",
         credential_type: oauth::AUTHORIZATION_CODE,
         provider_id: Some("google"),
-        node_kinds: &["integration.googleDrive"],
         fixed_fields: &[
             ("origin", "https://www.googleapis.com"),
             (
@@ -164,7 +161,6 @@ pub const PRESETS: &[ServicePreset] = &[
         icon: "video",
         credential_type: oauth::AUTHORIZATION_CODE,
         provider_id: Some("google"),
-        node_kinds: &["integration.youtube"],
         fixed_fields: &[
             ("origin", "https://youtube.googleapis.com"),
             (
@@ -190,7 +186,6 @@ pub const PRESETS: &[ServicePreset] = &[
         icon: "brand:gmail",
         credential_type: oauth::AUTHORIZATION_CODE,
         provider_id: Some("google"),
-        node_kinds: &["integration.gmail"],
         fixed_fields: &[
             ("origin", "https://gmail.googleapis.com"),
             (
@@ -223,7 +218,6 @@ pub const PRESETS: &[ServicePreset] = &[
         icon: "brand:github",
         credential_type: oauth::AUTHORIZATION_CODE,
         provider_id: Some("github"),
-        node_kinds: &["integration.github"],
         fixed_fields: &[
             ("origin", "https://api.github.com"),
             (
@@ -256,7 +250,6 @@ pub const PRESETS: &[ServicePreset] = &[
         icon: "list-todo",
         credential_type: "httpBearer",
         provider_id: None,
-        node_kinds: &["integration.todoist"],
         fixed_fields: &[("origin", "https://api.todoist.com")],
         default_fields: &[],
         scope_options: &[],
@@ -271,7 +264,6 @@ pub const PRESETS: &[ServicePreset] = &[
         icon: "notebook-pen",
         credential_type: "httpBearer",
         provider_id: None,
-        node_kinds: &["integration.capacities"],
         fixed_fields: &[("origin", "https://api.capacities.io")],
         default_fields: &[],
         scope_options: &[],
@@ -286,7 +278,6 @@ pub const PRESETS: &[ServicePreset] = &[
         icon: "send",
         credential_type: "httpHeader",
         provider_id: None,
-        node_kinds: &["integration.postiz"],
         fixed_fields: &[("header", "Authorization")],
         default_fields: &[("origin", "https://api.postiz.com")],
         scope_options: &[],
@@ -301,7 +292,6 @@ pub const PRESETS: &[ServicePreset] = &[
         icon: "table-properties",
         credential_type: "httpHeader",
         provider_id: None,
-        node_kinds: &["integration.nocoDb"],
         fixed_fields: &[("header", "xc-token")],
         default_fields: &[("origin", "https://app.nocodb.com")],
         scope_options: &[],
@@ -316,7 +306,6 @@ pub const PRESETS: &[ServicePreset] = &[
         icon: "house-plug",
         credential_type: "httpBearer",
         provider_id: None,
-        node_kinds: &["integration.homeAssistant"],
         fixed_fields: &[],
         default_fields: &[],
         scope_options: &[],
@@ -331,7 +320,6 @@ pub const PRESETS: &[ServicePreset] = &[
         icon: "brand:discord",
         credential_type: "webhookUrl",
         provider_id: None,
-        node_kinds: &["integration.discordWebhook"],
         fixed_fields: &[],
         default_fields: &[],
         scope_options: &[],
@@ -346,7 +334,6 @@ pub const PRESETS: &[ServicePreset] = &[
         icon: "brand:discord",
         credential_type: "httpHeader",
         provider_id: None,
-        node_kinds: &["integration.discord", "integration.discordApproval"],
         fixed_fields: &[
             ("origin", "https://discord.com"),
             ("header", "Authorization"),
@@ -364,7 +351,6 @@ pub const PRESETS: &[ServicePreset] = &[
         icon: "brand:telegram",
         credential_type: "telegramBot",
         provider_id: None,
-        node_kinds: &["integration.telegram"],
         fixed_fields: &[("origin", "https://api.telegram.org")],
         default_fields: &[],
         scope_options: &[],

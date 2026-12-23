@@ -3,6 +3,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use wormation_app::plugin_replacement::RELEASES;
 use wormation_db::{DEFAULT_TENANT_ID as FIRST, PgPool};
+use wormation_nodes::Registry;
 
 fn registry(pool: PgPool) -> Registry {
     let mut registry = Registry::with_builtins(&Default::default());
@@ -12,7 +13,7 @@ fn registry(pool: PgPool) -> Registry {
 }
 
 #[tokio::test]
-async fn reviewed_candidates_match_registered_versions() {
+async fn retired_actions_have_migration_recipes_but_no_executors() {
     let mut registry = registry(
         sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgres://localhost/unused")
@@ -23,13 +24,24 @@ async fn reviewed_candidates_match_registered_versions() {
         .map(|r| r.target.split('.').nth(1).unwrap())
         .collect();
     let kinds: BTreeSet<_> = RELEASES.iter().map(|r| r.native).collect();
-    let keys: Vec<_> = registry
-        .capabilities()
-        .into_iter()
-        .filter(|key| key.split_once('@').is_some_and(|(k, _)| kinds.contains(k)))
-        .collect();
+    assert!(
+        registry
+            .capabilities()
+            .into_iter()
+            .all(|key| !kinds.contains(key.split('@').next().unwrap()))
+    );
+    assert!(registry.get("integration.graphql").is_some());
+    inventory::reserve_retired(&mut registry);
+    let mut keys = vec![];
+    for kind in &kinds {
+        assert!(registry.unavailable(kind).unwrap().contains("was removed"));
+        for version in 1..=if *kind == "integration.discord" { 2 } else { 1 } {
+            assert!(registry.lookup(kind, Some(version)).is_none());
+            keys.push(format!("{kind}@{version}"));
+        }
+    }
     assert_eq!((packages.len(), kinds.len(), keys.len()), (19, 21, 22));
-    validate(&registry, &keys).unwrap();
+    validate(&keys).unwrap();
     for bad in [
         "integration.discord",
         "integration.discord@3",
@@ -37,15 +49,8 @@ async fn reviewed_candidates_match_registered_versions() {
         "core.http@1",
         RELEASES[0].target,
     ] {
-        assert!(validate(&registry, &[bad.into()]).is_err());
+        assert!(validate(&[bad.into()]).is_err());
     }
-    registry.disable("integration.slack", "simulated removal");
-    assert!(
-        inventory::require_native_support(&registry)
-            .unwrap_err()
-            .to_string()
-            .contains("integration.slack@1")
-    );
 }
 
 async fn save(pool: &PgPool, tenant: Uuid, nodes: Value) -> Uuid {

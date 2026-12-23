@@ -9,7 +9,6 @@ import os
 import subprocess
 import tempfile
 import urllib.request
-import uuid
 from pathlib import Path
 
 import cutover
@@ -83,32 +82,53 @@ def rehearse(cid, port, work):
 
 
 def offline_bundle(wordpress):
-    """Optional compatible-release check. Requires the isolated mock_worker.py build."""
+    """Rehearse a database upgrade without sending requests to a service."""
     import integration
 
-    def unexpected_request(*_):
-        raise AssertionError("export, import and inventory must not contact the service")
+    requests = []
 
-    with integration.tenant(unexpected_request) as call:
+    def respond(method, path, headers, _body):
+        requests.append((method, path))
+        assert headers["x-fixture-origin"] == "https://example.org"
+        assert method == "GET" and path.startswith("/wp-json/wp/v2/posts?")
+        return 200, [], {"X-WP-TotalPages": "1"}
+
+    with integration.tenant(respond) as call:
         flow = call("FlowService/CreateFlow", name="Offline bundle")["flow"]
         start, = flow["nodes"]
         native = "integration.wordpress"
-        flow["nodes"].append(dict(id="legacy", type=native, behaviorVersion=1,
-                                  configJson=json.dumps(dict(siteOrigin="https://example.org",
-                                                             operation="find"))))
-        flow["edges"] = [{"from": start["id"], "to": "legacy"}]
-        call("FlowService/SaveFlow", flow=flow, expectedDraftVersion=flow["draftVersion"])
-        archive = call("VersionService/ExportBundle", flowIds=[flow["id"]])["bundleJson"]
-        portable = json.loads(archive)
-        member, = portable["flows"]
-        member["key"] = str(uuid.uuid4())
-        restored, = call("VersionService/ImportBundle", bundleJson=json.dumps(portable))["flowIds"]
-        assert restored != flow["id"]
+        catalog = call("FlowService/ListNodeTypes", includeBehaviorVersions=True)
+        retired = set(catalog["retiredIntegrations"])
+        assert len(retired) == 21 and native in retired
+        assert retired.isdisjoint(node["type"] for node in catalog["types"])
+        graph = dict(nodes=[dict(id=start["id"], type=start["type"]),
+                            dict(id="legacy", type=native, behaviorVersion=1,
+                                 config=dict(siteOrigin="https://example.org", operation="find"))],
+                     edges=[{"from": start["id"], "to": "legacy"}])
+        # Seed the pre-upgrade definition directly: new saves must reject it.
+        call.sql(f"""SET wormation.behavior_epoch='1'; SET wormation.plugin_protocol='0.3.0';
+                     SET wormation.plugin_dev_builds='1';
+                     UPDATE flows SET definition='{json.dumps(graph)}' WHERE id='{flow["id"]}'""")
+        saved = call("FlowService/GetFlow", id=flow["id"])["flow"]
+        try:
+            call("FlowService/SaveFlow", flow=saved, expectedDraftVersion=saved["draftVersion"])
+        except RuntimeError as err:
+            assert "was removed" in str(err) and "wordpress" in str(err), err
+        else:
+            raise AssertionError("retired native action accepted")
+        portable = dict(format=3, variables={}, flows=[dict(key=flow["id"], name="Offline",
+                                                           credentials=[], settings={}, definition=graph)])
+        try:
+            call("VersionService/ImportBundle", bundleJson=json.dumps(portable))
+        except RuntimeError as err:
+            assert "wordpress" in str(err), err
+        else:
+            raise AssertionError("retired native action imported")
         page = call("FlowService/ListNativeReferences")
         drafts = {r["objectId"] for r in page["references"]
                   if r["source"] == "draft" and r["kind"] == native and r["behavior"] == 1
                   and r["status"] == "blocked" and r["editable"] and not r.get("implicit")}
-        assert drafts == {flow["id"], restored}
+        assert drafts == {flow["id"]}
         required = ["flows:read", "flows:write", "runs:read"]
         for missing in [*required, None]:
             token = call("AuthService/IssueApiToken", name="Inventory permissions",
@@ -120,58 +140,47 @@ def offline_bundle(wordpress):
                 "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18"})
             with urllib.request.urlopen(request, timeout=15) as response:
                 data = response.read().decode()
-            assert (restored in data) == (missing is None)
+            assert (flow["id"] in data) == (missing is None)
             assert "example.org" not in data
         if wordpress:
-            package_member(call, integration.install(call, wordpress))
-    print("Compatible offline import, explicit v1, MCP scopes and redaction passed.")
+            migrate(call, saved, integration.install(call, wordpress))
+            assert not requests
+            run = call("RunService/StartRun", flowId=flow["id"], inputJson="[{}]")["runId"]
+            call("RunService/WatchRun", runId=run)
+            result = call("RunService/GetRun", runId=run)["state"]["run"]
+            assert result["status"] == "succeeded" and len(requests) == 1, result
+            print("Migrated WordPress draft executed one loopback GET.")
+            multiple = call("FlowService/CreateFlow", name="Several removed actions")["flow"]
+            graph["nodes"].append(dict(id="another", type="integration.slack", config={}))
+            graph["edges"].append({"from": "legacy", "to": "another"})
+            call.sql(f"""SET wormation.behavior_epoch='1'; SET wormation.plugin_protocol='0.3.0';
+                         SET wormation.plugin_dev_builds='1';
+                         UPDATE flows SET definition='{json.dumps(graph)}' WHERE id='{multiple["id"]}'""")
+            preview = call("FlowService/ReviewPluginReplacement", flowId=multiple["id"],
+                           nodeId="legacy", draftVersion=multiple["draftVersion"])
+            assert not preview.get("review") and any("multiple removed" in b for b in preview["blockers"])
+            assert len(requests) == 1
+    print("Removed action rejected on save and import; inventory, MCP scopes and redaction passed.")
 
 
-def package_member(call, plugin):
-    """Releasing a migrated draft must leave the previous library artifact intact."""
+def migrate(call, flow, plugin):
     call("PluginService/SetPluginActivation", package="wordpress", version=plugin["version"],
          enabled=True, hosts=["example.org"], installation=plugin["installation"],
          acknowledgeUnsigned=True)
 
-    def library(method, **params):
-        return call("FlowPackageService/" + method, packageName="acme/posts", **params)
-
-    draft = library("SavePackageDraft", manifest=dict(title="Posts"))["draft"]
-    draft = library("AddPackageMembers", expectedRevision=draft["revision"], memberTitle="Read")["draft"]
-    member, = draft["members"]
-    flow = call("FlowService/GetFlow", id=member["id"])["flow"]
-    start, = flow["nodes"]
-    flow["nodes"].append(dict(id="read", type="integration.wordpress",
-                              configJson=json.dumps(dict(siteOrigin="https://example.org"))))
-    flow["edges"] = [{"from": start["id"], "to": "read"}]
-    saved = call("FlowService/SaveFlow", flow=flow, expectedDraftVersion=flow["draftVersion"])["flow"]
-    entry = dict(title="Read", memberKey=member["key"], triggerNode=start["id"], resultNode="read",
-                 resultPort="main", outputSchemaJson='{"type":"object","properties":{},"required":[]}')
-    library("SavePackageDraft", expectedRevision=library("GetPackageDraft")["draft"]["revision"],
-            manifest=dict(title="Posts", entries=dict(read=entry)))
-
-    def publish(version):
-        review = library("ReviewPackage", version=version)
-        library("PublishPackage", version=version, revision=review["revision"],
-                bindings=dict(environment="default"))
-
-    publish("1.0.0")
-    original = library("ExportPackage", version="1.0.0")
-    selection = dict(flowId=flow["id"], nodeId="read", draftVersion=saved["draftVersion"])
+    selection = dict(flowId=flow["id"], nodeId="legacy", draftVersion=flow["draftVersion"])
     preview = call("FlowService/ReviewPluginReplacement", **selection)
     call("FlowService/ReviewPluginReplacement", **selection, review=preview["review"])
-    publish("2.0.0")
-    assert library("ExportPackage", version="1.0.0") == original
     page = call("FlowService/ListNativeReferences")
-    releases = {r["revision"]: r["status"] for r in page["references"] if r["source"] == "package"}
-    assert releases == {"1.0.0": "blocked", "2.0.0": "artifact"}, releases
-    print("Package member replacement, separate release and preserved native artifact passed.")
+    draft, = [r for r in page["references"] if r["source"] == "draft"]
+    assert draft["status"] == "artifact" and draft["kind"] == plugin["kinds"][0]
+    print("Reviewed replacement of a removed WordPress action passed.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--offline", action="store_true", help="also check a portable native workflow")
-    parser.add_argument("--wordpress", type=Path, help="also check a library draft with the 0.1.0 bundle")
+    parser.add_argument("--wordpress", type=Path, help="also check draft migration with the 0.1.0 bundle")
     args = parser.parse_args()
     with cutover.database() as database, tempfile.TemporaryDirectory() as work:
         rehearse(*database, work)

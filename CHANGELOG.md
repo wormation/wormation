@@ -6,13 +6,20 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** Removed 21 native service actions across 19 Marketplace
+  packages, including both Discord bot versions. Existing definitions are
+  unchanged. Affected workflows, queued runs and suspended runs cannot execute
+  on this build. Stop ingress, drain or cancel work and upgrade all servers
+  and workers together. Install the corresponding plugins, review credentials
+  and grants, replace the actions in drafts, test and publish again.
+
 ### Added
 
 - **Plugins → Native integrations**, MCP `list_native_references` and
   `wormation-server node-versions --retirement --all-tenants` identify saved
-  references to 19 services moving to plugins. Review replacements in drafts,
-  test and publish separately. Existing native versions remain executable for
-  published flows, retained runs and rollback. No removal date has been set.
+  references to the removed integrations, including historical copies.
 - **Send Email v2** sends HTML with an optional plain-text alternative, Cc, Bcc,
   Reply-To, attachments, inline images and replies, and returns the Message-ID.
   Existing nodes keep sending plain text until you upgrade them. Update the server

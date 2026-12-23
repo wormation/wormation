@@ -20,7 +20,7 @@ async function open(page: Page, type: string, label: string, config = {}) {
 }
 
 async function choose(page: Page, search: string, expected: string) {
-  const button = page.locator('#clock-timezone, #clock-timeZone')
+  const button = page.locator('#clock-timezone')
   await button.click()
   const input = page.getByLabel('Search time zones')
   await expect(input).toBeFocused()
@@ -58,19 +58,4 @@ test('dismiss a failed search without changing Date & Time', async ({ page }) =>
   await input.press('Escape')
   await expect(page.locator('#clock-timezone')).toHaveText('Use flow default (UTC)')
   await choose(page, 'new york', 'America/New_York')
-})
-
-test('clear an optional Calendar zone', async ({ page }) => {
-  await open(page, 'integration.googleCalendar', 'Google Calendar', {
-    calendarId: 'primary', operation: 'create', summary: 'Meeting',
-    start: '2026-03-30T09:00:00-04:00', end: '2026-03-30T10:00:00-04:00',
-  })
-  await choose(page, 'new york', 'America/New_York')
-  const modes = page.getByLabel('IANA time zone (optional) value mode')
-  await modes.getByText('Expression').click()
-  await expect(page.locator('#clock-timeZone[contenteditable]')).toBeVisible()
-  await modes.getByText('Plain').click()
-  await expect(page.locator('#clock-timeZone')).toHaveText('America/New_York')
-  await page.getByLabel('Clear time zone').click()
-  await expect(page.locator('#clock-timeZone')).toHaveText('Select time zone…')
 })

@@ -295,7 +295,7 @@ async fn run(config: Config, shutdown: CancellationToken) -> anyhow::Result<()> 
         registry.enable_versioned_writes();
     }
     wormation_integrations::register(&mut registry, pool.clone(), ssh_commands, &network);
-    wormation_app::native_retirement::require_native_support(&registry)?;
+    wormation_app::native_retirement::reserve_retired(&mut registry);
     wormation_plugin_host::load_directory(&mut registry, network.clone())
         .context("loading worker plugin directory")?;
     let plugins =

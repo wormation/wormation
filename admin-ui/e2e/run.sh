@@ -29,7 +29,6 @@ if [[ ${E2E_NETWORK:-} == 1 ]]; then
     -keyout "$runtime/network.key" -out "$runtime/network.crt"
 fi
 node -e 'console.log(require("node:crypto").randomBytes(32).toString("hex"))' > "$runtime/oidc.key"
-export E2E_DISCORD_KEY="$(node -e 'const {privateKey, publicKey}=require("node:crypto").generateKeyPairSync("ed25519");require("fs").writeFileSync(process.argv[1],privateKey.export({format:"pem",type:"pkcs8"}));console.log(publicKey.export({format:"der",type:"spki"}).subarray(-32).toString("hex"))' "$runtime/discord.pem")"
 
 pnpm -C admin-ui exec vite build --outDir "$runtime/ui" --emptyOutDir --logLevel warn
 postgres="$(docker run --detach --rm --publish 127.0.0.1::5432 \

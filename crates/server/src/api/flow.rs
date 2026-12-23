@@ -1081,6 +1081,10 @@ impl FlowService for FlowApi {
             node_type_to_pb(d)
         };
         Ok(Response::new(pb::ListNodeTypesResponse {
+            retired_integrations: wormation_app::plugin_replacement::RELEASES
+                .iter()
+                .map(|release| release.native.to_owned())
+                .collect(),
             types: if req.get_ref().include_behavior_versions && registry.versioned_writes() {
                 let mut descriptors = registry.versioned_descriptors();
                 let gated = wormation_app::flows::gate_catalog(&self.state.pool, &mut descriptors)

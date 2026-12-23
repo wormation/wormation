@@ -4,7 +4,6 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use wormation_app::native_retirement as inventory;
 use wormation_db::Uuid;
-use wormation_nodes::Registry;
 
 #[cfg(test)]
 mod tests;
@@ -17,15 +16,14 @@ struct Summary {
     incomplete: u64,
 }
 
-fn validate(registry: &Registry, check: &[String]) -> anyhow::Result<()> {
-    inventory::require_native_support(registry)?;
+fn validate(check: &[String]) -> anyhow::Result<()> {
     for key in check {
         let (kind, version) = key
             .split_once('@')
             .context("expected integration.kind@version")?;
         let version = version.parse::<u32>()?;
         ensure!(
-            inventory::candidate(registry, kind, version) && key == &format!("{kind}@{version}"),
+            inventory::candidate(kind, version) && key == &format!("{kind}@{version}"),
             "unknown retirement candidate"
         );
     }
@@ -44,7 +42,7 @@ async fn scan(
         .context("missing DATABASE_URL")?;
     let pool = wormation_db::connect(url, 1).await?;
     let registry = server_registry(&pool, &cli.serve).await?;
-    validate(&registry, check)?;
+    validate(check)?;
     let mut tx = pool.begin().await?;
     sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         .execute(&mut *tx)

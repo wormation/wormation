@@ -3992,8 +3992,14 @@ async function copyLocal() {
         />
       </template>
       <template #replacement>
+        <p
+          v-if="store.retiredIntegrations.includes(selected.data.type)"
+          class="text-xs text-destructive"
+        >
+          {{ selected.data.type }} was removed. Replace it with the Marketplace plugin in an editable draft.
+        </p>
         <PluginReplacement
-          v-if="store.resolve(selected.data)?.replacement && !readonly"
+          v-if="!readonly && (store.retiredIntegrations.includes(selected.data.type) || store.resolve(selected.data)?.replacement)"
           :flow-id="props.id"
           :node-id="selected.id"
           :draft-version="draftVersion"

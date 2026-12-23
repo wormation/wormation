@@ -134,14 +134,6 @@ fixture has a self-signed certificate. Import and run the flow with no input. **
 **Missing schema** receives the empty name. Remove the container afterwards. `ACCEPT_EULA=Y just test-mssql` runs the
 full tests against its own container.
 
-## WordPress draft
-
-Import [55 · Create a WordPress draft](55-wordpress-draft.json). Configure an isolated HTTPS test site and an HTTP Basic credential named `Node Smoke Tests · WordPress application password` with a WordPress application password for the exact origin. Run once and check the returned ID and draft status on the site. Each run creates a new draft.
-
-## Discord project
-
-Run `E2E_VERSIONED=1 just test-e2e discord.spec.ts` to import [56 · Discord project](56-discord-project.json) with a loopback bot on port 18473. The fixture signs No and Yes as member 222. Only Yes grants role 333. The suite also runs the unmodified HTTP and approval bundles 18 and 40.
-
 ## Network health
 
 Run `E2E_VERSIONED=1 E2E_NETWORK=1 just test-e2e network.spec.ts` on a host with unprivileged ICMP. [57 · Network health](57-network-health.json) uses the isolated worker policy, local DNS on 18474 and a short-lived TLS and RDAP fixture on 18475. The certificate should reach Review renewal. Only a refused connection (`open: false`) reaches Confirmed closed; a timeout (`open: null`) does not.
@@ -205,15 +197,6 @@ If import reports `configure exactly one "sftp" credential`, check the credentia
 1. Use a test PostgreSQL server with pgvector installed. In the Wormation database, run `CREATE EXTENSION IF NOT EXISTS vector;`. Set `WORMATION_ENABLE_VECTOR_STORE=true` on both the server and worker, then restart them.
 2. Import [`47-vector-store.json`](47-vector-store.json) and run it with no input. It upserts one synthetic vector with ID `compass` in the tenant's `node-smoke-test-vectors` collection, then searches using the same vector. It needs no model provider or credentials.
 3. Check that the **Find the exact match** node returns one item with one match: `id: "compass"`, `distance: 0`, `rank: 1`, and `metadata: {"title":"Compass"}`. Running it again should return the same result.
-
-## Discord Webhook
-
-Create a **Discord Webhook** credential named `Node Smoke Tests · Discord Webhook`
-in the editor and import [58 · Discord Webhook](58-discord-webhook.json).
-Run once and confirm one message in the test channel. Replace the URL in
-the credential with a second channel's webhook, then rerun the same flow.
-Check the second channel and compare the two `channelId` outputs.
-Use disposable test channels: this sends real messages.
 
 ## Call Package Entry fixture
 

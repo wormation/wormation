@@ -910,7 +910,7 @@ pub(super) async fn execute(
         .unwrap_or_default();
     if batch && (main.len() > 1024 || ctx.inputs.keys().any(|port| port != "main")) {
         return Err(NodeError::Config(
-            "batch requires at most 1024 main items; use the native integration".into(),
+            "batch requires at most 1024 items on the main input only; split larger batches".into(),
         ));
     }
     let total = main.len();

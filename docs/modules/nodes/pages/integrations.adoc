@@ -54,9 +54,9 @@ their owners and are used only to show which service a node connects to.
 
 == HTTP services
 
-NOTE: The service nodes in the following table are being moved to Marketplace
-plugins. If a service has an official package, new flows use it, and the
-sections below link to it. The native node continues to work in existing flows.
+NOTE: GraphQL remains built in. Install the other actions in this table
+from the Marketplace. For existing flows, see
+xref:marketplace:plugins.adoc#native-integration-retirement[replace removed native integrations].
 
 [cols="1,2"]
 |===
@@ -69,6 +69,9 @@ sections below link to it. The native node continues to work in existing flows.
 |Discord Approval Request |Send Approve and Reject buttons for a downstream Approval.
 |Notion |Create or get a page, search pages.
 |Airtable |List or create records.
+|WordPress |Read and manage posts.
+|Google Calendar |List, create or update events.
+|Google Drive |Upload files from the current input.
 |Google Sheets |Read cells or append rows. See <<_google_sheets_and_gmail>>.
 |Gmail |List, get, or send messages. See <<_google_sheets_and_gmail>>.
 |GitHub, GitLab, Forgejo |List or create issues; list pull requests or merge requests. Forgejo also reads repository details, pull request details, and individual files. Selecting the matching xref:setup:credentials.adoc#_forge_api_credentials[API credential] fills the base URL. Existing HTTP and OAuth credentials remain supported.
@@ -107,8 +110,7 @@ separately. For a Forgejo file, supply the path and optional `ref`. Use
 Choose *Preview plugin replacement* on a saved action. Confirm the original
 credential, API base, project, query pairs and body before applying the
 draft. Test a read before publishing. Trigger subscriptions and Marketplace
-connections are independent. To roll back, restore and publish the previous
-revision. Check for an existing issue before retrying a create request.
+connections are independent. Check for an existing issue before retrying a create request.
 
 === Google Sheets and Gmail
 
@@ -122,8 +124,7 @@ for reads, a Sheets write account for append or a Gmail send account for send.
 To keep an existing HTTP credential, approve `http-alternative` for that
 node kind and confirm the original account in *Preview plugin replacement*.
 Check the mailbox or spreadsheet before publishing. The preview sends no
-mail and appends no rows. To undo a draft switch after publication, restore
-and publish the native revision. Verify any writes before retrying them.
+mail and appends no rows. Verify any writes before retrying them.
 
 Use the spreadsheet ID and an A1 range such as `'Sales 2026'!A1:B5`.
 Append defaults to `valueInputOption=RAW` unless you supply another value.
@@ -138,10 +139,9 @@ credential with the intended bot token. The host adds the token to the
 request path. Never put it in a workflow field or URL.
 
 Set `chat_id` and `text` in the JSON body. A group can have a negative chat
-ID. Keep requests with query parameters native. Use *Preview plugin replacement*
-to confirm the same bot and retain the
-message expressions. Test with a private chat before publishing. To roll back,
-restore and publish the native revision. Check the chat before resending.
+ID. Move fields from query parameters into the body. Use *Preview plugin replacement*
+to confirm the same bot and retain the message expressions. Test with a
+private chat before publishing. Check the chat before resending.
 
 === Notion
 
@@ -159,8 +159,7 @@ All three operations send `Notion-Version: 2022-06-28` and return `status`,
 bind the credential before testing.
 
 Use *Preview plugin replacement* to confirm the same HTTP credential.
-Keep custom bases native. Review and publish separately. Restoring a native
-revision cannot undo a page creation. Check Notion before retrying a write.
+Use the official base URL. Check Notion before retrying a write.
 
 === Slack
 
@@ -178,8 +177,7 @@ Slack can report an error in `{{ $json.body.error }}` with that status.
 
 *Preview plugin replacement* keeps the workspace credential, queries and
 message expressions. Preview sends nothing. Test and publish separately.
-Keep custom bases native. To roll back, restore and publish the previous
-revision. Check for an existing message before resending.
+Use the official base URL. Check for an existing message before resending.
 
 === Airtable
 
@@ -196,9 +194,8 @@ use `{{ $json.body.offset }}` as the next `offset` query parameter if present.
 repeating an uncertain write.
 
 Use *Preview plugin replacement* to confirm the existing credential on a
-saved native node. Keep alternate bases and batches over 1,024 inputs native.
-Test and publish separately. Restore and republish the native revision to
-roll back. This cannot remove records already created.
+saved native node. Use the official base URL and split batches over 1,024 inputs.
+Test and publish separately.
 
 [#graphql-playground]
 === Explore a GraphQL API
@@ -329,7 +326,7 @@ Approve `discord.com` and the webhook type only. Bot access is unnecessary.
 . In the target channel, open *Edit Channel → Integrations → Webhooks*.
   Create or select an incoming webhook and copy its URL.
 . Add *Discord Webhook* after the trigger. Choose *Create credential*,
-  keep the *Discord Webhook* preset, name it and paste the URL in *Webhook URL*.
+  select the plugin's webhook credential type, name it and paste the webhook URL.
   Saving stores the URL encrypted and sends nothing. Keep it out of flow text.
 . Enter *Message*, for example `Deployment {{ $json.version }} succeeded`.
   Use nonblank text up to 2,000 UTF-16 units (most emoji count as two).
@@ -349,12 +346,12 @@ The node does not retry. Deploy updated workers before enabling this node.
 [#discord-actions]
 === Discord channels, messages and members
 
-Use the Discord package's *Discord Bot* credential with `Bot ` followed
-by the token. Approve `signed-response` for message waits. Select
+Use the Discord package's *Discord Bot* credential. The reviewed 0.1.0
+replacement expects `Bot <token>`. For versions that add the prefix
+automatically, enter the raw token. Approve `signed-response` for message waits. Select
 *Preview plugin replacement* to review a native action. Legacy Send enables
-`legacySend` to retain the HTTP body and result. Keep oversized batches
-(over 16 inputs) and bodies over 2 MiB native. Existing waits finish on
-their original workers. To roll back, restore and publish the native revision.
+`legacySend` to retain the HTTP body and result. Limit batches to 16 inputs
+and bodies to 2 MiB. Resolve or cancel native waits before upgrading.
 Copy IDs as decimal strings, never
 as JavaScript numbers. Writes can have lasting effects: on an error, check
 earlier items and any uncertain delivery before running again. A 429 gives
@@ -415,8 +412,7 @@ Revoke access with `wormation-server discord-approval --tenant default unlink
 --discord-user-id 123456789012345678`. Removing the member or changing their
 role to Viewer also removes their ability to decide in Discord.
 
-Create an origin-bound *HTTP Header* credential with name `Authorization`
-and value `Bot <token>`. Connect *Discord Approval Request* before the
+Enter `Bot <token>` in *Discord Approval Bot*. Connect *Discord Approval Request* before the
 xref:nodes:nodes.adoc#approval[Approval] node. Enter the Discord *Channel ID* and the
 *Approval node ID* shown below the Approval node's name in its side panel.
 Write a message with the information the reviewer needs. The node sends one
@@ -438,18 +434,10 @@ posts. For authenticated requests approve the *WordPress application password*
 or *WordPress bearer token* type and save the exact same URL in the credential.
 Use at most ten inputs with *All pages* or 1,024 with other operations.
 
-The existing native *WordPress* node uses a fixed *Site origin*, such as
-`https://blog.example.com`, with the site's standard REST API at `/wp-json/wp/v2`.
-Enter the origin without a path. Public posts need no credential. For authenticated
-reads, use an *HTTP Basic* credential with the WordPress username and application
-password, or an *HTTP Bearer* credential if the site supports it. The credential
-must use the exact site origin. Redirects are rejected.
-
 *Preview plugin replacement* keeps public reads anonymous. For other nodes,
 select a matching credential of the original authentication type. The preview
 preserves legacy lookups, status and field mappings without contacting the site.
-Keep HTTP sites native. Test and publish separately. Restore and republish
-the native revision to roll back; this cannot undo writes already sent.
+Use HTTPS. Test and publish separately. Check the site before repeating a write.
 
 *Get all posts* (formerly *Find posts*) optionally filters by *Search* and returns one page per input as
 `{posts, nextPage}`. *Page* starts at 1 and *Page size* defaults to 10 (maximum
@@ -625,12 +613,12 @@ comes from the preceding item. Optionally enter the source *Media type*
 can write to. With no parent, Drive uses the account's root.
 
 For native flows, use *Preview plugin replacement* to confirm the account
-and check that the binary ID comes from the current input. Keep flows that
-retrieve unrelated stored files native. Test and publish separately. Restore
-and publish the previous revision to roll back.
+and check that the binary ID comes from the current input. The plugin cannot
+retrieve unrelated stored files. Test and publish separately.
 
-The node streams files of up to 5 MB (5,000,000 bytes) to Drive using a
-multipart upload with a 120-second request timeout. It returns `id` and
+The node accepts up to 16 files of 5 MB (5,000,000 bytes) each. A multipart
+upload requests up to 120 seconds, but all uploads share the host deadline
+(30 seconds by default). It returns `id` and
 available `name`, `mimeType`, `parents`, `size` (a decimal string), and
 `webViewLink`. No file bytes appear in the output.
 
@@ -652,8 +640,7 @@ needs a test space, a credential and an input item with `markdown` and `key`.
 Running it writes to the selected space.
 
 In *Settings → Capacities API*, create a token for the desired space with
-`api:read` and `api:write`. Existing native nodes use an *HTTP Bearer*
-credential for `https://api.capacities.io`. Select the appropriate
+`api:read` and `api:write`. Select the Capacities
 credential in the node and enter the fixed
 *Space ID*. The token's space is checked before any write.
 
@@ -670,14 +657,13 @@ distinct keys and reuse the same key with the same input within 24 hours to
 recover a duplicate request through Capacities. Automatic node retries are
 disabled. Without a key, check the space before repeating an ambiguous write.
 
-To migrate a native v1 node, save the draft, open the node and choose
+To migrate a saved native v1 node, open the node and choose
 *Preview plugin replacement*. Select the new credential, check the pinned
 version and digest, then choose *Replace in draft*. MCP users can call
 `review_plugin_replacement` first without `review` and then with the returned
 hash. The preview makes no requests to Capacities. Both paths preserve the
-other fields and wiring. Keep custom endpoints and batches above 1,024
-items native. Test before publishing. To roll back, restore and republish
-the native version. Keep both versions and credentials for pending runs.
+other fields and wiring. Use the official endpoint and split batches above
+1,024 items. Test before publishing.
 Restoring a workflow cannot undo a write.
 
 === Read Home Assistant entity state
@@ -693,11 +679,6 @@ ask the installation administrator to allow the address for this tenant in
 and state reads require this grant. Import `smoke.json` from the plugin
 repository and replace its example origin with the one in your credential.
 
-Existing native nodes use an *HTTP Bearer* credential with the exact Home Assistant
-origin, including the port if it is non-default. Set the same origin in the
-*Home Assistant* node. Use the final HTTP(S) origin without a path; redirects
-are rejected. The worker's HTTP network policy applies to this request.
-
 Choose *Get Entity State* and enter an *Entity ID* such as `sensor.temperature`
 or map it from an incoming item. Each result contains `entity_id`, `state`,
 `attributes`, `last_changed`, `last_updated`, and `last_reported` if supplied.
@@ -705,9 +686,8 @@ The states `unknown` and `unavailable` are returned as-is, so you can branch
 on them. If the entity does not exist or cannot be read, the request fails.
 
 Use *Preview plugin replacement* to review the new binding before changing
-a saved draft. Keep plain HTTP origins and batches over 1,024 items native.
-Test and publish separately. Restore and republish the native revision to
-roll back.
+a saved draft. Use HTTPS and split batches over 1,024 items.
+Test and publish separately.
 
 === Schedule a text post with Postiz
 
@@ -719,9 +699,7 @@ with the raw API key and the full API base including its path. Use that same
 base on the node. Import the package's `smoke.json` to try the Approval flow
 with a test account and a reviewer in your tenant.
 
-Existing native nodes use an *HTTP Header* credential for the Postiz origin. Enter `Authorization`
-as the header name and the raw Postiz API key as its value. Use
-`https://api.postiz.com/public/v1` for Postiz Cloud or your instance's
+Use `https://api.postiz.com/public/v1` for Postiz Cloud or your instance's
 `/api/public/v1` base for self-hosted Postiz.
 
 Enter the integration ID of a connected channel, the post text, and a future
@@ -736,9 +714,8 @@ again. The node does not automatically retry scheduling requests.
 
 Use *Preview plugin replacement* on a saved native node to review its
 version and new credential before changing the draft. Keep the Approval
-connection. HTTP endpoints must stay native. Publish separately after
-testing; restore and republish the native revision to roll back. This
-does not cancel a scheduled post.
+connection. Use HTTPS. Publish separately after testing. Replacing the
+node does not cancel a scheduled post.
 
 === Read and write NocoDB records
 
@@ -750,8 +727,7 @@ use the same base URL on the node. Private destinations also require the
 tenant network allowlist. To test, import `smoke.json` from the plugin
 repository, bind a test credential and replace both IDs.
 
-Existing native nodes use an *HTTP Header* credential with name `xc-token` and
-the exact API origin, such as `https://app.nocodb.com`. Select a fixed *Base ID*
+Select a fixed *Base ID*
 and *Table ID* from NocoDB. The node only calls that table's v3 data API.
 
 * *Get Record* reads a record by ID.
@@ -766,11 +742,10 @@ and *Table ID* from NocoDB. The node only calls that table's v3 data API.
   before the call. Update also needs a record ID. Output contains the record,
   `warnings`, and `ignoredFields`. Automatic retries are disabled.
 
-Before using *Preview plugin replacement*, check the input size. Keep HTTP
-endpoints and batches above 1,024 requests native. For lists, multiply input
+Before using *Preview plugin replacement*, check the input size. Use HTTPS
+and split batches above 1,024 requests. For lists, multiply input
 count by maximum pages. Replacement requires a new credential. Review the
-saved draft, test it and publish separately. Restore and republish the native
-revision to roll back. After an interrupted write, check the table first.
+saved draft, test it and publish separately. After an interrupted write, check the table first.
 
 To expose NocoDB as a workflow tool, publish separate read and write flows
 with fixed node configurations and independently scoped credentials. For
@@ -789,8 +764,7 @@ credential type, then create a credential with your API token. Import
 `smoke.json` from the plugin repository, bind a test credential and provide
 one item with `project` set to a project ID to list its active tasks.
 
-Existing native nodes use an *HTTP Bearer* credential with origin
-`https://api.todoist.com`. In the *Todoist* node, select the credential and
+In the *Todoist* node, select the plugin credential and
 choose an operation:
 
 * *Create Task*: enter the task content and optionally a project ID (defaults
@@ -810,10 +784,9 @@ one for that attempt. Automatic retries are disabled; after an ambiguous
 response without a known UUID, check the project before creating the task again.
 
 Use *Preview plugin replacement* on a saved native node to review the new
-credential before changing the draft. Keep custom endpoints and workloads
-above 1,024 possible requests native. For lists, multiply input count by
-maximum pages. Test and publish separately. To roll back, restore and
-republish the native revision. This does not undo task creation.
+credential before changing the draft. Use the official endpoint and split workloads
+above 1,024 possible requests. For lists, multiply input count by maximum pages.
+Test and publish separately. Check for existing tasks before retrying a write.
 
 === List liked YouTube videos
 
@@ -829,10 +802,8 @@ credential and authorize the intended Google account and channel with only
 Install https://github.com/wormation/plugin-youtube[wormation/plugin-youtube],
 approve the same type and hosts, and link the account under *Manage
 capabilities → Reuse existing credentials*. Import `smoke.json` from the
-repository and select the linked account. Existing native nodes keep their
-OAuth credentials. Use *Preview plugin replacement* to review the page limits
-and choose the account explicitly. Test the draft before publishing. To
-roll back, restore and publish the native revision.
+repository and select the linked account. Use *Preview plugin replacement* to
+review the page limits and choose the account explicitly. Test before publishing.
 
 Select *List Liked Videos* and the credential in the *YouTube* node. It reads
 one page by default, with up to 50 videos per page. You can set the page size
@@ -846,8 +817,8 @@ of `title`, `description`, `channelId`, `channelTitle`, `publishedAt`, and
 Quota errors name the quota or rate limit so you can distinguish them from
 credential failures.
 Replies are limited to 512 KiB per page and projected video data to 2 MiB
-per input. Keep flows exceeding the guest's 1,024-request or aggregate
-output budget native.
+per input. Split workloads exceeding the guest's 1,024-request or aggregate
+output budget.
 
 === List, create, and update Google Calendar events
 
@@ -870,7 +841,6 @@ Authorize the credential and link it to the installed consumer version under
 *Manage capabilities → Reuse existing credentials*. Use the repository's
 `smoke.json` for a read test. For a saved native node, choose *Preview plugin
 replacement*, confirm the calendar and account, and publish the draft separately.
-Restore and publish the native revision to roll back.
 
 In *Google Calendar*, choose the linked account and set *Calendar ID*
 to `primary` or the literal ID from Google Calendar's settings. The credential

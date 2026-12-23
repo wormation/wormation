@@ -1,58 +1,9 @@
 {
   "flows": [
     {
-      "credentials": [
-        {
-          "name": "Node Smoke Tests · httpBearer fixture",
-          "type": "httpBearer"
-        },
-        {
-          "name": "Node Smoke Tests · telegramBot fixture",
-          "type": "telegramBot"
-        }
-      ],
+      "credentials": [],
       "definition": {
         "edges": [
-          {
-            "from": "start",
-            "to": "airtable"
-          },
-          {
-            "from": "start",
-            "to": "forgejo"
-          },
-          {
-            "from": "start",
-            "to": "github"
-          },
-          {
-            "from": "start",
-            "to": "gitlab"
-          },
-          {
-            "from": "start",
-            "to": "gmail"
-          },
-          {
-            "from": "start",
-            "to": "sheets"
-          },
-          {
-            "from": "start",
-            "to": "notion"
-          },
-          {
-            "from": "start",
-            "to": "slack"
-          },
-          {
-            "from": "start",
-            "to": "discord"
-          },
-          {
-            "from": "start",
-            "to": "telegram"
-          },
           {
             "from": "start",
             "to": "graphql"
@@ -61,7 +12,7 @@
         "nodes": [
           {
             "config": {
-              "text": "Run with no input. Inspect HTTP 200 and each canned response. All requests go to the local fixture. Even the Discord and Telegram send cases are recorded as mock JSON responses; no message leaves the machine. Local mock endpoint: 127.0.0.1:18471."
+              "text": "Start a local GraphQL mock at http://127.0.0.1:18471/graphql. Run with no input. Inspect HTTP 200 and the greeting in the response body."
             },
             "id": "guide",
             "name": "How to run and what to expect",
@@ -83,159 +34,6 @@
           },
           {
             "config": {
-              "base": "fixture",
-              "baseUrl": "http://127.0.0.1:18471/airtable",
-              "credential": "rustmation:credential:0",
-              "operation": "list",
-              "table": "Records"
-            },
-            "id": "airtable",
-            "name": "Airtable: expect HTTP 200",
-            "position": {
-              "x": 310.0,
-              "y": 0.0
-            },
-            "type": "integration.airtable"
-          },
-          {
-            "config": {
-              "baseUrl": "http://127.0.0.1:18471/forgejo",
-              "credential": "rustmation:credential:0",
-              "operation": "issues",
-              "owner": "fixture",
-              "repository": "demo"
-            },
-            "id": "forgejo",
-            "name": "Forgejo: expect HTTP 200",
-            "position": {
-              "x": 310.0,
-              "y": 150.0
-            },
-            "type": "integration.forgejo"
-          },
-          {
-            "config": {
-              "baseUrl": "http://127.0.0.1:18471/github",
-              "credential": "rustmation:credential:0",
-              "operation": "issues",
-              "owner": "fixture",
-              "repository": "demo"
-            },
-            "id": "github",
-            "name": "GitHub: expect HTTP 200",
-            "position": {
-              "x": 310.0,
-              "y": 300.0
-            },
-            "type": "integration.github"
-          },
-          {
-            "config": {
-              "baseUrl": "http://127.0.0.1:18471/gitlab",
-              "credential": "rustmation:credential:0",
-              "operation": "issues",
-              "project": "fixture"
-            },
-            "id": "gitlab",
-            "name": "GitLab: expect HTTP 200",
-            "position": {
-              "x": 310.0,
-              "y": 450.0
-            },
-            "type": "integration.gitlab"
-          },
-          {
-            "config": {
-              "baseUrl": "http://127.0.0.1:18471/gmail",
-              "credential": "rustmation:credential:0",
-              "operation": "list"
-            },
-            "id": "gmail",
-            "name": "Gmail: expect HTTP 200",
-            "position": {
-              "x": 310.0,
-              "y": 600.0
-            },
-            "type": "integration.gmail"
-          },
-          {
-            "config": {
-              "baseUrl": "http://127.0.0.1:18471/sheets",
-              "credential": "rustmation:credential:0",
-              "operation": "read",
-              "range": "A1:B2",
-              "spreadsheet": "fixture"
-            },
-            "id": "sheets",
-            "name": "Google Sheets: expect HTTP 200",
-            "position": {
-              "x": 310.0,
-              "y": 750.0
-            },
-            "type": "integration.sheets"
-          },
-          {
-            "config": {
-              "baseUrl": "http://127.0.0.1:18471/notion",
-              "credential": "rustmation:credential:0",
-              "operation": "page",
-              "page": "fixture"
-            },
-            "id": "notion",
-            "name": "Notion: expect HTTP 200",
-            "position": {
-              "x": 310.0,
-              "y": 900.0
-            },
-            "type": "integration.notion"
-          },
-          {
-            "config": {
-              "baseUrl": "http://127.0.0.1:18471/slack",
-              "credential": "rustmation:credential:0",
-              "operation": "channels"
-            },
-            "id": "slack",
-            "name": "Slack: expect HTTP 200",
-            "position": {
-              "x": 310.0,
-              "y": 1050.0
-            },
-            "type": "integration.slack"
-          },
-          {
-            "config": {
-              "baseUrl": "http://127.0.0.1:18471/discord",
-              "body": "{\"content\":\"Synthetic fixture\"}",
-              "channel": "fixture",
-              "credential": "rustmation:credential:0",
-              "operation": "send"
-            },
-            "id": "discord",
-            "name": "Discord: expect HTTP 200",
-            "position": {
-              "x": 310.0,
-              "y": 1200.0
-            },
-            "type": "integration.discord"
-          },
-          {
-            "config": {
-              "baseUrl": "http://127.0.0.1:18471/telegram",
-              "body": "{\"chat_id\":0,\"text\":\"Synthetic fixture\"}",
-              "credential": "rustmation:credential:1",
-              "operation": "send"
-            },
-            "id": "telegram",
-            "name": "Telegram: expect HTTP 200",
-            "position": {
-              "x": 310.0,
-              "y": 1350.0
-            },
-            "type": "integration.telegram"
-          },
-          {
-            "config": {
               "baseUrl": "http://127.0.0.1:18471/graphql",
               "body": "{\"query\":\"query Fixture { greeting }\"}",
               "operation": "execute"
@@ -244,14 +42,14 @@
             "name": "GraphQL: expect HTTP 200",
             "position": {
               "x": 310.0,
-              "y": 1500.0
+              "y": 0.0
             },
             "type": "integration.graphql"
           }
         ]
       },
       "key": "3e7e193d-c4c9-4004-aacf-833861a923c9",
-      "name": "18 · HTTP integrations — loopback mocks",
+      "name": "18 · GraphQL — loopback mock",
       "settings": {
         "tags": [
           "node-smoke-test"

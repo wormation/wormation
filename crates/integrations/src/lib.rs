@@ -1,28 +1,19 @@
 mod amqp;
 mod binary;
 mod brokers;
-mod capacities;
 mod csv;
 mod database;
-mod discord;
-mod discord_approval;
-mod discord_webhook;
 pub mod events;
 mod external_agent;
 mod fixed_http;
 mod ftp;
-mod google_calendar;
-mod google_drive;
+mod graphql;
 pub mod grpc;
-mod home_assistant;
-mod http;
 mod imap;
 mod kv;
 mod ldap;
 mod mail;
 mod mqtt;
-mod nocodb;
-mod postiz;
 mod rss;
 mod s3;
 mod sftp;
@@ -33,9 +24,6 @@ pub use sftp::browse_remote;
 mod smtp;
 mod ssh;
 mod ssh_command;
-mod todoist;
-mod wordpress;
-mod youtube;
 
 pub use binary::PostgresBinaryStore;
 pub use database::browse as browse_database;
@@ -136,23 +124,11 @@ pub fn register(
     ssh_commands: SshCommands,
     network: &HttpOptions,
 ) {
-    http::register(registry);
-    discord::register(registry, pool.clone(), network);
-    discord_webhook::register(registry, network);
-    capacities::register(registry, network);
-    discord_approval::register(registry, pool.clone(), network);
-    wordpress::register(registry, network);
-    youtube::register(registry, network);
+    graphql::register(registry);
     external_agent::register(registry, network);
-    google_calendar::register(registry, network);
-    google_drive::register(registry, pool.clone(), network);
     grpc::register(registry, network);
     soap::register(registry, network);
     sse::register(registry);
-    home_assistant::register(registry, network);
-    nocodb::register(registry, network);
-    postiz::register(registry, network);
-    todoist::register(registry, network);
     database::register(registry);
     brokers::register(registry);
     amqp::register(registry);

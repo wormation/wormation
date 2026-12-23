@@ -41,7 +41,7 @@ For `batch`, declare a single `main` input. Use the original index
 (`batch.offset` plus the local index) in expressions and outcomes. One instance
 receives up to 15 items at a time with a shared deadline and fuel budget.
 The host permits one request per item plus one preflight in the first
-window, even for empty input. Above 1,024 items, use the native integration.
+window, even for empty input. Split inputs above 1,024 items into smaller batches.
 Binary operations require a separate installation and kind grant, a live
 worker claim and an approved HTTPS destination. They cannot use `batch`.
 `download` streams a GET with a positive response limit (64 MiB total).

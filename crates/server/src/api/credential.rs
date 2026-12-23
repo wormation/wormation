@@ -781,11 +781,9 @@ impl CredentialService for CredentialApi {
                 icon: preset.icon.into(),
                 credential_type: preset.credential_type.into(),
                 provider_id: preset.provider_id.unwrap_or_default().into(),
-                node_kinds: preset
-                    .node_kinds
-                    .iter()
-                    .map(|kind| (*kind).into())
-                    .collect(),
+                // Service presets remain usable for HTTP credentials. Plugin
+                // node bindings come from the installed package's manifest.
+                node_kinds: Vec::new(),
                 fixed_fields: preset
                     .fixed_fields
                     .iter()

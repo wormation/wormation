@@ -1,6 +1,6 @@
 use reqwest::{
     Request, StatusCode, Url,
-    header::{ACCEPT, HeaderMap, HeaderValue},
+    header::{ACCEPT, HeaderValue},
 };
 use serde_json::Value;
 use wormation_credentials::Resolved;
@@ -28,7 +28,6 @@ pub(super) struct Client {
 
 pub(super) struct Reply {
     pub status: StatusCode,
-    pub headers: HeaderMap,
     pub body: Value,
 }
 
@@ -42,40 +41,9 @@ impl Client {
 
     pub(super) async fn send_json(
         &self,
-        request: Request,
-        credential: Option<&Resolved>,
-        max_bytes: usize,
-    ) -> Result<Reply, String> {
-        self.send(request, credential, Some(max_bytes), false).await
-    }
-
-    pub(super) async fn send_json_with_errors(
-        &self,
-        request: Request,
-        credential: &Resolved,
-        max_bytes: usize,
-    ) -> Result<Reply, String> {
-        self.send(request, Some(credential), Some(max_bytes), true)
-            .await
-    }
-
-    pub(super) async fn send_acknowledgement(
-        &self,
-        request: Request,
-        credential: &Resolved,
-    ) -> Result<StatusCode, String> {
-        Ok(self
-            .send(request, Some(credential), None, false)
-            .await?
-            .status)
-    }
-
-    async fn send(
-        &self,
         mut request: Request,
-        credential: Option<&Resolved>,
-        max_bytes: Option<usize>,
-        include_errors: bool,
+        credential: &Resolved,
+        max_bytes: usize,
     ) -> Result<Reply, String> {
         if !self.policy.allows(request.url()) {
             return Err("destination is blocked by the HTTP network policy".into());
@@ -83,21 +51,17 @@ impl Client {
         request
             .headers_mut()
             .insert(ACCEPT, HeaderValue::from_static("application/json"));
-        let encoded = credential
-            .map(|auth| apply_http_credential(&mut request, auth))
-            .transpose()?;
+        let encoded = apply_http_credential(&mut request, credential)?;
         let mut response = wormation_observability::http_client::execute(&self.http, request, true)
             .await
             .map_err(transport_error)?;
         let status = response.status();
-        let headers = response.headers().clone();
-        let Some(max_bytes) = max_bytes.filter(|_| status.is_success() || include_errors) else {
+        if !status.is_success() {
             return Ok(Reply {
                 status,
-                headers,
                 body: Value::Null,
             });
-        };
+        }
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
             if chunk.len() > max_bytes - bytes.len() {
@@ -105,24 +69,10 @@ impl Client {
             }
             bytes.extend_from_slice(&chunk);
         }
-        let mut body = match serde_json::from_slice(&bytes) {
-            Ok(body) => body,
-            Err(_)
-                if !status.is_success()
-                    || (include_errors && status == StatusCode::NO_CONTENT && bytes.is_empty()) =>
-            {
-                Value::Null
-            }
-            Err(_) => return Err("response is not valid JSON".into()),
-        };
-        if let Some(auth) = credential {
-            let extra = encoded.as_deref().map_or("", String::as_str);
-            body = redact_http_json(&auth.secrets.redactor(&[extra]), body);
-        }
+        let body = serde_json::from_slice(&bytes).map_err(|_| "response is not valid JSON")?;
         Ok(Reply {
             status,
-            headers,
-            body,
+            body: redact_http_json(&credential.secrets.redactor(&[encoded.as_str()]), body),
         })
     }
 }

@@ -81,10 +81,9 @@ sequenceDiagram
   Admin->>W: Replace the node in a draft, test and publish
 ----
 
-Some services are still available as native nodes while they are moved to
-plugins. Existing flows that use them keep running. New flows use the
-Marketplace package when one exists. See xref:nodes:integrations.adoc[] for
-the current status.
+If you are upgrading, check for
+xref:marketplace:plugins.adoc#native-integration-retirement[removed service actions].
+Existing workflows using these actions need explicit replacement and publication.
 
 To connect a service without a plugin, use *HTTP Request* or *GraphQL* in a
 flow. To reuse a node, build your own plugin with the

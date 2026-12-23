@@ -7,6 +7,19 @@ import { useFlowStore } from './flows'
 
 vi.mock('@/api/client', () => ({ flowClient: { listNodeTypes: vi.fn() } }))
 
+test('retired integrations are available only for draft replacement', async () => {
+  setActivePinia(createPinia())
+  const store = useFlowStore()
+  const type = 'integration.discord'
+  vi.mocked(flowClient.listNodeTypes).mockResolvedValueOnce(create(ListNodeTypesResponseSchema, {
+    retiredIntegrations: [type],
+  }))
+  await store.loadNodeTypes()
+  expect(store.retiredIntegrations).toContain(type)
+  expect(store.typeMap.has(type)).toBe(false)
+  expect(store.resolve({ type, behaviorVersion: 2 })).toBeUndefined()
+})
+
 test('refresh changes Internal Table insertion defaults while keeping saved versions pinned', async () => {
   setActivePinia(createPinia())
   const store = useFlowStore()

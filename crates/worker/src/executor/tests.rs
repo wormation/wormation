@@ -24,7 +24,6 @@ mod log;
 mod mapping;
 mod mcp_tool;
 mod plugin_protocol;
-mod postiz;
 mod screen_text;
 mod serial_batches;
 mod ssh_command;
@@ -521,6 +520,28 @@ fn is_adult() -> Value {
     json!({ "conditions": { "conditions": [
         { "left": "{{ $json.age }}", "operator": "gte", "right": "18" }
     ] } })
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn retired_snapshot_fails_before_the_first_step(pool: PgPool) {
+    let mut registry = Registry::with_builtins(&BuiltinOptions::default());
+    wormation_app::native_retirement::reserve_retired(&mut registry);
+    let definition = FlowDefinition {
+        nodes: vec![
+            node("start", "trigger.start", Value::Null),
+            node("legacy", "integration.slack", json!({"secret":"PRIVATE"})),
+        ],
+        edges: vec![Edge::new("start", "legacy")],
+    };
+    let run = start(&pool, definition, json!({})).await;
+    let id = run.id;
+    let Outcome::Failed(error) = run_once(&pool, &registry, LIMITS, run).await else {
+        panic!("retired workflow was accepted")
+    };
+    assert!(error.contains("integration.slack") && error.contains("was removed"));
+    assert!(!error.contains("PRIVATE"));
+    assert!(states(&pool, id).await.is_empty());
 }
 
 async fn start(pool: &PgPool, definition: FlowDefinition, input: Value) -> queue::ClaimedRun {

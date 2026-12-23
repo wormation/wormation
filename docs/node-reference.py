@@ -14,44 +14,20 @@ features = dict(re.findall(r'^`([\w.]+)`\n\|[^\n]+\n\|([^\n]+)', overview, re.M)
 for file in sorted(fixtures.glob('*.json')):
     for flow in json.loads(file.read_text())['flows']:
         for node in flow['definition']['nodes']:
-            if node['type'] not in ('integration.discord', 'integration.smtp') or node.get('behaviorVersion') == 2:
+            if node['type'] != 'integration.smtp' or node.get('behaviorVersion') == 2:
                 examples.setdefault(node['type'], (file.name, node.get('config', {})))
 
 availability = {
-    'integration.discord': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#discord-actions[Discord bot plugin].',
-    'integration.discordWebhook': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#discord-webhook[Discord webhook plugin].',
-    'integration.discordApproval': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#discord-approvals[Discord approval plugin].',
-    'integration.forgejo': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_forge_actions[Forgejo plugin].',
-    'integration.github': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_forge_actions[GitHub plugin].',
-    'integration.gitlab': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_forge_actions[GitLab plugin].',
-    'integration.sheets': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_google_sheets_and_gmail[Google Sheets plugin].',
-    'integration.gmail': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_google_sheets_and_gmail[Gmail plugin].',
-    'integration.googleDrive': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_upload_files_to_google_drive[Google Drive plugin].',
-    'integration.telegram': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_telegram[Telegram plugin].',
-    'integration.notion': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_notion[Notion plugin].',
-    'integration.slack': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_slack[Slack plugin].',
-    'integration.googleCalendar': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_list_create_and_update_google_calendar_events[Google Calendar plugin].',
-    'integration.youtube': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_list_liked_youtube_videos[YouTube plugin].',
-    'integration.airtable': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_airtable[Airtable plugin].',
-    'integration.wordpress': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_wordpress[WordPress plugin].',
-    'integration.homeAssistant': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_read_home_assistant_entity_state[Home Assistant plugin].',
-    'integration.todoist': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_create_and_read_todoist_tasks[Todoist plugin].',
-    'integration.nocoDb': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_read_and_write_nocodb_records[NocoDB plugin].',
-    'integration.postiz': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_schedule_a_text_post_with_postiz[Postiz plugin].',
-    'integration.capacities': 'Legacy built-in. For new flows use the xref:nodes:integrations.adoc#_write_to_a_capacities_space[Capacities plugin].',
     'core.shell': 'Requires `WORMATION_ENABLE_SHELL_NODE=true` on server and workers. Commands run directly on the worker host.',
     'ai.vectorStore': 'Requires pgvector and `WORMATION_ENABLE_VECTOR_STORE=true`.',
     'integration.sshCommand': 'Requires an approved operation in `WORMATION_SSH_COMMANDS_FILE`.',
 }
 details = {
     'core.loop': 'Behavior v2 adds Pagination and Condition. Use one seed and a sequential body. See xref:development:subflows.adoc#controlled-loops[control bindings and checkpoints].',
-    'integration.discordWebhook': 'Behavior v1. See xref:nodes:integrations.adoc#discord-webhook[webhook setup, limits and delivery errors].',
     'integration.grpc': 'See xref:nodes:integrations.adoc#grpc-request[definitions, messages, limits and errors].',
     'integration.mcpTool': 'See xref:nodes:integrations.adoc#mcp-tool-call[result shapes, limits and repeated calls].',
     'core.network': 'See xref:nodes:nodes.adoc#network-checks[worker permissions, service checks and result fields].',
-    'integration.discord': 'Behavior v2. See xref:nodes:integrations.adoc#discord-actions[permissions, paging and responses]. Legacy and v1 nodes retain the generic Send contract.',
     'integration.smtp': 'Behavior v2 adds HTML, Cc, Bcc, Reply-To, attachments, inline images and replies. See xref:nodes:integrations.adoc#send-email[formats, files and limits]. Legacy and v1 nodes send plain text and return only `code`.',
-    'integration.wordpress': 'See xref:nodes:integrations.adoc#_wordpress[WordPress operations, permissions and pagination limits].',
     'core.htmlToMarkdown': 'Connect to xref:nodes:data/markdown-to-html.adoc[Markdown to HTML] to render the resulting Markdown.',
     'core.markdownToHtml': 'Reads `markdown` from xref:nodes:data/html-to-markdown.adoc[HTML to Markdown] by default. See xref:nodes:nodes.adoc#document-markdown[link policy and limits].',
     'core.set': 'In v2, *Number* writes safe whole numbers as integers. For example, `1543.0` becomes `1543` in a URL. Fractions stay unchanged. Choose *String* for IDs with leading zeros.',

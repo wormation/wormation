@@ -394,31 +394,6 @@ xref:nodes:integrations.adoc[] for setup and xref:setup:credentials.adoc[] for a
 |===
 |Node |Use it to |Key features
 
-|*Airtable* +
-`integration.airtable`
-|Read or add records in an Airtable base.
-|List and create records in a selected base and table; supports query parameters and a mapped JSON payload.
-
-|*Capacities* +
-`integration.capacities`
-|Capture notes or links in a Capacities space.
-|Append to a daily note, create an object from Markdown, or save a web link; optional idempotency key.
-
-|*Discord* +
-`integration.discord`
-|Manage Discord channels, messages and members.
-|Use a bot to create a project channel, wait for a member response and assign roles. Legacy nodes keep generic Send.
-
-|*Discord Approval Request* +
-`integration.discordApproval`
-|Let an assigned reviewer decide from a Discord message.
-|Posts Approve and Reject buttons for a downstream *Approval* node; passes items through. Requires a configured Discord application and a linked reviewer account.
-
-|*Discord Webhook* +
-`integration.discordWebhook`
-|Send text to a Discord channel without a bot.
-|Send one confirmed message per input with mentions disabled. Returns message and channel IDs.
-
 |*FTP / FTPS* +
 `integration.ftp`
 |Exchange files with a partner whose server does not offer SFTP.
@@ -434,41 +409,6 @@ xref:nodes:integrations.adoc[] for setup and xref:setup:credentials.adoc[] for a
 |Call an ERP, logistics or banking service that offers only SOAP.
 |SOAP 1.1 and 1.2; XML or JSON body; faults fail the item even with HTTP 200; optional HTTP sign-in and WS-Security UsernameToken.
 
-|*Forgejo* +
-`integration.forgejo`
-|Work with issues, pull requests, or files on a Forgejo instance.
-|List or create issues; list or get pull requests; get repository details; read a file, optionally at a selected ref.
-
-|*GitHub* +
-`integration.github`
-|Read repository activity or file issues on GitHub.
-|List and create issues; list pull requests; accepts mapped repository parameters and request fields.
-
-|*GitLab* +
-`integration.gitlab`
-|Read project activity or file issues on GitLab.
-|List and create issues; list merge requests; supports a configured API base URL.
-
-|*Gmail* +
-`integration.gmail`
-|Read or send messages through a Gmail account.
-|List, get, and send messages using OAuth 2; supports query parameters for listing.
-
-|*Google Calendar* +
-`integration.googleCalendar`
-|Check availability or maintain calendar events.
-|List events within a time window with pagination and recurring instances; create and update all-day or timed events using OAuth 2.
-
-|*Google Drive* +
-`integration.googleDrive`
-|Upload a workflow file to Google Drive.
-|Uploads a run-scoped binary reference using OAuth 2; optional parent folder and media type; returns file metadata.
-
-|*Google Sheets* +
-`integration.sheets`
-|Read spreadsheet data or append workflow results.
-|Reads cells in a specified range or appends rows; uses OAuth 2.
-
 |*GraphQL* +
 `integration.graphql`
 |Call a GraphQL API.
@@ -478,11 +418,6 @@ xref:nodes:integrations.adoc[] for setup and xref:setup:credentials.adoc[] for a
 `integration.grpc`
 |Call a service that offers only gRPC.
 |Calls a unary method with a JSON message; loads the definition by reflection or from `.proto` files and saves it in the node; supports an optional credential and metadata.
-
-|*Home Assistant* +
-`integration.homeAssistant`
-|Look up a sensor or other entity before deciding what to do.
-|Read-only entity lookup; returns the state, attributes, and available timestamps; accepts a mapped entity ID.
 
 |*IMAP Email* +
 `integration.imap`
@@ -524,25 +459,10 @@ xref:nodes:integrations.adoc[] for setup and xref:setup:credentials.adoc[] for a
 |Read and write data in MySQL.
 |Parameterized SQL, filtered and paginated row selection, inserts, and upserts using database unique keys.
 
-|*NocoDB* +
-`integration.nocoDb`
-|Read or maintain records in a configured NocoDB table.
-|Get, list, create, and update records through the v3 data API; bounded pagination and filtering; writes are limited to configured fields.
-
-|*Notion* +
-`integration.notion`
-|Find or create pages in Notion.
-|Get a page by ID, search pages, or create one from a mapped JSON payload.
-
 |*PostgreSQL* +
 `integration.postgres`
 |Read and write data in PostgreSQL.
 |Parameterized SQL, filtered and paginated row selection, inserts, and upserts with configured conflict columns.
-
-|*Postiz* +
-`integration.postiz`
-|Schedule a text post to a connected social channel.
-|Schedules one post at a future time; accepts provider-specific settings; can follow the `approved` output of an *Approval* node.
 
 |*Redis / Valkey* +
 `integration.redis`
@@ -569,11 +489,6 @@ xref:nodes:integrations.adoc[] for setup and xref:setup:credentials.adoc[] for a
 |Move files between a run and an SSH server.
 |Download, upload, or delete by remote path; verifies the pinned host key; transfers use binary references; uploads use a temporary name before renaming.
 
-|*Slack* +
-`integration.slack`
-|Send team notifications or look up Slack channels.
-|Send a message or list channels; supports mapped message payloads and list query parameters.
-
 |*SSH* +
 `integration.ssh`
 |Run a command or transfer files using an SSH password or private key.
@@ -584,25 +499,6 @@ xref:nodes:integrations.adoc[] for setup and xref:setup:credentials.adoc[] for a
 |Run an operation preapproved by an installation administrator.
 |Selects an approved operation and matching SFTP credential; runs once per node execution; returns exit code, stdout, and stderr. Requires an installation approval file.
 
-|*Telegram* +
-`integration.telegram`
-|Send notifications to a Telegram chat.
-|Sends a mapped message with a Telegram Bot credential.
-
-|*Todoist* +
-`integration.todoist`
-|Create or look up tasks in Todoist.
-|Create tasks with optional project and due date; get a task by ID; list active project tasks with cursor pagination.
-
-|*WordPress* +
-`integration.wordpress`
-|Manage posts, pages and users on a fixed WordPress site.
-|Get, list, create or update records, and find categories and tags. Writes require HTTPS and authentication.
-
-|*YouTube* +
-`integration.youtube`
-|Read the authorized account's liked videos.
-|Read-only OAuth 2; paginated liked-video listing; returns video IDs and available metadata.
 |===
 
 == Utility

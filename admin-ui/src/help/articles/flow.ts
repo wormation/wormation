@@ -540,12 +540,12 @@ export default {
       title: 'Manage WordPress posts, pages and users',
       id: 'wordpress-posts',
       steps: [
-        'In WordPress, enter the Site origin, such as https://blog.example.com, without a path. To read authenticated posts, choose an HTTP Basic credential with a WordPress application password or an HTTP Bearer credential for the same origin.',
+        'Install the WordPress plugin. Enter the HTTPS site URL. For authenticated posts choose a WordPress application password or bearer token credential for the same site.',
         'Choose Get all posts, pages or users. Search and follow nextPage in One page mode. All pages starts at page 1 and stops with an error above 100 pages, 1,000 records or 2 MiB. Concurrent edits may move items. Public user lists may show only published authors.',
         'Writes require HTTPS and a credential. Find categories or tags and use their IDs in JSON arrays on Create post. Set a title or HTML content. Check the returned status and ID, then use Update post with Publish after review. Updates keep the current status unless you choose another. Blank fields are omitted. Reads return plain text.',
         'Create user requires a username and email. Use WordPress password reset for access. The generated password is not returned. New users default to subscriber. Update user by ID and leave Role unchanged unless you want to replace existing roles.',
         'Check the site after a timeout or invalid receipt. Repeating a workflow may duplicate earlier writes.',
-        'When publishing a typed Sub-flow for an agent, map only lookup inputs such as Search or Post ID. Set Site origin and the HTTP credential directly on the WordPress node.',
+        'When publishing a typed Sub-flow for an agent, map only lookup inputs such as Search or Post ID. Set the site and credential directly on the WordPress node.',
       ],
     },
     {
@@ -650,7 +650,7 @@ export default {
       id: 'google-drive-upload',
       steps: [
         'Use a file-producing node such as HTTP Request with Binary reference selected as its response format. Connect it to Google Drive.',
-        'Select an authorized OAuth 2 Authorization Code credential for Google Drive. Set File name and optionally Media type and Parent folder ID. Leave Binary object ID at the default when the input contains binary.id.',
+        'Link a Google provider account to the Drive plugin and approve binary-upload. Set File name and optionally Media type and Parent folder ID. Leave Binary object ID at the default when the input contains binary.id.',
         'Run with a file no larger than 5 MB. Open Output to find the Drive file ID. If an upload was interrupted, look for the file in Drive before running it again.',
       ],
     },
@@ -658,7 +658,7 @@ export default {
       title: 'List or change Google Calendar events',
       id: 'google-calendar',
       steps: [
-        'In Google Calendar, select an authorized Google OAuth credential and enter a Calendar ID, or use primary for that account’s main calendar. Use a read-only credential if the flow only lists events.',
+        'In the Google Calendar plugin, select a linked Google provider account and enter a Calendar ID, or use primary for that account’s main calendar. Use a read-only credential if the flow only lists events.',
         'For List events, enter a time window with UTC offsets. Open Output to see the events and pass nextPageToken to Page token only if you need more results from the same window.',
         'For Create event, enter a title, start, and end. All-day events use dates with an exclusive end; timed events use timestamps with UTC offsets. For Update event, use the Google event ID and fill in only the fields you need to change.',
         'For an agent lookup, publish a typed Sub-flow that accepts only the time window. Set List events, the calendar, and the credential directly on the node.',
@@ -668,7 +668,7 @@ export default {
       title: 'Read or write NocoDB records',
       id: 'nocodb-records',
       steps: [
-        'Use an HTTP Header credential for the NocoDB API origin with the header xc-token. Enter a fixed Base ID and Table ID.',
+        'Choose a NocoDB plugin credential for the same API base URL. Enter a fixed Base ID and Table ID.',
         'For a list, optionally choose a filter field and comparison and map the filter value. For a create or update, list the writable columns and map a record object containing only those fields.',
         'If publishing workflow tools, publish reads and writes independently. Expose only their required input values and keep the operation and table in the saved flow.',
       ],
@@ -677,7 +677,7 @@ export default {
       title: 'Create or read a Todoist task',
       id: 'todoist-tasks',
       steps: [
-        'Select an HTTP Bearer credential for https://api.todoist.com and choose Create Task, Get Task, or List Project Tasks.',
+        'Select the Todoist plugin credential and choose Create Task, Get Task, or List Project Tasks.',
         'To create, enter the content and optionally choose a project. Use a date such as 2026-12-13 or a timestamp with an offset such as 2026-12-13T12:00:00+02:00.',
         'Create returns the task ID. For safe retry, supply the same Command UUID and unchanged input within 14 days. To continue a project listing, pass its nextCursor with the same project and page size.',
       ],
@@ -686,12 +686,12 @@ export default {
       title: 'Replace a saved integration with a plugin',
       id: 'replace-saved-integration',
       steps: [
-        'Install and enable the official Marketplace version in this tenant. Save your draft, select the existing node, then choose Preview plugin replacement.',
-        'For Notion and Slack, confirm the original HTTP credential. For Telegram, select the plugin bot credential. Keep Telegram nodes with query parameters on the built-in version.',
+        'Install and enable the official Marketplace version in this tenant. Open the saved draft, select the removed node, then choose Preview plugin replacement.',
+        'For Notion and Slack, confirm the original HTTP credential. For Telegram, select the plugin bot credential. Move Telegram message fields from query parameters into the JSON body.',
         'For GitHub, GitLab and Forgejo, confirm the existing API or HTTP credential and check the exact instance and project. The switch leaves inbound triggers in place. Forgejo file downloads also need binary-download.',
         'For Sheets and Gmail, select a linked Google account for the operation or confirm the original HTTP credential with the http-alternative grant. Check the spreadsheet or mailbox before testing a write.',
-        'For Calendar or Drive, authorize a Google provider account and link it to the installed version. Calendar lists need read-only access and writes need edit access. Drive also needs binary-upload. Keep batches over 16 uploads on the built-in node.',
-        'Check the destination, account, fields and connections. Apply the reviewed change to the draft, test it and publish separately. To roll back, restore and publish the previous revision. Check the destination before retrying an interrupted write.',
+        'For Calendar or Drive, authorize a Google provider account and link it to the installed version. Calendar lists need read-only access and writes need edit access. Drive also needs binary-upload. Split batches over 16 uploads.',
+        'Check the destination, account, fields and connections. Apply the reviewed change to the draft, test it and publish separately. Revisions containing removed nodes cannot run. Check the destination before retrying an interrupted write.',
       ],
     },
     {
@@ -707,7 +707,7 @@ export default {
       title: 'Write to a Capacities space',
       id: 'capacities-writes',
       steps: [
-        'Create an HTTP Bearer credential for https://api.capacities.io using a Capacities token with read and write scopes. Select it and enter the matching Space ID.',
+        'Create a Capacities plugin credential using a token with read and write scopes. Select it and enter the matching Space ID.',
         'Choose Append to Daily Note, Create Object from Markdown, or Save Web Link. Enter the content, and supply the date, structure ID, or URL as needed.',
         'Check Output for the acknowledgement or object ID. If you supply an idempotency key, use a unique key per logical write and reuse it for the same input within 24 hours.',
       ],
@@ -716,7 +716,7 @@ export default {
       title: 'Read an entity from Home Assistant',
       id: 'home-assistant-state',
       steps: [
-        'In Home Assistant, create a long-lived access token in your profile under Security, then save it in Wormation as an HTTP Bearer credential for that origin.',
+        'In Home Assistant, create a long-lived access token in your profile under Security, then save it in a Home Assistant plugin credential for that HTTPS origin.',
         'Select Get Entity State. Enter the same Home Assistant origin (including its port if needed), select the credential, and enter or map an Entity ID such as sensor.temperature.',
         'Inspect Output for the state, attributes, and timestamps. You can branch on unknown or unavailable. A missing entity produces an error.',
       ],
@@ -725,7 +725,7 @@ export default {
       title: 'Send a Discord message without a bot',
       steps: [
         'In Discord, open the target channel’s settings and choose Integrations → Webhooks. Copy the incoming webhook URL.',
-        'Add Discord Webhook and choose Create credential. Keep the Discord Webhook preset, name the credential and paste the URL into Webhook URL. Saving sends nothing.',
+        'Install the Discord plugin, add Discord Webhook and create a plugin webhook credential with that URL. Saving sends nothing.',
         'Enter Message, for example “Deployment {{ $json.version }} succeeded”. Each item sends one nonblank message of up to 2,000 UTF-16 units. Most emoji count as two. Mentions do not notify anyone.',
         'Run the flow. Check messageId and channelId in the output. Sending stops at the first failure without retrying. Check the channel before replaying to avoid duplicate posts.',
       ],
@@ -735,14 +735,14 @@ export default {
       id: 'discord-approval-request',
       steps: [
         'Ask your administrator to configure the Discord application and link the assigned reviewer’s Discord account.',
-        'Connect Discord Approval Request before Approval. Set the channel ID, a bot credential, and the Approval node ID shown below that node’s name in its side panel.',
+        'Grant the Discord plugin the approval operation. Connect Discord Approval Request before Approval. Set the channel ID, a separate Discord Approval Bot credential, and the Approval node ID shown below that node’s name in its side panel.',
         'Write the review message and connect the gated action only to Approval’s approved port. A reviewer can decide from Discord or from Approvals once the request is pending.',
       ],
     },
     {
       title: 'Collect a Discord response',
       steps: [
-        'Add a new Discord v2 node. Choose a resource and operation, select the Discord Bot credential and paste IDs as text. For Get Many, pass nextBefore for messages or nextAfter for members until null.',
+        'Add the Discord plugin’s bot action. Choose a resource and operation, select the Discord Bot credential and paste IDs as text. For Get Many, pass nextBefore for messages or nextAfter for members until null.',
         'Use Channel → Create with Manage Channels. Connect Message → Send and Wait for Response, map the channel ID, and enter a responder ID. Ask your administrator to configure the signed interactions endpoint and application ID on workers.',
         'Choice returns true or false. Text opens a modal. Check status for timedOut and send only a true response to Member → Role Add. The bot needs Manage Roles and a higher role. A response is not a Wormation approval.',
         'Check permissions and Guild Members intent for member lists. Message Content restrictions can hide text. Check earlier writes before retrying a failed batch.',
@@ -752,7 +752,7 @@ export default {
       title: 'Schedule a Postiz post after review',
       id: 'postiz-scheduling',
       steps: [
-        'In Postiz, select an HTTP Header credential for the API origin. The header must be Authorization and its value is the raw API key from Postiz.',
+        'Select a Postiz plugin credential with the full API base URL and the raw Postiz API key.',
         'Enter the selected channel’s Integration ID, Post text, and a future Scheduled at time with a UTC offset. Fill in Provider settings if your channel requires them.',
         'To require review, connect the approved port of Approval to Postiz. Use one input item. After approval, open Output for the scheduled post ID and UTC time.',
       ],

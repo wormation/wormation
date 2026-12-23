@@ -70,7 +70,7 @@ function close() {
         <DialogDescription>
           Review saved nodes in this tenant. Changing a draft leaves publications,
           restorable versions, package releases and run snapshots unchanged.
-          Each copy can still require native support.
+          Copies with removed native actions cannot run on this version.
         </DialogDescription>
       </DialogHeader>
       <p

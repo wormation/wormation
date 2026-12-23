@@ -1097,4 +1097,6 @@ message ListNodeTypesRequest {
 
 message ListNodeTypesResponse {
   repeated NodeType types = 1;
+  // Removed service actions with a draft replacement recipe. Never insertable.
+  repeated string retired_integrations = 2;
 }

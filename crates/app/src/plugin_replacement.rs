@@ -255,7 +255,7 @@ pub async fn review(
         draft_version: flow.draft_version,
     };
     let discord_bot = release.native == "integration.discord";
-    if !crate::native_retirement::candidate(registry, release.native, preview.behavior_version)
+    if !crate::native_retirement::candidate(release.native, preview.behavior_version)
         || !node.config.is_object()
     {
         return Err(Error::Invalid(
@@ -279,23 +279,11 @@ pub async fn review(
             release.native,
             "integration.youtube" | "integration.googleCalendar" | "integration.googleDrive"
         );
-    if google
-        && let Some(native) = registry.get(release.native)
-        && let Err(error) = native.check_config(&node.config)
-    {
-        preview.blockers.push(error);
-    }
     let signed_wait = discord_bot
         && preview.behavior_version == 2
         && node.config["resource"].as_str().unwrap_or("message") == "message"
         && node.config["operation"] == "wait";
     if release.manifest == DISCORD_MANIFEST {
-        let native = registry
-            .lookup(release.native, node.behavior_version)
-            .ok_or(Error::NotFound("native Discord behavior"))?;
-        if let Err(message) = native.check_config(&node.config) {
-            preview.blockers.push(message);
-        }
         if discord_bot && preview.behavior_version == 1 {
             node.config["legacySend"] = true.into();
             preview.notes.push("Enable legacy send to retain the channel, query pairs, JSON body and response envelope. Confirm the same bot.".into());
@@ -307,8 +295,8 @@ pub async fn review(
     }
     let operation = node.config["operation"].as_str();
     match release.native {
-        "integration.discord" if signed_wait => preview.notes.push("Keep the responder, channel and timeout. Approve signed-response. Existing waits resume on the original implementation.".into()),
-        "integration.discord" => preview.notes.push("Confirm the bot and permissions. Keep batches above 16 inputs or HTTP bodies above 2 MiB native.".into()),
+        "integration.discord" if signed_wait => preview.notes.push("Keep the responder, channel and timeout. Approve signed-response. Old native waits cannot resume here.".into()),
+        "integration.discord" => preview.notes.push("Confirm the bot and permissions. Limit batches to 16 inputs and HTTP bodies to 2 MiB.".into()),
         "integration.discordWebhook" => preview.notes.push("Select a webhook credential for the same channel. Mentions remain disabled. No bot access is needed.".into()),
         "integration.discordApproval" => preview.notes.push("Confirm the approval bot and downstream Approval node. Existing decisions and pending runs stay on their saved revisions.".into()),
         "integration.sheets" => {
@@ -355,11 +343,11 @@ pub async fn review(
             }
         }
         "integration.googleDrive" => preview.notes.push(
-            "Keep the binary reference, filename and folder expressions. Confirm the linked Drive account and binary-upload grant. Only authorized input files up to 5,000,000 bytes each can be uploaded. Keep batches over 16 items or uploads exceeding the plugin deadline native.".into(),
+            "Keep the binary reference, filename and folder expressions. Confirm the linked Drive account and binary-upload grant. Only authorized input files up to 5,000,000 bytes each can be uploaded. Split batches over 16 items or uploads exceeding the plugin deadline.".into(),
         ),
         "integration.telegram" => {
             if node.config["query"].as_array().is_some_and(|pairs| !pairs.is_empty()) {
-                preview.blockers.push("Keep Telegram requests with query parameters native. The plugin accepts message fields in the JSON body only.".into());
+                preview.blockers.push("Move Telegram message fields from query parameters into the JSON body.".into());
             }
             preview.notes.push(
                 "Keep the chat ID and message JSON expressions. Confirm the same bot using a new plugin credential. Preview sends nothing.".into(),
@@ -385,7 +373,7 @@ pub async fn review(
     };
     if !release.service_path && base != release.base {
         preview.blockers.push(format!(
-            "Keep this endpoint native. Supported base: {}",
+            "Unsupported endpoint. Supported base: {}",
             release.base
         ));
     }
@@ -447,6 +435,18 @@ pub async fn review(
     node.behavior_version = None;
     if !public {
         node.config["credential"] = input.credential_id.into();
+    }
+    // Applying a review saves the whole draft. Never persist an intermediate
+    // graph that still relies on another removed executor.
+    if flow
+        .definition
+        .nodes
+        .iter()
+        .any(|n| replacement(&n.kind).is_some())
+    {
+        preview.blockers.push(
+            "This draft has multiple removed actions. Replace them together on the canvas before saving.".into(),
+        );
     }
     internal_tables::require_author(&flow.definition, authority.access)?;
     authority.access = Default::default();

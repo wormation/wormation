@@ -30,8 +30,10 @@ release, and an upgrade installs that release as a new version through
 [#native-integration-retirement]
 == Check native integrations before upgrading
 
-The following legacy `integration.` nodes still run. Use plugins for new
-workflows. No last compatible release or removal date has been set.
+WARNING: The following `integration.` actions have been removed. Workflows
+containing them cannot run, resume or retry on this build. Installing a
+plugin does not convert saved nodes. Replace each action in a draft.
+
 An omitted behavior version means v1. Only the bot node also has v2.
 
 * `capacities`, `postiz`, `nocoDb`, `todoist`, `homeAssistant`
@@ -73,8 +75,8 @@ can list blockers and still exit successfully.
 Counts describe stored node occurrences. One node can occur in the draft,
 the published version or restorable history, a library member and its release
 artifact, a webhook test listener and multiple retained runs. `artifact` rows
-identify independently pinned tenant plugins. A `blocked` row requires native
-support. For `incomplete`, verify schema coverage, stored versions and
+identify independently pinned tenant plugins. A `blocked` row identifies a
+copy with an unsupported action. For `incomplete`, verify schema coverage, stored versions and
 artifact integrity on a compatible build. A stored document over 32 MiB,
 a package over 2 MiB or a node ID over 512 bytes requires manual inspection.
 Never delete records to pass a check.
@@ -99,27 +101,27 @@ Never delete records to pass a check.
 . Test with mock data or safe reads. Check downstream item counts, order,
   expressions, error handling and retries. Calendar List returns one item
   with `events`, `nextPageToken` and `timeZone` even for an empty calendar.
-  Avoid parallel live writes. Keep Telegram query parameters, Drive files over
-  5,000,000 bytes or batches over 16, and unsupported endpoints native.
-  Confirm legacy Discord sends and let existing signed waits finish unchanged.
-  Keep Discord bot batches over 16 items or HTTP bodies over 2 MiB native.
+  Avoid parallel live writes. Move Telegram message fields into the JSON body.
+  Drive accepts files up to 5,000,000 bytes and batches of up to 16.
+  Confirm legacy Discord sends. Limit bot batches to 16 items and HTTP bodies to 2 MiB.
+  If several removed actions prevent a single replacement from validating,
+  replace them all manually on the canvas before saving, or migrate on a compatible build.
   Check paginated workloads against the 1,024-request budget before switching.
 . Publish separately. Release changed library members as a new package.
-  Retain compatible workers for historical revisions, published flows and
-  suspended or retryable runs. To undo a draft change, restore the original
-  revision and republish if needed. Reconcile external effects before retrying.
+  Update callers to the new release. Old publications, package releases
+  and run snapshots remain unchanged and cannot execute removed actions.
 
-=== Before a future removal
+=== Upgrade and recovery
 
-A clear installation scan cannot cover offline exports, recovery archives or
-new writes after the snapshot. Require a release-specific compatibility review
-and test bundle imports, package restores and tenant recovery with matching
-keys and artifacts. Keep the compatible release available.
+A scan cannot cover offline exports, recovery archives or new writes after
+the snapshot. Convert old bundles on an isolated compatible installation.
+Keep matching binaries, keys and artifacts available for recovery.
 
-For PostgreSQL, Valkey and Kafka, stop ingress and scheduling, drain running
-work, fence old writers and workers, and back up PostgreSQL and artifacts
-together. Repeat the full check under that fence. Stop on any blocker,
-incomplete coverage, stale result or mixed fleet. For rollback, stop replicas,
+For PostgreSQL, Valkey and Kafka, stop ingress and scheduling. Drain or cancel
+affected work, including pending signed waits. Stop all old writers and
+workers, back up PostgreSQL and artifacts together and upgrade the whole fleet.
+Do not mix worker versions. Review the inventory before resuming automation.
+For rollback, stop replicas,
 restore the consistent backup with matching binaries, keys and artifacts,
 and reconcile external effects before resuming.
 

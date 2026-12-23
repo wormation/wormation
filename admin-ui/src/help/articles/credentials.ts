@@ -6,7 +6,7 @@ export default {
     { title: 'Edit a connection from a node', paragraphs: ['Administrators can open the same editor with the pencil beside a connection. Confirm the destination before entering secrets. Changing a plugin Service URL requires re-entering the secret. Review linked accounts before saving. Cancel returns to the original selection.'] },
     { title: 'Test a private plugin connection', paragraphs: ['If the worker reports a restricted IP range, ask an installation administrator to check the tenant’s allowlist under Admin settings → Network access.'] },
     { title: 'Change a Discord Webhook destination', paragraphs: [
-      'Edit the Webhook URL credential and replace its encrypted URL with the one copied from the new channel’s Integrations → Webhooks settings. Save to switch every flow using this credential on its next run. The Discord Webhook preset checks the address without posting a message.',
+      'Edit the Discord plugin’s Webhook credential and replace its encrypted URL with the one copied from the new channel’s Integrations → Webhooks settings. Save to switch every flow using this credential on its next run.',
     ] },
     { title: 'Create a standalone provider account', steps: [
       'Have an administrator install the credential provider and approve its types and destinations under Admin settings → Plugins → Manage credential types.',

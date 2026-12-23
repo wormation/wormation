@@ -706,7 +706,7 @@ async fn server_registry(pool: &PgPool, config: &ServeArgs) -> anyhow::Result<Re
         ssh_commands,
         &Default::default(),
     );
-    wormation_app::native_retirement::require_native_support(&registry)?;
+    wormation_app::native_retirement::reserve_retired(&mut registry);
     wormation_plugin_host::load_directory(
         &mut registry,
         wormation_nodes::HttpOptions {

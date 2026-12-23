@@ -25,9 +25,9 @@ fn publishing_flow(origin: &str, channel: &str) -> FlowDefinition {
             node("start", "trigger.start", Value::Null),
             node(
                 "notice",
-                channel,
+                "integration.graphql",
                 json!({
-                    "baseUrl": origin, "channel": "review", "credential": Uuid::nil(),
+                    "baseUrl": format!("{origin}{channel}"), "credential": Uuid::nil(),
                     "body": r#"{"content":"Review http://localhost:5173/approvals?run={{ $run.id }}"}"#,
                 }),
             ),
@@ -78,8 +78,8 @@ async fn publishing_waits_for_the_named_human_and_reuses_the_gate_across_channel
     );
     let (address, fixture) = listen_fixture(
         Router::new()
-            .route("/api/v10/channels/review/messages", record.clone())
-            .route("/api/chat.postMessage", record.clone())
+            .route("/notice", record.clone())
+            .route("/review", record.clone())
             .route("/publish", record),
     )
     .await;
@@ -106,23 +106,11 @@ async fn publishing_waits_for_the_named_human_and_reuses_the_gate_across_channel
             .unwrap();
     let credential = NotificationCredential(origin.clone());
     let definition = |channel| publishing_flow(&origin, channel);
-    for (expected, channel, path) in [
-        (
-            Status::Approved,
-            "integration.discord",
-            "/api/v10/channels/review/messages",
-        ),
-        (
-            Status::Rejected,
-            "integration.slack",
-            "/api/chat.postMessage",
-        ),
-        (
-            Status::Timeout,
-            "integration.discord",
-            "/api/v10/channels/review/messages",
-        ),
-        (Status::Closed, "integration.slack", "/api/chat.postMessage"),
+    for (expected, path) in [
+        (Status::Approved, "/notice"),
+        (Status::Rejected, "/review"),
+        (Status::Timeout, "/notice"),
+        (Status::Closed, "/review"),
     ] {
         let mut registry = Registry::with_builtins(&BuiltinOptions::default());
         wormation_integrations::register(
@@ -131,12 +119,7 @@ async fn publishing_waits_for_the_named_human_and_reuses_the_gate_across_channel
             Default::default(),
             &Default::default(),
         );
-        let start = start(
-            &pool,
-            definition(channel),
-            json!({"title":"Reviewed article"}),
-        )
-        .await;
+        let start = start(&pool, definition(path), json!({"title":"Reviewed article"})).await;
         let id = start.id;
         assert_eq!(
             super::super::run(&pool, &registry, LIMITS, start, &credential)

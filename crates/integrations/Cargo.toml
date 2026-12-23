@@ -15,9 +15,7 @@ base64.workspace = true
 bytes.workspace = true
 cap-std.workspace = true
 chrono.workspace = true
-chrono-tz.workspace = true
 csv.workspace = true
-emojis.workspace = true
 feed-rs.workspace = true
 futures-util = { workspace = true, features = ["sink"] }
 hex.workspace = true
@@ -43,7 +41,6 @@ suppaftp.workspace = true
 rumqttc.workspace = true
 rustls.workspace = true
 rustls-native-certs.workspace = true
-scraper.workspace = true
 wormation-ai.workspace = true
 wormation-credentials.workspace = true
 wormation-db.workspace = true

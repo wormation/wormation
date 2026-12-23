@@ -103,7 +103,6 @@ regex = "1"
 wasmtime = { version = "45.0.3", default-features = false, features = ["anyhow", "cache", "component-model", "cranelift", "runtime", "std"] }
 semver = "1"
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
-emojis = "0.9.1"
 boa_engine = { version = "0.22", default-features = false }
 wasmtime-wasi = { version = "45.0.3", default-features = false, features = ["p2"] }
 toml = "1"

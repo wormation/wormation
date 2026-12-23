@@ -321,63 +321,8 @@
   },
   {
     "category": "Integrations",
-    "icon": "brand:airtable",
-    "kind": "integration.airtable"
-  },
-  {
-    "category": "Integrations",
-    "icon": "notebook-pen",
-    "kind": "integration.capacities"
-  },
-  {
-    "category": "Integrations",
-    "icon": "brand:discord",
-    "kind": "integration.discord"
-  },
-  {
-    "category": "Integrations",
-    "icon": "message-square-check",
-    "kind": "integration.discordApproval"
-  },
-  {
-    "category": "Integrations",
-    "icon": "brand:discord",
-    "kind": "integration.discordWebhook"
-  },
-  {
-    "category": "Integrations",
-    "icon": "brand:forgejo",
-    "kind": "integration.forgejo"
-  },
-  {
-    "category": "Integrations",
     "icon": "folder-sync",
     "kind": "integration.ftp"
-  },
-  {
-    "category": "Integrations",
-    "icon": "brand:github",
-    "kind": "integration.github"
-  },
-  {
-    "category": "Integrations",
-    "icon": "brand:gitlab",
-    "kind": "integration.gitlab"
-  },
-  {
-    "category": "Integrations",
-    "icon": "brand:gmail",
-    "kind": "integration.gmail"
-  },
-  {
-    "category": "Integrations",
-    "icon": "calendar-days",
-    "kind": "integration.googleCalendar"
-  },
-  {
-    "category": "Integrations",
-    "icon": "cloud-upload",
-    "kind": "integration.googleDrive"
   },
   {
     "category": "Integrations",
@@ -388,11 +333,6 @@
     "category": "Integrations",
     "icon": "arrow-left-right",
     "kind": "integration.grpc"
-  },
-  {
-    "category": "Integrations",
-    "icon": "house-plug",
-    "kind": "integration.homeAssistant"
   },
   {
     "category": "Integrations",
@@ -436,23 +376,8 @@
   },
   {
     "category": "Integrations",
-    "icon": "table-properties",
-    "kind": "integration.nocoDb"
-  },
-  {
-    "category": "Integrations",
-    "icon": "brand:notion",
-    "kind": "integration.notion"
-  },
-  {
-    "category": "Integrations",
     "icon": "brand:postgresql",
     "kind": "integration.postgres"
-  },
-  {
-    "category": "Integrations",
-    "icon": "calendar-plus",
-    "kind": "integration.postiz"
   },
   {
     "category": "Integrations",
@@ -481,16 +406,6 @@
   },
   {
     "category": "Integrations",
-    "icon": "brand:google-sheets",
-    "kind": "integration.sheets"
-  },
-  {
-    "category": "Integrations",
-    "icon": "brand:slack",
-    "kind": "integration.slack"
-  },
-  {
-    "category": "Integrations",
     "icon": "send",
     "kind": "integration.smtp"
   },
@@ -508,26 +423,6 @@
     "category": "Integrations",
     "icon": "server-cog",
     "kind": "integration.sshCommand"
-  },
-  {
-    "category": "Integrations",
-    "icon": "brand:telegram",
-    "kind": "integration.telegram"
-  },
-  {
-    "category": "Integrations",
-    "icon": "list-todo",
-    "kind": "integration.todoist"
-  },
-  {
-    "category": "Integrations",
-    "icon": "newspaper",
-    "kind": "integration.wordpress"
-  },
-  {
-    "category": "Integrations",
-    "icon": "video",
-    "kind": "integration.youtube"
   },
   {
     "category": "Triggers",

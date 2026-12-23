@@ -56,33 +56,19 @@ struct Document {
     digest: Option<String>,
 }
 
-/// A kind/version pair must be both reviewed and registered. In particular
-/// an unreviewed new behavior must not inherit the v1 migration recipe.
-pub fn candidate(registry: &Registry, kind: &str, version: u32) -> bool {
-    replacement(kind).is_some()
-        && (version == 1 || (kind == "integration.discord" && version == 2))
-        && registry.lookup(kind, Some(version)).is_some()
+/// Historical identities remain inspectable after their executors are removed.
+pub fn candidate(kind: &str, version: u32) -> bool {
+    replacement(kind).is_some() && (version == 1 || (kind == "integration.discord" && version == 2))
 }
 
-/// No retirement has been approved. Check native registrations before
-/// loading directory plugins or starting ingress, schedulers and consumers.
-pub fn require_native_support(registry: &Registry) -> Result<()> {
+/// Prevent a directory component from taking over a retired built-in identity.
+pub fn reserve_retired(registry: &mut Registry) {
     for release in RELEASES {
-        let last = if release.native == "integration.discord" {
-            2
-        } else {
-            1
-        };
-        for version in 1..=last {
-            if !candidate(registry, release.native, version) {
-                return Err(Error::Invalid(format!(
-                    "Missing {}@{version}. Keep the compatible release and review native integrations before upgrading.",
-                    release.native
-                )));
-            }
-        }
+        registry.disable(release.native, format!(
+            "Native `{}` was removed. Install the {} plugin and replace the node in a draft before publishing.",
+            release.native, release.target.split('.').nth(1).expect("tenant package")
+        ));
     }
-    Ok(())
 }
 
 fn valid_pin(kind: &str) -> bool {
@@ -144,7 +130,7 @@ impl Document {
             row.kind.clone_from(&node.kind);
             row.implicit = node.behavior_version.is_none();
             row.behavior = Some(version);
-            if candidate(registry, &node.kind, version) {
+            if candidate(&node.kind, version) {
                 row.status = "blocked";
                 row.editable = matches!(self.source.as_str(), "draft" | "package-draft");
                 row.action = match self.source.as_str() {
@@ -155,15 +141,17 @@ impl Document {
                     "published" => {
                         "Publish a tested replacement. Editing the draft leaves production unchanged."
                     }
-                    "history" => "Keep native support while this revision can be restored.",
+                    "history" => "This revision contains a removed node and cannot run here.",
                     "package-draft" => {
                         "Review this member in the library draft and test a new release."
                     }
                     "package" | "release-member" => {
-                        "Release a migrated package separately. Keep the saved release executable."
+                        "Publish a migrated package and update callers. This release cannot run here."
                     }
-                    "listener" => "Let the test listener finish or expire and scan again.",
-                    _ => "Keep the original snapshot executable for completion, resume and retry.",
+                    "listener" => "Cancel the test listener or let it expire.",
+                    _ => {
+                        "This snapshot cannot resume or retry here. Review prior side effects before starting a new run."
+                    }
                 };
             }
         }

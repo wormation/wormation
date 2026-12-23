@@ -37,6 +37,20 @@ that a lost reply never triggers a retry and that redirects are not followed.
 To exercise the LAN interface itself, pass its local RFC1918 IPv4 address as
 the only argument. This binds the fixture on that interface instead.
 
+## Check removed service actions
+
+Run `python3 -B crates/plugin-host/fixtures/retirement.py` with the local
+server binary to check the read-only CLI against disposable databases.
+With the loopback worker above, add `--offline` to check a pre-upgrade
+draft, validation, import and MCP access. Pass `--wordpress` followed by
+the official `wordpress-0.1.0.wormation-plugin` path to also replace that
+draft and run the pinned WordPress plugin against a loopback service.
+
+Historical `parity.py --migration` comparisons in service repositories
+need a server and test worker with the old executors. Use a separate
+checkout of `6b5894c5` for those comparisons. The current registry reserves
+the retired names and rejects native execution.
+
 ## Rehearse a cutover
 
 Build the server and worker, then build `plugin.wasm`, `clock.wasm` and

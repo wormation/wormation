@@ -6,7 +6,6 @@ import manifest from './node-icons.json'
 
 // Kinds that deliberately share a service glyph.
 const FAMILIES = [
-  ['integration.discord', 'integration.discordWebhook'],
   ['integration.kafka', 'trigger.kafka'],
   ['integration.mqtt', 'trigger.mqtt'],
   ['integration.rabbitmq', 'trigger.rabbitmq'],
@@ -26,10 +25,13 @@ describe('node icons', () => {
     expect(shared).toEqual(FAMILIES)
   })
 
-  it('uses every brand glyph', () => {
+  it('keeps service glyphs available to credentials and plugin descriptors', () => {
     const used = new Set(manifest.map((node) => node.icon))
-    const unused = Object.keys(BRAND_ICONS).filter((name) => !used.has(`brand:${name}`))
-    expect(unused).toEqual([])
+    const services = Object.keys(BRAND_ICONS).filter((name) => !used.has(`brand:${name}`))
+    expect(services).toEqual([
+      'airtable', 'discord', 'forgejo', 'github', 'gitlab', 'gmail', 'google-sheets', 'notion', 'slack', 'telegram',
+    ])
+    for (const service of services) expect(findNodeIcon(`brand:${service}`)).toBeDefined()
   })
 
   it('falls back to a box for unknown names', () => {

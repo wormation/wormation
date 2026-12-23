@@ -46,10 +46,7 @@ async fn icon_manifest_is_current() {
                     .lookup(&descriptor.kind, Some(3))
                     .unwrap()
                     .descriptor();
-            } else if matches!(
-                descriptor.kind.as_ref(),
-                "integration.discord" | "trigger.webhook" | "core.http"
-            ) {
+            } else if matches!(descriptor.kind.as_ref(), "trigger.webhook" | "core.http") {
                 *descriptor = registry
                     .lookup(&descriptor.kind, Some(2))
                     .unwrap()

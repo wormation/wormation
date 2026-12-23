@@ -132,7 +132,7 @@ impl CallExternalAgent {
             .map_err(|_| "could not build external agent request")?;
         let response = self
             .0
-            .send_json(request, Some(credential), MAX_REPLY_BYTES)
+            .send_json(request, credential, MAX_REPLY_BYTES)
             .await?;
         if !response.status.is_success() {
             return Err(format!("agent endpoint returned HTTP {}", response.status));
