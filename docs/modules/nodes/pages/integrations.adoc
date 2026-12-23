@@ -599,6 +599,7 @@ resets its health and delivery history.
   key changes, create a new credential with the verified fingerprint.
 * *FTP / FTPS*: download, upload, list, rename, or delete. See <<ftp>>.
 * *LDAP Search*: find people, groups and devices. See <<ldap>>.
+* *SOAP Request*: call SOAP 1.1 and 1.2 services. See <<soap>>.
 * *Send Email*: sends plain-text or HTML messages via SMTP using verified STARTTLS
   or implicit TLS. See <<send-email>>.
 
@@ -1225,6 +1226,73 @@ delete or direct upload, the operation may have completed. Check the server befo
 FTPS uses TLS 1.2, because many servers only accept file transfers that resume the TLS session of
 the control connection. TLS 1.3 is used with servers that require it. Such a server may refuse
 transfers after the first few if it also requires session reuse.
+
+[#soap]
+== SOAP
+
+*SOAP Request* calls a SOAP 1.1 or 1.2 service once for each input item. The node adds the envelope,
+so you write only the content of `soap:Body`. Find the endpoint, the action (`soapAction`), the
+element names and their namespace in the service's WSDL. Wormation does not import WSDL files.
+
+=== Write the body
+
+With the body format *XML*, wrap every inserted value in `escapeHtml()`:
+
+[source,xml]
+----
+<o:GetOrder xmlns:o="urn:orders">
+  <o:id>{{ escapeHtml($json.id) }}</o:id>
+</o:GetOrder>
+----
+
+Invalid XML and document type declarations fail the item before anything is sent.
+
+With *Values (JSON)*, write the same shape that the node returns. Put attributes and namespace
+declarations under `@attributes`. Numbers and booleans are sent as text and `null` as an empty element.
+Values need no escaping:
+
+[source,json]
+----
+{
+  "o:GetOrder": {
+    "@attributes": { "xmlns:o": "urn:orders" },
+    "o:id": "{{ $json.id }}"
+  }
+}
+----
+
+You can also edit a response and send it back this way.
+
+=== Read the response
+
+By default, the output is the content of `soap:Body` in the same shape as *Values* in *Format Parser*:
+
+[source,json]
+----
+{ "o:Order": { "xmlns:o": "urn:orders", "o:id": "7", "o:status": "ready" } }
+----
+
+Read a name that contains a colon with brackets, for example `{{ $json["o:Order"]["o:status"] }}`. The
+service chooses the prefixes. *Raw data (full response)* returns `{ status, headers, body, header }`,
+where `header` is the content of `soap:Header`. An empty response returns `{}`.
+
+=== Sign in
+
+*Credential* signs in with HTTP, like *HTTP Request*. *WS-Security credential* sends the username and
+password of an *HTTP Basic* credential as a UsernameToken in the message. You can use both. Each
+credential is sent only to its own origin. WS-Security requires `https://`, except for a loopback
+address, because it sends the password as text. Password digests, signatures, encryption, SAML and
+client certificates are not supported.
+
+=== Faults and limits
+
+A SOAP fault fails the item with its code and reason, whatever the HTTP status. Fault details are
+left out, because they often repeat the request. Attachments (MTOM), redirects and responses that are not
+UTF-8 also fail the item. The node never repeats a request by itself. If an error says that the request
+may have taken effect, check the service before you run it again.
+
+Limits: 1 MiB for a request, 8 MiB for a response and for all output of one execution, 64 nested
+elements, and 50,000 elements and attributes.
 
 [#ldap]
 == LDAP and Active Directory

@@ -29,7 +29,7 @@ pub use builtin::log::preview_log;
 pub use builtin::mapping::{preview_mapping, preview_mapping_in_zone};
 pub use builtin::mcp::{discover_mcp_tools, inspect_mcp_server, try_mcp_tool};
 pub use builtin::network::NetworkPolicy;
-pub use builtin::parsers::preview_document;
+pub use builtin::parsers::{preview_document, xml_text, xml_values};
 pub use builtin::{HttpOptions, SHELL_KIND, download_metadata, is_public};
 pub use json_template::JsonTemplate;
 pub use parameters::{execute_with_parameters, has_parameter_expressions, parameter_input_port};

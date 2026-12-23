@@ -106,6 +106,7 @@ Use the browser search to find a display name or kind. Open the category to comp
 * xref:nodes:integrations/sheets.adoc[Google Sheets] (`integration.sheets`)
 * xref:nodes:integrations/slack.adoc[Slack] (`integration.slack`)
 * xref:nodes:integrations/smtp.adoc[Send Email] (`integration.smtp`)
+* xref:nodes:integrations/soap.adoc[SOAP Request] (`integration.soap`)
 * xref:nodes:integrations/ssh-command.adoc[SSH Command] (`integration.sshCommand`)
 * xref:nodes:integrations/ssh.adoc[SSH] (`integration.ssh`)
 * xref:nodes:integrations/telegram.adoc[Telegram] (`integration.telegram`)

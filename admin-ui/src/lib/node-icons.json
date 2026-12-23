@@ -491,6 +491,11 @@
   },
   {
     "category": "Integrations",
+    "icon": "message-square-code",
+    "kind": "integration.soap"
+  },
+  {
+    "category": "Integrations",
     "icon": "terminal",
     "kind": "integration.ssh"
   },

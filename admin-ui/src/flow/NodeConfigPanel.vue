@@ -261,12 +261,13 @@ function setRelation(relation: string | undefined, fromPicker: boolean) {
 }
 
 // Built-in nodes whose field descriptions are written for the form.
-const DESCRIBED = new Set(['core.log', 'integration.smtp', 'integration.rabbitmq', 'trigger.rabbitmq', 'integration.ftp', 'integration.ldap'])
+const DESCRIBED = new Set(['core.log', 'integration.smtp', 'integration.rabbitmq', 'trigger.rabbitmq', 'integration.ftp', 'integration.ldap', 'integration.soap'])
 const remoteProtocol = computed(() => props.nodeType?.type === 'integration.sftp' ? 'sftp' : props.nodeType?.type === 'integration.ftp' ? 'ftp' : 'ssh')
 
 // JSON with expressions inside its values. Plain mode would save them as literal text.
 const JSON_TEMPLATES: Record<string, string> = {
   'integration.smtp': 'attachments', 'integration.mcpTool': 'arguments', 'integration.grpc': 'message',
+  'integration.soap': 'body',
 }
 
 function hasValueMode(field: Field) {
@@ -593,7 +594,7 @@ function applyExpanded() {
             :input-id="`${nodeId}-${field.name}`"
             :types="nodeType?.credentials.find((entry) => entry.field === field.name)?.types ?? []"
             :empty-label="nodeType?.type === 'integration.ssh' && field.name === 'jumpCredential' ? 'Direct connection' : undefined"
-            :anonymous="graphql || (plugin && !field.required)"
+            :anonymous="graphql || nodeType?.type === 'integration.soap' || (plugin && !field.required)"
             :node-type="nodeType?.type"
             :disabled="readonly"
             :model-value="stringValue(field.name)"

@@ -2355,6 +2355,11 @@ async fn integration_nodes_can_be_added(pool: PgPool) {
             json!({"operation": "rename", "path": "/in/{{ $json.name }}", "newPath": "/done/{{ $json.name }}"}),
         ),
         (
+            "integration.soap",
+            "httpBasic",
+            json!({"endpoint": "https://example.test/orders", "body": "<a>{{ escapeHtml($json.id) }}</a>"}),
+        ),
+        (
             "integration.ldap",
             "ldap",
             json!({"filter": "(mail=:mail)", "filterValues": [{"name": "mail", "value": "{{ $json.mail }}"}], "attributes": "cn"}),

@@ -36,6 +36,14 @@ pub(in crate::builtin) fn write_json(value: &Value) -> ParseResult<String> {
     .write(value)
 }
 
+pub(super) fn write_xml(value: &Value) -> ParseResult<String> {
+    Writer {
+        format: Format::Xml,
+        tree: false,
+    }
+    .write(value)
+}
+
 impl Writer {
     pub(super) fn target(config: &Value) -> Result<Option<Self>, &'static str> {
         let Some(target) = config.get("targetFormat") else {

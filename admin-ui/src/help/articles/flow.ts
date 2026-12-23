@@ -94,6 +94,17 @@ export default {
       paragraphs: ['List folder returns name, path, type, size and modifiedAt. The last two are empty if the server does not report them reliably. A folder may have up to 10,000 entries.'],
     },
     {
+      title: 'Call a SOAP service',
+      id: 'soap',
+      steps: [
+        'Add SOAP Request. Copy the endpoint URL and the soapAction of the operation from the service’s WSDL, and choose the SOAP version.',
+        'In Body, enter only the content of soap:Body, such as <o:GetOrder xmlns:o="urn:orders"><o:id>{{ escapeHtml($json.id) }}</o:id></o:GetOrder>. Wrap every inserted value in escapeHtml().',
+        'If the service expects a username and password in the message, create an HTTP Basic credential with the service’s origin and select it as WS-Security credential. For an HTTP sign-in, use Credential.',
+        'Read the response by name, such as {{ $json["o:Order"]["o:status"] }}. Turn on Raw data (full response) if you also need the status or headers.',
+      ],
+      paragraphs: ['A SOAP fault fails the item with its code and reason, even if the server answers with HTTP status 200.'],
+    },
+    {
       title: 'Find people and groups in LDAP or Active Directory',
       id: 'ldap',
       steps: [

@@ -26,6 +26,7 @@ mod postiz;
 mod rss;
 mod s3;
 mod sftp;
+mod soap;
 pub use ftp::browse as browse_ftp;
 pub use sftp::browse_remote;
 mod smtp;
@@ -145,6 +146,7 @@ pub fn register(
     google_calendar::register(registry, network);
     google_drive::register(registry, pool.clone(), network);
     grpc::register(registry, network);
+    soap::register(registry, network);
     home_assistant::register(registry, network);
     nocodb::register(registry, network);
     postiz::register(registry, network);

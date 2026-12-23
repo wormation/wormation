@@ -270,6 +270,16 @@ impl Node for ParserNode {
     }
 }
 
+/// Parses XML into the Values shape with the limits of Parse Document, except for its text size.
+pub fn xml_values(text: &str) -> Result<Value, String> {
+    xml::parse_values(text)
+}
+
+/// Writes a value in the Values shape as XML of up to 1 MiB.
+pub fn xml_text(value: &Value) -> Result<String, String> {
+    writer::write_xml(value)
+}
+
 pub fn preview_document(config: &Value, text: &str) -> Result<Value, String> {
     check_text_size(text)?;
     let format = Format::from_config(config, "select a Source format")?;

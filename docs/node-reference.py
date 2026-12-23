@@ -82,6 +82,7 @@ details = {
     'trigger.rabbitmq': 'See xref:nodes:integrations.adoc#rabbitmq[delivery, message format and oversized messages].',
     'integration.ftp': 'See xref:nodes:integrations.adoc#ftp[encryption, uploads and listings].',
     'integration.ldap': 'See xref:nodes:integrations.adoc#ldap[filters, results and Active Directory].',
+    'integration.soap': 'See xref:nodes:integrations.adoc#soap[messages, faults and WS-Security].',
     'integration.rabbitmq': 'See xref:nodes:integrations.adoc#rabbitmq[confirmation, message IDs and errors].',
     'trigger.kafka': 'Behavior v2 splits a JSON array in `payload` into one item per element, keeping the record metadata. Legacy and v1 nodes keep one item per record.',
 }

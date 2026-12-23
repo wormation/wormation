@@ -1,0 +1,89 @@
+{
+  "flows": [
+    {
+      "credentials": [
+        {
+          "name": "Node Smoke Tests · SOAP fixture",
+          "type": "httpBasic"
+        }
+      ],
+      "definition": {
+        "edges": [
+          {
+            "from": "start",
+            "to": "order"
+          },
+          {
+            "from": "order",
+            "to": "confirm"
+          }
+        ],
+        "nodes": [
+          {
+            "config": {
+              "text": "Run with no input against the local SOAP service at http://127.0.0.1:18482. The flow reads order 7 with SOAP 1.1 and XML, then sends the parsed order back with SOAP 1.2, Values and a WS-Security sign-in. Expect the status confirmed."
+            },
+            "id": "guide",
+            "name": "How to run and what to expect",
+            "position": {
+              "x": -20.0,
+              "y": -360.0
+            },
+            "type": "core.note"
+          },
+          {
+            "config": {},
+            "id": "start",
+            "name": "Start",
+            "position": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "type": "trigger.start"
+          },
+          {
+            "config": {
+              "endpoint": "http://127.0.0.1:18482/orders",
+              "action": "urn:orders/GetOrder",
+              "body": "<o:GetOrder xmlns:o=\"urn:orders\"><o:id>7</o:id></o:GetOrder>"
+            },
+            "id": "order",
+            "name": "Get order 7",
+            "position": {
+              "x": 310.0,
+              "y": 0.0
+            },
+            "type": "integration.soap"
+          },
+          {
+            "config": {
+              "endpoint": "http://127.0.0.1:18482/secure",
+              "version": "1.2",
+              "action": "urn:orders/ConfirmOrder",
+              "bodyFormat": "values",
+              "body": "{{ $json }}",
+              "securityCredential": "rustmation:credential:0"
+            },
+            "id": "confirm",
+            "name": "Confirm the order",
+            "position": {
+              "x": 620.0,
+              "y": 0.0
+            },
+            "type": "integration.soap"
+          }
+        ]
+      },
+      "key": "c4b0e6d2-91f7-4d3a-b58e-2f6a7c0d9e71",
+      "name": "71 · SOAP Request",
+      "settings": {
+        "tags": [
+          "node-smoke-test"
+        ],
+        "timeout_ms": 45000
+      }
+    }
+  ],
+  "format": 1,
+  "variables": {}
+}

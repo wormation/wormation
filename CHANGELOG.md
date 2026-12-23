@@ -23,6 +23,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   other LDAP directories. Values from your data match only literally, and a second
   output shows when more entries exist than the limit allows. Update the server and
   all workers before use.
+- **SOAP Request** calls SOAP 1.1 and 1.2 services. It adds the envelope, returns the
+  response as data and fails on SOAP faults, even with HTTP status 200. A WS-Security
+  password comes from a credential instead of the flow. Update the server and all
+  workers before use.
 - **gRPC Request** calls a unary gRPC method with JSON for each item. Load the
   service definition from the server or upload `.proto` files. The node saves it,
   so later server changes do not alter a published flow. Update the server and all
