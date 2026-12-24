@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- The main navigation now shows **Workflow Chat** as **Chat**.
+
 ### Fixed
 
 - New workflow bundles and flow packages use `wormation:credential:` placeholders.

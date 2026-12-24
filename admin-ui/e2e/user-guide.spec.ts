@@ -135,7 +135,7 @@ test('guide contents follow the signed-in menu while standalone articles preserv
       primary.push('Library')
       if (role === 'editor' || role === 'admin') primary.push('Package draft')
       primary.push('Tables', 'Table')
-      if (role !== 'viewer') primary.push('Workflow Chat', 'Executions', 'Approvals')
+      if (role !== 'viewer') primary.push('Chat', 'Executions', 'Approvals')
       if (role === 'editor' || role === 'admin') primary.push('Credentials', 'Environments')
       const settings = role === 'admin'
         ? ['Admin settings', 'Team', 'Tenant profile', 'Retention', 'Plugins', 'Environment variables', 'Git sync', 'MCP workflow endpoints', 'Flow assistant', 'OAuth apps', 'Secret managers']
