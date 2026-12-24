@@ -39,7 +39,7 @@ export const router = createRouter({
     },
     { path: '/executions', name: 'executions', component: () => import('./views/ExecutionsView.vue'), meta: { title: 'Executions', operator: true, help: 'executions' } },
     { path: '/executions/statistics', name: 'execution-statistics', component: () => import('./views/ExecutionsView.vue'), meta: { title: 'Execution statistics', operator: true, help: 'executionStatistics' } },
-    { path: '/chat/:id?', name: 'workflow-chat', component: () => import('./views/WorkflowChatView.vue'), meta: { title: 'Workflow Chat', operator: true, help: 'workflow-chat' } },
+    { path: '/chat/:id?', name: 'workflow-chat', component: () => import('./views/WorkflowChatView.vue'), meta: { title: 'Chat', operator: true, help: 'workflow-chat' } },
     { path: '/tables', name: 'tables', component: () => import('./views/TablesView.vue'), meta: { title: 'Tables', help: 'tables' } },
     { path: '/tables/:id', name: 'internal-table', component: () => import('./views/InternalTableView.vue'), props: true, meta: { title: 'Table', help: 'internal-table' } },
     { path: '/library', name: 'library', component: () => import('./views/LibraryView.vue'), meta: { title: 'Library', help: 'library' } },
