@@ -8,3 +8,4 @@ node_modules/
 /.wormation/
 /.rustmation/
 /docker/__pycache__/
+/crates/plugin-host/fixtures/__pycache__/
