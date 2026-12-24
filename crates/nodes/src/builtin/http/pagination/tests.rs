@@ -31,20 +31,22 @@ fn request() -> HttpRequest {
 
 #[tokio::test]
 async fn collects_bookmarks_in_order_from_relative_and_absolute_links() {
+    // The server's own date could change between two runs.
+    const DATE: (&str, &str) = ("date", "Thu, 01 Jan 2026 00:00:00 GMT");
     let app = Router::new()
         .route(
             "/bookmarks",
             get(|uri: Uri| async move {
                 match uri.query() {
                     Some("collection=work") => (
-                        [("x-bookmark-source", "first")],
+                        [("x-bookmark-source", "first"), DATE],
                         Json(json!({
                             "data": {"entries": [{"url": "/one"}, {"url": "/two"}]},
                             "links": {"next": "?cursor=second"}
                         })),
                     ),
                     Some("cursor=second") => (
-                        [("x-bookmark-source", "second")],
+                        [("x-bookmark-source", "second"), DATE],
                         Json(json!({"data": {"entries": []}, "links": {"next": "last"}})),
                     ),
                     query => panic!("unexpected bookmark query: {query:?}"),
