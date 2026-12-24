@@ -267,7 +267,7 @@ async function copy(url: string) {
       <p class="text-muted-foreground">
         An administrator manages one callback per application. Notifications are unverified hints.
       </p>
-      <div v-if="registration?.kind === 'callback' || registration?.kind === 'strava_activity'">
+      <div v-if="registration?.kind === 'callback'">
         <p class="font-medium">
           Published trigger health
         </p>

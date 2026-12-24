@@ -1081,9 +1081,8 @@ impl FlowService for FlowApi {
             node_type_to_pb(d)
         };
         Ok(Response::new(pb::ListNodeTypesResponse {
-            retired_integrations: wormation_app::plugin_replacement::RELEASES
-                .iter()
-                .map(|release| release.native.to_owned())
+            retired_integrations: wormation_app::native_retirement::retired()
+                .map(|(kind, _)| kind.to_owned())
                 .collect(),
             types: if req.get_ref().include_behavior_versions && registry.versioned_writes() {
                 let mut descriptors = registry.versioned_descriptors();
@@ -1258,7 +1257,6 @@ impl FlowService for FlowApi {
                 delivery_health: matches!(
                     r.kind.as_str(),
                     wormation_triggers::github::REGISTRATION
-                        | wormation_triggers::strava::REGISTRATION
                         | wormation_triggers::callback::REGISTRATION
                 )
                 .then(|| pb::WebhookDeliveryHealth {

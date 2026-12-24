@@ -79,11 +79,6 @@ xref:nodes:triggers.adoc[] and xref:nodes:integrations.adoc#_event_sources[Event
 |Run a flow on demand from the editor or API.
 |Emits one item per array element or one item for a single value; wraps scalar values in `value`; emits an empty item when run input is `null`.
 
-|*Strava Activity Trigger* +
-`trigger.stravaActivity`
-|React to activity changes for a connected Strava athlete.
-|Filters by application, athlete, and change type; deduplicates repeated notifications; emits event hints that can be used to look up current activity data.
-
 |*Sub-flow* +
 `trigger.subflow`
 |Make a workflow callable by another workflow.

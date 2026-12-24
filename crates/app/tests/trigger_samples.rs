@@ -181,100 +181,95 @@ async fn synthetic_error_and_schedule_samples_do_not_enqueue_or_register_trigger
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
-async fn only_authorized_retained_github_and_strava_events_can_be_loaded(pool: PgPool) {
-    for (kind, trigger) in [
-        (wormation_triggers::github::KIND, "github_issues"),
-        (wormation_triggers::strava::KIND, "strava_activity"),
-    ] {
-        let definition: FlowDefinition = serde_json::from_value(json!({
-            "nodes":[{"id":"event","type":kind},{"id":"target","type":"core.set"}],
-            "edges":[{"from":"event","to":"target"}]
-        }))
-        .unwrap();
-        let flow = save(&pool, &definition).await;
-        let caller = caller();
-        let draft = || Draft {
-            flow,
-            definition: &definition,
-            trigger: "event",
-            settings: None,
-        };
-        let input =
-            wormation_triggers::sample::example(kind, &json!({}), chrono::Utc::now()).unwrap();
-        let run = queue::enqueue(
+async fn only_authorized_retained_github_events_can_be_loaded(pool: PgPool) {
+    let (kind, trigger) = (wormation_triggers::github::KIND, "github_issues");
+    let definition: FlowDefinition = serde_json::from_value(json!({
+        "nodes":[{"id":"event","type":kind},{"id":"target","type":"core.set"}],
+        "edges":[{"from":"event","to":"target"}]
+    }))
+    .unwrap();
+    let flow = save(&pool, &definition).await;
+    let caller = caller();
+    let draft = || Draft {
+        flow,
+        definition: &definition,
+        trigger: "event",
+        settings: None,
+    };
+    let input = wormation_triggers::sample::example(kind, &json!({}), chrono::Utc::now()).unwrap();
+    let run = queue::enqueue(
+        &pool,
+        TENANT,
+        flow,
+        queue::Start {
+            node: Some("event"),
+            ..queue::Start::new(trigger, queue::RunMode::Trigger)
+        },
+        &input,
+        Some(&definition),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let finish = |retain| {
+        sqlx::query(
+        "UPDATE runs SET status = 'succeeded', finished_at = now(),
+         data_policy = CASE WHEN $3 THEN 'full'::execution_data_policy ELSE 'none'::execution_data_policy END
+         WHERE tenant_id = $1 AND id = $2",
+    ).bind(TENANT).bind(run).bind(retain)
+    };
+    finish(false).execute(&pool).await.unwrap();
+    assert!(matches!(
+        prepare(&pool, caller, draft(), Action::Retained(run)).await,
+        Err(Error::NotFound(_))
+    ));
+    finish(true).execute(&pool).await.unwrap();
+    let unauthorized = Caller {
+        can_read_runs: false,
+        ..caller
+    };
+    assert!(matches!(
+        prepare(&pool, unauthorized, draft(), Action::Retained(run)).await,
+        Err(Error::Permission(_))
+    ));
+    let other_flow = save(&pool, &definition).await;
+    assert!(matches!(
+        prepare(
             &pool,
-            TENANT,
-            flow,
-            queue::Start {
-                node: Some("event"),
-                ..queue::Start::new(trigger, queue::RunMode::Trigger)
+            caller,
+            Draft {
+                flow: other_flow,
+                ..draft()
             },
-            &input,
-            Some(&definition),
+            Action::Retained(run)
         )
+        .await,
+        Err(Error::NotFound(_))
+    ));
+    let sample = prepare(&pool, caller, draft(), Action::Retained(run))
         .await
         .unwrap()
-        .unwrap();
-        let finish = |retain| {
-            sqlx::query(
-            "UPDATE runs SET status = 'succeeded', finished_at = now(),
-             data_policy = CASE WHEN $3 THEN 'full'::execution_data_policy ELSE 'none'::execution_data_policy END
-             WHERE tenant_id = $1 AND id = $2",
-        ).bind(TENANT).bind(run).bind(retain)
-        };
-        finish(false).execute(&pool).await.unwrap();
-        assert!(matches!(
-            prepare(&pool, caller, draft(), Action::Retained(run)).await,
-            Err(Error::NotFound(_))
-        ));
-        finish(true).execute(&pool).await.unwrap();
-        let unauthorized = Caller {
-            can_read_runs: false,
-            ..caller
-        };
-        assert!(matches!(
-            prepare(&pool, unauthorized, draft(), Action::Retained(run)).await,
-            Err(Error::Permission(_))
-        ));
-        let other_flow = save(&pool, &definition).await;
-        assert!(matches!(
-            prepare(
-                &pool,
-                caller,
-                Draft {
-                    flow: other_flow,
-                    ..draft()
-                },
-                Action::Retained(run)
-            )
-            .await,
-            Err(Error::NotFound(_))
-        ));
-        let sample = prepare(&pool, caller, draft(), Action::Retained(run))
+        .sample;
+    assert!(matches!(
+        get(&pool, unauthorized, sample.id).await,
+        Err(Error::Permission(_))
+    ));
+    assert_eq!(
+        load(&pool, caller, draft(), "target", sample.id)
             .await
             .unwrap()
-            .sample;
-        assert!(matches!(
-            get(&pool, unauthorized, sample.id).await,
-            Err(Error::Permission(_))
-        ));
-        assert_eq!(
-            load(&pool, caller, draft(), "target", sample.id)
-                .await
-                .unwrap()
-                .input,
-            input
-        );
-        assert!(
-            wormation_db::runs::delete(&pool, TENANT, run)
-                .await
-                .unwrap()
-        );
-        assert!(matches!(
-            get(&pool, caller, sample.id).await,
-            Err(Error::NotFound(_))
-        ));
-    }
+            .input,
+        input
+    );
+    assert!(
+        wormation_db::runs::delete(&pool, TENANT, run)
+            .await
+            .unwrap()
+    );
+    assert!(matches!(
+        get(&pool, caller, sample.id).await,
+        Err(Error::NotFound(_))
+    ));
 }
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]

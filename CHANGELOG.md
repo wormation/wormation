@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Removed
+
+- **Breaking:** Removed the built-in **Strava Activity Trigger**
+  (`trigger.stravaActivity`). Flows that use it no longer receive events and cannot
+  run, be saved or be published until the node is replaced. **Plugins → Native
+  integrations** and `wormation-server node-versions --retirement` list them. Install the
+  [Strava plugin](https://github.com/wormation/plugin-strava), approve
+  `callback-trigger`, add its trigger to the draft with the same settings, then test
+  and publish. Existing callbacks and linked athletes keep working. Drain Strava runs
+  and upgrade all servers and workers together.
+
 ### Added
 
 - Oracle Database preview: browse schemas, run parameterized SQL and PL/SQL,
@@ -46,7 +57,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - **Save** in the table row form keeps the form open and asks before discarding
   unsaved changes. Fields can be filled in right away; **Clear** replaces the
   **Empty** checkbox.
-- Existing Strava callbacks, `WORMATION_STRAVA_APPS_FILE` and `strava-athlete` also
+- Existing Strava callbacks, `WORMATION_STRAVA_APPS_FILE` and `strava-athlete` now
   serve the Strava plugin. Linked athletes are kept. During the update, servers on
   the previous version answer Strava notifications with an error and Strava sends
   them again, up to three attempts in total. Update all servers promptly.

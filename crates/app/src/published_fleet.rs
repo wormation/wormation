@@ -425,7 +425,6 @@ fn entry(
                 | event::RABBITMQ
                 | event::SSE
                 | wormation_triggers::github::KIND
-                | wormation_triggers::strava::KIND
         ) || callbacks.contains(kind);
         if scheduled || matches!(kind, MANUAL | ERROR | subflow::KIND) {
             let registration = registrations.get(&node.id);

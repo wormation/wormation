@@ -23,7 +23,7 @@ async fn retired_actions_have_migration_recipes_but_no_executors() {
         .iter()
         .map(|r| r.target.split('.').nth(1).unwrap())
         .collect();
-    let kinds: BTreeSet<_> = RELEASES.iter().map(|r| r.native).collect();
+    let kinds: BTreeSet<_> = inventory::retired().map(|(kind, _)| kind).collect();
     assert!(
         registry
             .capabilities()
@@ -40,7 +40,7 @@ async fn retired_actions_have_migration_recipes_but_no_executors() {
             keys.push(format!("{kind}@{version}"));
         }
     }
-    assert_eq!((packages.len(), kinds.len(), keys.len()), (19, 21, 22));
+    assert_eq!((packages.len(), kinds.len(), keys.len()), (19, 22, 23));
     validate(&keys).unwrap();
     for bad in [
         "integration.discord",
@@ -78,6 +78,7 @@ async fn explicit_behaviors_and_artifact_pins_never_coalesce(pool: PgPool) {
         {"id":"v1","type":"integration.discord","behaviorVersion":1},
         {"id":"v2","type":"integration.discord","behaviorVersion":2},
         {"id":"future","type":"integration.discord","behaviorVersion":3},
+        {"id":"strava","type":"trigger.stravaActivity"},
         {"id":"pin","type":RELEASES[0].target}
     ]});
     sqlx::query("WITH u AS (INSERT INTO users(tenant_id,email,password_hash) VALUES($1,'version@example.org','unused') RETURNING id)
@@ -97,6 +98,7 @@ async fn explicit_behaviors_and_artifact_pins_never_coalesce(pool: PgPool) {
             ("blocked", Some(1), false),
             ("blocked", Some(2), false),
             ("incomplete", Some(3), false),
+            ("blocked", Some(1), true),
             ("artifact", None, false)
         ]
     );

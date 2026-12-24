@@ -614,10 +614,7 @@ async fn a_source_from_a_newer_release_does_not_block_other_triggers(pool: PgPoo
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]
 async fn strava_links_move_to_callback_accounts_with_their_age(pool: PgPool) {
-    use wormation_db::{
-        DEFAULT_TENANT_ID as TENANT, MIGRATOR,
-        triggers::{callback_ingress, strava_ingress},
-    };
+    use wormation_db::{DEFAULT_TENANT_ID as TENANT, MIGRATOR, triggers::callback_ingress};
     MIGRATOR.run_to(20261223190000, &pool).await.unwrap();
     sqlx::query(
         "INSERT INTO strava_athletes (tenant_id, application_id, athlete_id, linked_at)
@@ -628,7 +625,12 @@ async fn strava_links_move_to_callback_accounts_with_their_age(pool: PgPool) {
     .await
     .unwrap();
     MIGRATOR.run(&pool).await.unwrap();
-    let app = strava_ingress::app(TENANT, "111");
+    let app = callback_ingress::App {
+        tenant: TENANT,
+        package: "strava",
+        kind: "strava.activity",
+        app: "111",
+    };
     // A deauthorization from second 2000 is newer than the first link only.
     for (account, removed) in [("222", true), ("333", false)] {
         assert_eq!(

@@ -1,12 +1,10 @@
 use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::{PgExecutor, Postgres, Transaction, types::Json};
 use wormation_engine::FlowDefinition;
-use wormation_triggers::{
-    Kind, Missed, Registration, ResponseMode, Webhook, callback, github, strava,
-};
+use wormation_triggers::{Kind, Missed, Registration, ResponseMode, Webhook, callback, github};
 
 use crate::{
     DbError, PgPool, Result, Uuid, event_triggers::Outcome, maintenance, queue,
@@ -14,7 +12,6 @@ use crate::{
 };
 
 pub mod callback_ingress;
-pub mod strava_ingress;
 
 pub async fn replace(
     tx: &mut Transaction<'_, Postgres>,
@@ -44,7 +41,7 @@ pub async fn replace(
     } else {
         registrations
     };
-    let rows: Vec<(String, Json<Kind>)> = sqlx::query_as(
+    let rows: Vec<(String, Json<Value>)> = sqlx::query_as(
         "SELECT node_id, config FROM trigger_registrations
          WHERE tenant_id = $1 AND flow_id = $2",
     )
@@ -54,7 +51,10 @@ pub async fn replace(
     .await?;
     let previous: BTreeMap<_, _> = rows
         .into_iter()
-        .map(|(node_id, Json(config))| (node_id, config))
+        // A removed trigger kind must not block publishing its replacement.
+        .filter_map(|(node_id, Json(config))| {
+            Some((node_id, serde_json::from_value::<Kind>(config).ok()?))
+        })
         .collect();
     let unchanged: Vec<_> = registrations
         .iter()
@@ -86,10 +86,6 @@ pub async fn replace(
         let (kind, key, next) = match &registration.kind {
             Kind::Webhook(webhook) => ("webhook", webhook.path.as_str(), None),
             Kind::GitHubIssues(issues) => (github::REGISTRATION, issues.path.as_str(), None),
-            Kind::StravaActivity(activity) => {
-                route_key = activity.route_key();
-                (strava::REGISTRATION, route_key.as_str(), None)
-            }
             Kind::Callback(trigger) => {
                 let Some((package, kind)) = callback::identity(&trigger.node) else {
                     return Err(DbError::Sqlx(sqlx::Error::Protocol(
@@ -527,11 +523,7 @@ pub async fn lookup_ingress(
                 generation,
                 config,
             })),
-            Kind::Cron(_)
-            | Kind::Poll(_)
-            | Kind::Stream(_)
-            | Kind::StravaActivity(_)
-            | Kind::Callback(_) => None,
+            Kind::Cron(_) | Kind::Poll(_) | Kind::Stream(_) | Kind::Callback(_) => None,
         },
     ))
 }

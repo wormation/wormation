@@ -1,7 +1,6 @@
 use serde_json::Value;
 use tokio::{net::TcpListener, task::JoinHandle};
 use wormation_db::{DEFAULT_TENANT_ID, flows, versions};
-use wormation_triggers::strava::REGISTRATION;
 
 use super::*;
 
@@ -26,40 +25,17 @@ async fn replica(pool: &PgPool, subscription_id: Option<i64>) -> (String, JoinHa
     (base, server)
 }
 
-async fn save(pool: &PgPool, name: &str, athlete: &str, aspects: &str) -> flows::FlowRow {
-    let definition = serde_json::from_value(json!({"nodes":[
-        {"id":"activity","type":"trigger.stravaActivity","config":{
-            "applicationId":"111","athleteId":athlete,"aspects":aspects
-        }}
-    ]}))
-    .unwrap();
-    let registrations = wormation_triggers::registrations(&definition).unwrap();
-    flows::save(
-        pool,
-        DEFAULT_TENANT_ID,
-        flows::Save {
-            id: None,
-            name,
-            definition: &definition,
-            enabled: true,
-            settings: None,
-            credentials: &[],
-            registrations: &registrations,
-        },
-    )
-    .await
-    .unwrap()
-    .unwrap()
-}
-
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
 async fn one_strava_callback_routes_only_linked_athletes_and_deduplicates_between_replicas(
     pool: PgPool,
 ) {
-    let first = save(&pool, "All activities", "222", "create,update,delete").await;
-    let second = save(&pool, "Each new activity", "222", "create").await;
-    let unknown = save(&pool, "Unlinked athlete", "333", "create,update,delete").await;
+    install(&pool, "strava", NODE).await;
+    let config = |athlete: &str, aspects: &str| json!({"applicationId":"111","athleteId":athlete,"aspects":aspects});
+    let all = "create,update,delete";
+    let first = save_plugin(&pool, "All activities", NODE, config("222", all)).await;
+    let second = save_plugin(&pool, "Each new activity", NODE, config("222", "create")).await;
+    let unknown = save_plugin(&pool, "Unlinked athlete", NODE, config("333", all)).await;
     callback_ingress::link(&pool, route("111"), "222")
         .await
         .unwrap();
@@ -146,7 +122,7 @@ async fn one_strava_callback_routes_only_linked_athletes_and_deduplicates_betwee
         "SELECT flow_id, trigger_node, input FROM runs WHERE tenant_id = $1 AND trigger = $2",
     )
     .bind(DEFAULT_TENANT_ID)
-    .bind(REGISTRATION)
+    .bind(callback::REGISTRATION)
     .fetch_all(&pool)
     .await
     .unwrap();
@@ -157,12 +133,7 @@ async fn one_strava_callback_routes_only_linked_athletes_and_deduplicates_betwee
             .map(|(_, node, input)| {
                 assert_eq!(node, "activity");
                 assert_eq!(input["verified"], false);
-                wormation_triggers::sample::validate_example(
-                    wormation_triggers::strava::KIND,
-                    &serde_json::Value::Null,
-                    input,
-                )
-                .unwrap();
+                wormation_triggers::sample::check_fields(&declaration().contract(), input).unwrap();
                 assert_eq!(input["event"]["owner_id"], 222);
                 (
                     input["event"]["aspect_type"].as_str().unwrap(),
@@ -325,7 +296,17 @@ async fn plugin_flows_share_the_existing_strava_callback(pool: PgPool) {
     let other_node = "tenantpkg.other.strava.activity@0.1.0:fixture";
     install(&pool, "other", other_node).await;
     let config = json!({"applicationId":"111","athleteId":"222"});
-    let native = save(&pool, "Native", "222", "create,update,delete").await;
+    // Left by a flow that still uses the removed built-in trigger.
+    let legacy = save_plugin(&pool, "Legacy", NODE, config.clone()).await;
+    sqlx::query(
+        "UPDATE trigger_registrations SET kind = 'strava_activity', key = '111:222',
+            config = '{\"kind\":\"strava_activity\",\"application_id\":111,\"athlete_id\":222,\"aspects\":[\"create\"]}'
+         WHERE flow_id = $1",
+    )
+    .bind(legacy.id)
+    .execute(&pool)
+    .await
+    .unwrap();
     let plugin = save_plugin(&pool, "Plugin", NODE, config.clone()).await;
     let creates = save_plugin(
         &pool,
@@ -409,10 +390,6 @@ async fn plugin_flows_share_the_existing_strava_callback(pool: PgPool) {
         inputs(&pool, plugin.id).await,
         [expected(create.clone()), expected(event("update", 555))]
     );
-    assert_eq!(
-        inputs(&pool, plugin.id).await,
-        inputs(&pool, native.id).await
-    );
     assert_eq!(inputs(&pool, creates.id).await, [expected(create)]);
     assert_eq!(outcome(&pool, creates.id).await.as_deref(), Some("ignored"));
     let saved = wormation_db::triggers::list(&pool, DEFAULT_TENANT_ID, plugin.id)
@@ -421,7 +398,7 @@ async fn plugin_flows_share_the_existing_strava_callback(pool: PgPool) {
     assert_eq!(saved[0].kind, callback::REGISTRATION);
     assert!(inputs(&pool, other.id).await.is_empty());
 
-    // Without the grant or with a disabled version, only the native flow runs.
+    // Without the grant or with a disabled version, nothing runs.
     grant(&pool, installation, false).await;
     assert_eq!(send(&a, &event("create", 556)).await, StatusCode::OK);
     assert_eq!(outcome(&pool, plugin.id).await.as_deref(), Some("denied"));
@@ -432,8 +409,29 @@ async fn plugin_flows_share_the_existing_strava_callback(pool: PgPool) {
         .unwrap();
     assert_eq!(send(&a, &event("create", 557)).await, StatusCode::OK);
     assert_eq!(inputs(&pool, plugin.id).await.len(), 2);
-    assert_eq!(inputs(&pool, native.id).await.len(), 4);
     grant(&pool, installation, true).await;
+
+    // The old registration starts nothing, stays listed and can be replaced.
+    assert!(inputs(&pool, legacy.id).await.is_empty());
+    let kind = async || {
+        let saved = wormation_db::triggers::list(&pool, DEFAULT_TENANT_ID, legacy.id).await;
+        saved.unwrap().remove(0).kind
+    };
+    assert_eq!(kind().await, "strava_activity");
+    let node = legacy.definition.0.nodes[0].clone();
+    let registration = wormation_triggers::Registration {
+        kind: wormation_triggers::Kind::Callback(
+            declaration().resolve(NODE, &node.config).unwrap(),
+        ),
+        node_id: node.id,
+    };
+    versions::set_active(&pool, &legacy, None, true, &[registration])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(kind().await, callback::REGISTRATION);
+    assert_eq!(send(&a, &event("create", 558)).await, StatusCode::OK);
+    assert_eq!(inputs(&pool, legacy.id).await.len(), 1);
     replica_a.abort();
     replica_b.abort();
 }
@@ -451,7 +449,6 @@ async fn deauthorization_removes_the_link_without_an_active_flow(pool: PgPool) {
     apps.extend(entries).unwrap();
     let app = apps.authenticate("strava", "111", CALLBACK).unwrap();
     let now = chrono::Utc::now().timestamp();
-    // The generic path alone must handle this once the native node is gone.
     let revoke = async |time: i64| {
         let event = json!({"object_type":"athlete","aspect_type":"update","object_id":222,
             "owner_id":222,"event_time":time,"subscription_id":444,"updates":{"authorized":"false"}});

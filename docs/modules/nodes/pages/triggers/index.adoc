@@ -12,6 +12,5 @@
 * xref:nodes:triggers/rss.adoc[RSS Feed] (`trigger.rss`)
 * xref:nodes:triggers/sse.adoc[SSE Trigger] (`trigger.sse`)
 * xref:nodes:triggers/start.adoc[Start] (`trigger.start`)
-* xref:nodes:triggers/strava-activity.adoc[Strava Activity Trigger] (`trigger.stravaActivity`)
 * xref:nodes:triggers/subflow.adoc[Sub-flow] (`trigger.subflow`)
 * xref:nodes:triggers/webhook.adoc[Webhook] (`trigger.webhook`)

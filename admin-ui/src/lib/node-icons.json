@@ -491,11 +491,6 @@
   },
   {
     "category": "Triggers",
-    "icon": "bike",
-    "kind": "trigger.stravaActivity"
-  },
-  {
-    "category": "Triggers",
     "icon": "log-in",
     "kind": "trigger.subflow"
   },

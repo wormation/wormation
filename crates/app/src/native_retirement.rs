@@ -1,10 +1,6 @@
 //! Read-only inventory. The CLI holds one snapshot across all pages and tenants.
 //! Interactive pages are advisory and can never authorize a cutover.
-use crate::{
-    Error, Result,
-    packages::Artifact,
-    plugin_replacement::{RELEASES, replacement},
-};
+use crate::{Error, Result, packages::Artifact, plugin_replacement::RELEASES};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
@@ -56,17 +52,34 @@ struct Document {
     digest: Option<String>,
 }
 
+/// Removed nodes without a guided replacement, with their plugin.
+const MANUAL: &[(&str, &str)] = &[("trigger.stravaActivity", "strava")];
+
+/// Removed built-in kinds with the package that replaces them.
+pub fn retired() -> impl Iterator<Item = (&'static str, &'static str)> {
+    RELEASES
+        .iter()
+        .map(|release| {
+            let package = release.target.split('.').nth(1).expect("tenant package");
+            (release.native, package)
+        })
+        .chain(MANUAL.iter().copied())
+}
+
+pub fn is_retired(kind: &str) -> bool {
+    retired().any(|(retired, _)| retired == kind)
+}
+
 /// Historical identities remain inspectable after their executors are removed.
 pub fn candidate(kind: &str, version: u32) -> bool {
-    replacement(kind).is_some() && (version == 1 || (kind == "integration.discord" && version == 2))
+    is_retired(kind) && (version == 1 || (kind == "integration.discord" && version == 2))
 }
 
 /// Prevent a directory component from taking over a retired built-in identity.
 pub fn reserve_retired(registry: &mut Registry) {
-    for release in RELEASES {
-        registry.disable(release.native, format!(
-            "Native `{}` was removed. Install the {} plugin and replace the node in a draft before publishing.",
-            release.native, release.target.split('.').nth(1).expect("tenant package")
+    for (kind, package) in retired() {
+        registry.disable(kind, format!(
+            "Native `{kind}` was removed. Install the {package} plugin and replace the node in a draft before publishing."
         ));
     }
 }
@@ -105,7 +118,7 @@ impl Document {
 
     fn inspect(&self, registry: &Registry, member: Option<Uuid>, node: &Node) -> Option<Reference> {
         let version = node.behavior_version.unwrap_or(1);
-        let native = replacement(&node.kind).is_some();
+        let native = is_retired(&node.kind);
         let pin = node.kind.starts_with("tenantpkg.");
         if !native
             && !pin
@@ -134,6 +147,9 @@ impl Document {
                 row.status = "blocked";
                 row.editable = matches!(self.source.as_str(), "draft" | "package-draft");
                 row.action = match self.source.as_str() {
+                    "draft" if MANUAL.iter().any(|(kind, _)| *kind == node.kind) => {
+                        "Add the plugin's node to the draft, copy the settings and reconnect it, then test and publish."
+                    }
                     "draft" => {
                         "Preview replacement in the saved draft, test, then publish separately."
                     }

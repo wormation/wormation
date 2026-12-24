@@ -60,7 +60,6 @@ pub fn register(registry: &mut Registry, options: &BuiltinOptions) {
         .register_version(2, Arc::new(triggers::Webhook(2)))
         .expect("Webhook v2");
     registry.register(Arc::new(triggers::GitHubIssues));
-    registry.register(Arc::new(triggers::StravaActivity));
     registry.register(Arc::new(triggers::Cron));
     registry.register(Arc::new(triggers::ErrorTrigger));
     registry.register(Arc::new(triggers::Respond));

@@ -165,7 +165,6 @@ fn trigger_config(kind: &str) -> Value {
         triggers::github::KIND => {
             json!({"path":"issues","repositories":"example/project","actions":"opened"})
         }
-        triggers::strava::KIND => json!({"applicationId":"1","athleteId":"1"}),
         event::RSS => json!({"url":"https://example.org/news"}),
         event::FILE => json!({"directory":"incoming"}),
         event::IMAP => json!({"credential":Uuid::new_v4(),"mailbox":"INBOX"}),
@@ -446,7 +445,7 @@ async fn every_trigger_delivers_its_event_to_the_next_node_and_debug_pages(pool:
         }
         checked.insert(descriptor.kind);
     }
-    assert_eq!(checked.len(), 15);
+    assert_eq!(checked.len(), 14);
 }
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]

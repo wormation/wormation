@@ -442,7 +442,7 @@ pub async fn review(
         .definition
         .nodes
         .iter()
-        .any(|n| replacement(&n.kind).is_some())
+        .any(|n| crate::native_retirement::is_retired(&n.kind))
     {
         preview.blockers.push(
             "This draft has multiple removed actions. Replace them together on the canvas before saving.".into(),

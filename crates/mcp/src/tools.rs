@@ -3384,7 +3384,6 @@ impl Mcp {
                 } else if matches!(
                     r.kind.as_str(),
                     wormation_triggers::github::REGISTRATION
-                        | wormation_triggers::strava::REGISTRATION
                         | wormation_triggers::callback::REGISTRATION
                 ) {
                     Some(json!({"node_id": r.node_id, "kind": r.kind, "health": r.delivery}))

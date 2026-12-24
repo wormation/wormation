@@ -2,9 +2,7 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use wormation_expr::{render, render_string};
-use wormation_triggers::{
-    CRON, ERROR, WEBHOOK, WEBHOOK_CREDENTIAL_TYPES, WebhookResponse, github, strava,
-};
+use wormation_triggers::{CRON, ERROR, WEBHOOK, WEBHOOK_CREDENTIAL_TYPES, WebhookResponse, github};
 
 use super::descriptor;
 use crate::util::{KeyValue, config, schema};
@@ -14,46 +12,9 @@ use crate::{
 
 pub struct Webhook(pub u32);
 pub struct GitHubIssues;
-pub struct StravaActivity;
 pub struct Cron;
 pub struct ErrorTrigger;
 pub struct Respond;
-
-#[async_trait]
-impl Node for StravaActivity {
-    fn descriptor(&self) -> NodeDescriptor {
-        NodeDescriptor {
-            inputs: vec![],
-            trigger: true,
-            ..descriptor(
-                strava::KIND,
-                "Strava Activity Trigger",
-                "Triggers",
-                "Start a flow on a Strava activity notification for a connected athlete.",
-                "bike",
-                schema::form(vec![
-                    schema::field("applicationId", "Strava application ID", "string"),
-                    schema::field("athleteId", "Connected athlete ID", "string"),
-                    schema::with(
-                        schema::field("aspects", "Activity changes (comma-separated)", "string"),
-                        "default",
-                        json!("create,update,delete"),
-                    ),
-                ]),
-            )
-        }
-    }
-
-    fn check_config(&self, config: &Value) -> Result<(), String> {
-        strava::Activity::parse(config)
-            .map(drop)
-            .map_err(|error| error.to_string())
-    }
-
-    async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
-        Ok(NodeResult::main(ctx.take_main()))
-    }
-}
 
 #[async_trait]
 impl Node for GitHubIssues {

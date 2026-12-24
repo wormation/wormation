@@ -14,12 +14,9 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use wormation_db::{
     PgPool, Uuid,
-    triggers::{
-        callback_ingress::{self, App as Route},
-        strava_ingress,
-    },
+    triggers::callback_ingress::{self, App as Route},
 };
-use wormation_triggers::{callback, strava::Delivery};
+use wormation_triggers::callback;
 use zeroize::Zeroizing;
 
 #[cfg(test)]
@@ -341,17 +338,9 @@ async fn deliver(
     }
 }
 
-/// Both parts deduplicate, so the sender can repeat a half-finished delivery.
 async fn record(pool: &PgPool, app: &App, event: &Value) -> wormation_db::Result<()> {
     let Some(subscription) = &app.subscription else {
         return Ok(());
     };
-    if app.strava()
-        && let Ok(native) = serde_json::from_value::<Delivery>(event.clone())
-        && native.subscription_id.to_string() == *subscription
-        && let Ok(application) = app.id.parse()
-    {
-        strava_ingress::deliver(pool, app.tenant, application, &native).await?;
-    }
     callback_ingress::deliver(pool, app.route(), &app.value, subscription, event).await
 }

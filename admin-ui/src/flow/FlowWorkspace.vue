@@ -357,12 +357,15 @@ const selectedTriggerPanel = computed(() => {
   if (!kind || stash.value) return undefined
   if (eventTriggerKinds.has(kind)) return 'poll'
   if (kind === 'trigger.githubIssues') return kind
-  if (kind === 'trigger.stravaActivity' || isCallbackTrigger(typeOf(selectedId.value))) return 'callback'
+  if (isCallbackTrigger(typeOf(selectedId.value))) return 'callback'
   if (!readonly.value && (kind === 'trigger.webhook' || kind === 'trigger.cron')) return kind
   return undefined
 })
 const typeOf = (nodeId: string | null | undefined) =>
   store.resolve(nodes.value.find((n) => n.id === nodeId)?.data)
+/** Only removed service actions have a reviewed draft replacement. */
+const guidedReplacement = (type: string) =>
+  type.startsWith('integration.') && store.retiredIntegrations.includes(type)
 const triggerIds = computed(() => nodes.value
   .filter((node) => node.data && store.typeMap.get(node.data.type)?.trigger)
   .map((node) => node.id))
@@ -4116,10 +4119,10 @@ async function copyLocal() {
           v-if="store.retiredIntegrations.includes(selected.data.type)"
           class="text-xs text-destructive"
         >
-          {{ selected.data.type }} was removed. Replace it with the Marketplace plugin in an editable draft.
+          {{ selected.data.type }} was removed. Replace it with the {{ guidedReplacement(selected.data.type) ? 'Marketplace plugin' : 'plugin’s node' }} in an editable draft.
         </p>
         <PluginReplacement
-          v-if="!readonly && (store.retiredIntegrations.includes(selected.data.type) || store.resolve(selected.data)?.replacement)"
+          v-if="!readonly && (guidedReplacement(selected.data.type) || store.resolve(selected.data)?.replacement)"
           :flow-id="props.id"
           :node-id="selected.id"
           :draft-version="draftVersion"

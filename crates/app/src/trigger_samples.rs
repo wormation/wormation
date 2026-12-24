@@ -190,7 +190,6 @@ pub async fn prepare(
             caller.read_runs()?;
             let trigger = match node.kind.as_str() {
                 wormation_triggers::github::KIND => "github_issues",
-                wormation_triggers::strava::KIND => "strava_activity",
                 _ if callback.is_some() => wormation_triggers::callback::REGISTRATION,
                 _ => {
                     return Err(Error::Invalid(

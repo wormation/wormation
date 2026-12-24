@@ -662,15 +662,6 @@ export default {
       ],
     },
     {
-      title: 'Start a flow on a Strava activity',
-      id: 'strava-activity',
-      steps: [
-        'Ask your administrator to configure the shared Strava callback and link the athlete.',
-        'In Strava Activity Trigger, enter the application and athlete IDs and choose which activity changes to accept. Publish and activate the flow, then check Published trigger health.',
-        'Use the notification as a hint. For current activity data, read Strava with the authorized athlete’s credential and verify the returned IDs. A deleted activity or revoked connection might not be readable.',
-      ],
-    },
-    {
       title: 'Start a flow on a GitHub issue',
       id: 'github-issues-trigger',
       steps: [

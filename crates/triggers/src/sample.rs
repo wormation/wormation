@@ -3,7 +3,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::{CONVERSATION, CRON, Cron, ERROR, MANUAL, WEBHOOK, event, github, strava, subflow};
+use crate::{CONVERSATION, CRON, Cron, ERROR, MANUAL, WEBHOOK, event, github, subflow};
 
 pub const MAX_BYTES: usize = 256 * 1024;
 pub const CONVERSATION_PREFIX: &str = "editor-test-";
@@ -178,22 +178,6 @@ pub fn contract(kind: &str) -> Option<Contract> {
             Some(Capture::Retained),
             "",
         ),
-        strava::KIND => (
-            vec![
-                field("verified", Boolean),
-                field("applicationId", Integer),
-                field("event", Object),
-                field("event.object_type", String),
-                field("event.object_id", Integer),
-                field("event.aspect_type", String),
-                field("event.owner_id", Integer),
-                field("event.subscription_id", Integer),
-                field("event.event_time", Integer),
-                field("event.updates", Object),
-            ],
-            Some(Capture::Retained),
-            "This is an activity notification. Fetch activity details separately.",
-        ),
         event::FILE => (
             vec![
                 field("name", String),
@@ -362,11 +346,6 @@ pub fn example_in_zone(
             "issue":{"number":42,"title":"Example issue","state":"open","html_url":"https://github.com/example/project/issues/42"},
             "sender":{"login":"example-user"},
         }),
-        strava::KIND => json!({
-            "verified":false,"applicationId":1,
-            "event":{"object_type":"activity","object_id":42,"aspect_type":"create","owner_id":1,
-                     "subscription_id":1,"event_time":now.timestamp(),"updates":{}},
-        }),
         _ => return Err("this trigger does not provide samples".into()),
     };
     Ok(sample)
@@ -446,7 +425,6 @@ mod tests {
             WEBHOOK,
             event::RSS,
             github::KIND,
-            strava::KIND,
             event::FILE,
             event::IMAP,
             event::KAFKA,

@@ -14,7 +14,6 @@ pub mod github;
 pub mod input;
 pub mod package;
 pub mod sample;
-pub mod strava;
 pub mod subflow;
 
 pub const MANUAL: &str = "trigger.start";
@@ -51,8 +50,6 @@ pub enum Error {
     Event(&'static str),
     #[error("GitHub Issues trigger: {0}")]
     GitHub(&'static str),
-    #[error("Strava Activity trigger: {0}")]
-    Strava(&'static str),
     #[error("callback trigger: {0}")]
     Callback(String),
     #[error("trigger `{node}`: {error}")]
@@ -285,7 +282,6 @@ pub enum Kind {
     Webhook(Webhook),
     #[serde(rename = "github_issues")]
     GitHubIssues(github::Issues),
-    StravaActivity(strava::Activity),
     /// Declared by an installed plugin and served by the shared callback route.
     Callback(callback::Trigger),
     Cron(Cron),
@@ -318,12 +314,6 @@ pub fn registrations(definition: &FlowDefinition) -> Result<Vec<Registration>, E
                     continue;
                 }
                 github::Issues::parse(&node.config).map(Kind::GitHubIssues)
-            }
-            strava::KIND => {
-                if node.disabled {
-                    continue;
-                }
-                strava::Activity::parse(&node.config).map(Kind::StravaActivity)
             }
             CRON => Cron::parse(&node.config).map(Kind::Cron),
             event::RSS

@@ -29,7 +29,7 @@ including lists that mix objects and scalars. Their v1 versions drop a mixed lis
 * *Paste example* previews the shape of your JSON as you edit it. *Use example* validates and selects it. *Generate example* uses the trigger's contract, including the draft input schema for Sub-flow or the next occurrence for Schedule.
 * *Capture one request* accepts one valid Webhook request on a temporary URL, with the draft's method and authentication checks and the same header exclusions as production.
 * RSS fetches the latest feed entry. File and IMAP return metadata only. Kafka reads the configured partition without committing an offset. MQTT listens on a separate clean session and requires a concrete, non-shared topic and a stable string `payload.id`. RabbitMQ reads one message and returns it to the queue, which marks it as redelivered and can change its position. SSE opens a separate connection and takes the first matching event.
-* GitHub Issues and Strava can use a retained event from the same flow and trigger. If just the trigger output remains, inspect it in the mapper or use the recorded output in Executions.
+* GitHub Issues and plugin triggers can use a retained event from the same flow and trigger. If just the trigger output remains, inspect it in the mapper or use the recorded output in Executions.
 
 Samples do not run the workflow or change production trigger state. The mapper shows the sample's source and time and reveals extra keys, such as a Webhook body field or a Kafka JSON payload field.
 To execute with the selected sample, open a downstream node and choose *Load input*. It runs upstream steps, which can have side effects, and stops before the node. Use *Test this node* after a successful load to reuse compatible input.
@@ -132,55 +132,19 @@ With `{}` or `null` as manual input, *Execute* uses the current instant
 for both times and leaves the published schedule unchanged. Supply your own
 event to replay it unchanged. *Generate example* previews the next occurrence.
 
-== Strava Activity Trigger
+[#_strava_activity_trigger]
+== Strava
 
-Strava allows a single subscription per API application. An instance administrator
-creates that subscription, then any number of published flows in the configured
-tenant can use it. Deactivating one flow does not change the Strava subscription
-or other flows.
+Wormation no longer includes *Strava Activity Trigger*. Install the
+https://github.com/wormation/plugin-strava[Strava plugin], which has the same settings and
+output, and follow <<plugin-callbacks>>. To convert a flow that uses the old node
+(`trigger.stravaActivity`), add the plugin's trigger to the draft, copy the settings, connect
+it to the same nodes, delete the old node, then test and publish.
 
-. Configure the API server with a private JSON file at
-  `WORMATION_STRAVA_APPS_FILE`. The file contains an array of app entries:
-+
-[source,json]
-----
-[
-  {
-    "applicationId": 12345,
-    "tenantId": "00000000-0000-0000-0000-000000000001",
-    "callbackToken": "<random URL-safe token of 32–128 characters>",
-    "verifyToken": "<different random token of 16–128 bytes>",
-    "subscriptionId": null
-  }
-]
-----
-. Register `https://your-wormation-host/strava/push/12345/<callbackToken>`
-  with the https://developers.strava.com/docs/webhooks/[Strava subscriptions API].
-  Supply the same `verifyToken` when registering. Wormation verifies the GET
-  challenge and echoes `hub.challenge`. Set the returned `subscriptionId` in
-  the file and reload all server replicas to start accepting events. If using a
-  reverse proxy, forward this path to the API server and keep the path and query
-  out of access logs. For containers, mount the JSON file into the API server
-  and set the environment variable to its container path.
-. Once the athlete has authorized the application, allow their ID with
-  `wormation-server strava-athlete --application-id 12345 --athlete-id 222 link`.
-  Use the same command with `unlink` to stop accepting new events.
-. Add *Strava Activity Trigger*, enter the app and athlete IDs, and select
-  aspects using a comma-separated list of `create`, `update`, and `delete`.
-  Publish and activate the flow. Its Parameters panel shows delivery health.
-
-The trigger emits `{verified: false, applicationId, event}`. Wormation checks
-the callback token, configured subscription ID, and athlete allowlist, and
-deduplicates equivalent notifications for 24 hours. Strava does not sign the
-POST body: the claimed athlete ID, activity ID, event time, aspect, and updates
-are hints. For current activity data, use an *HTTP Request* node with an
-origin-bound OAuth 2 Authorization Code credential from the same authorized
-athlete and read `GET https://www.strava.com/api/v3/activities/\{id}`. Use
-`activity:read` (or `activity:read_all` if the workflow needs private activities)
-and verify the returned athlete and activity IDs before acting on the data.
-Handle a missing activity or revoked grant without assuming that a deletion
-hint can still be fetched. Athlete deauthorization hints remove the link and
-do not start an activity run.
+Existing Strava callbacks and linked athletes keep working. The `/strava/push/` address,
+`WORMATION_STRAVA_APPS_FILE` and the `strava-athlete` command serve the plugin. For new
+applications use `WORMATION_CALLBACK_APPS_FILE` and `callback-account`. Configure each
+application in only one of the two files.
 
 [#plugin-callbacks]
 == Callback triggers from plugins
@@ -217,11 +181,6 @@ runs. No plugin code runs before that.
   `wormation-server callback-account --package strava --app 12345 --account 222 link`.
   Use `unlink` to stop accepting its events.
 . Add the trigger node, enter the IDs, then publish and activate the flow.
-
-An existing Strava callback needs no changes. The `/strava/push/` address,
-`WORMATION_STRAVA_APPS_FILE` and the `strava-athlete` command serve the plugin
-and the built-in node at the same time, with the same linked athletes. Configure
-each application in only one of the two files.
 
 The run input is `{verified: false, applicationId, event}`. Repeated events are
 ignored for 24 hours. The body is limited to 16 KiB. *Blocked* in trigger health

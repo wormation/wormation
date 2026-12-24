@@ -601,7 +601,7 @@ mod tests {
             .iter()
             .filter(|node| node.trigger)
             .collect::<Vec<_>>();
-        assert_eq!(triggers.len(), 15);
+        assert_eq!(triggers.len(), 14);
         for node in triggers {
             assert!(
                 node.trigger_input().is_some(),

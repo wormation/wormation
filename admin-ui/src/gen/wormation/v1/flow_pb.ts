@@ -4267,7 +4267,7 @@ export type ListNodeTypesResponse = Message<"wormation.v1.ListNodeTypesResponse"
   types: NodeType[];
 
   /**
-   * Removed service actions with a draft replacement recipe. Never insertable.
+   * Removed built-in nodes that a plugin replaces. Never insertable.
    *
    * @generated from field: repeated string retired_integrations = 2;
    */
