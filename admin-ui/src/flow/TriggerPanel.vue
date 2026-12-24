@@ -7,7 +7,7 @@ import { errorMessage, flowClient } from '@/api/client'
 import { notifyError } from '@/lib/errorNotifications'
 import { Button } from '@/components/ui/button'
 import WebhookProtectionBadge from '@/flow/WebhookProtectionBadge.vue'
-import { webhookAuthentication, webhookAuthenticationChanged, webhookUrl } from '@/flow/webhooks'
+import { webhookAllowlistChanged, webhookAuthentication, webhookAuthenticationChanged, webhookUrl } from '@/flow/webhooks'
 import { EventPollOutcome, EventStreamProblem, EventStreamStatus, type Flow, type GetFlowTriggersResponse } from '@/gen/wormation/v1/flow_pb'
 
 const props = defineProps<{
@@ -36,6 +36,8 @@ const webhook = computed(() => {
 const productionUrl = computed(() => webhook.value ? webhookUrl(webhook.value) : '')
 const authenticationChanged = computed(() => props.kind === 'trigger.webhook' && !!webhook.value
   && webhookAuthenticationChanged(webhook.value, props.config))
+const allowlistChanged = computed(() => props.kind === 'trigger.webhook' && !!webhook.value
+  && webhookAllowlistChanged(webhook.value, props.config))
 const nextFire = computed(() => {
   const time = registration.value?.nextFireAt
   return time ? new Date(time).toLocaleString() : ''
@@ -225,6 +227,12 @@ async function copy(url: string) {
           class="mt-1 text-muted-foreground"
         >
           The draft uses different authentication. It applies after you publish the flow.
+        </p>
+        <p
+          v-if="allowlistChanged"
+          class="mt-1 text-muted-foreground"
+        >
+          The draft allows different IP addresses. The change applies after you publish the flow.
         </p>
       </div>
       <p

@@ -474,6 +474,8 @@ message WebhookEndpoint {
   // Only with credentials:read.
   string credential_id = 13;
   string credential_name = 14;
+  // IP addresses and ranges that may call the endpoint. Empty allows all.
+  repeated string allowed_ips = 15;
 }
 
 enum WebhookSource {
@@ -485,8 +487,9 @@ enum WebhookSource {
 
 enum WebhookProtection {
   WEBHOOK_PROTECTION_UNSPECIFIED = 0;
-  // Anyone who knows the address can start the flow.
+  // Anyone who knows the URL can start the flow.
   WEBHOOK_PROTECTION_OPEN = 1;
+  // Callers need a secret, a signature or an allowed IP address.
   WEBHOOK_PROTECTION_PROTECTED = 2;
   // A secret is required, but no request can currently pass.
   WEBHOOK_PROTECTION_UNAVAILABLE = 3;

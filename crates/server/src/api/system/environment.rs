@@ -75,6 +75,7 @@ const VARIABLES: &[(&str, &[(&str, Exposure)])] = &[
             ("WORMATION_UPDATE_CHECK_ENABLED", Plain),
             ("WORMATION_UPDATE_CHECK_INTERVAL_SECS", Plain),
             ("WORMATION_PUBLISH_ADMIN_ONLY", Plain),
+            ("WORMATION_TRUSTED_PROXIES", Plain),
             ("WORMATION_WEBHOOK_MAX_BODY_BYTES", Plain),
         ],
     ),

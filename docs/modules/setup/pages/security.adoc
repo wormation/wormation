@@ -15,6 +15,8 @@ See xref:setup:team-access.adoc[] for tenant roles, OpenID Connect, and MCP auth
 
 Webhook authentication and legacy per-flow bearer secrets are described in xref:nodes:triggers.adoc[].
 Check xref:nodes:triggers.adoc#webhook-overview[*Flows → Overview → Webhooks*] for URLs that accept requests without authentication.
+A Webhook node can also xref:nodes:triggers.adoc#webhook-ip-allowlist[limit callers by IP address].
+The server ignores `X-Forwarded-For` unless the request comes from a proxy in `WORMATION_TRUSTED_PROXIES`.
 Disable a published flow using the *Active* switch to stop receiving production webhooks.
 
 == Shell Execute

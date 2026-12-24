@@ -46,6 +46,7 @@ services:
       WORMATION_OIDC_PRIVATE_ORIGINS: ${WORMATION_OIDC_PRIVATE_ORIGINS:-}
       WORMATION_OIDC_KEY_FILE: /run/wormation-oidc/key
       WORMATION_PUBLIC_BASE_URL: ${WORMATION_PUBLIC_BASE_URL:-}
+      WORMATION_TRUSTED_PROXIES: ${WORMATION_TRUSTED_PROXIES:-}
     volumes:
       - ${WORMATION_OIDC_KEY_DIRECTORY:-../target/oidc}:/run/wormation-oidc:ro
     restart: unless-stopped

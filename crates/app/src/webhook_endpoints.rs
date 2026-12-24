@@ -23,10 +23,11 @@ const MAX_SEARCH: usize = 200;
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Protection {
-    /// Anyone who knows the address can start the flow.
+    /// Anyone who knows the URL can start the flow.
     Open,
     /// A secret is required, but no request can currently pass.
     Unavailable,
+    /// Callers need a secret, a signature or an allowed IP address.
     Protected,
 }
 
@@ -84,6 +85,8 @@ pub struct Endpoint {
     pub secret_manager: bool,
     pub reason: Option<Reason>,
     pub requests_per_minute: Option<u32>,
+    /// Addresses and ranges that may call the endpoint. Empty allows all.
+    pub allowed_ips: Vec<String>,
     /// Only for callers who can read credentials.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub credential: Option<Credential>,
@@ -253,17 +256,22 @@ fn endpoint(mut row: Registered, slug: &str, access: &Access<'_>) -> Endpoint {
         .take()
         .map(|config| serde_json::from_value::<Kind>(config.0));
     let mut requests_per_minute = None;
+    let mut allowed_ips = Vec::new();
     let mut methods = vec!["POST"];
     let (source, check) = match config {
         None => (
             Source::Legacy,
             Check::new(Protection::Protected, Authentication::Legacy),
         ),
-        Some(Ok(Kind::Webhook(webhook))) => {
+        Some(Ok(Kind::Webhook(webhook) | Kind::RestrictedWebhook(webhook))) => {
             methods = webhook.methods.iter().map(|m| m.as_str()).collect();
+            allowed_ips = webhook.allowed_ips.entries().map(str::to_owned).collect();
             requests_per_minute = webhook.requests_per_minute.filter(|limit| *limit != 0);
             let check = match webhook.auth {
-                AuthMode::None => Check::new(Protection::Open, Authentication::None),
+                AuthMode::None if webhook.allowed_ips.is_empty() => {
+                    Check::new(Protection::Open, Authentication::None)
+                }
+                AuthMode::None => Check::new(Protection::Protected, Authentication::None),
                 AuthMode::Credential => credential_check(&mut row),
             };
             (Source::Webhook, check)
@@ -307,6 +315,7 @@ fn endpoint(mut row: Registered, slug: &str, access: &Access<'_>) -> Endpoint {
         secret_manager: check.secret_manager,
         reason: check.reason,
         requests_per_minute,
+        allowed_ips,
         credential: row
             .credential_id
             .zip(row.credential_name)

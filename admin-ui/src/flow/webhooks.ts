@@ -1,6 +1,5 @@
 import {
   WebhookAuthentication,
-  WebhookProtection,
   WebhookProtectionReason,
   type WebhookEndpoint,
 } from '@/gen/wormation/v1/flow_pb'
@@ -29,10 +28,12 @@ const reasons: Record<WebhookProtectionReason, string> = {
   [WebhookProtectionReason.SECRET_CHECK_FAILED]: 'Last secret check failed',
 }
 
-/** How callers sign in and what is wrong with it, without the credential name. */
+/** What callers need and what is wrong with it, without the credential name. */
 export function webhookAuthentication(endpoint: WebhookEndpoint): string {
+  const restricted = endpoint.allowedIps.length > 0
   return [
-    authentication[endpoint.authentication],
+    restricted && endpoint.authentication === WebhookAuthentication.NONE ? '' : authentication[endpoint.authentication],
+    restricted ? 'IP allowlist' : '',
     endpoint.secretManager ? 'Secret manager' : '',
     reasons[endpoint.reason],
   ].filter(Boolean).join(' · ')
@@ -40,7 +41,17 @@ export function webhookAuthentication(endpoint: WebhookEndpoint): string {
 
 /** Whether publishing the draft would change how callers sign in. */
 export function webhookAuthenticationChanged(endpoint: WebhookEndpoint, draft: Record<string, unknown>): boolean {
-  const open = endpoint.protection === WebhookProtection.OPEN
+  const open = endpoint.authentication === WebhookAuthentication.NONE
   if (open !== (draft.auth !== 'credential')) return true
   return !open && !!endpoint.credentialId && draft.credential !== endpoint.credentialId
+}
+
+function addresses(value: unknown): string {
+  const entries = Array.isArray(value) ? value.map(String) : typeof value === 'string' ? value.split(/[,\n]/) : []
+  return [...new Set(entries.map(entry => entry.trim().toLowerCase()).filter(Boolean))].sort().join()
+}
+
+/** Whether publishing the draft would change which IP addresses may call. */
+export function webhookAllowlistChanged(endpoint: WebhookEndpoint, draft: Record<string, unknown>): boolean {
+  return addresses(endpoint.allowedIps) !== addresses(draft.allowedIps)
 }

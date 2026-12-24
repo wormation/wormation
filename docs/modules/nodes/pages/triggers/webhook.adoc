@@ -25,6 +25,7 @@ Behavior v2 splits a JSON array body into ordered items. Read each order with `$
 |Respond |`responseMode` |select |`"immediately"`; `"immediately"`, `"whenFinished"`, `"respond"`
 |Timeout (seconds) |`timeoutSeconds` |number |`30`
 |Requests per minute (0 = unlimited) |`requestsPerMinute` |number |—
+|Allowed IP addresses |`allowedIps` |text |—
 |===
 
 == Example configuration

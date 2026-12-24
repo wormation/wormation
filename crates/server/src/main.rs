@@ -244,6 +244,8 @@ struct ServeArgs {
     #[arg(long, env = "WORMATION_WEBHOOK_MAX_BODY_BYTES", default_value_t = 10 * 1024 * 1024)]
     webhook_max_body_bytes: usize,
     /// Server-only JSON file mapping tenant IDs and webhook paths to GitHub signing keys.
+    #[arg(long, env = "WORMATION_TRUSTED_PROXIES", default_value = "")]
+    trusted_proxies: wormation_triggers::address::AddressList,
     #[arg(long, env = "WORMATION_GITHUB_WEBHOOK_SECRETS_FILE")]
     github_webhook_secrets_file: Option<PathBuf>,
     #[arg(long, env = "WORMATION_DISCORD_APPLICATION_ID")]
@@ -276,6 +278,8 @@ pub struct AppState {
     pub oidc: Option<Arc<oidc_login::Resolver>>,
     pub public_url: Option<url::Url>,
     pub webhook_max_body_bytes: usize,
+    /// Proxies whose `X-Forwarded-For` header names the caller.
+    pub trusted_proxies: Arc<wormation_triggers::address::AddressList>,
     github_signing_keys: Arc<github_webhooks::SigningKeys>,
     pub editor_trace_detail: bool,
     pub webhook_auth_slots: Arc<tokio::sync::Semaphore>,
@@ -789,6 +793,7 @@ async fn serve_with_registry(
         oidc,
         public_url,
         webhook_max_body_bytes: config.webhook_max_body_bytes,
+        trusted_proxies: Arc::new(config.trusted_proxies),
         github_signing_keys: Arc::new(
             github_webhooks::SigningKeys::load(config.github_webhook_secrets_file.as_deref())
                 .context("loading GitHub webhook signing keys")?,
@@ -973,6 +978,7 @@ async fn serve_with_registry(
 
     let listener = tokio::net::TcpListener::bind(config.listen).await?;
     tracing::info!(addr = %config.listen, "server listening");
+    let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
     let result = axum::serve(listener, app)
         .with_graceful_shutdown(shutdown)
         .await;

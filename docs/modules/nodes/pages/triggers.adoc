@@ -42,6 +42,7 @@ The gRPC flow service and MCP expose the same actions. Preparing or loading a sa
 . Add a *Webhook* node and set a path such as `orders/new`. A path is unique among active webhooks in the tenant.
 . Set the allowed HTTP methods, for example `POST` or `GET, POST`.
 . For a protected webhook, create a *Webhook Bearer*, *Webhook Basic*, or *Webhook Header* credential and select it on the node. The secret field can be stored in Wormation or use an approved secret-manager reference; deployment aliases are not available. Rotate a managed secret without editing the node or credential. The server accepts a new value after a worker refresh and fails closed with `503` while no current verifier is available. See xref:setup:credentials.adoc#_use_a_secret_manager_for_incoming_webhooks[Use a secret manager for incoming webhooks].
+. To accept calls only from certain networks, fill in <<webhook-ip-allowlist,*Allowed IP addresses*>>.
 . Save the draft, publish it, and switch on *Active*. Copy the production URL from the node panel.
 
 Webhook v2 starts one run per request. A JSON array in the request body produces one item per element, in order.
@@ -76,15 +77,39 @@ Use *Listen for test event* to test an unsaved draft. The test URL expires after
 Legacy callers can still use `POST /hooks/\{flow_id}` with the original JSON input shape.
 Call the authenticated `FlowService.RotateLegacyWebhookSecret` RPC to issue a per-flow bearer secret. Deploy the new `Authorization: Bearer …` header on callers using this endpoint.
 
+[#webhook-ip-allowlist]
+=== Limit callers by IP address
+
+Each Webhook node has its own optional *Allowed IP addresses* list. Enter one item per line or separate items with commas:
+
+[cols="1,2",options="header"]
+|===
+|Entry |Example
+|Single address |`203.0.113.10` or `2001:db8::10`
+|CIDR range |`203.0.113.0/24` or `2001:db8::/48`
+|Start and end, both included |`203.0.113.10-203.0.113.20`
+|===
+
+An empty list allows every address. A list can have up to 100 entries.
+Changes apply after you publish the flow. Test URLs use the list in the draft.
+
+Other callers receive `403` before Wormation reads their credentials or body. They start no run and do not count toward the requests-per-minute limit.
+If the node also uses a credential, callers need both an allowed address and the secret.
+
+Behind a reverse proxy, the server must know which proxies it can trust. Otherwise it sees the proxy's address instead of the caller's. See xref:setup:install-docker.adoc#trusted-proxies[Trust your reverse proxies].
+
+The list does not cover `/hooks/\{flow_id}`, GitHub Issues triggers or plugin callbacks. They check their own secret or signature.
+
 [#webhook-overview]
 === Find live webhooks and check their protection
 
 Open *Flows → Overview → Webhooks* to list every URL that starts a published, active flow in the tenant:
 
 Open:: Anyone who knows the URL can start the flow.
-Protected:: Callers need the Bearer, Basic or Header secret, a GitHub signature, or the legacy bearer secret.
+Protected:: Callers need the Bearer, Basic or Header secret, a GitHub signature, the legacy bearer secret, or an allowed IP address.
 Unavailable:: Authentication is required, but no request can pass. The credential is missing or unusable, or this server has no GitHub signing key for the path.
 
+Each row also shows the allowed IP addresses and ranges.
 The list shows the published settings, so a changed draft has no effect until you publish it.
 It covers Webhook nodes, GitHub Issues triggers and `/hooks/\{flow_id}` for flows with a legacy secret. An API token with `runs:execute` can use `/hooks/\{flow_id}` for any active flow.
 Plugin callbacks, test URLs and MCP workflow endpoints are not listed.

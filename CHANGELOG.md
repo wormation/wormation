@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Each Webhook node can limit callers with **Allowed IP addresses**: single
+  addresses, CIDR ranges or start–end ranges for IPv4 and IPv6. The webhook
+  list and node panel show the published setting. Behind a reverse proxy, set
+  `WORMATION_TRUSTED_PROXIES`. Upgrade all servers before using it.
 - **Flows → Overview** combines **Health** with a new **Webhooks** list. It
   shows every live webhook URL of the tenant and marks it **Open**,
   **Protected** or **Unavailable**. The `ListWebhookEndpoints` RPC and the
@@ -20,6 +24,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- The bundled nginx adds its caller to `X-Forwarded-For` on webhook requests,
+  so `headers["x-forwarded-for"]` in the webhook input can be new or longer.
 - **Flow health** moved from its own button in **Flows** to
   **Overview → Health**. Its URL stays the same.
 - **Health** lists flows that need attention first, with the cause and a direct

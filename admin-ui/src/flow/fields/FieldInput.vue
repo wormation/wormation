@@ -54,7 +54,7 @@ function setTimezone(value: string) {
     v-else-if="field.type === 'text' || field.type === 'code'"
     v-bind="control"
     :id="inputId"
-    :model-value="field.type === 'code' && typeof model === 'object' && model !== null ? JSON.stringify(model, null, 2) : model"
+    :model-value="field.type === 'code' && typeof model === 'object' && model !== null ? JSON.stringify(model, null, 2) : field.type === 'text' && Array.isArray(model) ? model.join('\n') : model"
     :placeholder="field.placeholder"
     :class="{ 'font-mono text-xs': field.type === 'code' }"
     rows="4"

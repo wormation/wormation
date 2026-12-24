@@ -84,7 +84,9 @@ pub async fn replace(
         }
         let route_key;
         let (kind, key, next) = match &registration.kind {
-            Kind::Webhook(webhook) => ("webhook", webhook.path.as_str(), None),
+            Kind::Webhook(webhook) | Kind::RestrictedWebhook(webhook) => {
+                ("webhook", webhook.path.as_str(), None)
+            }
             Kind::GitHubIssues(issues) => (github::REGISTRATION, issues.path.as_str(), None),
             Kind::Callback(trigger) => {
                 let Some((package, kind)) = callback::identity(&trigger.node) else {
@@ -316,7 +318,7 @@ pub async fn enqueue_webhook(
     .bind(route.tenant_id)
     .bind(route.flow_id)
     .bind(&route.node_id)
-    .bind(Json(Kind::Webhook(route.config.clone())))
+    .bind(Json(Kind::from(route.config.clone())))
     .fetch_optional(&mut *tx)
     .await?;
     if still_active.is_none() {
@@ -510,12 +512,14 @@ pub async fn lookup_ingress(
     .await?;
     Ok(found.and_then(
         |(tenant_id, flow_id, node_id, generation, Json(kind))| match kind {
-            Kind::Webhook(config) => Some(Ingress::Webhook(WebhookRoute {
-                tenant_id,
-                flow_id,
-                node_id,
-                config,
-            })),
+            Kind::Webhook(config) | Kind::RestrictedWebhook(config) => {
+                Some(Ingress::Webhook(WebhookRoute {
+                    tenant_id,
+                    flow_id,
+                    node_id,
+                    config,
+                }))
+            }
             Kind::GitHubIssues(config) => Some(Ingress::GitHubIssues(GitHubIssuesRoute {
                 tenant_id,
                 flow_id,

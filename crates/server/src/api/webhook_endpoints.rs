@@ -127,5 +127,6 @@ fn endpoint(row: Endpoint) -> pb::WebhookEndpoint {
         requests_per_minute: row.requests_per_minute.unwrap_or_default(),
         credential_id,
         credential_name,
+        allowed_ips: row.allowed_ips,
     }
 }

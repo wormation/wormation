@@ -8,6 +8,7 @@ async fn webhook_list_reports_open_urls_with_read_scope(pool: PgPool) {
     let operator = user(&pool, "default").await;
     let definition = serde_json::from_value(json!({"nodes":[
         {"id":"web","type":"trigger.webhook","config":{"path":"orders"}},
+        {"id":"limited","type":"trigger.webhook","config":{"path":"zone","allowedIps":"203.0.113.0/24"}},
         {"id":"signed","type":"trigger.githubIssues","config":{
             "path":"issues","repositories":["acme/shop"],"actions":["opened"]}},
     ]}))
@@ -69,6 +70,11 @@ async fn webhook_list_reports_open_urls_with_read_scope(pool: PgPool) {
     );
     assert_eq!(page["endpoints"][1]["authentication"], "github_signature");
     assert_eq!(page["endpoints"][1]["protection"], "protected");
+    assert_eq!(page["endpoints"][2]["protection"], "protected");
+    assert_eq!(
+        page["endpoints"][2]["allowed_ips"],
+        json!(["203.0.113.0/24"])
+    );
     let limited = connect([Scope::RunsRead].into()).await;
     let denied = limited
         .call_tool(tool("list_webhook_endpoints", json!({"protection":"open"})))

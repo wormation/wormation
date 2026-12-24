@@ -304,6 +304,7 @@ Reference for the Compose stack:
   no published host ports. For external access, point a TLS reverse proxy at that
   address and set `WORMATION_PUBLIC_BASE_URL` and `WORMATION_MCP_ALLOWED_HOSTS` as
   shown in `docker/.env.production.example`.
+* Webhook IP allowlists need xref:setup:install-docker.adoc#trusted-proxies[`WORMATION_TRUSTED_PROXIES`] behind a proxy.
 * The server reads `WORMATION_BOOTSTRAP_ADMIN_EMAIL`/`_PASSWORD` (first user on an
   empty database only), `WORMATION_CREDENTIALS_PUBLIC_KEY`, `WORMATION_PUBLIC_BASE_URL`
   and `WORMATION_MCP_ALLOWED_HOSTS`. The worker reads `WORMATION_CREDENTIALS_PRIVATE_KEY`,

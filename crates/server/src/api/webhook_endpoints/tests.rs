@@ -139,6 +139,12 @@ async fn listed_protection_matches_request_handling(pool: PgPool) {
     let mut off = hook("disabled", None);
     off["disabled"] = json!(true);
     save(&pool, TENANT, "Disabled node", off, None).await;
+    let mut restricted = hook("restricted", None);
+    restricted["config"]["allowedIps"] = json!("198.51.100.0/24, 203.0.113.10");
+    save(&pool, TENANT, "Restricted", restricted, None).await;
+    let mut both = hook("both", Some(bearer.credential));
+    both["config"]["allowedIps"] = json!(["127.0.0.1", "::1"]);
+    save(&pool, TENANT, "Both", both, Some(bearer.credential)).await;
     for (path, address) in [
         ("bearer", bearer),
         ("basic", basic),
@@ -192,6 +198,7 @@ async fn listed_protection_matches_request_handling(pool: PgPool) {
         .with_state(state.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
+    let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
     let editor = caller(TENANT, Role::Editor);
@@ -238,6 +245,13 @@ async fn listed_protection_matches_request_handling(pool: PgPool) {
                     (StatusCode::ACCEPTED, StatusCode::ACCEPTED)
                 );
             }
+            pb::WebhookProtection::Protected if name == "restricted" => {
+                assert_eq!(row.allowed_ips, ["198.51.100.0/24", "203.0.113.10"]);
+                assert_eq!(
+                    (without, with),
+                    (StatusCode::FORBIDDEN, StatusCode::FORBIDDEN)
+                );
+            }
             pb::WebhookProtection::Protected if name == "managed" => {
                 assert!(without.is_client_error());
                 assert_eq!(with, StatusCode::SERVICE_UNAVAILABLE);
@@ -257,6 +271,8 @@ async fn listed_protection_matches_request_handling(pool: PgPool) {
         [
             ("open", (Open, Auth::None, Why::Unspecified)),
             ("disabled", (Open, Auth::None, Why::Unspecified)),
+            ("restricted", (Protected, Auth::None, Why::Unspecified)),
+            ("both", (Protected, Auth::Bearer, Why::Unspecified)),
             ("bearer", (Protected, Auth::Bearer, Why::Unspecified)),
             ("basic", (Protected, Auth::Basic, Why::Unspecified)),
             ("header", (Protected, Auth::Header, Why::Unspecified)),

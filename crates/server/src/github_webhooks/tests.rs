@@ -34,6 +34,7 @@ async fn replica(pool: &PgPool) -> (String, JoinHandle<()>) {
             oidc: None,
             public_url: None,
             webhook_max_body_bytes: 4096,
+            trusted_proxies: Default::default(),
             github_signing_keys: Arc::new(keys),
             editor_trace_detail: false,
             webhook_auth_slots: Arc::new(tokio::sync::Semaphore::new(1)),

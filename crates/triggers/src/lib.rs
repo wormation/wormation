@@ -7,6 +7,9 @@ use serde_json::Value;
 use uuid::Uuid;
 use wormation_engine::FlowDefinition;
 
+use address::AddressList;
+
+pub mod address;
 pub mod callback;
 pub mod discord_approval;
 pub mod event;
@@ -119,6 +122,9 @@ pub struct Webhook {
     pub timeout_seconds: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requests_per_minute: Option<u32>,
+    /// Empty allows every address.
+    #[serde(skip_serializing_if = "AddressList::is_empty")]
+    pub allowed_ips: AddressList,
 }
 
 fn methods<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<Method>, D::Error> {
@@ -150,6 +156,7 @@ impl Default for Webhook {
             response_mode: ResponseMode::Immediately,
             timeout_seconds: 30,
             requests_per_minute: None,
+            allowed_ips: AddressList::default(),
         }
     }
 }
@@ -280,6 +287,9 @@ impl Cron {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Kind {
     Webhook(Webhook),
+    /// A webhook with an IP allowlist. Older servers ignore unknown settings,
+    /// but cannot read this tag, so they never serve it to every address.
+    RestrictedWebhook(Webhook),
     #[serde(rename = "github_issues")]
     GitHubIssues(github::Issues),
     /// Declared by an installed plugin and served by the shared callback route.
@@ -288,6 +298,16 @@ pub enum Kind {
     Poll(event::Poll),
     /// Keeps a connection open instead of polling.
     Stream(event::Stream),
+}
+
+impl From<Webhook> for Kind {
+    fn from(webhook: Webhook) -> Self {
+        if webhook.allowed_ips.is_empty() {
+            Self::Webhook(webhook)
+        } else {
+            Self::RestrictedWebhook(webhook)
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -308,7 +328,7 @@ pub fn registrations(definition: &FlowDefinition) -> Result<Vec<Registration>, E
     let mut has_subflow = false;
     for node in &definition.nodes {
         let kind = match node.kind.as_str() {
-            WEBHOOK => Webhook::parse(&node.config).map(Kind::Webhook),
+            WEBHOOK => Webhook::parse(&node.config).map(Kind::from),
             github::KIND => {
                 if node.disabled {
                     continue;
@@ -360,6 +380,23 @@ mod tests {
         for path in ["", "/", "../private", "foo/%2f", "foo//bar", "a?b", "foo/"] {
             assert!(!valid_path(path), "{path}");
         }
+    }
+
+    #[test]
+    fn restricted_webhooks_use_a_tag_that_older_servers_cannot_read() {
+        let stored = |config: Value| {
+            serde_json::to_value(Kind::from(Webhook::parse(&config).unwrap())).unwrap()
+        };
+        let open = stored(serde_json::json!({"path": "orders", "allowedIps": " "}));
+        assert_eq!(open["kind"], "webhook");
+        assert!(open.get("allowedIps").is_none());
+        let restricted = stored(serde_json::json!({"path": "orders", "allowedIps": "10.0.0.1"}));
+        assert_eq!(restricted["kind"], "restricted_webhook");
+        assert_eq!(restricted["allowedIps"], serde_json::json!(["10.0.0.1"]));
+        let error = Webhook::parse(&serde_json::json!({"path": "orders", "allowedIps": "nope"}))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("`nope`"), "{error}");
     }
 
     #[test]

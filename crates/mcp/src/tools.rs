@@ -3272,7 +3272,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "List live webhook URLs of published, active flows and whether each is open, protected or unavailable. open_count covers the whole tenant. A url without a host is relative to this server. Credential names need credentials:read.",
+        description = "List live webhook URLs of published, active flows and whether each is open, protected or unavailable. allowed_ips lists the caller IP addresses and ranges; empty allows all. open_count covers the whole tenant. A url without a host is relative to this server. Credential names need credentials:read.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_webhook_endpoints(

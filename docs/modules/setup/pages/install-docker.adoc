@@ -110,6 +110,10 @@ Webhook trigger URLs and the MCP endpoint are built from it.
 |empty
 |Comma-separated hostnames accepted on the `/mcp` endpoint.
 
+|`WORMATION_TRUSTED_PROXIES`
+|empty
+|Comma-separated addresses and ranges of the proxies in front of the server. Needed for webhook IP allowlists. See <<trusted-proxies>>.
+
 |`WORMATION_CREDENTIALS_PUBLIC_KEY`
 |empty
 |Public key used to seal flow credentials. Only the server container receives it.
@@ -183,6 +187,35 @@ Point a TLS reverse proxy (nginx, Caddy, Traefik, ...) at `127.0.0.1:8000` and s
 in `.env`, then rerun the `up` command.
 Keep `WORMATION_HTTP_BIND=127.0.0.1` so the UI port is not reachable directly.
 Webhook and MCP URLs shown in the Admin UI come from `WORMATION_PUBLIC_BASE_URL`.
+
+[#trusted-proxies]
+=== Trust your reverse proxies
+
+Skip this step if no Webhook node uses xref:nodes:triggers.adoc#webhook-ip-allowlist[*Allowed IP addresses*].
+
+The server uses `X-Forwarded-For` only if the request comes from a trusted proxy. It reads the header from right to left and takes the first address that is not a trusted proxy. By default it trusts none and sees the Admin UI container as the caller.
+
+. Look up the Compose network that contains the Admin UI container:
++
+[source,shell]
+----
+docker network inspect wormation-prod_default --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}'
+----
+. Add that range to `.env`. Also add the address of each proxy on another host, such as a load balancer:
++
+[source,shell]
+----
+WORMATION_TRUSTED_PROXIES=172.18.0.0/16,192.0.2.10
+----
+. Make sure that the outermost proxy appends the caller to `X-Forwarded-For` or replaces the header.
+. Rerun the `up` command. An invalid value stops the server at startup.
+. Call a webhook from an allowed and from another address. The other address must receive `403`.
+
+WARNING: Keep `WORMATION_HTTP_BIND=127.0.0.1`. Docker can replace the address of callers on a published port with its gateway address, which is inside the trusted range. Anyone who reaches that port directly could then forge the header and pass the allowlist. List only addresses that belong to your proxies.
+
+All server replicas need the same value. Set `RUST_LOG=info,wormation_server=debug` to log the address that the server used for a rejected call.
+
+Upgrade all servers before you use an allowlist. Before a downgrade, deactivate the flows that use one: older servers return an error for them, and publishing such a flow there drops the list.
 
 [#seal-flow-credentials]
 == Seal flow credentials

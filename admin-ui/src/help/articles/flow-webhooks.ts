@@ -7,7 +7,8 @@ export default {
       id: 'protection',
       title: 'Check the protection',
       paragraphs: [
-        'Open means that anyone who knows the URL can start the flow. Protected means that callers need a valid secret, token or signature. Unavailable means that authentication is required but no request can pass, for example because the credential was deleted.',
+        'Open means that anyone who knows the URL can start the flow. Protected means that callers need a valid secret, token or signature, or an allowed IP address. Unavailable means that authentication is required but no request can pass, for example because the credential was deleted.',
+        'Allowed IPs shows the addresses and ranges that may call the webhook. If there are more than five, select the line to see them all.',
         'The list shows the published settings. Changes in a draft appear after you publish the flow.',
         'Last secret check failed means that Wormation could not read the secret from the secret manager. The webhook stays protected and tries again with the next request.',
       ],
@@ -28,6 +29,16 @@ export default {
         'Select the flow name to open the Webhook node.',
         'Set Authentication to use a credential and choose a Webhook Bearer, Webhook Basic or Webhook Header credential.',
         'Publish the flow, then select Refresh on Webhooks. The state changes to Protected.',
+      ],
+    },
+    {
+      id: 'allowed-ips',
+      title: 'Limit callers by IP address',
+      steps: [
+        'Select the flow name to open the Webhook node.',
+        'In Allowed IP addresses, enter one address or range per line, for example 203.0.113.10, 203.0.113.0/24 or 203.0.113.10-203.0.113.20. Leave the field empty to allow all addresses.',
+        'Publish the flow, then select Refresh on Webhooks. Callers from other addresses receive a 403 response.',
+        'If allowed callers are rejected behind a reverse proxy, ask your administrator to check the trusted proxies of the server.',
       ],
     },
     {

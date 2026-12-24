@@ -1,9 +1,9 @@
-use std::{sync::Arc, time::Duration};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{
     Json,
     body::{Body, to_bytes},
-    extract::{Path, Request, State},
+    extract::{ConnectInfo, Path, Request, State},
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -18,7 +18,7 @@ use wormation_db::{
     credentials::{self, InboundScheme, InboundSecret},
     runs, trigger_samples, triggers, webhook_verifiers,
 };
-use wormation_triggers::{ResponseMode, Webhook, WebhookResponse};
+use wormation_triggers::{ResponseMode, Webhook, WebhookResponse, address};
 use zeroize::Zeroizing;
 
 use crate::AppState;
@@ -207,6 +207,7 @@ async fn input_with_limit(
     request: Request,
     body_limit: usize,
 ) -> Result<Value, StatusCode> {
+    check_address(state, tenant, config, &request)?;
     if !config
         .methods
         .iter()
@@ -236,6 +237,33 @@ async fn input_with_limit(
     }
     let body = body_value(request, body_limit, false).await?;
     Ok(json!({ "headers": headers, "query": query, "body": body, "method": method, "path": path }))
+}
+
+/// Enforces the node's IP allowlist before anything else is read.
+fn check_address(
+    state: &AppState,
+    tenant: Uuid,
+    config: &Webhook,
+    request: &Request,
+) -> Result<(), StatusCode> {
+    if config.allowed_ips.is_empty() {
+        return Ok(());
+    }
+    let Some(ConnectInfo(peer)) = request.extensions().get::<ConnectInfo<SocketAddr>>() else {
+        tracing::error!("connection address is missing; rejecting a restricted webhook");
+        return Err(StatusCode::FORBIDDEN);
+    };
+    let lines = request.headers().get_all("x-forwarded-for");
+    let client = address::client(
+        peer.ip(),
+        lines.iter().map(HeaderValue::as_bytes),
+        &state.trusted_proxies,
+    );
+    if client.is_some_and(|client| config.allowed_ips.contains(client)) {
+        return Ok(());
+    }
+    tracing::debug!(%tenant, path = %config.path, ?client, peer = %peer.ip(), "webhook caller is not in the IP allowlist");
+    Err(StatusCode::FORBIDDEN)
 }
 
 fn append(map: &mut Map<String, Value>, key: &str, value: String) {
@@ -589,6 +617,7 @@ pub(crate) mod tests {
             oidc: None,
             public_url: None,
             webhook_max_body_bytes: 4096,
+            trusted_proxies: Default::default(),
             github_signing_keys: Default::default(),
             editor_trace_detail: false,
             webhook_auth_slots: Arc::new(tokio::sync::Semaphore::new(1)),
@@ -699,6 +728,195 @@ pub(crate) mod tests {
         .unwrap()
         .unwrap();
         (address.credential, reference)
+    }
+
+    #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+    #[ignore = "needs Postgres (just test-db)"]
+    async fn ip_allowlist_applies_before_authentication_and_limits(pool: PgPool) {
+        let tenant = DEFAULT_TENANT_ID;
+        let save = async |id: Option<Uuid>, enabled: bool, config: Value| {
+            let definition: FlowDefinition = serde_json::from_value(json!({
+                "nodes": [{"id": "web", "type": "trigger.webhook", "config": config}]
+            }))
+            .unwrap();
+            flows::save(
+                &pool,
+                tenant,
+                flows::Save {
+                    id,
+                    name: "Restricted",
+                    definition: &definition,
+                    enabled,
+                    settings: None,
+                    credentials: &[],
+                    registrations: &wormation_triggers::registrations(&definition).unwrap(),
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap()
+            .id
+        };
+        let serve = async |state: AppState| {
+            let app = Router::new()
+                .route("/webhook/{tenant}/{*path}", any(webhook))
+                .route("/webhook-test/{tenant}/{token}/{*path}", any(test))
+                .with_state(state)
+                .into_make_service_with_connect_info::<SocketAddr>();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            (
+                base,
+                tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }),
+            )
+        };
+        let (direct, direct_task) = serve(state(&pool)).await;
+        let mut behind_proxy = state(&pool);
+        behind_proxy.trusted_proxies = Arc::new("127.0.0.0/8, 10.0.0.0/8".parse().unwrap());
+        let (proxied, proxied_task) = serve(behind_proxy).await;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let send = async |base: &str, path: &str, forwarded: &str| {
+            client
+                .post(format!("{base}/{path}"))
+                .header("X-Forwarded-For", forwarded)
+                .send()
+                .await
+                .unwrap()
+                .status()
+        };
+        let runs = async || -> i64 {
+            sqlx::query_scalar("SELECT count(*) FROM runs")
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        };
+
+        let path = "webhook/default/restricted";
+        let config =
+            json!({"path": "restricted", "allowedIps": "203.0.113.0/24", "requestsPerMinute": 100});
+        let flow = save(None, true, config.clone()).await;
+        // Without trusted proxies the header has no effect.
+        assert_eq!(
+            send(&direct, path, "203.0.113.10").await,
+            StatusCode::FORBIDDEN
+        );
+        for denied in [
+            "198.51.100.7",
+            "203.0.113.10, 198.51.100.7",
+            "203.0.113.10, unknown",
+        ] {
+            assert_eq!(
+                send(&proxied, path, denied).await,
+                StatusCode::FORBIDDEN,
+                "{denied}"
+            );
+        }
+        assert_eq!(runs().await, 0);
+        let counted: i64 = sqlx::query_scalar("SELECT count(*) FROM webhook_request_windows")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(counted, 0, "rejected calls must not use the rate limit");
+        assert_eq!(
+            send(&proxied, path, "198.51.100.7, 203.0.113.10, 10.0.0.2").await,
+            StatusCode::ACCEPTED
+        );
+        assert_eq!(runs().await, 1);
+
+        // The address is checked before a missing credential, and both apply.
+        let mut secured = config.clone();
+        secured["auth"] = json!("credential");
+        secured["credential"] = json!(Uuid::new_v4());
+        let tag = async || -> String {
+            sqlx::query_scalar("SELECT config->>'kind' FROM trigger_registrations WHERE flow_id=$1")
+                .bind(flow)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        };
+        assert_eq!(tag().await, "restricted_webhook");
+        sqlx::query("UPDATE trigger_registrations SET config = $2 WHERE flow_id = $1")
+            .bind(flow)
+            .bind(sqlx::types::Json(wormation_triggers::Kind::from(
+                Webhook::parse(&secured).unwrap(),
+            )))
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            send(&proxied, path, "198.51.100.7").await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            send(&proxied, path, "203.0.113.10").await,
+            StatusCode::UNAUTHORIZED
+        );
+
+        // Only publishing a cleared list opens the webhook. Publishing the
+        // earlier settings restricts it again.
+        let publish = async |config: &Value| {
+            save(Some(flow), true, config.clone()).await;
+            let draft = flows::get(&pool, tenant, flow).await.unwrap().unwrap();
+            wormation_db::versions::publish(
+                &pool,
+                tenant,
+                wormation_db::versions::Publish {
+                    table_authority: Default::default(),
+                    flow,
+                    draft_version: draft.draft_version,
+                    published_version: draft.published_version,
+                    actor: None,
+                    registrations: &wormation_triggers::registrations(&draft.definition).unwrap(),
+                    credentials: &[],
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        };
+        let open = json!({"path": "restricted", "allowedIps": ""});
+        save(Some(flow), true, open.clone()).await;
+        assert_eq!(
+            send(&direct, path, "198.51.100.7").await,
+            StatusCode::FORBIDDEN
+        );
+        publish(&open).await;
+        assert_eq!(tag().await, "webhook");
+        assert_eq!(
+            send(&direct, path, "198.51.100.7").await,
+            StatusCode::ACCEPTED
+        );
+        publish(&config).await;
+        assert_eq!(
+            send(&direct, path, "198.51.100.7").await,
+            StatusCode::FORBIDDEN
+        );
+
+        // Test URLs apply the draft's list and survive a rejected call.
+        let token = "ab".repeat(32);
+        sqlx::query(
+            "INSERT INTO webhook_listeners (tenant_id, user_id, flow_id, node_id, config, token_hash, definition)
+             SELECT $1, $2, id, 'web', $4, $5, definition FROM flows WHERE id = $3",
+        )
+        .bind(tenant)
+        .bind(users::create(&pool, tenant, "ip@example.invalid", "IP", "unused").await.unwrap().id)
+        .bind(flow)
+        .bind(sqlx::types::Json(Webhook::parse(&config).unwrap()))
+        .bind(Sha256::digest(token.as_bytes()).as_slice())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let path = format!("webhook-test/default/{token}/restricted");
+        assert_eq!(
+            send(&proxied, &path, "198.51.100.7").await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            send(&proxied, &path, "203.0.113.10").await,
+            StatusCode::ACCEPTED
+        );
+        direct_task.abort();
+        proxied_task.abort();
     }
 
     #[sqlx::test(migrator = "wormation_db::MIGRATOR")]

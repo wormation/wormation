@@ -200,6 +200,36 @@ async function copy(endpoint: WebhookEndpoint) {
                 · up to {{ endpoint.requestsPerMinute }} requests per minute
               </template>
             </p>
+            <details
+              v-if="endpoint.allowedIps.length > 5"
+              class="text-muted-foreground"
+            >
+              <summary class="cursor-pointer">
+                Allowed IPs: {{ endpoint.allowedIps.length }} addresses and ranges
+              </summary>
+              <ul class="mt-1 space-y-1">
+                <li
+                  v-for="ip in endpoint.allowedIps"
+                  :key="ip"
+                >
+                  <code class="text-xs break-all">{{ ip }}</code>
+                </li>
+              </ul>
+            </details>
+            <p
+              v-else
+              class="text-muted-foreground"
+            >
+              Allowed IPs: <template v-if="!endpoint.allowedIps.length">
+                all
+              </template>
+              <template
+                v-for="(ip, index) in endpoint.allowedIps"
+                :key="ip"
+              >
+                {{ index ? ', ' : '' }}<code class="text-xs break-all">{{ ip }}</code>
+              </template>
+            </p>
           </div>
           <div class="min-w-0 space-y-1">
             <RouterLink

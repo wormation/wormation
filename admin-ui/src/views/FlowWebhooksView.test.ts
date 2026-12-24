@@ -9,7 +9,7 @@ import { UserSchema } from '@/gen/wormation/v1/auth_pb'
 import {
   ListWebhookEndpointsResponseSchema, WebhookAuthentication, WebhookEndpointSchema, WebhookProtection, WebhookProtectionReason,
 } from '@/gen/wormation/v1/flow_pb'
-import { webhookAuthentication, webhookAuthenticationChanged, webhookUrl } from '@/flow/webhooks'
+import { webhookAllowlistChanged, webhookAuthentication, webhookAuthenticationChanged, webhookUrl } from '@/flow/webhooks'
 import { useAuthStore } from '@/stores/auth'
 
 import FlowWebhooksView from './FlowWebhooksView.vue'
@@ -94,4 +94,29 @@ it('compares the draft with the published authentication', () => {
   expect(webhookAuthenticationChanged(secured, { auth: 'credential', credential: 'key' })).toBe(false)
   expect(webhookAuthenticationChanged(secured, { auth: 'credential', credential: 'other' })).toBe(true)
   expect(webhookAuthenticationChanged(secured, { auth: 'none' })).toBe(true)
+})
+
+it('shows which IP addresses may call each webhook', async () => {
+  const few = create(WebhookEndpointSchema, {
+    ...open, nodeId: 'few', protection: WebhookProtection.PROTECTED, allowedIps: ['203.0.113.10', '2001:db8::/48'],
+  })
+  const many = create(WebhookEndpointSchema, {
+    ...secured, nodeId: 'many', allowedIps: Array.from({ length: 6 }, (_, index) => `10.0.0.${index}`),
+  })
+  vi.mocked(flowClient.listWebhookEndpoints).mockResolvedValue(create(ListWebhookEndpointsResponseSchema, { endpoints: [open, few, many] }))
+  const rows = (await show()).view.findAll('ul[aria-label="Webhooks"] > li')
+  const line = (index: number) => rows[index].text().replace(/\s+/g, ' ')
+  expect(line(0)).toContain('Allowed IPs: all')
+  expect(line(1)).toMatch(/Allowed IPs: 203\.0\.113\.10 ?, 2001:db8::\/48/)
+  expect(line(1)).toContain('IP allowlist')
+  expect(line(1)).not.toContain('No authentication')
+  expect(rows[2].get('summary').text()).toBe('Allowed IPs: 6 addresses and ranges')
+  expect(rows[2].findAll('details li')).toHaveLength(6)
+  expect(rows[2].text()).toContain('Bearer token · IP allowlist')
+
+  expect(webhookAuthenticationChanged(few, {})).toBe(false)
+  expect(webhookAllowlistChanged(few, { allowedIps: '2001:DB8::/48\n 203.0.113.10,' })).toBe(false)
+  expect(webhookAllowlistChanged(few, { allowedIps: ['203.0.113.10'] })).toBe(true)
+  expect(webhookAllowlistChanged(few, {})).toBe(true)
+  expect(webhookAllowlistChanged(open, { allowedIps: '' })).toBe(false)
 })

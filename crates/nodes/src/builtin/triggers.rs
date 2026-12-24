@@ -2,7 +2,9 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use wormation_expr::{render, render_string};
-use wormation_triggers::{CRON, ERROR, WEBHOOK, WEBHOOK_CREDENTIAL_TYPES, WebhookResponse, github};
+use wormation_triggers::{
+    CRON, ERROR, WEBHOOK, WEBHOOK_CREDENTIAL_TYPES, WebhookResponse, address::AddressList, github,
+};
 
 use super::descriptor;
 use crate::util::{KeyValue, config, schema};
@@ -139,6 +141,17 @@ impl Node for Webhook {
                         "Requests per minute (0 = unlimited)",
                         "number",
                     ),
+                    schema::with(
+                        schema::with(
+                            schema::field("allowedIps", "Allowed IP addresses", "text"),
+                            "placeholder",
+                            json!("203.0.113.10\n203.0.113.0/24"),
+                        ),
+                        "description",
+                        json!(
+                            "One IP address or range per line, for example 203.0.113.10, 203.0.113.0/24 or 203.0.113.10-203.0.113.20. Leave empty to allow all addresses."
+                        ),
+                    ),
                 ]),
             )
         };
@@ -154,6 +167,10 @@ impl Node for Webhook {
     fn check_config(&self, config: &Value) -> Result<(), String> {
         if self.0 == 2 && config.get("useRawData").is_some_and(|v| !v.is_boolean()) {
             return Err("Use raw data must be a boolean".into());
+        }
+        if let Some(value) = config.get("allowedIps") {
+            serde_json::from_value::<AddressList>(value.clone())
+                .map_err(|error| format!("Allowed IP addresses: {error}"))?;
         }
         Ok(())
     }
