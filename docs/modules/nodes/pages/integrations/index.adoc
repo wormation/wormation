@@ -11,6 +11,7 @@
 * xref:nodes:integrations/mqtt.adoc[MQTT Publish] (`integration.mqtt`)
 * xref:nodes:integrations/mssql.adoc[Microsoft SQL Server] (`integration.mssql`)
 * xref:nodes:integrations/mysql.adoc[MySQL] (`integration.mysql`)
+* xref:nodes:integrations/oracle.adoc[Oracle Database] (`integration.oracle`)
 * xref:nodes:integrations/postgres.adoc[PostgreSQL] (`integration.postgres`)
 * xref:nodes:integrations/rabbitmq.adoc[RabbitMQ Publish] (`integration.rabbitmq`)
 * xref:nodes:integrations/redis.adoc[Redis / Valkey] (`integration.redis`)

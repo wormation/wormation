@@ -141,6 +141,10 @@ pub enum Error {
     InvalidPostgresTls,
     #[error("choose verify-full or require for SQL Server TLS")]
     InvalidMssqlTls,
+    #[error(
+        "check Oracle host, port, service name and username; descriptors and proxy users are unsupported"
+    )]
+    InvalidOracleDestination,
     #[error("choose OAuth token authentication method post or basic")]
     InvalidTokenAuthMethod,
     #[error("unknown credential preset or incompatible credential type")]

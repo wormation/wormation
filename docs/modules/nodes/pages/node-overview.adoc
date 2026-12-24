@@ -459,6 +459,11 @@ xref:nodes:integrations.adoc[] for setup and xref:setup:credentials.adoc[] for a
 |Read and write data in MySQL.
 |Parameterized SQL, filtered and paginated row selection, inserts, and upserts using database unique keys.
 
+|*Oracle Database* (preview) +
+`integration.oracle`
+|Read and write Oracle Database.
+|Parameterized SQL, paged reads, row checks, counts, mapped writes and PL/SQL routines.
+
 |*PostgreSQL* +
 `integration.postgres`
 |Read and write data in PostgreSQL.

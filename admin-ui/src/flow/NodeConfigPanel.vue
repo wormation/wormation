@@ -214,6 +214,7 @@ const dialect = computed(() => {
     case 'integration.mysql': return 'MySQL'
     case 'integration.mariadb': return 'MariaDB'
     case 'integration.mssql': return 'SQL Server'
+    case 'integration.oracle': return 'Oracle'
     default: return undefined
   }
 })
@@ -251,7 +252,7 @@ function setRelation(relation: string | undefined, fromPicker: boolean) {
 }
 
 // Built-in nodes whose field descriptions are written for the form.
-const DESCRIBED = new Set(['core.log', 'integration.smtp', 'integration.rabbitmq', 'trigger.rabbitmq', 'integration.ftp', 'integration.ldap', 'integration.soap', 'trigger.sse'])
+const DESCRIBED = new Set(['core.log', 'integration.smtp', 'integration.rabbitmq', 'trigger.rabbitmq', 'integration.ftp', 'integration.ldap', 'integration.soap', 'integration.oracle', 'trigger.sse'])
 const remoteProtocol = computed(() => props.nodeType?.type === 'integration.sftp' ? 'sftp' : props.nodeType?.type === 'integration.ftp' ? 'ftp' : 'ssh')
 
 // JSON with expressions inside its values. Plain mode would save them as literal text.
@@ -681,7 +682,7 @@ function applyExpanded() {
           <DatabaseArguments
             v-else-if="field.type === 'databaseArguments'"
             :value="config.arguments"
-            :output-modes="dialect === 'PostgreSQL' && config.operation === 'procedure'"
+            :output-modes="(dialect === 'PostgreSQL' || dialect === 'Oracle') && config.operation === 'procedure'"
             :readonly="readonly"
             @change="set('arguments', $event)"
           />
@@ -941,7 +942,7 @@ function applyExpanded() {
             </p>
           </div>
           <div
-            v-if="database && dialect !== 'SQL Server' && field.name === 'sql' && props.config.sqlVersion !== 1 && !readonly"
+            v-if="database && dialect !== 'SQL Server' && dialect !== 'Oracle' && field.name === 'sql' && props.config.sqlVersion !== 1 && !readonly"
             class="grid justify-items-start gap-1"
           >
             <p class="text-xs text-muted-foreground">

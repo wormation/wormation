@@ -64,6 +64,7 @@ export function switchWriteMode(config: Config, reset = false): Config | undefin
 export function columnValid(column: string, driver: string | undefined, legacy: boolean) {
   if (legacy) return /^[a-zA-Z_]\w{0,62}$/.test(column)
   if (driver === 'integration.mssql') return !!column && !column.includes('\0') && column.length <= 128
+  if (driver === 'integration.oracle') return !!column && !column.includes('\0') && !column.includes('"') && new TextEncoder().encode(column).length <= 128
   return !!column && !column.includes('\0') && (driver === 'integration.postgres'
     ? new TextEncoder().encode(column).length <= 63 : Array.from(column).length <= 64)
 }

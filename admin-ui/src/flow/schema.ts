@@ -252,12 +252,12 @@ export function defaultConfig(type: NodeType | undefined): Config {
 type RoutingConfig = { rules?: { name?: string }[]; categories?: { name?: string }[]; fallback?: boolean }
 
 export function isDatabaseNode(type: string | undefined) {
-  return !!type && ['integration.postgres', 'integration.mysql', 'integration.mariadb', 'integration.mssql'].includes(type)
+  return !!type && ['integration.postgres', 'integration.mysql', 'integration.mariadb', 'integration.mssql', 'integration.oracle'].includes(type)
 }
 
-/** Row Exists and routines arrived with version 2. SQL Server had them from the start. */
+/** SQL Server and Oracle include Row Exists and routines from v1. */
 export function legacyDatabase(type: string | undefined, version = 1) {
-  return isDatabaseNode(type) && type !== 'integration.mssql' && version < 2
+  return isDatabaseNode(type) && type !== 'integration.mssql' && type !== 'integration.oracle' && version < 2
 }
 
 /** Output ports for a node; mirrors the server's `Node::output_ports`. */

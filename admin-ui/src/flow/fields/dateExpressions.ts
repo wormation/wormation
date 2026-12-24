@@ -19,8 +19,16 @@ export function tableTarget(kind: Kind): TemporalTarget | undefined {
 }
 
 export function databaseTarget(driver?: string, nativeType?: string): TemporalTarget | undefined {
+  const type = nativeType?.toLowerCase().replace(/\(\d+\)/u, '').trim()
+  if (driver === 'integration.oracle') {
+    switch (type) {
+      case 'date': case 'timestamp': return { kind: Kind.DATETIME, internal: false }
+      case 'timestamp with time zone': case 'timestamp with local time zone': return { kind: Kind.TIMESTAMP, internal: false }
+      default: return
+    }
+  }
   if (driver !== 'integration.postgres') return
-  switch (nativeType?.toLowerCase().replace(/\(\d+\)/u, '').trim()) {
+  switch (type) {
     case 'timestamp with time zone': case 'timestamptz': return { kind: Kind.TIMESTAMP, internal: false }
     case 'timestamp without time zone': case 'timestamp': return { kind: Kind.DATETIME, internal: false }
     case 'date': return { kind: Kind.DATE, internal: false }

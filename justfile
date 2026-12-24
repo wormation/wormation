@@ -220,6 +220,10 @@ test-db: target-check dev-deps
     cargo test --workspace -- --include-ignored
     pnpm -C admin-ui test
 
+# Test Oracle on a disposable local Oracle Free server (requires ACCEPT_ORACLE_FREE=Y)
+test-oracle: target-check
+    bash scripts/test-oracle.sh
+
 # Test the SQL Server node on a disposable local server. Needs acceptance of Microsoft's licence terms
 test-mssql tag="2022-latest": target-check
     #!/usr/bin/env bash

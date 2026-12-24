@@ -115,6 +115,7 @@ impl Control {
             "integration.postgres"
             | "integration.mysql"
             | "integration.mariadb"
+            | "integration.oracle"
             | "integration.mssql" => {
                 self.port == "page" && self.target == "offset" && config["operation"] == "select"
             }

@@ -33,11 +33,13 @@ export default {
     {
       title: 'Choose a TLS mode',
       paragraphs: [
-        'PostgreSQL, MySQL, Microsoft SQL Server, Redis/Valkey, Kafka, MQTT and RabbitMQ default to verifying the server certificate and hostname (verify-full). Disable TLS (disable) uses an unencrypted connection and is not available for Microsoft SQL Server. PostgreSQL and Microsoft SQL Server offer Encrypt without verification (require), which requires TLS but does not check the server’s identity.',
+        'PostgreSQL, MySQL, Microsoft SQL Server, Oracle Database, Redis/Valkey, Kafka, MQTT and RabbitMQ default to verifying the server certificate and hostname (verify-full). Disable TLS (disable) uses an unencrypted connection and is not available for Microsoft SQL Server. PostgreSQL and Microsoft SQL Server offer Encrypt without verification (require), which requires TLS but does not check the server’s identity.',
+        'Oracle Database is a local preview. Ask the administrator to enable WORMATION_ENABLE_ORACLE_PREVIEW=true on the worker. Use only a trusted direct listener. Redirects can expose sign-in traffic before the worker rejects a downgrade to TCP.',
+        'Enter the Oracle listener host, username, password and service name such as FREEPDB1. Leave Port blank for verified TLS on 2484. Disable TLS uses 1521 by default and exposes statements and rows on the network. Native Network Encryption, client wallets and SID connections are unsupported. Choose Test connection before saving.',
         'SMTP uses STARTTLS by default (port 587). Choose Implicit TLS if your server expects encryption from the start of the connection (port 465). An explicit port overrides these defaults.',
         'FTP / FTPS uses Explicit TLS by default (port 21). Choose Implicit TLS for older servers that encrypt from the start (port 990). None sends the password and files unencrypted.',
         'LDAP uses LDAPS by default (port 636). Choose StartTLS for servers that switch to encryption on port 389. None sends the password and results unencrypted.',
-        'To change TLS mode on a saved MQTT, PostgreSQL or Microsoft SQL Server credential, choose Stored in Wormation and re-enter the password before testing or saving. Anonymous MQTT connections need no password. To keep an external or managed password source, create a new credential.',
+        'To change TLS mode on a saved MQTT, PostgreSQL, Oracle Database or Microsoft SQL Server credential, choose Stored in Wormation and re-enter the password before testing or saving. Anonymous MQTT connections need no password. To keep an external or managed password source, create a new credential.',
         'For a plain MQTT listener on port 1883, choose Disable TLS (unencrypted) only on a trusted network. Select Test connection, then Save credential. Every linked flow uses the new mode on its next connection. The saved host and explicit port stay fixed.',
       ],
     },

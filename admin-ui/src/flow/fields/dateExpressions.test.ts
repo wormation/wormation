@@ -41,6 +41,15 @@ test('local recipes distinguish the inherited flow zone from explicitly choosing
   expect(partial).toContain('formatDate($now, "%H:%M:%S", "Europe/Berlin")')
 })
 
+test('Oracle DATE keeps time and zoned timestamp expressions include an offset', () => {
+  for (const type of ['DATE', 'TIMESTAMP(6)']) {
+    expect(databaseTarget('integration.oracle', type)).toEqual({ kind: Kind.DATETIME, internal: false })
+  }
+  for (const type of ['TIMESTAMP(9) WITH TIME ZONE', 'TIMESTAMP WITH LOCAL TIME ZONE']) {
+    expect(databaseTarget('integration.oracle', type)).toEqual({ kind: Kind.TIMESTAMP, internal: false })
+  }
+})
+
 test('only known temporal Internal Table types enable validation', () => {
   expect(tableTarget(Kind.VARCHAR)).toBeUndefined()
   for (const [kind, type, clock, expression, result] of [

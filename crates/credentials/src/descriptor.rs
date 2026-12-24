@@ -368,6 +368,18 @@ pub const TYPES: &[CredentialType] = &[
         ],
     },
     CredentialType {
+        id: "oracle",
+        label: "Oracle Database",
+        fields: &[
+            HOST,
+            PORT,
+            USERNAME,
+            PASSWORD,
+            field("serviceName", "Service name", false, true),
+            TLS,
+        ],
+    },
+    CredentialType {
         id: "mssql",
         label: "Microsoft SQL Server",
         fields: &[
@@ -527,6 +539,7 @@ impl CredentialType {
                     | "postgres"
                     | "mysql"
                     | "mssql"
+                    | "oracle"
                     | "redis"
                     | "telegramBot"
                     | "s3"
@@ -699,7 +712,10 @@ impl CredentialType {
                 if self.id == "mssql" && field.name == "tls" {
                     MssqlTls::parse(Some(value))?;
                 }
-                if matches!(self.id, "mqtt" | "amqp")
+                if self.id == "oracle" {
+                    validate_oracle_field(field.name, value)?;
+                }
+                if matches!(self.id, "mqtt" | "amqp" | "oracle")
                     && field.name == "tls"
                     && !matches!(value, "" | "verify-full" | "disable")
                 {
@@ -761,6 +777,37 @@ pub fn valid_external_alias(alias: &str) -> bool {
         && alias
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
+/// These fields become part of a full Oracle Net descriptor. Never accept
+/// descriptor syntax, aliases or proxy credentials from a saved connection.
+pub fn validate_oracle_field(field: &str, value: &str) -> Result<(), Error> {
+    let valid = match field {
+        "host" => {
+            value.parse::<std::net::IpAddr>().is_ok()
+                || (value.len() <= 253
+                    && value.split('.').all(|label| {
+                        !label.is_empty()
+                            && label.len() <= 63
+                            && !label.starts_with('-')
+                            && !label.ends_with('-')
+                            && label
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    }))
+        }
+        "serviceName" => {
+            !value.is_empty()
+                && value.len() <= 255
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.-$#".contains(&b))
+        }
+        "username" => !value.contains(['[', ']']) && !value.chars().any(char::is_control),
+        "port" => value.is_empty() || value.parse::<u16>().is_ok_and(|n| n > 0),
+        _ => true,
+    };
+    valid.then_some(()).ok_or(Error::InvalidOracleDestination)
 }
 
 pub fn validate_test_path(path: &str) -> Result<(), Error> {

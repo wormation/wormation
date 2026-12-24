@@ -123,6 +123,17 @@ Start `node admin-ui/e2e/sse-fixture.mjs` at the repository root. Import [72 · 
 and activate it. Expect one run per second with increasing order numbers. The fixture ends each connection after five
 events, and the numbers must continue without a gap. Deactivate the flow afterwards.
 
+For [75 · Oracle Database](75-oracle.json), enable `WORMATION_ENABLE_ORACLE_PREVIEW=true`
+on the local worker. Use a trusted direct listener and select an Oracle Database
+credential named `Node Smoke Tests · Oracle fixture`. Run without input and
+expect one row with `TOTAL` equal to 42. The query only reads `DUAL`.
+
+For local development, review the [Oracle Free Use Terms](https://www.oracle.com/downloads/licenses/oracle-free-use-terms.html).
+If you accept them, run `ACCEPT_ORACLE_FREE=Y just test-oracle` to start a
+disposable Oracle Free database and test TCP and verified TCPS. Add
+`E2E_ORACLE=1` to exercise the editor and MCP with Playwright Chromium.
+The image is proprietary and excluded from CI and default development.
+
 For [73 · Microsoft SQL Server](73-sql-server.json), use any SQL Server you may access. SQL Server is proprietary
 software. If you accept [Microsoft's licence terms](https://go.microsoft.com/fwlink/?linkid=857698), you can run it locally:
 

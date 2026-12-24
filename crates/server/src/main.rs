@@ -282,8 +282,13 @@ pub struct AppState {
     pub node_preview_slots: Arc<tokio::sync::Semaphore>,
 }
 
+fn main() -> anyhow::Result<()> {
+    wormation_integrations::oracle_child();
+    run_server_cli()
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn run_server_cli() -> anyhow::Result<()> {
     dotenvy::dotenv().ok(); // local .env for development
     let cli = Cli::parse();
     if cli.verify_changelog {

@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Oracle Database preview: browse schemas, run parameterized SQL and PL/SQL,
+  page through rows, map writes and call packaged routines. Upgrade the server
+  and workers together. Workers need permission to start child processes.
+  Connections are disabled by default. Use `WORMATION_ENABLE_ORACLE_PREVIEW=true`
+  only for local tests with trusted direct listeners. A redirect can expose
+  sign-in traffic before the worker rejects a downgrade to TCP.
 - Internal tables can share a name across folders. Search table and link
   choices by folder path and check the destination in the Quick menu. Upgrade
   the server and Admin UI together before reusing names.

@@ -372,9 +372,9 @@ export default {
         'For older mappings, choose Preview upgrade to v2 and review before choosing Upgrade draft. This requires versioned writes and compatible workers. Test and publish the draft separately.',
         'For internal tables, connect Internal Table (Select Rows or Get row) → Map Fields → Internal Table (Insert row, Upsert row or Update row). Select a table on each node. Use the main output for rows. You can also use an external database on either side.',
         'In Edit field mapping, choose Refresh from table under Source and Load target columns from a table under Target. Confirm each schema. After applying your rules, open the destination Internal Table and choose Use mapped fields. Existing values and clears are preserved. For Update row, supply the destination row ID.',
-        'For database columns, connect the output of Map Fields directly to a PostgreSQL, MySQL, MariaDB or Microsoft SQL Server node. Set that node to Insert row or Upsert row and select a table. Reopen Edit field mapping, choose Load target columns from a table and review the columns before choosing Use schema.',
+        'For database columns, connect the output of Map Fields directly to a PostgreSQL, MySQL, MariaDB, Oracle Database or Microsoft SQL Server node. Set that node to Insert row or Upsert row and select a table. Reopen Edit field mapping, choose Load target columns from a table and review the columns before choosing Use schema.',
         'Use schema brings the first target columns into view. Choose Add or load fields beside Target to refresh the table or add more fields.',
-        'To preserve IDs, map id to id when the target shows DB default. Leave it unmapped to generate new IDs. Computed columns and PostgreSQL GENERATED ALWAYS identities are read-only.',
+        'To preserve IDs, map id to id when the target shows DB default. Leave it unmapped to generate new IDs. Computed columns and PostgreSQL or Oracle GENERATED ALWAYS identities are read-only.',
         'Without a database, choose Add field under Target. Enter the output name and choose its data type. Select a source first to add and connect in one step. Keep source type preserves values such as “007”.',
         'Alternatively, choose From example and paste a JSON record shaped like the output you want. Review the detected fields. Only names and types are used, not example values.',
         'Choose Auto-map to match names locally. Review types and tick the connections to keep. To connect a field manually, drag it to its target or select the source and then the target with Enter.',
@@ -494,6 +494,17 @@ export default {
       ],
     },
     {
+      title: 'Read and write Oracle Database (preview)',
+      id: 'oracle',
+      steps: [
+        'Choose an Oracle Database credential and expand the SQL editor. Browse schema starts with your own schema. Use the exact spelling from the catalog. Oracle usually reports unquoted names in uppercase.',
+        'Try SELECT :1 + :1 AS total FROM dual with [21] in Bound parameters. The result is one item with TOTAL equal to 42. For PL/SQL use Run SQL (affected rows), keep the final semicolon and omit the client slash line.',
+        'Map dates as ISO 8601 text. Oracle stores empty text as NULL. Choose a unique constraint for Upsert row and supply nonempty keys. DDL commits pending writes. Stop cannot undo a commit. A running call may retain locks until Oracle notices the disconnect.',
+        'Use PACKAGE.ROUTINE or a standalone routine name. Match argument modes and order. Procedures return named outputs in out and cursors in resultSets. Choose Return rows for a cursor or pipelined function.',
+        'Fractions and integers outside the safe JSON range arrive as text. Convert LONG, LONG RAW, BFILE, XMLTYPE, VECTOR and objects in your query.',
+      ],
+    },
+    {
       title: 'Read and write Microsoft SQL Server',
       id: 'sql-server',
       steps: [
@@ -509,10 +520,10 @@ export default {
       id: 'database-writes',
       steps: [
         'Choose Insert row or Upsert row. Select a credential, schema or database, and table. Under Fields, choose Add column, then Select column. Pick a column and set its value. Repeat for each column you want to write. If browsing is unavailable, type the name and choose Add.',
-        'For a discovered PostgreSQL timestamp with time zone, choose Use current time to insert {{ $now }}. Date & time suggests expressions by column type. PostgreSQL validates the value when you write.',
+        'For a discovered PostgreSQL or Oracle timestamp with time zone, choose Use current time to insert {{ $now }}. Date & time suggests expressions by column type. Oracle DATE includes hours, minutes and seconds.',
         'Drop id from Input onto customer_id, or choose Expression and enter {{ $json.id }}. Type new into status. Choose Number, True or False for typed values. Text keeps leading zeros such as 007.',
-        'Leave created_at out to use its database default on insert. Use × to remove a column. NULL writes an explicit null; Text with no characters writes an empty string.',
-        'For Upsert row, check Conflict key beside each mapped key column or enter the names separated by commas. PostgreSQL and SQL Server use those columns to find the existing row. MySQL and MariaDB detect conflicts using their unique indexes.',
+        'Leave created_at out to use its database default on insert. Use × to remove a column. NULL writes an explicit null. Empty text writes NULL on Oracle and an empty string on other databases.',
+        'For Upsert row, check Conflict key beside each mapped key column or enter the names separated by commas. PostgreSQL, Oracle and SQL Server use those columns to find the existing row. MySQL and MariaDB detect conflicts using their unique indexes.',
         'Fields opens by default, including for an empty JSON object. Choose JSON for a whole object, including {{ $json }} in Expression mode. Populated JSON stays in this mode. If switching requires a reset, choose Cancel to keep your work. Running the node writes once per incoming item.',
       ],
     },
@@ -535,9 +546,9 @@ export default {
     {
       title: 'Call a database routine',
       steps: [
-        'Choose Execute Function or Call Procedure on version 2. Enter the schema or database and routine name separately. Add arguments in signature order and select Text, Number / JSON, NULL or Expression. PostgreSQL procedures also allow OUT and INOUT.',
+        'Choose Execute Function or Call Procedure on version 2, or version 1 for Oracle and SQL Server. Enter the schema or database and routine name separately. Add arguments in signature order and select Text, Number / JSON, NULL or Expression. PostgreSQL and Oracle procedures also allow OUT and INOUT.',
         'Once uses the first item. For each input item calls in order. Both operations can write; retries can repeat writes. Use routines without transaction control or implicit commits.',
-        'Read result for a function, or choose Return rows on PostgreSQL and SQL Server. Procedures return out and resultSets, including an empty object and array when there is no data.',
+        'Read result for a function, or choose Return rows on PostgreSQL, Oracle and SQL Server. Procedures return out and resultSets, including an empty object and array when there is no data.',
       ],
     },
     {

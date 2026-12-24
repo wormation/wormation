@@ -909,7 +909,7 @@ struct LookupPluginChoices {
 #[derive(Deserialize, JsonSchema)]
 struct BeginDatabaseCatalog {
     credential_id: String,
-    /// Omit this and relation to list PostgreSQL schemas or MySQL/MariaDB databases.
+    /// Omit this and relation to list Oracle, PostgreSQL or SQL Server schemas or MySQL/MariaDB databases.
     namespace: Option<String>,
     /// Omit to list tables and views in namespace; set to list columns.
     relation: Option<String>,

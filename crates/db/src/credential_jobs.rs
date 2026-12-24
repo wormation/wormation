@@ -121,7 +121,7 @@ pub async fn database_catalog(
         "INSERT INTO credential_jobs
              (tenant_id, credential_id, id, kind, status, database_catalog_request, credential_version, expires_at)
          SELECT tenant_id, id, $3, 'database_catalog', 'queued', $4, updated_at, now() + interval '2 minutes'
-         FROM credentials WHERE tenant_id = $1 AND id = $2 AND type IN ('postgres', 'mysql', 'mssql')",
+         FROM credentials WHERE tenant_id = $1 AND id = $2 AND type IN ('postgres', 'mysql', 'mssql', 'oracle')",
     )
     .bind(address.tenant)
     .bind(address.credential)

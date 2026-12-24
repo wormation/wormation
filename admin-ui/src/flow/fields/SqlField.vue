@@ -29,8 +29,8 @@ function toggleBrowser() {
   if (isDesktop()) desktopVisible = browse.value
 }
 const hint = computed(() => `SQL is literal. ${props.example} · Bound parameters: ["{{ $json.value }}"]. ${
-  { PostgreSQL: 'Positions start at $1.', 'SQL Server': 'Positions start at @P1.' }[props.dialect as string]
-    ?? 'Each ? consumes the next value in order.'
+  { PostgreSQL: 'Positions start at $1.', 'SQL Server': 'Positions start at @P1.', Oracle: 'Positions start at :1.',
+    MySQL: 'Each ? consumes the next value in order.', MariaDB: 'Each ? consumes the next value in order.' }[props.dialect]
 }`)
 watch([() => auth.user?.tenantId, () => auth.tenantContextStale, () => props.readonly], () => {
   open.value = false

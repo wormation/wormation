@@ -14,7 +14,11 @@ const MAX_BINDINGS: usize = 64;
 fn database(kind: &str) -> bool {
     matches!(
         kind,
-        "integration.postgres" | "integration.mysql" | "integration.mariadb" | "integration.mssql"
+        "integration.postgres"
+            | "integration.mysql"
+            | "integration.mariadb"
+            | "integration.mssql"
+            | "integration.oracle"
     )
 }
 

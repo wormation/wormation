@@ -7,6 +7,7 @@ use wormation_nodes::{NodeContext, PortItems, RunInfo, execute_with_parameters};
 use super::*;
 
 mod mssql_live;
+mod oracle_live;
 
 #[tokio::test]
 async fn postgres_tls_never_falls_back_to_plaintext() {
@@ -56,10 +57,12 @@ impl TestCredential {
                     match self.db {
                         Database::Postgres => "postgres".into(),
                         Database::Mssql => "sa".into(),
+                        Database::Oracle => "wormtest".into(),
                         _ => "root".into(),
                     },
                 ),
                 ("database".into(), "wormation_test".into()),
+                ("serviceName".into(), "FREEPDB1".into()),
                 (
                     "tls".into(),
                     if matches!(self.db, Database::Mssql) {
@@ -72,7 +75,9 @@ impl TestCredential {
             secrets: SecretFields::from_strings(BTreeMap::from([(
                 "password".into(),
                 // SQL Server requires a digit and an uppercase letter.
-                if matches!(self.db, Database::Mssql) {
+                if matches!(self.db, Database::Oracle) {
+                    "WormationTest366".into()
+                } else if matches!(self.db, Database::Mssql) {
                     "Wormation-test1".into()
                 } else {
                     "wormation-test".into()
@@ -92,6 +97,17 @@ impl TestCredential {
         config: Value,
         input: Vec<Value>,
     ) -> Result<PortItems, NodeError> {
+        self.run_cancellable(node, config, input, Default::default())
+            .await
+    }
+
+    async fn run_cancellable(
+        &self,
+        node: &dyn Node,
+        config: Value,
+        input: Vec<Value>,
+        cancellation: tokio_util::sync::CancellationToken,
+    ) -> Result<PortItems, NodeError> {
         match execute_with_parameters(
             node,
             NodeContext {
@@ -109,7 +125,7 @@ impl TestCredential {
                 resumed: false,
                 credentials: self,
                 collect_item_errors: false,
-                cancellation: Default::default(),
+                cancellation,
                 node_outputs: None,
                 lineage: None,
                 ai: None,
@@ -850,6 +866,9 @@ async fn live_routine_deadline_and_redaction() {
 async fn live_actions(f: &TestCredential, ns: &str, relation: &str, table: &str) {
     let pg = matches!(f.db, Database::Postgres);
     let mssql = matches!(f.db, Database::Mssql);
+    let id = f.db.quote("id").unwrap();
+    let col = f.db.quote("name").unwrap();
+    let n = f.db.quote("n").unwrap();
     let mut cfg = json!({"operation":"count","namespace":ns,"relation":relation,"limit":1,"pagination":true,"filters":[{"column":"sort group","operator":"eq","value":"{{ $json.id }}"}]});
     let input = vec![json!({"id":7}), json!({"id":9})];
     assert_eq!(
@@ -866,7 +885,7 @@ async fn live_actions(f: &TestCredential, ns: &str, relation: &str, table: &str)
     assert_eq!(
         f.sql(
             "query",
-            &format!("SELECT COUNT(*) AS n FROM {table} WHERE name IS NULL")
+            &format!("SELECT COUNT(*) AS {n} FROM {table} WHERE {col} IS NULL")
         )
         .await["main"],
         [json!({"n":2})]
@@ -879,7 +898,7 @@ async fn live_actions(f: &TestCredential, ns: &str, relation: &str, table: &str)
     cfg["filters"][0]["column"] = json!("id");
     f.v2(cfg.clone(), vec![json!({"id":17})]).await.unwrap();
     assert_eq!(
-        f.sql("query", &format!("SELECT name FROM {table} ORDER BY id"))
+        f.sql("query", &format!("SELECT {col} FROM {table} ORDER BY {id}"))
             .await["main"],
         [json!({"name":null}), json!({"name":"O'Reilly"})]
     );
@@ -898,6 +917,8 @@ async fn live_actions(f: &TestCredential, ns: &str, relation: &str, table: &str)
         "execute",
         &if mssql {
             format!("INSERT INTO {table} (id) SELECT id FROM (VALUES {bulk}) v(id)")
+        } else if matches!(f.db, Database::Oracle) {
+            format!("INSERT INTO {table} ({id}) SELECT level+99 FROM dual CONNECT BY level<=1001")
         } else {
             format!("INSERT INTO {table} (id) VALUES {bulk}")
         },
@@ -908,8 +929,11 @@ async fn live_actions(f: &TestCredential, ns: &str, relation: &str, table: &str)
         f.v2(count, vec![json!({})]).await.unwrap()["main"],
         [json!({"count":1002})]
     );
-    f.sql("execute", &format!("DELETE FROM {table} WHERE id >= 100"))
+    f.sql("execute", &format!("DELETE FROM {table} WHERE {id} >= 100"))
         .await;
+    if matches!(f.db, Database::Oracle) {
+        return; // PL/SQL signatures and results are covered in oracle_live.
+    }
     let name = format!("r{}", Uuid::new_v4().simple());
     let mut call = json!({"operation":"function","routineNamespace":ns,"routine":name,"arguments":[{"expression":"{{ $json.id }}"}]});
     // SQL Server needs `@` and a schema for functions.
@@ -1023,9 +1047,13 @@ async fn live(db: Database, port_var: &str) {
     };
     let fixture = TestCredential { db, port };
     let mssql = matches!(db, Database::Mssql);
+    let oracle = matches!(db, Database::Oracle);
+    let [id, name, amount, created] =
+        ["id", "name", "amount", "created_at"].map(|v| db.quote(v).unwrap());
     let namespace = match db {
         Database::Postgres => "public",
         Database::Mssql => "dbo",
+        Database::Oracle => "WORMTEST",
         _ => "wormation_test",
     };
     let relation = format!("order rows {}", &Uuid::new_v4().simple().to_string()[..12]);
@@ -1039,12 +1067,12 @@ async fn live(db: Database, port_var: &str) {
         Database::Postgres => "GENERATED BY DEFAULT AS IDENTITY",
         Database::Mysql | Database::Mariadb => "AUTO_INCREMENT",
         // An IDENTITY column refuses the explicit IDs used below.
-        Database::Mssql => "DEFAULT 0",
+        Database::Mssql | Database::Oracle => "DEFAULT 0",
     };
     fixture
         .sql(
             "execute",
-            &format!("CREATE TABLE {table} (id INTEGER {identity} PRIMARY KEY, {sort_column} INTEGER, name VARCHAR(64), amount DECIMAL(20, 2))"),
+            &format!("CREATE TABLE {table} ({id} INTEGER {identity} PRIMARY KEY, {sort_column} INTEGER, {name} VARCHAR(64), {amount} DECIMAL(20, 2))"),
         )
         .await;
     let mut probe = json!({"operation":"exists","namespace":namespace,"relation":relation});
@@ -1068,7 +1096,7 @@ async fn live(db: Database, port_var: &str) {
     fixture
         .sql(
             "execute",
-            &format!("INSERT INTO {table} (id,{sort_column}) VALUES (17,7),(18,7)"),
+            &format!("INSERT INTO {table} ({id},{sort_column}) VALUES (17,7),(18,7)"),
         )
         .await;
     assert_eq!(
@@ -1177,7 +1205,7 @@ async fn live(db: Database, port_var: &str) {
         [json!({"rowsReturned":2,"hasMore":true,"nextOffset":2})]
     );
     let raw = Instant::now();
-    let equivalent = fixture.sql("query", &format!("SELECT id, name FROM {table} WHERE {sort_column} IS NOT NULL AND id IN (1,2,3,4) ORDER BY {sort_column}, id {}", if mssql { "OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY" } else { "LIMIT 2" })).await;
+    let equivalent = fixture.sql("query", &format!("SELECT {id}, {name} FROM {table} WHERE {sort_column} IS NOT NULL AND {id} IN (1,2,3,4) ORDER BY {sort_column}, {id} {}", if mssql || oracle { "OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY" } else { "LIMIT 2" })).await;
     eprintln!(
         "{} smoke timing: connect={connect_elapsed:?} select_rows={built_elapsed:?} raw_sql={:?}",
         db.kind(),
@@ -1222,14 +1250,14 @@ async fn live(db: Database, port_var: &str) {
             .await
             .unwrap();
         let bind = db.marker(1);
-        let page = if mssql {
+        let page = if mssql || oracle {
             format!("OFFSET {offset} ROWS FETCH NEXT 2 ROWS ONLY")
         } else {
             format!("LIMIT 2 OFFSET {offset}")
         };
         let expected = fixture.execute(json!({
             "operation":"query", "sqlVersion":1, "sql":format!(
-                "SELECT id, name FROM {table} WHERE (name = {bind} OR id IN (1, 3)) AND {sort_column} IS NOT NULL ORDER BY {sort_column}, id {page}"
+                "SELECT {id}, {name} FROM {table} WHERE ({name} = {bind} OR {id} IN (1, 3)) AND {sort_column} IS NOT NULL ORDER BY {sort_column}, {id} {page}"
             ),
             "parameters": ["O'Reilly"]
         }), vec![json!({})]).await.unwrap();
@@ -1304,13 +1332,14 @@ async fn live(db: Database, port_var: &str) {
     let amount = fixture
         .sql(
             "query",
-            &format!("SELECT amount FROM {table} WHERE id = 1;"),
+            &format!("SELECT {amount} FROM {table} WHERE {id} = 1;"),
         )
         .await;
     assert_eq!(amount["main"][0]["amount"], "123456789012345.67");
     let show = match db {
         Database::Postgres => "SHOW server_version",
         Database::Mssql => "SELECT name FROM sys.tables",
+        Database::Oracle => "SELECT table_name FROM user_tables",
         _ => "SHOW TABLES",
     };
     assert!(!fixture.sql("query", show).await["main"].is_empty());
@@ -1337,10 +1366,11 @@ async fn live(db: Database, port_var: &str) {
     let sql = match db {
         Database::Postgres => "SELECT $1::text AS name",
         Database::Mssql => "SELECT @P1 AS name",
+        Database::Oracle => "SELECT :1 AS \"name\" FROM dual",
         _ => "SELECT ? AS name",
     };
     for (options, expected) in [
-        (json!({}), if mssql { 1 } else { 2 }),
+        (json!({}), if mssql || oracle { 1 } else { 2 }),
         (json!({"sqlVersion":1}), 1),
         (json!({"sqlVersion":1,"sqlMode":"each"}), 2),
     ] {
@@ -1368,7 +1398,7 @@ async fn live(db: Database, port_var: &str) {
             .is_err()
     );
     fixture.sql("execute", &format!("DROP TABLE {table}")).await;
-    fixture.sql("execute", &format!("CREATE TABLE {table} (id INTEGER PRIMARY KEY, name VARCHAR(64), created_at {} DEFAULT CURRENT_TIMESTAMP)", if mssql { "DATETIME2" } else { "TIMESTAMP" })).await;
+    fixture.sql("execute", &format!("CREATE TABLE {table} ({id} INTEGER PRIMARY KEY, {name} VARCHAR(64), {created} {} DEFAULT CURRENT_TIMESTAMP)", if mssql { "DATETIME2" } else { "TIMESTAMP" })).await;
     for fields in [true, false] {
         let mut config = json!({"operation":"insert","namespace":namespace,"relation":relation});
         if fields {
@@ -1387,7 +1417,7 @@ async fn live(db: Database, port_var: &str) {
             .await
             .unwrap();
         assert_eq!(inserted["main"], vec![json!({"rowsAffected":1}); 2]);
-        let sql = format!("SELECT id, name, created_at FROM {table} ORDER BY id");
+        let sql = format!("SELECT {id}, {name}, {created} FROM {table} ORDER BY {id}");
         let before = fixture.sql("query", &sql).await;
         assert!(!before["main"][0]["created_at"].is_null());
         config["operation"] = json!("upsert");
@@ -1397,7 +1427,7 @@ async fn live(db: Database, port_var: &str) {
                 .execute(config.clone(), vec![json!({"id":1,"name":name})])
                 .await
                 .unwrap();
-            let affected = if mssql || matches!(db, Database::Postgres) {
+            let affected = if mssql || oracle || matches!(db, Database::Postgres) {
                 1
             } else {
                 2
@@ -1532,7 +1562,7 @@ fn write_statements_cover_every_json_value_type() {
                 let expected: Vec<_> = values.as_object().unwrap().values().cloned().collect();
                 assert_eq!(insert_typed.params, expected);
             }
-            Database::Mssql => unreachable!("see mssql_writes_quote_names_and_bind_values"),
+            Database::Mssql | Database::Oracle => unreachable!("covered by driver-specific tests"),
         }
     }
     let unsigned = json!({"operation": "insert", "relation": "t", "writeFields": [

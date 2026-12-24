@@ -83,10 +83,10 @@ it('keeps previously escaped parameters literal until Expression is selected', a
   expect(wrapper.emitted('update:config')).toEqual([[{ parameters }]])
 })
 
-for (const [kind, dialect] of [['postgres', 'PostgreSQL'], ['mysql', 'MySQL'], ['mariadb', 'MariaDB']] as const) {
+for (const [kind, dialect] of [['postgres', 'PostgreSQL'], ['mysql', 'MySQL'], ['mariadb', 'MariaDB'], ['oracle', 'Oracle']] as const) {
   it.each([undefined, 'query', 'execute'])(`${dialect} %s isolates literal SQL and preserves other fields`, async operation => {
-    const sql = kind === 'postgres' ? '  SELECT $$a$b$$ -- test\n' : ' SELECT `a``b` /* test */\n'
-    const config = { operation, sql, parameters: ['{{ $json.id }}'], unknown: 'kept', ...(operation ? { sqlVersion: 1, sqlMode: 'once' } : {}) }
+    const sql = kind === 'oracle' ? ' SELECT :1 FROM dual;  ' : kind === 'postgres' ? '  SELECT $$a$b$$ -- test\n' : ' SELECT `a``b` /* test */\n'
+    const config = { operation, sql, parameters: ['{{ $json.id }}'], unknown: 'kept', ...(operation && kind !== 'oracle' ? { sqlVersion: 1, sqlMode: 'once' } : {}) }
     const nodeType = create(NodeTypeSchema, { type: `integration.${kind}`, configSchemaJson: JSON.stringify({ fields: [
       { name: 'operation', type: 'select', default: 'query' },
       { name: 'databaseTarget', type: 'databaseTarget', showIf: { operation: ['select'] } },
@@ -101,7 +101,8 @@ for (const [kind, dialect] of [['postgres', 'PostgreSQL'], ['mysql', 'MySQL'], [
     })
     await vi.waitFor(() => expect(wrapper.findComponent(SqlField).exists()).toBe(true))
     expect(wrapper.getComponent(SqlField).props('dialect')).toBe(dialect)
-    if (!operation) expect(wrapper.text()).toContain('Enable direct SQL')
+    if (kind === 'oracle') expect(wrapper.text()).not.toContain('Enable direct SQL')
+    else if (!operation) expect(wrapper.text()).toContain('Enable direct SQL')
     async function click(text: string) {
       const button = wrapper.findAll('button').find(b => b.text() === text)
       if (!button) throw new Error(text)
@@ -133,5 +134,6 @@ for (const [kind, dialect] of [['postgres', 'PostgreSQL'], ['mysql', 'MySQL'], [
 it('quotes each name independently', () => {
   expect(identifier('PostgreSQL', 'a.b', 'a"b')).toBe('"a.b"."a""b"')
   expect(identifier('SQL Server', 'dbo', 'a]b')).toBe('[dbo].[a]]b]')
+  expect(identifier('Oracle', 'SALES', 'Order lines')).toBe('"SALES"."Order lines"')
   expect(identifier('MariaDB', 'select', 'a`b')).toBe('`select`.`a``b`')
 })

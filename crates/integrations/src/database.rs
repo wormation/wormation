@@ -20,6 +20,8 @@ use wormation_nodes::{
 mod catalog;
 mod extended;
 mod mssql;
+mod oracle;
+pub use oracle::oracle_child;
 mod routine;
 mod select;
 pub use catalog::browse;
@@ -51,6 +53,7 @@ enum Database {
     Mysql,
     Mariadb,
     Mssql,
+    Oracle,
 }
 
 impl Database {
@@ -60,6 +63,7 @@ impl Database {
             Self::Mysql => "mysql",
             Self::Mariadb => "mariadb",
             Self::Mssql => "mssql",
+            Self::Oracle => "oracle",
         }
     }
 
@@ -88,12 +92,14 @@ impl Database {
             || (matches!(self, Self::Postgres) && value.len() > 63)
             || (matches!(self, Self::Mysql | Self::Mariadb) && value.chars().count() > 64)
             || (matches!(self, Self::Mssql) && value.encode_utf16().count() > 128)
+            || (matches!(self, Self::Oracle) && (value.len() > 128 || value.contains('"')))
         {
             return Err("select a valid schema, table or column identifier".into());
         }
         Ok(match self {
             Self::Postgres => format!("\"{}\"", value.replace('"', "\"\"")),
             Self::Mssql => format!("[{}]", value.replace(']', "]]")),
+            Self::Oracle => format!("\"{value}\""),
             _ => format!("`{}`", value.replace('`', "``")),
         })
     }
@@ -102,24 +108,29 @@ impl Database {
         match self {
             Self::Postgres => format!("${index}"),
             Self::Mssql => format!("@P{index}"),
+            Self::Oracle => format!(":{index}"),
             _ => "?".into(),
         }
     }
 
     /// Earlier versions of the other nodes also run SQL in an older format.
     fn modern_sql(self, config: &Value) -> bool {
-        matches!(self, Self::Mssql) || config["sqlVersion"].as_u64() == Some(1)
+        matches!(self, Self::Mssql | Self::Oracle) || config["sqlVersion"].as_u64() == Some(1)
     }
 
     fn namespace(self) -> &'static str {
         match self {
             Self::Postgres => "public",
             Self::Mssql => "dbo",
+            Self::Oracle => "SHOP",
             Self::Mysql | Self::Mariadb => "shop",
         }
     }
 
     async fn connect(self, credential: &Resolved) -> Result<DbConnection, String> {
+        if matches!(self, Self::Oracle) {
+            return oracle::connect(credential).await.map(DbConnection::Oracle);
+        }
         if matches!(self, Self::Mssql) {
             // The futures of this client are too large for the stack.
             return Box::pin(mssql::connect(credential))
@@ -183,12 +194,14 @@ pub fn register(registry: &mut Registry) {
             .expect("unique database behavior");
     }
     registry.register(Arc::new(extended::Extended(Database::Mssql)));
+    registry.register(Arc::new(extended::Extended(Database::Oracle)));
 }
 
 pub async fn test(credential: &Resolved) -> Result<(), String> {
     let database = match credential.kind.as_str() {
         "postgres" => Database::Postgres,
         "mssql" => Database::Mssql,
+        "oracle" => Database::Oracle,
         _ => Database::Mysql,
     };
     tokio::time::timeout(super::TIMEOUT, database.connect(credential))
@@ -201,11 +214,13 @@ enum DbConnection {
     Postgres(PgConnection),
     Mysql(MySqlConnection),
     Mssql(Box<mssql::Connection>),
+    Oracle(Box<oracle::Connection>),
 }
 
 impl DbConnection {
     async fn begin(&mut self) -> Result<DbTransaction<'_>, String> {
         match self {
+            Self::Oracle(conn) => Ok(DbTransaction::Oracle(conn)),
             Self::Postgres(conn) => {
                 let mut tx = conn.begin().await.map_err(db_error)?;
                 sqlx::query("SET LOCAL statement_timeout = '30s'")
@@ -232,6 +247,7 @@ enum DbTransaction<'a> {
     Mysql(Transaction<'a, MySql>),
     /// Rolls back when the connection is dropped, which every error does.
     Mssql(&'a mut mssql::Connection),
+    Oracle(&'a mut oracle::Connection),
 }
 
 impl DbTransaction<'_> {
@@ -240,6 +256,7 @@ impl DbTransaction<'_> {
             Self::Postgres(_) => "postgresql",
             Self::Mysql(_) => "mysql",
             Self::Mssql(_) => "microsoft.sql_server",
+            Self::Oracle(_) => "oracle.db",
         }
     }
 
@@ -248,6 +265,7 @@ impl DbTransaction<'_> {
             Self::Postgres(tx) => tx.commit().await.map_err(db_error),
             Self::Mysql(tx) => tx.commit().await.map_err(db_error),
             Self::Mssql(conn) => Box::pin(conn.commit()).await,
+            Self::Oracle(conn) => conn.commit().await,
         }
     }
 
@@ -266,6 +284,7 @@ impl DbTransaction<'_> {
     ) -> Result<bool, String> {
         match self {
             Self::Mssql(conn) => return Box::pin(conn.invoke(statement, output, response)).await,
+            Self::Oracle(conn) => return conn.invoke(statement, output, response).await,
             Self::Postgres(tx) => {
                 let sql = if statement.legacy_pg_rows {
                     format!(
@@ -549,13 +568,16 @@ impl Output {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Response {
     Normal,
     Probe,
     Procedure,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Statement {
+    oracle: oracle::Kind,
     sql: String,
     params: Vec<Value>,
     rows: bool,
@@ -637,7 +659,17 @@ fn write_fields(
 }
 
 impl Statement {
+    #[cfg(test)]
     fn new(db: Database, config: &Value, scope: &Scope<'_>) -> Result<Self, String> {
+        Self::typed(db, config, scope, &oracle::Columns::default())
+    }
+
+    fn typed(
+        db: Database,
+        config: &Value,
+        scope: &Scope<'_>,
+        types: &oracle::Columns,
+    ) -> Result<Self, String> {
         let operation = operation(config);
         let render_json = |key: &str, default: &str| {
             let source = config[key].as_str().unwrap_or(default);
@@ -680,7 +712,12 @@ impl Statement {
                 .cloned()
                 .ok_or("parameters must be an array")?;
             return Ok(Self {
-                sql: sql.to_owned(),
+                oracle: oracle::Kind::Sql,
+                sql: if matches!(db, Database::Oracle) {
+                    oracle::sql(sql)?
+                } else {
+                    sql.to_owned()
+                },
                 params,
                 rows: operation == "query",
                 legacy_pg_rows: operation == "query" && !modern,
@@ -691,7 +728,7 @@ impl Statement {
         if !matches!(operation, "insert" | "upsert") {
             return Err("select a database operation".into());
         }
-        let structured = matches!(db, Database::Mssql)
+        let structured = matches!(db, Database::Mssql | Database::Oracle)
             || config["relation"].as_str().is_some_and(|s| !s.is_empty());
         let table = if structured {
             match config["namespace"].as_str().filter(|s| !s.is_empty()) {
@@ -734,6 +771,9 @@ impl Statement {
             .collect::<Result<Vec<_>, _>>()?;
         if matches!(db, Database::Mssql) {
             return mssql_write(config, &table, data);
+        }
+        if matches!(db, Database::Oracle) {
+            return oracle::write(config, &table, data, types);
         }
         let mut sql = match db {
             Database::Postgres => {
@@ -800,6 +840,7 @@ impl Statement {
             _ => data.into_iter().map(|(_, value)| value).collect(),
         };
         Ok(Self {
+            oracle: oracle::Kind::Sql,
             sql,
             params,
             rows: false,
@@ -873,6 +914,7 @@ fn mssql_write(config: &Value, table: &str, data: Map<String, Value>) -> Result<
         format!("{insert} VALUES ({values})")
     };
     Ok(Statement {
+        oracle: oracle::Kind::Sql,
         sql,
         params,
         rows: false,
@@ -891,8 +933,9 @@ impl Node for Database {
             Self::Mysql => ("MySQL", "brand:mysql"),
             Self::Mariadb => ("MariaDB", "database"),
             Self::Mssql => ("Microsoft SQL Server", "database-zap"),
+            Self::Oracle => ("Oracle Database", "cylinder"),
         };
-        let namespace = if matches!(self, Self::Postgres | Self::Mssql) {
+        let namespace = if matches!(self, Self::Postgres | Self::Mssql | Self::Oracle) {
             "Schema"
         } else {
             "Database"
@@ -900,6 +943,7 @@ impl Node for Database {
         let example = match self {
             Self::Postgres => "SELECT $1::text AS value",
             Self::Mssql => "SELECT @P1 AS value",
+            Self::Oracle => "SELECT :1 AS \"value\" FROM dual",
             Self::Mysql | Self::Mariadb => "SELECT ? AS value",
         };
         NodeDescriptor {
@@ -956,6 +1000,11 @@ impl Node for Database {
                 Self::Postgres => POSTGRES_AUTH,
                 Self::Mysql | Self::Mariadb => MYSQL_AUTH,
                 Self::Mssql => MSSQL_AUTH,
+                Self::Oracle => &[CredentialField {
+                    field: "credential",
+                    types: &["oracle"],
+                    required: true,
+                }],
             },
         }
     }
@@ -976,6 +1025,9 @@ impl Node for Database {
             }
             if matches!(self, Self::Mssql) {
                 mssql::check_sql(config["sql"].as_str().unwrap_or_default())?;
+            }
+            if matches!(self, Self::Oracle) {
+                oracle::sql(config["sql"].as_str().unwrap_or_default())?;
             }
             if !matches!(
                 config["sqlMode"].as_str().unwrap_or("once"),
@@ -1025,11 +1077,15 @@ impl Node for Database {
                 .await
                 .map_err(|error| NodeError::Execution(credential.secrets.redact(&error)))?;
             let mut output = Output::default();
+            let types = oracle::columns(&mut tx, ctx.config)
+                .await
+                .map_err(NodeError::Execution)?;
             if operation(ctx.config) == "select"
                 && let Some(item) = items.first()
             {
-                let selection =
+                let mut selection =
                     select::Selection::new(*self, ctx.config).map_err(NodeError::Config)?;
+                selection.types = types;
                 let page = selection
                     .run(&mut tx, &scope.item(item, &items, 0), &mut output)
                     .await
@@ -1048,8 +1104,9 @@ impl Node for Database {
                 && ctx.config["sqlMode"] != "each";
             let count = if once { 1 } else { items.len() };
             for (index, item) in items.iter().take(count).enumerate() {
-                let statement = Statement::new(*self, ctx.config, &scope.item(item, &items, index))
-                    .map_err(|error| NodeError::item(index, error))?;
+                let statement =
+                    Statement::typed(*self, ctx.config, &scope.item(item, &items, index), &types)
+                        .map_err(|error| NodeError::item(index, error))?;
                 tx.run(&statement, &mut output)
                     .await
                     .map_err(|error| NodeError::item(index, credential.secrets.redact(&error)))?;
@@ -1059,8 +1116,11 @@ impl Node for Database {
                 .map_err(|error| NodeError::Execution(credential.secrets.redact(&error)))?;
             Ok(NodeResult::main(output.rows))
         };
-        tokio::time::timeout(super::TIMEOUT, execute)
-            .await
-            .map_err(|_| NodeError::Execution("database operation timed out".into()))?
+        tokio::select! {
+            biased;
+            _ = ctx.cancellation.cancelled(), if matches!(self,Self::Oracle) => Err(NodeError::Execution("Oracle execution cancelled".into())),
+            result = tokio::time::timeout(super::TIMEOUT, execute) => result
+                .map_err(|_| NodeError::Execution("database operation timed out".into()))?,
+        }
     }
 }

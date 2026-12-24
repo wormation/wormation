@@ -29,6 +29,11 @@ allow = [
 crate = "webpki-root-certs"
 allow = ["CDLA-Permissive-2.0"]
 
+[[licenses.exceptions]]
+# CA certificate data bundled by oracledb.
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
+
 [bans]
 wildcards = "deny"
 # Internal path dependencies (`x.workspace = true`) of unpublished crates are fine.

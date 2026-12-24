@@ -76,7 +76,7 @@ let verificationTimer: ReturnType<typeof setTimeout> | undefined
 
 const fixedFields = new Set([
   'origin', 'baseUrl', 'authorizationUrl', 'tokenUrl', 'tokenAuthMethod', 'clientId', 'scope',
-  'host', 'port', 'database', 'tls', 'bucket', 'fingerprint',
+  'host', 'port', 'database', 'serviceName', 'tls', 'bucket', 'fingerprint',
 ])
 const mqttVersions = ['3.1', '3.1.1', '5.0'].map((version) => ({ value: version, label: version }))
 const defaultTlsMode = computed(() => ({ smtp: 'starttls', ftp: 'explicit', ldap: 'ldaps' })[typeId.value ?? ''] ?? 'verify-full')
@@ -107,7 +107,7 @@ const tlsModes = computed(() => {
   if (typeId.value === 'mssql') return [verify, encrypt]
   return typeId.value === 'postgres' ? [verify, encrypt, disable] : [verify, disable]
 })
-const editableTls = computed(() => ['postgres', 'mssql', 'mqtt'].includes(typeId.value ?? ''))
+const editableTls = computed(() => ['postgres', 'mssql', 'oracle', 'mqtt'].includes(typeId.value ?? ''))
 const tlsChanged = computed(() => editableTls.value && !!activeCredential.value
   && (values.value.tls || 'verify-full') !== (activeCredential.value.publicMeta.tls || 'verify-full'))
 const tlsNeedsPassword = computed(() => tlsChanged.value && (
@@ -1219,6 +1219,12 @@ async function submit() {
           >
             Use a GET endpoint that requires authentication, such as {{ values.origin?.replace(/\/$/, '') || 'https://api.example.com' }}/me or /me.
             Only the path is saved. Leave blank to use {{ selectedPreset ? 'the service default' : '/' }}.
+          </span>
+          <span
+            v-else-if="field.name === 'tls' && typeId === 'oracle'"
+            class="text-xs text-muted-foreground"
+          >
+            {{ values.tls === 'disable' ? 'Statements and rows are readable on the network. Default port: 1521.' : 'Verified TLS uses port 2484 by default. Use a trusted direct listener. Redirects can expose sign-in traffic before the session is rejected.' }}
           </span>
           <span
             v-else-if="field.name === 'tls' && typeId === 'amqp'"

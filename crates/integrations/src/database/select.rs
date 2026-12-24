@@ -2,7 +2,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use wormation_expr::{Scope, is_template, render_value};
 
-use super::{Database, DbTransaction, Output, Statement};
+use super::{Database, DbTransaction, Output, Statement, oracle};
 
 const MAX_LIMIT: u64 = 1_000;
 const MAX_OFFSET: u64 = 1_000_000;
@@ -232,6 +232,7 @@ struct Config {
 }
 
 pub(super) struct Selection {
+    pub(super) types: oracle::Columns,
     db: Database,
     config: Config,
     table: String,
@@ -295,8 +296,14 @@ impl Selection {
         let mut params = Vec::new();
         let predicate = self.predicate(scope, &mut params)?;
         Ok(Statement {
+            oracle: oracle::Kind::Sql,
             sql: if matches!(self.db, Database::Mssql) {
                 format!("SELECT TOP (1) 1 AS found FROM {}{predicate}", self.table)
+            } else if matches!(self.db, Database::Oracle) {
+                format!(
+                    "SELECT 1 FROM {}{predicate} FETCH FIRST 1 ROW ONLY",
+                    self.table
+                )
             } else {
                 format!("SELECT 1 FROM {}{predicate} LIMIT 1", self.table)
             },
@@ -315,6 +322,9 @@ impl Selection {
             "count" if matches!(self.db, Database::Mssql) => {
                 format!("SELECT COUNT_BIG(*) AS [count] FROM {}", self.table)
             }
+            "count" if matches!(self.db, Database::Oracle) => {
+                format!("SELECT COUNT(*) AS \"count\" FROM {}", self.table)
+            }
             "count" => format!("SELECT COUNT(*) AS count FROM {}", self.table),
             "delete" => format!("DELETE FROM {}", self.table),
             "update" => {
@@ -329,6 +339,9 @@ impl Selection {
                     let marker = self.db.marker(params.len() + 1);
                     if matches!(self.db, Database::Mssql) {
                         let marker = super::mssql_marker(&mut params, value);
+                        assignments.push(format!("{column} = {marker}"));
+                    } else if matches!(self.db, Database::Oracle) {
+                        let marker = oracle::bind(&self.types, &mut params, &name, value)?;
                         assignments.push(format!("{column} = {marker}"));
                     } else if matches!(self.db, Database::Postgres) {
                         params.push(json!({name:value}));
@@ -347,6 +360,7 @@ impl Selection {
             return Err("missing write condition".into());
         }
         Ok(Statement {
+            oracle: oracle::Kind::Sql,
             sql: prefix + &predicate,
             params,
             rows: op == "count",
@@ -401,6 +415,7 @@ impl Selection {
             page_offset(&config.offset)?;
         }
         Ok(Self {
+            types: oracle::Columns::default(),
             db,
             config,
             table: format!("{schema}.{relation}"),
@@ -414,6 +429,9 @@ impl Selection {
         }
         if value.is_null() || value.is_array() || value.is_object() {
             return Err("use a scalar filter value, or use Is null / Is not null".into());
+        }
+        if matches!(self.db, Database::Oracle) {
+            return oracle::bind(&self.types, params, column, value);
         }
         let marker = self.db.marker(params.len() + 1);
         if matches!(self.db, Database::Postgres) {
@@ -470,6 +488,13 @@ impl Selection {
                         .iter()
                         .map(|value| self.bind(params, &filter.column, value.clone()))
                         .collect::<Result<Vec<_>, _>>()?;
+                    if matches!(self.db, Database::Oracle) && markers.len() > 1000 {
+                        let groups = markers
+                            .chunks(1000)
+                            .map(|part| format!("{column} IN ({})", part.join(", ")))
+                            .collect::<Vec<_>>();
+                        return Ok(format!("({})", groups.join(" OR ")));
+                    }
                     Ok(format!("{column} {operator} ({})", markers.join(", ")))
                 }
                 _ => {
@@ -544,7 +569,7 @@ impl Selection {
         let offset_marker = self.db.marker(params.len() + 2);
         let page = match self.db {
             Database::Mssql if !config.pagination => None,
-            Database::Mssql => Some(format!(
+            Database::Mssql | Database::Oracle => Some(format!(
                 " OFFSET {offset_marker} ROWS FETCH NEXT {limit_marker} ROWS ONLY"
             )),
             _ => Some(format!(" LIMIT {limit_marker} OFFSET {offset_marker}")),
@@ -555,6 +580,7 @@ impl Selection {
         }
         Ok((
             Statement {
+                oracle: oracle::Kind::Sql,
                 sql,
                 params,
                 rows: true,

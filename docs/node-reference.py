@@ -66,6 +66,7 @@ details = {
 for db in ('postgres', 'mariadb', 'mysql'):
     details['integration.' + db] = 'Select Rows with pagination adds a `page` output. Version 2 also supports Row Exists with `true` and `false` outputs. See xref:nodes:integrations.adoc#database-nodes[database settings].'
 details['integration.mssql'] = 'Select Rows with pagination adds a `page` output. Row Exists has `true` and `false` outputs. See xref:nodes:integrations.adoc#sql-server[SQL Server settings and data types].'
+details['integration.oracle'] = 'Preview. Select Rows with pagination adds a `page` output. Row Exists has `true` and `false` outputs. See xref:nodes:integrations.adoc#oracle[Oracle Database settings and data types].'
 
 
 def emit(name, content):

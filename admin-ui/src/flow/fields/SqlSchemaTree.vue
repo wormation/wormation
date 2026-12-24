@@ -21,7 +21,7 @@ function branch(path: string[]) {
   const [namespace, relation] = path
   const page = databaseCatalog({ credential: props.credential, namespace, relation })
   const scope = relation ? `columns in ${quote(path)}` : namespace ? `tables in ${quote(path)}`
-    : defaultSchema(props.dialect) ? 'schemas' : 'databases'
+    : defaultSchema(props.dialect) || props.dialect === 'Oracle' ? 'schemas' : 'databases'
   return reactive({ path, scope, ...page })
 }
 type Branch = ReturnType<typeof branch>
@@ -63,7 +63,7 @@ function snapshot(): SqlBrowserState {
 }
 
 async function preferredNamespace(page: Branch, previous?: SqlBrowserState) {
-  const fallback = defaultSchema(props.dialect) ?? props.connectionDatabase
+  const fallback = props.dialect === 'Oracle' ? page.names[0] : defaultSchema(props.dialect) ?? props.connectionDatabase
   for (const name of new Set([props.namespace, previous?.namespace, fallback])) {
     if (!name) continue
     if (page.names.includes(name)) return name

@@ -1,4 +1,9 @@
+fn main() -> anyhow::Result<()> {
+    wormation_integrations::oracle_child();
+    run()
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn run() -> anyhow::Result<()> {
     wormation_worker::cli().await
 }

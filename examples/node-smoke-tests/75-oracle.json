@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "variables": {},
+  "flows": [{
+    "key": "7a0c4a5e-6f0b-4c53-9a7e-36600000075a",
+    "name": "75 · Oracle Database",
+    "credentials": [{"name": "Node Smoke Tests · Oracle fixture", "type": "oracle"}],
+    "settings": {"tags": ["node-smoke-test"], "timeout_ms": 45000},
+    "definition": {
+      "nodes": [
+        {"id":"guide","type":"core.note","name":"How to run and what to expect","position":{"x":0,"y":-280},"config":{"text":"Choose the Oracle Database credential and run with no input. This read-only query returns one item with TOTAL = 42. The two markers share one bound value."}},
+        {"id":"start","type":"trigger.start","position":{"x":0,"y":0},"config":{}},
+        {"id":"query","type":"integration.oracle","version":1,"name":"Double a number","position":{"x":320,"y":0},"config":{"credential":"rustmation:credential:0","operation":"query","sql":"SELECT :1 + :1 AS total FROM dual","parameters":[21]}}
+      ],
+      "edges": [{"from":"start","to":"query"}]
+    }
+  }]
+}

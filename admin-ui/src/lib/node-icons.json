@@ -376,6 +376,11 @@
   },
   {
     "category": "Integrations",
+    "icon": "cylinder",
+    "kind": "integration.oracle"
+  },
+  {
+    "category": "Integrations",
     "icon": "brand:postgresql",
     "kind": "integration.postgres"
   },

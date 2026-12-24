@@ -34,6 +34,7 @@ export default defineConfig({
       cwd: process.env.E2E_RUNTIME,
       command: [
         'exec env -i "PATH=$PATH" "HOME=$HOME" "DATABASE_URL=$E2E_DATABASE_URL"',
+        ...(process.env.E2E_ORACLE_PORT ? ['WORMATION_ENABLE_ORACLE_PREVIEW=true'] : []),
         ...(process.env.E2E_NETWORK ? [
           'SSL_CERT_FILE="$E2E_RUNTIME/network.crt"',
           `WORMATION_NETWORK_POLICY='${JSON.stringify({ resolver: '127.0.0.1:18474', targets: [

@@ -26,6 +26,15 @@ pub(super) fn statement(
             .as_str()
             .filter(|s| !wormation_expr::is_template(s))
             .ok_or("enter static routine names")?;
+        if matches!(db, Database::Oracle)
+            && key == "routine"
+            && let Some((package, name)) = value.split_once('.')
+        {
+            if name.contains('.') {
+                return Err("enter ROUTINE or PACKAGE.ROUTINE".into());
+            }
+            return Ok(format!("{}.{}", db.quote(package)?, db.quote(name)?));
+        }
         db.quote(value)
     };
     let qualified = format!("{}.{}", name("routineNamespace")?, name("routine")?);
@@ -36,6 +45,7 @@ pub(super) fn statement(
         return Err("choose once or each".into());
     }
     let mssql = matches!(db, Database::Mssql);
+    let oracle = matches!(db, Database::Oracle);
     let prefix = if procedure {
         if mssql { "EXEC" } else { "CALL" }
     } else {
@@ -45,7 +55,7 @@ pub(super) fn statement(
             .unwrap_or("scalar")
         {
             "scalar" => "SELECT",
-            "rows" if pg || mssql => "SELECT * FROM",
+            "rows" if pg || mssql || oracle => "SELECT * FROM",
             _ => return Err("choose Scalar: MySQL and MariaDB functions return no rows".into()),
         }
     };
@@ -59,10 +69,10 @@ pub(super) fn statement(
         {
             match arg.get("mode") {
                 None => {}
-                Some(mode) if mode == "in" || (mode == "inout" && pg && procedure) => {}
+                Some(mode) if mode == "in" || (mode == "inout" && (pg || oracle) && procedure) => {}
                 Some(mode)
                     if mode == "out"
-                        && pg
+                        && (pg || oracle)
                         && procedure
                         && arg.get("literal").is_none()
                         && arg.get("expression").is_none() =>
@@ -72,7 +82,7 @@ pub(super) fn statement(
                 }
                 _ => {
                     return Err(
-                        "OUT and INOUT require a PostgreSQL procedure; OUT takes no value".into(),
+                        "OUT and INOUT require a PostgreSQL or Oracle procedure; OUT takes no value".into(),
                     );
                 }
             }
@@ -95,6 +105,11 @@ pub(super) fn statement(
     let alias = if prefix == "SELECT" { " AS result" } else { "" };
     let slots = slots.join(", ");
     Ok(Statement {
+        oracle: if oracle {
+            oracle::Kind::routine(config)
+        } else {
+            oracle::Kind::Sql
+        },
         sql: if prefix == "EXEC" {
             format!("EXEC {qualified} {slots}")
         } else {

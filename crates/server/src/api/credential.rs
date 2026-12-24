@@ -1741,7 +1741,7 @@ impl CredentialService for CredentialApi {
         let current = credentials::get(&self.state.pool, Address { tenant, credential })
             .await
             .map_err(db_err)?
-            .filter(|row| matches!(row.kind.as_str(), "postgres" | "mysql" | "mssql"))
+            .filter(|row| matches!(row.kind.as_str(), "postgres" | "mysql" | "mssql" | "oracle"))
             .ok_or_else(|| Status::not_found("database credential not found"))?;
         self.check_key(&current)?;
         let request = database_catalog::Request {
@@ -2269,6 +2269,7 @@ fn check_fixed_fields(
         "host",
         "port",
         "database",
+        "serviceName",
         "tls",
         "bucket",
         "fingerprint",
@@ -2276,7 +2277,7 @@ fn check_fixed_fields(
         if let Some(new) = incoming.get(field)
             && new != current.get(field).map_or("", String::as_str)
         {
-            if matches!(kind, "postgres" | "mssql") && field == "tls" {
+            if matches!(kind, "postgres" | "mssql" | "oracle") && field == "tls" {
                 if secrets.get("password").is_none() {
                     return Err(Status::invalid_argument(
                         "re-enter the password to change the TLS mode",
@@ -2559,7 +2560,7 @@ mod tests {
         let none = SecretFields::default();
         let secrets =
             SecretFields::from_strings(BTreeMap::from([("password".into(), "replacement".into())]));
-        for kind in ["postgres", "mssql"] {
+        for kind in ["postgres", "mssql", "oracle"] {
             let mut fields = BTreeMap::from([("tls".into(), "require".into())]);
             assert!(check_fixed_fields(kind, &fields, &current, &none, false).is_err());
             assert!(check_fixed_fields(kind, &fields, &current, &secrets, false).is_ok());

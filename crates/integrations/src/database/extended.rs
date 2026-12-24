@@ -48,7 +48,7 @@ impl Node for Extended {
     fn descriptor(&self) -> NodeDescriptor {
         let mut d = self.0.descriptor();
         let schema = &mut d.config_schema;
-        if matches!(self.0, Database::Mssql) {
+        if matches!(self.0, Database::Mssql | Database::Oracle) {
             // There is no older SQL format to choose.
             let fields = schema["fields"].as_array_mut().unwrap();
             fields.retain(|field| field["name"] != "sqlVersion");
@@ -83,6 +83,11 @@ impl Node for Extended {
                     .as_array_mut()
                     .unwrap()
                     .push(json!("update")),
+                Some("keys") if matches!(self.0, Database::Oracle) => {
+                    field["description"] = json!(
+                        "Choose a unique constraint. Empty text is NULL in Oracle and cannot be a key."
+                    );
+                }
                 _ => {}
             }
         }
@@ -92,7 +97,7 @@ impl Node for Extended {
         }));
         let pg = matches!(self.0, Database::Postgres);
         let namespace = self.0.namespace();
-        let schemas = pg || matches!(self.0, Database::Mssql);
+        let schemas = pg || matches!(self.0, Database::Mssql | Database::Oracle);
         let fields = schema["fields"].as_array_mut().unwrap();
         let show = json!({"operation":["function","procedure"]});
         fields.extend([
@@ -171,7 +176,7 @@ impl Node for Extended {
         let config = ctx.config;
         self.check_config(config).map_err(NodeError::Config)?;
         let op = operation(config);
-        let target = (!is_routine(config))
+        let mut target = (!is_routine(config))
             .then(|| Selection::target(self.0, config))
             .transpose()
             .map_err(NodeError::Config)?;
@@ -191,6 +196,9 @@ impl Node for Extended {
                     .map_err(NodeError::Execution)?;
                 let redact = |e: String| NodeError::Execution(credential.secrets.redact(&e));
                 let mut tx = conn.begin().await.map_err(redact)?;
+                if let Some(target) = &mut target {
+                    target.types = oracle::columns(&mut tx, config).await.map_err(redact)?;
+                }
                 let mut decisions = Vec::with_capacity(items.len().min(MAX_ROWS));
                 let limit = if target.is_none() && config["routineMode"] != "each" {
                     1
@@ -247,9 +255,12 @@ impl Node for Extended {
                 tx.commit().await.map_err(redact)?;
                 Ok::<_, NodeError>(decisions)
             };
-            let decisions = tokio::time::timeout(crate::TIMEOUT, batch)
-                .await
-                .map_err(|_| NodeError::Execution("database operation timed out".into()))??;
+            let decisions = tokio::select! {
+                biased;
+                _ = ctx.cancellation.cancelled(), if matches!(self.0,Database::Oracle) => return Err(NodeError::Execution("Oracle execution cancelled".into())),
+                result = tokio::time::timeout(crate::TIMEOUT,batch) => result
+                    .map_err(|_| NodeError::Execution("database operation timed out".into()))??,
+            };
             for (index, (item, hit)) in items.into_iter().zip(decisions).enumerate() {
                 sources.record(if hit { "true" } else { "false" }, (0, index), None);
                 if hit { yes.push(item) } else { no.push(item) }

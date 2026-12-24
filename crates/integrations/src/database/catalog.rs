@@ -12,12 +12,18 @@ pub async fn browse(
         "postgres" => Database::Postgres,
         "mysql" => Database::Mysql,
         "mssql" => Database::Mssql,
-        _ => return Err("select a PostgreSQL, MySQL-compatible or SQL Server credential".into()),
+        "oracle" => Database::Oracle,
+        _ => {
+            return Err(
+                "select a PostgreSQL, MySQL-compatible, Oracle or SQL Server credential".into(),
+            );
+        }
     };
     let fetch = async {
         let mut connection = db.connect(credential).await?;
         let mut entries = match &mut connection {
             DbConnection::Mssql(connection) => Box::pin(connection.catalog(request)).await?,
+            DbConnection::Oracle(connection) => connection.catalog(request).await?,
             connection => catalog_entries(connection, request)
                 .await
                 .map_err(db_error)?,
@@ -62,7 +68,7 @@ async fn catalog_entries(
     let limit = i64::from(request.limit) + 1;
     let offset = i64::from(request.offset);
     match conn {
-        DbConnection::Mssql(_) => unreachable!("has its own catalog"),
+        DbConnection::Mssql(_) | DbConnection::Oracle(_) => unreachable!("has its own catalog"),
         DbConnection::Postgres(conn) => {
             let sql = match (namespace, relation) {
                 (Some(_), Some(_)) => concat!(
@@ -177,6 +183,7 @@ pub(super) async fn primary_key(
 ) -> Result<Vec<String>, String> {
     match tx {
         DbTransaction::Mssql(conn) => return Box::pin(conn.primary_key(namespace, relation)).await,
+        DbTransaction::Oracle(conn) => return conn.primary_key(namespace, relation).await,
         DbTransaction::Postgres(tx) => {
             sqlx::query_scalar(concat!(
                 "SELECT a.attname::text

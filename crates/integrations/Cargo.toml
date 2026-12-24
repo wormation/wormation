@@ -55,6 +55,8 @@ tokio.workspace = true
 tokio-rustls.workspace = true
 tokio-stream.workspace = true
 tiberius.workspace = true
+oracledb.workspace = true
+tempfile.workspace = true
 tokio-util = { workspace = true, features = ["codec", "compat", "io"] }
 tonic = { workspace = true, features = ["tls-native-roots", "tls-ring"] }
 tonic-prost.workspace = true

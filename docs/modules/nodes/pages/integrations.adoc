@@ -530,7 +530,7 @@ resets its health and delivery history.
 
 == Data and files
 
-* *PostgreSQL*, *MySQL*, *MariaDB* and *Microsoft SQL Server*: run SQL, select rows, insert, or upsert.
+* *PostgreSQL*, *MySQL*, *MariaDB*, *Oracle Database* and *Microsoft SQL Server*: run SQL, select rows, insert, or upsert.
   MariaDB uses the MySQL credential type. See <<database-nodes>> and <<sql-server>>.
 * *Redis / Valkey*: get, set, or delete string keys. Set can apply a TTL.
 * *SSH directory browsing*: select a saved login, then use *Browse…* in
@@ -903,8 +903,8 @@ In PostgreSQL, MySQL or MariaDB, check the behavior version in the node header.
 For v1, choose *Preview upgrade to v2* in an editable draft. If the editor
 offers only legacy operations, ask an administrator to check deployment
 versions and xref:development:versioning.adoc[node behavior version activation]
-in *Workers*. Reopen the editor after activation. Microsoft SQL Server offers
-all operations in v1. See <<sql-server>> for its differences.
+in *Workers*. Reopen the editor after activation. <<sql-server>> and <<oracle>>
+offer all operations in v1.
 
 On v2, choose *Operation → Row Exists* (previously *Record Exists*), select a table
 and filter `customer_id` by `{{ $json.id }}`. Each original item takes exactly
@@ -928,13 +928,14 @@ For *Execute Function* and *Call Procedure*, enter the static schema/database
 and routine name separately. Add up to 128 arguments in signature order.
 Bind text, numbers, JSON, explicit nulls or expressions. *Once* uses the
 first input; *For each input item* invokes in order. Editing does not execute.
-Functions emit `{"result":value}` including null. PostgreSQL *Return rows*
+Functions emit `{"result":value}` including null. *Return rows* on PostgreSQL, Oracle and SQL Server
 concatenates sets in order and emits nothing for an empty set. Use *Run SQL*
 with explicit casts to disambiguate overloads.
 
 Procedures emit `{"out":{},"resultSets":[]}` even without data. PostgreSQL
 maps OUT (a NULL slot) and INOUT parameters by name into `out`; cursors are
-not fetched. MySQL and MariaDB accept IN only and preserve ordered result sets
+not fetched. Oracle maps OUT and INOUT by name and returns each cursor in
+`resultSets`. MySQL and MariaDB accept IN only and preserve ordered result sets
 including empty sets. Affected-row messages are excluded.
 
 Both routine types can write. Use transactional tables and routines without
@@ -949,7 +950,7 @@ opens alongside the editor on desktop and loads in the background. On narrow
 screens, choose *Browse schema* to open it.
 
 The browser first tries the node's configured schema or database, then the
-last one browsed, then `public` for PostgreSQL, `dbo` for SQL Server or the connection database for
+last one browsed, then your own schema for Oracle, `public` for PostgreSQL, `dbo` for SQL Server or the connection database for
 MySQL/MariaDB. If only one namespace is visible, it opens automatically.
 Expand a table or view to see its columns. The editor remembers open branches
 and whether you hid the desktop pane while editing the same node and credential.
@@ -982,11 +983,12 @@ Use `SELECT $1::text AS value` on PostgreSQL (one-based positions) or
 `SELECT ? AS value` on MySQL and MariaDB (in placeholder order).
 *Apply to node* changes only the SQL.
 
-Connect *Start* to a PostgreSQL, MySQL, or MariaDB node and select a saved credential.
+Connect *Start* to a database node and select a saved credential.
 Choose *Run SQL (return rows)* for a statement that produces rows, or
 *Run SQL (affected rows)* to receive a `rowsAffected` count. Paste one statement and
 choose *Expand editor* → *Execute*. The editor runs it against the real database.
-Use `$1`, `$2`, … in PostgreSQL and `?` in MySQL or MariaDB. Enter bound values as a
+Use `$1`, `$2`, … in PostgreSQL, `:1`, `:2`, … in Oracle, `@P1`, `@P2`, … in
+SQL Server and `?` in MySQL or MariaDB. Enter bound values as a
 JSON array, for example `["{{ $json.email }}"]`. *Bound parameters* defaults to
 *Expression*. If an existing node shows placeholders in *Plain* mode, they bind
 as literal text. Choose *Expression*, review the array and save the flow to
@@ -1005,7 +1007,7 @@ legacy PostgreSQL subquery conversion. To opt in on an existing node, select
 
 To read a table without writing SQL, choose *Select Rows*:
 
-. Browse or enter a PostgreSQL *Schema* (within the credential's database) or a MySQL
+. Browse or enter a PostgreSQL, Oracle or SQL Server *Schema* or a MySQL
   or MariaDB *Database*, then choose a table or view. The catalog lists objects visible
   to the credential. You can enter names manually if discovery is unavailable.
 . Leave *Columns* empty for all columns, or add them using *Select column*.
@@ -1056,11 +1058,12 @@ expression results into JSON text. Supply the credential separately:
 Use either `writeFields` or `values` for 1 to 128 columns. Each field takes one
 scalar literal (including null) or an expression evaluated per item.
 Select mapped conflict keys or enter comma-separated names in `keys`.
-PostgreSQL uses these as the conflict target.
+PostgreSQL uses these as the conflict target. Oracle and SQL Server match on these
+columns. Use a unique constraint on the key columns to prevent duplicates.
 MySQL and MariaDB upserts use the database's unique constraints. All operations use
 the selected database account's grants. A SQL statement that returns rows can still
 write, and database changes can repeat if a flow retries. Some statements require
-running outside a transaction and are unavailable here; MySQL and MariaDB can
+running outside a transaction and are unavailable here; Oracle, MySQL and MariaDB can
 implicitly commit DDL. Each node execution has a 30-second timeout and returns at most
 10,000 row items or 8 MiB.
 
@@ -1072,6 +1075,79 @@ arrays retain `filterMatch` (`all` or `any`). A grouped `filters` object has
 condition with `column`, `operator`, and a `value` when required. Omit
 `filterMatch` for grouped filters. Upgrade servers and workers before deploying
 grouped queries; earlier workers only accept the flat array.
+
+[[oracle]]
+== Oracle Database
+
+This preview uses Oracle's Rust driver `oracledb` 26.0.0-beta.7.
+The local tests use Oracle AI Database Free 26ai. Verification on 19c is pending.
+Connections are disabled by default. For local testing, set
+`WORMATION_ENABLE_ORACLE_PREVIEW=true` on each worker, including a server
+running an embedded worker. Use only a trusted direct listener and a test account.
+Upgrade servers and workers together. Each worker starts up to eight isolated
+Oracle sessions as child processes of its own executable. It needs a writable
+temporary directory for public CA certificates. No Instant Client is required.
+
+=== Connect
+
+Create an *Oracle Database* credential with the listener host, username,
+password and service name (for example `FREEPDB1`). Leave the port blank for
+the default. Choose *Test connection* before saving.
+
+* *Verify certificate and hostname* uses TCPS on port 2484. Install private
+  certificate authorities on each worker. The driver also trusts Mozilla roots.
+  The driver follows redirects during sign-in. A redirect to TCP can expose
+  authentication traffic before the worker rejects the session. Avoid
+  redirecting listeners, including RAC configurations.
+* *Disable TLS* uses TCP on port 1521. Statements and rows are readable on
+  the network. Use only on a trusted network.
+* Native Network Encryption, unverified TLS, client wallets, mutual TLS,
+  proxy users, privileged login, SID, aliases and token sign-in are unsupported.
+
+=== Run SQL and map rows
+
+Try `SELECT :1 + :1 AS total FROM dual;` with `[21]` in *Bound parameters*.
+Both occurrences use the same value and the item is `{"TOTAL":42}`.
+The node removes one trailing SQL semicolon. For PL/SQL blocks, choose
+*Run SQL (affected rows)* and keep the final semicolon. Remove any line
+containing only `/`. A PL/SQL block reports zero affected rows.
+
+*Browse schema* lists your schema first and hides Oracle-maintained schemas.
+Use catalog spelling for names (up to 128 bytes, without double quotes).
+Inserted names are double-quoted. Oracle normally returns uppercase names.
+Use unique aliases; `AS "total"` preserves lowercase. *Count Rows* uses
+`count` and scalar functions use `result`.
+
+* Map `DATE` and timestamp columns from ISO 8601 text. The session uses UTC.
+  A `DATE` keeps time down to seconds. A Boolean maps to `1` or `0` in a
+  `NUMBER` column. `BOOLEAN` stays Boolean. Comparisons with `CHAR` account
+  for padding. *In list* groups values in sets of at most 1,000.
+* Empty text becomes `NULL`. For *Upsert row*, use nonempty conflict keys
+  covered by a unique constraint. A concurrent insert can race with `MERGE`;
+  the node retries that statement once on ORA-00001.
+* The 30-second deadline includes sign-in and the whole batch. A failure or
+  *Stop* disconnects the session and leaves pending work for Oracle to roll
+  back. Oracle may keep running a call and holding locks until it detects
+  the disconnect. DDL commits implicitly. Avoid explicit commits in your SQL or routines.
+  A commit already sent to Oracle cannot be cancelled reliably.
+
+=== Results and routines
+
+`NUMBER` integers from −9,007,199,254,740,991 through 9,007,199,254,740,991
+arrive as numbers. Other `NUMBER` values arrive as text. Dates and timestamps
+use ISO 8601. `RAW` and `BLOB` use `{"base64":"…"}`. `CLOB`, intervals and
+`ROWID` return text. Native `JSON` returns structured values. Convert `LONG`,
+`LONG RAW`, `BFILE`, `XMLTYPE`, `VECTOR` and objects in your SQL. The shared
+10,000-row and 8 MiB limits include nested results.
+
+Enter the schema and `ROUTINE` or `PACKAGE.ROUTINE` separately. Use the order
+and modes shown in `ALL_ARGUMENTS`. If multiple overloads match, use *Run SQL*
+with explicit types. Scalar functions run in PL/SQL and may write. Choose
+*Return rows* for pipelined functions or a returned cursor. Procedures put
+`OUT` and `IN OUT` values in `out` by name and each `SYS_REFCURSOR` in
+`resultSets`. Implicit `DBMS_SQL.RETURN_RESULT` results are unavailable.
+The beta limits text output binds to 16,000 bytes. Use a Unicode database
+character set for multilingual binds.
 
 [[sql-server]]
 == Microsoft SQL Server
