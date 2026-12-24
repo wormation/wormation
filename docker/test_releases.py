@@ -32,6 +32,8 @@ class ReleaseTests(unittest.TestCase):
     def test_release_depends_on_three_verified_pushes(self):
         workflow = Path(".github/workflows/images_publish.yml").read_text()
         self.assertIn("release:\n    needs: publish", workflow)
+        # Must run before the login, and before the release becomes visible.
+        self.assertRegex(workflow, r"(?s)needs: publish.*check-public-images\.sh.*docker login.*releases\.py")
         with tempfile.TemporaryDirectory() as work:
             docker = Path(work) / "docker"
             docker.write_text("""#!/bin/sh

@@ -259,10 +259,10 @@ image tag, and the server and workers must run the same version:
 * `ghcr.io/wormation/wormation-worker:<tag>`
 * `ghcr.io/wormation/wormation-admin-ui:<tag>`
 
-New packages are private by default in GitHub Container Registry. Pulling a private
-image requires read access to that package: sign in with `docker login ghcr.io` using a
-token with `read:packages`. To make the images pullable without login, mark the three
-packages public in the GitHub package settings.
+The images are public and can be pulled without a registry login. Before publishing
+the GitHub release, the workflow checks this for all three images. In a fork, GitHub
+creates new packages as private: set each package to public in its GitHub package
+settings, then rerun the failed job.
 
 The release job builds all three images together with Buildx Bake. Server and
 worker share one native build; the Code component and Admin UI can build in

@@ -53,6 +53,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check that the images can be pulled without a login
+        run: |
+          IMAGE_PREFIX="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/wormation" \
+            IMAGE_TAG="$GITHUB_REF_NAME" bash docker/check-public-images.sh
       - name: Publish the verified tag and Compose asset
         env:
           GH_TOKEN: ${{ github.token }}
