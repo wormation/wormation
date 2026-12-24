@@ -31,7 +31,7 @@ local resources and select credentials in the editor before running.
 [source,json]
 ----
 {
-  "credential": "rustmation:credential:1",
+  "credential": "wormation:credential:1",
   "intervalSeconds": 86400,
   "topic": "wormation-node-fixture"
 }

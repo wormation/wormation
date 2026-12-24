@@ -10,7 +10,7 @@
       "nodes": [
         {"id":"start","type":"trigger.start","position":{"x":0,"y":0},"config":{}},
         {"id":"decide","type":"ai.decide","position":{"x":300,"y":0},"config":{
-          "credential":"rustmation:credential:0","model":"fixture-decision","input":"My demo invoice was charged twice.",
+          "credential":"wormation:credential:0","model":"fixture-decision","input":"My demo invoice was charged twice.",
           "questions":[
             {"name":"spam","type":"predicate","instructions":"Is this spam?"},
             {"name":"team","type":"choice","instructions":"Which team?","options":[{"value":"shipping"},{"value":"billing"}]},

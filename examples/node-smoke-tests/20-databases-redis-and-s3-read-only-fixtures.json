@@ -57,11 +57,11 @@
         "nodes": [
           {
             "id":"names","type":"integration.postgres","position":{"x":310,"y":-230},
-            "config":{"credential":"rustmation:credential:2","operation":"query","sqlVersion":1,"sql":"SELECT 'pg_catalog' AS schema_name UNION ALL SELECT ''"}
+            "config":{"credential":"wormation:credential:2","operation":"query","sqlVersion":1,"sql":"SELECT 'pg_catalog' AS schema_name UNION ALL SELECT ''"}
           },
           {
             "id":"probe","type":"integration.postgres","behaviorVersion":2,"position":{"x":620,"y":-230},
-            "config":{"credential":"rustmation:credential:2","operation":"exists","namespace":"pg_catalog","relation":"pg_namespace","filters":[{"column":"nspname","operator":"eq","value":"{{ $json.schema_name }}"}]}
+            "config":{"credential":"wormation:credential:2","operation":"exists","namespace":"pg_catalog","relation":"pg_namespace","filters":[{"column":"nspname","operator":"eq","value":"{{ $json.schema_name }}"}]}
           },
           {"id":"known","type":"core.noop","name":"Known schema","config":{},"position":{"x":920,"y":-310}},
           {"id":"missing","type":"core.noop","name":"Missing schema","config":{},"position":{"x":920,"y":-150}},
@@ -89,7 +89,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:2",
+              "credential": "wormation:credential:2",
               "operation": "query",
               "sql": "SELECT 42 AS fixture_value",
               "sqlVersion": 1
@@ -104,7 +104,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:1",
+              "credential": "wormation:credential:1",
               "operation": "query",
               "sql": "SELECT 42 AS fixture_value",
               "sqlVersion": 1
@@ -119,7 +119,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "operation": "query",
               "sql": "SELECT 42 AS fixture_value",
               "sqlVersion": 1
@@ -134,7 +134,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:3",
+              "credential": "wormation:credential:3",
               "key": "wormation:node-test",
               "operation": "get"
             },
@@ -148,7 +148,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:4",
+              "credential": "wormation:credential:4",
               "key": "hello.txt",
               "operation": "download"
             },

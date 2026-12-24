@@ -32,7 +32,7 @@
             "position": {"x": 330, "y": 0},
             "config": {
               "endpoint": "https://agent.example.com/v1/invoke",
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "arguments": "{\"query\":\"{{ $json.query }}\",\"limit\":\"{{ $json.limit }}\"}",
               "inputSchema": "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"limit\":{\"type\":\"integer\"}},\"required\":[\"query\",\"limit\"],\"additionalProperties\":false}",
               "resultSchema": "{\"type\":\"object\",\"properties\":{\"summary\":{\"type\":\"string\"},\"count\":{\"type\":\"integer\"}},\"required\":[\"summary\",\"count\"],\"additionalProperties\":false}"

@@ -47,7 +47,7 @@ test('publish to a queue, sample it and start runs from it', async ({ page, base
 
   const file = new URL('../../examples/node-smoke-tests/68-rabbitmq.json', import.meta.url)
   const bundle = JSON.parse(await readFile(file, 'utf8')) as { flows: { definition: { nodes: { id: string, name: string, type: string, config: object }[] } }[] }
-  const bound = JSON.parse(JSON.stringify(bundle.flows[0]?.definition.nodes).replaceAll('rustmation:credential:0', credential.id)) as { id: string, name: string, type: string, config: object }[]
+  const bound = JSON.parse(JSON.stringify(bundle.flows[0]?.definition.nodes).replaceAll('wormation:credential:0', credential.id)) as { id: string, name: string, type: string, config: object }[]
   const { flow } = await flows.saveFlow({ flow: {
     name: 'RabbitMQ round trip', settings: { dataPolicy: DataPolicy.FULL },
     nodes: bound.map((node, index) => ({

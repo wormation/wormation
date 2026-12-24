@@ -93,7 +93,7 @@
           {
             "config": {
               "binaryId": "{{ $json.binary.id }}",
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "operation": "upload",
               "path": "/node-smoke-test.csv"
             },
@@ -107,7 +107,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "operation": "list",
               "path": "/"
             },
@@ -121,7 +121,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "newPath": "{{ $json.path }}.done",
               "operation": "rename",
               "path": "{{ $json.path }}"
@@ -136,7 +136,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "path": "{{ $json.newPath }}"
             },
             "id": "download",
@@ -162,7 +162,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "operation": "delete",
               "path": "{{ $json.path }}"
             },

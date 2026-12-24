@@ -17,17 +17,17 @@
           "config":{"text":"Create an HTTP Basic credential named Node Smoke Tests · Workflow Git fixture for an isolated test repository. Set Repository URL and Branch on all four Git nodes before running. The Push output should report pushed and the branch should contain docs/generated.txt."}},
         {"id":"start","type":"trigger.start","position":{"x":0,"y":0},"config":{}},
         {"id":"clone","type":"core.workflowGit","position":{"x":240,"y":0},
-          "config":{"operation":"clone","repositoryUrl":"https://git.example.test/team/workflow-fixture.git","branch":"main","credential":"rustmation:credential:0"}},
+          "config":{"operation":"clone","repositoryUrl":"https://git.example.test/team/workflow-fixture.git","branch":"main","credential":"wormation:credential:0"}},
         {"id":"pull","type":"core.workflowGit","position":{"x":480,"y":0},
-          "config":{"operation":"pull","repositoryUrl":"https://git.example.test/team/workflow-fixture.git","branch":"main","credential":"rustmation:credential:0"}},
+          "config":{"operation":"pull","repositoryUrl":"https://git.example.test/team/workflow-fixture.git","branch":"main","credential":"wormation:credential:0"}},
         {"id":"file","type":"core.textFile","position":{"x":720,"y":0},
           "config":{"operation":"write","text":"Generated through Workflow Git."}},
         {"id":"write","type":"core.workspaceFiles","position":{"x":960,"y":0},
           "config":{"operation":"write","path":"docs/generated.txt"}},
         {"id":"commit","type":"core.workflowGit","position":{"x":1200,"y":0},
-          "config":{"operation":"commit","repositoryUrl":"https://git.example.test/team/workflow-fixture.git","branch":"main","credential":"rustmation:credential:0","message":"Publish generated file"}},
+          "config":{"operation":"commit","repositoryUrl":"https://git.example.test/team/workflow-fixture.git","branch":"main","credential":"wormation:credential:0","message":"Publish generated file"}},
         {"id":"push","type":"core.workflowGit","position":{"x":1440,"y":0},
-          "config":{"operation":"push","repositoryUrl":"https://git.example.test/team/workflow-fixture.git","branch":"main","credential":"rustmation:credential:0"}}
+          "config":{"operation":"push","repositoryUrl":"https://git.example.test/team/workflow-fixture.git","branch":"main","credential":"wormation:credential:0"}}
       ]
     }
   }]

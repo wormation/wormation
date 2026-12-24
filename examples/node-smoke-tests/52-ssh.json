@@ -11,9 +11,9 @@
       "nodes": [
         {"id":"guide","type":"core.note","position":{"x":0,"y":-260},"config":{"text":"Use a disposable SSH/SFTP account with a readable smoke.txt in its home and no smoke-copy.txt. Verify pwd exits 0 and smoke-copy.txt matches smoke.txt."}},
         {"id":"start","type":"trigger.start","position":{"x":0,"y":0},"config":{}},
-        {"id":"pwd","type":"integration.ssh","position":{"x":240,"y":0},"config":{"credential":"rustmation:credential:0","operation":"execute","command":"pwd","workingDirectory":"."}},
-        {"id":"download","type":"integration.ssh","position":{"x":480,"y":0},"config":{"credential":"rustmation:credential:0","operation":"download","path":"smoke.txt","fileProperty":"report","fileName":"smoke-copy.txt"}},
-        {"id":"upload","type":"integration.ssh","position":{"x":720,"y":0},"config":{"credential":"rustmation:credential:0","operation":"upload","inputBinaryField":"report","targetDirectory":"."}}
+        {"id":"pwd","type":"integration.ssh","position":{"x":240,"y":0},"config":{"credential":"wormation:credential:0","operation":"execute","command":"pwd","workingDirectory":"."}},
+        {"id":"download","type":"integration.ssh","position":{"x":480,"y":0},"config":{"credential":"wormation:credential:0","operation":"download","path":"smoke.txt","fileProperty":"report","fileName":"smoke-copy.txt"}},
+        {"id":"upload","type":"integration.ssh","position":{"x":720,"y":0},"config":{"credential":"wormation:credential:0","operation":"upload","inputBinaryField":"report","targetDirectory":"."}}
       ]
     }
   }]

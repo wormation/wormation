@@ -10,7 +10,7 @@
       "nodes": [
         {"id":"start","type":"trigger.start","position":{"x":0,"y":0},"config":{}},
         {"id":"filter","type":"ai.yesNo","position":{"x":300,"y":0},"config":{
-          "credential":"rustmation:credential:0","model":"fixture-decision",
+          "credential":"wormation:credential:0","model":"fixture-decision",
           "input":"Win a free holiday! Click here now.","question":"Is this spam?"
         }},
         {"id":"spam","name":"Review spam","type":"core.noop","position":{"x":600,"y":-80},"config":{}},

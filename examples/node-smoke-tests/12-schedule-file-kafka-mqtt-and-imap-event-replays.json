@@ -100,7 +100,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:1",
+              "credential": "wormation:credential:1",
               "intervalSeconds": 86400,
               "topic": "wormation-node-fixture"
             },
@@ -124,7 +124,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:2",
+              "credential": "wormation:credential:2",
               "intervalSeconds": 86400,
               "topic": "wormation-node-fixture/replay"
             },
@@ -148,7 +148,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "intervalSeconds": 86400,
               "mailbox": "NodeTests"
             },

@@ -46,7 +46,7 @@
               "y": 0
             },
             "config": {
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "tool": {
                 "name": "lookup",
                 "description": "Check the order status",

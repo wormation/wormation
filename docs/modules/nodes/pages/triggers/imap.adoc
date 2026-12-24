@@ -30,7 +30,7 @@ local resources and select credentials in the editor before running.
 [source,json]
 ----
 {
-  "credential": "rustmation:credential:0",
+  "credential": "wormation:credential:0",
   "intervalSeconds": 86400,
   "mailbox": "NodeTests"
 }

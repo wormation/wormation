@@ -59,7 +59,7 @@
               "y": 0.0
             },
             "config": {
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "operation": "query",
               "sql": "SELECT @P1 AS schema_name, 1 AS position UNION ALL SELECT N'', 2 ORDER BY position",
               "parameters": "[\"dbo\"]"
@@ -74,7 +74,7 @@
               "y": 0.0
             },
             "config": {
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "operation": "exists",
               "namespace": "sys",
               "relation": "schemas",

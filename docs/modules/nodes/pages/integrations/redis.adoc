@@ -32,7 +32,7 @@ local resources and select credentials in the editor before running.
 [source,json]
 ----
 {
-  "credential": "rustmation:credential:3",
+  "credential": "wormation:credential:3",
   "key": "wormation:node-test",
   "operation": "get"
 }

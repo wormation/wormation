@@ -39,7 +39,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "headers": [
                 {
                   "name": "source",
@@ -59,7 +59,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "intervalSeconds": 10,
               "queue": "wormation-node-fixture"
             },

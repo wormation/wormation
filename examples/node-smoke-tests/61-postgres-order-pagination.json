@@ -71,7 +71,7 @@
                 "order_number",
                 "amount_cents"
               ],
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "limit": 100,
               "namespace": "public",
               "offset": 0,
@@ -134,7 +134,7 @@
               "y": 109
             },
             "config": {
-              "credential": "rustmation:credential:1",
+              "credential": "wormation:credential:1",
               "keys": "order_id",
               "namespace": "public",
               "operation": "upsert",
@@ -173,7 +173,7 @@
               "y": 110
             },
             "config": {
-              "credential": "rustmation:credential:1",
+              "credential": "wormation:credential:1",
               "operation": "query",
               "sql": "SELECT count(*) AS orders_saved,\n       count(*) FILTER (WHERE shipping_cents = 0) AS free_shipping,\n       count(*) FILTER (WHERE shipping_cents > 0) AS paid_shipping,\n       sum(subtotal_cents) / 100.0 AS subtotal_eur,\n       sum(shipping_cents) / 100.0 AS shipping_eur,\n       sum(total_cents) / 100.0 AS total_eur\nFROM public.processed_orders",
               "sqlVersion": 1

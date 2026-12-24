@@ -51,7 +51,7 @@ test('exchange files over FTP and pick a remote file', async ({ page, baseURL })
   const bundle = JSON.parse(await readFile(file, 'utf8')) as { flows: { definition: { edges: { from: string, to: string }[], nodes: { id: string, name: string, type: string, config: object }[] } }[] }
   const definition = bundle.flows[0]?.definition
   if (!definition) throw new Error('Expected smoke flow 69')
-  const bound = JSON.parse(JSON.stringify(definition.nodes).replaceAll('rustmation:credential:0', credential.id)) as typeof definition.nodes
+  const bound = JSON.parse(JSON.stringify(definition.nodes).replaceAll('wormation:credential:0', credential.id)) as typeof definition.nodes
   const save = (label: string, nodes: typeof bound, edges: typeof definition.edges) => flows.saveFlow({ flow: {
     name: label, settings: { dataPolicy: DataPolicy.FULL }, edges,
     nodes: nodes.map((node, index) => ({

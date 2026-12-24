@@ -35,7 +35,7 @@ local resources and select credentials in the editor before running.
   "operation": "clone",
   "repositoryUrl": "https://git.example.test/team/workflow-fixture.git",
   "branch": "main",
-  "credential": "rustmation:credential:0"
+  "credential": "wormation:credential:0"
 }
 ----
 

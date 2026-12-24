@@ -41,7 +41,7 @@ local resources and select credentials in the editor before running.
 [source,json]
 ----
 {
-  "credential": "rustmation:credential:0",
+  "credential": "wormation:credential:0",
   "operation": "query",
   "sql": "SELECT @P1 AS schema_name, 1 AS position UNION ALL SELECT N'', 2 ORDER BY position",
   "parameters": "[\"dbo\"]"

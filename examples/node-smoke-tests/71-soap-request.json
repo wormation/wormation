@@ -62,7 +62,7 @@
               "action": "urn:orders/ConfirmOrder",
               "bodyFormat": "values",
               "body": "{{ $json }}",
-              "securityCredential": "rustmation:credential:0"
+              "securityCredential": "wormation:credential:0"
             },
             "id": "confirm",
             "name": "Confirm the order",

@@ -47,7 +47,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "payload": "{\"fixture\":\"node-smoke-test\"}",
               "topic": "wormation-node-fixture"
             },
@@ -61,7 +61,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:1",
+              "credential": "wormation:credential:1",
               "payload": "{\"fixture\":\"node-smoke-test\"}",
               "topic": "wormation-node-fixture/publish"
             },

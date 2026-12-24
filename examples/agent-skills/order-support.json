@@ -15,7 +15,7 @@
           "type": "ai.agent",
           "position": { "x": 310, "y": 0 },
           "config": {
-            "credential": "rustmation:credential:0",
+            "credential": "wormation:credential:0",
             "system": "Load the relevant ticket skill before drafting a response. If the skill is missing, return a setup request.",
             "prompt": "Can you check the status of order 8?",
             "repairOutput": true,

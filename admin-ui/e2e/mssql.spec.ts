@@ -66,7 +66,7 @@ test('browse, query and route rows from SQL Server', async ({ page, baseURL }) =
     name: 'SQL Server smoke', settings: { dataPolicy: DataPolicy.FULL },
     nodes: definition.nodes.filter(node => node.id !== 'guide').map((node, index) => ({
       id: node.id, name: node.name, type: node.type, x: index * 300,
-      configJson: JSON.stringify(node.config).replaceAll('rustmation:credential:0', credential.id),
+      configJson: JSON.stringify(node.config).replaceAll('wormation:credential:0', credential.id),
     })),
     edges: definition.edges.map(edge => ({ from: edge.from, to: edge.to, fromPort: edge.from_port })),
   } }, caller)

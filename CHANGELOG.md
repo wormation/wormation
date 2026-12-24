@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- New workflow bundles and flow packages use `wormation:credential:` placeholders.
+  Existing exports still import. Upgrade the destination server before importing
+  new exports that contain credentials.
 - The Marketplace shows the retry time for a known GitHub rate limit even
   when the server cannot resolve GitHub's address.
 

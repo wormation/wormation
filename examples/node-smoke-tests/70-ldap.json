@@ -43,7 +43,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "filter": "(&(objectClass=person)(mail=:mail))",
               "filterValues": [
                 {
@@ -65,7 +65,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "filter": "(&(objectClass=groupOfNames)(member=:dn))",
               "filterValues": [
                 {

@@ -29,7 +29,7 @@ local resources and select credentials in the editor before running.
 [source,json]
 ----
 {
-  "credential": "rustmation:credential:0",
+  "credential": "wormation:credential:0",
   "operation": "node-smoke-test-ssh"
 }
 ----

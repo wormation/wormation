@@ -11,6 +11,7 @@ use wormation_engine::FlowDefinition;
 use wormation_nodes::Registry;
 
 use crate::{Error, Result, environments, flows};
+pub(crate) mod placeholder;
 pub mod skills;
 
 pub const MAX_FLOWS: usize = 50;
@@ -41,7 +42,6 @@ pub(crate) fn pinned(flows: &[Workflow]) -> bool {
             .any(|n| n.behavior_version.is_some())
     })
 }
-pub(crate) const PLACEHOLDER: &str = "rustmation:credential:";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Credential {
@@ -342,7 +342,7 @@ fn export(
                     let index = required
                         .binary_search(descriptor)
                         .expect("descriptor collected above");
-                    *value = format!("{PLACEHOLDER}{index}");
+                    *value = placeholder::encode(index);
                 }
                 Ok(())
             })?;
@@ -568,7 +568,7 @@ pub(crate) fn prepare_import_with(
                 &mut workflow.settings,
                 &ids,
                 |value| {
-                    if let Some(index) = value.strip_prefix(PLACEHOLDER) {
+                    if let Some(index) = placeholder::strip_prefix(value) {
                         let choice = index
                             .parse::<usize>()
                             .ok()
@@ -848,7 +848,7 @@ mod tests {
         });
         workflow.definition.nodes[1].config["tools"] = json!([{
             "kind":"mcp", "name":"lookup", "remoteTool":"lookup",
-            "credential":"rustmation:credential:1"
+            "credential":"wormation:credential:1"
         }]);
         let batch = vec![workflow.clone()];
         assert!(prepare_import(batch.clone(), None, &LocalFlows::new(), &[], &registry).is_err());
@@ -863,7 +863,7 @@ mod tests {
                 .contains("Lookup")
         );
         assert!(flows::prepare(&registry, "test", &draft.workflow.definition, None).is_err());
-        workflow.definition.nodes[1].config["credential"] = json!("rustmation:credential:99");
+        workflow.definition.nodes[1].config["credential"] = json!("wormation:credential:99");
         assert!(prepare_draft_import(vec![workflow], None, &[], &registry).is_err());
     }
 

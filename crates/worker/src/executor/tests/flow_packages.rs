@@ -1566,7 +1566,9 @@ async fn package_install_binds_local_credentials_and_snapshots_only_declared_var
     let text = packages::export(&pool, SOURCE, PACKAGE, "1.0.0")
         .await
         .unwrap();
-    assert!(text.contains("rustmation:credential:0"));
+    assert!(text.contains("wormation:credential:0"));
+    let legacy = text.replace("wormation:credential:0", "rustmation:credential:0");
+    packages::Artifact::decode(&legacy, &registry).unwrap();
     assert!(
         !text.contains("private-")
             && !text.contains("staging")

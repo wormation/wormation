@@ -30,7 +30,7 @@ local resources and select credentials in the editor before running.
 [source,json]
 ----
 {
-  "credential": "rustmation:credential:1",
+  "credential": "wormation:credential:1",
   "payload": "{\"fixture\":\"node-smoke-test\"}",
   "topic": "wormation-node-fixture/publish"
 }

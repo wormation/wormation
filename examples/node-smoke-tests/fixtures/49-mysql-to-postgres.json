@@ -10,7 +10,7 @@
       "nodes": [
         {"id":"start","type":"trigger.start","position":{"x":0,"y":0},"config":{}},
         {"id":"customers","type":"integration.mysql","position":{"x":220,"y":0},"config":{
-          "operation":"select","namespace":"shop","relation":"customers","credential":"rustmation:credential:0","limit":100
+          "operation":"select","namespace":"shop","relation":"customers","credential":"wormation:credential:0","limit":100
         }},
         {"id":"map","type":"core.mapFields","position":{"x":440,"y":0},"config":{
           "version":1,"rules":[
@@ -20,7 +20,7 @@
           ]
         }},
         {"id":"contacts","type":"integration.postgres","position":{"x":660,"y":0},"config":{
-          "operation":"upsert","namespace":"public","relation":"contacts","credential":"rustmation:credential:1","values":"{{ $json }}","keys":"customerId"
+          "operation":"upsert","namespace":"public","relation":"contacts","credential":"wormation:credential:1","values":"{{ $json }}","keys":"customerId"
         }}
       ],
       "edges":[{"from":"start","to":"customers"},{"from":"customers","to":"map"},{"from":"map","to":"contacts"}]

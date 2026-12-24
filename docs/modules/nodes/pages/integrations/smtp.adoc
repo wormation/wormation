@@ -32,7 +32,7 @@ local resources and select credentials in the editor before running.
 [source,json]
 ----
 {
-  "credential": "rustmation:credential:0",
+  "credential": "wormation:credential:0",
   "from": "source@example.invalid",
   "to": "target@example.invalid",
   "subject": "Synthetic HTML fixture",

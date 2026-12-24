@@ -59,7 +59,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "mailbox": "NodeTests",
               "operation": "fetch",
               "uid": "1",
@@ -75,7 +75,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:2",
+              "credential": "wormation:credential:2",
               "from": "source@example.invalid",
               "subject": "Synthetic fixture",
               "text": "Synthetic fixture",
@@ -91,7 +91,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:1",
+              "credential": "wormation:credential:1",
               "operation": "download",
               "path": "/fixtures/hello.txt"
             },

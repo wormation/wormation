@@ -346,7 +346,7 @@ pub fn member_is_supported(registry: &Registry, member: &bundles::Workflow) -> R
                     && value.as_str() != Some("")
                     && value
                         .as_str()
-                        .and_then(|value| value.strip_prefix(bundles::PLACEHOLDER))
+                        .and_then(bundles::placeholder::strip_prefix)
                         .and_then(|value| value.parse::<usize>().ok())
                         .is_none_or(|index| index >= member.credentials.len())
                 {

@@ -37,7 +37,7 @@ local resources and select credentials in the editor before running.
 [source,json]
 ----
 {
-  "credential": "rustmation:credential:2",
+  "credential": "wormation:credential:2",
   "operation": "query",
   "sqlVersion": 1,
   "sql": "SELECT 'pg_catalog' AS schema_name UNION ALL SELECT ''"

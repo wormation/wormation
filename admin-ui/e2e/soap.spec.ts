@@ -27,7 +27,7 @@ test('call a SOAP service with XML, values and WS-Security', async ({ page, base
     const bundle = JSON.parse(await readFile(file, 'utf8')) as { flows: { definition: { edges: { from: string, to: string }[], nodes: { id: string, name: string, type: string, config: object }[] } }[] }
     const definition = bundle.flows[0]?.definition
     if (!definition) throw new Error('Expected smoke flow 71')
-    const bound = JSON.parse(JSON.stringify(definition.nodes).replaceAll('rustmation:credential:0', credential.id)) as typeof definition.nodes
+    const bound = JSON.parse(JSON.stringify(definition.nodes).replaceAll('wormation:credential:0', credential.id)) as typeof definition.nodes
     const { flow } = await flows.saveFlow({ flow: {
       name: 'SOAP orders', settings: { dataPolicy: DataPolicy.FULL }, edges: definition.edges,
       nodes: bound.map((node, index) => ({

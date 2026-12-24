@@ -55,7 +55,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "maxTokens": 32,
               "model": "fixture-chat",
               "prompt": "Synthetic fixture: PEN, quantity 2."
@@ -70,7 +70,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "maxSeconds": 8,
               "maxSteps": 1,
               "maxTokens": 32,
@@ -94,7 +94,7 @@
                   "value": "Pens and paper"
                 }
               ],
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "maxTokens": 32,
               "model": "fixture-classify",
               "prompt": "Synthetic fixture: PEN, quantity 2."
@@ -109,7 +109,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "maxTokens": 32,
               "model": "fixture-extract",
               "outputSchema": {
@@ -140,7 +140,7 @@
           },
           {
             "config": {
-              "credential": "rustmation:credential:0",
+              "credential": "wormation:credential:0",
               "maxTokens": 32,
               "model": "fixture-embedding",
               "prompt": "Synthetic fixture: PEN, quantity 2."

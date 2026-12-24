@@ -53,7 +53,7 @@ test('search an LDAP directory', async ({ page, baseURL }) => {
   const bundle = JSON.parse(await readFile(file, 'utf8')) as { flows: { definition: { edges: { from: string, to: string }[], nodes: { id: string, name: string, type: string, config: object }[] } }[] }
   const definition = bundle.flows[0]?.definition
   if (!definition) throw new Error('Expected smoke flow 70')
-  const bound = JSON.parse(JSON.stringify(definition.nodes).replaceAll('rustmation:credential:0', credential.id)) as typeof definition.nodes
+  const bound = JSON.parse(JSON.stringify(definition.nodes).replaceAll('wormation:credential:0', credential.id)) as typeof definition.nodes
   const { flow } = await flows.saveFlow({ flow: {
     name: 'LDAP search', settings: { dataPolicy: DataPolicy.FULL }, edges: definition.edges,
     nodes: bound.map((node, index) => ({

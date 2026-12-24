@@ -36,7 +36,7 @@ local resources and select credentials in the editor before running.
 [source,json]
 ----
 {
-  "credential": "rustmation:credential:4",
+  "credential": "wormation:credential:4",
   "key": "hello.txt",
   "operation": "download"
 }

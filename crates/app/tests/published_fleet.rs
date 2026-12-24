@@ -546,7 +546,7 @@ async fn fleet_bundle_restores_133_graphs_with_cross_batch_links_and_credential_
             .collect::<Vec<_>>(),
         [50, 50, 33]
     );
-    assert!(json.contains("rustmation:credential:0"));
+    assert!(json.contains("wormation:credential:0"));
     assert!(!json.contains("fixture-fleet-token") && !json.contains(&ciphertext));
     assert!(
         !json.contains(&source_credential.to_string()) && !json.contains(&final_id.to_string())
