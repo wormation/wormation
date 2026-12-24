@@ -471,6 +471,53 @@ fn identify<'a>(catalog: &'a [Version], kind: &str) -> Option<&'a Version> {
     matched.next().is_none().then_some(first)
 }
 
+/// Installed releases that export the same node, except its own, newest first.
+fn releases<'a>(
+    catalog: &'a [Version],
+    source: &Version,
+    kind: &str,
+) -> Vec<(semver::Version, &'a Version, &'a str)> {
+    let export = guest(source, kind);
+    let mut found: Vec<_> = catalog
+        .iter()
+        .filter(|target| target.package == source.package && target.version != source.version)
+        .filter_map(|target| {
+            let version = semver::Version::parse(&target.version).ok()?;
+            let kind = target.kinds.iter().find(|k| guest(target, k) == export)?;
+            Some((version, target, kind.as_str()))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found
+}
+
+/// Only newer stable releases are suggested. Others need an explicit choice.
+fn suggested(target: &semver::Version, current: &semver::Version) -> bool {
+    target.pre.is_empty() && target.cmp_precedence(current).is_gt()
+}
+
+pub(crate) struct Update<'a> {
+    pub package: &'a str,
+    pub export: &'a str,
+    pub current: &'a str,
+    pub available: &'a str,
+}
+
+/// The newest suggested release for a pinned node, from installed metadata only.
+pub(crate) fn update<'a>(catalog: &'a [Version], kind: &'a str) -> Option<Update<'a>> {
+    let source = identify(catalog, kind).filter(|source| source.enabled)?;
+    let current = semver::Version::parse(&source.version).ok()?;
+    let (_, target, _) = releases(catalog, source, kind)
+        .into_iter()
+        .find(|(version, target, _)| target.enabled && suggested(version, &current))?;
+    Some(Update {
+        package: &source.package,
+        export: guest(source, kind)?,
+        current: &source.version,
+        available: &target.version,
+    })
+}
+
 fn candidates(
     registry: &Registry,
     catalog: &[Version],
@@ -484,45 +531,24 @@ fn candidates(
         let Ok(current) = semver::Version::parse(&source.version) else {
             continue;
         };
-        let mut choices = Vec::new();
-        for target in catalog
-            .iter()
-            .filter(|t| t.package == source.package && t.version != source.version)
-        {
-            let Ok(version) = semver::Version::parse(&target.version) else {
-                continue;
-            };
-            let Some(kind) = target
-                .kinds
-                .iter()
-                .find(|k| guest(target, k) == guest(source, &node.kind))
-            else {
-                continue;
-            };
+        for (version, target, kind) in releases(catalog, source, &node.kind) {
             let enabled = target.enabled
                 && source.enabled
                 && registry.get(kind).is_some()
                 && registry.get(&node.kind).is_some();
-            let recommended =
-                enabled && version.pre.is_empty() && version.cmp_precedence(&current).is_gt();
-            choices.push((
-                version,
-                Candidate {
-                    node_id: node.id.clone(),
-                    source: node.kind.clone(),
-                    package: source.package.clone(),
-                    version: source.version.clone(),
-                    target: kind.clone(),
-                    target_version: target.version.clone(),
-                    enabled,
-                    recommended,
-                    origin: origin(source),
-                    target_origin: origin(target),
-                },
-            ));
+            out.push(Candidate {
+                node_id: node.id.clone(),
+                source: node.kind.clone(),
+                package: source.package.clone(),
+                version: source.version.clone(),
+                target: kind.to_owned(),
+                target_version: target.version.clone(),
+                enabled,
+                recommended: enabled && suggested(&version, &current),
+                origin: origin(source),
+                target_origin: origin(target),
+            });
         }
-        choices.sort_by(|a, b| b.0.cmp(&a.0));
-        out.extend(choices.into_iter().map(|(_, c)| c));
     }
     out
 }

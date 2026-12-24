@@ -113,6 +113,23 @@ Log v3, new nodes use it. Upgrading a draft to v3 removes the worker payload
 option. Choose a level, conditions and a message to display selected values
 in xref:development:editor-tools.adoc#_watch_log_nodes[Debug → Logs].
 
+[#node-updates]
+=== Find outdated nodes
+
+Open *Flows → Overview → Node updates* to see all flows with outdated nodes and
+their current and available versions. The list covers drafts and published versions.
+
+* *Update available:* the draft contains the older version. *Review update* opens the
+  node in the editor.
+* *Publish to apply:* the draft no longer contains the older version, but the published
+  version still does.
+
+A plugin version is offered once it is installed and enabled. A new behavior of a
+built-in node is offered once all live workers support it. The list never changes a flow.
+
+API clients call `FlowService.ListNodeUpdates`; agents use the `list_node_updates` MCP tool.
+Both need `flows:read`.
+
 === Coordinated cutover
 
 . Start from Wormation 0.16.0. Review older workflows on that build first,

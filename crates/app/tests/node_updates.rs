@@ -1,0 +1,426 @@
+use serde_json::{Value, json};
+use wormation_app::{
+    node_updates::{self as updates, Counts, Page, Query, Source, State},
+    plugin_upgrade,
+};
+use wormation_db::{DEFAULT_TENANT_ID as TENANT, PgPool, Uuid, flows, plugins, versions, workers};
+use wormation_engine::FlowDefinition;
+use wormation_nodes::{
+    BuiltinOptions, Node, NodeContext, NodeDescriptor, NodeError, NodeResult, Registry,
+};
+
+fn definition(nodes: Value) -> FlowDefinition {
+    serde_json::from_value(json!({"nodes": nodes})).unwrap()
+}
+
+async fn save(
+    pool: &PgPool,
+    tenant: Uuid,
+    id: Option<Uuid>,
+    name: &str,
+    nodes: Value,
+    enabled: bool,
+) -> Uuid {
+    flows::save(
+        pool,
+        tenant,
+        flows::Save {
+            id,
+            name,
+            definition: &definition(nodes),
+            enabled,
+            settings: None,
+            credentials: &[],
+            registrations: &[],
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .id
+}
+
+fn registry() -> Registry {
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    registry.enable_versioned_writes();
+    registry
+}
+
+async fn worker(pool: &PgPool, capabilities: &[String]) -> Uuid {
+    let id = Uuid::new_v4();
+    workers::heartbeat(pool, id, "worker", "test", None, "", None)
+        .await
+        .unwrap();
+    workers::report_capabilities(pool, id, capabilities)
+        .await
+        .unwrap();
+    id
+}
+
+async fn install(pool: &PgPool, version: &str, exports: &[&str], enabled: bool) -> Vec<String> {
+    let digest = [version.len() as u8 + version.as_bytes()[0]; 32];
+    let kinds: Vec<String> = exports
+        .iter()
+        .map(|export| format!("tenantpkg.shop.{export}@{version}:{}", hex::encode(digest)))
+        .collect();
+    plugins::upload(
+        pool,
+        TENANT,
+        plugins::Upload {
+            package: "shop",
+            version,
+            kinds: &kinds,
+            digest: &digest,
+            component: &[1],
+            hosts: &[],
+            credential: false,
+            tenant_hosts: false,
+            hosts_from_credentials: false,
+            recipes: Default::default(),
+            icon: "",
+            icons: json!({}),
+        },
+    )
+    .await
+    .unwrap();
+    plugins::activate(
+        pool,
+        TENANT,
+        plugins::Activation {
+            approved_types: &[],
+            package: "shop",
+            version,
+            enabled,
+            hosts: &[],
+            credential: false,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    kinds
+}
+
+async fn list(pool: &PgPool, registry: &Registry, query: Query) -> Page {
+    updates::list(pool, registry, TENANT, query).await.unwrap()
+}
+
+/// Flow name, node ID, state, versions and whether production is affected.
+fn rows(page: &Page) -> Vec<(&str, &str, State, &str, &str, bool)> {
+    page.flows
+        .iter()
+        .flat_map(|flow| {
+            flow.nodes.iter().map(|node| {
+                (
+                    flow.name.as_str(),
+                    node.id.as_str(),
+                    node.state,
+                    node.current_version.as_str(),
+                    node.available_version.as_str(),
+                    node.published,
+                )
+            })
+        })
+        .collect()
+}
+
+use State::{PublishToApply, UpdateAvailable};
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs Postgres (just test-db)"]
+async fn built_in_updates_cover_drafts_and_published_versions(pool: PgPool) {
+    wormation_db::migrate(&pool, wormation_db::MigrationMode::Bootstrap)
+        .await
+        .unwrap();
+    // Sessions must declare support for versioned nodes.
+    let options = (*pool.connect_options()).clone().options([
+        ("wormation.behavior_epoch", "1"),
+        ("wormation.plugin_protocol", "0.3.0"),
+    ]);
+    let pool = PgPool::connect_with(options).await.unwrap();
+    let registry = registry();
+    let http = |version: Value| {
+        let mut node = json!({"id":"http","name":"Fetch orders","type":"core.http",
+            "config":{"url":"https://private.example"}});
+        if !version.is_null() {
+            node["behaviorVersion"] = version;
+        }
+        json!([{"id":"start","type":"trigger.start"}, node])
+    };
+    let both = save(&pool, TENANT, None, "Both", http(Value::Null), true).await;
+    let updated = save(&pool, TENANT, None, "Updated", http(json!(1)), true).await;
+    save(
+        &pool,
+        TENANT,
+        Some(updated),
+        "Updated",
+        http(json!(2)),
+        true,
+    )
+    .await;
+    let removed = save(&pool, TENANT, None, "Removed", http(json!(1)), true).await;
+    let start = json!([{"id":"start","type":"trigger.start"}]);
+    save(&pool, TENANT, Some(removed), "Removed", start.clone(), true).await;
+    let reverted = save(&pool, TENANT, None, "Draft only", http(json!(2)), true).await;
+    save(
+        &pool,
+        TENANT,
+        Some(reverted),
+        "Draft only",
+        http(json!(1)),
+        true,
+    )
+    .await;
+    save(&pool, TENANT, None, "Current", http(json!(2)), true).await;
+    save(&pool, TENANT, None, "Unknown", http(json!(9)), true).await;
+    let mut disabled = http(json!(1));
+    disabled[1]["disabled"] = json!(true);
+    save(&pool, TENANT, None, "Unpublished", disabled, false).await;
+    let inactive = save(&pool, TENANT, None, "Inactive", http(json!(1)), true).await;
+    let row = flows::get(&pool, TENANT, inactive).await.unwrap().unwrap();
+    versions::set_active(&pool, &row, None, false, &[])
+        .await
+        .unwrap()
+        .unwrap();
+    let archived = save(&pool, TENANT, None, "Archived", http(json!(1)), false).await;
+    wormation_db::workflow_archive::set_archived(&pool, TENANT, archived, None, true)
+        .await
+        .unwrap();
+    let package = save(&pool, TENANT, None, "Package draft", http(json!(1)), false).await;
+    sqlx::query("UPDATE flows SET package_name='acme/orders', package_member_key=gen_random_uuid() WHERE id=$1")
+        .bind(package)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let other: Uuid = sqlx::query_scalar(
+        "INSERT INTO tenants (slug, name) VALUES ('other', 'Other') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    save(&pool, other, None, "Foreign", http(json!(1)), true).await;
+
+    // Without a worker nobody could run the new version.
+    assert!(
+        list(&pool, &registry, Query::default())
+            .await
+            .flows
+            .is_empty()
+    );
+    worker(&pool, &registry.capabilities()).await;
+    let page = list(&pool, &registry, Query::default()).await;
+    assert_eq!(
+        rows(&page),
+        [
+            ("Both", "http", UpdateAvailable, "1", "2", true),
+            ("Draft only", "http", UpdateAvailable, "1", "2", false),
+            ("Inactive", "http", UpdateAvailable, "1", "2", true),
+            ("Unpublished", "http", UpdateAvailable, "1", "2", false),
+            ("Removed", "http", PublishToApply, "1", "2", true),
+            ("Updated", "http", PublishToApply, "1", "2", true),
+        ]
+    );
+    let counts = Counts {
+        flows: 6,
+        update_available: 4,
+        publish_to_apply: 2,
+    };
+    assert_eq!(page.counts, counts);
+    assert!(!page.flows[2].active);
+    assert_eq!(page.flows[3].published_version, None);
+    assert!(page.flows[3].nodes[0].disabled);
+    assert!(!serde_json::to_string(&page).unwrap().contains("private"));
+
+    // Filters keep the tenant-wide counts.
+    let page = list(
+        &pool,
+        &registry,
+        Query {
+            state: Some(PublishToApply),
+            limit: Some(1),
+            offset: 1,
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(rows(&page)[0].0, "Updated");
+    assert_eq!((page.flows.len(), page.next_offset), (1, None));
+    assert_eq!(page.counts, counts);
+    let search = async |text: &str| {
+        let query = Query {
+            search: text.into(),
+            ..Default::default()
+        };
+        list(&pool, &registry, query).await.flows.len()
+    };
+    assert_eq!(search(" BOTH ").await, 1);
+    assert_eq!(search("fetch orders").await, 6);
+    assert_eq!(search("http request").await, 6);
+    assert_eq!(search("nothing").await, 0);
+    let plugin = Query {
+        source: Some(Source::Plugin),
+        ..Default::default()
+    };
+    assert!(list(&pool, &registry, plugin).await.flows.is_empty());
+    let one = Query {
+        flow: Some(both),
+        ..Default::default()
+    };
+    assert_eq!(rows(&list(&pool, &registry, one).await).len(), 1);
+
+    // An older worker could still claim the run.
+    let older: Vec<_> = registry
+        .capabilities()
+        .into_iter()
+        .filter(|key| key != "core.http@2")
+        .collect();
+    let older = worker(&pool, &older).await;
+    assert!(
+        list(&pool, &registry, Query::default())
+            .await
+            .flows
+            .is_empty()
+    );
+    sqlx::query("UPDATE worker_registrations SET stopped=true WHERE instance_id=$1")
+        .bind(older)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        list(&pool, &registry, Query::default()).await.flows.len(),
+        6
+    );
+
+    // Nor can the editor save a new version before the cutover.
+    let legacy = Registry::with_builtins(&BuiltinOptions::default());
+    assert!(
+        list(&pool, &legacy, Query::default())
+            .await
+            .flows
+            .is_empty()
+    );
+}
+
+struct Export(String);
+
+#[async_trait::async_trait]
+impl Node for Export {
+    fn descriptor(&self) -> NodeDescriptor {
+        NodeDescriptor {
+            kind: self.0.clone().into(),
+            ..Registry::with_builtins(&BuiltinOptions::default())
+                .get("core.noop")
+                .unwrap()
+                .descriptor()
+        }
+    }
+
+    async fn execute(&self, _: NodeContext<'_>) -> Result<NodeResult, NodeError> {
+        unreachable!()
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn plugin_updates_match_the_editor_review(pool: PgPool) {
+    let old = install(&pool, "1.0.0", &["order", "refund"], true).await;
+    let current = install(&pool, "2.0.0", &["order"], true).await;
+    install(&pool, "3.0.0-beta.1", &["order"], true).await;
+    install(&pool, "4.0.0", &["order", "refund"], false).await;
+    let nodes = json!([
+        {"id":"start","type":"trigger.start"},
+        {"id":"old","name":"Load order","type":old[0]},
+        // 2.0.0 no longer exports this node, and 4.0.0 is not enabled.
+        {"id":"gone","type":old[1]},
+        {"id":"current","type":current[0]},
+    ]);
+    let flow = save(&pool, TENANT, None, "Orders", nodes, true).await;
+    let base = registry();
+    let page = list(&pool, &base, Query::default()).await;
+    assert_eq!(
+        rows(&page),
+        [("Orders", "old", UpdateAvailable, "1.0.0", "2.0.0", true)]
+    );
+    let node = &page.flows[0].nodes[0];
+    assert_eq!(node.package.as_deref(), Some("shop"));
+    assert_eq!(
+        (node.type_name.as_str(), node.source),
+        ("order", Source::Plugin)
+    );
+
+    let mut tenant = registry();
+    let installed = plugins::list(&pool, TENANT).await.unwrap();
+    let exports = installed
+        .iter()
+        .filter(|version| version.enabled)
+        .flat_map(|version| &version.kinds)
+        .map(|kind| std::sync::Arc::new(Export(kind.clone())) as _)
+        .collect();
+    tenant.register_all(exports).unwrap();
+    let request = plugin_upgrade::Request {
+        flow_id: flow.to_string(),
+        draft_version: 1,
+        selection: vec![],
+    };
+    let review = plugin_upgrade::review(&pool, &tenant, TENANT, request, None, None)
+        .await
+        .unwrap();
+    let recommended: Vec<_> = review
+        .candidates
+        .iter()
+        .filter(|candidate| candidate.recommended)
+        .map(|candidate| {
+            (
+                candidate.node_id.as_str(),
+                candidate.target_version.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(recommended, [("old", "2.0.0")]);
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn large_flows_page_their_nodes(pool: PgPool) {
+    let registry = registry();
+    worker(&pool, &registry.capabilities()).await;
+    let nodes: Vec<_> = (0..120)
+        .map(|index| json!({"id":format!("n{index:03}"),"name":format!("Step {index:03}"),"type":"core.http"}))
+        .collect();
+    let flow = save(&pool, TENANT, None, "Large", json!(nodes), false).await;
+    // More flows than one internal batch.
+    for index in 0..55 {
+        let nodes = json!([{"id":"http","type":"core.http"}]);
+        save(
+            &pool,
+            TENANT,
+            None,
+            &format!("Small {index:02}"),
+            nodes,
+            false,
+        )
+        .await;
+    }
+    let page = list(&pool, &registry, Query::default()).await;
+    assert_eq!((page.flows.len(), page.next_offset), (50, Some(50)));
+    assert_eq!(page.counts.flows, 56);
+    let large = &page.flows[0];
+    assert_eq!((large.node_count, large.nodes.len()), (120, 100));
+    let rest = Query {
+        flow: Some(flow),
+        node_offset: 100,
+        ..Default::default()
+    };
+    let rest = list(&pool, &registry, rest).await;
+    assert_eq!(rest.flows[0].nodes.len(), 20);
+    assert_eq!(rest.flows[0].nodes[0].id, "n100");
+    let invalid = Query {
+        node_offset: 1,
+        ..Default::default()
+    };
+    assert!(
+        updates::list(&pool, &registry, TENANT, invalid)
+            .await
+            .is_err()
+    );
+}

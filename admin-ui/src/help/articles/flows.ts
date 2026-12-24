@@ -33,9 +33,10 @@ export default {
       ],
     },
     {
-      title: 'Check published flows',
+      title: 'Check your flows',
       paragraphs: [
         'Choose Overview next to Archive and open Webhooks to see every live webhook URL and whether it is protected.',
+        'Open Node updates to see which flows contain outdated nodes and update them, in drafts as well as published flows.',
         'Operators and higher roles can open Health in the same overview to check published versions, triggers, dependencies, and recent production activity, including for inactive flows.',
         'Editors and higher roles can use Export published flows on Health to download a bundle of published versions.',
       ],

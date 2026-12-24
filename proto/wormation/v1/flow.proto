@@ -11,6 +11,8 @@ service FlowService {
   rpc ListPublishedFleet(ListPublishedFleetRequest) returns (ListPublishedFleetResponse);
   // Published flows with their problems, the most urgent first.
   rpc ListFlowHealth(ListFlowHealthRequest) returns (ListFlowHealthResponse);
+  // Outdated nodes that can be updated, grouped by flow.
+  rpc ListNodeUpdates(ListNodeUpdatesRequest) returns (ListNodeUpdatesResponse);
   rpc GetFlowListViews(GetFlowListViewsRequest) returns (GetFlowListViewsResponse);
   rpc RememberFlowListView(RememberFlowListViewRequest) returns (RememberFlowListViewResponse);
   rpc CreateFlowListView(CreateFlowListViewRequest) returns (CreateFlowListViewResponse);
@@ -158,6 +160,72 @@ enum PublishedDependencyStatus {
   PUBLISHED_DEPENDENCY_STATUS_INACTIVE = 6;
   PUBLISHED_DEPENDENCY_STATUS_MISSING_TRIGGER = 7;
   PUBLISHED_DEPENDENCY_STATUS_ARCHIVED = 8;
+}
+
+enum NodeUpdateState {
+  NODE_UPDATE_STATE_UNSPECIFIED = 0;
+  // The draft contains the older version.
+  NODE_UPDATE_STATE_UPDATE_AVAILABLE = 1;
+  // Only the published version still contains the older version.
+  NODE_UPDATE_STATE_PUBLISH_TO_APPLY = 2;
+}
+
+enum NodeUpdateSource {
+  NODE_UPDATE_SOURCE_UNSPECIFIED = 0;
+  NODE_UPDATE_SOURCE_BUILT_IN = 1;
+  NODE_UPDATE_SOURCE_PLUGIN = 2;
+}
+
+message ListNodeUpdatesRequest {
+  // Matches flow, node and node type names.
+  string search = 1;
+  // Unspecified for all.
+  NodeUpdateState state = 2;
+  NodeUpdateSource source = 3;
+  string flow_id = 4;
+  uint32 offset = 5;
+  // Flows per page. Defaults to 50, at most 100.
+  uint32 limit = 6;
+  // Requires flow_id.
+  uint32 node_offset = 7;
+}
+
+message ListNodeUpdatesResponse {
+  repeated FlowNodeUpdates flows = 1;
+  optional uint32 next_offset = 2;
+  // The counts cover the tenant, independent of the filters.
+  uint32 flow_count = 3;
+  uint32 update_available = 4;
+  uint32 publish_to_apply = 5;
+}
+
+message FlowNodeUpdates {
+  string id = 1;
+  string name = 2;
+  bool active = 3;
+  int64 draft_version = 4;
+  // Zero if the flow was never published.
+  int64 published_version = 5;
+  // All matching nodes. nodes holds up to 100 of them.
+  uint32 node_count = 6;
+  repeated NodeUpdate nodes = 7;
+}
+
+message NodeUpdate {
+  string id = 1;
+  string name = 2;
+  string type = 3;
+  string type_name = 4;
+  NodeUpdateSource source = 5;
+  // Plugin package. Empty for built-in nodes.
+  string package = 6;
+  NodeUpdateState state = 7;
+  // A behavior version such as 1, or a plugin version such as 1.2.0.
+  string current_version = 8;
+  string available_version = 9;
+  // The published version contains an older version of this node.
+  bool published = 10;
+  bool disabled = 11;
 }
 
 message ListFlowHealthRequest {

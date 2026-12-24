@@ -13,6 +13,7 @@ use wormation_nodes::{BuiltinOptions, Registry};
 
 mod internal_tables;
 mod links;
+mod node_updates;
 mod oauth_admin;
 mod published_fleet;
 mod run_logs;
@@ -564,6 +565,7 @@ async fn oauth_management(pool: PgPool) {
         "preview_internal_table_import",
         "import_internal_table_rows",
         "list_plugin_upgrade_flows",
+        "list_node_updates",
         "inspect_plugin_removal",
         "remove_unused_plugin",
         "browse_github_plugins",

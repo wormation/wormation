@@ -36,6 +36,7 @@ export const router = createRouter({
         { path: 'overview', name: 'flow-overview', redirect: { name: 'flow-health' } },
         { path: 'health', name: 'flow-health', component: () => import('./views/FlowHealthView.vue'), meta: { title: 'Flow health', operator: true, help: 'flow-health' } },
         { path: 'webhooks', name: 'flow-webhooks', component: () => import('./views/FlowWebhooksView.vue'), meta: { title: 'Webhooks', help: 'flow-webhooks' } },
+        { path: 'updates', name: 'flow-updates', component: () => import('./views/FlowUpdatesView.vue'), meta: { title: 'Node updates', help: 'flow-updates' } },
         { path: ':id', name: 'flow', component: () => import('./views/FlowEditor.vue'), props: true, meta: { title: 'Flow editor', help: 'flow' } },
       ],
     },

@@ -1,0 +1,40 @@
+import type { GuideArticle } from '../topics'
+
+export default {
+  intro: 'In Flows, select Overview and open Node updates to see which flows contain nodes with a newer version. Outdated nodes keep working until you update them.',
+  sections: [
+    {
+      id: 'states',
+      title: 'What the list shows',
+      paragraphs: [
+        'Each flow is followed by its outdated nodes, with the current and the available version. Inactive flows and flows that were never published are included.',
+        'Update available means that the draft contains the older version. Draft and published means that the published version contains an older version of this node, too.',
+        'Publish to apply means that the draft no longer contains the older version, but the published version still does.',
+      ],
+    },
+    {
+      id: 'update',
+      title: 'Update a node',
+      steps: [
+        'Search for a flow or node, or filter by Update available, Publish to apply, Built-in or Plugin.',
+        'Select Review update. The flow opens with the node selected. You need permission to edit flows.',
+        'For a built-in node, choose Preview upgrade. For a plugin node, choose Switch draft to with the newer version. Check the changes and apply them to the draft.',
+        'Test the flow and publish it. After you select Refresh, the node is no longer listed.',
+      ],
+    },
+    {
+      id: 'blocked',
+      title: 'If an update needs more work',
+      paragraphs: ['The list shows that a newer version exists, not that your settings fit it. The review in the editor can ask for new settings or credentials, or stop if a connected port no longer exists.'],
+    },
+    {
+      id: 'not-listed',
+      title: 'What is not listed',
+      paragraphs: [
+        'A plugin version is listed only after an administrator installs and enables it. Pre-release versions are not suggested.',
+        'A new version of a built-in node is listed once all running workers support it. No built-in updates are listed while no worker is running.',
+        'Archived flows, package drafts and removed built-in nodes are not listed.',
+      ],
+    },
+  ],
+} satisfies GuideArticle

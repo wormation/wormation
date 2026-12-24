@@ -75,6 +75,8 @@ describe('role-aware navigation', () => {
     expect(router.currentRoute.value.name).toBe(name)
     await router.push('/flows/webhooks')
     expect(router.currentRoute.value.name).toBe('flow-webhooks')
+    await router.push('/flows/updates')
+    expect(router.currentRoute.value.name).toBe('flow-updates')
   })
 
   it('keeps the settings deep link when sign-in is required', async () => {

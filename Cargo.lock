@@ -9655,6 +9655,7 @@ name = "wormation-app"
 version = "0.62.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "base64 0.22.1",
  "chrono",
  "chrono-tz",

@@ -174,6 +174,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.FlowService/WatchFlow"
         | "/wormation.v1.FlowService/GetFlowTriggers"
         | "/wormation.v1.FlowService/ListWebhookEndpoints"
+        | "/wormation.v1.FlowService/ListNodeUpdates"
         | "/wormation.v1.FlowService/PreviewFlowPurge"
         | "/wormation.v1.FlowService/ListNodeTypes"
         | "/wormation.v1.FlowService/InspectNodePorts"

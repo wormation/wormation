@@ -16,11 +16,18 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   shows every live webhook URL of the tenant and marks it **Open**,
   **Protected** or **Unavailable**. The `ListWebhookEndpoints` RPC and the
   `list_webhook_endpoints` MCP tool return the same data with `flows:read`.
+- **Flows → Overview → Node updates** lists flows with outdated built-in and
+  plugin nodes, their current and available versions, and whether production
+  still uses the older one. **Review update** opens the node in the editor.
+  The `ListNodeUpdates` RPC and the `list_node_updates` MCP tool return the
+  same data with `flows:read`.
 - The Webhook and GitHub Issues Trigger settings show the published
   protection next to the production URL.
 - Server, worker and Admin UI Docker images now share one version tag
   across Linux amd64 and arm64. The same Compose download works with
   Linux containers on Apple silicon and Windows with WSL 2.
+- `just dev` shows which application (`server`, `worker` or `admin-ui`) is
+  building or starting, and how long each Rust build took.
 
 ### Changed
 

@@ -66,6 +66,24 @@ pub async fn gate_catalog(
     Ok(gated)
 }
 
+/// The newest behavior version of each built-in node that all online workers
+/// support. Empty until versioned writes are active.
+pub(crate) async fn update_targets(
+    pool: &PgPool,
+    registry: &Registry,
+) -> Result<std::collections::HashMap<String, u32>> {
+    if !registry.versioned_writes() {
+        return Ok(Default::default());
+    }
+    let mut nodes = registry.versioned_descriptors();
+    let gated = gate_catalog(pool, &mut nodes).await?;
+    Ok(nodes
+        .into_iter()
+        .filter(|(node, _, default)| *default && !gated.contains(&node.kind.as_ref()))
+        .filter_map(|(node, version, _)| Some((node.kind.into_owned(), version?)))
+        .collect())
+}
+
 pub async fn get(pool: &PgPool, tenant: Uuid, id: Uuid) -> Result<store::FlowRow> {
     store::get(pool, tenant, id)
         .await?

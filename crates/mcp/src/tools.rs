@@ -8,8 +8,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use wormation_app::{
     credential_inventory, database_catalog, environments, flow_directory, flow_health, flows,
-    internal_tables, mcp_workflows, packages, plugin_upgrade, run_trace, runs, search,
-    trigger_samples, webhook_endpoints,
+    internal_tables, mcp_workflows, node_updates, packages, plugin_upgrade, run_trace, runs,
+    search, trigger_samples, webhook_endpoints,
 };
 use wormation_auth::Scope;
 use wormation_db::{
@@ -870,6 +870,21 @@ struct ListFlowHealth {
     offset: Option<u32>,
     /// Defaults to 10, at most 25.
     limit: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ListNodeUpdates {
+    /// Matches flow, node and node type names.
+    search: Option<String>,
+    state: Option<node_updates::State>,
+    source: Option<node_updates::Source>,
+    flow_id: Option<String>,
+    /// next_offset of the previous page.
+    offset: Option<u32>,
+    /// Flows per page. Defaults to 10, at most 25.
+    limit: Option<u32>,
+    /// Skip this many nodes of the flow in flow_id.
+    node_offset: Option<u32>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -3264,6 +3279,35 @@ impl Mcp {
                 states: input.states.unwrap_or_default(),
                 offset: input.offset.unwrap_or_default(),
                 limit: Some(input.limit.unwrap_or(10).min(25)),
+            },
+        )
+        .await
+        .map_err(app_error)?;
+        output(json!(page))
+    }
+
+    #[tool(
+        description = "List flows with outdated built-in and plugin nodes that can be updated now. update_available: update the node in the draft. publish_to_apply: the draft is updated, but the published version still uses the older node. counts cover the whole tenant. If node_count exceeds the returned nodes, continue with flow_id and node_offset. An update can still need configuration changes; review plugin nodes with review_plugin_upgrade.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_node_updates(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<ListNodeUpdates>,
+    ) -> Tool {
+        let tenant_id = tenant(&parts, Scope::FlowsRead)?;
+        let page = node_updates::list(
+            &self.pool,
+            &self.registry,
+            tenant_id,
+            node_updates::Query {
+                search: input.search.unwrap_or_default(),
+                state: input.state,
+                source: input.source,
+                flow: input.flow_id.as_deref().map(id).transpose()?,
+                offset: input.offset.unwrap_or_default(),
+                limit: Some(input.limit.unwrap_or(10).min(25)),
+                node_offset: input.node_offset.unwrap_or_default(),
             },
         )
         .await

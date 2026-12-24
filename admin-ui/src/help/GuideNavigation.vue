@@ -34,7 +34,7 @@ const groups = computed(() => {
       if (topic === 'flows') {
         current.children = [entry('flow'), entry('flow-archive')]
         if (auth.operator) current.children.push(entry('flow-health'))
-        current.children.push(entry('flow-webhooks'))
+        current.children.push(entry('flow-webhooks'), entry('flow-updates'))
       }
       if (topic === 'tables') current.children = [entry('internal-table')]
       if (topic === 'library' && auth.editor) current.children = [entry('package-draft')]

@@ -54,6 +54,7 @@ reviewed_tools! {
         | "list_plugin_upgrade_flows"
         | "get_event_trigger_health"
         | "list_webhook_endpoints"
+        | "list_node_updates"
         | "preview_flow_purge"
         | "get_retention"
         | "list_workflow_variables"

@@ -159,6 +159,16 @@ impl FlowService for FlowApi {
             .map(Response::new)
     }
 
+    async fn list_node_updates(
+        &self,
+        req: Request<pb::ListNodeUpdatesRequest>,
+    ) -> Result<Response<pb::ListNodeUpdatesResponse>, Status> {
+        let tenant = auth::tenant(&req)?;
+        super::node_updates::list(&self.state, tenant, req.into_inner())
+            .await
+            .map(Response::new)
+    }
+
     async fn list_flows(
         &self,
         req: Request<pb::ListFlowsRequest>,

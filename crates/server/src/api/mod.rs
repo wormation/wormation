@@ -8,6 +8,7 @@ mod flow;
 mod flow_health;
 mod flow_package;
 mod flow_watch;
+mod node_updates;
 mod plugin;
 mod published_fleet;
 mod run;

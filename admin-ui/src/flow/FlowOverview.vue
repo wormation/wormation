@@ -6,12 +6,13 @@ import { useRoute } from 'vue-router'
 import { Button } from '@/components/ui/button'
 import { useAuthStore } from '@/stores/auth'
 
-defineProps<{ openWebhooks?: number; attention?: number }>()
+defineProps<{ openWebhooks?: number; attention?: number; updates?: number }>()
 const auth = useAuthStore()
 const route = useRoute()
 const tabs = computed(() => [
   ...(auth.operator ? [{ name: 'flow-health', label: 'Health' }] : []),
   { name: 'flow-webhooks', label: 'Webhooks' },
+  { name: 'flow-updates', label: 'Node updates' },
 ])
 </script>
 
@@ -51,6 +52,10 @@ const tabs = computed(() => [
             v-if="tab.name === 'flow-webhooks' && openWebhooks"
             class="text-muted-foreground"
           >({{ openWebhooks }} open)</span>
+          <span
+            v-if="tab.name === 'flow-updates' && updates"
+            class="text-muted-foreground"
+          >({{ updates }})</span>
         </RouterLink>
       </nav>
       <slot />
