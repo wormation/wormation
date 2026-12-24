@@ -123,31 +123,32 @@ again. It removes the temporary project and volume on exit.
 
 == Server GitHub Releases
 
-Releases are prepared and published from the maintainer's machine. Pushing
-a Git tag still triggers the separate documentation workflow. It does not
-build or publish release images. Use a full checkout with all tags, Rust,
-`cargo-deny` and the local build prerequisites above.
+GitHub Actions publishes releases from newly created `vMAJOR.MINOR.PATCH`
+tags. The *Build and publish Docker images* workflow uses GitHub-hosted
+`ubuntu-24.04` and `ubuntu-24.04-arm` runners in parallel. Each runs the
+stack on its native CPU. The documentation workflow runs separately.
 
 . Review migrations in `docker/migrations/<tag>.md` for deployment changes.
   Commit the version, changelog, notices and migration notes before tagging.
-. With the clean, locally tagged commit checked out, run
-  `just images-prepare vX.Y.Z`. This checks licenses, refreshes base images,
-  builds and tests both architectures and saves the verified archives in
-  `.wormation/images/<tag>-<commit>/`. A repeat checks the saved hashes
-  and reuses the set without refreshing the bases. Keep this directory private
-  and intact until publication succeeds.
-. For publication use `origin` pointing to Wormation and the same tag on
-  the remote. Install `regctl` (tested with 0.12.0), authenticate `gh` for
-  release creation and Docker for GHCR package writes. Use one publisher
-  per version. Run `just images-publish vX.Y.Z` to upload the six checked
-  manifests by digest, create the three version tags, verify anonymous
-  pulls and create the GitHub Release with its Compose asset.
+. To rehearse, select *Run workflow* on `main`. This checks licenses,
+  builds and tests both architectures, recreates the stack and verifies
+  the six downloaded archives. Manual runs have no publication permissions.
+. Push the reviewed commit and its new stable tag. The tag workflow builds
+  fresh artifacts. Once both builds pass, the publish job verifies their
+  hashes and source revision, uploads manifests by digest to GHCR and
+  creates the three versioned indexes. The release job verifies six
+  anonymous pulls and attaches the pinned Compose file to the GitHub Release.
 
-If publication stops, check the error and GHCR package visibility. Retry
-`just images-publish` with the same tag and original archives. Matching
-indexes are reused. Stop if archives are lost or a published digest conflicts.
-Never move a tag or overwrite a conflicting index. No Docker `latest` tag
-is created.
+If publication stops, check the error and GHCR package visibility. Choose
+*Re-run failed jobs* on the original run within the seven-day artifact
+retention period. This reuses the successful builds and matching indexes.
+Stop if artifacts have expired or a published digest conflicts. Never move
+a tag or overwrite a conflicting index. No Docker `latest` tag is created.
+
+For an optional local rehearsal, use `just images-prepare vX.Y.Z` from
+a clean local tag with Rust and `cargo-deny` installed. This stores verified
+archives in `.wormation/images/<tag>-<commit>/` for local reuse only.
+The release workflow never reads files from a maintainer's machine.
 
 === Inventory and historical releases
 
@@ -162,8 +163,8 @@ python3 docker/releases.py
 
 Review the read-only inventory, rendered notes, migration range and exact image digests.
 For ambiguous changes, record reviewed prerequisites, breaking changes and manual steps (or explicitly none) in `docker/migrations/<tag>.md`.
-Run `python3 docker/releases.py --apply` to create eligible missing releases oldest first, then repeat the inventory and check `gh api repos/wormation/wormation/releases/latest --jq .tag_name`.
-For one tag use `--tag vX.Y.Z --commit <full-commit>` as well.
+For one tag use `--tag vX.Y.Z --commit <full-commit>`. Only the tag workflow
+can apply changes. Check `gh api repos/wormation/wormation/releases/latest --jq .tag_name` after publication.
 Existing releases and drafts are skipped. Inspect incomplete drafts manually.
 Resolve blocked historical assets against verified originals; never guess a tag, copy another release's Compose file or rebuild historical images.
 Only the highest non-yanked stable version is eligible for Latest.

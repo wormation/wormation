@@ -1,6 +1,9 @@
 import contextlib
 import io
+import json
+import os
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -27,8 +30,22 @@ class ReleaseTests(unittest.TestCase):
                 r.promote(refs, candidate)
 
     def test_release_waits_for_both_architectures_and_verified_indexes(self):
-        self.assertFalse(Path(".github/workflows/images_publish.yml").exists())
-        self.assertNotIn("images-publish", Path(".github/workflows/ci.yml").read_text())
+        workflow = Path(".github/workflows/images_publish.yml").read_text()
+        self.assertNotIn("self-hosted", workflow)
+        self.assertNotIn("images-publish", Path("justfile").read_text())
+        self.assertIn("runner: ubuntu-24.04\n", workflow)
+        self.assertIn("runner: ubuntu-24.04-arm\n", workflow)
+        build, writes = workflow.split("\n  publish:\n")
+        images, release = writes.split("\n  release:\n")
+        self.assertNotIn(": write", build)
+        self.assertIn("needs: build", images)
+        self.assertIn("needs: publish", release)
+        self.assertIn("packages: write", images)
+        self.assertNotIn("contents: write", images)
+        self.assertIn("contents: write", release)
+        self.assertNotIn("packages: write", release)
+        for job in (images, release):
+            self.assertIn("github.event_name == 'push' && github.event.created && github.ref_type == 'tag'", job)
         with (patch.object(r, "remote", return_value={"v1.0.0": "abc"}),
               patch.object(r, "releases", return_value={}),
               patch.object(r.subprocess, "run", side_effect=RuntimeError("pull failed")) as check,
@@ -37,6 +54,26 @@ class ReleaseTests(unittest.TestCase):
                 r.publish(dict(tag="v1.0.0", sha="abc", multi_arch=True), "", "", {})
             self.assertEqual(check.call_args.args[0][-1], "public")
             create.assert_not_called()
+
+    def test_only_new_stable_tags_on_github_hosted_runners_can_publish(self):
+        tag, sha = "v1.0.0", "a" * 40
+        with tempfile.TemporaryDirectory() as work, patch.dict(os.environ):
+            event = Path(work) / "event.json"
+            event.write_text(json.dumps({"created": True}))
+            os.environ.update(GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted",
+                              GITHUB_REPOSITORY="wormation/wormation", GITHUB_EVENT_NAME="push",
+                              GITHUB_EVENT_PATH=str(event), GITHUB_REF=f"refs/tags/{tag}", GITHUB_SHA=sha,
+                              GITHUB_WORKFLOW_REF=f"{r.REPO}/.github/workflows/images_publish.yml@refs/tags/{tag}")
+            r.require_tag_workflow(tag, sha)
+            for key, value in [("GITHUB_ACTIONS", ""), ("RUNNER_ENVIRONMENT", "self-hosted"),
+                               ("GITHUB_EVENT_NAME", "workflow_dispatch"), ("GITHUB_REF", "refs/heads/main"),
+                               ("GITHUB_REPOSITORY", "other/fork"), ("GITHUB_SHA", "b" * 40),
+                               ("GITHUB_WORKFLOW_REF", "other.yml")]:
+                with patch.dict(os.environ, {key: value}), self.assertRaises(ValueError):
+                    r.require_tag_workflow(tag, sha)
+            event.write_text(json.dumps({"created": False}))
+            with self.assertRaises(ValueError):
+                r.require_tag_workflow(tag, sha)
 
     def test_exact_section_and_rendering(self):
         text = "## [Unreleased]\nfuture\n## [0.2.0] - 2026-01-01\nonly\n## [0.1.0]\npast"
@@ -68,7 +105,7 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "moved"):
                 r.publish(dict(tag="v1.0.0", sha="abc"), "", "")
 
-    def test_inventory_and_repeated_apply(self):
+    def test_inventory_is_read_only_and_local_apply_is_blocked(self):
         tags = ["v1.10.0", "v1.2.0", "v1.1.0", "v1.3.0", "v1.4.0", "v2.0.0-rc1"]
         refs = {tag: tag for tag in tags}
         existing = {"v1.1.0": {"draft": True}, "v1.10.0": {"draft": False, "prerelease": False, "id": 1}}
@@ -105,7 +142,11 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(writes, [])
             self.assertIn("draft: review", log.getvalue())
             self.assertIn('"action": "blocked"', log.getvalue())
-            with patch("sys.argv", ["releases", "--apply"]):
+            with patch("sys.argv", ["releases", "--apply"]), self.assertRaisesRegex(ValueError, "GitHub-hosted"):
+                r.main()
+            self.assertEqual(writes, [])
+            with (patch("sys.argv", ["releases", "--apply", "--tag", "v1.2.0", "--commit", "v1.2.0",
+                                     "--proofs", "proofs"]), patch.object(r, "require_tag_workflow")):
                 r.main()
                 r.main()
-            self.assertEqual(writes, ["v1.2.0", "v1.4.0", "v2.0.0-rc1"])
+            self.assertEqual(writes, ["v1.2.0"])

@@ -14,9 +14,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
-- Maintainers build and verify releases locally with `just images-prepare`
-  and publish explicitly with `just images-publish`. Git tag pushes no
-  longer publish Docker images or create server releases.
+- Pushing a new stable version tag starts parallel builds on GitHub-hosted
+  AMD64 and ARM64 runners. GitHub Actions publishes the verified images
+  and GitHub Release. Local image commands are for testing only.
 
 ## [0.62.0] - 2026-12-24
 

@@ -272,10 +272,6 @@ images arch="native":
 images-prepare tag:
     python3 docker/local_images.py prepare {{quote(tag)}}
 
-# Publish previously prepared images and the GitHub Release for this exact tag
-images-publish tag:
-    python3 docker/local_images.py publish {{quote(tag)}}
-
 # Check that all dependencies use allowed free-software licenses (needs cargo-deny)
 licenses notices="":
     cargo deny --locked check licenses bans sources

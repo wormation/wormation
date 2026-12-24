@@ -19,8 +19,12 @@ cache states, so they are context for future comparisons.
 [CI on the v0.62.0 commit](https://github.com/wormation/wormation/actions/runs/51636352216)
 started at 17:39:49 UTC. The amd64 image job waited until 18:11:16 for
 Rust tests and finished at 18:35:29. The benchmark separately built two of
-the same targets. The revised process removes both hosted release-image
-jobs. The CI benchmark continues to build its own two disposable images.
+the same targets. Plan 386 removes the extra main-branch image job.
+New version tags build on two native GitHub-hosted runners in parallel.
+The CI benchmark continues to build its own two disposable images.
+Use a manual run of `images_publish.yml` on main to measure both builds
+and artifact transfer without publishing. Local archive reuse timings below
+do not apply to a new tag workflow.
 
 ## Local checks, 2026-12-24
 

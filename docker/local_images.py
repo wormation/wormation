@@ -1,6 +1,5 @@
-"""Build and test locally. Only the explicit publish command may write to a registry."""
+"""Build and test images without publishing them."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import fcntl
 import hashlib
 import json
@@ -60,9 +59,10 @@ def upgrade_from(tag, arches):
         command("docker", "pull", "--platform=linux/amd64", image)
 
 
-def release_commit(tag):
+def release_commit(tag, *, rehearsal=False):
     require(re.fullmatch(r"v\d+\.\d+\.\d+", tag), "Expected vMAJOR.MINOR.PATCH")
-    commit = run("git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}").strip()
+    ref = "HEAD" if rehearsal else f"refs/tags/{tag}^{{commit}}"
+    commit = run("git", "rev-parse", "--verify", ref).strip()
     require(commit == run("git", "rev-parse", "HEAD").strip(), "Check out the requested tag first")
     require(not run("git", "status", "--porcelain", "--untracked-files=all"),
             "Release images require a clean checkout, including untracked files")
@@ -95,7 +95,7 @@ def verify_arch(directory, tag, commit, arch, env):
     command("bash", "docker/check-stack.sh", env=env)
 
 
-def build(root, tag, commit, arches, release):
+def build(root, tag, commit, arches, release, *, rehearsal=False):
     started = time.monotonic()
     check_tools(release)
     if release:
@@ -133,8 +133,8 @@ def build(root, tag, commit, arches, release):
             shutil.copyfile(directory / f"{arch}.json", root / f"{arch}.json")
     if release:
         shutil.rmtree(root / "notices")
-        require(release_commit(tag) == commit, "Source changed during build")
-        ready = {arch: fingerprint(root / arch) for arch in ARCHES}
+        require(release_commit(tag, rehearsal=rehearsal) == commit, "Source changed during build")
+        ready = {arch: fingerprint(root / arch) for arch in arches}
         (root / "verified.json").write_text(json.dumps(ready))
     print(f"Verified {len(arches) * len(SERVICES)} local images in {time.monotonic() - started:.1f}s")
 
@@ -151,42 +151,11 @@ def prepared(root, tag, commit):
     return expected
 
 
-def publish(root, tag, commit):
-    expected = prepared(root, tag, commit)
-    require(shutil.which("regctl") and shutil.which("gh"), "Publication requires regctl and gh")
-    origin = run("git", "remote", "get-url", "origin").strip().removesuffix(".git")
-    require(origin in (f"git@github.com:{releases.REPO}", f"https://github.com/{releases.REPO}",
-                       f"ssh://git@github.com/{releases.REPO}"), "Origin does not match the release repository")
-    refs = releases.remote()
-    require(refs.get(tag) == commit, f"Missing or moved tag {tag}")
-    require(tag not in releases.releases(), f"GitHub Release {tag} already exists")
-    # Resolve blockers before leaving a partial release in GHCR.
-    row = next(r for r in releases.history(refs) if r["tag"] == tag)
-    require(row["multi_arch"] and not row["yanked"], f"Ineligible release {tag}")
-    releases.pin(row["template"], tag)
-    _, review = releases.guidance(row, refs)
-    require(not review, f"Review docker/migrations/{tag}.md before publishing")
-    for arch in ARCHES:
-        images.check_partial(PREFIX, tag, arch, {s: expected[s][arch] for s in SERVICES})
-    for arch in ARCHES:
-        images.process(root / arch, PREFIX, tag, commit, arch, True)
-
-    def merge(service):
-        index = images.merge(f"{PREFIX}-{service}:{tag}", commit, expected[service])
-        (root / f"{service}.digest").write_text(index)
-
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        list(pool.map(merge, SERVICES))
-    command(sys.executable, "docker/releases.py", "--tag", tag, "--commit", commit,
-            "--proofs", str(root), "--apply")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("build").add_argument("arch", choices=["native", "all", *ARCHES])
-    for name in ("prepare", "publish"):
-        commands.add_parser(name).add_argument("tag")
+    commands.add_parser("prepare").add_argument("tag")
     args = parser.parse_args()
     os.environ["IMAGE_SOURCE"] = f"https://github.com/{releases.REPO}"
     ROOT.mkdir(parents=True, exist_ok=True)
@@ -194,7 +163,7 @@ def main():
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            sys.exit("Another local image build or publication is using this checkout")
+            sys.exit("Another local image build is using this checkout")
         if args.command == "build":
             version = tomllib.loads(Path("Cargo.toml").read_text())["workspace"]["package"]["version"]
             commit = run("git", "rev-parse", "HEAD").strip()
@@ -203,9 +172,7 @@ def main():
             return
         commit = release_commit(args.tag)
         root = ROOT / f"{args.tag}-{commit}"
-        if args.command == "publish":
-            publish(root, args.tag, commit)
-        elif root.exists():
+        if root.exists():
             prepared(root, args.tag, commit)
             print(f"Reusing previously verified archives in {root}")
         else:

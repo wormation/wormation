@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 # Mirrors the local quality gate (`just lint`, `just test-db`, `just test-e2e`, `just licenses`,
-# `just gitleaks`, `just docs-ci`). Release images are built locally.
+# `just gitleaks`, `just docs-ci`). Version tags use images_publish.yml.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true

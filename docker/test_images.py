@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import ci_images as ci
 import local_images as local
 import images as i
 
@@ -139,11 +140,11 @@ class ImageTests(unittest.TestCase):
             merge.assert_not_called()
             self.assertEqual(cleanup.call_args.args[0][:3], ["docker", "image", "rm"])
 
-    def test_missing_or_changed_local_archive_stops_before_registry_access(self):
+    def test_missing_or_changed_artifact_stops_before_registry_access(self):
         with tempfile.TemporaryDirectory() as work, patch.object(local.releases, "remote") as remote:
             root = Path(work)
-            with self.assertRaisesRegex(ValueError, "No verified release"):
-                local.publish(root, TAG, SHA)
+            with self.assertRaises(FileNotFoundError):
+                ci.collect(root, TAG, SHA)
             for arch in i.ARCHES:
                 directory = root / arch
                 directory.mkdir()
@@ -153,38 +154,43 @@ class ImageTests(unittest.TestCase):
                             images={s: EXPECTED[arch] for s in i.SERVICES})
                 for path in [root, directory]:
                     (path / f"{arch}.json").write_text(json.dumps(data))
+                (directory / "verified.json").write_text(json.dumps({arch: local.fingerprint(directory)}))
             ready = {a: local.fingerprint(root / a) for a in i.ARCHES}
             (root / "verified.json").write_text(json.dumps(ready))
             self.assertEqual(local.prepared(root, TAG, SHA)["server"], EXPECTED)
+            with patch.object(i, "archive", return_value=EXPECTED["amd64"]):
+                with self.assertRaisesRegex(ValueError, "Unexpected .*arm64"):
+                    ci.collect(root, TAG, SHA)
             (root / "arm64/worker.tar").write_bytes(b"substitution")
             with self.assertRaisesRegex(ValueError, "archive changed"):
-                local.publish(root, TAG, SHA)
+                local.prepared(root, TAG, SHA)
+            with self.assertRaisesRegex(ValueError, "Changed arm64 archive"):
+                ci.collect(root, TAG, SHA)
             remote.assert_not_called()
 
     def test_release_blockers_stop_before_first_upload(self):
         row = dict(tag=TAG, multi_arch=True, yanked=False, template="compose")
-        with (patch.object(local, "prepared"), patch.object(local.shutil, "which", return_value="tool"),
-              patch.object(local, "run", return_value=f"https://github.com/{local.releases.REPO}"),
+        with (patch.object(ci, "collect"), patch.object(local.releases, "require_tag_workflow"),
               patch.object(local.releases, "remote", return_value={TAG: SHA}) as refs,
               patch.object(local.releases, "history", return_value=[row]),
               patch.object(local.releases, "releases", return_value={}) as releases,
               patch.object(local.releases, "pin"), patch.object(local.releases, "guidance", return_value=("", True)),
               patch.object(i, "process") as upload, patch.object(i, "check_partial") as check):
             with self.assertRaisesRegex(ValueError, "migrations"):
-                local.publish(Path("."), TAG, SHA)
+                ci.publish(Path("."), TAG, SHA)
             releases.return_value = {TAG: {"draft": True}}
             with self.assertRaisesRegex(ValueError, "already exists"):
-                local.publish(Path("."), TAG, SHA)
+                ci.publish(Path("."), TAG, SHA)
             refs.return_value = {TAG: "moved"}
             with self.assertRaisesRegex(ValueError, "moved"):
-                local.publish(Path("."), TAG, SHA)
+                ci.publish(Path("."), TAG, SHA)
             check.assert_not_called()
             upload.assert_not_called()
 
     def test_prepared_tag_skips_builder_and_publication(self):
         with (tempfile.TemporaryDirectory() as tmp, patch.object(local, "ROOT", Path(tmp)),
               patch.object(local, "release_commit", return_value=SHA), patch.object(local, "prepared") as checked,
-              patch.object(local, "build") as build, patch.object(local, "publish") as publish,
+              patch.object(local, "build") as build, patch.object(ci, "publish") as publish,
               patch.dict(os.environ), patch("sys.argv", ["local_images", "prepare", TAG])):
             directory = Path(tmp, f"{TAG}-{SHA}")
             directory.mkdir()
@@ -192,3 +198,23 @@ class ImageTests(unittest.TestCase):
             checked.assert_called_once_with(directory, TAG, SHA)
             build.assert_not_called()
             publish.assert_not_called()
+
+    def test_hosted_build_requires_native_engine_and_matching_revision(self):
+        with (patch.object(local, "architectures", return_value=["arm64"]),
+              patch.object(local, "release_commit", return_value="other"),
+              patch.object(local, "build") as build):
+            with self.assertRaisesRegex(ValueError, "native amd64"):
+                ci.build(Path("."), "amd64", TAG, SHA, False)
+            with self.assertRaisesRegex(ValueError, "checkout"):
+                ci.build(Path("."), "arm64", TAG, SHA, False)
+            build.assert_not_called()
+
+    def test_local_and_manual_commands_cannot_publish(self):
+        with (patch.dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main",
+                         GITHUB_SHA=SHA), patch.object(ci, "collect") as collect,
+              patch("sys.argv", ["ci_images", "publish"])):
+            with self.assertRaisesRegex(ValueError, "GitHub-hosted"):
+                ci.main()
+            collect.assert_not_called()
+        with patch("sys.argv", ["local_images", "publish", TAG]), patch("sys.stderr"), self.assertRaises(SystemExit):
+            local.main()

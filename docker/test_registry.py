@@ -2,7 +2,6 @@
 import json
 import os
 from pathlib import Path
-import shutil
 import sys
 import tempfile
 import unittest
@@ -10,6 +9,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import images
+import ci_images as ci
 import local_images as local
 import releases
 from releases import SERVICES, run
@@ -28,8 +28,7 @@ class RegistryTest(unittest.TestCase):
         with (tempfile.TemporaryDirectory() as work, patch.object(images, "remote", return_value=refs),
               patch.object(local, "PREFIX", prefix), patch.object(releases, "remote", return_value=refs),
               patch.object(releases, "history", return_value=[row]), patch.object(releases, "releases", return_value={}),
-              patch.object(local, "run", return_value=f"https://github.com/{releases.REPO}"),
-              patch.object(local, "command") as release,
+              patch.object(releases, "require_tag_workflow") as guard,
               patch.dict(os.environ, IMAGE_SOURCE="https://example.org/test")):
             root = Path(work)
             for arch in images.ARCHES:
@@ -50,14 +49,11 @@ COPY <<EOF /fixture
 EOF
 """)
                 images.process(directory, prefix, tag, commit, arch, False, local_prefix)
-                shutil.copyfile(directory / f"{arch}.json", root / f"{arch}.json")
+                (directory / "verified.json").write_text(json.dumps({arch: local.fingerprint(directory)}))
                 for service in SERVICES:
                     run("docker", "image", "rm", f"{local_prefix}-{service}:{tag}")
-            ready = {a: local.fingerprint(root / a) for a in images.ARCHES}
-            (root / "verified.json").write_text(json.dumps(ready))
-            local.publish(root, tag, commit)
-            release.assert_called_once_with(sys.executable, "docker/releases.py", "--tag", tag,
-                                            "--commit", commit, "--proofs", work, "--apply")
+            ci.publish(root, tag, commit)
+            guard.assert_called_once_with(tag, commit)
             run(sys.executable, "docker/images.py", "public", env={
                 **os.environ, "IMAGE_PREFIX": prefix, "IMAGE_TAG": tag, "IMAGE_EXPORT": work,
                 "WORMATION_BUILD_COMMIT": commit,

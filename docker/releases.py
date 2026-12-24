@@ -194,6 +194,21 @@ def notes(row, guidance):
             + (f"{generated}\n\n" if row["changes"] else "") + f"[Full history]({link})\n")
 
 
+def require_tag_workflow(tag, commit):
+    """Prevent accidental publication from a workstation or a rehearsal."""
+    ref = f"refs/tags/{tag}"
+    if not (tag and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag)
+            and commit and re.fullmatch(r"[a-f0-9]{40}", commit)
+            and os.environ.get("GITHUB_ACTIONS") == "true"
+            and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+            and os.environ.get("GITHUB_EVENT_NAME") == "push"
+            and os.environ.get("GITHUB_REPOSITORY") == "wormation/wormation"
+            and os.environ.get("GITHUB_WORKFLOW_REF") == f"{REPO}/.github/workflows/images_publish.yml@{ref}"
+            and os.environ.get("GITHUB_REF") == ref and os.environ.get("GITHUB_SHA") == commit
+            and json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text()).get("created") is True):
+        raise ValueError("Publication requires a new stable tag in the GitHub-hosted release workflow")
+
+
 def publish(row, body, compose, manifests=None, proofs=None):
     tag = row["tag"]
     if remote().get(tag) != row["sha"]:
@@ -201,7 +216,7 @@ def publish(row, body, compose, manifests=None, proofs=None):
     if tag in releases():
         return
     if row["multi_arch"]:
-        # Backfills and local publication must meet the same public pull gate.
+        # Match the published indexes to this workflow's verified build records.
         subprocess.run(["python3", "docker/images.py", "public"], check=True, env={
             **os.environ, "IMAGE_PREFIX": PREFIX.rstrip("-"), "IMAGE_TAG": tag,
             "WORMATION_BUILD_COMMIT": row["sha"], "IMAGE_SOURCE": f"https://github.com/{REPO}",
@@ -234,10 +249,14 @@ def main():
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--tag")
     parser.add_argument("--commit")
-    parser.add_argument("--proofs", type=Path, help="Directory of expected local digest records")
+    parser.add_argument("--proofs", type=Path, help="Digest records from the publishing job")
     args = parser.parse_args()
     if args.proofs and not args.tag:
         parser.error("--proofs requires a single tag")
+    if args.apply:
+        require_tag_workflow(args.tag, args.commit)
+        if not args.proofs:
+            parser.error("--apply requires the verified workflow artifacts")
     refs = remote()
     if (args.tag or args.commit) and (not args.commit or refs.get(args.tag) != args.commit):
         parser.error("Provide --tag and its exact remote --commit")
@@ -277,9 +296,9 @@ def main():
     if args.apply:
         for item in pending:
             publish(*item)
-        promote(refs, candidate)
         if args.tag in blocked:
             raise SystemExit(f"Review blocked release {args.tag}")
+        promote(refs, candidate)
 
 
 if __name__ == "__main__":

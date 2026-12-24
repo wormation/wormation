@@ -251,8 +251,8 @@ queries, grants scripts, or backup filters that refer to the old schema names.
 [#release-images]
 == Release container images
 
-Maintainers build Linux amd64 and arm64 images locally and publish them
-to GitHub Container Registry. Each image uses the exact Git tag as its
+GitHub Actions builds Linux amd64 and arm64 images on GitHub-hosted runners
+and publishes them to GitHub Container Registry. Each image uses the exact Git tag as its
 image tag, and the server and workers must run the same version:
 
 * `ghcr.io/wormation/wormation-server:<tag>`
@@ -260,7 +260,7 @@ image tag, and the server and workers must run the same version:
 * `ghcr.io/wormation/wormation-admin-ui:<tag>`
 
 The images are public and can be pulled without a registry login. Before publishing
-the GitHub Release, the local publisher checks both CPU variants of all three
+the GitHub Release, the workflow checks both CPU variants of all three
 images. If GitHub creates private packages, set each package to public in
 its GitHub package settings, then retry publication.
 
