@@ -247,6 +247,10 @@ test-mssql tag="2022-latest": target-check
     WORMATION_TEST_DATABASE_MSSQL_PORT="${port##*:}" \
       cargo test --locked -p wormation-integrations --lib -- --include-ignored mssql
 
+# Check Db2 LUW SQL in a disposable privileged container (requires IBM licence acceptance)
+test-db2-fixture version="12.1" consent="":
+    bash scripts/test-db2-fixture.sh {{quote(version)}} {{quote(consent)}}
+
 # Run the browser smoke test on an isolated local stack (install Playwright Chromium first)
 test-e2e *args: target-check
     bash admin-ui/e2e/run.sh {{args}}

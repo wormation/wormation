@@ -1,0 +1,33 @@
+CONNECT TO TESTDB;
+CREATE TABLE "Mixed""Case" (
+  ID INTEGER NOT NULL PRIMARY KEY,
+  "value" VARCHAR(100)
+);
+COMMIT;
+
+SELECT 'ok:inserted' FROM FINAL TABLE (
+  INSERT INTO "Mixed""Case" (ID, "value") VALUES (1, 'O''Brien')
+) WHERE ID = 1 AND "value" = 'O''Brien';
+
+MERGE INTO "Mixed""Case" AS t
+USING (VALUES (1, 'changed'), (2, 'added')) AS s (ID, V)
+ON t.ID = s.ID
+WHEN MATCHED THEN UPDATE SET "value" = s.V
+WHEN NOT MATCHED THEN INSERT (ID, "value") VALUES (s.ID, s.V)
+WITH RR;
+
+SELECT 'ok:page' FROM (
+  SELECT ID, "value" FROM "Mixed""Case"
+  WHERE "value" IN ('changed', 'added')
+  ORDER BY ID OFFSET 1 ROWS FETCH NEXT 1 ROW ONLY
+) AS p WHERE ID = 2 AND "value" = 'added';
+
+SELECT 'ok:catalog' FROM SYSCAT.COLUMNS
+WHERE TABSCHEMA = CURRENT SCHEMA AND TABNAME = 'Mixed"Case'
+  AND COLNAME = 'ID' AND KEYSEQ = 1
+FETCH FIRST 1 ROW ONLY;
+
+ROLLBACK;
+SELECT 'ok:rolled-back' FROM SYSIBM.SYSDUMMY1
+WHERE NOT EXISTS (SELECT 1 FROM "Mixed""Case");
+CONNECT RESET;
