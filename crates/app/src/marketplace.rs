@@ -285,17 +285,7 @@ async fn request(url: Url, asset: bool, auth: GithubAuth<'_>) -> Result<Response
         url.origin().ascii_serialization() == API,
         "invalid GitHub origin"
     );
-    let mut request = auth.get(url).await?.header(
-        "Accept",
-        if asset {
-            "application/octet-stream"
-        } else {
-            "application/vnd.github+json"
-        },
-    );
-    if let Some((_, _, header)) = auth.auth {
-        request = request.header(reqwest::header::AUTHORIZATION, header.clone());
-    }
+    // A known limit must be reportable even when GitHub DNS is unavailable.
     let scope = auth.auth.map(|(tenant, id, _)| (tenant, id));
     let ticket = match github::reserve_core(auth.pool, scope, auth.preview).await? {
         Ok(ticket) => ticket,
@@ -314,6 +304,17 @@ async fn request(url: Url, asset: bool, auth: GithubAuth<'_>) -> Result<Response
             .into());
         }
     };
+    let mut request = auth.get(url).await?.header(
+        "Accept",
+        if asset {
+            "application/octet-stream"
+        } else {
+            "application/vnd.github+json"
+        },
+    );
+    if let Some((_, _, header)) = auth.auth {
+        request = request.header(reqwest::header::AUTHORIZATION, header.clone());
+    }
     let (response, quota) =
         discovery::send_reserved(auth.pool, request, scope, ticket, true).await?;
     if quota.is_some() {

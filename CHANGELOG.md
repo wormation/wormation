@@ -71,6 +71,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - **Recently used** in the node palette can be collapsed like the node
   categories. It starts open, and the editor remembers the choice per browser.
 
+### Fixed
+
+- The Marketplace shows the retry time for a known GitHub rate limit even
+  when the server cannot resolve GitHub's address.
+
 ### Removed
 
 - **Breaking:** Flows using the built-in Strava Activity Trigger must switch to

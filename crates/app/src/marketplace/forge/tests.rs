@@ -107,11 +107,13 @@ async fn pagination_and_download_failures_are_bounded() {
     });
     let mut forge = Forge {
         instance: &s,
-        http: Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap(),
+        http: Some(
+            Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .unwrap(),
+        ),
         authenticated: false,
         budget: BUDGET,
         auth: None,
@@ -210,7 +212,7 @@ async fn browse_lists_topic_pages_with_provider_specific_queries() {
         let http = Client::builder().no_proxy().build().unwrap();
         let mut forge = Forge {
             instance: &s,
-            http: http.clone(),
+            http: Some(http.clone()),
             authenticated: false,
             budget: BUDGET,
             auth: None,
@@ -223,7 +225,7 @@ async fn browse_lists_topic_pages_with_provider_specific_queries() {
         assert!(!second.more && !second.truncated);
         let mut authenticated = Forge {
             instance: &s,
-            http,
+            http: Some(http),
             authenticated: true,
             budget: BUDGET,
             auth: None,
@@ -335,7 +337,7 @@ async fn discovery_through_asset_recheck_on_both_forges() {
         let auth = authorization(&instance(provider, "https://example.org".into()), &c).unwrap();
         let mut forge = Forge {
             instance: &s,
-            http: Client::builder().no_proxy().build().unwrap(),
+            http: Some(Client::builder().no_proxy().build().unwrap()),
             authenticated: true,
             budget: BUDGET,
             auth: Some(auth),

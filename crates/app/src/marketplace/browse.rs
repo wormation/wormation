@@ -210,8 +210,7 @@ pub async fn browse(
     ensure!(binding.0.is_none(), "Use configured GitHub search");
     let result = load(pool, query, page, refresh, next, |index, etag| async move {
         let url = topic_url(API, index)?;
-        let http = client(&url, false).await?;
-        fetch(pool, http, url, etag).await
+        fetch(pool, None, url, etag).await
     })
     .await?;
     ensure!(
@@ -331,19 +330,28 @@ fn topic_url(base: &str, index: usize) -> Result<Url> {
     ))?)
 }
 
-async fn fetch(pool: &PgPool, http: Client, url: Url, etag: Option<String>) -> Result<Fetched> {
-    let mut request = http
-        .get(url)
-        .header("Accept", "application/vnd.github+json");
-    if let Some(tag) = etag {
-        request = request.header("If-None-Match", tag);
-    }
+async fn fetch(
+    pool: &PgPool,
+    http: Option<Client>,
+    url: Url,
+    etag: Option<String>,
+) -> Result<Fetched> {
     let ticket = github::reserve(pool, None)
         .await?
         .map_err(|seconds| discovery::Limit {
             seconds,
             quota: None,
         })?;
+    let http = match http {
+        Some(mock) => mock,
+        None => client(&url, false).await?,
+    };
+    let mut request = http
+        .get(url)
+        .header("Accept", "application/vnd.github+json");
+    if let Some(tag) = etag {
+        request = request.header("If-None-Match", tag);
+    }
     let (response, quota) = discovery::send_reserved(pool, request, None, ticket, false).await?;
     if response.status() == 304 {
         return Ok((None, quota));
@@ -413,7 +421,14 @@ mod tests {
             )
         })
         .await;
-        let send = |i, etag| fetch(&pool, Client::new(), topic_url(&base, i).unwrap(), etag);
+        let send = |i, etag| {
+            fetch(
+                &pool,
+                Some(Client::new()),
+                topic_url(&base, i).unwrap(),
+                etag,
+            )
+        };
         assert!(topics::read(&pool).await.unwrap().pages.is_empty());
         for _ in 0..2 {
             let page = load(&pool, "", 0, false, "", send).await.unwrap();
@@ -440,7 +455,14 @@ mod tests {
             let headers=if n==1 {"ETag: \"v2\"\r\nLink: <next>; rel=\"next\"\r\n"}else{""};
             ("200 OK",headers,json!({"items":items,"total_count":if n==0{80}else{101},"incomplete_results":n==4}).to_string())
         }).await;
-        let send = |i, etag| fetch(&pool, Client::new(), topic_url(&base, i).unwrap(), etag);
+        let send = |i, etag| {
+            fetch(
+                &pool,
+                Some(Client::new()),
+                topic_url(&base, i).unwrap(),
+                etag,
+            )
+        };
         let (left, right) = tokio::join!(
             load(&pool, "", 0, false, "", send),
             load(&pool, "", 1, false, "", send)

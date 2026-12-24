@@ -47,7 +47,7 @@ pub fn valid_root(provider: &str, base: &str, authenticated: bool) -> bool {
 
 pub struct Forge<'a> {
     instance: &'a Instance,
-    http: Client,
+    http: Option<Client>,
     authenticated: bool,
     budget: usize,
     auth: Option<(&'static str, HeaderValue)>,
@@ -72,7 +72,12 @@ impl<'a> Forge<'a> {
             "invalid instance"
         );
         let auth = credential.map(|c| authorization(instance, c)).transpose()?;
-        let http = client(&Url::parse(&instance.base_url)?, true).await?;
+        // GitHub uses its own pinned client after reserving request budget.
+        let http = if instance.provider == "github" {
+            None
+        } else {
+            Some(client(&Url::parse(&instance.base_url)?, true).await?)
+        };
         Ok(Self {
             instance,
             http,
@@ -112,7 +117,8 @@ impl<'a> Forge<'a> {
         })
     }
     async fn get(&mut self, path: &str, limit: usize) -> Result<(Vec<u8>, bool)> {
-        let mut req = self.http.get(format!("{}{path}", self.instance.base_url));
+        let http = self.http.as_ref().context("missing forge client")?;
+        let mut req = http.get(format!("{}{path}", self.instance.base_url));
         if let Some((name, value)) = &self.auth {
             req = req.header(*name, value.clone())
         }

@@ -179,8 +179,7 @@ pub(super) async fn github_search(
     allow_private: bool,
 ) -> Result<Search> {
     let url = search_url(API, terms, page, allow_private)?;
-    let http = client(&url, false).await?;
-    send(pool, &http, url, page, auth, allow_private, SEARCH_PAGE).await
+    send(pool, None, url, page, auth, allow_private, SEARCH_PAGE).await
 }
 const SEARCH_PAGE: (usize, u32) = (20, 49);
 const BROWSE_PAGE: (usize, u32) = (100, 9);
@@ -195,8 +194,7 @@ pub(super) async fn github_browse(
         "Invalid browse page or discovery disabled"
     );
     let url = browse_url(API, page, allow_private)?;
-    let http = client(&url, false).await?;
-    send(pool, &http, url, page, auth, allow_private, BROWSE_PAGE).await
+    send(pool, None, url, page, auth, allow_private, BROWSE_PAGE).await
 }
 fn search_url(api: &str, terms: &str, page: u32, allow_private: bool) -> Result<Url> {
     let visibility = if allow_private { "" } else { "is:public+" };
@@ -233,19 +231,13 @@ fn feedback(status: u16, h: &HeaderMap, secondary: bool) -> Feedback {
 }
 async fn send(
     pool: &PgPool,
-    http: &Client,
+    http: Option<&Client>,
     url: Url,
     page: u32,
     auth: Auth<'_>,
     allow_private: bool,
     (size, max_page): (usize, u32),
 ) -> Result<Search> {
-    let mut request = http
-        .get(url)
-        .header("Accept", "application/vnd.github+json");
-    if let Some((_, _, header)) = auth {
-        request = request.header("Authorization", header.clone());
-    }
     let scope = auth.map(|(tenant, id, _)| (tenant, id));
     let ticket = github::reserve(pool, scope).await?.map_err(|seconds| {
         count(auth.is_some(), "refused");
@@ -254,6 +246,16 @@ async fn send(
             quota: None,
         }
     })?;
+    let http = match http {
+        Some(mock) => mock.clone(),
+        None => client(&url, false).await?,
+    };
+    let mut request = http
+        .get(url)
+        .header("Accept", "application/vnd.github+json");
+    if let Some((_, _, header)) = auth {
+        request = request.header("Authorization", header.clone());
+    }
     count(auth.is_some(), "attempt");
     let (response, quota) = send_reserved(pool, request, scope, ticket, false).await?;
     let more = response
@@ -468,7 +470,7 @@ mod tests {
                 cached(
                     &cache,
                     terms("same query", 0).unwrap(),
-                    send(&pool, &http, url, 0, None, false, SEARCH_PAGE),
+                    send(&pool, Some(&http), url, 0, None, false, SEARCH_PAGE),
                 )
                 .await
                 .unwrap()
@@ -547,7 +549,7 @@ mod tests {
                             "test"
                         };
                         let url = search_url(&base, term, i, private).unwrap();
-                        let page = send(&pool, &http, url, i, auth, private, SEARCH_PAGE)
+                        let page = send(&pool, Some(&http), url, i, auth, private, SEARCH_PAGE)
                             .await
                             .unwrap();
                         assert_eq!(page.repos.len(), if private { 3 } else { 1 });
@@ -559,7 +561,7 @@ mod tests {
             let auth = (capacity == 30).then_some((tenant, id, &header));
             let url = search_url(&base, "extra", 0, false).unwrap();
             assert!(
-                send(&pool, &http, url, 0, auth, false, SEARCH_PAGE)
+                send(&pool, Some(&http), url, 0, auth, false, SEARCH_PAGE)
                     .await
                     .unwrap_err()
                     .is::<Limit>()
@@ -571,7 +573,7 @@ mod tests {
         let attempt = |term: &str| {
             send(
                 &pool,
-                &http,
+                Some(&http),
                 search_url(&base, term, 0, false).unwrap(),
                 0,
                 auth,
