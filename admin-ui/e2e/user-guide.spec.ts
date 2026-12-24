@@ -134,8 +134,8 @@ test('guide contents follow the signed-in menu while standalone articles preserv
       if (role !== 'viewer') primary.push('Flow health')
       primary.push('Library')
       if (role === 'editor' || role === 'admin') primary.push('Package draft')
-      primary.push('Tables', 'Table')
-      if (role !== 'viewer') primary.push('Chat', 'Executions', 'Approvals')
+      if (role !== 'viewer') primary.push('Executions', 'Approvals', 'Chat')
+      primary.push('Tables', 'Table', 'Dashboards')
       if (role === 'editor' || role === 'admin') primary.push('Credentials', 'Environments')
       const settings = role === 'admin'
         ? ['Admin settings', 'Team', 'Tenant profile', 'Retention', 'Plugins', 'Environment variables', 'Git sync', 'MCP workflow endpoints', 'Flow assistant', 'OAuth apps', 'Secret managers']
@@ -248,6 +248,7 @@ test('illustrated guide tasks preserve editor, library, and table context', asyn
   await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Execute', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Execution failed at HTTP Request' })).toBeVisible()
+  await page.getByRole('button', { name: 'Open navigation' }).click()
   await page.getByRole('link', { name: 'Executions', exact: true }).click()
   await expect(page).toHaveURL(/\/executions(?:\?|$)/)
   await showHelp(page, 'Executions')
