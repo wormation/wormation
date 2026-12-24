@@ -523,6 +523,7 @@ for (const service of ['github', 'gitlab']) {
   test(`keyboard plugin form: ${service} list and create issues`, async ({ page, baseURL }) => {
     const root = process.env.E2E_PLUGIN_FORMS
     test.skip(!root, 'Set E2E_PLUGIN_FORMS to the directory containing both bundles')
+    test.setTimeout(90_000)
     if (!root || !baseURL) throw new Error('Missing fixture')
     const github = service === 'github'
     const transport = createTestTransport(baseURL)
@@ -561,11 +562,17 @@ for (const service of ['github', 'gitlab']) {
     await picker.press('Tab')
     await page.keyboard.press('Tab')
     await page.keyboard.press('Tab')
+    const resource = page.locator('#edit-resource')
+    if (github) {
+      await expect(resource).toBeFocused()
+      await page.keyboard.press('Tab')
+    }
     await expect(operation).toBeFocused()
     await expect(operation).toHaveCSS('box-shadow', /.+rgb.+/)
     const testNode = page.getByRole('button', { name: 'Test this node', exact: true })
     await page.getByRole('button', { name: 'Load input', exact: true }).press('Enter')
-    await expect(testNode).toBeEnabled()
+    // The worker compiles a newly installed plugin before its first run.
+    await expect(testNode).toBeEnabled({ timeout: 45_000 })
     const input = page.locator(github ? '#edit-owner' : '#edit-project')
     await input.fill('')
     await input.press('Tab')
@@ -583,13 +590,32 @@ for (const service of ['github', 'gitlab']) {
     await page.getByRole('button', { name: 'Expand node details' }).press('Enter')
     await page.emulateMedia({ colorScheme: 'dark' })
     await expect(page.locator('html')).toHaveClass(/dark/)
-    await operation.press('Enter')
-    await page.getByRole('option', { name: /Create issue$/ }).press('Enter')
+    const pick = async (field: typeof operation, label: string, text: string) => {
+      await field.press('Enter')
+      const search = page.getByLabel(`Search ${label}`, { exact: true })
+      await search.fill(text)
+      await search.press('Enter')
+    }
+    if (github) {
+      await pick(resource, 'Resource', 'PR')
+      await expect(resource).toHaveText('Pull requests')
+      await expect(operation).toHaveText('Select…')
+      await pick(operation, 'Operation', 'PR reviews')
+      await expect(operation).toHaveText('List reviews')
+      await expect(page.locator('#edit-number')).toBeVisible()
+      await expect(input).toHaveValue('demo')
+      await expect(page.locator('#edit-repository')).toHaveValue('sample')
+      await expect(picker).toContainText(credential.name)
+      await pick(resource, 'Resource', 'issues')
+      await expect(operation).toHaveText('Select…')
+    }
+    await pick(operation, 'Operation', 'Create issue')
+    await expect(operation).toHaveText(/Create issue$/)
     const body = page.locator('#edit-body')
     await body.fill('{"title":"Test"}')
     await expect(picker).toContainText(credential.name)
-    await operation.press('Enter')
-    await page.getByRole('option', { name: /List issues$/ }).press('Enter')
+    await pick(operation, 'Operation', 'List issues')
+    await expect(operation).toHaveText(/List issues$/)
     await expect(body).toHaveCount(0)
     await expect(input).toHaveValue(github ? 'demo' : 'demo/sample')
     await page.getByRole('button', { name: 'Restore sidebar' }).press('Enter')
@@ -614,7 +640,7 @@ for (const service of ['github', 'gitlab']) {
     const raw = await page.getByLabel('Node configuration JSON', { exact: true }).inputValue()
     expect(raw).not.toContain('plugin-test-sentinel')
     expect(JSON.parse(raw)).toMatchObject({
-      credential: credential.id, operation: 'issues', ...target, body: '{"title":"Test"}',
+      credential: credential.id, ...(github ? { resource: 'issues' } : {}), operation: 'issues', ...target, body: '{"title":"Test"}',
       query: [{ name: 'labels', value: 'bug' }, { name: 'labels', value: 'ui' }],
     })
   })
