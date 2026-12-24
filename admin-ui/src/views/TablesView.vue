@@ -23,6 +23,7 @@ import { useDirectoryDrag, type DirectoryItem } from '@/flow/useDirectoryDrag'
 import type { InternalTable, InternalTableFolder } from '@/gen/wormation/v1/table_pb'
 import { useAuthStore } from '@/stores/auth'
 import TableIcon from '@/tables/TableIcon.vue'
+import { tableLocation } from '@/tables/tableChoices'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -80,8 +81,8 @@ function setExpanded(id: string, value: boolean) {
 }
 
 const foldersById = computed(() => new Map(folders.value.map((folder) => [folder.id, folder])))
-function tablePath(table: InternalTable) {
-  return folderPath(foldersById.value.get(table.folderId ?? '')?.path ?? []) || 'Unfiled'
+function tablePath({ folderId }: { folderId?: string }) {
+  return tableLocation(folderId, foldersById.value.get(folderId ?? '')?.path)
 }
 
 function isWithin(id: string, ancestor: string) {
@@ -526,6 +527,9 @@ function folderActions(folder: InternalTableFolder): RowAction[] {
           @submit.prevent="saveDialog"
         >
           <template v-if="dialog?.kind === 'table'">
+            <p class="text-sm wrap-anywhere">
+              Folder: {{ tablePath(dialog) }}
+            </p>
             <Input
               v-model="name"
               aria-label="Table name"

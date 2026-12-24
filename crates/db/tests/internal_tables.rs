@@ -114,7 +114,7 @@ async fn typed_rows_links_filters_and_cursors_are_tenant_scoped(pool: PgPool) {
             }
         )
         .await,
-        Err(Error::Conflict(_))
+        Err(Error::TableNameConflict(_))
     ));
     customers = add(&pool, &customers, "Name", Kind::Varchar, None, None).await;
     let label = customers.columns[0].id;

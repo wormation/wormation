@@ -251,7 +251,8 @@ pub async fn move_table(
             .bind(id)
             .bind(folder_id)
             .execute(&mut *tx)
-            .await?;
+            .await
+            .map_err(|e| catalog::table_name_error(e, &table.name, folder_id))?;
         team::audit(
             &mut *tx,
             tenant,

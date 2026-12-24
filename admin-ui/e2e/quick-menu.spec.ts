@@ -259,7 +259,7 @@ test('resource shortcuts use exact IDs and respect role and token scopes', async
   await expect(page.locator(`#credential-${first.credential.id}`)).toHaveCount(0)
   await open(page)
   await query(page).fill('Quick permissions table')
-  await choose(page, table.name)
+  await choose(page, `${table.name} Unfiled`)
   await expect(page).toHaveURL(new RegExp(`/tables/${table.id}$`))
   await open(page)
   await query(page).fill(runId)

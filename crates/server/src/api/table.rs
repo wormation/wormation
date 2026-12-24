@@ -28,6 +28,7 @@ fn status(error: store::Error) -> Status {
         store::Error::Invalid(message) => Status::invalid_argument(message),
         store::Error::Missing(kind) => Status::not_found(format!("{kind} is unavailable")),
         store::Error::Conflict(message) => Status::failed_precondition(message),
+        store::Error::TableNameConflict(message) => Status::already_exists(message),
         store::Error::Duplicate(_) => Status::already_exists(error.to_string()),
         store::Error::Limit(message) => Status::resource_exhausted(message),
         error => {

@@ -406,7 +406,7 @@ async fn linked_table(
     let col = schema.columns[0].id;
     let mut tx = pool.begin().await.unwrap();
     let schema = row_schema(&mut tx, TENANT, table.id, true).await.unwrap();
-    let value = link.map_or_else(|| serde_json::json!("customer"), |t| serde_json::json!(t.2));
+    let value = link.map_or_else(|| serde_json::json!(name), |t| serde_json::json!(t.2));
     let edits = [RowEdit::Create {
         cells: CellPatch {
             values: [(col, value)].into(),
@@ -435,6 +435,38 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         .unwrap();
     let customer = linked_table(&pool, "Customer", None).await;
     let order = linked_table(&pool, "Order", Some(customer)).await;
+    let mut orders = Vec::new();
+    for region in ["Europe", "Americas", "Unfiled"] {
+        use wormation_db::internal_tables::{move_table, save_folder};
+        let (id, column, row) = linked_table(&pool, region, None).await;
+        let folder = if region == "Unfiled" {
+            None
+        } else {
+            let parent = save_folder(&pool, TENANT, None, None, None, Some(region))
+                .await
+                .unwrap();
+            let sales = save_folder(&pool, TENANT, None, None, Some(parent.id), Some("Sales"))
+                .await
+                .unwrap();
+            move_table(&pool, TENANT, None, id, Some(sales.id))
+                .await
+                .unwrap();
+            Some(sales.id)
+        };
+        update_schema(
+            &pool,
+            TENANT,
+            None,
+            Some(id),
+            Some(2),
+            SchemaEdit::RenameTable {
+                name: "Orders".into(),
+            },
+        )
+        .await
+        .unwrap();
+        orders.push((id, folder, column, row, region));
+    }
     // The child sorts before its parent, so restoring must not depend on row order.
     sqlx::query(
         "WITH child AS (INSERT INTO agent_skill_folders(tenant_id,id,parent_id,name)
@@ -559,6 +591,19 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         .await
         .unwrap();
     assert_eq!(row.values[&order.1], customer.2.to_string());
+    for (id, folder, column, row, region) in orders {
+        use wormation_db::internal_tables::{get_row, row_schema};
+        let table = row_schema(&mut read, restored, id, false).await.unwrap();
+        assert_eq!(table.table.name, "Orders");
+        assert_eq!(table.table.folder_id, folder);
+        assert_eq!(
+            get_row(&mut read, restored, &table, row)
+                .await
+                .unwrap()
+                .values[&column],
+            region
+        );
+    }
     read.commit().await.unwrap();
     let (id,enabled):(Uuid,bool)=sqlx::query_as("SELECT f.id,f.enabled FROM flows f JOIN flow_versions v
         ON v.tenant_id=f.tenant_id AND v.flow_id=f.id AND v.version=f.published_version WHERE f.tenant_id=$1")

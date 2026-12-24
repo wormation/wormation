@@ -271,6 +271,23 @@ pub(super) async fn lock_catalog(tx: &mut Transaction<'_, Postgres>, tenant: Uui
     Ok(())
 }
 
+// Partition-local index names differ. Only apply this to writes of the table
+// name or folder, never to column, view or folder creation.
+pub(super) fn table_name_error(error: sqlx::Error, name: &str, folder: Option<Uuid>) -> Error {
+    if matches!(&error, sqlx::Error::Database(db) if db.is_unique_violation()) {
+        let location = if folder.is_some() {
+            "this folder"
+        } else {
+            "Unfiled"
+        };
+        Error::TableNameConflict(format!(
+            "A table named “{name}” already exists in {location}. Choose another name or folder."
+        ))
+    } else {
+        error.into()
+    }
+}
+
 pub async fn update_schema(
     pool: &PgPool,
     tenant: Uuid,
@@ -325,15 +342,18 @@ pub async fn update_schema(
             ("table.column.index", Some(column_id), false)
         }
         SchemaEdit::RenameTable { name: input } => {
+            let name = name(&input)?;
             sqlx::query("UPDATE internal_tables SET name = $3 WHERE tenant_id = $1 AND id = $2")
                 .bind(tenant)
                 .bind(table)
-                .bind(name(&input)?)
+                .bind(name)
                 .execute(&mut *tx)
-                .await?;
+                .await
+                .map_err(|e| table_name_error(e, name, current.table.folder_id))?;
             ("table.rename", None, false)
         }
         SchemaEdit::UpdateTable { name: input, icon } => {
+            let name = name(&input)?;
             let icon = match &icon {
                 Some(IconEdit::Set { id }) => Some(icon_id(id)?),
                 Some(IconEdit::Clear) => None,
@@ -344,10 +364,11 @@ pub async fn update_schema(
             )
             .bind(tenant)
             .bind(table)
-            .bind(name(&input)?)
+            .bind(name)
             .bind(icon)
             .execute(&mut *tx)
-            .await?;
+            .await
+            .map_err(|e| table_name_error(e, name, current.table.folder_id))?;
             ("table.update", None, false)
         }
         SchemaEdit::DeleteTable => {
@@ -521,7 +542,8 @@ async fn create(
     .bind(icon)
     .bind(folder_id)
     .fetch_one(&mut **tx)
-    .await?;
+    .await
+    .map_err(|e| table_name_error(e, name, folder_id))?;
     let schema = load(tx, tenant, id, Lock::Read).await?;
     create_relation(tx, tenant, &schema.relation).await?;
     team::audit(

@@ -11,6 +11,7 @@ import { tenantSearchText, type TenantIdentity } from '@/lib/tenantLogos'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useQuickActions, type QuickAction } from '@/composables/useQuickActions'
+import { folderPath } from '@/flow/directory'
 import { SearchKind, type SearchResult, type SearchResultGroup } from '@/gen/wormation/v1/search_pb'
 import { adminSettingsPath, navigation, visibleAdminSettings } from '@/lib/navigation'
 import { useAuthStore } from '@/stores/auth'
@@ -93,6 +94,7 @@ function describe(kind: SearchKind, result: SearchResult): string {
   if (kind === SearchKind.PACKAGE || kind === SearchKind.PACKAGE_DRAFT) {
     return result.name === result.id ? '' : result.id
   }
+  if (kind === SearchKind.TABLE) return folderPath(result.folderPath) || 'Unfiled'
   return result.folderPath.join(' / ') || result.credentialType
 }
 

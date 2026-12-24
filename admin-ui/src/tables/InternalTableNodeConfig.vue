@@ -13,18 +13,19 @@ import ColumnExpression from '@/flow/fields/ColumnExpression.vue'
 import { collectionIssue, columnKindLabel, isCollection } from '@/tables/values'
 import { isBareClock, nowTemplate, tableTarget } from '@/flow/fields/dateExpressions'
 import { internalBindings, mappingContext } from '@/flow/fields/mapping'
-import type { InternalTable, InternalTableSchema } from '@/gen/wormation/v1/table_pb'
+import type { InternalTableSchema } from '@/gen/wormation/v1/table_pb'
 import { useAuthStore } from '@/stores/auth'
 import TableNodeFilters from '@/tables/TableNodeFilters.vue'
 import TableNodeValue from '@/tables/TableNodeValue.vue'
-import TableIcon from '@/tables/TableIcon.vue'
+import TablePicker from './TablePicker.vue'
+import { tableChoices, type TableChoice } from './tableChoices'
 
 const props = defineProps<{ nodeId: string; runId?: string; readonly?: boolean; behaviorVersion?: number }>()
 const model = defineModel<Config>({ required: true })
 const legacy = computed(() => (props.behaviorVersion ?? 1) === 1)
 const paginated = computed(() => legacy.value || model.value.pagination === true)
 const auth = useAuthStore()
-const tables = ref<InternalTable[]>()
+const tables = ref<TableChoice[]>()
 const schema = ref<InternalTableSchema>()
 const mapping = inject(mappingContext, undefined)
 const bindings = computed(() => {
@@ -110,11 +111,10 @@ function drop(id: string, event: DragEvent) {
 }
 const tableOptions = computed(() => {
   if (!tables.value) return []
-  const options = tables.value.map((row) => ({ value: row.id, label: row.name }))
+  const options = [...tables.value]
   if (tableId.value && !options.some(({ value }) => value === tableId.value)) options.push({ value: tableId.value, label: 'Unavailable table' })
   return options
 })
-const tableIcons = computed(() => new Map(tables.value?.map(({ id, icon }) => [id, icon])))
 const missing = computed(() => {
   if (!schema.value) return []
   const known = new Set(schema.value.columns.map((column) => column.id))
@@ -131,6 +131,7 @@ function set(patch: Config) {
 }
 
 function setTable(value?: string) {
+  if (!value || value === tableId.value || props.readonly) return
   set({ tableId: value, filters: undefined, values: undefined, clear: undefined, keys: undefined, cursor: undefined })
 }
 
@@ -175,8 +176,8 @@ watch(() => auth.user?.tenantId, async (_, __, onCleanup) => {
   tables.value = undefined
   listError.value = ''
   try {
-    const response = await tableClient.listTables({}, { signal: abort.signal })
-    if (!abort.signal.aborted) tables.value = response.tables
+    const response = await tableClient.listTables({ includeFolders: true }, { signal: abort.signal })
+    if (!abort.signal.aborted) tables.value = tableChoices(response)
   } catch (failure) {
     if (!abort.signal.aborted) listError.value = errorMessage(failure)
   }
@@ -206,34 +207,15 @@ watch([tableId, () => auth.user?.tenantId], async ([id], _, onCleanup) => {
       aria-label="Internal table operation"
       @update:model-value="setOperation"
     />
-    <SimpleSelect
+    <TablePicker
       :key="tables ? 'tables' : 'loading'"
       :model-value="tables ? tableId || undefined : undefined"
       :options="tableOptions"
       :placeholder="tables || listError ? 'Select table' : 'Loading tables…'"
       :disabled="!tables || readonly"
-      aria-label="Internal table"
+      label="Internal table"
       @update:model-value="setTable"
-    >
-      <template #selected="{ option }">
-        <span class="flex min-w-0 items-center gap-2">
-          <TableIcon
-            :icon="tableIcons.get(option.value)"
-            class="size-4 shrink-0"
-          />
-          <span class="truncate">{{ option.label }}</span>
-        </span>
-      </template>
-      <template #option="{ option }">
-        <span class="flex items-center gap-2">
-          <TableIcon
-            :icon="tableIcons.get(option.value)"
-            class="size-4 shrink-0"
-          />
-          {{ option.label }}
-        </span>
-      </template>
-    </SimpleSelect>
+    />
     <p
       v-if="listError || schemaError"
       role="alert"

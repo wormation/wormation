@@ -53,7 +53,7 @@ pub struct Hit {
 // Keep ranking in SQL and fetch only a shortlist. strpos/starts_with treat
 // percent signs, underscores, and backslashes as literal name characters.
 macro_rules! names {
-    ($source:literal, $columns:literal, $context:literal) => {
+    ($source:literal, $columns:literal, $context:expr) => {
         concat!(
             "WITH candidates AS (",
             $source,
@@ -83,21 +83,27 @@ macro_rules! names {
 }
 
 macro_rules! with_folder {
-    ($source:literal) => {
+    ($source:literal, $folders:literal) => {
         names!(
             $source,
             ", coalesce(folder.path, ARRAY[]::text[]) AS folder_path",
-            "LEFT JOIN LATERAL (
+            concat!(
+                "LEFT JOIN LATERAL (
                 WITH RECURSIVE ancestors AS (
                     SELECT f.parent_id, ARRAY[f.name] AS path
-                    FROM flow_folders f WHERE f.tenant_id = $1 AND f.id = s.folder_id
+                    FROM ",
+                $folders,
+                " f WHERE f.tenant_id = $1 AND f.id = s.folder_id
                     UNION ALL
                     SELECT f.parent_id, f.name || a.path
-                    FROM ancestors a JOIN flow_folders f
+                    FROM ancestors a JOIN ",
+                $folders,
+                " f
                       ON f.tenant_id = $1 AND f.id = a.parent_id
                 )
                 SELECT path FROM ancestors WHERE parent_id IS NULL
             ) folder ON true"
+            )
         )
     };
 }
@@ -114,11 +120,13 @@ pub async fn named(
     let sql = match kind {
         Kind::Flow => with_folder!(
             "SELECT id::text AS id, id AS uuid, name, NULL::text AS alias, folder_id
-             FROM flows WHERE tenant_id = $1 AND package_name IS NULL AND archive_id IS NULL"
+             FROM flows WHERE tenant_id = $1 AND package_name IS NULL AND archive_id IS NULL",
+            "flow_folders"
         ),
         Kind::Folder => with_folder!(
             "SELECT id::text AS id, id AS uuid, name, NULL::text AS alias, id AS folder_id
-             FROM flow_folders WHERE tenant_id = $1"
+             FROM flow_folders WHERE tenant_id = $1",
+            "flow_folders"
         ),
         // Use the same featured release as the Library: prefer active releases,
         // then the highest version. A historical title cannot match this result.
@@ -139,11 +147,10 @@ pub async fn named(
             "",
             ""
         ),
-        Kind::Table => names!(
-            "SELECT id::text AS id, id AS uuid, name, NULL::text AS alias
+        Kind::Table => with_folder!(
+            "SELECT id::text AS id, id AS uuid, name, NULL::text AS alias, folder_id
              FROM internal_tables WHERE tenant_id = $1",
-            "",
-            ""
+            "internal_table_folders"
         ),
         Kind::Credential => names!(
             "SELECT id::text AS id, id AS uuid, name, NULL::text AS alias, type AS credential_type

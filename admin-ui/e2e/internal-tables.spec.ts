@@ -5,6 +5,7 @@ import { expect, test } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { FlowService } from '../src/gen/wormation/v1/flow_pb'
+import { DataSide, RunService } from '../src/gen/wormation/v1/run_pb'
 import { InternalColumnKind, TableService } from '../src/gen/wormation/v1/table_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
 
@@ -209,6 +210,143 @@ test('configure table icons, typed cell editors and archived options', async ({ 
   await expect(picker.locator('[data-resource-icon="table-2"]')).toBeVisible()
   const saved = await flows.getFlow({ id: flow.id }, auth)
   expect(saved.flow?.nodes.find(({ id }) => id === 'list')?.configJson).toBe(JSON.stringify({ tableId }))
+})
+
+test('pick Orders by folder, run each saved ID and follow moves in both editors', async ({ page, browser, baseURL }) => {
+  test.setTimeout(90_000)
+  if (!baseURL) throw new Error('Missing fixture URL')
+  const transport = createTestTransport(baseURL)
+  const tables = createClient(TableService, transport)
+  const flows = createClient(FlowService, transport)
+  const runs = createClient(RunService, transport)
+  const team = createClient(TeamService, transport)
+  const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
+  const { token } = await createClient(AuthService, transport).login(account)
+  const auth = { headers: { Authorization: `Bearer ${token}` } }
+  const folder = async (name: string, parentId?: string) => {
+    const result = await tables.saveTableFolder({ name, parentId }, auth)
+    if (!result.folder) throw new Error('Missing test folder')
+    return result.folder.id
+  }
+  const seed = async (region: string, icon: string) => {
+    const folderId = region === 'Unfiled' ? undefined : await folder('Sales', await folder(region))
+    const { schema } = await tables.editTable({ change: { case: 'createTable', value: { name: 'Orders', folderId, icon } } }, auth)
+    const tableId = schema?.table?.id
+    if (!tableId) throw new Error('Missing Orders table')
+    const column = await tables.editTable({ tableId, revision: schema.table?.revision,
+      change: { case: 'addColumn', value: { name: 'Region', kind: InternalColumnKind.TEXT } } }, auth)
+    const key = column.schema?.columns[0]?.id
+    if (!key) throw new Error('Missing Region column')
+    await tables.editRow({ tableId, change: { case: 'create', value: { valuesJson: { [key]: JSON.stringify(region) } } } }, auth)
+    return { region, tableId, icon, path: folderId ? `${region} › Sales` : region }
+  }
+  const us = await seed('Americas', 'package')
+  const eu = await seed('Europe', 'clipboard-check')
+  const root = await seed('Unfiled', 'warehouse')
+  const { flow } = await flows.saveFlow({ flow: {
+    name: 'Orders by region',
+    nodes: [
+      { id: 'start', type: 'trigger.start', configJson: '{}' },
+      { id: 'list', type: 'core.internal_table', x: 260, configJson: JSON.stringify({ tableId: eu.tableId, limit: 7 }) },
+    ],
+    edges: [{ from: 'start', to: 'list' }],
+  } }, auth)
+  if (!flow) throw new Error('Missing Orders flow')
+  const url = `/flows/${flow.id}`
+  await page.goto(url)
+  await page.getByLabel('Email', { exact: true }).fill(account.email)
+  await page.getByLabel('Password', { exact: true }).fill(account.password)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  const tile = page.locator('.rm-node').filter({ hasText: 'Internal Table' }).locator('.node-tile')
+  await tile.dblclick()
+  const picker = page.getByRole('combobox', { name: 'Internal table', exact: true })
+  const input = page.getByLabel('Search Internal table', { exact: true })
+  const options = page.getByRole('option', { name: 'Orders', exact: true })
+  await picker.click()
+  await expect(input).toBeFocused()
+  for (const [query, expected] of [['orders', [us, eu, root]], ['sales', [us, eu]], ['EUROPE orders', [eu]], ['unfiled', [root]]] as const) {
+    await input.fill(query)
+    await expect(options).toHaveCount(expected.length)
+    for (const [index, item] of expected.entries()) {
+      await expect(options.nth(index)).toHaveAccessibleDescription(item.path)
+      await expect(options.nth(index).locator(`[data-resource-icon="${item.icon}"]`)).toBeVisible()
+    }
+  }
+  await input.fill('orders nowhere')
+  await expect(page.getByText('No matching options')).toBeVisible()
+  await input.press('Escape')
+  await expect(picker).toContainText(eu.path)
+  for (const item of [us, root, eu]) {
+    await picker.click()
+    await expect(input).toHaveValue('')
+    await input.fill(`${item.region} orders`)
+    await expect(options).toHaveCount(1)
+    await input.press('ArrowDown')
+    await input.press('Enter')
+    await expect(picker).toContainText(item.path)
+    await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
+    await page.reload()
+    await tile.dblclick()
+    await expect(picker).toHaveAccessibleDescription(`Orders, ${item.path}`)
+    await expect(picker.locator(`[data-resource-icon="${item.icon}"]`)).toBeVisible()
+    const { flow: draft } = await flows.getFlow({ id: flow.id }, auth)
+    expect(draft?.nodes.find(n => n.id === 'list')?.configJson).toContain(item.tableId)
+    const { runId } = await runs.startRun({ flowId: flow.id, draft, inputJson: '{}' }, auth)
+    await expect.poll(async () => (await runs.getRun({ runId }, auth)).state?.run?.status).toBe('succeeded')
+    expect((await runs.getNodeData({ runId, nodeId: 'list', side: DataSide.OUTPUT }, auth)).itemsJson).toContain(item.region)
+  }
+
+  await page.getByRole('button', { name: 'Quick menu', exact: true }).click()
+  const menu = page.getByRole('dialog', { name: 'Quick menu' })
+  await menu.getByRole('combobox', { name: 'Find actions or resources' }).fill('Orders')
+  for (const item of [us, eu, root]) await expect(menu.getByRole('option').filter({ hasText: item.path })).toBeVisible()
+  await menu.getByRole('option').filter({ hasText: root.path }).click()
+  await expect(page).toHaveURL(new RegExp(`/tables/${root.tableId}$`))
+  await page.getByRole('button', { name: 'Add column' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add column' })
+  await dialog.getByLabel('Name', { exact: true }).fill('European order')
+  await chooseColumnType(dialog, 'Link to table')
+  const target = dialog.getByRole('combobox', { name: 'Target table' })
+  await target.click()
+  await expect(options).toHaveCount(2)
+  await options.filter({ hasText: eu.path }).click()
+  await expect(target).toContainText(eu.path)
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  expect((await tables.getTable({ tableId: root.tableId }, auth)).schema?.columns.at(-1)?.spec?.targetTable).toBe(eu.tableId)
+
+  const parent = await folder('Archived region')
+  await tables.moveTable({ tableId: eu.tableId, folderId: await folder('Sales', parent) }, auth)
+  const name = 'European operations and fulfilment for international wholesale customers'
+  await tables.saveTableFolder({ folderId: parent, name }, auth)
+  const path = `${name} › Sales`
+  await page.goto(url)
+  await tile.dblclick()
+  const saved = (await flows.getFlow({ id: flow.id }, auth)).flow?.nodes.find(n => n.id === 'list')
+  expect(JSON.parse(saved?.configJson ?? '{}')).toMatchObject({ tableId: eu.tableId, limit: 7 })
+  const email = 'orders-viewer@example.test'
+  const invitation = await team.invite({ email, role: 'viewer' }, auth)
+  await team.redeemInvitation({ token: invitation.token, displayName: 'Orders viewer', password: account.password })
+  const viewer = await browser.newPage()
+  try {
+    await viewer.goto(page.url())
+    await viewer.getByLabel('Email', { exact: true }).fill(email)
+    await viewer.getByLabel('Password', { exact: true }).fill(account.password)
+    await viewer.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await viewer.locator('.rm-node').filter({ hasText: 'Internal Table' }).locator('.node-tile').dblclick()
+    for (const editor of [page, viewer]) {
+      const field = editor.getByRole('combobox', { name: 'Internal table', exact: true })
+      for (const expanded of [false, true]) {
+        if (expanded) await editor.getByRole('button', { name: 'Expand node details' }).click()
+        await expect(field).toContainText(path)
+        if (editor === viewer) await expect(field).toBeDisabled()
+        expect(await field.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true)
+      }
+    }
+  } finally {
+    await viewer.close()
+  }
 })
 
 test('create, link, filter and conditionally edit internal table rows', async ({ page, baseURL }) => {

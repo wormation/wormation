@@ -429,7 +429,8 @@ export default {
       title: 'Filter rows in an Internal Table node',
       id: 'internal-table-filters',
       steps: [
-        'In the Internal Table node’s Parameters, choose Select Rows and select a table. Under Row filters, choose All (AND) to require every condition or Any (OR) to require at least one.',
+        'In the Internal Table node’s Parameters, choose Select Rows. Search by table name and folder path, for example “Europe orders”. Check the path below the name, or Unfiled. Choosing a different table clears filters, mappings, keys and the page cursor.',
+        'Under Row filters, choose All (AND) to require every condition or Any (OR) to require at least one.',
         'For a date or time filter, choose Use current time or enter $now in Expression. This works on either end of an inclusive range. For example, choose On and $now to select today’s date in the flow time zone.',
         'Limit defaults to 50. More rows may match. Enable Paginate results to get one page item even for zero rows. If hasMore is true, pass {{ $json.nextCursor }} from page to Page cursor on another read with the same table and filters. Keep a fixed time cutoff across pages because a changed filter invalidates the cursor.',
         'Legacy and v1 nodes always paginate. Preview the upgrade in an editable draft to keep pagination enabled. Turning it off clears the cursor. Review connections and pins before confirming. Undo restores them together.',

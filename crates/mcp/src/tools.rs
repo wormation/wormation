@@ -2605,7 +2605,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "List the tenant's internal tables, with optional name search.",
+        description = "List the tenant's internal tables, with optional name search. Names can match multiple tables. Compare folder_id with list_internal_table_folders to choose the intended table ID. A missing folder_id means Unfiled.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_internal_tables(

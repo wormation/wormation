@@ -165,10 +165,10 @@ export function needsPluginApproval(type?: NodeType) {
   }
 }
 
-export function searchChoices(options: Choice[], query: string) {
+export function searchChoices<T extends Choice>(options: T[], query: string, matchValue = true) {
   const words = query.trim().toLowerCase().split(/\s+/)
   return options.filter(option => {
-    const text = [option.label, option.value, ...(option.aliases ?? [])].join(' ').toLowerCase()
+    const text = [option.label, matchValue ? option.value : '', ...(option.aliases ?? [])].join(' ').toLowerCase()
     return words.every(word => text.includes(word))
   })
 }

@@ -6,11 +6,12 @@ import { Button } from '@/components/ui/button'
 import { type Choice, searchChoices } from '../schema'
 
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ id: string; label: string; disabled?: boolean; options: Choice[]; placeholder?: string; virtual?: boolean }>()
+type Option = Choice & { description?: string }
+const props = defineProps<{ id: string; label: string; disabled?: boolean; options: Option[]; placeholder?: string; virtual?: boolean; omitValueFromSearch?: boolean }>()
 const model = defineModel<string>()
 const query = ref('')
 const selected = computed(() => props.options.find(o => o.value === model.value))
-const results = computed(() => searchChoices(props.options, query.value))
+const results = computed(() => searchChoices(props.options, query.value, !props.omitValueFromSearch))
 const values = computed(() => results.value.map(o => `:${o.value}`))
 // Prefix even the empty wire value so it can be selected explicitly.
 function choose(value: unknown) {
@@ -38,12 +39,23 @@ function choose(value: unknown) {
           v-bind="$attrs"
           :id="id"
           :aria-label="label"
+          :aria-description="selected?.description ? `${selected.label}, ${selected.description}` : undefined"
           type="button"
           variant="outline"
           size="sm"
           class="w-full justify-between font-normal"
         >
-          <span class="truncate">{{ selected?.label ?? (model || placeholder || 'Select…') }}</span>
+          <slot
+            v-if="selected"
+            name="selected"
+            :option="selected"
+          >
+            <span class="truncate">{{ selected.label }}</span>
+          </slot>
+          <span
+            v-else
+            class="truncate"
+          >{{ model || placeholder || 'Select…' }}</span>
           <ChevronDown class="opacity-50" />
         </Button>
       </ComboboxTrigger>
@@ -92,9 +104,16 @@ function choose(value: unknown) {
               :key="option.value"
               :value="`:${option.value}`"
               :disabled="option.disabled"
+              :aria-label="option.description ? option.label : undefined"
+              :aria-description="option.description"
               class="rounded-sm px-2 py-1.5 text-sm wrap-anywhere data-highlighted:bg-accent data-[state=checked]:font-semibold data-disabled:opacity-50"
             >
-              {{ option.label }}
+              <slot
+                name="option"
+                :option="option"
+              >
+                {{ option.label }}
+              </slot>
             </ComboboxItem>
           </template>
         </ComboboxViewport>

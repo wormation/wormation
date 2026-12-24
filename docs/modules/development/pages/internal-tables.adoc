@@ -20,6 +20,17 @@ or move a folder to the top level. Only empty folders can be deleted.
 Folder names are case-sensitive among siblings. A move preserves table IDs,
 schema revisions, rows, links, saved views, and workflow mappings.
 
+Table names must be unique within each folder and within *Unfiled*. Surrounding
+spaces and case do not distinguish names. You can have *Orders* in both
+*Europe › Sales* and *Americas › Sales*. If a create, rename or move conflicts,
+choose another name or destination. Neither table changes.
+
+In the *Internal Table* node and the *Link to table* picker, search for words
+from the name and path together, such as `Europe orders`. Check the path below
+the name, then press Enter to select or Escape to cancel. A move preserves the
+selected ID. Selecting a different table clears filters, mappings, keys and cursors.
+The Quick menu also shows the folder path.
+
 API clients can opt in to folder metadata with `TableService/ListTables`
 (`include_folders`). Use `SaveTableFolder`, `DeleteTableFolder`, and `MoveTable`
 to organize the directory. `CreateInternalTable.folder_id` places a new table
@@ -29,6 +40,11 @@ pages), `save_internal_table_folder`, `delete_internal_table_folder`, and
 `move_internal_table`. The `edit_internal_table` creation operations accept an
 optional `folder_id`. Reading requires `tables:read`; organizing requires
 `tables:manage`.
+
+`list_internal_tables` can return several tables with the same name. Match
+`folder_id` against `list_internal_table_folders` and use the resulting table ID.
+Upgrade the server and Admin UI together before creating duplicate names.
+Reverting to tenant-wide uniqueness requires resolving duplicates first.
 
 == Manage tables and rows
 

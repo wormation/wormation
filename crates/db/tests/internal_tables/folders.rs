@@ -74,6 +74,108 @@ async fn table_folders_migrate_existing_catalogs_and_provision_new_tenants(pool:
         directory(&pool, other, "").await.unwrap().folders[0].id,
         foreign.id
     );
+    for tenant in [TENANT, other] {
+        let mut destinations = vec![None];
+        for region in ["Europe", "Americas"] {
+            let parent = save_folder(&pool, tenant, None, None, None, Some(region))
+                .await
+                .unwrap();
+            let sales = save_folder(&pool, tenant, None, None, Some(parent.id), Some("Sales"))
+                .await
+                .unwrap();
+            destinations.push(Some(sales.id));
+        }
+        for folder_id in destinations {
+            let insert = |name: &str| {
+                update_schema(
+                    &pool,
+                    tenant,
+                    None,
+                    None,
+                    None,
+                    SchemaEdit::CreateTable {
+                        name: name.into(),
+                        folder_id,
+                    },
+                )
+            };
+            let (a, b) = tokio::join!(insert("Orders"), insert(" Orders "));
+            assert_ne!(a.is_ok(), b.is_ok());
+            assert!(matches!(a.and(b), Err(Error::TableNameConflict(_))));
+            let location = if folder_id.is_some() {
+                "this folder"
+            } else {
+                "Unfiled"
+            };
+            assert!(
+                matches!(insert(" orders ").await, Err(Error::TableNameConflict(text)) if text.contains(location))
+            );
+        }
+        assert_eq!(tables(&pool, tenant, "orders").await.unwrap().len(), 3);
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn colliding_edits_and_moves_keep_the_original_revision_and_data(pool: PgPool) {
+    let sales = folder(&pool, "Sales", None).await.id;
+    let free = folder(&pool, "Free", None).await.id;
+    let filed = create_in(&pool, "Orders", sales).await.unwrap().unwrap();
+    let other = create_in(&pool, "Other", sales).await.unwrap().unwrap();
+    let root = create(&pool, "Orders").await;
+    let id = root.table.id;
+    let root = add(&pool, &root, "Note", Kind::Text, None, None).await;
+    let key = root.columns[0].id;
+    write(&pool, id, &[create_row([(key, json!("kept"))])])
+        .await
+        .unwrap();
+    for edit in [
+        SchemaEdit::RenameTable {
+            name: " orders ".into(),
+        },
+        SchemaEdit::UpdateTable {
+            name: "Orders".into(),
+            icon: Some(IconEdit::Clear),
+        },
+    ] {
+        assert!(matches!(
+            alter(&pool, &other, edit).await,
+            Err(Error::TableNameConflict(_))
+        ));
+    }
+    assert!(matches!(
+        move_table(&pool, TENANT, None, id, Some(sales)).await,
+        Err(Error::TableNameConflict(_))
+    ));
+    assert!(
+        matches!(move_table(&pool, TENANT, None, filed.table.id, None).await, Err(Error::TableNameConflict(message)) if message.contains("Unfiled"))
+    );
+    let unchanged = schema(&pool, TENANT, id).await.unwrap().table;
+    assert_eq!(
+        (unchanged.revision, unchanged.folder_id),
+        (root.table.revision, None)
+    );
+    assert_eq!(
+        page(&pool, id, &RowQuery::default(), PAGE_BYTES)
+            .await
+            .unwrap()
+            .rows[0]
+            .values[&key],
+        "kept"
+    );
+    move_table(&pool, TENANT, None, id, Some(free))
+        .await
+        .unwrap();
+    create(&pool, "Orders").await;
+    alter(
+        &pool,
+        &other,
+        SchemaEdit::RenameTable {
+            name: "Other".into(),
+        },
+    )
+    .await
+    .unwrap();
 }
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]

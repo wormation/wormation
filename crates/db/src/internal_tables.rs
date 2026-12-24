@@ -43,6 +43,8 @@ pub enum Error {
     Missing(&'static str),
     #[error("{0}")]
     Conflict(String),
+    #[error("{0}")]
+    TableNameConflict(String),
     #[error("{0}: resolve duplicate values in this unique column")]
     Duplicate(String),
     #[error("{0}")]

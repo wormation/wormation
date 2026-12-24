@@ -4,6 +4,109 @@ import { expect, test } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { TableService } from '../src/gen/wormation/v1/table_pb'
+import { TeamService } from '../src/gen/wormation/v1/team_pb'
+import { releaseTestTenants } from './tenant-fixture'
+
+test.describe('folder-scoped names', () => {
+  const slug = 'foreign-table-location'
+  releaseTestTenants(slug)
+
+  test('gRPC rejects foreign folders and preserves both tables on conflicts', async ({ baseURL }) => {
+    if (!baseURL) throw new Error('Missing fixture URL')
+    const transport = createTestTransport(baseURL)
+    const team = createClient(TeamService, transport)
+    const tables = createClient(TableService, transport)
+    const { user, token } = await createClient(AuthService, transport).login({ email: 'smoke@example.test', password: 'browser-smoke-password' })
+    if (!user) throw new Error('Missing fixture owner')
+    const auth = { headers: { Authorization: `Bearer ${token}` } }
+    const { tenantId } = await team.createTenant({ name: 'Foreign table location', slug }, auth)
+    await team.switchTenant({ tenantId }, auth)
+    const { folder: foreign } = await tables.saveTableFolder({ name: 'Foreign' }, auth)
+    await team.switchTenant({ tenantId: user.tenantId }, auth)
+    const { folder } = await tables.saveTableFolder({ name: 'Local' }, auth)
+    if (!foreign || !folder) throw new Error('Missing fixture folders')
+    const create = (name: string, folderId?: string) =>
+      tables.editTable({ change: { case: 'createTable', value: { name, folderId } } }, auth)
+    const first = (await create('Local inventory')).schema?.table
+    const second = (await create('Local inventory', folder.id)).schema?.table
+    if (!first || !second) throw new Error('Missing inventory')
+    const tableId = first.id
+    for (const folderId of [foreign.id, crypto.randomUUID()]) {
+      const error = { code: Code.NotFound, rawMessage: 'folder is unavailable' }
+      await expect(create('Private', folderId)).rejects.toMatchObject(error)
+      await expect(tables.moveTable({ tableId, folderId }, auth)).rejects.toMatchObject(error)
+    }
+    await expect(create(' LOCAL inventory ', folder.id)).rejects.toMatchObject({ code: Code.AlreadyExists })
+    await expect(tables.moveTable({ tableId, folderId: folder.id }, auth)).rejects.toMatchObject({ code: Code.AlreadyExists })
+    await expect(tables.moveTable({ tableId: second.id }, auth)).rejects.toMatchObject({ code: Code.AlreadyExists })
+    for (const table of [first, second]) expect((await tables.getTable({ tableId: table.id }, auth)).schema?.table).toEqual(table)
+    const rename = (revision: number, value: string) => tables.editTable({ tableId, revision, change: { case: 'renameName', value } }, auth)
+    await rename(first.revision, 'Temporary inventory')
+    await tables.moveTable({ tableId, folderId: folder.id }, auth)
+    await expect(rename(first.revision + 1, 'Local inventory')).rejects.toMatchObject({ code: Code.AlreadyExists })
+    await create('Temporary inventory')
+  })
+})
+
+test('retry table dialogs and drag after a name conflict', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('Missing fixture URL')
+  const transport = createTestTransport(baseURL)
+  const tables = createClient(TableService, transport)
+  const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
+  const { token } = await createClient(AuthService, transport).login(account)
+  const auth = { headers: { Authorization: `Bearer ${token}` } }
+  const { folder } = await tables.saveTableFolder({ name: 'Taken location' }, auth)
+  const { folder: free } = await tables.saveTableFolder({ name: 'Available location' }, auth)
+  if (!folder || !free) throw new Error('Missing fixture folders')
+  const name = 'Shared inventory'
+  const { schema } = await tables.editTable({ change: { case: 'createName', value: name } }, auth)
+  const source = schema?.table
+  if (!source) throw new Error('Missing source')
+  await tables.editTable({ change: { case: 'createTable', value: { name, folderId: folder.id } } }, auth)
+  await page.goto('/tables')
+  await page.getByLabel('Email', { exact: true }).fill(account.email)
+  await page.getByLabel('Password', { exact: true }).fill(account.password)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  const row = page.getByRole('row').filter({ has: page.locator(`a[href="/tables/${source.id}"]`) })
+  const placement = async () => (await tables.getTable({ tableId: source.id }, auth)).schema?.table?.folderId
+  const drag = row.getByTitle(`Drag table ${name}`, { exact: true })
+  await drag.dragTo(page.getByRole('button', { name: folder.name, exact: true }))
+  await expect(page.getByRole('alert')).toContainText('already exists in this folder')
+  expect(await placement()).toBeUndefined()
+  await row.getByRole('button', { name: `Actions for table ${name}` }).click()
+  await page.getByRole('menuitem', { name: 'Move to folder' }).click()
+  const move = page.getByRole('dialog', { name: 'Move to folder' })
+  const destination = move.getByRole('combobox', { name: 'Destination folder' })
+  await destination.click()
+  await page.getByRole('option', { name: folder.name }).click()
+  await move.getByRole('button', { name: 'Move', exact: true }).click()
+  await expect(move.getByRole('alert')).toContainText('already exists in this folder')
+  await expect(destination).toContainText(folder.name)
+  await move.getByRole('button', { name: 'Cancel' }).click()
+  await drag.dragTo(page.getByRole('button', { name: free.name, exact: true }))
+  await expect.poll(placement).toBe(free.id)
+  await page.getByRole('button', { name: `Actions for folder ${folder.name}` }).click()
+  await page.getByRole('menuitem', { name: 'New table', exact: true }).click()
+  const create = page.getByRole('dialog', { name: 'New table' })
+  await expect(create).toContainText(`Folder: ${folder.name}`)
+  await create.getByLabel('Table name').fill(name)
+  await create.getByRole('button', { name: 'Save' }).click()
+  await expect(create.getByRole('alert')).toContainText('already exists in this folder')
+  await expect(create.getByLabel('Table name')).toHaveValue(name)
+  await create.getByLabel('Table name').fill('Different inventory')
+  await create.getByRole('button', { name: 'Save' }).click()
+  await page.getByRole('button', { name: 'Table actions' }).click()
+  await page.getByRole('menuitem', { name: 'Edit table' }).click()
+  const edit = page.getByRole('dialog', { name: 'Edit table' })
+  const input = edit.getByLabel('Name', { exact: true })
+  await input.fill(name)
+  await edit.getByRole('button', { name: 'Save' }).click()
+  await expect(edit.getByRole('alert')).toContainText('already exists in this folder')
+  await expect(input).toHaveValue(name)
+  await input.fill('Corrected inventory')
+  await edit.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('heading', { name: 'Corrected inventory' })).toBeVisible()
+})
 
 test('organize tables by drag and by menu, and preserve the directory view', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('The table fixture requires a Playwright base URL')

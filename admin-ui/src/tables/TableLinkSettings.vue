@@ -1,16 +1,20 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 
 import { errorMessage, tableClient } from '@/api/client'
 import SimpleSelect, { type Option } from '@/components/SimpleSelect.vue'
 import { Button } from '@/components/ui/button'
 import { isText } from '@/tables/values'
+import { useAuthStore } from '@/stores/auth'
+import TablePicker from './TablePicker.vue'
+import { tableChoices, type TableChoice } from './tableChoices'
 
 const props = defineProps<{ tableId: string; disabled?: boolean }>()
 const target = defineModel<string>('target', { required: true })
 const label = defineModel<string>('label', { required: true })
 const rowId: Option = { value: 'none', label: 'Use row ID' }
-const targets = ref<Option[]>([])
+const auth = useAuthStore()
+const targets = ref<TableChoice[]>([])
 const labels = ref<Option[]>([rowId])
 const state = ref<'loading' | 'ready' | 'error'>('loading')
 const error = ref('')
@@ -41,14 +45,18 @@ async function loadLabels(signal: AbortSignal) {
 
 function loadAll() {
   return load(async (signal) => {
-    const { tables } = await tableClient.listTables({}, { signal })
+    const response = await tableClient.listTables({ includeFolders: true }, { signal })
     if (signal.aborted) return
-    targets.value = tables.filter(({ id }) => id !== props.tableId).map(({ id, name }) => ({ value: id, label: name }))
+    targets.value = tableChoices(response, props.tableId)
     await loadLabels(signal)
   })
 }
 
-onMounted(loadAll)
+watch([() => auth.user?.tenantId, () => props.tableId], () => {
+  targets.value = []
+  labels.value = [rowId]
+  void loadAll()
+}, { immediate: true })
 watch(target, () => {
   label.value = 'none'
   labels.value = [rowId]
@@ -73,12 +81,11 @@ onBeforeUnmount(() => request?.abort())
         <p class="font-medium">
           Target table
         </p>
-        <SimpleSelect
+        <TablePicker
           v-model="target"
           :options="targets"
-          size="default"
           :disabled="disabled"
-          aria-label="Target table"
+          label="Target table"
           placeholder="Select target table"
         />
       </div>

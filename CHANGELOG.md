@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Internal tables can share a name across folders. Search table and link
+  choices by folder path and check the destination in the Quick menu. Upgrade
+  the server and Admin UI together before reusing names.
 - **Replace node…** keeps a draft node’s ID, position and compatible connections.
   Review lost connections, pins and pagination before confirming, or undo the edit.
 - Sort table rows by up to three columns, from a column header or with **Sort**.

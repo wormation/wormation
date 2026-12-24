@@ -160,6 +160,73 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
             .contains("move the tables and subfolders out")
     );
     let unfile = || tool("move_internal_table", json!({"table_id": table}));
+    let edit = |args| tool("edit_internal_table", args);
+    let duplicate = manager
+        .call_tool(edit(
+            json!({"change":{"operation":"create_table","name":"Requests"}}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let second = &duplicate["schema"]["id"];
+    let list = reader
+        .call_tool(tool("list_internal_tables", json!({"search":"Requests"})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(list["tables"].as_array().unwrap().len(), 2);
+    assert!(
+        manager
+            .call_tool(unfile())
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Unfiled")
+    );
+    let foreign = outsider
+        .call_tool(save_folder("Foreign"))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    let foreign_id = &foreign["folder"]["id"];
+    for (request, message) in [
+        (
+            edit(
+                json!({"change":{"operation":"create_table","name":" requests ","folder_id":folder_id}}),
+            ),
+            "this folder",
+        ),
+        (
+            edit(
+                json!({"change":{"operation":"create_table","name":"Other","folder_id":foreign_id}}),
+            ),
+            "folder is unavailable",
+        ),
+        (
+            tool(
+                "move_internal_table",
+                json!({"table_id":table,"folder_id":foreign_id}),
+            ),
+            "folder is unavailable",
+        ),
+    ] {
+        assert!(
+            manager
+                .call_tool(request)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains(message)
+        );
+    }
+    let rename = |revision, name| {
+        edit(json!({"table_id":second,"revision":revision,
+        "change":{"operation":"rename_table","name":name}}))
+    };
+    manager.call_tool(rename(1, "Temporary")).await.unwrap();
     assert!(
         writer
             .call_tool(unfile())
@@ -176,6 +243,19 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         .unwrap();
     assert!(moved["table"]["folder_id"].is_null());
     assert_eq!(moved["table"]["revision"], 1);
+    assert!(
+        manager
+            .call_tool(rename(2, "Requests"))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Unfiled")
+    );
+    manager
+        .call_tool(edit(json!({"table_id":second,"revision":2,
+        "change":{"operation":"delete_table"}})))
+        .await
+        .unwrap();
     manager.call_tool(delete()).await.unwrap();
     let schema = manager
         .call_tool(tool(
