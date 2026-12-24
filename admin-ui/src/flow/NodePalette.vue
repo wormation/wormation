@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronRight, PanelLeftClose, PanelLeftOpen, Search, X } from '@lucide/vue'
+import { ChevronRight, History, PanelLeftClose, PanelLeftOpen, Search, X } from '@lucide/vue'
 import { useStorage } from '@vueuse/core'
 import {
   CollapsibleContent,
@@ -42,6 +42,8 @@ const panelWidth = computed(() => Number.isFinite(width.value)
 const panelId = useId()
 // Sections start collapsed; only the ones a user opened are remembered.
 const openSections = useStorage<string[]>('rustmation.palette.openSections', [])
+// Kept apart from openSections, which cannot tell a closed section from an untouched one.
+const recentOpen = useStorage('rustmation.palette.recentOpen', true)
 const search = ref('')
 const searchInput = ref<InstanceType<typeof Input>>()
 const list = ref<HTMLElement>()
@@ -65,7 +67,7 @@ type Entry = { type: NodeType; ranges?: MatchRange[]; key: string }
 const visible = computed<Entry[]>(() => {
   if (query.value) return results.value.map((m) => ({ type: m.type, ranges: m.ranges, key: `r:${m.type.type}` }))
   return [
-    ...recent.value.map((type) => ({ type, key: `recent:${type.type}` })),
+    ...(recentOpen.value ? recent.value.map((type) => ({ type, key: `recent:${type.type}` })) : []),
     ...groups.value.flatMap((g) => isOpen(g.category) ? g.items.map((m) => ({ type: m.type, key: `${g.category}:${m.type.type}` })) : []),
   ]
 })
@@ -81,6 +83,12 @@ function setOpen(category: string, open: boolean) {
   openSections.value = open
     ? [...openSections.value.filter((c) => c !== category), category]
     : openSections.value.filter((c) => c !== category)
+}
+
+function setRecentOpen(open: boolean) {
+  recentOpen.value = open
+  // The rows below shift, so the old index would point at another node.
+  active.value = -1
 }
 
 function add(type: string) {
@@ -350,27 +358,42 @@ defineExpose({ focusSearch, toggle })
           >
             Start with a trigger: it decides when the flow runs.
           </p>
-          <section v-if="recent.length">
-            <h4 class="section-title mb-1">
-              Recently used
-            </h4>
-            <button
-              v-for="type in recent"
-              :key="`recent:${type.type}`"
-              type="button"
-              class="palette-item"
-              draggable="true"
-              :title="type.description"
-              :data-active="indexOf(`recent:${type.type}`) === active"
-              @dragstart="dragStart($event, type)"
-              @click="add(type.type)"
+          <CollapsibleRoot
+            v-if="recent.length"
+            :open="recentOpen"
+            as="section"
+            @update:open="setRecentOpen"
+          >
+            <CollapsibleTrigger
+              class="section-toggle"
+              :style="{ '--cat': 'var(--muted-foreground)' }"
             >
-              <NodeTypeItem
-                :type="type"
-                :active="indexOf(`recent:${type.type}`) === active"
-              />
-            </button>
-          </section>
+              <ChevronRight class="chevron size-3.5" />
+              <span class="section-icon">
+                <History />
+              </span>
+              <span class="section-label">Recently used</span>
+              <span class="count">{{ recent.length }}</span>
+            </CollapsibleTrigger>
+            <CollapsibleContent class="grid grid-cols-1 gap-0.5 pt-1 pl-3">
+              <button
+                v-for="type in recent"
+                :key="`recent:${type.type}`"
+                type="button"
+                class="palette-item"
+                draggable="true"
+                :title="type.description"
+                :data-active="indexOf(`recent:${type.type}`) === active"
+                @dragstart="dragStart($event, type)"
+                @click="add(type.type)"
+              >
+                <NodeTypeItem
+                  :type="type"
+                  :active="indexOf(`recent:${type.type}`) === active"
+                />
+              </button>
+            </CollapsibleContent>
+          </CollapsibleRoot>
           <CollapsibleRoot
             v-for="group in groups"
             :key="group.category"
@@ -389,7 +412,7 @@ defineExpose({ focusSearch, toggle })
               <span class="section-label">{{ group.category }}</span>
               <span class="count">{{ group.items.length }}</span>
             </CollapsibleTrigger>
-            <CollapsibleContent class="grid gap-0.5 pt-1 pl-3">
+            <CollapsibleContent class="grid grid-cols-1 gap-0.5 pt-1 pl-3">
               <TooltipRoot
                 v-for="m in group.items"
                 :key="m.type.type"
@@ -450,6 +473,8 @@ defineExpose({ focusSearch, toggle })
 }
 .list {
   display: grid;
+  /* Long descriptions truncate instead of widening the sections past the panel. */
+  grid-template-columns: minmax(0, 1fr);
   flex: 1;
   align-content: start;
   gap: 0.6rem;

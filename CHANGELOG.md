@@ -54,6 +54,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `WORMATION_PLUGIN_DEV_BROWSE_ROOTS`, so folders with the same name can be told
   apart. A location that cannot be opened is listed with the reason and no longer
   hides the others, also in MCP `browse_dev_plugin_directories`.
+- **Recently used** in the node palette can be collapsed like the node
+  categories. It starts open, and the editor remembers the choice per browser.
 
 ## [0.60.0] - 2026-12-23
 

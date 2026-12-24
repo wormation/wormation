@@ -266,6 +266,7 @@ export default {
       id: 'configure',
       steps: [
         'Use the plus after an existing node to insert a connected step, or add a node from the palette and connect the handles yourself.',
+        'To hide the Recently used nodes in the palette, click the Recently used heading. It stays collapsed in this browser until you open it again.',
         'Double-click a node on the canvas or select it and press Enter. Use Parameters to set its inputs. Where a field offers an Expression mode, switch to it to use incoming data or values from earlier nodes.',
         'Choose Expand node details beside Close to give the form and input data more room. Choose Restore sidebar or press Escape to return with your edits intact. If a field editor is open, Escape closes that editor first.',
       ],

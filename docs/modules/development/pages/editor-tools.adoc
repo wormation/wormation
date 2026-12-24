@@ -57,7 +57,8 @@ Wormation only reports inactivity when it can verify the entire selected period.
 
 The node palette on the left groups node types by category. Groups start collapsed; click a
 group to open it, and the editor remembers which groups you opened. *Recently used* lists
-the last node types you added in this browser. Hover a node to see its description and type
+the last node types you added in this browser. It starts open; click its heading to collapse
+it, and it stays collapsed in this browser until you open it again. Hover a node to see its description and type
 ID. Click a node to add it, connected to the selected node, or drag it onto the canvas.
 See the xref:nodes:node-overview.adoc[Node overview] to compare what each node can do.
 Drag the palette's right edge to resize it (double-click the edge to reset the width).
