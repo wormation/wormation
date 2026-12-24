@@ -55,8 +55,8 @@ test('retry table dialogs and drag after a name conflict', async ({ page, baseUR
   const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
   const { token } = await createClient(AuthService, transport).login(account)
   const auth = { headers: { Authorization: `Bearer ${token}` } }
-  const { folder } = await tables.saveTableFolder({ name: 'Taken location' }, auth)
-  const { folder: free } = await tables.saveTableFolder({ name: 'Available location' }, auth)
+  const { folder } = await tables.saveTableFolder({ name: 'Shared inventory taken' }, auth)
+  const { folder: free } = await tables.saveTableFolder({ name: 'Shared inventory available' }, auth)
   if (!folder || !free) throw new Error('Missing fixture folders')
   const name = 'Shared inventory'
   const { schema } = await tables.editTable({ change: { case: 'createName', value: name } }, auth)
@@ -67,6 +67,8 @@ test('retry table dialogs and drag after a name conflict', async ({ page, baseUR
   await page.getByLabel('Email', { exact: true }).fill(account.email)
   await page.getByLabel('Password', { exact: true }).fill(account.password)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  // Keep the source and both destinations in view even after other tests add rows.
+  await page.getByRole('searchbox', { name: 'Search tables and folders' }).fill(name)
   const row = page.getByRole('row').filter({ has: page.locator(`a[href="/tables/${source.id}"]`) })
   const placement = async () => (await tables.getTable({ tableId: source.id }, auth)).schema?.table?.folderId
   const drag = row.getByTitle(`Drag table ${name}`, { exact: true })
@@ -83,6 +85,7 @@ test('retry table dialogs and drag after a name conflict', async ({ page, baseUR
   await expect(move.getByRole('alert')).toContainText('already exists in this folder')
   await expect(destination).toContainText(folder.name)
   await move.getByRole('button', { name: 'Cancel' }).click()
+  await expect(move).toBeHidden()
   await drag.dragTo(page.getByRole('button', { name: free.name, exact: true }))
   await expect.poll(placement).toBe(free.id)
   await page.getByRole('button', { name: `Actions for folder ${folder.name}` }).click()
