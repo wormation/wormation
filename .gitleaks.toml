@@ -2,6 +2,14 @@
 useDefault = true
 
 [[allowlists]]
+description = "Disposable loopback-only Oracle test container password"
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["9465c263a3045607e9e42319851e4153ca062f35"]
+paths = ['''^scripts/test-oracle\.sh$''']
+regexes = ['''^WormationTest366$''']
+
+[[allowlists]]
 description = "Cargo.lock dependency entries misidentified as a generic API key"
 targetRules = ["generic-api-key"]
 condition = "AND"
