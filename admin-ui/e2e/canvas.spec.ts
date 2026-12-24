@@ -76,6 +76,41 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
   if (shift) await page.keyboard.up('Shift')
 }
 
+for (const role of ['editor', 'viewer'] as const) {
+  test(`replacement excludes ${role === 'editor' ? 'notes' : 'read-only views'}`, async ({ page, baseURL }) => {
+    await open(page, baseURL, role)
+    await node(page, role === 'editor' ? 'note' : 'a').click({ button: 'right' })
+    await expect(page.getByRole('menuitem', { name: 'Open details' })).toBeVisible()
+    await expect(page.getByRole('menuitem', { name: /Replace node/ })).toHaveCount(0)
+  })
+}
+
+test('failed and cancelled runtime port inspections leave replacement untouched', async ({ page, baseURL }) => {
+  await open(page, baseURL)
+  const replace = async () => {
+    await node(page, 'a').click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Replace node…' }).click()
+    const search = page.getByRole('combobox', { name: 'Search nodes' })
+    await search.fill('Internal Table')
+    await search.press('Enter')
+  }
+  const endpoint = '**/wormation.v1.FlowService/InspectNodePorts'
+  await page.route(endpoint, route => route.abort(), { times: 1 })
+  await replace()
+  await expect(page.getByText('Could not load node ports', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
+  const delayed = page.waitForEvent('requestfailed', request => request.url().endsWith('/InspectNodePorts'))
+  await page.route(endpoint, async route => {
+    const result = await route.fetch()
+    await page.keyboard.press('Escape')
+    await route.fulfill({ response: result })
+  })
+  await replace()
+  await delayed
+  await expect(node(page, 'a')).toContainText('No Operation')
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
+})
+
 test('toolbar and shortcuts share undo history and save only changed drafts', async ({ page, baseURL }) => {
   await open(page, baseURL)
   const undo = page.getByRole('button', { name: 'Undo', exact: true })

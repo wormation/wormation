@@ -87,6 +87,7 @@ import type { PortNeed } from './nodeSearch'
 import { flowPackage } from './packageContext'
 import { type QuickAddLink, type XY, inputPortFree, outputKey, overlaps, placeAtPoint, quickAddConnection, quickAddKey } from './quickAdd'
 import { rememberNodeType } from './recentNodes'
+import { freshData, replaceable, replacementChoices, replacementEdges } from './replaceNode'
 import { useTriggerSamples, type SampleAction, type SampleTrigger } from './triggerSamples'
 
 const props = defineProps<{ id: string }>()
@@ -1032,6 +1033,7 @@ function updateVersionState(flow: Flow) {
 }
 
 function applySavedFlow(flow: Flow) {
+  if (quickAdd.value?.placement === 'replace') toast.info('The draft changed. Choose a replacement again.')
   clearConnectionActions()
   nodeMenu.value = undefined
   updateVersionState(flow)
@@ -1187,10 +1189,26 @@ type EdgeQuickAdd = {
   button: HTMLButtonElement
   inspection?: AbortController
 }
-const quickAdd = shallowRef<ConnectorQuickAdd | EdgeQuickAdd>()
+type ReplaceQuickAdd = {
+  placement: 'replace'
+  id: string
+  anchor: XY
+  snapshot: string
+  inspection?: AbortController
+}
+const quickAdd = shallowRef<ConnectorQuickAdd | EdgeQuickAdd | ReplaceQuickAdd>()
+const quickTypes = computed(() => {
+  const state = quickAdd.value
+  if (state?.placement !== 'replace') return store.nodeTypes
+  const node = canvasNodes.value.get(state.id)
+  if (!node) return []
+  const trigger = typeOf(state.id)?.trigger ?? store.typeMap.get(node.data.type)?.trigger
+    ?? (edges.value.some(e => e.target === state.id) ? false : undefined)
+  return replacementChoices(store.nodeTypes, node.data.type, trigger, !!loopOwner(state.id))
+})
 const pendingPath = computed(() => {
   const state = quickAdd.value
-  const line = state?.placement !== 'edge' ? state?.line : undefined
+  const line = state && 'line' in state ? state.line : undefined
   if (!line) return ''
   const { from, to } = line
   const dir = line.side === 'source' ? 1 : -1
@@ -1247,7 +1265,7 @@ provide(quickAddKey, {
 watch(readonly, clearConnectionActions)
 watch(() => nodes.value, (current) => {
   const state = quickAdd.value
-  const link = state?.placement !== 'edge' ? state?.link : undefined
+  const link = state && 'link' in state ? state.link : undefined
   if (link && !current.some((node) => node.id === link.nodeId)) closeQuickAdd()
 })
 watch(activeEdge, (edge) => {
@@ -1321,9 +1339,103 @@ function openQuickAddFromKeyboard() {
     : { anchor, placement: 'point' }
 }
 
+function replacementSnapshot(id: string) {
+  const node = canvasNodes.value.get(id)
+  return JSON.stringify([props.id, node?.data, node?.position, node?.parentId, boundLoop(id)?.data,
+    edges.value.filter(e => e.source === id || e.target === id).map(e => [e.source, e.sourceHandle, e.target, e.targetHandle])])
+}
+
+function openReplacement(id: string) {
+  const node = canvasNodes.value.get(id)
+  if (!node || !replaceable(node.data.type) || readonly.value || runBusy.value || paused.value) return
+  const position = absolute(node, canvasNodes.value)
+  closeQuickAdd()
+  quickAdd.value = {
+    placement: 'replace', id, snapshot: replacementSnapshot(id),
+    anchor: flowToScreenPosition({ x: position.x + (node.measured?.width ?? 220), y: position.y }),
+  }
+}
+
+async function replaceNode(state: ReplaceQuickAdd, kind: string) {
+  const { id, snapshot } = state
+  const node = canvasNodes.value.get(id)
+  const type = quickTypes.value.find(t => t.type === kind)
+  const current = () => !readonly.value && !runBusy.value && !paused.value
+    && snapshot === replacementSnapshot(id) && store.typeMap.get(kind) === type
+  const stale = () => toast.error('The node, its connections or the editor changed. Try replacing it again.')
+  if (!node || !type || !current()) {
+    closeQuickAdd(true)
+    stale()
+    return
+  }
+  const data = freshData(node.data, type)
+  const previous = typeOf(id)
+  const inspection = new AbortController()
+  state = { ...state, inspection }
+  quickAdd.value = state
+  let changed = false
+  const stop = watch(current, valid => { if (!valid) changed = true }, { flush: 'sync' })
+  try {
+    let oldPorts = node.data.runtimePorts
+    try {
+      const inspect = async (target: NodeData) => (await flowClient.inspectNodePorts({
+        type: target.type, behaviorVersion: target.behaviorVersion, configJson: JSON.stringify(target.config),
+      }, { signal: inspection.signal })).outputs
+      if (hasRuntimePorts(previous) && !oldPorts) oldPorts = await inspect(node.data)
+      if (hasRuntimePorts(type)) data.runtimePorts = await inspect(data)
+    } catch (error) {
+      if (quickAdd.value === state) {
+        closeQuickAdd(true)
+        notifyError('Could not load node ports', { error })
+      }
+      return
+    }
+    if (quickAdd.value !== state) return
+    closeQuickAdd()
+    if (changed || !current()) return stale()
+    const inputs = inputPorts(type, data.config)
+    const outputs = outputPorts(type, data.config, undefined, data.runtimePorts)
+    if (loopOwner(id) && (!inputs.includes('main') || !outputs.includes('main'))) {
+      toast.error('Choose a step with a main input and output.')
+      return
+    }
+    const before = outputPorts(previous, node.data.config, node.data.settings, oldPorts)
+    const remap = () => replacementEdges(id, edges.value, before, inputs, outputs)
+    const losses = remap().lost.map(e =>
+      `${nodeName(e.source)} (${port(e.sourceHandle)}) → ${nodeName(e.target)} (${port(e.targetHandle)})`)
+    for (const key of Object.keys(parseConfig(node.data.pinData ?? ''))) losses.push(`Pinned output: ${key}`)
+    const owner = boundLoop(id)
+    const source = preset(id, data, outputs)
+    const reset = owner && (source?.port !== owner.data.config.port || !source?.targets.includes(String(owner.data.config.target)))
+    if (reset) losses.push(`Pagination control for ${nodeName(owner.id)} (switches to For each)`)
+    if (losses.length && !await confirm({
+      title: `Replace ${nodeName(id)} with ${type.displayName}?`,
+      message: `This removes: ${losses.join('; ')}. Undo restores the previous node and connections.`,
+      confirmLabel: 'Replace node',
+    })) return
+    if (changed || !current()) return stale()
+    stop()
+    // Preserve unrelated edits made while confirmation was open.
+    const { kept } = remap()
+    if (reset) resetControl(owner.id)
+    nodes.value = nodes.value.map(n => n.id === id ? { ...n, data, selected: true } : n.selected ? { ...n, selected: false } : n)
+    edges.value = kept.map(e => e.selected ? { ...e, selected: false } : e)
+    if (breakpoints.value.has(id)) toggleBreakpoint(id)
+    selectedEdgeId.value = undefined
+    showDetails(id)
+    rememberNodeType(kind)
+  } finally {
+    stop()
+  }
+}
+
 function pickQuickAdd(type: string) {
   const state = quickAdd.value
   if (!state || readonly.value) return
+  if (state.placement === 'replace') {
+    if (!state.inspection) void replaceNode(state, type)
+    return
+  }
   if (state.placement === 'edge') {
     if (!state.inspection) void insertOnEdge(type, state)
     return
@@ -1377,6 +1489,11 @@ function connect(c: Connection) {
 function closeQuickAdd(restoreFocus = false) {
   const state = quickAdd.value
   quickAdd.value = undefined
+  if (state?.placement === 'replace') {
+    state.inspection?.abort()
+    if (restoreFocus) void nextTick(() => canvas.value?.focus({ preventScroll: true }))
+    return
+  }
   if (state?.placement !== 'edge') return
   state.inspection?.abort()
   if (restoreFocus) {
@@ -3759,7 +3876,8 @@ async function copyLocal() {
                   :point="nodeMenu?.id === node.id ? nodeMenu.point : undefined"
                   :readonly="readonly"
                   :runnable="!!node.data && node.data.type !== 'core.note'"
-                  :run-busy="runBusy"
+                  :run-busy="runBusy || !!paused"
+                  :can-replace="replaceable(node.data.type)"
                   :can-test="nodeMenu?.id === node.id && canTest(node.id)"
                   :test-reason="nodeMenu?.id === node.id ? testProblem(node.id)?.reason : undefined"
                   :pin="nodeMenu?.id === node.id ? pinState(node.id) : undefined"
@@ -3779,6 +3897,7 @@ async function copyLocal() {
                   @run="nodeAction(node.id, $event)"
                   @copy="copySelection(node.id)"
                   @duplicate="duplicateSelection(node.id)"
+                  @replace="openReplacement(node.id)"
                   @loop="wrapSelection(node.id)"
                   @toggle-disabled="toggleNodeDisabled(node.id)"
                   @toggle-breakpoint="toggleBreakpoint(node.id)"
@@ -3897,7 +4016,7 @@ async function copyLocal() {
     />
     <NodeSidePanel
       v-if="detailsOpen && selected?.data"
-      :key="JSON.stringify([id, selected.id, readonly])"
+      :key="JSON.stringify([id, selected.id, selected.data.type, readonly])"
       ref="nodePanel"
       :node-id="selected.id"
       :warning="nodeWarnings.get(selected.id)"
@@ -4070,10 +4189,12 @@ async function copyLocal() {
       <path :d="pendingPath" />
     </svg>
     <QuickAddPopup
-      :types="store.nodeTypes"
+      :types="quickTypes"
       :anchor="quickAdd?.anchor"
-      :need="quickAdd?.need"
-      :busy="quickAdd?.placement === 'edge' && !!quickAdd.inspection"
+      :title="quickAdd?.placement === 'replace' ? `Replace ${nodeName(quickAdd.id)}` : undefined"
+      :hint="quickAdd?.placement === 'replace' ? 'The new node starts empty.' : undefined"
+      :need="quickAdd && 'need' in quickAdd ? quickAdd.need : undefined"
+      :busy="!!quickAdd && 'inspection' in quickAdd && !!quickAdd.inspection"
       @pick="pickQuickAdd"
       @close="closeQuickAdd"
     />

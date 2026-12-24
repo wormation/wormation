@@ -372,6 +372,19 @@ connections, and the last trigger is protected from deletion. Use Ctrl+Z or Cmd+
 undo a deletion, and click *Save draft* to keep your edits. In read-only views, the
 menu offers *Open details*.
 
+Choose *Replace node…* to swap a step for another step or a trigger for another
+trigger. The new node starts with its defaults, enabled and without a credential,
+custom name, pin or breakpoint. Its ID, position and group or loop membership stay
+the same. Review expressions such as `{{ $('http1').item.id }}` because the output
+fields may change. Stored keys and AI memory for that ID remain in place.
+
+Matching ports keep their connections. Other incoming wires use the first available
+input. Only the primary output (`main` or the first non-error output) can move to
+another port. For example, replacing *If* with *Limit* moves `true` to `main` and
+removes `false`. Review any lost connections, pins or change from pagination to
+*For each* before confirming. One *Undo* restores the draft, except for breakpoints.
+Configure and test the new node before publishing.
+
 Drag empty space to pan. Shift+drag replaces the selection with the nodes fully inside
 the rectangle. Shift+click adds or removes a node; click empty space to clear the selection.
 Drag a selected node or the selection box to move the group. Hold it near an edge or

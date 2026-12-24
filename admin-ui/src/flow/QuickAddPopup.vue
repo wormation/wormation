@@ -16,6 +16,8 @@ const props = defineProps<{
   anchor: XY | undefined
   need?: PortNeed
   busy?: boolean
+  title?: string
+  hint?: string
 }>()
 const emit = defineEmits<{ pick: [type: string]; close: [restoreFocus: boolean] }>()
 
@@ -88,9 +90,20 @@ function onKey(event: KeyboardEvent) {
         :collision-padding="12"
         avoid-collisions
         class="quick-add z-50 w-80 rounded-lg border bg-popover text-popover-foreground shadow-lg"
-        aria-label="Add a node"
+        :aria-label="title || 'Add a node'"
         @escape-key-down="emit('close', true)"
       >
+        <div
+          v-if="title"
+          class="px-3 pt-3 text-sm"
+        >
+          <h3 class="truncate font-medium">
+            {{ title }}
+          </h3>
+          <p class="text-xs text-muted-foreground">
+            {{ hint }}
+          </p>
+        </div>
         <div class="relative border-b p-2">
           <Search class="pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2 text-muted-foreground" />
           <input

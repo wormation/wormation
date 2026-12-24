@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Replace node…** keeps a draft node’s ID, position and compatible connections.
+  Review lost connections, pins and pagination before confirming, or undo the edit.
 - Sort table rows by up to three columns, from a column header or with **Sort**.
   Saved views keep the sort with the filters, and MCP `list_internal_rows` and
   `create_internal_table_view` accept `sort`. Update all servers before the

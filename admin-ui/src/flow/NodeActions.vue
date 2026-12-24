@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CircleDot, Copy, CopyPlus, Ellipsis, PanelRight, Pin, PinOff, Play, Power, PowerOff, Repeat, SkipForward, StepForward, Trash2 } from '@lucide/vue'
+import { ArrowLeftRight, CircleDot, Copy, CopyPlus, Ellipsis, PanelRight, Pin, PinOff, Play, Power, PowerOff, Repeat, SkipForward, StepForward, Trash2 } from '@lucide/vue'
 import {
   DropdownMenuContent,
   DropdownMenuItem,
@@ -29,6 +29,7 @@ const props = defineProps<{
   nodeDisabled: boolean
   canBreak?: boolean
   canLoop?: boolean
+  canReplace?: boolean
   conversion?: string
   breakpoint?: boolean
 }>()
@@ -38,6 +39,7 @@ const emit = defineEmits<{
   run: [action: 'input' | 'test']
   copy: []
   duplicate: []
+  replace: []
   loop: []
   convert: []
   'toggle-disabled': []
@@ -166,6 +168,21 @@ const itemClass = 'flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5
               @select="emit('duplicate')"
             >
               <CopyPlus /> Duplicate node
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              v-if="canReplace"
+              :class="itemClass"
+              :disabled="runBusy"
+              @select="emit('replace')"
+            >
+              <ArrowLeftRight />
+              <span>
+                Replace node…
+                <span
+                  v-if="runBusy"
+                  class="block max-w-56 text-xs text-muted-foreground"
+                >Wait for the run to finish or stop it first.</span>
+              </span>
             </DropdownMenuItem>
             <DropdownMenuItem
               v-if="canLoop"

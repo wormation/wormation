@@ -252,6 +252,16 @@ export default {
       }],
     },
     {
+      title: 'Replace a node',
+      id: 'replace-node',
+      steps: [
+        'Right-click a node or open Node actions (…) and choose Replace node…. Search for a new step or, for a trigger, another trigger. Press Escape to cancel.',
+        'The new node starts empty with its default settings. Matching connections stay. Other incoming connections use free inputs, and the primary output can move to the new primary output.',
+        'Review any connections, pinned output or pagination settings that would be lost. Undo restores the previous draft. Breakpoints are cleared.',
+        'Configure and test the new node. Its ID stays the same, so review expressions that read its output: field names may have changed. Saved keys and memory for that ID stay in place.',
+      ],
+    },
+    {
       title: 'Configure a node',
       id: 'configure',
       steps: [
