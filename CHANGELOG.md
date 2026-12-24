@@ -15,6 +15,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   images.
 - Edit Long text and JSON table cells in a large dialog with **Open editor** or
   Shift+F2. JSON is highlighted there and in the row form.
+- Add table records in a form with **Add with form**. **Save and new** stores the
+  record and opens the next blank form. Open an existing record with the pencil at
+  the end of its row or with its row number. There, **Previous** and
+  **Next** step through the rows in the grid's current filter and sort, across pages.
 - Expressions can create secure random values with `randomInt`, `randomString` and
   `randomToken`, and lists of numbers such as page offsets with `range`. `uuid("v7")`
   returns time-ordered IDs. `hash` supports SHA-384 and SHA-512, and Base64 or
@@ -28,6 +32,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- **Save** in the table row form keeps the form open and asks before discarding
+  unsaved changes. Fields can be filled in right away; **Clear** replaces the
+  **Empty** checkbox.
 - Existing Strava callbacks, `WORMATION_STRAVA_APPS_FILE` and `strava-athlete` also
   serve the Strava plugin. Linked athletes are kept. During the update, servers on
   the previous version answer Strava notifications with an error and Strava sends

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Code, ConnectError } from '@connectrpc/connect'
-import { ArrowDown, ArrowDownRight, ArrowLeft, ArrowUp, ArrowUpDown, Bookmark, ChevronLeft, ChevronRight, Ellipsis, Filter, Plus, RotateCw, Trash2, X } from '@lucide/vue'
+import { ArrowDown, ArrowDownRight, ArrowLeft, ArrowUp, ArrowUpDown, Bookmark, ChevronLeft, ChevronRight, Ellipsis, Eye, Filter, Pencil, Plus, RotateCw, TextCursorInput, Trash2, X } from '@lucide/vue'
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger } from 'reka-ui'
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -40,6 +40,7 @@ type CellDestination = CellAddress | 'before' | 'after' | 'new'
 const schemaAction = ref<SchemaAction>()
 const importing = ref(false)
 const rowDetail = ref<InternalRow>()
+const addingRecord = ref(false)
 const activeCell = shallowRef<CellAddress>()
 const expandCell = ref(false)
 const selectedCell = shallowRef<CellAddress>()
@@ -51,6 +52,7 @@ const sheet = useTemplateRef<HTMLElement>('sheet')
 const sheetStart = useTemplateRef<HTMLElement>('sheetStart')
 const sheetEnd = useTemplateRef<HTMLElement>('sheetEnd')
 let refreshAfterEdit = false
+let refreshAfterForm = false
 onBeforeUnmount(() => {
   rowCreation.value?.abort()
   closeFilterDraft()
@@ -125,6 +127,7 @@ watch([() => props.id, () => auth.user?.tenantId, reloadSchema], async ([id, ten
   importing.value = false
   schemaAction.value = undefined
   rowDetail.value = undefined
+  addingRecord.value = false
   resetEditing()
   closeFilterDraft()
   saveViewFilters.value = undefined
@@ -556,6 +559,77 @@ async function addSheetRow() {
   }
 }
 
+const recordPosition = computed(() => {
+  const index = rows.value.findIndex((row) => row.id === rowDetail.value?.id)
+  if (index < 0) return
+  return {
+    number: rowOffset.value + index + 1,
+    previous: index > 0 || pages.value.length > 1,
+    next: index < rows.value.length - 1 || !!next.value,
+  }
+})
+
+/** Shows the neighbor of the open record. The grid follows to another page. */
+async function browseRecord(step: -1 | 1) {
+  const record = rowDetail.value
+  const loaded = rows.value
+  const index = loaded.findIndex((row) => row.id === record?.id)
+  if (!record || index < 0) return
+  const neighbor = loaded[index + step]
+  if (neighbor) {
+    rowDetail.value = neighbor
+    return
+  }
+  const table = props.id
+  const currentFilters = filters.value
+  const currentSort = sort.value
+  let target = pages.value
+  for (;;) {
+    if (step > 0 ? !next.value : target.length < 2) return
+    target = step > 0
+      ? [...target, { cursor: next.value, offset: rowOffset.value + loaded.length }]
+      : target.slice(0, -1)
+    const response = await fetchRows(
+      table, Number(size.value), target.at(-1)?.cursor ?? '', currentFilters, activeSort.value, new AbortController().signal,
+    )
+    // Another table, view or refresh replaced the rows meanwhile.
+    if (rows.value !== loaded || rowDetail.value !== record) return
+    if (step > 0) {
+      const [first] = response.rows
+      if (!first) {
+        next.value = ''
+        return
+      }
+      rowDetail.value = first
+    } else {
+      // Deleted or moved rows let the earlier page reach into the current one.
+      const overlap = response.rows.findIndex((row) => row.id === loaded[0]?.id)
+      const last = response.rows.at(overlap < 0 ? -1 : overlap - 1)
+      if (overlap === 0 || !last) continue
+      rowDetail.value = last
+    }
+    rows.value = response.rows
+    next.value = response.nextCursor
+    appliedPage = { filters: currentFilters, sort: currentSort, response }
+    pages.value = target
+    return
+  }
+}
+
+function recordSaved(row: InternalRow) {
+  replaceRow(row)
+  // The record can leave the filter or move. Keep the order while browsing.
+  refreshAfterForm = true
+}
+
+function closeForm() {
+  rowDetail.value = undefined
+  addingRecord.value = false
+  if (!refreshAfterForm) return
+  refreshAfterForm = false
+  changed.value++
+}
+
 function updateSchema(saved: InternalTableSchema) {
   if (saved.table?.id !== props.id) return
   schemaAction.value = undefined
@@ -678,6 +752,15 @@ async function removeRow(row: InternalRow) {
             @click="newSheetRow"
           >
             <Plus /> Add row
+          </Button>
+          <Button
+            v-if="auth.editor"
+            size="sm"
+            variant="outline"
+            :disabled="!canEditCell || !!activeCell || !schema.columns.length || !!viewError || !!rowsError || !!(viewId && !selectedView)"
+            @click="addingRecord = true"
+          >
+            <TextCursorInput /> Add with form
           </Button>
           <Button
             v-if="auth.editor"
@@ -863,7 +946,7 @@ async function removeRow(row: InternalRow) {
         >
           <table
             class="table-fixed border-separate border-spacing-0 text-sm"
-            :style="{ width: `max(100%, ${3 + schema.columns.length * 12.5 + (auth.editor ? 3 : 0)}rem)` }"
+            :style="{ width: `max(100%, ${3 + schema.columns.length * 12.5 + (auth.editor ? 5 : 3)}rem)` }"
           >
             <colgroup>
               <col class="w-12">
@@ -872,10 +955,7 @@ async function removeRow(row: InternalRow) {
                 :key="column.id"
               >
               <col v-if="!schema.columns.length">
-              <col
-                v-if="auth.editor"
-                class="w-12"
-              >
+              <col :class="auth.editor ? 'w-20' : 'w-12'">
             </colgroup>
             <TableHeader class="sticky top-0 z-30 shadow-[0_1px_0_var(--sheet-header-divider)]">
               <TableRow class="hover:bg-transparent">
@@ -1002,7 +1082,6 @@ async function removeRow(row: InternalRow) {
                   {{ auth.administrator ? 'Use + to add your first column' : 'No columns' }}
                 </TableHead>
                 <TableHead
-                  v-if="auth.editor"
                   scope="col"
                   class="sheet-heading sticky end-0 z-10 h-12 border-s px-0 text-center"
                 >
@@ -1131,11 +1210,21 @@ async function removeRow(row: InternalRow) {
                   v-if="!schema.columns.length"
                   class="border-e border-b"
                 />
-                <TableCell
-                  v-if="auth.editor"
-                  class="sheet-actions sticky end-0 z-10 border-s border-b p-0 text-center"
-                >
+                <TableCell class="sheet-actions sticky end-0 z-10 border-s border-b p-0 text-center">
                   <Button
+                    variant="ghost"
+                    size="icon"
+                    class="size-7 text-muted-foreground hover:text-foreground"
+                    :aria-label="`${auth.editor ? 'Edit' : 'View'} row ${rowOffset + index + 1} in form`"
+                    :title="`${auth.editor ? 'Edit' : 'View'} row ${rowOffset + index + 1} in form`"
+                    :disabled="gridLocked || loadingRows || deleting"
+                    @click="rowDetail = row"
+                  >
+                    <Pencil v-if="auth.editor" />
+                    <Eye v-else />
+                  </Button>
+                  <Button
+                    v-if="auth.editor"
                     variant="ghost"
                     size="icon"
                     class="size-7 text-muted-foreground hover:text-destructive"
@@ -1277,14 +1366,16 @@ async function removeRow(row: InternalRow) {
         @saved="viewSaved"
       />
       <TableRowDialog
-        v-if="rowDetail"
-        :key="rowDetail.id"
+        v-if="rowDetail || addingRecord"
+        :key="addingRecord ? 'add' : 'browse'"
         :table="id"
         :row="rowDetail"
         :columns="schema.columns"
         :read-only="!auth.editor"
-        @close="rowDetail = undefined"
-        @saved="rowDetail = undefined; changed++"
+        :position="recordPosition"
+        :browse="browseRecord"
+        @close="closeForm"
+        @saved="recordSaved"
       />
       <TableSchemaDialog
         v-if="schemaAction"
@@ -1312,7 +1403,7 @@ async function removeRow(row: InternalRow) {
   scroll-padding-block-start: 3.125rem;
   scroll-padding-block-end: 2.5rem;
   scroll-padding-inline-start: 3rem;
-  scroll-padding-inline-end: 3rem;
+  scroll-padding-inline-end: 5rem;
 }
 
 .sheet-heading,

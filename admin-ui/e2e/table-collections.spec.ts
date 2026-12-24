@@ -88,6 +88,8 @@ test('ordered selections, archived labels, tags and membership filters', async (
   await button('Clear selections for Labels').press('Enter')
   await button('Save cell').click()
   await expect(button('Edit Labels')).toHaveText('No selections')
+  // The filtered grid ignores keys while it reloads after a save.
+  await expect(button('Edit Labels')).toBeEnabled()
   await button('Edit Labels').press('Delete')
   await expect(button('Edit Labels')).toHaveText('')
 })

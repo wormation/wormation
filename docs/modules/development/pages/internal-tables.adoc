@@ -47,6 +47,17 @@ optional `folder_id`. Reading requires `tables:read`; organizing requires
   editing its first cell. New rows stay at the end of the table after you save
   and refresh. Click any cell to edit it directly. With a cell selected,
   use the arrow keys to select a neighbor and Enter or F2 to start editing.
+. Choose *Add with form* to enter a record in a form instead. The record is
+  created with all its values when you choose *Save* or *Save and new*, so it
+  also works for columns with a unique index. *Save and new* opens the next
+  blank form. Untouched fields stay empty, and *Clear* empties a field.
+. Choose the pencil at the end of a row, or click its row number, to open the
+  record in the same form. Viewers see an eye instead and cannot make changes. *Previous* and *Next*
+  follow the current filters and sort across pages. Paging reads live data, so
+  a record changed meanwhile can appear again on a later page. An edited record
+  keeps its place until you close the form. The form asks before it discards
+  changes. If someone else changed the record, choose *Reload row*. If the
+  connection drops while adding a record, check the table before saving again.
 . While editing, Tab saves and opens the next cell; Shift+Tab does the same for
   the previous cell. Clicking another cell saves and moves there. Enter saves
   single-line input, and Escape discards the current edit. Use *Clear cell* or

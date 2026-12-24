@@ -1,45 +1,14 @@
 import { createClient } from '@connectrpc/connect'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 
-import { AuthService } from '../src/gen/wormation/v1/auth_pb'
-import { InternalColumnKind as Kind, TableService } from '../src/gen/wormation/v1/table_pb'
+import { InternalColumnKind as Kind } from '../src/gen/wormation/v1/table_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
+import { tableFixture } from './tables'
 import { createTestTransport } from './transport'
-
-const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
-
-async function fixture(page: Page, baseURL: string | undefined, name: string, columns: [string, Kind][], rows: Record<string, unknown>[]) {
-  const transport = createTestTransport(baseURL ?? '')
-  const { token } = await createClient(AuthService, transport).login(account)
-  const auth = { headers: { Authorization: `Bearer ${token}` } }
-  const api = createClient(TableService, transport)
-  let { schema } = await api.editTable({ change: { case: 'createName', value: name } }, auth)
-  const tableId = schema?.table?.id
-  if (!tableId) throw new Error('Missing fixture table')
-  for (const [column, kind] of columns) {
-    ({ schema } = await api.editTable({
-      tableId, revision: schema?.table?.revision, change: { case: 'addColumn', value: { name: column, kind } },
-    }, auth))
-  }
-  const ids = new Map(schema?.columns.map((column) => [column.spec?.name, column.id]))
-  const id = (column: string) => ids.get(column) ?? ''
-  const created = []
-  for (const row of rows) {
-    const valuesJson = Object.fromEntries(Object.entries(row).map(([key, value]) =>
-      [id(key), typeof value === 'string' && value.startsWith('raw:') ? value.slice(4) : JSON.stringify(value)]))
-    created.push((await api.editRow({ tableId, change: { case: 'create', value: { valuesJson } } }, auth)).row?.id ?? '')
-  }
-  await page.goto(`/tables/${tableId}`)
-  await page.getByLabel('Email', { exact: true }).fill(account.email)
-  await page.getByLabel('Password', { exact: true }).fill(account.password)
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  const button = (label: string) => page.getByRole('button', { name: label, exact: true })
-  return { api, auth, tableId, id, rows: created, button }
-}
 
 test('sort by header and dialog, keep edited rows in place and save views', async ({ page, baseURL }) => {
   test.setTimeout(60_000)
-  const { button } = await fixture(page, baseURL, 'Sorting', [['Name', Kind.TEXT], ['Priority', Kind.INT], ['Data', Kind.JSON]], [
+  const { button } = await tableFixture(page, baseURL, 'Sorting', [['Name', Kind.TEXT], ['Priority', Kind.INT], ['Data', Kind.JSON]], [
     { Name: 'banana', Priority: 2 }, { Name: 'Zebra', Priority: 1 }, { Name: 'Äpfel', Priority: 2 }, { Priority: 3 },
   ])
   const names = button('Edit Name')
@@ -144,7 +113,7 @@ test('sort by header and dialog, keep edited rows in place and save views', asyn
 
 test('edit JSON and long text in a dialog', async ({ page, browser, baseURL }) => {
   test.setTimeout(60_000)
-  const { api, auth, tableId, id, rows, button } = await fixture(page, baseURL, 'Long values', [['Data', Kind.JSON], ['Notes', Kind.TEXT]], [
+  const { api, auth, tableId, id, rows, button } = await tableFixture(page, baseURL, 'Long values', [['Data', Kind.JSON], ['Notes', Kind.TEXT]], [
     { Data: 'raw:{"name":"Ada","n":12.5,"ok":true,"none":null}', Notes: 'First line' },
   ])
   const row = rows[0] ?? ''
@@ -262,11 +231,13 @@ test('edit JSON and long text in a dialog', async ({ page, browser, baseURL }) =
   await button('Refresh table').click()
   await expect(button('Edit Data')).toContainText('"a"')
   await button('Open row 1 details').click()
-  const form = page.getByRole('dialog', { name: 'Edit row' })
+  const form = page.getByRole('dialog', { name: 'Edit record' })
   await expect(form.locator('.cm-line')).toHaveCount(3)
   await form.getByRole('textbox', { name: 'Data', exact: true }).press('ControlOrMeta+a')
   await page.keyboard.insertText('{"a":2}')
   await form.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(form.getByRole('status')).toHaveText('Saved')
+  await page.keyboard.press('Escape')
   await expect(form).toHaveCount(0)
   expect(await stored('Data')).toBe('{"a":2}')
 
@@ -286,7 +257,7 @@ test('edit JSON and long text in a dialog', async ({ page, browser, baseURL }) =
   await expect(readerButton('Clear sort')).toBeVisible()
   await expect(readerButton('Save as view')).toHaveCount(0)
   await readerButton('Open row 1 details').click()
-  const details = reader.getByRole('dialog', { name: 'View row' })
+  const details = reader.getByRole('dialog', { name: 'View record' })
   await expect(details.locator('.cm-line')).toHaveCount(3)
   await expect(details.getByRole('textbox', { name: 'Data', exact: true })).toHaveAttribute('aria-readonly', 'true')
   await expect(details.locator('.cm-content')).toHaveAttribute('contenteditable', 'false')

@@ -29,6 +29,16 @@ export default {
       }],
     },
     {
+      title: 'Add and browse records in a form',
+      id: 'record-form',
+      steps: [
+        'Choose Add with form to fill in all fields of a new record. Save and new stores it and opens the next blank form. Save keeps the record open. Nothing is added to the table until you save.',
+        'Choose the pencil at the end of a row, or select its row number, to open that record. If you can only view tables, choose the eye instead. Previous and Next follow the current filters and sort, including other pages.',
+        'Fields you leave untouched stay empty. Choose Clear to empty a field that has a value. Deleting the text of a Short text or Long text field stores empty text instead.',
+        'Press Ctrl+Enter (Cmd+Enter on macOS) to save. Closing the form or moving to another record asks before discarding unsaved changes. An edited record moves to its new position in the grid when you close the form.',
+      ],
+    },
+    {
       title: 'Edit long text and JSON',
       id: 'edit-long-values',
       steps: [
