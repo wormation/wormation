@@ -850,7 +850,7 @@ async fn declared_choices_on_linked_projects(pool: PgPool) {
         (
             "space",
             [
-                ("structureId", "Book", "Book", "book"),
+                ("lookupStructure", "Book", "Book", "book"),
                 ("propertyId", "", "Author", "author"),
             ],
         ),
@@ -891,7 +891,7 @@ async fn declared_choices_on_linked_projects(pool: PgPool) {
                 continuation: None,
             };
             if field == "propertyId" {
-                request.parents.insert("structureId".into(), selected);
+                request.parents.insert("lookupStructure".into(), selected);
             }
             let process = async {
                 loop {

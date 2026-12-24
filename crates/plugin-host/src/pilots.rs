@@ -50,7 +50,10 @@ pub(super) async fn scoped_request(mut req: reqwest::Request) -> Result<reqwest:
     let payload = match (req.method().as_str(), req.url().path()) {
         ("GET", "/api/admin/entries") => {
             assert_eq!(req.headers()["authorization"], format!("Bearer {TOKEN}"));
-            assert_eq!(req.url().query(), Some("query=Docker&page=1&page_size=25"));
+            assert_eq!(
+                req.url().query(),
+                Some("group_translations=true&query=Docker&page=1&page_size=25")
+            );
             SCOPED.lock().unwrap().push(json!("entries"));
             br#"{"entries":[{"title":"Docker notes","entry_id":"00000000-0000-0000-0000-000000000001","locale":"en"}]}"#.to_vec()
         }
