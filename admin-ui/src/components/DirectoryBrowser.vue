@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Folder } from '@lucide/vue'
-import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, onUnmounted, ref, shallowRef, useId, watch } from 'vue'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import type { DirectoryProvider, FileEntry, Listing } from './directoryProvider'
@@ -8,6 +8,7 @@ import type { DirectoryProvider, FileEntry, Listing } from './directoryProvider'
 const props = defineProps<{ provider: DirectoryProvider, initial?: string, files?: boolean }>()
 const emit = defineEmits<{ navigate: [listing?: Listing], candidate: [entry?: FileEntry] }>()
 const listing = shallowRef<Listing>()
+const unavailableId = useId()
 const filter = ref('')
 const entries = computed(() => listing.value?.children.filter(entry =>
   entry.kind === 'directory' || (props.files && entry.name.toLowerCase().includes(filter.value.toLowerCase())),
@@ -62,6 +63,7 @@ onUnmounted(() => active?.abort())
         type="button"
         size="sm"
         variant="ghost"
+        :title="dir.value"
         @click="open(dir.key)"
       >
         {{ dir.name }}
@@ -110,10 +112,23 @@ onUnmounted(() => active?.abort())
             type="button"
             variant="ghost"
             class="w-full justify-start"
+            :class="!listing.current && 'h-auto whitespace-normal text-left'"
             :title="entry.value"
             @click="open(entry.key)"
           >
-            <Folder /><span class="truncate">{{ entry.name }}</span>
+            <Folder />
+            <span
+              v-if="listing.current || !entry.value"
+              class="truncate"
+            >{{ entry.name }}</span>
+            <span
+              v-else
+              class="min-w-0"
+            >
+              <span class="block">{{ entry.name }}</span>
+              {{ ' ' }}
+              <span class="block break-all font-mono text-xs text-muted-foreground">{{ entry.value }}</span>
+            </span>
           </Button>
           <Button
             v-else-if="files"
@@ -130,8 +145,38 @@ onUnmounted(() => active?.abort())
           role="status"
           class="p-2 text-muted-foreground"
         >
-          No entries here.
+          {{ listing.unavailable?.length ? 'No location can be opened.' : 'No entries here.' }}
         </p>
+      </div>
+      <div
+        v-if="listing.unavailable?.length"
+        class="space-y-1 text-sm"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <p :id="unavailableId">
+            Unavailable locations
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            @click="open(last)"
+          >
+            Retry
+          </Button>
+        </div>
+        <ul
+          class="max-h-40 space-y-1 overflow-y-auto"
+          :aria-labelledby="unavailableId"
+        >
+          <li
+            v-for="location in listing.unavailable"
+            :key="location.path"
+          >
+            <span class="block whitespace-pre-wrap break-all font-mono text-xs">{{ location.path }}</span>
+            <span class="text-muted-foreground">{{ location.reason }}</span>
+          </li>
+        </ul>
       </div>
     </template>
   </div>

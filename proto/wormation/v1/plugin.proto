@@ -123,6 +123,12 @@ message BrowseDevPluginDirectoriesResponse {
   DevPluginDirectory current = 1;
   repeated DevPluginDirectory ancestors = 2;
   repeated DevPluginDirectory children = 3;
+  // Configured roots that cannot be opened. Only set when listing the roots.
+  repeated UnavailableDevPluginDirectory unavailable = 4;
+}
+message UnavailableDevPluginDirectory {
+  string path = 1;
+  string reason = 2;
 }
 message LinkDevPluginRequest {
   string path = 1;

@@ -800,6 +800,14 @@ impl PluginService for PluginApi {
             current: listing.current.map(convert),
             ancestors: listing.ancestors.into_iter().map(convert).collect(),
             children: listing.children.into_iter().map(convert).collect(),
+            unavailable: listing
+                .unavailable
+                .into_iter()
+                .map(|u| pb::UnavailableDevPluginDirectory {
+                    path: u.path,
+                    reason: u.reason.to_owned(),
+                })
+                .collect(),
         }))
     }
 

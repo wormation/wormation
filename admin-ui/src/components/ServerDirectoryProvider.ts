@@ -10,8 +10,8 @@ export const ServerDirectoryProvider: DirectoryProvider = {
   start: value => value || undefined,
   async list(path, signal) {
     try {
-      const { current, ancestors, children } = await pluginClient.browseDevPluginDirectories({ path }, { signal })
-      return { current: current && directory(current), ancestors: ancestors.map(directory), children: children.map(directory) }
+      const { current, ancestors, children, unavailable } = await pluginClient.browseDevPluginDirectories({ path }, { signal })
+      return { current: current && directory(current), ancestors: ancestors.map(directory), children: children.map(directory), unavailable }
     } catch (error) {
       throw new Error(`${errorMessage(error)} You can still enter the path manually.`)
     }

@@ -13,7 +13,7 @@ function setup(list: DirectoryProvider['list']) {
     props: { label: 'Path', modelValue: 'old', provider: { start: () => undefined, list } },
   })
   const button = (text: string) => {
-    const result = view.findAll('button').find(b => b.text() === text)
+    const result = view.findAll('button').find(b => b.text() === text || b.attributes('title') === text)
     if (!result) throw new Error(`Missing ${text}`)
     return result
   }
@@ -29,7 +29,7 @@ it('navigates opaque keys, never selects virtual roots or files, and commits onl
   await click('Browse…')
   expect(button('Use this directory').element.disabled).toBe(true)
   expect(view.text()).not.toContain('file')
-  await click(child.name)
+  await click('/dir/Ünicode')
   expect(view.emitted('update:modelValue')).toBeUndefined()
   await click('Use this directory')
   expect(view.emitted('update:modelValue')).toEqual([[child.value]])
@@ -56,5 +56,27 @@ it('aborts on Escape, ignores late listings after reopening and supports retry',
   expect(button('Use this directory').element.disabled).toBe(true)
   await click('Cancel')
   expect(view.emitted('update:modelValue')).toBeUndefined()
+  view.unmount()
+})
+
+it('tells locations with the same name apart and reports unavailable ones', async () => {
+  const locations = ['/a/_plugins', '/b/_plugins'].map((path): Directory => ({ kind: 'directory', key: path, name: '_plugins', value: path }))
+  const list = vi.fn<DirectoryProvider['list']>(async key => key
+    ? { current: locations.find(l => l.key === key), ancestors: [], children: [child] }
+    : { ancestors: [], children: locations, unavailable: [{ path: '/gone', reason: 'Cannot be opened.' }] })
+  const { view, button, click } = setup(list)
+  await click('Browse…')
+  for (const { key } of locations) expect(button(key).text()).toMatch(new RegExp(`^_plugins\\s+${key}$`))
+  expect(view.get('li').text()).toContain('/gone')
+  expect(view.get('li').text()).toContain('Cannot be opened.')
+  expect(view.find('li button').exists()).toBe(false)
+  await click('Retry')
+  expect(list).toHaveBeenCalledTimes(2)
+  await click('/b/_plugins')
+  expect(list.mock.lastCall?.[0]).toBe('/b/_plugins')
+  expect(button('/dir/Ünicode').text()).toBe('Ünicode')
+  expect(view.find('li').exists()).toBe(false)
+  await click('Use this directory')
+  expect(view.emitted('update:modelValue')).toEqual([['/b/_plugins']])
   view.unmount()
 })

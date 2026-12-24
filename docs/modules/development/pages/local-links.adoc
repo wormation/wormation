@@ -12,6 +12,21 @@ To browse projects, also set `WORMATION_PLUGIN_DEV_BROWSE_ROOTS` to an OS
 path list (`:` on Unix, `;` on Windows). For example, mount `./plugins:/projects:ro`
 on the server and set `WORMATION_PLUGIN_DEV_BROWSE_ROOTS=/projects`.
 Use absolute local directories without symlinks, never filesystem roots.
+
+To browse several locations, put all paths on one line without spaces around the separator:
+
+[source,shell]
+----
+# macOS and Linux
+WORMATION_PLUGIN_DEV_BROWSE_ROOTS=/work/a/_plugins:/work/b/_plugins
+# Windows
+WORMATION_PLUGIN_DEV_BROWSE_ROOTS=C:\work\a\_plugins;D:\work\b\_plugins
+----
+
+Setting the variable twice in `.env` does not add paths; only one line takes effect.
+A value set in the shell overrides `.env`. Restart the server after a change.
+*Browse…* shows the full path of each location and lists those it cannot open with a reason.
+
 Only administrators can list directories, including through the
 `browse_dev_plugin_directories` MCP tool. Omit `path` to list roots.
 Files and symlinks are hidden. Scans stop at 1,000 entries.

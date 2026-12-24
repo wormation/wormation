@@ -39,6 +39,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   serve the Strava plugin. Linked athletes are kept. During the update, servers on
   the previous version answer Strava notifications with an error and Strava sends
   them again, up to three attempts in total. Update all servers promptly.
+- **Browse…** for development plugins shows the full path of every location in
+  `WORMATION_PLUGIN_DEV_BROWSE_ROOTS`, so folders with the same name can be told
+  apart. A location that cannot be opened is listed with the reason and no longer
+  hides the others, also in MCP `browse_dev_plugin_directories`.
 
 ## [0.60.0] - 2026-12-23
 

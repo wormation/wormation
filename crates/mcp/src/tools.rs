@@ -1824,7 +1824,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "List permitted development plugin directories. Omit path for configured roots. Admin only.",
+        description = "List permitted development plugin directories. Omit path for configured roots; `unavailable` lists roots that cannot be opened and why. Admin only.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn browse_dev_plugin_directories(

@@ -4,6 +4,7 @@ export type Listing = {
   current?: Directory
   ancestors: Directory[]
   children: (Directory | FileEntry)[]
+  unavailable?: { path: string, reason: string }[]
 }
 export interface DirectoryProvider {
   start(value: string): string | undefined

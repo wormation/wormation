@@ -10,6 +10,14 @@ pub struct Listing {
     pub current: Option<Directory>,
     pub ancestors: Vec<Directory>,
     pub children: Vec<Directory>,
+    /// Configured roots that cannot be opened. Only set when listing the roots.
+    pub unavailable: Vec<Unavailable>,
+}
+
+#[derive(serde::Serialize, Debug)]
+pub struct Unavailable {
+    pub path: String,
+    pub reason: &'static str,
 }
 
 pub async fn browse(path: String) -> Result<Listing, &'static str> {
@@ -34,7 +42,17 @@ mod local {
     use cap_std::fs::Dir;
     use std::path::{Component, Path, PathBuf};
 
-    pub(super) const SETUP: &str = "Configure WORMATION_PLUGIN_DEV_BROWSE_ROOTS with absolute local directories (no symlinks), or enter a path manually.";
+    #[cfg(not(windows))]
+    pub(super) const SETUP: &str = "Set WORMATION_PLUGIN_DEV_BROWSE_ROOTS to absolute local directories, separated by ':' on one line (/work/a:/work/b), and restart the server.";
+    #[cfg(windows)]
+    pub(super) const SETUP: &str = r"Set WORMATION_PLUGIN_DEV_BROWSE_ROOTS to absolute local directories, separated by ';' on one line (C:\work\a;D:\work\b), and restart the server.";
+    #[cfg(not(windows))]
+    const SEPARATOR: &str = "Not found as one directory. Separate several paths with ':'.";
+    #[cfg(windows)]
+    const SEPARATOR: &str = "Not found as one directory. Separate several paths with ';'.";
+    const INVALID: &str = "Not an absolute local directory. Check for extra spaces.";
+    const INACCESSIBLE: &str =
+        "Cannot be opened. It must exist, be readable by the server and contain no symlinks.";
     const DENIED: &str =
         "Directory unavailable. Choose a configured root or enter a path manually.";
     const LIMIT: usize = 1000;
@@ -66,6 +84,16 @@ mod local {
         })
     }
 
+    fn reason(root: &Path) -> &'static str {
+        if !valid(root) {
+            INVALID
+        } else if root.to_string_lossy().contains([',', ';']) {
+            SEPARATOR
+        } else {
+            INACCESSIBLE
+        }
+    }
+
     // Open even the configured path component by component. Never reopen an
     // absolute path after checking its metadata or following a symlink.
     fn open(root: &Path) -> Result<Dir, &'static str> {
@@ -82,61 +110,89 @@ mod local {
     }
 
     pub(super) fn list(
-        roots: impl Iterator<Item = PathBuf>,
+        configured: impl Iterator<Item = PathBuf>,
         requested: &str,
     ) -> Result<Listing, &'static str> {
         let path = Path::new(requested);
         if !requested.is_empty() && !valid(path) {
             return Err(DENIED);
         }
-        let mut children = Vec::new();
-        let mut ancestors = Vec::new();
-        let mut chosen = None;
-        for root in roots {
-            if children.len() >= LIMIT {
-                return Err(SETUP);
+        let mut roots = Vec::new();
+        for root in configured {
+            if root.as_os_str().is_empty() || roots.contains(&root) {
+                continue;
             }
-            let dir = open(&root)?;
-            children.push(entry(&root)?);
-            if path.starts_with(&root)
-                && chosen
-                    .as_ref()
-                    .is_none_or(|(prior, _): &(PathBuf, Dir)| root.starts_with(prior))
-            {
-                chosen = Some((root, dir));
+            if roots.len() == LIMIT {
+                return Err("More than 1,000 locations configured.");
             }
+            roots.push(root);
         }
-        if children.is_empty() {
+        if roots.is_empty() {
             return Err(SETUP);
         }
-        let mut current = None;
-        if !requested.is_empty() {
-            let (mut cursor, mut dir) = chosen.ok_or(DENIED)?;
-            let relative = path.strip_prefix(&cursor).map_err(|_| DENIED)?.to_owned();
-            for segment in &relative {
-                ancestors.push(entry(&cursor)?);
-                dir = dir.open_dir_nofollow(segment).map_err(|_| DENIED)?;
-                cursor.push(segment);
-            }
-            current = Some(entry(&cursor)?);
-            children.clear();
-            for (index, item) in dir.entries().map_err(|_| DENIED)?.enumerate() {
-                if index == LIMIT {
-                    return Err("More than 1,000 entries. Enter the directory manually.");
-                }
-                let item = item.map_err(|_| DENIED)?;
-                if item.file_type().map_err(|_| DENIED)?.is_dir()
-                    && item.file_name().to_str().is_some()
-                {
-                    children.push(entry(&cursor.join(item.file_name()))?);
-                }
+        let mut listing = if requested.is_empty() {
+            locations(&roots)
+        } else {
+            contents(roots, path)?
+        };
+        listing
+            .children
+            .sort_by(|a, b| a.name.cmp(&b.name).then(a.path.cmp(&b.path)));
+        Ok(listing)
+    }
+
+    // One unusable root must not hide the others.
+    fn locations(roots: &[PathBuf]) -> Listing {
+        let mut children = Vec::new();
+        let mut unavailable = Vec::new();
+        for root in roots {
+            match open(root).and_then(|_| entry(root)) {
+                Ok(directory) => children.push(directory),
+                Err(_) => unavailable.push(Unavailable {
+                    path: root.to_string_lossy().into_owned(),
+                    reason: reason(root),
+                }),
             }
         }
-        children.sort_by(|a, b| a.name.cmp(&b.name).then(a.path.cmp(&b.path)));
+        Listing {
+            current: None,
+            ancestors: Vec::new(),
+            children,
+            unavailable,
+        }
+    }
+
+    fn contents(mut roots: Vec<PathBuf>, path: &Path) -> Result<Listing, &'static str> {
+        roots.retain(|root| path.starts_with(root));
+        // Prefer the most specific usable root.
+        roots.sort_by_key(|root| std::cmp::Reverse(root.components().count()));
+        let (mut cursor, mut dir) = roots
+            .into_iter()
+            .find_map(|root| open(&root).ok().map(|dir| (root, dir)))
+            .ok_or(DENIED)?;
+        let relative = path.strip_prefix(&cursor).map_err(|_| DENIED)?.to_owned();
+        let mut ancestors = Vec::new();
+        for segment in &relative {
+            ancestors.push(entry(&cursor)?);
+            dir = dir.open_dir_nofollow(segment).map_err(|_| DENIED)?;
+            cursor.push(segment);
+        }
+        let mut children = Vec::new();
+        for (index, item) in dir.entries().map_err(|_| DENIED)?.enumerate() {
+            if index == LIMIT {
+                return Err("More than 1,000 entries. Enter the directory manually.");
+            }
+            let item = item.map_err(|_| DENIED)?;
+            if item.file_type().map_err(|_| DENIED)?.is_dir() && item.file_name().to_str().is_some()
+            {
+                children.push(entry(&cursor.join(item.file_name()))?);
+            }
+        }
         Ok(Listing {
-            current,
+            current: Some(entry(&cursor)?),
             ancestors,
             children,
+            unavailable: Vec::new(),
         })
     }
 
@@ -176,6 +232,86 @@ mod local {
             fs::write(b.join(i.to_string()), "").unwrap();
         }
         assert!(browse(&b).unwrap_err().contains("1,000"));
+        fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn several_roots() {
+        use std::fs;
+        let tmp = std::env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(wormation_db::Uuid::new_v4().to_string());
+        let a = tmp.join("a/_plugins");
+        let b = tmp.join("b/_plugins");
+        let nested = a.join("nested");
+        fs::create_dir_all(nested.join("inner")).unwrap();
+        fs::create_dir_all(b.join("only-b")).unwrap();
+        let missing = tmp.join("missing");
+        let browse = |roots: &[&Path], path: &Path| {
+            list(
+                std::env::split_paths(&std::env::join_paths(roots).unwrap()),
+                path.to_str().unwrap(),
+            )
+        };
+        let paths = |found: &[Directory]| -> Vec<PathBuf> {
+            found.iter().map(|d| PathBuf::from(&d.path)).collect()
+        };
+        let top = Path::new("");
+
+        // Same folder name, empty entries and a repeated path.
+        let listing = browse(&[&b, top, &a, &b, top], top).unwrap();
+        assert_eq!(paths(&listing.children), [a.clone(), b.clone()]);
+        assert!(listing.children.iter().all(|d| d.name == "_plugins"));
+        assert!(listing.unavailable.is_empty());
+        assert_eq!(
+            paths(&browse(&[&a, &b], &b).unwrap().children),
+            [b.join("only-b")]
+        );
+
+        // Unusable roots are reported and do not block the others.
+        let relative = Path::new("relative");
+        let comma = PathBuf::from(format!("{},{}", a.display(), b.display()));
+        let roots = [missing.as_path(), relative, &comma, &a];
+        let listing = browse(&roots, top).unwrap();
+        assert_eq!(paths(&listing.children), std::slice::from_ref(&a));
+        let reported: Vec<_> = listing
+            .unavailable
+            .iter()
+            .map(|u| (Path::new(&u.path), u.reason))
+            .collect();
+        assert_eq!(
+            reported,
+            [
+                (missing.as_path(), INACCESSIBLE),
+                (relative, INVALID),
+                (comma.as_path(), SEPARATOR)
+            ]
+        );
+        assert_eq!(browse(&roots, &a).unwrap().children[0].name, "nested");
+        assert_eq!(browse(&roots, &b).unwrap_err(), DENIED);
+        let none = browse(&[&missing], top).unwrap();
+        assert!(none.children.is_empty() && none.unavailable.len() == 1);
+        assert_eq!(browse(&[top], top).unwrap_err(), SETUP);
+
+        // The most specific usable root starts the breadcrumbs.
+        let inner = nested.join("inner");
+        assert_eq!(
+            paths(&browse(&[&a, &nested], &inner).unwrap().ancestors),
+            std::slice::from_ref(&nested)
+        );
+        let gone = nested.join("gone");
+        assert_eq!(browse(&[&gone, &a], &gone).unwrap_err(), DENIED);
+
+        #[cfg(unix)]
+        {
+            let link = tmp.join("link");
+            std::os::unix::fs::symlink(&a, &link).unwrap();
+            let listing = browse(&[&link, &b], top).unwrap();
+            assert_eq!(paths(&listing.children), std::slice::from_ref(&b));
+            assert_eq!(listing.unavailable[0].reason, INACCESSIBLE);
+            assert!(browse(&[&link, &b], &link).is_err());
+        }
         fs::remove_dir_all(tmp).unwrap();
     }
 }
