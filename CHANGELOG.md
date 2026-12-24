@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.62.0] - 2026-12-24
+
 ### Added
 
 - Plugin authors can offer **Look up** for string fields using a declared GET
@@ -1370,7 +1372,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.61.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.62.0...main
+[0.62.0]: https://github.com/wormation/wormation/compare/v0.61.0...v0.62.0
 [0.61.0]: https://github.com/wormation/wormation/compare/v0.60.0...v0.61.0
 [0.60.0]: https://github.com/wormation/wormation/compare/v0.59.0...v0.60.0
 [0.59.0]: https://github.com/wormation/wormation/compare/v0.58.0...v0.59.0
