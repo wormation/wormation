@@ -47,6 +47,7 @@ wormation-auth = { path = "crates/auth" }
 wormation-observability = { path = "crates/observability" }
 wormation-api-proto = { path = "crates/api-proto" }
 wormation-credentials = { path = "crates/credentials" }
+wormation-dashboards = { path = "crates/dashboards" }
 wormation-triggers = { path = "crates/triggers" }
 wormation-app = { path = "crates/app" }
 wormation-mcp = { path = "crates/mcp" }

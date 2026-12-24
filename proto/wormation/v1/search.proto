@@ -15,6 +15,7 @@ enum SearchKind {
   SEARCH_KIND_TABLE = 5;
   SEARCH_KIND_CREDENTIAL = 6;
   SEARCH_KIND_EXECUTION = 7;
+  SEARCH_KIND_DASHBOARD = 8;
 }
 
 message SearchTenantRequest {

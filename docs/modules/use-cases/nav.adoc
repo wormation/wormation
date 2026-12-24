@@ -3,3 +3,4 @@
 ** xref:echo.adoc[]
 ** xref:compare.adoc[]
 ** xref:approval.adoc[]
+** xref:dashboards.adoc[]

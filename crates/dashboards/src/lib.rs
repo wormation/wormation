@@ -1,0 +1,952 @@
+pub mod json_path;
+pub mod time;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+
+pub use json_path::{
+    JsonSegment, display_label as json_path_label, parse_json_path, to_pg_text_array,
+    to_sql_json_path,
+};
+pub use time::{
+    BucketSize, OffsetSegment, ResolvedRange, TimeBucket, TimeRange, build_buckets, local_to_utc,
+    offset_segments, parse_timezone, resolve_range, round_down_10s,
+};
+
+pub const DEFINITION_VERSION: u32 = 1;
+pub const MAX_DASHBOARDS_PER_TENANT: i64 = 100;
+pub const MAX_PANELS_PER_DASHBOARD: usize = 24;
+pub const MAX_SERIES: usize = 10;
+pub const MAX_CATEGORIES: usize = 50;
+pub const MAX_PIE_SLICES: usize = 8;
+pub const MAX_MEASURES: usize = 5;
+pub const MAX_TABLE_PAGE_SIZE: usize = 100;
+pub const MAX_RESULT_POINTS: usize = 5_000;
+pub const MAX_RESULT_BYTES: usize = 1024 * 1024;
+pub const MAX_AUTO_BUCKETS: usize = 120;
+pub const MAX_BUCKETS: usize = 500;
+pub const INTERNAL_QUERY_TIMEOUT_SECS: u64 = 10;
+pub const DATABASE_QUERY_TIMEOUT_SECS: u64 = 15;
+pub const QUERY_CACHE_TTL_SECS: i64 = 30;
+pub const QUERY_RETENTION_SECS: i64 = 600;
+pub const QUERY_UNCLAIMED_TTL_SECS: i64 = 30;
+pub const MAX_FILTER_CLAUSES: usize = 64;
+pub const MAX_FILTER_GROUPS: usize = 16;
+pub const MAX_FILTER_DEPTH: usize = 4;
+pub const MAX_FILTER_BYTES: usize = 64 * 1024;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{0}")]
+    Invalid(String),
+    #[error("{0}")]
+    Limit(String),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DashboardDefinition {
+    pub version: u32,
+    #[serde(default)]
+    pub default_range: TimeRange,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
+    #[serde(default)]
+    pub panels: Vec<Panel>,
+}
+
+impl Default for DashboardDefinition {
+    fn default() -> Self {
+        Self {
+            version: DEFINITION_VERSION,
+            default_range: TimeRange::Last7d,
+            time_zone: None,
+            panels: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Panel {
+    pub id: Uuid,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default = "default_width")]
+    pub width: u8,
+    #[serde(default)]
+    pub height: PanelHeight,
+    /// Optional explicit height in pixels when resized directly in edit mode (180..=1000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height_px: Option<u16>,
+    pub source: PanelSource,
+    pub chart: ChartConfig,
+    pub query: PanelQuery,
+    #[serde(default)]
+    pub display: DisplayOptions,
+}
+
+fn default_width() -> u8 {
+    6
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelHeight {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PanelSource {
+    InternalTable {
+        table_id: Uuid,
+    },
+    Database {
+        credential_id: Uuid,
+        schema: String,
+        table: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        time_zone: Option<String>,
+    },
+}
+
+impl PanelSource {
+    pub fn credential_id(&self) -> Option<Uuid> {
+        match self {
+            Self::Database { credential_id, .. } => Some(*credential_id),
+            Self::InternalTable { .. } => None,
+        }
+    }
+
+    pub fn is_database(&self) -> bool {
+        matches!(self, Self::Database { .. })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ChartConfig {
+    Bar {
+        #[serde(default)]
+        horizontal: bool,
+        #[serde(default)]
+        mode: BarMode,
+    },
+    Line {
+        #[serde(default = "default_true")]
+        show_points: bool,
+        #[serde(default)]
+        connect_gaps: bool,
+    },
+    Pie {
+        #[serde(default)]
+        donut: bool,
+    },
+    Table {
+        #[serde(default = "default_page_size")]
+        page_size: usize,
+    },
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_page_size() -> usize {
+    25
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BarMode {
+    #[default]
+    Grouped,
+    Stacked,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DisplayOptions {
+    #[serde(default)]
+    pub x_axis_label: String,
+    #[serde(default)]
+    pub y_axis_label: String,
+    #[serde(default)]
+    pub unit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decimals: Option<u8>,
+    #[serde(default = "default_true")]
+    pub show_legend: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PanelQuery {
+    /// Selected row columns for ungrouped Table panels.
+    #[serde(default)]
+    pub columns: Vec<String>,
+    /// Optional extracted scalar values from JSON/JSONB columns (PostgreSQL `#>>` / `->>`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub json_columns: Vec<JsonColumnSpec>,
+    /// Grouping dimensions (category column or time bucket).
+    #[serde(default)]
+    pub dimensions: Vec<Dimension>,
+    /// Optional second column splitting a single measure into series (Bar/Line).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split_by: Option<String>,
+    /// Measures to compute (Count rows, Count distinct, Sum, Average, Min, Max).
+    #[serde(default)]
+    pub measures: Vec<Measure>,
+    /// Nested AND/OR filter tree with literal values only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filters: Option<FilterGroup>,
+    /// Column filtered by the dashboard time filter, or `None` for unfiltered panels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_column: Option<String>,
+    /// Bucket size used when a dimension is a time bucket.
+    #[serde(default)]
+    pub bucket: BucketSize,
+    #[serde(default)]
+    pub sort: Vec<SortSpec>,
+}
+
+impl Default for PanelQuery {
+    fn default() -> Self {
+        Self {
+            columns: Vec::new(),
+            json_columns: Vec::new(),
+            dimensions: Vec::new(),
+            split_by: None,
+            measures: Vec::new(),
+            filters: None,
+            time_column: None,
+            bucket: BucketSize::Auto,
+            sort: Vec::new(),
+        }
+    }
+}
+
+/// Extract a scalar value from a JSON/JSONB column using a validated key/index path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct JsonColumnSpec {
+    pub column: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Optional 0-based position in the displayed row-table column order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<usize>,
+}
+
+/// Entry in a row-table's merged column order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowTableColumnRef {
+    Regular(usize),
+    Json(usize),
+}
+
+/// Merge regular and extracted JSON columns into their display and SELECT order.
+/// JSON columns without a `position` append at the end in declaration order.
+pub fn row_table_order(
+    columns_len: usize,
+    json_columns: &[JsonColumnSpec],
+) -> Vec<RowTableColumnRef> {
+    let mut merged: Vec<RowTableColumnRef> =
+        (0..columns_len).map(RowTableColumnRef::Regular).collect();
+    let mut indexed: Vec<(usize, usize)> = json_columns
+        .iter()
+        .enumerate()
+        .map(|(i, jc)| (i, jc.position.unwrap_or(usize::MAX)))
+        .collect();
+    indexed.sort_by_key(|&(i, pos)| (pos, i));
+    for (json_idx, pos) in indexed {
+        let at = pos.min(merged.len());
+        merged.insert(at, RowTableColumnRef::Json(json_idx));
+    }
+    merged
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Dimension {
+    pub column: String,
+    #[serde(default)]
+    pub kind: DimensionKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub json_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DimensionKind {
+    #[default]
+    Category,
+    TimeBucket,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Measure {
+    pub op: MeasureOp,
+    /// Required for every measure except `count_rows`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub json_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+impl Measure {
+    pub fn key(&self, index: usize) -> String {
+        format!("m{index}")
+    }
+
+    pub fn display_label(&self) -> String {
+        if let Some(label) = self
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return label.to_owned();
+        }
+        match (&self.op, &self.column) {
+            (MeasureOp::CountRows, _) => "Count".into(),
+            (MeasureOp::CountDistinct, Some(col)) => format!("Distinct {col}"),
+            (MeasureOp::Sum, Some(col)) => format!("Sum of {col}"),
+            (MeasureOp::Avg, Some(col)) => format!("Avg of {col}"),
+            (MeasureOp::Min, Some(col)) => format!("Min of {col}"),
+            (MeasureOp::Max, Some(col)) => format!("Max of {col}"),
+            (_, None) => self.op.as_str().into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MeasureOp {
+    CountRows,
+    CountDistinct,
+    Sum,
+    Avg,
+    Min,
+    Max,
+}
+
+impl MeasureOp {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::CountRows => "count_rows",
+            Self::CountDistinct => "count_distinct",
+            Self::Sum => "sum",
+            Self::Avg => "avg",
+            Self::Min => "min",
+            Self::Max => "max",
+        }
+    }
+
+    pub fn needs_column(self) -> bool {
+        self != Self::CountRows
+    }
+
+    pub fn needs_numeric(self) -> bool {
+        matches!(self, Self::Sum | Self::Avg)
+    }
+
+    pub fn is_additive(self) -> bool {
+        matches!(self, Self::CountRows | Self::Sum)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Combinator {
+    #[default]
+    And,
+    Or,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct FilterGroup {
+    pub combinator: Combinator,
+    pub children: Vec<FilterClause>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum FilterClause {
+    Group(FilterGroup),
+    Condition(FilterCondition),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct FilterCondition {
+    pub column: String,
+    pub operator: String,
+    #[serde(default)]
+    pub value: Value,
+    #[serde(default)]
+    pub upper: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SortSpec {
+    pub field: String,
+    #[serde(default)]
+    pub direction: SortDirection,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SortDirection {
+    Asc,
+    #[default]
+    Desc,
+}
+
+/// Validated query result returned by both Internal Tables and Database runners.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct QueryResult {
+    pub columns: Vec<ResultColumn>,
+    pub rows: Vec<Vec<Value>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub series: Vec<SeriesMeta>,
+    #[serde(default)]
+    pub resolved_range: Option<ResolvedRange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bucket: Option<BucketSize>,
+    pub time_zone: String,
+    pub not_filtered_by_time: bool,
+    pub total_rows: i64,
+    pub has_more: bool,
+    pub truncated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub link_labels: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub option_meta: BTreeMap<String, Vec<OptionMeta>>,
+    pub query_id: Option<Uuid>,
+    pub executed_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ResultColumn {
+    pub key: String,
+    pub label: String,
+    pub kind: String,
+    pub role: ResultColumnRole,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_column: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decimals: Option<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ResultColumnRole {
+    Dimension,
+    TimeBucket,
+    Series,
+    Measure,
+    Column,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SeriesMeta {
+    pub key: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OptionMeta {
+    pub key: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub archived: bool,
+}
+
+/// Structured error kinds surfaced distinctly by the Admin UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelErrorKind {
+    MissingSource,
+    MissingColumn,
+    MissingPermission,
+    Timeout,
+    InvalidQuery,
+    NoWorker,
+    LimitExceeded,
+    Unavailable,
+}
+
+pub fn validate_dashboard(def: &DashboardDefinition) -> Result<()> {
+    if def.version != DEFINITION_VERSION {
+        return Err(Error::Invalid(format!(
+            "unsupported dashboard definition version {}",
+            def.version
+        )));
+    }
+    if let Some(tz) = def.time_zone.as_deref()
+        && !tz.trim().is_empty()
+    {
+        parse_timezone(Some(tz))?;
+    }
+    if let TimeRange::Custom { start, end } = def.default_range
+        && start >= end
+    {
+        return Err(Error::Invalid(
+            "default time range start must be before end".into(),
+        ));
+    }
+    if def.panels.len() > MAX_PANELS_PER_DASHBOARD {
+        return Err(Error::Limit(format!(
+            "a dashboard allows at most {MAX_PANELS_PER_DASHBOARD} panels"
+        )));
+    }
+    let mut ids = BTreeSet::new();
+    for panel in &def.panels {
+        if !ids.insert(panel.id) {
+            return Err(Error::Invalid(format!("duplicate panel id {}", panel.id)));
+        }
+        validate_panel(panel)?;
+    }
+    Ok(())
+}
+
+pub fn validate_panel(panel: &Panel) -> Result<()> {
+    let title = panel.title.trim();
+    if title.is_empty() || title.chars().count() > 120 {
+        return Err(Error::Invalid(
+            "panel title must be 1 to 120 characters".into(),
+        ));
+    }
+    if panel.description.chars().count() > 500 {
+        return Err(Error::Invalid(
+            "panel description allows at most 500 characters".into(),
+        ));
+    }
+    if !matches!(panel.width, 3 | 4 | 6 | 8 | 12) {
+        return Err(Error::Invalid(
+            "panel width must be 3, 4, 6, 8, or 12 columns".into(),
+        ));
+    }
+    if let Some(px) = panel.height_px
+        && !(180..=1000).contains(&px)
+    {
+        return Err(Error::Invalid(
+            "panel height must be between 180 and 1000 pixels".into(),
+        ));
+    }
+    if let Some(decimals) = panel.display.decimals
+        && decimals > 10
+    {
+        return Err(Error::Invalid("decimals must be between 0 and 10".into()));
+    }
+    match &panel.source {
+        PanelSource::InternalTable { .. } => {}
+        PanelSource::Database {
+            schema,
+            table,
+            time_zone,
+            ..
+        } => {
+            if table.trim().is_empty() {
+                return Err(Error::Invalid("select a database table".into()));
+            }
+            if schema.len() > 256 || table.len() > 256 {
+                return Err(Error::Invalid("invalid schema or table name".into()));
+            }
+            if let Some(tz) = time_zone.as_deref()
+                && !tz.trim().is_empty()
+            {
+                parse_timezone(Some(tz))?;
+            }
+        }
+    }
+
+    let q = &panel.query;
+    if q.measures.len() > MAX_MEASURES {
+        return Err(Error::Limit(format!(
+            "at most {MAX_MEASURES} measures are allowed per panel"
+        )));
+    }
+    if q.json_columns.len() > 16 {
+        return Err(Error::Limit(
+            "at most 16 extracted JSON columns are allowed per panel".into(),
+        ));
+    }
+    for (idx, jc) in q.json_columns.iter().enumerate() {
+        if jc.column.trim().is_empty() {
+            return Err(Error::Invalid(format!(
+                "JSON column {}: select a source column",
+                idx + 1
+            )));
+        }
+        parse_json_path(&jc.path).map_err(|e| {
+            Error::Invalid(format!("JSON column {}: {e}", idx + 1))
+        })?;
+    }
+    for (idx, dim) in q.dimensions.iter().enumerate() {
+        if let Some(path) = dim.json_path.as_deref().filter(|s| !s.trim().is_empty()) {
+            parse_json_path(path).map_err(|e| {
+                Error::Invalid(format!("dimension {}: {e}", idx + 1))
+            })?;
+        }
+    }
+    for (idx, measure) in q.measures.iter().enumerate() {
+        if let Some(path) = measure.json_path.as_deref().filter(|s| !s.trim().is_empty()) {
+            parse_json_path(path).map_err(|e| {
+                Error::Invalid(format!("measure {}: {e}", idx + 1))
+            })?;
+        }
+        if measure.op.needs_column()
+            && measure
+                .column
+                .as_deref()
+                .map(str::trim)
+                .is_none_or(str::is_empty)
+        {
+            return Err(Error::Invalid(format!(
+                "measure {}: select a column for {}",
+                idx + 1,
+                measure.op.as_str()
+            )));
+        }
+    }
+    if q.split_by.is_some() && q.measures.len() != 1 {
+        return Err(Error::Invalid(
+            "splitting into series requires exactly one measure".into(),
+        ));
+    }
+    if let Some(filters) = &q.filters {
+        validate_filters(filters)?;
+    }
+    if q.sort.len() > 3 {
+        return Err(Error::Limit("at most 3 sort rules are allowed".into()));
+    }
+
+    match &panel.chart {
+        ChartConfig::Bar { .. } => {
+            if q.dimensions.len() != 1 {
+                return Err(Error::Invalid(
+                    "bar charts require one category or time bucket dimension".into(),
+                ));
+            }
+            if q.measures.is_empty() {
+                return Err(Error::Invalid("bar charts require 1 to 5 measures".into()));
+            }
+        }
+        ChartConfig::Line { .. } => {
+            if q.dimensions.len() != 1 || q.dimensions[0].kind != DimensionKind::TimeBucket {
+                return Err(Error::Invalid(
+                    "line charts require one time bucket dimension".into(),
+                ));
+            }
+            if q.measures.is_empty() {
+                return Err(Error::Invalid("line charts require 1 to 5 measures".into()));
+            }
+        }
+        ChartConfig::Pie { .. } => {
+            if q.dimensions.len() != 1 || q.dimensions[0].kind != DimensionKind::Category {
+                return Err(Error::Invalid(
+                    "pie charts require one category dimension".into(),
+                ));
+            }
+            if q.measures.len() != 1 || q.split_by.is_some() {
+                return Err(Error::Invalid(
+                    "pie charts require exactly one measure and no split column".into(),
+                ));
+            }
+        }
+        ChartConfig::Table { page_size } => {
+            if !(1..=MAX_TABLE_PAGE_SIZE).contains(page_size) {
+                return Err(Error::Invalid(format!(
+                    "table page size must be between 1 and {MAX_TABLE_PAGE_SIZE}"
+                )));
+            }
+            if q.split_by.is_some() {
+                return Err(Error::Invalid(
+                    "table panels do not use a split column".into(),
+                ));
+            }
+            if q.measures.is_empty() {
+                if q.columns.is_empty() && q.json_columns.is_empty() {
+                    return Err(Error::Invalid(
+                        "select at least one column or measure for the table".into(),
+                    ));
+                }
+                if !q.dimensions.is_empty() {
+                    return Err(Error::Invalid("add a measure when grouping a table".into()));
+                }
+            } else if q.dimensions.len() > 3 {
+                return Err(Error::Limit(
+                    "grouped tables allow at most 3 grouping dimensions".into(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_filters(root: &FilterGroup) -> Result<()> {
+    let encoded = serde_json::to_vec(root)
+        .map_err(|_| Error::Invalid("filters cannot be encoded as JSON".into()))?;
+    if encoded.len() > MAX_FILTER_BYTES {
+        return Err(Error::Limit("filters allow at most 64 KiB".into()));
+    }
+    let mut groups = 0usize;
+    let mut clauses = 0usize;
+    validate_group(root, 1, &mut groups, &mut clauses)
+}
+
+fn validate_group(
+    group: &FilterGroup,
+    depth: usize,
+    groups: &mut usize,
+    clauses: &mut usize,
+) -> Result<()> {
+    *groups += 1;
+    if depth > MAX_FILTER_DEPTH || *groups > MAX_FILTER_GROUPS {
+        return Err(Error::Limit(format!(
+            "use at most {MAX_FILTER_GROUPS} filter groups and {MAX_FILTER_DEPTH} nesting levels"
+        )));
+    }
+    if group.children.is_empty() {
+        return Err(Error::Invalid(
+            "add a condition or remove the empty filter group".into(),
+        ));
+    }
+    for child in &group.children {
+        match child {
+            FilterClause::Group(nested) => validate_group(nested, depth + 1, groups, clauses)?,
+            FilterClause::Condition(cond) => {
+                *clauses += 1;
+                if *clauses > MAX_FILTER_CLAUSES {
+                    return Err(Error::Limit(format!(
+                        "at most {MAX_FILTER_CLAUSES} filter conditions are allowed"
+                    )));
+                }
+                if cond.column.trim().is_empty() {
+                    return Err(Error::Invalid("filter condition requires a column".into()));
+                }
+                if cond.operator.trim().is_empty() {
+                    return Err(Error::Invalid(
+                        "filter condition requires an operator".into(),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn referenced_credentials(def: &DashboardDefinition) -> BTreeSet<Uuid> {
+    def.panels
+        .iter()
+        .filter_map(|p| p.source.credential_id())
+        .collect()
+}
+
+pub fn check_result_budget(row_count: usize, col_count: usize, encoded_bytes: usize) -> Result<()> {
+    if row_count.saturating_mul(col_count.max(1)) > MAX_RESULT_POINTS {
+        return Err(Error::Limit(format!(
+            "result exceeds {MAX_RESULT_POINTS} data points; narrow the time range or choose a coarser bucket"
+        )));
+    }
+    if encoded_bytes > MAX_RESULT_BYTES {
+        return Err(Error::Limit(
+            "result exceeds the 1 MiB response limit; narrow the time range or reduce categories"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_panel(
+        chart: ChartConfig,
+        dimensions: Vec<Dimension>,
+        measures: Vec<Measure>,
+    ) -> Panel {
+        Panel {
+            id: Uuid::new_v4(),
+            title: "Orders".into(),
+            description: String::new(),
+            width: 6,
+            height: PanelHeight::Medium,
+            height_px: None,
+            source: PanelSource::InternalTable {
+                table_id: Uuid::new_v4(),
+            },
+            chart,
+            query: PanelQuery {
+                dimensions,
+                measures,
+                ..PanelQuery::default()
+            },
+            display: DisplayOptions::default(),
+        }
+    }
+
+    #[test]
+    fn row_table_order_interleaves_json_columns() {
+        let jc = |pos| JsonColumnSpec {
+            column: "data".into(),
+            path: "a".into(),
+            label: None,
+            position: pos,
+        };
+        assert_eq!(
+            row_table_order(2, &[jc(None), jc(None)]),
+            vec![
+                RowTableColumnRef::Regular(0),
+                RowTableColumnRef::Regular(1),
+                RowTableColumnRef::Json(0),
+                RowTableColumnRef::Json(1),
+            ]
+        );
+        assert_eq!(
+            row_table_order(2, &[jc(Some(2)), jc(Some(0))]),
+            vec![
+                RowTableColumnRef::Json(1),
+                RowTableColumnRef::Regular(0),
+                RowTableColumnRef::Json(0),
+                RowTableColumnRef::Regular(1),
+            ]
+        );
+        assert_eq!(
+            row_table_order(0, &[jc(Some(10)), jc(Some(0))]),
+            vec![RowTableColumnRef::Json(1), RowTableColumnRef::Json(0)]
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_definition_version() {
+        let def = DashboardDefinition {
+            version: 2,
+            ..DashboardDefinition::default()
+        };
+        assert!(validate_dashboard(&def).is_err());
+    }
+
+    #[test]
+    fn validates_chart_requirements_and_panel_limits() {
+        let bar = sample_panel(
+            ChartConfig::Bar {
+                horizontal: false,
+                mode: BarMode::Grouped,
+            },
+            vec![Dimension {
+                column: Uuid::new_v4().to_string(),
+                kind: DimensionKind::Category,
+                json_path: None,
+            }],
+            vec![Measure {
+                op: MeasureOp::CountRows,
+                column: None,
+                json_path: None,
+                label: None,
+            }],
+        );
+        assert!(validate_panel(&bar).is_ok());
+
+        let bad_line = sample_panel(
+            ChartConfig::Line {
+                show_points: true,
+                connect_gaps: false,
+            },
+            vec![Dimension {
+                column: Uuid::new_v4().to_string(),
+                kind: DimensionKind::Category,
+                json_path: None,
+            }],
+            vec![Measure {
+                op: MeasureOp::CountRows,
+                column: None,
+                json_path: None,
+                label: None,
+            }],
+        );
+        assert!(validate_panel(&bad_line).is_err());
+
+        let bad_pie = sample_panel(
+            ChartConfig::Pie { donut: true },
+            vec![Dimension {
+                column: Uuid::new_v4().to_string(),
+                kind: DimensionKind::Category,
+                json_path: None,
+            }],
+            vec![
+                Measure {
+                    op: MeasureOp::CountRows,
+                    column: None,
+                    json_path: None,
+                    label: None,
+                },
+                Measure {
+                    op: MeasureOp::Sum,
+                    column: Some("amount".into()),
+                    json_path: None,
+                    label: None,
+                },
+            ],
+        );
+        assert!(validate_panel(&bad_pie).is_err());
+
+        let mut def = DashboardDefinition::default();
+        for i in 0..=MAX_PANELS_PER_DASHBOARD {
+            let mut p = bar.clone();
+            p.id = Uuid::new_v4();
+            p.title = format!("Panel {i}");
+            def.panels.push(p);
+        }
+        assert!(validate_dashboard(&def).is_err());
+    }
+
+    #[test]
+    fn tracks_referenced_credentials() {
+        let cred = Uuid::new_v4();
+        let def = DashboardDefinition {
+            version: 1,
+            default_range: TimeRange::Last7d,
+            time_zone: None,
+            panels: vec![Panel {
+                id: Uuid::new_v4(),
+                title: "DB".into(),
+                description: String::new(),
+                width: 6,
+                height: PanelHeight::Medium,
+                height_px: None,
+                source: PanelSource::Database {
+                    credential_id: cred,
+                    schema: "public".into(),
+                    table: "orders".into(),
+                    time_zone: None,
+                },
+                chart: ChartConfig::Table { page_size: 25 },
+                query: PanelQuery {
+                    columns: vec!["id".into()],
+                    ..PanelQuery::default()
+                },
+                display: DisplayOptions::default(),
+            }],
+        };
+        assert_eq!(referenced_credentials(&def), [cred].into_iter().collect());
+    }
+}

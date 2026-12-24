@@ -125,6 +125,8 @@ pub const TABLES: &[&str] = &[
     "internal_tables",
     "internal_table_columns",
     "internal_table_views",
+    "dashboards",
+    "dashboard_credentials",
     "secret_managers",
     "secret_references",
     "oauth_apps",

@@ -18,6 +18,7 @@ use wormation_nodes::{
 };
 
 mod catalog;
+mod dashboard;
 mod extended;
 mod mssql;
 mod oracle;
@@ -25,6 +26,7 @@ pub use oracle::oracle_child;
 mod routine;
 mod select;
 pub use catalog::browse;
+pub use dashboard::{DashboardQueryError, run_dashboard_query};
 #[cfg(test)]
 mod tests;
 

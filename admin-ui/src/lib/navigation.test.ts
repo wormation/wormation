@@ -8,7 +8,7 @@ import { useAuthStore } from '@/stores/auth'
 
 import { adminSettingsPath, adminSettingsSections, navigation, visibleAdminSettings } from './navigation'
 
-const viewerLinks = ['/flows', '/library', '/tables']
+const viewerLinks = ['/flows', '/library', '/tables', '/dashboards']
 const operatorLinks = [...viewerLinks, '/chat', '/executions', '/approvals']
 const editorLinks = [...operatorLinks, '/ai', '/credentials', '/environments']
 const tenantSections = ['team', 'tenant-profile', 'retention', 'plugins', 'environment-variables', 'git-sync', 'workflow-endpoints', 'flow-assistant', 'oauth-apps', 'secret-managers']

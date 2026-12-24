@@ -9675,6 +9675,7 @@ dependencies = [
  "tracing",
  "url",
  "wormation-credentials",
+ "wormation-dashboards",
  "wormation-db",
  "wormation-engine",
  "wormation-nodes",
@@ -9803,12 +9804,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "wormation-dashboards"
+version = "0.61.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "wormation-db"
 version = "0.61.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
  "chrono",
+ "chrono-tz",
  "futures-util",
  "schemars 1.2.3",
  "serde",
@@ -9822,6 +9837,7 @@ dependencies = [
  "uuid",
  "wormation-ai",
  "wormation-credentials",
+ "wormation-dashboards",
  "wormation-db",
  "wormation-engine",
  "wormation-expr",
@@ -9927,6 +9943,7 @@ dependencies = [
  "url",
  "wormation-ai",
  "wormation-credentials",
+ "wormation-dashboards",
  "wormation-db",
  "wormation-expr",
  "wormation-nodes",
@@ -9955,6 +9972,7 @@ dependencies = [
  "url",
  "wormation-app",
  "wormation-auth",
+ "wormation-dashboards",
  "wormation-db",
  "wormation-engine",
  "wormation-expr",
@@ -10174,6 +10192,7 @@ dependencies = [
  "wormation-assistant",
  "wormation-auth",
  "wormation-credentials",
+ "wormation-dashboards",
  "wormation-db",
  "wormation-engine",
  "wormation-expr",
@@ -10232,6 +10251,7 @@ dependencies = [
  "wormation-assistant",
  "wormation-auth",
  "wormation-credentials",
+ "wormation-dashboards",
  "wormation-db",
  "wormation-engine",
  "wormation-expr",

@@ -4,6 +4,7 @@ import { createGrpcWebTransport } from '@connectrpc/connect-web'
 import { AuthService } from '@/gen/wormation/v1/auth_pb'
 import { AssistantService } from '@/gen/wormation/v1/assistant_pb'
 import { CredentialService } from '@/gen/wormation/v1/credential_pb'
+import { DashboardService } from '@/gen/wormation/v1/dashboard_pb'
 import { FlowService } from '@/gen/wormation/v1/flow_pb'
 import { FlowPackageService } from '@/gen/wormation/v1/flow_package_pb'
 import { PluginService } from '@/gen/wormation/v1/plugin_pb'
@@ -54,6 +55,7 @@ const transport = createGrpcWebTransport({
 export const authClient = createClient(AuthService, transport)
 export const assistantClient = createClient(AssistantService, transport)
 export const credentialClient = createClient(CredentialService, transport)
+export const dashboardClient = createClient(DashboardService, transport)
 export const flowClient = createClient(FlowService, transport)
 export const packageClient = createClient(FlowPackageService, transport)
 export const pluginClient = createClient(PluginService, transport)

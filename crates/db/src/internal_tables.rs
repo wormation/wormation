@@ -1,3 +1,4 @@
+mod aggregate;
 mod catalog;
 mod folders;
 mod indexes;
@@ -10,6 +11,7 @@ mod views;
 use serde::{Deserialize, Serialize};
 use sqlx::{Postgres, Transaction};
 
+pub use aggregate::{DashboardError, query_dashboard_panel};
 pub use catalog::{
     Column, ColumnSpec, IconEdit, Schema, SchemaEdit, TABLE_ICONS, Table, restore_relations,
     row_schema, schema, tables, update_schema,

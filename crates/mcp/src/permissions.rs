@@ -141,6 +141,13 @@ reviewed_tools! {
         | "save_internal_table_folder"
         | "delete_internal_table_folder"
         | "move_internal_table" => ("Tables", vec![TablesManage]),
+        "list_dashboards"
+        | "get_dashboard"
+        | "query_dashboard_panel"
+        | "get_dashboard_query_result" => ("Dashboards", vec![DashboardsRead]),
+        "save_dashboard"
+        | "delete_dashboard"
+        | "preview_dashboard_panel" => ("Dashboards", vec![DashboardsWrite]),
         "browse_dev_plugin_directories" | "reload_dev_plugin" | "list_dev_plugins" =>
             ("Development plugins", vec![Admin]),
         "browse_github_plugins"

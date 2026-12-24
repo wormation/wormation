@@ -70,6 +70,17 @@
   --json-string: oklch(0.52 0.14 150);
   --json-number: oklch(0.58 0.17 45);
   --json-literal: oklch(0.52 0.2 320);
+  /* Categorical chart palette. */
+  --chart-1: oklch(0.58 0.16 250);
+  --chart-2: oklch(0.6 0.15 155);
+  --chart-3: oklch(0.64 0.17 45);
+  --chart-4: oklch(0.55 0.19 295);
+  --chart-5: oklch(0.58 0.16 355);
+  --chart-6: oklch(0.62 0.13 200);
+  --chart-7: oklch(0.68 0.15 85);
+  --chart-8: oklch(0.56 0.14 180);
+  --chart-9: oklch(0.54 0.15 275);
+  --chart-10: oklch(0.56 0.08 250);
 }
 
 :root.dark:where(:not([data-scheme])), [data-scheme='default-dark'], .dark .canvas-node-colors {
@@ -103,6 +114,17 @@
   --json-string: oklch(0.78 0.14 150);
   --json-number: oklch(0.8 0.13 60);
   --json-literal: oklch(0.76 0.15 320);
+  /* Categorical chart palette. */
+  --chart-1: oklch(0.72 0.14 250);
+  --chart-2: oklch(0.74 0.14 155);
+  --chart-3: oklch(0.76 0.15 50);
+  --chart-4: oklch(0.72 0.15 295);
+  --chart-5: oklch(0.73 0.15 355);
+  --chart-6: oklch(0.75 0.12 200);
+  --chart-7: oklch(0.8 0.14 85);
+  --chart-8: oklch(0.73 0.13 180);
+  --chart-9: oklch(0.71 0.13 275);
+  --chart-10: oklch(0.72 0.06 250);
 }
 
 @theme inline {

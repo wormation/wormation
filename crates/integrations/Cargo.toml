@@ -43,6 +43,7 @@ rustls.workspace = true
 rustls-native-certs.workspace = true
 wormation-ai.workspace = true
 wormation-credentials.workspace = true
+wormation-dashboards.workspace = true
 wormation-db.workspace = true
 wormation-expr.workspace = true
 wormation-nodes.workspace = true

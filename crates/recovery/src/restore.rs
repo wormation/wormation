@@ -147,13 +147,19 @@ fn transform(
                     }
                 }
             }
-            "created_by" | "author_id" | "actor" | "internal_table_actor" => *v = Value::Null,
+            "created_by" | "updated_by" | "author_id" | "actor" | "internal_table_actor" => {
+                *v = Value::Null
+            }
             "internal_table_access" => *v = json!(0),
             _ => {}
         }
     }
     match category {
         "plugin_versions" => {
+            // Backups predating declared lookups have no per-kind routes.
+            if row.get("lookups").is_none() {
+                row["lookups"] = json!({});
+            }
             for field in ["enabled", "allow_credential"] {
                 row[field] = json!(false);
             }

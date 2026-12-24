@@ -192,6 +192,16 @@ impl Connection {
         self.client.commit_transaction().await.map_err(error)
     }
 
+    pub(super) async fn rollback(&mut self) -> Result<(), String> {
+        self.client.rollback_transaction().await.map_err(error)
+    }
+
+    pub(super) async fn set_lock_timeout(&mut self, ms: u64) -> Result<(), String> {
+        let sql = format!("SET LOCK_TIMEOUT {ms}");
+        let result = self.client.simple_query(sql).await.map_err(error)?;
+        result.into_results().await.map(drop).map_err(error)
+    }
+
     pub(super) async fn invoke(
         &mut self,
         statement: &Statement,

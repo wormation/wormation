@@ -15,6 +15,7 @@ wormation-db.workspace = true
 wormation-recovery.workspace = true
 wormation-queue.workspace = true
 wormation-credentials.workspace = true
+wormation-dashboards.workspace = true
 wormation-triggers.workspace = true
 wormation-engine.workspace = true
 wormation-app.workspace = true

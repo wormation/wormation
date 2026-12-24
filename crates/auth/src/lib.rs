@@ -75,6 +75,7 @@ impl Principal {
             Kind::Flow | Kind::Folder | Kind::Package => self.allows(Scope::FlowsRead),
             Kind::PackageDraft => self.allows(Scope::FlowsWrite),
             Kind::Table => self.allows(Scope::TablesRead),
+            Kind::Dashboard => self.allows(Scope::DashboardsRead),
             Kind::Credential => self.allows(Scope::CredentialsRead),
             Kind::Execution => self.allows(Scope::RunsRead) && self.allows(Scope::FlowsRead),
         })

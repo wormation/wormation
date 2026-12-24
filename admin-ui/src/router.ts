@@ -42,6 +42,8 @@ export const router = createRouter({
     { path: '/chat/:id?', name: 'workflow-chat', component: () => import('./views/WorkflowChatView.vue'), meta: { title: 'Chat', operator: true, help: 'workflow-chat' } },
     { path: '/tables', name: 'tables', component: () => import('./views/TablesView.vue'), meta: { title: 'Tables', help: 'tables' } },
     { path: '/tables/:id', name: 'internal-table', component: () => import('./views/InternalTableView.vue'), props: true, meta: { title: 'Table', help: 'internal-table' } },
+    { path: '/dashboards', name: 'dashboards', component: () => import('./views/DashboardsView.vue'), meta: { title: 'Dashboards', help: 'dashboards' } },
+    { path: '/dashboards/:id', name: 'dashboard', component: () => import('./views/DashboardView.vue'), props: true, meta: { title: 'Dashboard', help: 'dashboard' } },
     { path: '/library', name: 'library', component: () => import('./views/LibraryView.vue'), meta: { title: 'Library', help: 'library' } },
     { path: '/ai', redirect: '/ai/skills', meta: { title: 'AI', editor: true } },
     { path: '/ai/mcp-servers', name: 'mcp-servers', component: () => import('./views/McpServersView.vue'), meta: { title: 'MCP servers', editor: true, help: 'mcp-servers' } },

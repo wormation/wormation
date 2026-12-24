@@ -2,6 +2,7 @@ mod ai;
 mod assistant;
 mod credential_jobs;
 mod credential_resolver;
+mod dashboard_queries;
 mod executor;
 mod git_jobs;
 mod graphql;
@@ -365,6 +366,14 @@ async fn run(config: Config, shutdown: CancellationToken) -> anyhow::Result<()> 
             services.clone(),
         ))
     });
+    let dashboard_queries = credential_key.as_ref().map(|key| {
+        tokio::spawn(dashboard_queries::run(
+            pool.clone(),
+            key.clone(),
+            services.clone(),
+            worker_id.clone(),
+        ))
+    });
     let credential_jobs = credential_key.as_ref().map(|key| {
         tokio::spawn(credential_jobs::run(
             pool.clone(),
@@ -578,6 +587,9 @@ async fn run(config: Config, shutdown: CancellationToken) -> anyhow::Result<()> 
         task.abort();
     }
     if let Some(task) = remote_directories {
+        task.abort();
+    }
+    if let Some(task) = dashboard_queries {
         task.abort();
     }
     if let Some(task) = credential_jobs {

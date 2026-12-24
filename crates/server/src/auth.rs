@@ -255,6 +255,15 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.TableService/SaveTableFolder"
         | "/wormation.v1.TableService/DeleteTableFolder"
         | "/wormation.v1.TableService/MoveTable" => scoped(Scope::TablesManage),
+        "/wormation.v1.DashboardService/ListDashboards"
+        | "/wormation.v1.DashboardService/GetDashboard"
+        | "/wormation.v1.DashboardService/QueryPanel"
+        | "/wormation.v1.DashboardService/GetDashboardQueryResult" => scoped(Scope::DashboardsRead),
+        "/wormation.v1.DashboardService/SaveDashboard"
+        | "/wormation.v1.DashboardService/DuplicateDashboard"
+        | "/wormation.v1.DashboardService/DeleteDashboard"
+        | "/wormation.v1.DashboardService/PreviewPanel" => scoped(Scope::DashboardsWrite),
+        "/wormation.v1.DashboardService/ListCredentialDashboards" => scoped(Scope::CredentialsRead),
         "/wormation.v1.RunService/GetRun"
         | "/wormation.v1.RunService/ListRuns"
         | "/wormation.v1.RunService/ListExecutions"

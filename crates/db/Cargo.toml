@@ -16,6 +16,7 @@ wormation-db = { workspace = true, features = ["claim-fixtures"] }
 wormation-engine.workspace = true
 wormation-expr.workspace = true
 wormation-credentials.workspace = true
+wormation-dashboards.workspace = true
 wormation-triggers.workspace = true
 wormation-ai.workspace = true
 wormation-observability.workspace = true
@@ -25,6 +26,7 @@ serde_json.workspace = true
 uuid.workspace = true
 url.workspace = true
 chrono.workspace = true
+chrono-tz.workspace = true
 bytes.workspace = true
 futures-util.workspace = true
 thiserror.workspace = true

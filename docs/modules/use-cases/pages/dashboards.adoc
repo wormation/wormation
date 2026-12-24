@@ -1,0 +1,63 @@
+= Dashboards
+
+Build dashboards from Internal Tables and connected databases without writing SQL.
+Panels display **Bar**, **Line**, **Pie**, or **Table** visualizations and share a
+single half-open `[start, end)` time filter in the dashboard URL.
+
+== Sources
+
+* **Internal Tables** execute directly on the server through the tenant-scoped table service with a 10 s timeout and bounded concurrency (4 queries per server).
+* **Connected databases** (PostgreSQL, MySQL, MariaDB, and SQL Server) execute on workers through a dedicated `dashboard_queries` queue (4 concurrent per worker, 2 per credential across all workers, 15 s timeout). Always configure a **read-only database user** for dashboard connections.
+
+External database credentials stay on workers. Oracle and IBM Db2 are not offered as dashboard sources.
+
+== Safety and limits
+
+Dashboards are read-only and never accept raw SQL. All identifiers are validated and quoted; all filter values and time bounds are bound parameters.
+
+* PostgreSQL runs in `BEGIN READ ONLY` with `SET LOCAL statement_timeout = '15s'`.
+* MySQL runs with `SET SESSION max_execution_time = 15000` in a read-only transaction.
+* MariaDB is detected automatically and uses `SET STATEMENT max_statement_time = 15 FOR ...`.
+* SQL Server runs with `SET LOCK_TIMEOUT 15000` inside an explicit transaction that is always rolled back.
+
+[cols="2,1"]
+|===
+| Limit | Value
+
+| Dashboards per tenant / panels per dashboard | 100 / 24
+| Series / categories / pie slices | 10 / 50 / 8
+| Rows per table page | 100
+| Result size | 5,000 points and 1 MiB
+| Query timeout | 10 s (Internal Tables), 15 s (databases)
+| Concurrent requests per open dashboard | 4
+|===
+
+When additive measures (`count_rows`, `sum`) exceed the category or series limit, remaining items are combined into **Other**. Non-additive measures report `Showing N of M`. Pie charts reject negative values with an explanation instead of rendering a misleading chart.
+
+Exact `bigint`, `decimal`, `money`, and `duration` values are returned as strings so labels, tooltips, and **View data** never lose precision.
+
+== Time zones and buckets
+
+Ranges default to **Last 7 days** and use the dashboard time zone, falling back to the tenant time zone, then UTC.
+
+* `Timestamp` columns are compared as UTC instants.
+* `Datetime` columns are read as local time in the effective time zone.
+* `Date` columns include every calendar date touched by the range.
+* Bucket sizes are `auto` (finest with at most 120 buckets), `minute`, `hour`, `day`, `week` (Monday start), or `month`. Ranges producing more than 500 buckets are rejected.
+
+Relative ranges for database panels round down to 10-second boundaries so concurrent viewers share cached results (up to 30 s TTL, 10 min retention, excluded from tenant backups).
+
+== Roles and scopes
+
+* `dashboards:read` (Viewer and above): list, view, and run saved panels (`QueryPanel`). Internal Table panels also require `tables:read`.
+* `dashboards:write` (Editor and above): create, edit, duplicate, delete, and preview unsaved panels (`PreviewPanel`).
+* **Database panels:** creating or editing requires `credentials:read`; viewing requires the **Operator** role and `runs:read`. Viewers see the panel title and a permission notice without query or connection details.
+
+== MCP tools
+
+The Management MCP server exposes:
+
+* `list_dashboards`, `get_dashboard`, `query_dashboard_panel`, `get_dashboard_query_result` (`dashboards:read`)
+* `save_dashboard`, `delete_dashboard`, `preview_dashboard_panel` (`dashboards:write`)
+
+Existing OAuth connections do not automatically receive new tools.

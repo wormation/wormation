@@ -1,0 +1,154 @@
+syntax = "proto3";
+
+package wormation.v1;
+
+service DashboardService {
+  rpc ListDashboards(ListDashboardsRequest) returns (ListDashboardsResponse);
+  rpc GetDashboard(GetDashboardRequest) returns (GetDashboardResponse);
+  rpc SaveDashboard(SaveDashboardRequest) returns (SaveDashboardResponse);
+  rpc DuplicateDashboard(DuplicateDashboardRequest) returns (DuplicateDashboardResponse);
+  rpc DeleteDashboard(DeleteDashboardRequest) returns (DeleteDashboardResponse);
+  // Executes only a saved panel definition; viewers cannot supply or alter queries.
+  rpc QueryPanel(QueryPanelRequest) returns (QueryPanelResponse);
+  // Previews an unsaved panel definition; requires authoring rights.
+  rpc PreviewPanel(PreviewPanelRequest) returns (PreviewPanelResponse);
+  // Polls an asynchronous external database dashboard query.
+  rpc GetDashboardQueryResult(GetDashboardQueryResultRequest) returns (GetDashboardQueryResultResponse);
+  // Lists dashboards referencing a credential.
+  rpc ListCredentialDashboards(ListCredentialDashboardsRequest) returns (ListCredentialDashboardsResponse);
+}
+
+message ListDashboardsRequest {
+  string search = 1;
+}
+
+message DashboardSummary {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  int32 revision = 4;
+  int32 panel_count = 5;
+  string created_at = 6;
+  string updated_at = 7;
+}
+
+message ListDashboardsResponse {
+  repeated DashboardSummary dashboards = 1;
+}
+
+message GetDashboardRequest {
+  string id = 1;
+}
+
+message DashboardRecord {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  int32 revision = 4;
+  // Versioned JSON matching wormation_dashboards::DashboardDefinition.
+  string definition_json = 5;
+  string created_at = 6;
+  string updated_at = 7;
+  // True when database panels were redacted because the caller lacks Operator/runs:read.
+  bool database_panels_redacted = 8;
+}
+
+message GetDashboardResponse {
+  DashboardRecord dashboard = 1;
+}
+
+message SaveDashboardRequest {
+  // Empty to create a new dashboard.
+  string id = 1;
+  int32 expected_revision = 2;
+  string name = 3;
+  string description = 4;
+  string definition_json = 5;
+}
+
+message SaveDashboardResponse {
+  DashboardRecord dashboard = 1;
+}
+
+message DuplicateDashboardRequest {
+  string source_id = 1;
+  string name = 2;
+}
+
+message DuplicateDashboardResponse {
+  DashboardRecord dashboard = 1;
+}
+
+message DeleteDashboardRequest {
+  string id = 1;
+}
+
+message DeleteDashboardResponse {
+  bool deleted = 1;
+}
+
+message QueryPanelRequest {
+  string dashboard_id = 1;
+  string panel_id = 2;
+  int32 expected_revision = 3;
+  // JSON matching wormation_dashboards::TimeRange; empty uses dashboard default.
+  string range_json = 4;
+  uint32 page = 5;
+  bool bypass_cache = 6;
+}
+
+message PreviewPanelRequest {
+  string dashboard_time_zone = 1;
+  // JSON matching wormation_dashboards::Panel.
+  string panel_json = 2;
+  // JSON matching wormation_dashboards::TimeRange.
+  string range_json = 3;
+  uint32 page = 4;
+  bool bypass_cache = 5;
+}
+
+message GetDashboardQueryResultRequest {
+  string query_id = 1;
+}
+
+enum PanelQueryStatus {
+  PANEL_QUERY_STATUS_UNSPECIFIED = 0;
+  PANEL_QUERY_STATUS_READY = 1;
+  PANEL_QUERY_STATUS_PENDING = 2;
+  PANEL_QUERY_STATUS_FAILED = 3;
+}
+
+message PanelQueryOutcome {
+  PanelQueryStatus status = 1;
+  // JSON matching wormation_dashboards::QueryResult when status is READY.
+  string result_json = 2;
+  // Query job ID when status is PENDING.
+  string query_id = 3;
+  string error_kind = 4;
+  string error_message = 5;
+}
+
+message QueryPanelResponse {
+  PanelQueryOutcome outcome = 1;
+}
+
+message PreviewPanelResponse {
+  PanelQueryOutcome outcome = 1;
+}
+
+message GetDashboardQueryResultResponse {
+  PanelQueryOutcome outcome = 1;
+}
+
+message ListCredentialDashboardsRequest {
+  string credential_id = 1;
+}
+
+message CredentialDashboardRef {
+  string id = 1;
+  string name = 2;
+}
+
+message ListCredentialDashboardsResponse {
+  repeated CredentialDashboardRef dashboards = 1;
+}

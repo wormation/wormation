@@ -28,6 +28,7 @@ mod ssh_command;
 
 pub use binary::PostgresBinaryStore;
 pub use database::browse as browse_database;
+pub use database::{DashboardQueryError, run_dashboard_query};
 pub use ssh_command::SshCommands;
 
 use serde_json::Value;

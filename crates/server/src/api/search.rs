@@ -15,6 +15,7 @@ fn kind(value: pb::SearchKind) -> Option<Kind> {
         pb::SearchKind::Package => Kind::Package,
         pb::SearchKind::PackageDraft => Kind::PackageDraft,
         pb::SearchKind::Table => Kind::Table,
+        pb::SearchKind::Dashboard => Kind::Dashboard,
         pb::SearchKind::Credential => Kind::Credential,
         pb::SearchKind::Execution => Kind::Execution,
     })
@@ -27,6 +28,7 @@ fn group(value: search::Group) -> pb::SearchResultGroup {
         Kind::Package => pb::SearchKind::Package,
         Kind::PackageDraft => pb::SearchKind::PackageDraft,
         Kind::Table => pb::SearchKind::Table,
+        Kind::Dashboard => pb::SearchKind::Dashboard,
         Kind::Credential => pb::SearchKind::Credential,
         Kind::Execution => pb::SearchKind::Execution,
     };

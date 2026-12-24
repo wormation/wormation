@@ -7,6 +7,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "wormation/v1/assistant.proto",
             "wormation/v1/auth.proto",
             "wormation/v1/credential.proto",
+            "wormation/v1/dashboard.proto",
             "wormation/v1/flow.proto",
             "wormation/v1/flow_package.proto",
             "wormation/v1/plugin.proto",

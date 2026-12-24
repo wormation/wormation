@@ -865,6 +865,7 @@ async fn serve_with_registry(
     // gRPC services, reachable from browsers through the gRPC-Web layer.
     // `require_auth` sits inside the gRPC-Web layer so it sees every call.
     let tables = api::TableServiceServer::new(api::TableApi(state.clone()));
+    let dashboards = api::DashboardServiceServer::new(api::DashboardApi(state.clone()));
     let imports = tables.clone().max_decoding_message_size(11 * 1024 * 1024);
     let grpc = tonic::service::Routes::new(health_service)
         .add_service(api::AuthServiceServer::new(api::AuthApi::new(
@@ -885,6 +886,7 @@ async fn serve_with_registry(
         )))
         .add_service(api::TeamServiceServer::new(api::TeamApi(state.clone())))
         .add_service(tables)
+        .add_service(dashboards)
         .add_service(api::VersionServiceServer::new(api::VersionApi(
             state.clone(),
         )))

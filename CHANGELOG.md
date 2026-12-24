@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Create **Dashboards** from Internal Tables and connected databases
+  (PostgreSQL, MySQL, MariaDB and SQL Server) with **Bar**, **Line**, **Pie**
+  and **Table** panels powered by Apache ECharts (SVG), a shared URL-synced time
+  filter, nested literal filters, exact string precision for bigint/decimal
+  values, **View data** tables, global search, tenant backup support and MCP
+  tools (`dashboards:read` / `dashboards:write`). Database panels run on a
+  dedicated worker queue with read-only transactions, 30 s shared result
+  caching and Operator/`runs:read` access checks.
 - Choose **Inspect runs**, **Run and debug**, **Release flows**, **Inspect
   tables** or **Admin** during MCP OAuth consent. **Edit drafts** now includes
   local gRPC compilation. Tenant admins and owners can delegate every management

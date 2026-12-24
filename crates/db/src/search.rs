@@ -13,17 +13,19 @@ pub enum Kind {
     Package,
     PackageDraft,
     Table,
+    Dashboard,
     Credential,
     Execution,
 }
 
 impl Kind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Flow,
         Self::Folder,
         Self::Package,
         Self::PackageDraft,
         Self::Table,
+        Self::Dashboard,
         Self::Credential,
         Self::Execution,
     ];
@@ -151,6 +153,12 @@ pub async fn named(
             "SELECT id::text AS id, id AS uuid, name, NULL::text AS alias, folder_id
              FROM internal_tables WHERE tenant_id = $1",
             "internal_table_folders"
+        ),
+        Kind::Dashboard => names!(
+            "SELECT id::text AS id, id AS uuid, name, NULL::text AS alias
+             FROM dashboards WHERE tenant_id = $1",
+            "",
+            ""
         ),
         Kind::Credential => names!(
             "SELECT id::text AS id, id AS uuid, name, NULL::text AS alias, type AS credential_type

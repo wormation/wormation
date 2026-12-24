@@ -4,6 +4,7 @@ pub mod ai_usage;
 pub mod bundles;
 pub mod changelog;
 pub mod credential_inventory;
+pub mod dashboards;
 pub mod database_catalog;
 pub mod document_preview;
 pub mod environments;

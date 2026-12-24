@@ -521,10 +521,18 @@ pub async fn delete(pool: &PgPool, address: Address, force: bool) -> Result<Dele
             .bind(address.credential)
             .execute(&mut *tx)
             .await?;
+        sqlx::query(
+            "DELETE FROM dashboard_credentials WHERE tenant_id = $1 AND credential_id = $2",
+        )
+        .bind(address.tenant)
+        .bind(address.credential)
+        .execute(&mut *tx)
+        .await?;
     }
     let outcome = sqlx::query(
         "DELETE FROM credentials WHERE tenant_id = $1 AND id = $2
-           AND NOT EXISTS (SELECT 1 FROM flow_credentials WHERE tenant_id = $1 AND credential_id = $2)",
+           AND NOT EXISTS (SELECT 1 FROM flow_credentials WHERE tenant_id = $1 AND credential_id = $2)
+           AND NOT EXISTS (SELECT 1 FROM dashboard_credentials WHERE tenant_id = $1 AND credential_id = $2)",
     ).bind(address.tenant).bind(address.credential).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(if outcome.rows_affected() == 1 {

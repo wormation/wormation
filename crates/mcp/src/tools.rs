@@ -30,6 +30,63 @@ struct TenantSearch {
     kind: Option<search::Kind>,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct DashboardListInput {
+    search: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct DashboardIdInput {
+    id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct DashboardSaveInput {
+    id: Option<String>,
+    expected_revision: Option<i32>,
+    name: String,
+    description: Option<String>,
+    definition: Value,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct DashboardQueryPanelInput {
+    dashboard_id: String,
+    panel_id: String,
+    expected_revision: Option<i32>,
+    range: Option<Value>,
+    page: Option<usize>,
+    bypass_cache: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct DashboardPreviewPanelInput {
+    dashboard_time_zone: Option<String>,
+    panel: Value,
+    range: Option<Value>,
+    page: Option<usize>,
+    bypass_cache: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct DashboardQueryIdInput {
+    query_id: String,
+}
+
+fn dashboard_outcome_output(outcome: wormation_app::dashboards::PanelQueryOutcome) -> Tool {
+    match outcome {
+        wormation_app::dashboards::PanelQueryOutcome::Ready(result) => {
+            output(json!({ "status": "ready", "result": result }))
+        }
+        wormation_app::dashboards::PanelQueryOutcome::Pending { query_id } => {
+            output(json!({ "status": "pending", "query_id": query_id }))
+        }
+        wormation_app::dashboards::PanelQueryOutcome::Failed { kind, message } => {
+            output(json!({ "status": "failed", "error_kind": kind, "error_message": message }))
+        }
+    }
+}
+
 fn table_error(error: table_store::Error) -> ErrorData {
     match error {
         table_store::Error::Database(_) | table_store::Error::Audit(_) => {
@@ -2791,6 +2848,222 @@ impl Mcp {
         .await
         .map_err(table_error)?;
         output(json!({ "deleted": true }))
+    }
+
+    #[tool(
+        description = "List dashboards in the active tenant.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_dashboards(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<DashboardListInput>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::DashboardsRead)?;
+        let rows = wormation_app::dashboards::list(&self.pool, tenant, input.search.as_deref())
+            .await
+            .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
+        output(json!({ "dashboards": rows }))
+    }
+
+    #[tool(
+        description = "Get one dashboard and its panel definitions. Database panel details are redacted unless the caller has Operator role and runs:read.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_dashboard(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<DashboardIdInput>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::DashboardsRead)?;
+        let principal = parts
+            .extensions
+            .get::<wormation_auth::Principal>()
+            .ok_or_else(|| ErrorData::invalid_request("authentication required", None))?;
+        let mut record = wormation_app::dashboards::get(&self.pool, tenant, id(&input.id)?)
+            .await
+            .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
+        let can_db =
+            principal.role >= wormation_auth::Role::Operator && principal.allows(Scope::RunsRead);
+        let has_db = record
+            .definition
+            .0
+            .panels
+            .iter()
+            .any(|p| p.source.is_database());
+        wormation_app::dashboards::redact_for_viewer(&mut record, can_db);
+        output(json!({
+            "dashboard": record,
+            "database_panels_redacted": has_db && !can_db,
+        }))
+    }
+
+    #[tool(
+        description = "Create or update a dashboard definition. Requires dashboards:write (and credentials:read for database panels).",
+        annotations(read_only_hint = false, open_world_hint = false)
+    )]
+    async fn save_dashboard(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<DashboardSaveInput>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::DashboardsWrite)?;
+        let principal = parts
+            .extensions
+            .get::<wormation_auth::Principal>()
+            .ok_or_else(|| ErrorData::invalid_request("authentication required", None))?;
+        let target_id = input.id.as_deref().map(id).transpose()?;
+        let def: wormation_dashboards::DashboardDefinition =
+            serde_json::from_value(input.definition)
+                .map_err(|e| ErrorData::invalid_params(format!("invalid definition: {e}"), None))?;
+        let record = wormation_app::dashboards::save(
+            &self.pool,
+            tenant,
+            actor(&parts),
+            target_id,
+            input.expected_revision.unwrap_or(0),
+            &input.name,
+            input.description.as_deref().unwrap_or(""),
+            &def,
+            principal.allows(Scope::CredentialsRead),
+        )
+        .await
+        .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
+        output(json!({ "dashboard": record }))
+    }
+
+    #[tool(
+        description = "Delete a dashboard. Requires dashboards:write.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn delete_dashboard(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<DashboardIdInput>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::DashboardsWrite)?;
+        let deleted = wormation_app::dashboards::delete(&self.pool, tenant, id(&input.id)?)
+            .await
+            .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
+        output(json!({ "deleted": deleted }))
+    }
+
+    #[tool(
+        description = "Query one saved dashboard panel. Viewers can choose only the range, page and bypass_cache; they cannot modify the stored query.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn query_dashboard_panel(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<DashboardQueryPanelInput>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::DashboardsRead)?;
+        let principal = parts
+            .extensions
+            .get::<wormation_auth::Principal>()
+            .ok_or_else(|| ErrorData::invalid_request("authentication required", None))?;
+        let range: Option<wormation_dashboards::TimeRange> = input
+            .range
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|e| ErrorData::invalid_params(format!("invalid range: {e}"), None))?;
+        let perms = wormation_app::dashboards::PanelPermissions {
+            tables_read: principal.allows(Scope::TablesRead),
+            database_read: principal.role >= wormation_auth::Role::Operator
+                && principal.allows(Scope::RunsRead),
+            credentials_read: principal.allows(Scope::CredentialsRead),
+        };
+        let outcome = wormation_app::dashboards::query_saved_panel(
+            &self.pool,
+            tenant,
+            id(&input.dashboard_id)?,
+            id(&input.panel_id)?,
+            input.expected_revision,
+            range.as_ref(),
+            input.page.unwrap_or(0),
+            input.bypass_cache.unwrap_or(false),
+            &perms,
+        )
+        .await
+        .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
+        dashboard_outcome_output(outcome)
+    }
+
+    #[tool(
+        description = "Preview an unsaved dashboard panel definition. Requires dashboards:write (and credentials:read for database panels).",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn preview_dashboard_panel(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<DashboardPreviewPanelInput>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::DashboardsWrite)?;
+        let principal = parts
+            .extensions
+            .get::<wormation_auth::Principal>()
+            .ok_or_else(|| ErrorData::invalid_request("authentication required", None))?;
+        let panel: wormation_dashboards::Panel = serde_json::from_value(input.panel)
+            .map_err(|e| ErrorData::invalid_params(format!("invalid panel: {e}"), None))?;
+        let range: Option<wormation_dashboards::TimeRange> = input
+            .range
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|e| ErrorData::invalid_params(format!("invalid range: {e}"), None))?;
+        let perms = wormation_app::dashboards::PanelPermissions {
+            tables_read: principal.allows(Scope::TablesRead),
+            database_read: principal.role >= wormation_auth::Role::Operator
+                && principal.allows(Scope::RunsRead),
+            credentials_read: principal.allows(Scope::CredentialsRead),
+        };
+        let outcome = wormation_app::dashboards::preview_panel(
+            &self.pool,
+            tenant,
+            input.dashboard_time_zone.as_deref(),
+            &panel,
+            range.as_ref(),
+            input.page.unwrap_or(0),
+            input.bypass_cache.unwrap_or(false),
+            &perms,
+        )
+        .await
+        .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
+        dashboard_outcome_output(outcome)
+    }
+
+    #[tool(
+        description = "Poll the result of an asynchronous database dashboard query.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_dashboard_query_result(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<DashboardQueryIdInput>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::DashboardsRead)?;
+        let principal = parts
+            .extensions
+            .get::<wormation_auth::Principal>()
+            .ok_or_else(|| ErrorData::invalid_request("authentication required", None))?;
+        let perms = wormation_app::dashboards::PanelPermissions {
+            tables_read: principal.allows(Scope::TablesRead),
+            database_read: principal.role >= wormation_auth::Role::Operator
+                && principal.allows(Scope::RunsRead),
+            credentials_read: principal.allows(Scope::CredentialsRead),
+        };
+        let outcome = wormation_app::dashboards::get_query_result(
+            &self.pool,
+            tenant,
+            id(&input.query_id)?,
+            &perms,
+        )
+        .await
+        .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
+        dashboard_outcome_output(outcome)
     }
 
     #[tool(

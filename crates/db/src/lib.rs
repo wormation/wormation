@@ -11,6 +11,8 @@ pub mod assistant;
 pub mod binary;
 pub mod credential_jobs;
 pub mod credentials;
+pub mod dashboard_queries;
+pub mod dashboards;
 pub mod diagnostics;
 pub mod discord_waits;
 pub mod environments;
@@ -71,6 +73,8 @@ pub use uuid::Uuid;
 
 /// Channel used by `NOTIFY` when a run is enqueued.
 pub const RUNS_QUEUED_CHANNEL: &str = "runs_queued";
+/// Channel used by `NOTIFY` when a dashboard database query is enqueued.
+pub const DASHBOARD_QUERIES_CHANNEL: &str = "dashboard_queries_queued";
 /// Channel used by `NOTIFY` when a run or node status changes; the payload is
 /// the run id.
 pub const RUN_EVENTS_CHANNEL: &str = "run_events";

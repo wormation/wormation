@@ -45,6 +45,8 @@ export const scopeDescriptions: Record<string, string> = {
   'tables:read': 'Read internal tables, rows and saved views.',
   'tables:write': 'Create, update and delete internal table rows.',
   'tables:manage': 'Change internal table schemas.',
+  'dashboards:read': 'View dashboards and execute saved panels.',
+  'dashboards:write': 'Create, edit, duplicate and delete dashboards.',
   admin: 'Issue service tokens and administer MCP workflow endpoints.',
 }
 

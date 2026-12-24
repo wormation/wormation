@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Code, ConnectError } from '@connectrpc/connect'
-import { ArrowLeft, FilePenLine, FolderClosed, History, KeyRound, Package, Search, Table2, Workflow, type LucideIcon } from '@lucide/vue'
+import { ArrowLeft, FilePenLine, FolderClosed, History, KeyRound, LayoutDashboard, Package, Search, Table2, Workflow, type LucideIcon } from '@lucide/vue'
 import { useEventListener } from '@vueuse/core'
 import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
 import { START_LOCATION, useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
@@ -56,13 +56,14 @@ const listId = useId()
 let restoreFocus: HTMLElement | undefined
 let afterClose: (() => void) | undefined
 
-const navigationPaths = new Set(['/flows', '/library', '/tables', '/executions', '/credentials', '/licenses'])
+const navigationPaths = new Set(['/flows', '/library', '/tables', '/dashboards', '/executions', '/credentials', '/licenses'])
 const kinds = [
   { value: SearchKind.FLOW, label: 'Flows', icon: Workflow, allowed: () => true },
   { value: SearchKind.FOLDER, label: 'Flow folders', icon: FolderClosed, allowed: () => true },
   { value: SearchKind.PACKAGE, label: 'Installed packages', icon: Package, allowed: () => true },
   { value: SearchKind.PACKAGE_DRAFT, label: 'Package drafts', icon: FilePenLine, allowed: () => auth.editor },
   { value: SearchKind.TABLE, label: 'Internal tables', icon: Table2, allowed: () => true },
+  { value: SearchKind.DASHBOARD, label: 'Dashboards', icon: LayoutDashboard, allowed: () => true },
   { value: SearchKind.CREDENTIAL, label: 'Credentials', icon: KeyRound, allowed: () => auth.editor },
   { value: SearchKind.EXECUTION, label: 'Executions', icon: History, allowed: () => auth.operator },
 ]
@@ -80,6 +81,7 @@ function destination(kind: SearchKind, result: SearchResult): RouteLocationRaw |
     case SearchKind.PACKAGE: return { name: 'library', query: { package: result.id } }
     case SearchKind.PACKAGE_DRAFT: return { name: 'package-draft', params: { name: result.id } }
     case SearchKind.TABLE: return { name: 'internal-table', params: { id: result.id } }
+    case SearchKind.DASHBOARD: return { name: 'dashboard', params: { id: result.id } }
     case SearchKind.CREDENTIAL: return { name: 'credentials', query: { credential: result.id } }
     case SearchKind.EXECUTION: return result.flowId ? { name: 'flow', params: { id: result.flowId }, query: { run: result.id } } : undefined
     default: return undefined

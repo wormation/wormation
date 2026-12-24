@@ -1,0 +1,1960 @@
+<script setup lang="ts">
+import {
+  AlignEndHorizontal,
+  AlignStartVertical,
+  ArrowDown,
+  ArrowUp,
+  BarChart3,
+  Braces,
+  Check,
+  Circle,
+  Database,
+  Donut,
+  GripVertical,
+  Layers,
+  LayoutGrid,
+  LineChart,
+  Loader2,
+  Pencil,
+  PieChart,
+  Plus,
+  RefreshCw,
+  Table2,
+  Trash2,
+} from '@lucide/vue'
+import { computed, ref, watch } from 'vue'
+
+import { credentialClient, dashboardClient, errorMessage, tableClient } from '@/api/client'
+import DashboardChart from '@/components/dashboards/DashboardChart.vue'
+import DashboardTable from '@/components/dashboards/DashboardTable.vue'
+import FilterBuilder from '@/components/FilterBuilder.vue'
+import type { FilterCondition, FilterGroup } from '@/components/filterBuilder'
+import SimpleSelect, { type Option } from '@/components/SimpleSelect.vue'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+import { PanelQueryStatus } from '@/gen/wormation/v1/dashboard_pb'
+import { InternalColumnKind } from '@/gen/wormation/v1/table_pb'
+import {
+  applyRowTableItems,
+  BUCKET_OPTIONS,
+  classifyDbColumnKind,
+  clonePanel,
+  COMMON_TIME_ZONES,
+  discoverJsonPaths,
+  HEIGHT_OPTIONS,
+  MAX_PANEL_HEIGHT_PX,
+  MEASURE_OPS,
+  mergedRowTableItems,
+  MIN_PANEL_HEIGHT_PX,
+  NON_GROUPABLE_KINDS,
+  NUMERIC_KINDS,
+  TEMPORAL_KINDS,
+  WIDTH_OPTIONS,
+  type DashboardFilterCondition,
+  type DashboardFilterGroup,
+  type Dimension,
+  type DiscoveredJsonPath,
+  type JsonColumnSpec,
+  type Measure,
+  type MeasureOp,
+  type Panel,
+  type PanelHeight,
+  type PanelWidth,
+  type QueryResult,
+  type SortDirection,
+  type TimeRange,
+} from '@/lib/dashboards'
+import { useAuthStore } from '@/stores/auth'
+
+const props = defineProps<{
+  open: boolean
+  panel: Panel
+  range: TimeRange
+  dashboardTimeZone?: string
+}>()
+
+const emit = defineEmits<{
+  'update:open': [value: boolean]
+  save: [panel: Panel]
+}>()
+
+const CHART_TYPES = [
+  { kind: 'bar', label: 'Bar', icon: BarChart3 },
+  { kind: 'line', label: 'Line', icon: LineChart },
+  { kind: 'pie', label: 'Pie', icon: PieChart },
+  { kind: 'table', label: 'Table', icon: Table2 },
+] as const
+
+interface SchemaColumn {
+  id: string
+  name: string
+  kind: string
+  nativeType?: string
+}
+
+const auth = useAuthStore()
+const draft = ref<Panel>(clonePanel(props.panel))
+const tables = ref<{ id: string; name: string }[]>([])
+const columns = ref<SchemaColumn[]>([])
+const dbCredentials = ref<{ id: string; name: string; kind: string }[]>([])
+const dbSchemas = ref<string[]>([])
+const dbTables = ref<string[]>([])
+const catalogLoading = ref(false)
+const catalogError = ref('')
+const loadingSchema = ref(false)
+const filterModel = ref<FilterGroup>(toUiFilters(draft.value.query.filters))
+
+const previewLoading = ref(false)
+const previewError = ref('')
+const previewResult = ref<QueryResult>()
+const manualColumnName = ref('')
+const newJsonColumn = ref('')
+const newJsonPath = ref('')
+const newJsonLabel = ref('')
+const jsonSamples = ref<Record<string, unknown[]>>({})
+const dragColIndex = ref<number | null>(null)
+const dragOverColIndex = ref<number | null>(null)
+const editingRowIndex = ref<number | null>(null)
+const editJsonPath = ref('')
+const editJsonLabel = ref('')
+let previewTimer: ReturnType<typeof setTimeout> | undefined
+let previewAbort: AbortController | undefined
+let catalogAbort: AbortController | undefined
+
+const isDatabase = computed(() => draft.value.source.kind === 'database')
+
+const tableOptions = computed<Option[]>(() =>
+  tables.value.map((t) => ({ value: t.id, label: t.name })),
+)
+const credentialOptions = computed<Option[]>(() =>
+  dbCredentials.value.map((c) => ({ value: c.id, label: `${c.name} (${c.kind})` })),
+)
+const schemaOptions = computed<Option[]>(() =>
+  dbSchemas.value.map((s) => ({ value: s, label: s })),
+)
+const dbTableOptions = computed<Option[]>(() =>
+  dbTables.value.map((t) => ({ value: t, label: t })),
+)
+const allColumnOptions = computed<Option[]>(() =>
+  columns.value.map((c) => ({
+    value: c.id,
+    label: c.nativeType ? `${c.name} (${c.nativeType})` : `${c.name} (${c.kind})`,
+  })),
+)
+const groupableColumns = computed<Option[]>(() =>
+  columns.value
+    .filter((c) => !NON_GROUPABLE_KINDS.has(c.kind))
+    .map((c) => ({ value: c.id, label: `${c.name} (${c.nativeType || c.kind})` })),
+)
+const jsonColumns = computed<Option[]>(() =>
+  columns.value
+    .filter((c) => c.kind === 'json')
+    .map((c) => ({ value: c.id, label: `${c.name} (${c.nativeType || c.kind})` })),
+)
+const jsonSourceOptions = computed<Option[]>(() =>
+  jsonColumns.value.length ? jsonColumns.value : allColumnOptions.value,
+)
+const dimensionColumns = computed<Option[]>(() =>
+  columns.value
+    .filter((c) => c.kind === 'json' || !NON_GROUPABLE_KINDS.has(c.kind))
+    .map((c) => ({ value: c.id, label: `${c.name} (${c.nativeType || c.kind})` })),
+)
+const displayDimensions = computed<Dimension[]>(() =>
+  draft.value.query.dimensions.length
+    ? draft.value.query.dimensions
+    : [{ column: '', kind: draft.value.chart.kind === 'line' ? 'time_bucket' : 'category' }],
+)
+const numericColumns = computed<Option[]>(() =>
+  columns.value
+    .filter((c) => NUMERIC_KINDS.has(c.kind) || c.kind === 'json')
+    .map((c) => ({ value: c.id, label: `${c.name} (${c.nativeType || c.kind})` })),
+)
+const temporalColumns = computed<Option[]>(() =>
+  columns.value
+    .filter((c) => TEMPORAL_KINDS.has(c.kind))
+    .map((c) => ({ value: c.id, label: `${c.name} (${c.nativeType || c.kind})` })),
+)
+const timeColumnOptions = computed<Option[]>(() => [
+  { value: '', label: 'None (not filtered by time)' },
+  ...temporalColumns.value,
+])
+const timeZoneOptions = computed<Option[]>(() => [
+  { value: '', label: 'Inherit dashboard / tenant' },
+  ...COMMON_TIME_ZONES.map((tz) => ({ value: tz, label: tz })),
+])
+
+const sortFieldOptions = computed<Option[]>(() => {
+  const opts: Option[] = [{ value: '', label: 'Default order' }]
+  if (draft.value.chart.kind === 'table' && draft.value.query.measures.length === 0) {
+    for (const col of columns.value) {
+      if (draft.value.query.columns.includes(col.id)) {
+        opts.push({ value: col.id, label: col.name })
+      }
+    }
+  } else {
+    for (const d of draft.value.query.dimensions) {
+      if (!d.column) continue
+      const label = columns.value.find((c) => c.id === d.column)?.name ?? d.column
+      opts.push({ value: d.column, label })
+    }
+    draft.value.query.measures.forEach((m, i) => {
+      opts.push({ value: `m${i}`, label: m.label || MEASURE_OPS.find((o) => o.value === m.op)?.label || m.op })
+    })
+  }
+  return opts
+})
+
+const columnKind = (id?: string) => columns.value.find((c) => c.id === id)?.kind ?? ''
+const isJsonColumn = (id?: string) => columnKind(id) === 'json'
+
+const filterOperators = (field: string): Option[] => {
+  const kind = columnKind(field)
+  if (isDatabase.value) {
+    return [
+      { value: 'equal', label: 'equals' },
+      { value: 'ne', label: 'not equal' },
+      { value: 'contains', label: 'contains' },
+      { value: 'starts_with', label: 'starts with' },
+      { value: 'ends_with', label: 'ends with' },
+      { value: 'less', label: 'less than' },
+      { value: 'greater', label: 'greater than' },
+      { value: 'range', label: 'between' },
+      { value: 'empty', label: 'is empty' },
+      { value: 'not_empty', label: 'is not empty' },
+    ]
+  }
+  const ops: Option[] = [
+    { value: 'empty', label: 'is empty' },
+    { value: 'not_empty', label: 'is not empty' },
+  ]
+  if (kind === 'boolean') {
+    ops.push({ value: 'is_true', label: 'is true' }, { value: 'is_false', label: 'is false' })
+  } else if (kind === 'multi_select' || kind === 'tags') {
+    ops.push(
+      { value: 'contains_any', label: 'contains any' },
+      { value: 'contains_all', label: 'contains all' },
+      { value: 'contains_none', label: 'contains none' },
+    )
+  } else {
+    ops.push({ value: 'equal', label: 'equals' })
+    if (kind === 'text' || kind === 'varchar') {
+      ops.push(
+        { value: 'contains', label: 'contains' },
+        { value: 'starts_with', label: 'starts with' },
+        { value: 'ends_with', label: 'ends with' },
+      )
+    }
+    if (NUMERIC_KINDS.has(kind) || TEMPORAL_KINDS.has(kind) || kind === 'time') {
+      ops.push(
+        { value: 'less', label: 'less than' },
+        { value: 'greater', label: 'greater than' },
+        { value: 'range', label: 'between' },
+      )
+    }
+  }
+  return ops
+}
+
+function toUiFilters(group?: DashboardFilterGroup): FilterGroup {
+  if (!group) return { id: 'root', kind: 'group', combinator: 'and', children: [] }
+  let seq = 0
+  const mapGroup = (g: DashboardFilterGroup): FilterGroup => ({
+    id: `g-${++seq}`,
+    kind: 'group',
+    combinator: g.combinator,
+    children: g.children.map((c) => {
+      if ('combinator' in c) return mapGroup(c)
+      return {
+        id: `c-${++seq}`,
+        kind: 'condition',
+        field: c.column,
+        operator: c.operator,
+        operands: c.operator === 'range'
+          ? { value: c.value ?? '', upper: c.upper ?? '' }
+          : (c.value ?? ''),
+      } satisfies FilterCondition
+    }),
+  })
+  return mapGroup(group)
+}
+
+function fromUiFilters(group: FilterGroup): DashboardFilterGroup | undefined {
+  const mapGroup = (g: FilterGroup): DashboardFilterGroup | undefined => {
+    const children: (DashboardFilterGroup | DashboardFilterCondition)[] = []
+    for (const c of g.children) {
+      if (c.kind === 'group') {
+        const nested = mapGroup(c)
+        if (nested) children.push(nested)
+      } else if (c.field && c.operator) {
+        if (c.operator === 'range' && c.operands && typeof c.operands === 'object') {
+          const op = c.operands as { value?: unknown; upper?: unknown }
+          children.push({ column: c.field, operator: c.operator, value: op.value ?? '', upper: op.upper ?? '' })
+        } else {
+          children.push({
+            column: c.field,
+            operator: c.operator,
+            value: c.operands ?? '',
+          })
+        }
+      }
+    }
+    return children.length ? { combinator: g.combinator, children } : undefined
+  }
+  return mapGroup(group)
+}
+
+function operandInputType(field?: string): string {
+  const kind = columnKind(field)
+  if (kind === 'date') return 'date'
+  if (kind === 'datetime' || kind === 'timestamp') return 'datetime-local'
+  if (NUMERIC_KINDS.has(kind)) return 'number'
+  return 'text'
+}
+
+function rangeOperand(operands: unknown, side: 'value' | 'upper'): string {
+  if (operands && typeof operands === 'object' && side in operands) {
+    return String((operands as Record<string, unknown>)[side] ?? '')
+  }
+  return ''
+}
+
+function updateRangeOperand(operands: unknown, side: 'value' | 'upper', value: string) {
+  const base = operands && typeof operands === 'object'
+    ? { ...(operands as Record<string, unknown>) }
+    : { value: '', upper: '' }
+  base[side] = value
+  return base
+}
+
+async function fetchCatalog(
+  credentialId: string,
+  namespace?: string,
+  relation?: string,
+): Promise<{ names: string[]; columns: { name: string; nativeType: string }[] }> {
+  catalogAbort?.abort()
+  const controller = new AbortController()
+  catalogAbort = controller
+  const signal = controller.signal
+  catalogLoading.value = true
+  catalogError.value = ''
+  const allNames: string[] = []
+  const allColumns: { name: string; nativeType: string }[] = []
+  let offset = 0
+  try {
+    // Server enforces limit in 1..=50; page through up to 5 pages (250 entries).
+    for (let page = 0; page < 5; page++) {
+      const started = await credentialClient.beginDatabaseCatalog({
+        credentialId,
+        namespace,
+        relation,
+        search: '',
+        offset,
+        limit: 50,
+      }, { signal })
+      let nextOffset: number | undefined
+      let finished = false
+      for (let i = 0; i < 30; i++) {
+        if (signal.aborted) return { names: [], columns: [] }
+        const res = await credentialClient.getDatabaseCatalog({ jobId: started.jobId }, { signal })
+        if (res.status === 'succeeded') {
+          allNames.push(...res.names)
+          allColumns.push(...res.columns.map((c) => ({ name: c.name, nativeType: c.nativeType })))
+          nextOffset = res.nextOffset
+          finished = true
+          break
+        }
+        if (res.status === 'failed') {
+          catalogError.value = res.error || 'Could not browse database catalog.'
+          return { names: allNames, columns: allColumns }
+        }
+        await new Promise((r) => setTimeout(r, 350))
+      }
+      if (!finished) {
+        catalogError.value = 'Catalog lookup timed out. You can still type names manually.'
+        break
+      }
+      if (nextOffset === undefined) break
+      offset = nextOffset
+    }
+    return { names: allNames, columns: allColumns }
+  } catch (err) {
+    if (!signal.aborted) catalogError.value = errorMessage(err)
+    return { names: allNames, columns: allColumns }
+  } finally {
+    if (catalogAbort === controller) catalogLoading.value = false
+  }
+}
+
+async function loadSources() {
+  try {
+    const res = await tableClient.listTables({})
+    tables.value = res.tables.map((t) => ({ id: t.id, name: t.name }))
+    if (draft.value.source.kind === 'internal_table' && !draft.value.source.table_id && tables.value[0]) {
+      draft.value.source = { kind: 'internal_table', table_id: tables.value[0].id }
+    }
+  } catch {
+    tables.value = []
+  }
+  if (auth.editor) {
+    try {
+      const res = await credentialClient.listCredentials({})
+      dbCredentials.value = res.credentials
+        .filter((c) => ['postgres', 'mysql', 'mssql'].includes(c.type))
+        .map((c) => ({ id: c.id, name: c.name, kind: c.type }))
+    } catch {
+      dbCredentials.value = []
+    }
+  }
+}
+
+async function loadJsonSamples(tableId: string) {
+  if (!tableId) {
+    jsonSamples.value = {}
+    return
+  }
+  const jCols = columns.value.filter((c) => c.kind === 'json')
+  if (!jCols.length) {
+    jsonSamples.value = {}
+    return
+  }
+  try {
+    const res = await tableClient.listRows({ tableId, limit: 5 })
+    const byCol: Record<string, unknown[]> = {}
+    for (const col of jCols) {
+      byCol[col.id] = res.rows
+        .map((r) => r.valuesJson[col.id])
+        .filter((v): v is string => typeof v === 'string' && v.length > 0)
+    }
+    jsonSamples.value = byCol
+  } catch {
+    jsonSamples.value = {}
+  }
+}
+
+async function loadTableSchema(tableId: string) {
+  if (!tableId) {
+    columns.value = []
+    jsonSamples.value = {}
+    return
+  }
+  loadingSchema.value = true
+  try {
+    const res = await tableClient.getTable({ tableId })
+    columns.value = (res.schema?.columns ?? []).map((c) => ({
+      id: c.id,
+      name: c.spec?.name || c.key,
+      kind: (c.spec ? InternalColumnKind[c.spec.kind] : 'VARCHAR')?.toLowerCase() ?? 'varchar',
+    }))
+    void loadJsonSamples(tableId)
+  } catch {
+    columns.value = []
+    jsonSamples.value = {}
+  } finally {
+    loadingSchema.value = false
+  }
+}
+
+async function browseDbSchemas(credentialId: string) {
+  if (!credentialId) return
+  const res = await fetchCatalog(credentialId)
+  dbSchemas.value = res.names
+  if (draft.value.source.kind === 'database' && !draft.value.source.schema && res.names[0]) {
+    draft.value.source.schema = res.names[0]
+  }
+  if (draft.value.source.kind === 'database' && draft.value.source.schema) {
+    await browseDbTables(credentialId, draft.value.source.schema)
+  }
+}
+
+async function browseDbTables(credentialId: string, schema: string) {
+  if (!credentialId || !schema) return
+  const res = await fetchCatalog(credentialId, schema)
+  dbTables.value = res.names
+  if (draft.value.source.kind === 'database' && draft.value.source.table) {
+    await browseDbColumns(credentialId, schema, draft.value.source.table)
+  }
+}
+
+async function browseDbColumns(credentialId: string, schema: string, table: string) {
+  if (!credentialId || !schema || !table) return
+  const res = await fetchCatalog(credentialId, schema, table)
+  columns.value = res.columns.map((c) => ({
+    id: c.name,
+    name: c.name,
+    kind: classifyDbColumnKind(c.nativeType),
+    nativeType: c.nativeType,
+  }))
+}
+
+function setSourceKind(kind: 'internal_table' | 'database') {
+  if (kind === draft.value.source.kind) return
+  catalogAbort?.abort()
+  catalogError.value = ''
+  columns.value = []
+  if (kind === 'internal_table') {
+    draft.value.source = { kind: 'internal_table', table_id: tables.value[0]?.id ?? '' }
+  } else {
+    const firstCred = dbCredentials.value[0]?.id ?? ''
+    draft.value.source = {
+      kind: 'database',
+      credential_id: firstCred,
+      schema: '',
+      table: '',
+    }
+    if (firstCred) void browseDbSchemas(firstCred)
+  }
+  draft.value.query = {
+    columns: [],
+    dimensions: [],
+    measures: [{ op: 'count_rows' }],
+    bucket: 'auto',
+    sort: [],
+  }
+  filterModel.value = toUiFilters(undefined)
+}
+
+function setChartKind(kind: 'bar' | 'line' | 'pie' | 'table') {
+  if (kind === 'bar') draft.value.chart = { kind: 'bar', horizontal: false, mode: 'grouped' }
+  else if (kind === 'line') draft.value.chart = { kind: 'line', show_points: true, connect_gaps: false }
+  else if (kind === 'pie') draft.value.chart = { kind: 'pie', donut: true }
+  else draft.value.chart = { kind: 'table', page_size: 25 }
+
+  if (kind === 'line') {
+    const firstTemporal = temporalColumns.value[0]?.value ?? ''
+    draft.value.query.dimensions = [{ column: firstTemporal, kind: 'time_bucket' }]
+  } else if (kind === 'pie') {
+    draft.value.query.split_by = undefined
+    if (draft.value.query.measures.length > 1) draft.value.query.measures = [draft.value.query.measures[0]!]
+    const firstCat = groupableColumns.value[0]?.value ?? ''
+    draft.value.query.dimensions = [{ column: firstCat, kind: 'category' }]
+  } else if (kind === 'bar' && draft.value.query.dimensions.length === 0) {
+    const firstCat = groupableColumns.value[0]?.value ?? ''
+    draft.value.query.dimensions = [{ column: firstCat, kind: 'category' }]
+  }
+}
+
+function updateDimension(idx: number, patch: Partial<Dimension>) {
+  const next = [...draft.value.query.dimensions]
+  const current = next[idx] ?? { column: '', kind: 'category' as const }
+  const updated: Dimension = { ...current, ...patch }
+  if (patch.column !== undefined && !isJsonColumn(patch.column) && patch.json_path === undefined) {
+    delete updated.json_path
+  }
+  if (updated.json_path === '') delete updated.json_path
+  next[idx] = updated
+  draft.value.query.dimensions = next
+}
+
+function addMeasure() {
+  if (draft.value.query.measures.length >= 5) return
+  draft.value.query.split_by = undefined
+  draft.value.query.measures = [...draft.value.query.measures, { op: 'count_rows' }]
+}
+
+function updateMeasure(idx: number, patch: Partial<Measure>) {
+  const next = [...draft.value.query.measures]
+  const current = next[idx] ?? { op: 'count_rows' as MeasureOp }
+  const updated: Measure = { ...current, ...patch }
+  if (patch.op === 'count_rows') {
+    delete updated.column
+    delete updated.json_path
+  }
+  if (patch.column !== undefined && !isJsonColumn(patch.column) && patch.json_path === undefined) {
+    delete updated.json_path
+  }
+  if (updated.json_path === '') delete updated.json_path
+  next[idx] = updated
+  draft.value.query.measures = next
+}
+
+const rowTableItems = computed(() => mergedRowTableItems(draft.value.query))
+const activeJsonColumn = computed(() => newJsonColumn.value.trim() || jsonColumns.value[0]?.value || '')
+
+function suggestedJsonPaths(colId?: string): DiscoveredJsonPath[] {
+  if (!colId) return []
+  const samples: unknown[] = [...(jsonSamples.value[colId] ?? [])]
+  // Also harvest live preview cells when the JSON column is visible (supports external DBs too).
+  if (previewResult.value) {
+    const colIdx = previewResult.value.columns.findIndex((c) => c.source_column === colId && !c.key.startsWith('j'))
+    if (colIdx >= 0) {
+      for (const row of previewResult.value.rows.slice(0, 5)) {
+        if (row[colIdx] !== null && row[colIdx] !== undefined) samples.push(row[colIdx])
+      }
+    }
+  }
+  return samples.length ? discoverJsonPaths(samples) : []
+}
+
+const isJsonPathAdded = (colId: string, path: string) =>
+  (draft.value.query.json_columns ?? []).some((jc) => jc.column === colId && jc.path === path)
+
+function addJsonColumn(overridePath?: string) {
+  const col = activeJsonColumn.value
+  const path = (overridePath ?? newJsonPath.value).trim()
+  if (!col || !path) return
+  if (isJsonPathAdded(col, path)) return
+  const entry: JsonColumnSpec = { column: col, path }
+  const label = overridePath ? '' : newJsonLabel.value.trim()
+  if (label) entry.label = label
+  applyRowTableItems(draft.value.query, [...rowTableItems.value, { kind: 'json', spec: entry }])
+  if (!overridePath) {
+    newJsonPath.value = ''
+    newJsonLabel.value = ''
+  }
+}
+
+function startEditRowItem(index: number) {
+  const item = rowTableItems.value[index]
+  if (!item || item.kind !== 'json') return
+  editingRowIndex.value = index
+  editJsonPath.value = item.spec.path
+  editJsonLabel.value = item.spec.label ?? ''
+}
+
+function cancelEditRowItem() {
+  editingRowIndex.value = null
+  editJsonPath.value = ''
+  editJsonLabel.value = ''
+}
+
+function saveEditRowItem(index: number) {
+  const list = [...rowTableItems.value]
+  const current = list[index]
+  const path = editJsonPath.value.trim()
+  if (!current || current.kind !== 'json' || !path) return
+  const nextSpec: JsonColumnSpec = { column: current.spec.column, path }
+  const label = editJsonLabel.value.trim()
+  if (label) nextSpec.label = label
+  list[index] = { kind: 'json', spec: nextSpec }
+  applyRowTableItems(draft.value.query, list)
+  cancelEditRowItem()
+}
+
+function onColDragStart(index: number, event: DragEvent) {
+  dragColIndex.value = index
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', String(index))
+  }
+}
+
+function onColDragOver(index: number) {
+  if (dragColIndex.value === null || dragColIndex.value === index) return
+  dragOverColIndex.value = index
+}
+
+function onColDrop(targetIndex: number) {
+  const from = dragColIndex.value
+  dragColIndex.value = null
+  dragOverColIndex.value = null
+  if (from === null || from === targetIndex) return
+  const list = [...rowTableItems.value]
+  const [moved] = list.splice(from, 1)
+  if (!moved) return
+  list.splice(targetIndex, 0, moved)
+  cancelEditRowItem()
+  applyRowTableItems(draft.value.query, list)
+}
+
+function onColDragEnd() {
+  dragColIndex.value = null
+  dragOverColIndex.value = null
+}
+
+function removeMeasure(idx: number) {
+  draft.value.query.measures = draft.value.query.measures.filter((_, i) => i !== idx)
+}
+
+function toggleRowColumn(id: string) {
+  const items = rowTableItems.value
+  const existingIdx = items.findIndex((item) => item.kind === 'regular' && item.column === id)
+  if (existingIdx >= 0) {
+    applyRowTableItems(draft.value.query, items.filter((_, i) => i !== existingIdx))
+  } else {
+    applyRowTableItems(draft.value.query, [...items, { kind: 'regular', column: id }])
+  }
+}
+
+function addManualRowColumn() {
+  const name = manualColumnName.value.trim()
+  if (!name) return
+  if (!draft.value.query.columns.includes(name)) {
+    applyRowTableItems(draft.value.query, [...rowTableItems.value, { kind: 'regular', column: name }])
+  }
+  manualColumnName.value = ''
+}
+
+function moveRowItem(index: number, delta: number) {
+  const list = [...rowTableItems.value]
+  const target = index + delta
+  if (target < 0 || target >= list.length) return
+  const [moved] = list.splice(index, 1)
+  list.splice(target, 0, moved!)
+  cancelEditRowItem()
+  applyRowTableItems(draft.value.query, list)
+}
+
+function removeRowItem(index: number) {
+  cancelEditRowItem()
+  applyRowTableItems(draft.value.query, rowTableItems.value.filter((_, i) => i !== index))
+}
+
+function columnLabel(id: string): string {
+  return columns.value.find((c) => c.id === id)?.name ?? id
+}
+
+function selectAllRowColumns() {
+  const existing = new Set(draft.value.query.columns)
+  const additions = columns.value
+    .filter((c) => !existing.has(c.id))
+    .map((c) => ({ kind: 'regular' as const, column: c.id }))
+  applyRowTableItems(draft.value.query, [...rowTableItems.value, ...additions])
+}
+
+function clearRowColumns() {
+  applyRowTableItems(draft.value.query, [])
+}
+
+function addDimension() {
+  if (draft.value.query.dimensions.length >= 3) return
+  draft.value.query.dimensions = [...draft.value.query.dimensions, { column: '', kind: 'category' }]
+}
+
+function removeDimension(idx: number) {
+  draft.value.query.dimensions = draft.value.query.dimensions.filter((_, i) => i !== idx)
+}
+
+function setTableMode(mode: 'rows' | 'grouped') {
+  if (mode === 'rows') {
+    draft.value.query.measures = []
+    draft.value.query.dimensions = []
+    if (!draft.value.query.columns.length && columns.value.length) {
+      draft.value.query.columns = columns.value.slice(0, 5).map((c) => c.id)
+    }
+  } else {
+    draft.value.query.columns = []
+    delete draft.value.query.json_columns
+    if (!draft.value.query.measures.length) {
+      draft.value.query.measures = [{ op: 'count_rows' }]
+    }
+    if (!draft.value.query.dimensions.length) {
+      const firstCat = groupableColumns.value[0]?.value ?? ''
+      draft.value.query.dimensions = [{ column: firstCat, kind: 'category' }]
+    }
+  }
+}
+
+function setHeightPreset(value: PanelHeight) {
+  draft.value.height = value
+  delete draft.value.height_px
+}
+
+function setCustomHeightPx(raw: string | number) {
+  const num = Number(raw)
+  if (!Number.isFinite(num) || raw === '') {
+    delete draft.value.height_px
+    return
+  }
+  draft.value.height_px = Math.min(MAX_PANEL_HEIGHT_PX, Math.max(MIN_PANEL_HEIGHT_PX, Math.round(num)))
+}
+
+function setSort(field: string | undefined, direction?: SortDirection) {
+  if (!field) {
+    draft.value.query.sort = []
+    return
+  }
+  draft.value.query.sort = [{
+    field,
+    direction: direction ?? draft.value.query.sort[0]?.direction ?? 'desc',
+  }]
+}
+
+function operandNeedsInput(op?: string): boolean {
+  return !!op && !['empty', 'not_empty', 'is_true', 'is_false'].includes(op)
+}
+
+function schedulePreview() {
+  if (!props.open) return
+  clearTimeout(previewTimer)
+  previewTimer = setTimeout(() => { void runPreview() }, 320)
+}
+
+async function runPreview() {
+  previewAbort?.abort()
+  previewAbort = new AbortController()
+  const signal = previewAbort.signal
+
+  draft.value.query.filters = fromUiFilters(filterModel.value)
+  if (draft.value.source.kind === 'internal_table' && !draft.value.source.table_id) {
+    previewResult.value = undefined
+    previewError.value = 'Select a table to preview.'
+    return
+  }
+  if (draft.value.source.kind === 'database' && (!draft.value.source.credential_id || !draft.value.source.table.trim())) {
+    previewResult.value = undefined
+    previewError.value = 'Select a credential and table to preview.'
+    return
+  }
+
+  previewLoading.value = true
+  previewError.value = ''
+  try {
+    const res = await dashboardClient.previewPanel({
+      dashboardTimeZone: props.dashboardTimeZone ?? '',
+      panelJson: JSON.stringify(draft.value),
+      rangeJson: JSON.stringify(props.range),
+      page: 0,
+      bypassCache: false,
+    }, { signal })
+    const outcome = res.outcome
+    if (!outcome) {
+      previewError.value = 'No preview response received.'
+      return
+    }
+    if (outcome.status === PanelQueryStatus.READY) {
+      previewResult.value = JSON.parse(outcome.resultJson) as QueryResult
+    } else if (outcome.status === PanelQueryStatus.PENDING && outcome.queryId) {
+      await pollPreview(outcome.queryId, signal)
+    } else {
+      previewResult.value = undefined
+      previewError.value = outcome.errorMessage || 'Preview failed.'
+    }
+  } catch (err) {
+    if (!signal.aborted) {
+      previewResult.value = undefined
+      previewError.value = errorMessage(err)
+    }
+  } finally {
+    if (!signal.aborted) previewLoading.value = false
+  }
+}
+
+async function pollPreview(queryId: string, signal: AbortSignal) {
+  for (let i = 0; i < 30; i++) {
+    if (signal.aborted) return
+    await new Promise((r) => setTimeout(r, 500))
+    const res = await dashboardClient.getDashboardQueryResult({ queryId }, { signal })
+    const outcome = res.outcome
+    if (outcome?.status === PanelQueryStatus.READY) {
+      previewResult.value = JSON.parse(outcome.resultJson) as QueryResult
+      return
+    }
+    if (outcome?.status === PanelQueryStatus.FAILED) {
+      previewResult.value = undefined
+      previewError.value = outcome.errorMessage || 'Database query failed.'
+      return
+    }
+  }
+  previewError.value = 'Database query is still running; try again shortly.'
+}
+
+function submit() {
+  draft.value.query.filters = fromUiFilters(filterModel.value)
+  emit('save', clonePanel(draft.value))
+  emit('update:open', false)
+}
+
+watch(() => props.open, async (open) => {
+  if (!open) {
+    previewAbort?.abort()
+    catalogAbort?.abort()
+    clearTimeout(previewTimer)
+    return
+  }
+  draft.value = clonePanel(props.panel)
+  filterModel.value = toUiFilters(draft.value.query.filters)
+  previewResult.value = undefined
+  previewError.value = ''
+  dbSchemas.value = []
+  dbTables.value = []
+  await loadSources()
+  if (draft.value.source.kind === 'internal_table') {
+    await loadTableSchema(draft.value.source.table_id)
+  } else if (draft.value.source.credential_id) {
+    await browseDbSchemas(draft.value.source.credential_id)
+  }
+  schedulePreview()
+}, { immediate: true })
+
+watch(
+  () => draft.value.source.kind === 'internal_table' ? draft.value.source.table_id : '',
+  (tableId) => {
+    if (draft.value.source.kind === 'internal_table') {
+      void loadTableSchema(tableId)
+    }
+  },
+)
+
+watch([draft, filterModel], () => schedulePreview(), { deep: true })
+</script>
+
+<template>
+  <Dialog
+    :open="open"
+    @update:open="emit('update:open', $event)"
+  >
+    <DialogContent class="flex h-[92dvh] w-[calc(100vw-2rem)] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(96vw,76rem)]">
+      <DialogHeader class="shrink-0 border-b px-6 py-3.5 pr-12">
+        <DialogTitle>Edit panel</DialogTitle>
+        <DialogDescription>
+          Pick a source, choose a chart type, and verify the live preview before applying.
+        </DialogDescription>
+      </DialogHeader>
+
+      <div class="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-12 lg:overflow-hidden">
+        <div class="min-w-0 space-y-5 border-b p-5 lg:col-span-5 lg:overflow-y-auto lg:border-r lg:border-b-0">
+          <!-- Source -->
+          <section class="space-y-3">
+            <h3 class="text-sm font-medium">
+              Source
+            </h3>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                class="flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-xs font-medium transition-colors"
+                :class="draft.source.kind === 'internal_table'
+                  ? 'border-primary bg-primary/10 text-primary-text'
+                  : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground'"
+                @click="setSourceKind('internal_table')"
+              >
+                <Table2 class="size-4" /> Internal Table
+              </button>
+              <button
+                v-if="auth.editor"
+                type="button"
+                class="flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-xs font-medium transition-colors"
+                :class="draft.source.kind === 'database'
+                  ? 'border-primary bg-primary/10 text-primary-text'
+                  : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground'"
+                @click="setSourceKind('database')"
+              >
+                <Database class="size-4" /> Database
+              </button>
+            </div>
+
+            <div
+              v-if="draft.source.kind === 'internal_table'"
+              class="space-y-1.5"
+            >
+              <Label>Table</Label>
+              <SimpleSelect
+                v-model="draft.source.table_id"
+                :options="tableOptions"
+                placeholder="Select a table"
+              />
+            </div>
+
+            <div
+              v-else
+              class="space-y-2.5"
+            >
+              <div class="space-y-1">
+                <div class="flex items-center justify-between">
+                  <Label>Database credential</Label>
+                  <Button
+                    v-if="draft.source.credential_id"
+                    size="sm"
+                    variant="ghost"
+                    class="h-6 gap-1 px-1.5 text-xs"
+                    :disabled="catalogLoading"
+                    @click="void browseDbSchemas(draft.source.credential_id)"
+                  >
+                    <RefreshCw
+                      class="size-3"
+                      :class="catalogLoading ? 'animate-spin' : ''"
+                    />
+                    Refresh
+                  </Button>
+                </div>
+                <SimpleSelect
+                  :model-value="draft.source.credential_id"
+                  :options="credentialOptions"
+                  placeholder="Select a credential"
+                  @update:model-value="draft.source.credential_id = $event ?? ''; void browseDbSchemas($event ?? '')"
+                />
+                <p class="text-xs text-muted-foreground">
+                  Use a read-only database user for dashboard queries.
+                </p>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div class="space-y-1">
+                  <Label class="flex items-center gap-1.5">
+                    Schema
+                    <Loader2
+                      v-if="catalogLoading"
+                      class="size-3 animate-spin text-muted-foreground"
+                    />
+                  </Label>
+                  <SimpleSelect
+                    v-if="schemaOptions.length"
+                    :model-value="draft.source.schema"
+                    :options="schemaOptions"
+                    placeholder="Select schema"
+                    @update:model-value="draft.source.schema = $event ?? ''; void browseDbTables(draft.source.credential_id, $event ?? '')"
+                  />
+                  <Input
+                    v-else
+                    v-model="draft.source.schema"
+                    placeholder="public"
+                    @blur="void browseDbTables(draft.source.credential_id, draft.source.schema)"
+                  />
+                </div>
+                <div class="space-y-1">
+                  <Label>Table</Label>
+                  <SimpleSelect
+                    v-if="dbTableOptions.length"
+                    :model-value="draft.source.table"
+                    :options="dbTableOptions"
+                    placeholder="Select table"
+                    @update:model-value="draft.source.table = $event ?? ''; void browseDbColumns(draft.source.credential_id, draft.source.schema, $event ?? '')"
+                  />
+                  <Input
+                    v-else
+                    v-model="draft.source.table"
+                    placeholder="orders"
+                    @blur="void browseDbColumns(draft.source.credential_id, draft.source.schema, draft.source.table)"
+                  />
+                </div>
+              </div>
+              <p
+                v-if="catalogError"
+                class="text-xs text-destructive"
+              >
+                {{ catalogError }}
+              </p>
+              <div class="space-y-1">
+                <Label>Source time zone</Label>
+                <SimpleSelect
+                  :model-value="draft.source.time_zone ?? ''"
+                  :options="timeZoneOptions"
+                  @update:model-value="draft.source.time_zone = $event || undefined"
+                />
+              </div>
+            </div>
+          </section>
+
+          <!-- Chart type -->
+          <section class="space-y-3 border-t pt-4">
+            <h3 class="text-sm font-medium">
+              Chart type
+            </h3>
+            <div class="grid grid-cols-4 gap-2">
+              <button
+                v-for="item in CHART_TYPES"
+                :key="item.kind"
+                type="button"
+                class="flex flex-col items-center justify-center gap-1.5 rounded-md border px-2 py-2.5 text-xs font-medium transition-colors"
+                :class="draft.chart.kind === item.kind
+                  ? 'border-primary bg-primary/10 text-primary-text'
+                  : 'border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground'"
+                :aria-pressed="draft.chart.kind === item.kind"
+                @click="setChartKind(item.kind)"
+              >
+                <component
+                  :is="item.icon"
+                  class="size-5 shrink-0"
+                />
+                <span>{{ item.label }}</span>
+              </button>
+            </div>
+
+            <div
+              v-if="draft.chart.kind === 'bar'"
+              class="flex flex-wrap items-center gap-2 text-xs"
+            >
+              <div class="inline-flex overflow-hidden rounded-md border">
+                <button
+                  type="button"
+                  class="flex items-center gap-1 px-2.5 py-1.5 transition-colors"
+                  :class="!draft.chart.horizontal ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:bg-muted/50'"
+                  @click="draft.chart.horizontal = false"
+                >
+                  <AlignStartVertical class="size-3.5" /> Vertical
+                </button>
+                <button
+                  type="button"
+                  class="flex items-center gap-1 border-l px-2.5 py-1.5 transition-colors"
+                  :class="draft.chart.horizontal ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:bg-muted/50'"
+                  @click="draft.chart.horizontal = true"
+                >
+                  <AlignEndHorizontal class="size-3.5" /> Horizontal
+                </button>
+              </div>
+              <div class="inline-flex overflow-hidden rounded-md border">
+                <button
+                  type="button"
+                  class="flex items-center gap-1 px-2.5 py-1.5 transition-colors"
+                  :class="draft.chart.mode === 'grouped' ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:bg-muted/50'"
+                  @click="draft.chart.mode = 'grouped'"
+                >
+                  <LayoutGrid class="size-3.5" /> Grouped
+                </button>
+                <button
+                  type="button"
+                  class="flex items-center gap-1 border-l px-2.5 py-1.5 transition-colors"
+                  :class="draft.chart.mode === 'stacked' ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:bg-muted/50'"
+                  @click="draft.chart.mode = 'stacked'"
+                >
+                  <Layers class="size-3.5" /> Stacked
+                </button>
+              </div>
+            </div>
+
+            <div
+              v-else-if="draft.chart.kind === 'line'"
+              class="flex flex-wrap gap-4 text-xs"
+            >
+              <label class="flex items-center gap-1.5">
+                <input
+                  v-model="draft.chart.show_points"
+                  type="checkbox"
+                > Show points
+              </label>
+              <label class="flex items-center gap-1.5">
+                <input
+                  v-model="draft.chart.connect_gaps"
+                  type="checkbox"
+                > Connect gaps
+              </label>
+            </div>
+
+            <div
+              v-else-if="draft.chart.kind === 'pie'"
+              class="inline-flex overflow-hidden rounded-md border text-xs"
+            >
+              <button
+                type="button"
+                class="flex items-center gap-1.5 px-2.5 py-1.5 transition-colors"
+                :class="!draft.chart.donut ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:bg-muted/50'"
+                @click="draft.chart.donut = false"
+              >
+                <Circle class="size-3.5" /> Pie
+              </button>
+              <button
+                type="button"
+                class="flex items-center gap-1.5 border-l px-2.5 py-1.5 transition-colors"
+                :class="draft.chart.donut ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:bg-muted/50'"
+                @click="draft.chart.donut = true"
+              >
+                <Donut class="size-3.5" /> Donut
+              </button>
+            </div>
+
+            <div
+              v-else
+              class="flex flex-wrap items-center gap-2 text-xs"
+            >
+              <Label>Rows per page</Label>
+              <Input
+                v-model.number="draft.chart.page_size"
+                type="number"
+                min="1"
+                max="100"
+                class="w-24"
+              />
+            </div>
+          </section>
+
+          <!-- Data -->
+          <section class="space-y-3 border-t pt-4">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-sm font-medium">
+                Data
+              </h3>
+              <div
+                v-if="draft.chart.kind === 'table'"
+                class="inline-flex overflow-hidden rounded-md border text-xs"
+              >
+                <button
+                  type="button"
+                  class="px-2.5 py-1 transition-colors"
+                  :class="draft.query.measures.length === 0 ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:bg-muted/50'"
+                  @click="setTableMode('rows')"
+                >
+                  Rows
+                </button>
+                <button
+                  type="button"
+                  class="border-l px-2.5 py-1 transition-colors"
+                  :class="draft.query.measures.length > 0 ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:bg-muted/50'"
+                  @click="setTableMode('grouped')"
+                >
+                  Grouped
+                </button>
+              </div>
+            </div>
+
+            <template v-if="draft.chart.kind !== 'table' || draft.query.measures.length > 0">
+              <div class="space-y-2">
+                <div class="flex items-center justify-between">
+                  <Label>{{ draft.chart.kind === 'table' ? 'Group by columns' : 'Dimension' }}</Label>
+                  <Button
+                    v-if="draft.chart.kind === 'table' && draft.query.dimensions.length < 3"
+                    size="sm"
+                    variant="outline"
+                    class="h-7 gap-1 px-2 text-xs"
+                    @click="addDimension"
+                  >
+                    <Plus class="size-3.5" /> Add column
+                  </Button>
+                </div>
+                <div
+                  v-for="(dim, di) in displayDimensions"
+                  :key="di"
+                  class="space-y-1.5"
+                >
+                  <div class="flex flex-wrap items-center gap-2">
+                    <SimpleSelect
+                      v-if="allColumnOptions.length"
+                      :model-value="dim.column"
+                      class="min-w-0 flex-1"
+                      :options="draft.chart.kind === 'line' || dim.kind === 'time_bucket' ? temporalColumns : dimensionColumns"
+                      placeholder="Select column"
+                      @update:model-value="updateDimension(di, { column: $event ?? '' })"
+                    />
+                    <Input
+                      v-else
+                      :model-value="dim.column"
+                      placeholder="Column name"
+                      class="min-w-0 flex-1"
+                      @update:model-value="updateDimension(di, { column: String($event) })"
+                    />
+                    <SimpleSelect
+                      v-if="draft.chart.kind === 'bar' || draft.chart.kind === 'table'"
+                      :model-value="dim.kind"
+                      class="w-36 shrink-0"
+                      :options="[{ value: 'category', label: 'Category' }, { value: 'time_bucket', label: 'Time bucket' }]"
+                      @update:model-value="updateDimension(di, { kind: $event as 'category' | 'time_bucket' })"
+                    />
+                    <Button
+                      v-if="draft.chart.kind === 'table' && draft.query.dimensions.length > 0"
+                      size="icon"
+                      variant="ghost"
+                      class="size-7 shrink-0"
+                      aria-label="Remove group column"
+                      @click="removeDimension(di)"
+                    >
+                      <Trash2 class="size-3.5" />
+                    </Button>
+                  </div>
+                  <div
+                    v-if="dim.kind !== 'time_bucket' && (isJsonColumn(dim.column) || dim.json_path)"
+                    class="space-y-1.5 pl-1"
+                  >
+                    <div class="flex items-center gap-2">
+                      <Braces class="size-3.5 shrink-0 text-muted-foreground" />
+                      <Input
+                        :model-value="dim.json_path ?? ''"
+                        placeholder="JSON path, e.g. customer.tier or ->'customer'->>'tier'"
+                        class="h-8 min-w-0 flex-1 font-mono text-xs"
+                        @update:model-value="updateDimension(di, { json_path: String($event) })"
+                      />
+                    </div>
+                    <div
+                      v-if="suggestedJsonPaths(dim.column).length"
+                      class="flex flex-wrap gap-1 pl-5"
+                    >
+                      <button
+                        v-for="s in suggestedJsonPaths(dim.column)"
+                        :key="s.path"
+                        type="button"
+                        class="rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors"
+                        :class="dim.json_path === s.path ? 'border-primary bg-primary/10 text-primary-text' : 'bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground'"
+                        :title="`Sample: ${s.sample}`"
+                        @click="updateDimension(di, { json_path: s.path })"
+                      >
+                        {{ s.path }}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div
+                  v-if="draft.chart.kind === 'line' || draft.query.dimensions.some((d) => d.kind === 'time_bucket')"
+                  class="flex items-center gap-2"
+                >
+                  <Label class="text-xs">Bucket</Label>
+                  <SimpleSelect
+                    v-model="draft.query.bucket"
+                    class="w-36"
+                    :options="BUCKET_OPTIONS"
+                  />
+                </div>
+              </div>
+
+              <div
+                v-if="(draft.chart.kind === 'bar' || draft.chart.kind === 'line') && draft.query.measures.length === 1"
+                class="space-y-1"
+              >
+                <Label>Split into series</Label>
+                <SimpleSelect
+                  v-if="allColumnOptions.length"
+                  :model-value="draft.query.split_by ?? ''"
+                  :options="[{ value: '', label: 'None' }, ...groupableColumns]"
+                  @update:model-value="draft.query.split_by = $event || undefined"
+                />
+                <Input
+                  v-else
+                  v-model="draft.query.split_by"
+                  placeholder="Column name (optional)"
+                />
+              </div>
+
+              <div class="space-y-2">
+                <div class="flex items-center justify-between">
+                  <Label>Measures</Label>
+                  <Button
+                    v-if="draft.chart.kind !== 'pie' && draft.query.measures.length < 5"
+                    size="sm"
+                    variant="outline"
+                    class="h-7 gap-1 px-2 text-xs"
+                    @click="addMeasure"
+                  >
+                    <Plus class="size-3.5" /> Add measure
+                  </Button>
+                </div>
+                <div
+                  v-for="(m, idx) in draft.query.measures"
+                  :key="idx"
+                  class="space-y-1.5"
+                >
+                  <div class="flex flex-wrap items-center gap-2">
+                    <SimpleSelect
+                      :model-value="m.op"
+                      class="w-36 shrink-0"
+                      :options="MEASURE_OPS.map((o) => ({ value: o.value, label: o.label }))"
+                      @update:model-value="updateMeasure(idx, { op: $event as MeasureOp })"
+                    />
+                    <template v-if="MEASURE_OPS.find((o) => o.value === m.op)?.needsColumn">
+                      <SimpleSelect
+                        v-if="allColumnOptions.length"
+                        :model-value="m.column ?? ''"
+                        class="min-w-0 flex-1"
+                        :options="MEASURE_OPS.find((o) => o.value === m.op)?.needsNumeric ? numericColumns : allColumnOptions"
+                        placeholder="Column"
+                        @update:model-value="updateMeasure(idx, { column: $event ?? '' })"
+                      />
+                      <Input
+                        v-else
+                        :model-value="m.column ?? ''"
+                        placeholder="Column"
+                        class="min-w-0 flex-1"
+                        @update:model-value="updateMeasure(idx, { column: String($event) })"
+                      />
+                    </template>
+                    <Button
+                      v-if="draft.query.measures.length > 1 || draft.chart.kind === 'table'"
+                      size="icon"
+                      variant="ghost"
+                      class="size-7 shrink-0"
+                      aria-label="Remove measure"
+                      @click="removeMeasure(idx)"
+                    >
+                      <Trash2 class="size-3.5" />
+                    </Button>
+                  </div>
+                  <div
+                    v-if="MEASURE_OPS.find((o) => o.value === m.op)?.needsColumn && (isJsonColumn(m.column) || m.json_path)"
+                    class="space-y-1.5 pl-1"
+                  >
+                    <div class="flex items-center gap-2">
+                      <Braces class="size-3.5 shrink-0 text-muted-foreground" />
+                      <Input
+                        :model-value="m.json_path ?? ''"
+                        placeholder="JSON path, e.g. items[0].price or ->'total'->>'amount'"
+                        class="h-8 min-w-0 flex-1 font-mono text-xs"
+                        @update:model-value="updateMeasure(idx, { json_path: String($event) })"
+                      />
+                    </div>
+                    <div
+                      v-if="suggestedJsonPaths(m.column).length"
+                      class="flex flex-wrap gap-1 pl-5"
+                    >
+                      <button
+                        v-for="s in suggestedJsonPaths(m.column)"
+                        :key="s.path"
+                        type="button"
+                        class="rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors"
+                        :class="m.json_path === s.path ? 'border-primary bg-primary/10 text-primary-text' : 'bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground'"
+                        :title="`Sample: ${s.sample}`"
+                        @click="updateMeasure(idx, { json_path: s.path })"
+                      >
+                        {{ s.path }}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </template>
+            <div
+              v-else
+              class="space-y-3"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <Label>Columns ({{ rowTableItems.length }})</Label>
+                  <span
+                    v-if="rowTableItems.length > 1"
+                    class="text-[11px] text-muted-foreground"
+                  >
+                    Drag or use ↑ ↓
+                  </span>
+                </div>
+                <div
+                  v-if="columns.length || rowTableItems.length"
+                  class="flex items-center gap-1"
+                >
+                  <Button
+                    v-if="columns.length"
+                    size="sm"
+                    variant="ghost"
+                    class="h-6 px-1.5 text-xs"
+                    @click="selectAllRowColumns"
+                  >
+                    Select all
+                  </Button>
+                  <Button
+                    v-if="rowTableItems.length"
+                    size="sm"
+                    variant="ghost"
+                    class="h-6 px-1.5 text-xs"
+                    @click="clearRowColumns"
+                  >
+                    Clear
+                  </Button>
+                </div>
+              </div>
+
+              <!-- Unified ordered list of regular and extracted JSON columns -->
+              <div
+                v-if="rowTableItems.length"
+                class="space-y-1 rounded-md border bg-muted/20 p-2"
+              >
+                <div
+                  v-for="(item, ci) in rowTableItems"
+                  :key="item.kind === 'regular' ? `r-${item.column}` : `j-${item.spec.column}-${item.spec.path}-${ci}`"
+                  :draggable="editingRowIndex !== ci"
+                  class="rounded border bg-background px-2 py-1.5 text-xs transition-colors"
+                  :class="[
+                    dragColIndex === ci ? 'opacity-50' : '',
+                    dragOverColIndex === ci ? 'border-primary ring-1 ring-primary/40' : 'border-transparent',
+                  ]"
+                  @dragstart="onColDragStart(ci, $event)"
+                  @dragover.prevent="onColDragOver(ci)"
+                  @dragleave="dragOverColIndex === ci && (dragOverColIndex = null)"
+                  @drop.prevent="onColDrop(ci)"
+                  @dragend="onColDragEnd"
+                >
+                  <!-- Inline JSON column editor -->
+                  <div
+                    v-if="item.kind === 'json' && editingRowIndex === ci"
+                    class="space-y-1.5"
+                  >
+                    <div class="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      <Input
+                        v-model="editJsonPath"
+                        placeholder="JSON path"
+                        class="h-7 font-mono text-xs"
+                        @keydown.enter.prevent="saveEditRowItem(ci)"
+                        @keydown.esc.prevent="cancelEditRowItem"
+                      />
+                      <Input
+                        v-model="editJsonLabel"
+                        placeholder="Label (optional)"
+                        class="h-7 text-xs"
+                        @keydown.enter.prevent="saveEditRowItem(ci)"
+                        @keydown.esc.prevent="cancelEditRowItem"
+                      />
+                    </div>
+                    <div class="flex items-center justify-end gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        class="h-6 px-2 text-xs"
+                        @click="cancelEditRowItem"
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        size="sm"
+                        class="h-6 px-2 text-xs"
+                        :disabled="!editJsonPath.trim()"
+                        @click="saveEditRowItem(ci)"
+                      >
+                        Save
+                      </Button>
+                    </div>
+                  </div>
+
+                  <!-- Normal column row -->
+                  <div
+                    v-else
+                    class="flex items-center justify-between gap-1.5"
+                  >
+                    <GripVertical
+                      class="size-3.5 shrink-0 cursor-grab text-muted-foreground/70 active:cursor-grabbing"
+                      aria-hidden="true"
+                    />
+                    <div class="min-w-0 flex-1 truncate">
+                      <template v-if="item.kind === 'regular'">
+                        <span class="font-medium">{{ columnLabel(item.column) }}</span>
+                      </template>
+                      <template v-else>
+                        <span class="mr-1.5 inline-flex items-center rounded bg-muted px-1 py-0.5 font-mono text-[10px] font-medium text-muted-foreground">JSON</span>
+                        <span class="font-medium">{{ item.spec.label || `${columnLabel(item.spec.column)} ->> '${item.spec.path}'` }}</span>
+                        <span
+                          v-if="item.spec.label"
+                          class="ml-1.5 font-mono text-[11px] text-muted-foreground"
+                        >
+                          {{ columnLabel(item.spec.column) }} -&gt;&gt; '{{ item.spec.path }}'
+                        </span>
+                      </template>
+                    </div>
+                    <div class="flex shrink-0 items-center gap-0.5">
+                      <Button
+                        v-if="item.kind === 'json'"
+                        size="icon"
+                        variant="ghost"
+                        class="size-6"
+                        aria-label="Edit JSON column"
+                        title="Edit path or label"
+                        @click="startEditRowItem(ci)"
+                      >
+                        <Pencil class="size-3" />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        class="size-6"
+                        :disabled="ci === 0"
+                        aria-label="Move column up"
+                        @click="moveRowItem(ci, -1)"
+                      >
+                        <ArrowUp class="size-3" />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        class="size-6"
+                        :disabled="ci === rowTableItems.length - 1"
+                        aria-label="Move column down"
+                        @click="moveRowItem(ci, 1)"
+                      >
+                        <ArrowDown class="size-3" />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        class="size-6 text-destructive"
+                        aria-label="Remove column"
+                        @click="removeRowItem(ci)"
+                      >
+                        <Trash2 class="size-3" />
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div
+                v-else
+                class="rounded-md border border-dashed px-3 py-3 text-center text-xs text-muted-foreground"
+              >
+                No columns selected — click any column chip below or add a JSON column.
+              </div>
+
+              <!-- Quick-add toggle chips for loaded schema -->
+              <div
+                v-if="columns.length"
+                class="flex flex-wrap gap-1.5"
+              >
+                <Button
+                  v-for="col in columns"
+                  :key="col.id"
+                  size="sm"
+                  class="h-7 gap-1 px-2 text-xs"
+                  :variant="draft.query.columns.includes(col.id) ? 'default' : 'outline'"
+                  @click="toggleRowColumn(col.id)"
+                >
+                  <Braces
+                    v-if="col.kind === 'json'"
+                    class="size-3 opacity-75"
+                  />
+                  {{ col.name }}
+                </Button>
+              </div>
+
+              <!-- Add column by name fallback (always handy for DB sources) -->
+              <div class="flex items-center gap-2">
+                <Input
+                  v-model="manualColumnName"
+                  placeholder="Add column by name"
+                  class="h-8 min-w-0 flex-1 text-xs"
+                  @keydown.enter.prevent="addManualRowColumn"
+                />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  class="h-8 shrink-0 gap-1 px-2 text-xs"
+                  :disabled="!manualColumnName.trim()"
+                  @click="addManualRowColumn"
+                >
+                  <Plus class="size-3.5" /> Add
+                </Button>
+              </div>
+
+              <!-- Extract scalar values from JSON columns -->
+              <div class="space-y-2.5 rounded-md border bg-muted/15 p-3">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-1.5 text-xs font-medium">
+                    <Braces class="size-3.5 text-muted-foreground" />
+                    Add JSON column
+                  </div>
+                  <code class="text-[11px] text-muted-foreground">-&gt;&gt;</code>
+                </div>
+
+                <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div class="space-y-1">
+                    <Label class="text-[11px] text-muted-foreground">Source column</Label>
+                    <SimpleSelect
+                      v-if="jsonSourceOptions.length"
+                      :model-value="activeJsonColumn"
+                      :options="jsonSourceOptions"
+                      placeholder="Select JSON column"
+                      @update:model-value="newJsonColumn = $event ?? ''"
+                    />
+                    <Input
+                      v-else
+                      v-model="newJsonColumn"
+                      placeholder="JSON column name"
+                      class="h-8 text-xs"
+                    />
+                  </div>
+                  <div class="space-y-1">
+                    <Label class="text-[11px] text-muted-foreground">Column label (optional)</Label>
+                    <Input
+                      v-model="newJsonLabel"
+                      placeholder="e.g. Customer"
+                      class="h-8 text-xs"
+                      @keydown.enter.prevent="addJsonColumn()"
+                    />
+                  </div>
+                </div>
+
+                <div class="space-y-1">
+                  <Label class="text-[11px] text-muted-foreground">JSON path</Label>
+                  <Input
+                    v-model="newJsonPath"
+                    placeholder="customer.name, items[0].price, ->'a'->>'b', {a,b}"
+                    class="h-8 w-full font-mono text-xs"
+                    @keydown.enter.prevent="addJsonColumn()"
+                  />
+                </div>
+
+                <!-- One-click discovered path chips from sample rows -->
+                <div
+                  v-if="suggestedJsonPaths(activeJsonColumn).length"
+                  class="space-y-1"
+                >
+                  <p class="text-[11px] text-muted-foreground">
+                    Detected fields (click to add):
+                  </p>
+                  <div class="flex flex-wrap gap-1">
+                    <button
+                      v-for="s in suggestedJsonPaths(activeJsonColumn)"
+                      :key="s.path"
+                      type="button"
+                      class="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[11px] transition-colors"
+                      :class="isJsonPathAdded(activeJsonColumn, s.path)
+                        ? 'border-primary/40 bg-primary/10 text-primary-text'
+                        : 'bg-background text-foreground hover:border-primary hover:bg-accent'"
+                      :title="`Sample: ${s.sample}`"
+                      @click="addJsonColumn(s.path)"
+                    >
+                      <Check
+                        v-if="isJsonPathAdded(activeJsonColumn, s.path)"
+                        class="size-3"
+                      />
+                      <Plus
+                        v-else
+                        class="size-3 opacity-60"
+                      />
+                      {{ s.path }}
+                    </button>
+                  </div>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <p class="text-[11px] text-muted-foreground">
+                    Drag rows above or use ↑ / ↓ to reorder.
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    class="h-8 shrink-0 gap-1 px-3 text-xs"
+                    :disabled="!activeJsonColumn || !newJsonPath.trim()"
+                    @click="addJsonColumn()"
+                  >
+                    <Plus class="size-3.5" /> Add JSON column
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 pt-1">
+              <div class="space-y-1">
+                <Label class="text-xs">Sort by</Label>
+                <SimpleSelect
+                  :model-value="draft.query.sort[0]?.field ?? ''"
+                  :options="sortFieldOptions"
+                  @update:model-value="setSort($event)"
+                />
+              </div>
+              <div
+                v-if="draft.query.sort[0]"
+                class="space-y-1"
+              >
+                <Label class="text-xs">Direction</Label>
+                <SimpleSelect
+                  :model-value="draft.query.sort[0].direction"
+                  :options="[{ value: 'desc', label: 'Descending' }, { value: 'asc', label: 'Ascending' }]"
+                  @update:model-value="setSort(draft.query.sort[0]?.field, ($event as SortDirection) || 'desc')"
+                />
+              </div>
+            </div>
+          </section>
+
+          <!-- Filters -->
+          <section class="space-y-2 border-t pt-4">
+            <FilterBuilder
+              v-model="filterModel"
+              title="Filters"
+              :fields="allColumnOptions"
+              :operators="filterOperators"
+              :limits="{ conditions: 64, groups: 16, depth: 4 }"
+              empty-text="No filters applied."
+            >
+              <template #operands="{ condition, label, update }">
+                <div
+                  v-if="condition.operator === 'range'"
+                  class="grid grid-cols-2 gap-2"
+                >
+                  <Input
+                    :type="operandInputType(condition.field)"
+                    :aria-label="`${label} minimum`"
+                    :model-value="rangeOperand(condition.operands, 'value')"
+                    placeholder="From"
+                    @update:model-value="update(updateRangeOperand(condition.operands, 'value', String($event)))"
+                  />
+                  <Input
+                    :type="operandInputType(condition.field)"
+                    :aria-label="`${label} maximum`"
+                    :model-value="rangeOperand(condition.operands, 'upper')"
+                    placeholder="To"
+                    @update:model-value="update(updateRangeOperand(condition.operands, 'upper', String($event)))"
+                  />
+                </div>
+                <Input
+                  v-else-if="operandNeedsInput(condition.operator)"
+                  :type="operandInputType(condition.field)"
+                  :aria-label="`${label} value`"
+                  :model-value="typeof condition.operands === 'string' || typeof condition.operands === 'number' ? String(condition.operands) : ''"
+                  placeholder="Literal value"
+                  @update:model-value="update(String($event))"
+                />
+              </template>
+            </FilterBuilder>
+          </section>
+
+          <!-- Time column -->
+          <section class="space-y-2 border-t pt-4">
+            <h3 class="text-sm font-medium">
+              Time column
+            </h3>
+            <SimpleSelect
+              v-if="temporalColumns.length"
+              :model-value="draft.query.time_column ?? ''"
+              :options="timeColumnOptions"
+              @update:model-value="draft.query.time_column = $event || undefined"
+            />
+            <Input
+              v-else
+              v-model="draft.query.time_column"
+              placeholder="Column name (empty for unfiltered)"
+            />
+          </section>
+
+          <!-- Display -->
+          <section class="space-y-2 border-t pt-4">
+            <h3 class="text-sm font-medium">
+              Display
+            </h3>
+            <div class="space-y-1">
+              <Label>Title</Label>
+              <Input v-model="draft.title" />
+            </div>
+            <div class="space-y-1">
+              <Label>Description</Label>
+              <Textarea
+                v-model="draft.description"
+                rows="2"
+              />
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div class="space-y-1">
+                <Label>X-axis label</Label>
+                <Input v-model="draft.display.x_axis_label" />
+              </div>
+              <div class="space-y-1">
+                <Label>Y-axis label</Label>
+                <Input v-model="draft.display.y_axis_label" />
+              </div>
+              <div class="space-y-1">
+                <Label>Unit</Label>
+                <Input
+                  v-model="draft.display.unit"
+                  placeholder="e.g. EUR, ms"
+                />
+              </div>
+              <div class="space-y-1">
+                <Label>Decimals</Label>
+                <Input
+                  v-model.number="draft.display.decimals"
+                  type="number"
+                  min="0"
+                  max="10"
+                />
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div class="space-y-1">
+                <Label>Width (columns)</Label>
+                <SimpleSelect
+                  :model-value="String(draft.width)"
+                  :options="WIDTH_OPTIONS.map((w) => ({ value: String(w), label: `${w} / 12` }))"
+                  @update:model-value="draft.width = (Number($event) || 6) as PanelWidth"
+                />
+              </div>
+              <div class="space-y-1">
+                <Label>Height preset</Label>
+                <SimpleSelect
+                  :model-value="draft.height"
+                  :options="HEIGHT_OPTIONS.map((h) => ({ value: h.value, label: `${h.label} (${h.px}px)` }))"
+                  @update:model-value="setHeightPreset(($event || 'medium') as PanelHeight)"
+                />
+              </div>
+            </div>
+            <div class="space-y-1">
+              <Label>Custom height (px, optional)</Label>
+              <Input
+                type="number"
+                :min="MIN_PANEL_HEIGHT_PX"
+                :max="MAX_PANEL_HEIGHT_PX"
+                :model-value="draft.height_px ?? ''"
+                placeholder="Use preset height"
+                @update:model-value="setCustomHeightPx($event)"
+              />
+            </div>
+            <label class="flex items-center gap-2 text-xs">
+              <input
+                v-model="draft.display.show_legend"
+                type="checkbox"
+              > Show legend
+            </label>
+          </section>
+        </div>
+
+        <!-- Live preview -->
+        <div class="flex min-h-0 min-w-0 flex-col bg-muted/20 p-5 lg:col-span-7">
+          <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div class="min-w-0">
+              <h3 class="truncate text-sm font-semibold">
+                {{ draft.title || 'Untitled panel' }}
+              </h3>
+              <p
+                v-if="draft.description"
+                class="truncate text-xs text-muted-foreground"
+              >
+                {{ draft.description }}
+              </p>
+            </div>
+            <div class="flex items-center gap-2">
+              <span
+                v-if="previewResult"
+                class="text-xs text-muted-foreground tabular-nums"
+              >
+                {{ previewResult.rows.length }} row{{ previewResult.rows.length === 1 ? '' : 's' }}
+                <template v-if="previewResult.bucket"> · {{ previewResult.bucket }}</template>
+                · {{ previewResult.time_zone }}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                class="h-7 gap-1 px-2 text-xs"
+                :disabled="previewLoading"
+                @click="runPreview"
+              >
+                <RefreshCw
+                  class="size-3.5"
+                  :class="previewLoading ? 'animate-spin' : ''"
+                />
+                Preview
+              </Button>
+            </div>
+          </div>
+
+          <div class="min-h-80 flex-1 overflow-hidden rounded-lg border bg-card p-3">
+            <div
+              v-if="previewError"
+              class="flex h-full items-center justify-center px-4 text-center text-sm text-destructive"
+            >
+              {{ previewError }}
+            </div>
+            <div
+              v-else-if="!previewResult && previewLoading"
+              class="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"
+            >
+              <Loader2 class="size-4 animate-spin" /> Loading preview…
+            </div>
+            <div
+              v-else-if="!previewResult || !previewResult.rows.length"
+              class="flex h-full items-center justify-center text-sm text-muted-foreground"
+            >
+              No data for this query and time range.
+            </div>
+            <DashboardTable
+              v-else-if="draft.chart.kind === 'table'"
+              :panel="draft"
+              :result="previewResult"
+              show-export
+            />
+            <DashboardChart
+              v-else
+              :panel="draft"
+              :result="previewResult"
+            />
+          </div>
+          <p
+            v-if="previewResult?.notice"
+            class="mt-2 text-xs text-muted-foreground"
+          >
+            {{ previewResult.notice }}
+          </p>
+        </div>
+      </div>
+
+      <DialogFooter class="shrink-0 border-t px-6 py-3">
+        <Button
+          variant="outline"
+          @click="emit('update:open', false)"
+        >
+          Cancel
+        </Button>
+        <Button @click="submit">
+          Apply panel
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
+</template>
