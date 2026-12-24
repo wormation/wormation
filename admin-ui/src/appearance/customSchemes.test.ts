@@ -1,10 +1,10 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { create } from '@bufbuild/protobuf'
 import { expect, it } from 'vitest'
-import { ColorSchemeMode, CustomColorSchemeSchema } from '@/gen/wormation/v1/system_pb'
+import { ColorSchemeMode, CustomColorSchemeSchema, CustomColorSchemeTokensSchema } from '@/gen/wormation/v1/system_pb'
 import { buildCustomSchemesCss, customSchemeDomId, exportSchemeJson, normalizeTokens, parseSchemeJson, tokenStyles } from './customSchemes'
 import { parsePreferences, resolveAppearance } from './preferences'
-import { contrastRatio, presets, suggestContrastingForeground } from './presets'
+import { contrastRatio, evaluateSchemeContrast, presets, suggestContrastingForeground } from './presets'
 import { catalog, darkSchemes, lightSchemes, platformSchemes } from './schemes'
 
 const id = 'bf97f839-9301-401a-8d66-e8791a986da0'
@@ -58,4 +58,18 @@ it('round trips a portable palette and computes WCAG contrast', () => {
   expect(() => parseSchemeJson('{')).toThrow()
   expect(contrastRatio('#000000', '#ffffff')).toBe(21)
   expect(suggestContrastingForeground('#fafafa')).toBe('#000000')
+})
+
+it('checks text on the header bar and falls back to the page background', () => {
+  const tokens = presets['default-light']
+  if (!tokens) throw new Error('Missing palette')
+  const ratios = (appHeader?: string) => Object.fromEntries(
+    evaluateSchemeContrast(create(CustomColorSchemeTokensSchema, { ...tokens, appHeader })).map(({ label, ratio }) => [label, ratio]),
+  )
+  const plain = ratios()
+  expect(plain['Text / Header bar']).toBe(plain['Text / Background'])
+  expect(plain['Muted / Header bar']).toBe(plain['Muted / Background'])
+  const custom = ratios(tokens.foreground)
+  expect(custom['Text / Header bar']).toBe(1)
+  expect(custom['Muted / Header bar']).toBe(contrastRatio(tokens.mutedForeground, tokens.foreground))
 })

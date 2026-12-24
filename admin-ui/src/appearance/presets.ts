@@ -132,11 +132,14 @@ export function evaluateSchemeContrast(t: CustomColorSchemeTokens) {
     const ratio = contrastRatio(fg, bg)
     return { label, ratio, pass: ratio >= target }
   }
+  const header = t.appHeader ?? t.background
   return [
     pair('Text / Background', t.foreground, t.background),
     pair('Text / Card', t.foreground, t.card),
     pair('Muted / Background', t.mutedForeground, t.background),
     pair('Muted / Muted surface', t.mutedForeground, t.muted),
+    pair('Text / Header bar', t.foreground, header),
+    pair('Muted / Header bar', t.mutedForeground, header),
     pair('Text / Primary', t.primaryForeground, t.primary),
     pair('Link / Background', t.primaryText ?? t.primary, t.background),
     pair('Link / Card', t.primaryText ?? t.primary, t.card),

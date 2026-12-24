@@ -30,6 +30,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   label when there is room. The header keeps its height. In windows narrower than
   1280 px the links move into the menu; before, this happened below 1024 px.
   **Help** in the header is now an icon.
+- The color scheme editor also checks the contrast of text on the **Header bar**.
 
 ### Fixed
 

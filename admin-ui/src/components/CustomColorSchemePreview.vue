@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { History, Workflow } from '@lucide/vue'
 import { tokenStyles, type SchemePreview } from '@/appearance/customSchemes'
 import { evaluateSchemeContrast } from '@/appearance/presets'
 import { Button } from '@/components/ui/button'
@@ -13,10 +14,27 @@ defineProps<SchemePreview>()
     class="overflow-hidden rounded-lg border bg-background text-foreground"
   >
     <div
-      class="flex gap-5 border-b px-4"
+      class="flex items-center gap-3 border-b px-4 text-sm font-medium"
       style="background:var(--app-header)"
     >
-      <strong class="border-b-2 border-primary py-3">Flows</strong><span class="py-3">Executions</span>
+      <span class="flex items-center gap-1.5 border-b-2 border-primary-text py-3">
+        <Workflow
+          class="size-[15px]"
+          aria-hidden="true"
+        />
+        Flows
+      </span>
+      <span
+        aria-hidden="true"
+        class="h-4 w-px bg-muted-foreground/35"
+      />
+      <span class="flex items-center gap-1.5 py-3 text-muted-foreground">
+        <History
+          class="size-[15px]"
+          aria-hidden="true"
+        />
+        Executions
+      </span>
     </div>
     <div class="m-4 grid gap-3 rounded-md border bg-card p-4">
       <div>
