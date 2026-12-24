@@ -56,6 +56,8 @@ Parent traversal and symlinks outside the project are rejected.
 . Edit the code, rebuild and execute the same flow. Check the rebuild toast and the run's node panel for the SHA-256.
 The editor refreshes automatically. A running invocation keeps its build.
 If validation fails, the last good build stays active. Check *Linked directories* and use *Reload now* to force validation.
+The button shows *Reloading…* during validation. The directory then shows the new build digest, confirms that the digest is unchanged, or displays the error.
+If *Compiling* appears, the component is still compiling in the background.
 
 From another shell with the same environment, use
 `just server plugin link "$(cd ../plugin-adobe-commerce && pwd -P)" --tenant default` to link a project,

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { errorMessage, pluginClient } from '@/api/client'
-import type { LookupPluginChoicesResponse } from '@/gen/wormation/v1/plugin_pb'
+import type { LookupPluginChoicesResponse, PluginChoice } from '@/gen/wormation/v1/plugin_pb'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { parameterExpression, type Config, type Field } from '../schema'
@@ -11,7 +11,7 @@ const props = defineProps<{
   kind: string
   field: Field
   config: Config
-  parentVisible: boolean
+  visibleFields: Field[]
   revision: number
 }>()
 const emit = defineEmits<{ pick: [value: string] }>()
@@ -20,19 +20,34 @@ type State = { status: 'closed' | 'loading' }
   | { status: 'ready'; page: LookupPluginChoicesResponse }
 const state = ref<State>({ status: 'closed' })
 const review = ref(false)
+const selected = ref<Pick<PluginChoice, 'label' | 'value'>>()
 const search = ref('')
 const credential = computed(() => typeof props.config.credential === 'string' ? props.config.credential : '')
-const parent = computed(() => {
-  const key = props.field.lookupParent
-  if (!props.parentVisible || !key || parameterExpression(props.config, key) !== undefined) return ''
-  const value = props.config[key]
-  return typeof value === 'string' && !value.includes('{{') ? value : ''
+const parents = computed(() => {
+  const legacy = props.field.lookupParent
+  const declarations = props.field.lookup === 'declared' ? props.field.lookupParents ?? []
+    : legacy ? [{ name: legacy, label: legacy, optional: false }] : []
+  const values: Record<string, string> = {}
+  for (const { name, label, optional } of declarations) {
+    const field = props.visibleFields.find(f => f.name === name)
+    if (!field && optional) continue
+    const value = props.config[name] ?? field?.default
+    if (parameterExpression(props.config, name) !== undefined
+      || (typeof value === 'string' && (value.includes('{{') || ['.', '..'].includes(value.trim())))) {
+      return { values, reason: `Enter a literal value for ${label} first.` }
+    }
+    if (!field || typeof value !== 'string' || !value.trim()) {
+      if (optional) continue
+      return { values, reason: `Choose ${field?.label ?? label} first.` }
+    }
+    values[name] = value
+  }
+  return { values, reason: '' }
 })
 const reason = computed(() => {
   if (!props.flowId) return 'Save this flow before looking up values.'
   if (!credential.value) return 'Select a saved connection or enter a value manually.'
-  if (!props.parentVisible) return 'The parent field is hidden. Enter a value manually or change the input mode.'
-  if (props.field.lookupParent && !parent.value) return `Enter a literal ${props.field.lookupParent} to look up choices.`
+  if (parents.value.reason) return parents.value.reason
   if (parameterExpression(props.config, props.field.name) !== undefined) return 'Switch to a fixed value to choose from the service.'
   return ''
 })
@@ -48,11 +63,15 @@ function close() {
   search.value = ''
 }
 onBeforeUnmount(cancel)
-watch([credential, parent, reason, () => props.revision, () => props.flowId, () => props.kind], () => {
+watch([credential, () => JSON.stringify(parents.value), reason, () => props.revision, () => props.flowId, () => props.kind], () => {
   close()
+  selected.value = undefined
   review.value = !!props.config[props.field.name]
 }, { flush: 'sync' })
-watch(() => props.config[props.field.name], () => { review.value = false })
+watch(() => props.config[props.field.name], value => {
+  if (selected.value?.value !== value) selected.value = undefined
+  review.value = false
+})
 
 async function load(continuation = '') {
   cancel()
@@ -63,7 +82,7 @@ async function load(continuation = '') {
   try {
     const page = await pluginClient.lookupPluginChoices({
       flowId: props.flowId, kind: props.kind, field: props.field.name, credentialId: credential.value,
-      parents: props.field.lookupParent ? { [props.field.lookupParent]: parent.value } : {},
+      parents: parents.value.values,
       search: search.value, continuation,
     }, { signal: request.signal })
     if (!request.signal.aborted) state.value = { status: 'ready', page }
@@ -77,8 +96,9 @@ function filter(text: string | number) {
   state.value = { status: 'loading' }
   timer = setTimeout(() => { void load() }, 350)
 }
-function pick(value: string) {
+function pick({ label, value }: PluginChoice) {
   close()
+  selected.value = { label, value }
   review.value = false
   emit('pick', value)
 }
@@ -89,6 +109,13 @@ function pick(value: string) {
     class="grid gap-1 text-xs"
     @keydown.esc.stop="close"
   >
+    <p
+      v-if="selected && selected.label !== selected.value"
+      class="break-all"
+      role="status"
+    >
+      {{ selected.label }}
+    </p>
     <p
       v-if="review"
       role="status"
@@ -150,6 +177,8 @@ function pick(value: string) {
       <template v-else-if="state.status === 'ready'">
         <p role="status">
           {{ state.page.choices.length }} choices on this page
+          <span v-if="state.page.skipped"> · {{ state.page.skipped }} skipped</span>
+          <span v-if="state.page.truncated"> · More matches. Narrow your search.</span>
         </p>
         <div class="grid max-h-52 overflow-auto">
           <button
@@ -157,9 +186,13 @@ function pick(value: string) {
             :key="index"
             type="button"
             class="rounded p-2 text-left break-all hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
-            @click="pick(choice.value)"
+            @click="pick(choice)"
           >
             {{ choice.label }}
+            <span
+              v-if="choice.detail"
+              class="text-muted-foreground"
+            > · {{ choice.detail }}</span>
             <span
               v-if="choice.label !== choice.value"
               class="text-muted-foreground"

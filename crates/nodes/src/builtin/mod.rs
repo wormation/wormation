@@ -72,6 +72,8 @@ pub fn register(registry: &mut Registry, options: &BuiltinOptions) {
     registry.register(Arc::new(subflow::Group));
     registry.register(Arc::new(subflow::CallPackage));
     registry.register(Arc::new(basic::NoOp));
+    registry.register(Arc::new(basic::Link::Out));
+    registry.register(Arc::new(basic::Link::In));
     registry.register(Arc::new(basic::Note));
     registry.register(Arc::new(basic::Log { legacy: true }));
     registry

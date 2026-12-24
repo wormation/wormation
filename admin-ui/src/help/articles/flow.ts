@@ -262,6 +262,27 @@ export default {
       ],
     },
     {
+      title: 'Replace a long connection',
+      id: 'link-nodes',
+      steps: [
+        'Select the connection and choose Convert to link. A Link Out appears after the source and a Link In before the destination. Both belong to the same flow.',
+        'Double-click either end. Destinations or Sources lists the other ends. Choose Go to node to move to one of them.',
+        'Choose Choose destinations… or Choose sources… to change the other ends. Search by name or ID, tick one or more and choose Apply. Create Link In or Create Link Out adds a new one.',
+        'Links are hidden until you select one of their ends. A Link In receives the items of all its Link Outs as one list, in the order of the connections.',
+        'If an end shows a warning triangle, connect it to at least one other end. Autosave waits until then.',
+      ],
+    },
+    {
+      title: 'Change a node ID',
+      id: 'node-id',
+      steps: [
+        "Double-click a node. Display name changes its label. Node ID is the name that expressions use, as in {{ $('http1').item.id }}.",
+        'Choose Change… beside Node ID and enter a new ID. Start with a letter and use letters, digits, _ and -.',
+        'Review the fields that will change. Update the fields under Check these yourself by hand. They may use the old ID and stay as they are.',
+        'Read the notes under When you publish. Stored data such as Remove Duplicates keys and AI memory stays with the old ID. Choose Change ID. Undo restores the old ID and its references.',
+      ],
+    },
+    {
       title: 'Configure a node',
       id: 'configure',
       steps: [

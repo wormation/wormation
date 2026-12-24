@@ -225,6 +225,7 @@ impl Policy {
                     | "signed-response"
                     | wormation_triggers::callback::REQUIREMENT
             ) || op.starts_with("lookup:")
+                || op.starts_with("choices:")
                 || FORGES.iter().any(|f| f.operation == *op)
         })
     }

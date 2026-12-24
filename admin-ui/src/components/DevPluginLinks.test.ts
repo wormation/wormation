@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { pluginClient } from '@/api/client'
 import {
   DevPluginSchema, LinkDevPluginResponseSchema, ListDevPluginsResponseSchema,
-  ListProtectedBindingsResponseSchema,
+  ListProtectedBindingsResponseSchema, ReloadDevPluginResponseSchema,
 } from '@/gen/wormation/v1/plugin_pb'
 import { NodeTypeSchema } from '@/gen/wormation/v1/flow_pb'
 import { useFlowStore } from '@/stores/flows'
@@ -30,8 +30,84 @@ beforeEach(() => {
   setActivePinia(createPinia())
 })
 afterEach(() => {
+  vi.useRealTimers()
   vi.resetAllMocks()
   document.body.innerHTML = ''
+})
+
+it('shows progress only on the requested directory and confirms an unchanged digest across polls', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const digest = 'a'.repeat(64)
+  vi.mocked(pluginClient.listDevPlugins).mockResolvedValue(create(ListDevPluginsResponseSchema, {
+    links: [{ package: 'first', digest }, { package: 'second', digest }],
+  }))
+  vi.mocked(pluginClient.reloadDevPlugin).mockImplementationOnce(async () => {
+    await new Promise(resolve => setTimeout(resolve, 200))
+    return create(ReloadDevPluginResponseSchema, { digest })
+  })
+  const wrapper = mount(DevPluginLinks, { props: { manage: true }, attachTo: document.body })
+  await flushPromises()
+  const first = wrapper.get('article:first-of-type')
+  const second = wrapper.get('article:last-of-type')
+  const reload = first.get('button')
+  await reload.trigger('click')
+  expect(pluginClient.reloadDevPlugin).toHaveBeenCalledWith({ package: 'first' })
+  expect(reload.text()).toBe('Reloading…')
+  expect(reload.attributes('disabled')).toBeDefined()
+  expect(second.get('button').text()).toBe('Reload now')
+  await vi.advanceTimersByTimeAsync(200)
+  expect(reload.text()).toBe('Reload now')
+  expect(reload.attributes('disabled')).toBeUndefined()
+  await vi.advanceTimersByTimeAsync(1500)
+  expect(first.get('[role="status"]').text()).toContain('Build digest unchanged')
+  expect(second.find('[role="status"]').exists()).toBe(false)
+  await vi.advanceTimersByTimeAsync(4500)
+  expect(first.find('[role="status"]').exists()).toBe(false)
+  wrapper.unmount()
+})
+
+it('shows reload failures on the directory and replaces them with the new digest on retry', async () => {
+  vi.mocked(pluginClient.listDevPlugins).mockResolvedValue(create(ListDevPluginsResponseSchema, {
+    links: [{ package: 'example', digest: 'a'.repeat(64) }],
+  }))
+  vi.mocked(pluginClient.reloadDevPlugin)
+    .mockRejectedValueOnce(new Error('Invalid manifest'))
+    .mockResolvedValueOnce(create(ReloadDevPluginResponseSchema, { digest: 'b'.repeat(64) }))
+  const wrapper = mount(DevPluginLinks, { props: { manage: true }, attachTo: document.body })
+  await flushPromises()
+  button('Reload now').click()
+  await flushPromises()
+  expect(wrapper.get('article [role="alert"]').text()).toBe('Reload failed: Invalid manifest')
+  expect(wrapper.find('[role="status"]').exists()).toBe(false)
+  button('Reload now').click()
+  await flushPromises()
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  expect(wrapper.get('article [role="status"]').text()).toContain('Reloaded build bbbbbbbbbbbb.')
+  wrapper.unmount()
+})
+
+it('shows validation details once and clears the failure after an automatic rebuild', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const link = { package: 'example', lastBuiltAt: '2026-01-01T10:00:00Z' }
+  vi.mocked(pluginClient.listDevPlugins)
+    .mockResolvedValueOnce(create(ListDevPluginsResponseSchema, { links: [link] }))
+    .mockResolvedValueOnce(create(ListDevPluginsResponseSchema, {
+      links: [{ ...link, lastError: 'Invalid manifest', failedDigest: 'a'.repeat(64) }],
+    }))
+    .mockResolvedValue(create(ListDevPluginsResponseSchema, {
+      links: [{ ...link, lastBuiltAt: '2026-01-01T10:01:00Z' }],
+    }))
+  vi.mocked(pluginClient.reloadDevPlugin).mockRejectedValueOnce(new Error('Invalid manifest'))
+  const wrapper = mount(DevPluginLinks, { props: { manage: true }, attachTo: document.body })
+  await flushPromises()
+  button('Reload now').click()
+  await flushPromises()
+  expect(wrapper.text().match(/Invalid manifest/g)).toHaveLength(1)
+  expect(wrapper.get('[role="alert"]').text()).toBe('Reload failed.')
+  await vi.advanceTimersByTimeAsync(1500)
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('Invalid manifest')
+  wrapper.unmount()
 })
 
 it('links a project directly', async () => {

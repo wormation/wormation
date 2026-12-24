@@ -23,6 +23,7 @@ pub enum Admission {
     Queued(Uuid),
     Denied,
     Throttled,
+    Upgrade,
 }
 
 pub async fn begin(pool: &PgPool, caller: Caller, selection: Selection<'_>) -> Result<Admission> {
@@ -56,9 +57,9 @@ pub async fn begin(pool: &PgPool, caller: Caller, selection: Selection<'_>) -> R
         "INSERT INTO credential_jobs
          (id,tenant_id,kind,status,credential_id,credential_version,expires_at,
           choice_user,choice_token,choice_flow,choice_installation,choice_digest,choice_kind,
-          choice_operation,choice_parents,choice_search,choice_page)
+          choice_operation,choice_parents,choice_search,choice_page,choice_revision,choice_cursor)
          SELECT $1,$2,'plugin_choices','queued',c.id,c.updated_at,now()+interval '2 minutes',
-          $3,$4,$5,v.installation,v.digest,$6,op,$9,$10,coalesce(prev.choice_page+1,1)
+          $3,$4,$5,v.installation,v.digest,$6,op,$9,$10,coalesce(prev.choice_page+1,1),v.revision,prev.choice_next_cursor
          FROM plugin_access v
          JOIN credentials c ON c.tenant_id=v.tenant_id AND c.id=$7
          CROSS JOIN LATERAL jsonb_array_elements_text(v.operation_requests->$6::text) op
@@ -67,11 +68,13 @@ pub async fn begin(pool: &PgPool, caller: Caller, selection: Selection<'_>) -> R
            AND prev.choice_user=$3 AND prev.choice_token IS NOT DISTINCT FROM $4
            AND prev.choice_flow=$5 AND prev.choice_installation=v.installation AND prev.choice_digest=v.digest
            AND prev.choice_kind=$6 AND prev.choice_operation=op AND prev.credential_id=c.id
+           AND prev.choice_revision IS NOT DISTINCT FROM v.revision
            AND prev.credential_version=c.updated_at AND prev.choice_parents=$9 AND prev.choice_search=$10
          WHERE v.tenant_id=$2 AND $6=ANY(v.kinds) AND (starts_with($6,'tenantpkg.') OR v.dev)
-           AND starts_with(op,'lookup:') AND split_part(op,':',3)=$8
+           AND (op='choices:' || $8 OR (starts_with(op,'lookup:') AND split_part(op,':',3)=$8
            AND (($9='{}' AND split_part(op,':',4)='') OR
-                ($9<>'{}' AND $9::jsonb ? split_part(op,':',4)))
+                ($9<>'{}' AND $9::jsonb ? split_part(op,':',4) AND
+                 $9::jsonb - split_part(op,':',4)='{}'))))
            AND ($11 IS NULL OR prev.id IS NOT NULL)",
     ).bind(id).bind(caller.tenant).bind(caller.user).bind(caller.token)
         .bind(selection.flow).bind(selection.kind).bind(selection.credential)
@@ -88,12 +91,25 @@ pub async fn begin(pool: &PgPool, caller: Caller, selection: Selection<'_>) -> R
     {
         return Ok(Admission::Denied);
     }
+    // Keep the insert invisible to workers until the fleet check passes.
+    if sqlx::query_scalar::<_, bool>(
+        "SELECT starts_with(choice_operation,'choices:') FROM credential_jobs WHERE tenant_id=$1 AND id=$2"
+    ).bind(caller.tenant).bind(id).fetch_one(&mut *tx).await?
+        && !crate::workers::supports(&mut *tx, crate::workers::PLUGIN_CHOICES).await?
+    {
+        return Ok(Admission::Upgrade);
+    }
     tx.commit().await?;
     Ok(Admission::Queued(id))
 }
 
 #[derive(sqlx::FromRow)]
 pub struct Work {
+    pub declaration: Option<Value>,
+    pub parents: Value,
+    pub cursor: Option<String>,
+    pub recipe: Option<String>,
+    pub dev: bool,
     pub installation: Uuid,
     pub profile: String,
     pub parent: Option<String>,
@@ -105,7 +121,10 @@ pub async fn work(pool: &PgPool, tenant: Uuid, id: Uuid) -> Result<Option<Work>>
     Ok(sqlx::query_as(
         "SELECT choice_installation AS installation,split_part(choice_operation,':',2) AS profile,
          choice_parents->>split_part(choice_operation,':',4) AS parent,
-         choice_search AS search,choice_page AS page
+         choice_search AS search,choice_page AS page,
+         CASE WHEN starts_with(choice_operation,'choices:') THEN declaration END AS declaration,
+         choice_parents AS parents,
+         choice_cursor AS cursor,recipe,dev
          FROM authorized_plugin_choices WHERE tenant_id=$1 AND id=$2 AND status='running' AND attempts=1",
     ).bind(tenant).bind(id).fetch_optional(pool).await?)
 }
@@ -116,12 +135,13 @@ pub async fn complete(
     id: Uuid,
     page: Value,
     next: Option<Uuid>,
+    cursor: Option<&str>,
 ) -> Result<()> {
     sqlx::query(
-        "UPDATE credential_jobs SET status='succeeded', finished_at=now(), choice_result=$3, choice_next=$4
+        "UPDATE credential_jobs SET status='succeeded', finished_at=now(), choice_result=$3, choice_next=$4,choice_next_cursor=$5
          WHERE tenant_id=$1 AND id=$2 AND status='running' AND attempts=1
            AND EXISTS(SELECT FROM authorized_plugin_choices WHERE tenant_id=$1 AND id=$2)"
-    ).bind(tenant).bind(id).bind(page).bind(next).execute(pool).await?;
+    ).bind(tenant).bind(id).bind(page).bind(next).bind(cursor).execute(pool).await?;
     Ok(())
 }
 

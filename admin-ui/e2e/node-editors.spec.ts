@@ -516,6 +516,45 @@ test('dependent plugin choices in the sidebar and expanded inspector', async ({ 
   await expect(operation).toHaveText('List pull requests')
   await expect(page.locator('#edit-branch')).toHaveValue('feature/b')
   expect(requests).toBe(4)
+  const project = plugin.kinds[1]
+  if (!project) throw new Error('Missing declared choices fixture')
+  const { credential: bearer } = await createClient(CredentialService, transport).createCredential({
+    name: 'Projects', type: 'httpBearer', fields: { origin: 'https://projects.example', token: 'browser-choice' },
+  }, caller)
+  if (!bearer) throw new Error('Missing project account')
+  await page.unroute('**/LookupPluginChoices')
+  await page.context().clearCookies()
+  const projectNode = await open(page, baseURL, project, 'Project fixture', { credential: bearer.id, project: 'abc' })
+  await page.locator('#edit-project').fill('')
+  await expect(page.getByText('Choose Project first.')).toBeVisible()
+  await page.locator('#edit-project').fill('abc')
+  await page.locator('#edit-group').fill('books')
+  const entry = page.getByRole('button', { name: 'Look up Entry' })
+  await entry.press('Enter')
+  await expect(page.getByRole('alert').filter({ hasText: 'lookup approval' })).toBeVisible()
+  await page.getByRole('button', { name: 'Expand node details' }).press('Enter')
+  await page.route('**/LookupPluginChoices', async route => {
+    const response = create(LookupPluginChoicesResponseSchema, {
+      choices: [{ value: '42', label: '<b>Notes</b>', detail: 'en' }], truncated: true, skipped: 2,
+    })
+    await grpcSuccess(route, toBinary(LookupPluginChoicesResponseSchema, response))
+  })
+  await page.getByRole('button', { name: 'Refresh', exact: true }).press('Enter')
+  await expect(page.getByText(/2 skipped/)).toBeVisible()
+  await expect(page.getByText(/Narrow your search/)).toBeVisible()
+  await page.getByRole('button', { name: '<b>Notes</b> · en · 42' }).press('Enter')
+  await expect(page.locator('#edit-entry')).toHaveValue('42')
+  await expect(page.getByText('<b>Notes</b>', { exact: true })).toBeVisible()
+  await page.locator('#edit-group').fill('articles')
+  await expect(page.getByText('Check this value against the new selection.')).toBeVisible()
+  await page.getByRole('button', { name: 'Restore sidebar' }).click()
+  await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Save draft*', exact: true })).toBeHidden()
+  await page.reload()
+  await projectNode.dblclick()
+  await expect(page.locator('#edit-entry')).toHaveValue('42')
+  await expect(page.getByText('<b>Notes</b>')).toHaveCount(0)
+  expect(requests).toBe(6)
 })
 
 // Pass locally packed github.wormation-plugin and gitlab.wormation-plugin in one directory.

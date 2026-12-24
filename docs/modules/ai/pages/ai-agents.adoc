@@ -211,7 +211,7 @@ For *Admin*, use a client that can explicitly request these scopes:
 
 [source,text]
 ----
-flows:read flows:write flows:purge runs:read runs:execute credentials:read admin tables:read tables:write tables:manage
+flows:read flows:write flows:purge runs:read runs:execute credentials:read admin tables:read tables:write tables:manage dashboards:read dashboards:write
 ----
 
 [WARNING]
@@ -292,6 +292,12 @@ the same operation as **Clear data** in the node editor.
   `expected_draft_version`. If it changed, reload and review before retrying.
   To skip a step and forward its items, use
   `{"op":"set_node_disabled","node":"http1","disabled":true}`.
+  To set a node's label, use
+  `{"op":"set_node_name","node":"http1","name":"Create a campaign"}`.
+  To change its ID in connections and expressions, use
+  `{"op":"set_node_id","node":"http1","id":"createCampaign"}`. Later operations
+  use the new ID. Review `check` and `warnings` in `renamed_nodes`: `check` lists
+  fields that may still use the old ID.
 . Read the result with `get_flow`. Check edges, fields and draft status.
   Ask for approval before execution or publication.
 

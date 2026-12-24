@@ -60,7 +60,18 @@ impl api::exports::wormation::node::node::Guest for Choices {
             dynamic_outputs: false,
             automatic_retry: false,
             requires: vec![Capability::Http],
-            config_schema: schema(json!({"fields":[Field::identifier("project","Project").lookup("projects",None).render()]})).unwrap().to_string(),
+            config_schema: schema(json!({"fields":[
+                Field::identifier("project","Project").lookup("projects",None).render(),
+                Field::text("group","Group").render(), Field::text("entry","Entry").render(),
+                Field::text("projects","Other project").render()
+            ],"lookups":{
+              "projects":{"path":"/other","items":"","label":["/name"],"value":"/id"},
+              "entry":{
+                "path":"/projects/{project}/entries","items":"/rows",
+                "query":{"group":{"field":"group","optional":true}},
+                "page":{"cursor":"after","next":"/next"},
+                "label":["/title","/slug"],"value":"/id","detail":"/locale"
+            }}})).unwrap().to_string(),
         }]
     }
 

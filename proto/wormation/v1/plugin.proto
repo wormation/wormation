@@ -52,10 +52,13 @@ message LookupPluginChoicesRequest {
 message PluginChoice {
   string label = 1;
   string value = 2;
+  string detail = 3;
 }
 message LookupPluginChoicesResponse {
   repeated PluginChoice choices = 1;
   string continuation = 2;
+  bool truncated = 3;
+  uint32 skipped = 4;
 }
 
 message ProtectedTarget {
@@ -257,6 +260,8 @@ message PluginVersion {
   string provider_pin = 21;
   string installation = 22;
   repeated PluginOperation operations = 23;
+  // Validated declarations and field labels by qualified kind.
+  string lookups_json = 24;
 }
 
 message PluginOperation {

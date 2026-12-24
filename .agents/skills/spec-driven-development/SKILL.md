@@ -9,13 +9,13 @@ description: Drive non-trivial Wormation features from numbered plans and archit
 
 - Start at the Wormation code repository root (`git rev-parse --show-toplevel`). Plans live in the separate Git checkout at `../specs` relative to that root. Read its `AGENTS.md` and `roadmap.md` before working on a plan. The code repository's `AGENTS.md` governs implementation.
 - If working in a linked worktree, look beside the main code checkout if there is no sibling `specs` checkout. Confirm that the specs path is its own Git root before editing. If it is unavailable, report the missing checkout and keep any draft explicitly provisional; do not create a replacement `specs/` directory in the code repository.
-- Search both `plans/active/` and `plans/archive/` by ID and topic. Reuse an active plan for the same work. Use archived plans for context and compatibility; give substantial follow-up work its own plan. Routine fixes and maintenance do not need a new plan unless the user asks for one.
+- Search `plans/ideas/`, `plans/active/`, `plans/postponed/`, `plans/archive/` and `plans/declined/` by ID and topic. Reuse an idea, active plan or postponed plan for the same work. Before implementing a postponed plan, check its **Resume when** condition and resume it as described in the specs `AGENTS.md`. Use archived plans for context and compatibility; give substantial follow-up work its own plan. Routine fixes and maintenance do not need a new plan unless the user asks for one.
 - Search `../specs/adr/` by topic and affected component, even if the plan does not link to an ADR. Read relevant records and check their scope and status. Follow accepted decisions, treat proposals as open questions, and follow supersession links to the current decision.
 - When choosing what to work on, use the roadmap's priorities and the plan's dependencies. For entries marked **Validate first**, demonstrate the gap or migration impact before deciding whether to implement.
 
 ## Write or refine the spec
 
-For a new non-trivial feature, write `plans/active/NNN-slug.md` before implementing. Allocate the next zero-padded number after the highest ID across active and archived plans. Recheck both directories for collisions before saving.
+For a new non-trivial feature, write `plans/active/NNN-slug.md` before implementing. Allocate the next zero-padded number after the highest ID across all five plan directories. Recheck them for collisions before saving.
 
 Follow neighboring plans. Start with `# NNN — Title` and a metadata line in the form `Status: draft · Milestone: … · Depends on: …`, linking dependencies by plan ID. Use `draft` while the scope or feasibility is unsettled, `planned` when the work is defined, and `in progress` when implementation starts.
 
@@ -24,7 +24,7 @@ Follow neighboring plans. Start with `# NNN — Title` and a metadata line in th
 - **Contract and implementation:** Record observable behavior and the affected components. Specify defaults, limits, errors, compatibility, and data or API changes where relevant. Reuse existing primitives and consult the affected code before prescribing a design.
 - **Acceptance:** State how to observe success and verify failure paths or regressions. Use representative fixtures where appropriate. For performance work, name the benchmark scenario, baseline, and metric or budget.
 
-Update `roadmap.md` when adding, renumbering, or archiving a plan. Keep milestone, priority or completion markers, and links consistent. A planning-only request ends with the plan and roadmap edits.
+Update `roadmap.md` when adding, renumbering, postponing, resuming, or archiving a plan. Keep milestone, priority or completion markers, and links consistent. A planning-only request ends with the plan and roadmap edits.
 
 ## Implement and verify
 
@@ -36,6 +36,6 @@ Update `roadmap.md` when adding, renumbering, or archiving a plan. Keep mileston
 
 Once the agreed scope is implemented, its acceptance criteria are verified, and the implementation conforms to applicable accepted ADRs:
 
-1. Set `Status: done` and move the plan to `plans/archive/` with the same filename. Leave incomplete work active and note the outstanding criteria.
+1. Set `Status: done` and move the plan to `plans/archive/` with the same filename. Leave incomplete work active and note the outstanding criteria. If it cannot continue until something changes, suggest postponing it as described in the specs `AGENTS.md`.
 2. In the same specs change, update `roadmap.md` with the archive link and completion state, preserving relevant priority and dependency information. Search for references to the old path and fix links affected by the move, including relative dependency links inside the moved plan.
 3. Review both Git diffs separately. Report the plan ID and location, what shipped, and the verification results. Keep specs changes in the specs repository and implementation changes in the code repository.

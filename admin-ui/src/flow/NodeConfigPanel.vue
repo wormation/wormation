@@ -40,6 +40,7 @@ import CredentialPicker from '@/components/CredentialPicker.vue'
 import { type Config, type Field, changeChoice, editorFields, fields, filteredField, inputPorts, isPlugin, isVisible, missingValue, needsPluginApproval, parameterExpression, setParameterExpression } from './schema'
 import { conversationSessionKey } from './workflowChat'
 import PluginChoices from './fields/PluginChoices.vue'
+import { linkRole } from './links'
 
 const JavascriptField = defineAsyncComponent(() => import('./fields/JavascriptField.vue'))
 const SqlField = defineAsyncComponent(() => import('./fields/SqlField.vue'))
@@ -56,6 +57,7 @@ const DocumentFlow = defineAsyncComponent(() => import('./fields/DocumentFlow.vu
 const MappingEditor = defineAsyncComponent(() => import('./fields/MappingEditor.vue'))
 const StickyNoteEditor = defineAsyncComponent(() => import('./fields/StickyNoteEditor.vue'))
 const documentOpen = ref(false)
+
 const props = defineProps<{ nodeId: string; nodeName?: string; nodeType?: NodeType; compiling?: boolean; config: Config; readonly?: boolean; runId?: string; workflowChatInput?: boolean; inputCount?: number; scheduleError?: string; codeLine?: number; codeError?: string }>()
 const emit = defineEmits<{ 'update:config': [Config]; 'code-line-shown': []; 'flush-note': []; 'use-inline-loop': [] }>()
 const confirm = useConfirm()
@@ -464,7 +466,7 @@ function applyExpanded() {
           @apply="change"
         />
         <p
-          v-if="visible.length === 0"
+          v-if="visible.length === 0 && !linkRole(nodeType?.type)"
           class="muted"
         >
           This node has no parameters.
@@ -902,7 +904,7 @@ function applyExpanded() {
             :kind="nodeType.type"
             :field="field"
             :config="config"
-            :parent-visible="!field.lookupParent || visible.some(candidate => candidate.name === field.lookupParent)"
+            :visible-fields="visible"
             :revision="credentialRevision"
             @pick="set(field.name, $event)"
           />

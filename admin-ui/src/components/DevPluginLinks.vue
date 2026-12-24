@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FolderPlus } from '@lucide/vue'
+import { CircleCheck, FolderPlus, LoaderCircle } from '@lucide/vue'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { errorMessage, pluginClient } from '@/api/client'
@@ -50,6 +50,12 @@ function setAdding(open: boolean) {
   adding.value = open
 }
 const busy = ref(false)
+const reload = ref<
+  | { package: string; state: 'pending' }
+  | { package: string; state: 'success'; message: string }
+  | { package: string; state: 'error'; message: string; lastBuiltAt: string }
+>()
+let feedbackTimer: number | undefined
 const error = ref('')
 const statusError = ref('')
 const controller = new AbortController()
@@ -75,19 +81,39 @@ void refresh()
 onUnmounted(() => {
   controller.abort()
   window.clearTimeout(timer)
+  window.clearTimeout(feedbackTimer)
 })
 
-async function act(action: () => Promise<unknown>) {
+async function act(item: DevPlugin, action: 'reload' | 'unlink') {
   if (busy.value) return
   busy.value = true
   error.value = ''
+  window.clearTimeout(feedbackTimer)
+  const request = { package: item.package }
+  reload.value = action === 'reload' ? { ...request, state: 'pending' } : undefined
   try {
-    await action()
+    if (action === 'unlink') {
+      await pluginClient.unlinkDevPlugin(request)
+    } else {
+      const { digest } = await pluginClient.reloadDevPlugin(request)
+      if (controller.signal.aborted) return
+      reload.value = {
+        ...request, state: 'success',
+        message: digest === item.digest
+          ? 'Reloaded. Build digest unchanged.'
+          : `Reloaded build ${digest.slice(0, 12)}.`,
+      }
+      feedbackTimer = window.setTimeout(() => { reload.value = undefined }, 6000)
+    }
   } catch (e) {
-    error.value = errorMessage(e)
+    if (action === 'reload') {
+      reload.value = { ...request, state: 'error', message: errorMessage(e), lastBuiltAt: item.lastBuiltAt }
+    } else {
+      error.value = errorMessage(e)
+    }
   } finally {
     busy.value = false
-    await refresh()
+    if (!controller.signal.aborted) await refresh()
   }
 }
 function usesProtectedHttp(item: DevPlugin) {
@@ -265,20 +291,42 @@ async function link() {
             size="sm"
             variant="outline"
             :disabled="busy"
-            @click="act(() => pluginClient.reloadDevPlugin({ package: item.package }))"
+            :aria-busy="reload?.package === item.package && reload.state === 'pending'"
+            @click="act(item, 'reload')"
           >
-            Reload now
+            <template v-if="reload?.package === item.package && reload.state === 'pending'">
+              <LoaderCircle class="motion-safe:animate-spin" /> Reloading…
+            </template>
+            <template v-else>
+              Reload now
+            </template>
           </Button>
           <Button
             size="sm"
             variant="outline"
             :disabled="busy"
-            @click="act(() => pluginClient.unlinkDevPlugin({ package: item.package }))"
+            @click="act(item, 'unlink')"
           >
             Unlink
           </Button>
         </template>
       </div>
+      <template v-if="manage && reload?.package === item.package">
+        <p
+          v-if="reload.state === 'success'"
+          role="status"
+          class="flex items-center gap-1.5 text-xs"
+        >
+          <CircleCheck class="size-4" /> {{ reload.message }}
+        </p>
+        <p
+          v-else-if="reload.state === 'error' && reload.lastBuiltAt === item.lastBuiltAt"
+          role="alert"
+          class="break-words text-destructive"
+        >
+          {{ reload.message === item.lastError ? 'Reload failed.' : `Reload failed: ${reload.message}` }}
+        </p>
+      </template>
       <p
         v-if="manage"
         class="break-all font-mono text-xs"

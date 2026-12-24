@@ -11,7 +11,7 @@ const previousEdit = [...inspect, 'create_flow', 'patch_flow', 'update_flow_tags
 const edit = [...previousEdit, 'compile_grpc_definition'].sort()
 const runs = ['list_runs', 'list_executions', 'get_execution_statistics', 'get_run', 'list_run_trace', 'list_run_logs', 'get_node_data']
 const allScopes = ['flows:read', 'flows:write', 'flows:purge', 'runs:read', 'runs:execute',
-  'credentials:read', 'admin', 'tables:read', 'tables:write', 'tables:manage']
+  'credentials:read', 'admin', 'tables:read', 'tables:write', 'tables:manage', 'dashboards:read', 'dashboards:write']
 
 function tokens(value: unknown) {
   if (!value || typeof value !== 'object'
@@ -164,9 +164,11 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   await page.setViewportSize({ width: 1280, height: 900 })
   await choose('Admin')
   const all = await selected()
-  expect(all).toHaveLength(128)
+  expect(all).toHaveLength(135)
   expect(all).toEqual(expect.arrayContaining(['try_mcp_tool', 'check_mcp_bindings', 'decide_agent_tool',
-    'begin_grpc_reflection', 'get_grpc_reflection', 'list_native_references', 'purge_archived_flows', 'review_plugin_credentials']))
+    'begin_grpc_reflection', 'get_grpc_reflection', 'list_native_references', 'purge_archived_flows', 'review_plugin_credentials',
+    'list_dashboards', 'get_dashboard', 'query_dashboard_panel', 'get_dashboard_query_result',
+    'save_dashboard', 'delete_dashboard', 'preview_dashboard_panel']))
   await expect(authorize).toBeDisabled()
   await admin.check()
   await expect(authorize).toBeDisabled()

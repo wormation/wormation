@@ -38,6 +38,10 @@ Run [50 · Data operations](50-data-operations.json) with no input. The two shop
 
 Run [74 · Random values, ranges and hashes](74-random-values-and-ranges.json) with no input. Inspect **Random values, hashes and ranges** and run again: `id`, `eventId`, `code`, `roll` and `token` change, `digest` starts with `cb00753f`. **Pages** emits offsets 0, 100 and 200. **10% sample** sends 10 items to `true`; the split sends 70, 20 and 10 items to `0`, `1` and `fallback`.
 
+## Link In and Link Out
+
+Run [76 · Link In and Link Out](76-link-in-and-link-out.json) with no input. Expect **Rejected orders** to hold A-2 and then A-3, and **Notify purchasing** only A-2. Select **Out of stock** to see its two dashed connections. Set every `inStock` and `addressOk` to `true` in **Three orders** and run again: both checks send nothing to their Link Out, so all four link nodes and the steps after them are skipped.
+
 ## Variables and stacks
 
 Import [53 · Persistent cursor and temporary stack](53-variable-and-stack.json) as a new flow. Run twice without input. The first Pop finds JSON null at depth zero; the second recovers `1`. The last node reports `variable.value` of `1` then `2`. Open Flow settings → Variables → Test runs to inspect or delete `cursor`. The stack is private to each run.

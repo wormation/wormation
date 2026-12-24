@@ -48,6 +48,23 @@ pub(super) async fn scoped_request(mut req: reqwest::Request) -> Result<reqwest:
     use http_body_util::BodyExt;
     let data = [0xff, 0x00, 0x81, 0xa7];
     let payload = match (req.method().as_str(), req.url().path()) {
+        ("GET", "/api/admin/entries") => {
+            assert_eq!(req.headers()["authorization"], format!("Bearer {TOKEN}"));
+            assert_eq!(req.url().query(), Some("query=Docker&page=1&page_size=25"));
+            SCOPED.lock().unwrap().push(json!("entries"));
+            br#"{"entries":[{"title":"Docker notes","entry_id":"00000000-0000-0000-0000-000000000001","locale":"en"}]}"#.to_vec()
+        }
+        ("GET", "/api/admin/shortlinks") => {
+            assert_eq!(req.headers()["authorization"], format!("Bearer {TOKEN}"));
+            SCOPED.lock().unwrap().push(json!("shortlinks"));
+            br#"{"shortlinks":[{"slug":"notes","id":"00000000-0000-0000-0000-000000000006"}]}"#
+                .to_vec()
+        }
+        ("GET", "/space/structures") => {
+            assert_eq!(req.headers()["authorization"], format!("Bearer {TOKEN}"));
+            SCOPED.lock().unwrap().push(json!("structures"));
+            br#"{"structures":[{"title":"Book","id":"book","propertyDefinitions":[{"id":"author","name":"Author","type":"text"}]}]}"#.to_vec()
+        }
         ("GET", "/file") => {
             SCOPED.lock().unwrap().push(json!("download"));
             data.to_vec()

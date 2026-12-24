@@ -37,6 +37,7 @@ mod extended;
 mod http;
 pub mod icon;
 pub mod installer;
+mod lookup_schema;
 pub mod lookups;
 mod notification;
 #[cfg(test)]
@@ -246,6 +247,11 @@ impl Runtime {
             .map(validate_descriptor)
             .collect::<Result<Vec<_>>>()?;
         for descriptor in &descriptors {
+            ensure!(
+                descriptor.config_schema.get("lookups").is_none()
+                    || policies.contains_key(descriptor.kind.as_ref()),
+                "declared lookups require protocol 0.3.0"
+            );
             ensure!(
                 descriptor.config_schema.get("protectedHttp").is_none()
                     || policies
@@ -838,9 +844,10 @@ impl Node for ComponentNode {
                 ));
             }
             for operation in policy.operations() {
-                // This optional grant is checked only when the selected ID
-                // is a native HTTP credential, never for a provider account.
+                // Lookups run in separate jobs. The HTTP alternative is
+                // checked below when the node uses a native HTTP credential.
                 if operation.starts_with("lookup:")
+                    || operation.starts_with("choices:")
                     || operation == "http-alternative"
                     || (operation == "signed-response" && !response::selected(ctx.config))
                 {

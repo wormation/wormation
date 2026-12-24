@@ -677,6 +677,7 @@ pub async fn review(
             for operation in requested {
                 if operation != "http-alternative"
                     && !operation.starts_with("lookup:")
+                    && !operation.starts_with("choices:")
                     && !grants.is_some_and(|g| g.contains(operation))
                 {
                     d.status = "Blocked".into();

@@ -149,7 +149,15 @@ it('offers activation for the installed version without automatically granting p
   const plugin = create(PluginVersionSchema, {
     package: 'demo', version: '2.0.0', requestedHosts: ['example.org'], requestsCredential: true,
     installation: 'installed-demo',
-    operations: [{ kind: 'files.read', operation: 'binary-download' }, { kind: 'files.send', operation: 'binary-upload' }],
+    operations: [{ kind: 'files.read', operation: 'binary-download' }, { kind: 'files.send', operation: 'binary-upload' },
+      { kind: 'files.read', operation: 'choices:id' }],
+    lookupsJson: JSON.stringify({ 'files.read': {
+      labels: { id: '<b>File</b>', group: 'Folder' },
+      routes: { id: {
+        path: '/files/{group}', query: { live: { value: 'yes' } }, search: 'q',
+        items: '/rows', label: ['/title', '/name'], detail: '/locale', value: '/id',
+      } },
+    } }),
   })
   vi.mocked(pluginClient.listPlugins).mockResolvedValue(create(ListPluginsResponseSchema, { plugins: [plugin] }))
   const view = mount(PluginsView, {
@@ -168,6 +176,8 @@ it('offers activation for the installed version without automatically granting p
     await flushPromises()
     expect(document.body.textContent).toContain('Enable demo 2.0.0?')
     expect(document.body.textContent).toContain('binary-download · files.read')
+    expect(document.body.textContent).toContain('Look up <b>File</b> (id) · GET /files/{group} · sends Folder (group), live="yes", q=search text · reads /rows · shows /title or /name, /locale · stores /id')
+    expect(document.querySelector('[role=dialog] b')).toBeNull()
     document.querySelector<HTMLInputElement>('[role="dialog"] input[value="0"]')?.click()
     click('Not now')
     await flushPromises()
@@ -182,6 +192,7 @@ it('offers activation for the installed version without automatically granting p
       operations: [
         { kind: 'files.read', operation: 'binary-download', approved: false },
         { kind: 'files.send', operation: 'binary-upload', approved: false },
+        { kind: 'files.read', operation: 'choices:id', approved: false },
       ],
     })
   } finally {

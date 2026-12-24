@@ -20,6 +20,7 @@ mod flow_packages;
 mod interactive_debug;
 mod internal_tables;
 mod limit;
+mod links;
 mod log;
 mod mapping;
 mod mcp_tool;

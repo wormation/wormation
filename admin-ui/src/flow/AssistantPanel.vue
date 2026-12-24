@@ -291,6 +291,12 @@ async function copyExpression() {
             </p>
             <ul class="space-y-1 font-mono text-xs">
               <li
+                v-for="node in changed.renamed"
+                :key="node.to"
+              >
+                ID {{ node.from }} → {{ node.to }}
+              </li>
+              <li
                 v-for="node in changed.added"
                 :key="node.id"
               >

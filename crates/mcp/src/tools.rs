@@ -947,7 +947,7 @@ struct LookupPluginChoices {
     kind: String,
     field: String,
     credential_id: String,
-    /// Only the declared literal parent (owner/repository), if required.
+    /// Up to three literal parent values keyed by the field names in lookupParents.
     parents: Option<std::collections::BTreeMap<String, String>>,
     search: Option<String>,
     continuation: Option<String>,
@@ -2491,8 +2491,9 @@ impl Mcp {
                 "Call describe_node_type with type and behavior_version. For existing nodes use the saved behaviorVersion (omit for legacy nodes). Read configSchema.fields: use name as the config key, not the label. Respect field visibility and option values. Use credential IDs, never secrets.",
                 "Describe again with config to resolve inputs and outputs. Nodes exchange lists of JSON objects. Use {{ $json.name }} for an incoming field where expressions are supported.",
                 "Validate a complete definition with nodes and edges. Node IDs must be unique. For branches use connect with exact from_port and to_port; omitted ports mean main. Check warnings for disconnected nodes.",
+                "Use core.linkOut and core.linkIn to replace a long connection within one flow. Add and connect both ends in the same call, as in link_pair. Connect core.linkOut main only to core.linkIn main, and core.linkIn only from core.linkOut. Each needs at least one peer and can have several. To rewire, send disconnect and connect together.",
                 "create_flow starts with a manual trigger named start. Send operations, not a definition. after connects main to main. Creation saves an inactive draft.",
-                "For edits read all get_flow pages. Replace the example id and expected_draft_version with flow.id and flow.draft_version. set_config paths are arrays of keys or index strings. On conflict reload before retrying. Verify with get_flow. Publishing and running require separate approval."
+                "For edits read all get_flow pages. Replace the example id and expected_draft_version with flow.id and flow.draft_version. set_config paths are arrays of keys or index strings. Use set_node_name for a node's label and set_node_id for the ID used by connections and expressions; later operations use the new ID. On conflict reload before retrying. Verify with get_flow. Publishing and running require separate approval."
             ],
             "examples":{
                 "list_node_types":{"query":"Edit Fields"},
@@ -2507,6 +2508,12 @@ impl Mcp {
                 ]},
                 "patch_flow":{"id":"<flow.id>","expected_draft_version":1,"operations":[
                     {"op":"set_config","node":"greet","path":["assignments","0","value"],"value":"Welcome"}
+                ]},
+                "link_pair":{"id":"<flow.id>","expected_draft_version":1,"operations":[
+                    {"op":"disconnect","from":"greet","to":"log"},
+                    {"op":"add_node","type":wormation_engine::link::OUT_KIND,"id":"toLog","after":"greet"},
+                    {"op":"add_node","type":wormation_engine::link::IN_KIND,"id":"fromGreet","after":"toLog"},
+                    {"op":"connect","from":"fromGreet","to":"log"}
                 ]}
             }
         }))
@@ -3674,7 +3681,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Read get_flow and describe_node_type first. Pass flow.draft_version as expected_draft_version. Atomically edit with add_node, remove_node, set_config, set_node_disabled, connect, disconnect, rename, move or parallel_nodes. A disabled node forwards items unchanged.",
+        description = "Read get_flow and describe_node_type first. Pass flow.draft_version as expected_draft_version. Atomically edit with add_node, remove_node, set_config, set_node_disabled, set_node_id, set_node_name, connect, disconnect, rename (the flow), move or parallel_nodes. A disabled node forwards items unchanged. set_node_id {node, id} also updates connections and $('id') expressions; review check and warnings in renamed_nodes, and tell the user about them before publishing.",
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -3689,7 +3696,7 @@ impl Mcp {
     ) -> Tool {
         let tenant = tenant(&parts, Scope::FlowsWrite)?;
         let registry = self.authoring_nodes(tenant, &parts).await?;
-        let flow = flows::patch(
+        let (flow, renames) = flows::patch(
             &self.pool,
             &registry,
             tenant,
@@ -3706,6 +3713,9 @@ impl Mcp {
                 .await
                 .map_err(app_error)?
         );
+        if !renames.is_empty() {
+            info["renamed_nodes"] = json!(renames);
+        }
         output(info)
     }
 
@@ -4943,7 +4953,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Explicitly fetch a page of private field choices using a saved connection and the installed node's approved GET. Ask before looking up values. Manual entry remains available.",
+        description = "Ask before fetching private field choices with the selected connection and approved GET. Supply the literal lookupParents from node discovery. Returns label, detail, value, skipped count and opaque continuation. Narrow the search when truncated. Manual entry remains available.",
         annotations(read_only_hint = true, open_world_hint = true)
     )]
     async fn lookup_plugin_choices(
@@ -5140,7 +5150,7 @@ impl Mcp {
                 .await
                 .map_err(app_error)?
         {
-            insertion = insertion.map(|v| v - 1);
+            insertion = insertion.map(|v| v - 1).filter(|v| *v > 0);
         }
         output["insertionVersion"] = json!(insertion);
         if kind == "core.log" && version == Some(3) {

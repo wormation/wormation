@@ -12,6 +12,7 @@ use wormation_db::{PgPool, RunStatus, Uuid, queue};
 use wormation_nodes::{BuiltinOptions, Registry};
 
 mod internal_tables;
+mod links;
 mod oauth_admin;
 mod published_fleet;
 mod run_logs;
@@ -1894,6 +1895,39 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     assert_eq!(reply["structuredContent"]["edges"][0]["to"], "set");
 
     assert!(subscribed.try_recv().is_err());
+    let rename = |from: &str, to: &str| {
+        tool(
+            "patch_flow",
+            json!({"id":flow,"operations":[
+                {"op":"set_node_id","node":from,"id":to},
+                {"op":"set_node_name","node":to,"name":"Prepare"}
+            ]}),
+        )
+    };
+    assert!(
+        reader_client
+            .call_tool(rename("set", "prepare"))
+            .await
+            .is_err()
+    );
+    let renamed = writer_client
+        .call_tool(rename("set", "prepare"))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(renamed["renamed_nodes"][0]["to"], "prepare");
+    assert_eq!(renamed["renamed_nodes"][0]["connections"], 1);
+    writer_client
+        .call_tool(rename("prepare", "set"))
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        tokio::time::timeout(std::time::Duration::from_secs(3), subscribed.recv())
+            .await
+            .unwrap()
+            .unwrap();
+    }
     writer_client
         .call_tool(tool(
             "patch_flow",

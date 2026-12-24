@@ -220,7 +220,7 @@ pub async fn get_row(
         .ok_or(Error::Missing("row"))
 }
 
-fn checked_filters(schema: &Schema, input: &Filters) -> Result<Filters<CheckedFilter>> {
+pub(super) fn checked_filters(schema: &Schema, input: &Filters) -> Result<Filters<CheckedFilter>> {
     if matches!(input, Filters::Flat(filters) if filters.len() > FILTER_LIMIT) {
         return Err(Error::Invalid(
             "a page allows 1–100 rows and at most 64 filters".into(),
@@ -246,7 +246,7 @@ fn checked_filters(schema: &Schema, input: &Filters) -> Result<Filters<CheckedFi
     })
 }
 
-fn apply_filters(
+pub(super) fn apply_filters(
     query: &mut QueryBuilder<Postgres>,
     schema: &Schema,
     filters: &Filters<CheckedFilter>,

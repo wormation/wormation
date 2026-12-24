@@ -527,6 +527,7 @@ async fn link_build(pool: &PgPool, digest: u8, declaration: callback::Declaratio
         extra_hosts: &[],
         actor: None,
         policy: Some(&policy),
+        lookups: serde_json::json!({}),
         callback_triggers: [(LINKED.to_owned(), declaration)].into(),
     };
     assert!(

@@ -51,15 +51,25 @@ Supported operations:
 - {"op":"remove_node","node":"set"}
 - {"op":"set_config","node":"set","path":["field"],"value":"{{ $json.id }}"}
 - {"op":"set_node_disabled","node":"set","disabled":true}
+- {"op":"set_node_id","node":"set","id":"prepareOrder"}
+- {"op":"set_node_name","node":"set","name":"Prepare order"}
 - {"op":"connect","from":"start","to":"set","from_port":"main","to_port":"main"}
 - {"op":"disconnect","from":"start","to":"set","from_port":"main","to_port":"main"}
 - {"op":"rename","name":"New flow name"}
 - {"op":"move","node":"set","position":{"x":200,"y":100}}
 
+Use set_node_id only when asked to change a node's ID. It updates connections
+and expressions; later operations must use the new ID. set_node_name changes the label.
+
 In code mode, help with the script of one Code node. "operations" is [] and
 "expression" is null. When asked to write or fix it, return the complete
 replacement in "code" as plain JavaScript without Markdown. When asked to explain
 it, omit "code". Follow "script.mode" and the rules in "sandbox" exactly.
+
+Use core.linkOut and core.linkIn only to replace a long connection within the
+draft. Add and connect both ends in the same reply. core.linkOut main connects
+only to core.linkIn main, and core.linkIn only from core.linkOut. Each needs at
+least one peer. To rewire a pair, return disconnect and connect together.
 
 Leave credential secrets out of the draft. When selecting a credential, use an
 explicitly supplied ID. Use the catalogue's exact fields, node IDs, types, and ports.
@@ -402,9 +412,15 @@ pub fn proposal_in_zone(
     let mut name = name.to_owned();
     let original = draft;
     let mut draft = original.clone();
-    flows::apply_versioned(registry, &mut name, &mut draft, operations)?;
+    let mut before = original.clone();
+    // Compare a renamed node with its own previous configuration.
+    for rename in flows::apply_versioned(registry, &mut name, &mut draft, operations)? {
+        if before.node(&rename.from).is_some() && before.node(&rename.to).is_none() {
+            wormation_app::node_rename::rename(&mut before, &rename.from, &rename.to)?;
+        }
+    }
     for node in &draft.nodes {
-        let previous = original
+        let previous = before
             .node(&node.id)
             .filter(|old| old.kind == node.kind)
             .map_or(&Value::Null, |old| &old.config);

@@ -87,6 +87,27 @@ pub async fn published_definition(
     .map(|json| json.0))
 }
 
+/// Names of the published tools that start or end at this node.
+pub async fn tools_using_node(
+    pool: &PgPool,
+    tenant: Uuid,
+    flow: Uuid,
+    node: &str,
+) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT DISTINCT tool->>'name' FROM mcp_workflow_endpoints e
+         CROSS JOIN LATERAL jsonb_array_elements(e.tools) AS tool
+         WHERE e.tenant_id = $1 AND e.published AND tool->>'flow' = $2::uuid::text
+           AND $3 IN (tool->>'trigger_node', tool->>'result_node')
+         ORDER BY 1",
+    )
+    .bind(tenant)
+    .bind(flow)
+    .bind(node)
+    .fetch_all(pool)
+    .await?)
+}
+
 pub struct Publish<'a> {
     pub tenant: Uuid,
     pub actor: Option<Uuid>,

@@ -3,9 +3,11 @@ import { clone, create } from '@bufbuild/protobuf'
 import { type Flow, FlowEdgeSchema, FlowNodeSchema } from '@/gen/wormation/v1/flow_pb'
 import { nextNodeId } from './convert'
 
+export type IdChange = { from: string; to: string }
+
 /** Undo snapshots are small, isolated drafts; redo is dropped on a new edit. */
 export class EditorHistory {
-  private entries: string[] = []
+  private entries: { snapshot: string; renamed?: IdChange }[] = []
   private cursor = -1
 
   reset() {
@@ -16,18 +18,26 @@ export class EditorHistory {
   get canUndo() { return this.cursor > 0 }
   get canRedo() { return this.cursor + 1 < this.entries.length }
 
-  record(snapshot: string) {
-    if (this.entries[this.cursor] === snapshot) return
-    this.entries = [...this.entries.slice(0, this.cursor + 1), snapshot].slice(-50)
+  /** `renamed` is the node ID change this edit made. Editor state outside the draft follows it. */
+  record(snapshot: string, renamed?: IdChange) {
+    if (this.entries[this.cursor]?.snapshot === snapshot) return
+    this.entries = [...this.entries.slice(0, this.cursor + 1), { snapshot, renamed }].slice(-50)
     this.cursor = this.entries.length - 1
   }
 
+  /** The ID change the next undo or redo makes. */
+  idChange(direction: 'undo' | 'redo'): IdChange | undefined {
+    if (direction === 'redo') return this.entries[this.cursor + 1]?.renamed
+    const renamed = this.entries[this.cursor]?.renamed
+    return renamed && { from: renamed.to, to: renamed.from }
+  }
+
   undo() {
-    if (this.canUndo) return this.entries[--this.cursor]
+    if (this.canUndo) return this.entries[--this.cursor]?.snapshot
   }
 
   redo() {
-    if (this.canRedo) return this.entries[++this.cursor]
+    if (this.canRedo) return this.entries[++this.cursor]?.snapshot
   }
 }
 

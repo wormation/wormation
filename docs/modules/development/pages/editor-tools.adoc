@@ -113,6 +113,31 @@ With the line focused, press Enter to select it, then use Tab to reach the butto
 Escape closes the picker without changing the connection. Each edit is one step for
 Ctrl+Z or Cmd+Z. Click *Save draft* to keep the change.
 
+[#link-nodes]
+=== Replace a long connection
+
+*Link Out* and *Link In* stand in for a connection that would cross the canvas.
+Both ends belong to the same flow and run. To call another flow, use
+xref:development:subflows.adoc[Execute Flow].
+
+. Select the connection and choose *Convert to link*. A Link Out appears after the
+  source and a Link In before the destination.
+. Double-click either end to rename it. The panel lists its *Destinations* or *Sources*.
+. Choose *Choose destinations…* or *Choose sources…* to add or remove the other ends.
+  Search by name or ID. *Create Link In* or *Create Link Out* adds a new one.
+. Choose *Go to node* beside a name to move to the other end.
+
+Links are hidden until you select one of their ends. They then appear as
+dashed lines. Each end shows how many others it connects to.
+
+Every Link In receives all items from its Link Outs as one list, in the order of the
+connections. A Link In runs when all its Link Outs have finished. It is skipped if none
+of them passed on any items. Each end counts as a step in the execution.
+
+A Link Out needs at least one Link In, and the reverse. Until then the node shows a warning
+and the draft is not saved. Inside a loop, a Link Out can have only one Link In.
+To move a pair into a loop, select both ends and choose *Wrap in loop*.
+
 == Expand node details
 
 Double-click a node and choose *Expand node details* beside *Close*.
@@ -345,8 +370,8 @@ view and the nodes, and shrinks again when neither needs the extra space. Use
 
 == Arrange and organize
 
-Give a node a *Display name* under *Parameters*. Connections and expressions still use
-the node's stable ID. To annotate the canvas, right-click an empty spot and choose
+Give a node a *Display name* under *Parameters* to change its label. Connections and
+expressions use its xref:#node-id[*Node ID*] instead. To annotate the canvas, right-click an empty spot and choose
 *Add sticky note*. The note appears where you clicked, and its details open for editing.
 With the canvas focused, press Shift+F10 or the Context Menu key to open *Canvas actions*
 at the center of the visible canvas. You can also add a *Sticky Note* from the palette.
@@ -423,3 +448,31 @@ and variables are saved separately.
 Set a folder and tags in *Flow settings → General*. The Flows page can filter by
 folder and search by name or tag. It also duplicates flows, downloads JSON, and imports
 JSON as a new inactive flow. Referenced credentials and sub-flows remain references.
+
+[#node-id]
+=== Change a node ID
+
+The *Node ID* below *Display name* is the name that expressions use, as in
+`{{ $('http1').item.id }}`. Choose *Change…* to pick a readable one. An ID starts
+with a letter, contains letters, digits, `_` and `-`, and has at most 64 characters.
+You cannot change it while a run is active.
+
+The dialog lists the expressions, pagination source and groups that change with
+the ID. Connections follow as well. Fields under *Check these yourself* stay as they
+are: expressions with a syntax error, and values equal to the old ID, such as the
+*Approval node ID* of a Discord node. One *Undo* restores the old ID and all references.
+
+Earlier executions and the published version keep the old ID. Data stored for a node
+stays with its old ID and is not moved. After you publish the new ID:
+
+* Remove Duplicates across runs starts without its stored keys and may process items again.
+* An AI Agent with a session key starts new conversations.
+* A schedule calculates its next run from the publication time.
+* Polling and streaming triggers start without their saved position, so events may be
+  missed or repeated.
+* Webhook URLs stay the same.
+* Package entries and published MCP tools that name the node need it selected again.
+
+The dialog shows the points that apply. Version comparison lists the change as one
+removed and one added node. Over MCP, use `set_node_id` and `set_node_name` in
+`patch_flow`.

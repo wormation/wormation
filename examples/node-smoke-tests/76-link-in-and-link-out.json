@@ -1,0 +1,226 @@
+{
+  "flows": [
+    {
+      "credentials": [],
+      "definition": {
+        "edges": [
+          {
+            "from": "start",
+            "to": "orders"
+          },
+          {
+            "from": "orders",
+            "to": "split"
+          },
+          {
+            "from": "split",
+            "to": "stock"
+          },
+          {
+            "from": "split",
+            "to": "address"
+          },
+          {
+            "from": "stock",
+            "to": "outOfStock",
+            "from_port": "false"
+          },
+          {
+            "from": "address",
+            "to": "badAddress",
+            "from_port": "false"
+          },
+          {
+            "from": "outOfStock",
+            "to": "rejected"
+          },
+          {
+            "from": "badAddress",
+            "to": "rejected"
+          },
+          {
+            "from": "rejected",
+            "to": "log"
+          },
+          {
+            "from": "outOfStock",
+            "to": "purchasing"
+          },
+          {
+            "from": "purchasing",
+            "to": "notify"
+          }
+        ],
+        "nodes": [
+          {
+            "config": {
+              "text": "Run with no input. Two orders fail a check. Open **Rejected orders** to see both, first the one that is out of stock (A-2), then the one with a bad address (A-3). **Notify purchasing** receives only A-2. Select a Link Out or Link In to show its connections. Set every inStock and addressOk value to true and run again: both Link Out nodes, both Link In nodes and the steps after them are skipped.",
+              "width": 420
+            },
+            "id": "guide",
+            "name": "How to run and what to expect",
+            "position": {
+              "x": -20.0,
+              "y": -420.0
+            },
+            "type": "core.note"
+          },
+          {
+            "config": {},
+            "id": "start",
+            "name": "Run with synthetic data",
+            "position": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "type": "trigger.start"
+          },
+          {
+            "config": {
+              "keepOnlySet": true,
+              "assignments": [
+                {
+                  "name": "orders",
+                  "type": "json",
+                  "value": "[{\"id\": \"A-1\", \"inStock\": true, \"addressOk\": true}, {\"id\": \"A-2\", \"inStock\": false, \"addressOk\": true}, {\"id\": \"A-3\", \"inStock\": true, \"addressOk\": false}]"
+                }
+              ]
+            },
+            "id": "orders",
+            "name": "Three orders",
+            "position": {
+              "x": 220.0,
+              "y": 0.0
+            },
+            "type": "core.set"
+          },
+          {
+            "config": {
+              "field": "orders",
+              "outputField": "order"
+            },
+            "id": "split",
+            "name": "One item per order",
+            "position": {
+              "x": 440.0,
+              "y": 0.0
+            },
+            "type": "core.splitOut"
+          },
+          {
+            "config": {
+              "conditions": {
+                "conditions": [
+                  {
+                    "left": "{{ $json.order.inStock }}",
+                    "operator": "booleanIsTrue"
+                  }
+                ]
+              }
+            },
+            "id": "stock",
+            "name": "Check stock",
+            "position": {
+              "x": 680.0,
+              "y": -130.0
+            },
+            "type": "core.if"
+          },
+          {
+            "config": {
+              "conditions": {
+                "conditions": [
+                  {
+                    "left": "{{ $json.order.addressOk }}",
+                    "operator": "booleanIsTrue"
+                  }
+                ]
+              }
+            },
+            "id": "address",
+            "name": "Check address",
+            "position": {
+              "x": 680.0,
+              "y": 130.0
+            },
+            "type": "core.if"
+          },
+          {
+            "config": {},
+            "id": "outOfStock",
+            "name": "Out of stock",
+            "position": {
+              "x": 920.0,
+              "y": -130.0
+            },
+            "type": "core.linkOut"
+          },
+          {
+            "config": {},
+            "id": "badAddress",
+            "name": "Bad address",
+            "position": {
+              "x": 920.0,
+              "y": 130.0
+            },
+            "type": "core.linkOut"
+          },
+          {
+            "config": {},
+            "id": "rejected",
+            "name": "Rejected orders",
+            "position": {
+              "x": 0.0,
+              "y": 420.0
+            },
+            "type": "core.linkIn"
+          },
+          {
+            "behaviorVersion": 3,
+            "config": {
+              "level": "warning",
+              "message": "Order {{ $json.order.id }} was rejected"
+            },
+            "id": "log",
+            "name": "Log rejected orders",
+            "position": {
+              "x": 220.0,
+              "y": 420.0
+            },
+            "type": "core.log"
+          },
+          {
+            "config": {},
+            "id": "purchasing",
+            "name": "Reorder",
+            "position": {
+              "x": 0.0,
+              "y": 620.0
+            },
+            "type": "core.linkIn"
+          },
+          {
+            "config": {},
+            "id": "notify",
+            "name": "Notify purchasing",
+            "position": {
+              "x": 220.0,
+              "y": 620.0
+            },
+            "type": "core.noop"
+          }
+        ]
+      },
+      "key": "5a0c3a52-0d7e-4c0e-9d6c-3f1b6b0f7a76",
+      "name": "76 · Link In and Link Out",
+      "settings": {
+        "tags": [
+          "node-smoke-test"
+        ],
+        "timeout_ms": 45000
+      }
+    }
+  ],
+  "format": 3,
+  "variables": {}
+}

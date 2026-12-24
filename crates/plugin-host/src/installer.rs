@@ -119,6 +119,9 @@ impl Package {
             summary["protocol"] = json!(protocol);
             summary["execution"] = json!(self.prepared.manifest.execution);
             summary["operations"] = json!(self.operations());
+            if self.prepared.lookups != json!({}) {
+                summary["lookups"] = self.prepared.lookups.clone();
+            }
         }
         if let Some(pin) = &self.provider_pin {
             summary["provider_pin"] = json!(pin);

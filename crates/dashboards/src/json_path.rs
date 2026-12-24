@@ -35,7 +35,12 @@ pub fn parse_json_path(raw: &str) -> Result<Vec<JsonSegment>> {
     } else if trimmed.contains("->") {
         parse_arrow_path(trimmed)?
     } else {
-        parse_dot_path(trimmed.strip_prefix("$.").or_else(|| trimmed.strip_prefix('$')).unwrap_or(trimmed))?
+        parse_dot_path(
+            trimmed
+                .strip_prefix("$.")
+                .or_else(|| trimmed.strip_prefix('$'))
+                .unwrap_or(trimmed),
+        )?
     };
 
     if segments.is_empty() {
@@ -148,7 +153,9 @@ fn parse_dot_path(input: &str) -> Result<Vec<JsonSegment>> {
                 if unquoted.is_empty() {
                     return Err(Error::Invalid("empty bracket segment in JSON path".into()));
                 }
-                if b.len() == unquoted.len() && let Ok(idx) = unquoted.parse::<usize>() {
+                if b.len() == unquoted.len()
+                    && let Ok(idx) = unquoted.parse::<usize>()
+                {
                     out.push(JsonSegment::Index(idx));
                 } else {
                     out.push(JsonSegment::Key(unquoted.to_owned()));
@@ -226,10 +233,16 @@ mod tests {
                 JsonSegment::Key("price".into()),
             ]
         );
-        assert_eq!(to_pg_text_array(&dot), vec!["customer", "items", "0", "price"]);
+        assert_eq!(
+            to_pg_text_array(&dot),
+            vec!["customer", "items", "0", "price"]
+        );
         assert_eq!(to_sql_json_path(&dot), "$.customer.items[0].price");
 
-        assert_eq!(parse_json_path("->'customer'->'items'->0->>'price'").unwrap(), dot);
+        assert_eq!(
+            parse_json_path("->'customer'->'items'->0->>'price'").unwrap(),
+            dot
+        );
         assert_eq!(parse_json_path("{customer,items,0,price}").unwrap(), dot);
         assert_eq!(parse_json_path("$.customer.items[0].price").unwrap(), dot);
         assert_eq!(

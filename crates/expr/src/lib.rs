@@ -410,6 +410,108 @@ pub fn node_references(config: &Value) -> NodeReferences {
     nodes
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct NodeRename {
+    pub source: String,
+    /// At least one reference now uses the new ID.
+    pub renamed: bool,
+    /// An expression mentions the old ID but could not be read.
+    pub unresolved: bool,
+}
+
+/// Point literal `$('from')` references in a template at `to`, keeping every
+/// other byte. `to` must not need escaping inside a string literal.
+pub fn rename_node(template: &str, from: &str, to: &str) -> NodeRename {
+    let mut result = NodeRename::default();
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        let (before, after) = rest.split_at(start + 2);
+        result.source.push_str(before);
+        let Some(end) = placeholder_end(after) else {
+            result.unresolved |= after.contains(from);
+            rest = after;
+            break;
+        };
+        let body = &after[..end];
+        rest = &after[end..];
+        let mut references = NodeReferences::default();
+        if eval::collect_refs(body.trim(), &mut references).is_err() {
+            result.unresolved |= body.contains(from);
+            result.source.push_str(body);
+            continue;
+        }
+        if !references.positional.contains(from) && !references.linked.contains(from) {
+            result.source.push_str(body);
+            continue;
+        }
+        let ranges = parser::node_literals(body, from).unwrap_or_default();
+        result.unresolved |= ranges.is_empty();
+        let mut copied = 0;
+        for range in ranges {
+            let quote = &body[range.start..=range.start];
+            result.source.push_str(&body[copied..range.start]);
+            result.source.extend([quote, to, quote]);
+            copied = range.end;
+            result.renamed = true;
+        }
+        result.source.push_str(&body[copied..]);
+    }
+    result.source.push_str(rest);
+    result
+}
+
+#[cfg(test)]
+#[test]
+fn renames_only_literal_node_references() {
+    let cases = [
+        ("{{ $('http1').item.id }}", "{{ $('call').item.id }}"),
+        (
+            "{{$( \"http1\" ).linked().a}}",
+            "{{$( \"call\" ).linked().a}}",
+        ),
+        (
+            "a {{ $('http1').first().x + $('http10').item.x }} b {{ [$('http1').all()] }}",
+            "a {{ $('call').first().x + $('http10').item.x }} b {{ [$('call').all()] }}",
+        ),
+        (
+            "{{ {\"a\": $('http1',).item} }} $('http1')",
+            "{{ {\"a\": $('call',).item} }} $('http1')",
+        ),
+    ];
+    for (source, expected) in cases {
+        let result = rename_node(source, "http1", "call");
+        assert_eq!(result.source, expected);
+        assert!(result.renamed && !result.unresolved, "{source}");
+    }
+    for source in [
+        "$('http1')",
+        "{{ \"$('http1')\" }}",
+        "{{ $json.http1 }}",
+        "{{ $('http10').item }}",
+        "{{ $json.é }} ü",
+    ] {
+        let result = rename_node(source, "http1", "call");
+        assert_eq!(result.source, source);
+        assert!(!result.renamed && !result.unresolved, "{source}");
+    }
+    for source in [
+        "{{ $('http1').item + }}",
+        "{{ $('http1').item",
+        "{{ $(http1) }}",
+    ] {
+        let result = rename_node(source, "http1", "call");
+        assert_eq!(result.source, source);
+        assert!(result.unresolved, "{source}");
+    }
+    let mixed = rename_node("{{ $('http1' }} {{ $('http1').item }}", "http1", "call");
+    assert_eq!(mixed.source, "{{ $('http1' }} {{ $('call').item }}");
+    assert!(mixed.renamed && mixed.unresolved);
+    assert_eq!(
+        rename_node("{{ $('it\\'s ü').item }}", "it's ü", "ok").source,
+        "{{ $('ok').item }}"
+    );
+}
+
 #[cfg(test)]
 #[test]
 fn named_node_numbers_in_typed_fields_and_text() {

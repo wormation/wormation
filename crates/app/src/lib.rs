@@ -21,6 +21,7 @@ pub mod mcp_servers;
 pub mod mcp_workflows;
 pub mod native_retirement;
 pub mod node_diagnostics;
+pub mod node_rename;
 pub mod packages;
 pub mod plugin_credentials;
 pub mod plugin_replacement;

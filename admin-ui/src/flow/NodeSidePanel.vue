@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Activity, LogIn, LogOut, Maximize2, Minimize2, PinOff, Play, Settings, SkipForward, SlidersHorizontal, StepForward, Trash2, X } from '@lucide/vue'
+import { Activity, Copy, LogIn, LogOut, Maximize2, Minimize2, PinOff, Play, Settings, SkipForward, SlidersHorizontal, StepForward, Trash2, X } from '@lucide/vue'
 import { useStorage } from '@vueuse/core'
 import { computed, inject, nextTick, provide, ref, shallowRef, useId, useTemplateRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
@@ -77,6 +77,10 @@ const props = defineProps<{
   runFinished?: boolean
   inputError?: string
   paused?: boolean
+  /** Survives a changed node ID, so the panel keeps its state. */
+  panelKey?: string
+  /** Why the node ID cannot change right now. */
+  idProblem?: string
 }>()
 const emit = defineEmits<{
   upgrade: [type?: string, samples?: unknown[]]
@@ -86,7 +90,7 @@ const emit = defineEmits<{
   run: [action: 'input' | 'test']; unpin: []; 'run-from': []
   'update:input-choice': [choice: DataView['value']]
   'update:input-trigger': [id?: string]
-  close: []; delete: []
+  close: []; delete: []; 'change-id': []
 }>()
 
 const tab = ref('params')
@@ -161,6 +165,15 @@ async function goToErrorLine() {
   codeLine.value = undefined
   await nextTick()
   codeLine.value = line
+}
+
+async function copyId() {
+  try {
+    await navigator.clipboard.writeText(props.nodeId)
+    toast.success('Node ID copied')
+  } catch {
+    notifyError('Could not copy the node ID', { message: 'Check whether this browser allows clipboard access.' })
+  }
 }
 
 const outputJump = ref(0)
@@ -295,7 +308,7 @@ const usage = computed(() => {
 
 <template>
   <NodeDetailsLayout
-    :key="nodeId"
+    :key="panelKey ?? nodeId"
     v-slot="{ expanded, toggle }"
     :title="name || nodeType?.displayName || nodeId"
     :width="editorWidth + mappingWidth"
@@ -722,6 +735,50 @@ const usage = computed(() => {
               maxlength="120"
               @update:model-value="emit('update:name', String($event))"
             />
+          </div>
+          <div
+            v-if="!readonly"
+            role="group"
+            :aria-labelledby="`${editorId}-node-id`"
+            class="mb-3 space-y-1 text-sm"
+          >
+            <span
+              :id="`${editorId}-node-id`"
+              class="font-medium"
+            >Node ID</span>
+            <div class="flex items-center gap-1">
+              <code class="min-w-0 flex-1 wrap-anywhere">{{ nodeId }}</code>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Copy node ID"
+                title="Copy node ID"
+                @click="copyId"
+              >
+                <Copy />
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label="Change node ID…"
+                :disabled="!!idProblem"
+                :aria-describedby="`${editorId}-node-id-help`"
+                @click="emit('change-id')"
+              >
+                Change…
+              </Button>
+            </div>
+            <p
+              :id="`${editorId}-node-id-help`"
+              class="text-xs text-muted-foreground wrap-anywhere"
+            >
+              <template v-if="idProblem">
+                {{ idProblem }}
+              </template>
+              <template v-else>
+                Used in expressions, such as <code>$('{{ nodeId }}')</code>.
+              </template>
+            </p>
           </div>
           <Button
             v-if="canMap"

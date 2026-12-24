@@ -3,6 +3,8 @@
 * xref:nodes:flow-control/approval.adoc[Approval] (`core.approval`)
 * xref:nodes:flow-control/filter.adoc[Filter] (`core.filter`)
 * xref:nodes:flow-control/if.adoc[If] (`core.if`)
+* xref:nodes:flow-control/link-in.adoc[Link In] (`core.linkIn`)
+* xref:nodes:flow-control/link-out.adoc[Link Out] (`core.linkOut`)
 * xref:nodes:flow-control/merge.adoc[Merge] (`core.merge`)
 * xref:nodes:flow-control/switch.adoc[Switch] (`core.switch`)
 * xref:nodes:flow-control/wait.adoc[Wait] (`core.wait`)

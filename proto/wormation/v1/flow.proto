@@ -30,6 +30,8 @@ service FlowService {
   rpc SaveFlow(SaveFlowRequest) returns (SaveFlowResponse);
   rpc CountNodeDedupData(CountNodeDedupDataRequest) returns (CountNodeDedupDataResponse);
   rpc ClearNodeDedupData(ClearNodeDedupDataRequest) returns (ClearNodeDedupDataResponse);
+  // Preview a node ID change in an unsaved draft. Stores nothing.
+  rpc ReviewNodeRename(ReviewNodeRenameRequest) returns (ReviewNodeRenameResponse);
   rpc ReviewPluginReplacement(ReviewPluginReplacementRequest) returns (ReviewPluginReplacementResponse);
   rpc ListNativeReferences(ListNativeReferencesRequest) returns (ListNativeReferencesResponse);
   rpc ReviewPluginUpgrade(ReviewPluginUpgradeRequest) returns (ReviewPluginUpgradeResponse);
@@ -881,6 +883,30 @@ message SaveFlowRequest {
 message SaveFlowResponse {
   Flow flow = 1;
   repeated string warnings = 2;
+}
+
+message ReviewNodeRenameRequest {
+  // The current draft. Its ID must belong to a stored flow.
+  Flow flow = 1;
+  string node_id = 2;
+  string new_id = 3;
+}
+
+message NodeReference {
+  string node_id = 1;
+  // Object keys and array indices of the config field, joined with dots.
+  string field = 2;
+}
+
+message ReviewNodeRenameResponse {
+  // The draft with the new ID and updated references.
+  Flow flow = 1;
+  uint32 connections = 2;
+  repeated NodeReference updated = 3;
+  // Fields that may still use the old ID.
+  repeated NodeReference check = 4;
+  // Effects of publishing the new ID.
+  repeated string warnings = 5;
 }
 
 message CountNodeDedupDataRequest {

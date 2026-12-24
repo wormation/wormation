@@ -6,6 +6,7 @@ const ONLINE_SECONDS: i32 = 30;
 
 pub const PLUGIN_CREDENTIALS: &str = "host:plugin-credentials-v1";
 pub const PLUGIN_REUSE: &str = "host:plugin-credential-reuse-v1";
+pub const PLUGIN_CHOICES: &str = "host:plugin-declared-choices-v1";
 pub const PROTECTED_HTTP: &str = "host:protected-http-v1";
 pub const PROTECTED_FORGEJO: &str = "host:protected-forgejo-v2";
 pub const FORGEJO_SIGNING: &str = "host:forgejo-signing-v1";
@@ -34,7 +35,7 @@ pub async fn supported_capabilities(pool: &PgPool, capabilities: &[String]) -> R
     ).bind(capabilities).bind(ONLINE_SECONDS).fetch_all(pool).await?)
 }
 
-pub async fn supports(pool: &PgPool, capability: &str) -> Result<bool> {
+pub async fn supports(pool: impl sqlx::PgExecutor<'_>, capability: &str) -> Result<bool> {
     Ok(sqlx::query_scalar(
         "SELECT coalesce(bool_and(coalesce($1 = ANY(node_capabilities), false)), false)
          FROM worker_registrations WHERE NOT stopped AND last_seen_at >= now() - make_interval(secs=>$2)"

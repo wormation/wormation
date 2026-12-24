@@ -595,22 +595,23 @@ pub fn validate_panel(panel: &Panel) -> Result<()> {
                 idx + 1
             )));
         }
-        parse_json_path(&jc.path).map_err(|e| {
-            Error::Invalid(format!("JSON column {}: {e}", idx + 1))
-        })?;
+        parse_json_path(&jc.path)
+            .map_err(|e| Error::Invalid(format!("JSON column {}: {e}", idx + 1)))?;
     }
     for (idx, dim) in q.dimensions.iter().enumerate() {
         if let Some(path) = dim.json_path.as_deref().filter(|s| !s.trim().is_empty()) {
-            parse_json_path(path).map_err(|e| {
-                Error::Invalid(format!("dimension {}: {e}", idx + 1))
-            })?;
+            parse_json_path(path)
+                .map_err(|e| Error::Invalid(format!("dimension {}: {e}", idx + 1)))?;
         }
     }
     for (idx, measure) in q.measures.iter().enumerate() {
-        if let Some(path) = measure.json_path.as_deref().filter(|s| !s.trim().is_empty()) {
-            parse_json_path(path).map_err(|e| {
-                Error::Invalid(format!("measure {}: {e}", idx + 1))
-            })?;
+        if let Some(path) = measure
+            .json_path
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            parse_json_path(path)
+                .map_err(|e| Error::Invalid(format!("measure {}: {e}", idx + 1)))?;
         }
         if measure.op.needs_column()
             && measure

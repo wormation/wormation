@@ -3,6 +3,7 @@ import type { ComputedRef, InjectionKey } from 'vue'
 
 import type { AssistantPurpose } from '@/gen/wormation/v1/assistant_pb'
 import { type Flow, FlowNodeSchema } from '@/gen/wormation/v1/flow_pb'
+import { renamedNodes } from './nodeId'
 
 export type AssistantEntry = {
   purpose: AssistantPurpose
@@ -19,9 +20,11 @@ export function draftChanges(base: Flow, preview: Flow) {
   const edgeKey = (edge: Flow['edges'][number]) => JSON.stringify([edge.from, edge.fromPort, edge.to, edge.toPort])
   const oldEdges = new Set(base.edges.map(edgeKey))
   const newEdges = new Set(preview.edges.map(edgeKey))
+  const renamed = renamedNodes(base, preview)
   return {
-    added: preview.nodes.filter((node) => !before.has(node.id)),
-    removed: base.nodes.filter((node) => !after.has(node.id)),
+    renamed,
+    added: preview.nodes.filter((node) => !before.has(node.id) && !renamed.some(({ to }) => to === node.id)),
+    removed: base.nodes.filter((node) => !after.has(node.id) && !renamed.some(({ from }) => from === node.id)),
     changed: preview.nodes.filter((node) => {
       const current = before.get(node.id)
       return current && (!equals(FlowNodeSchema, { ...current, configJson: '' }, { ...node, configJson: '' })

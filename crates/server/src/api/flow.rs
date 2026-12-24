@@ -2,7 +2,7 @@ use prost::Message;
 use sha2::{Digest, Sha256};
 use tonic::{Request, Response, Status};
 use wormation_app::{
-    flow_directory as directory, flows as application, plugin_upgrade as upgrade,
+    flow_directory as directory, flows as application, node_rename, plugin_upgrade as upgrade,
     workflow_archive as archive,
 };
 use wormation_auth::Scope;
@@ -12,8 +12,8 @@ use wormation_db::{
 };
 
 use super::convert::{
-    definition_from_pb, flow_list_to_pb, flow_to_pb, folder_to_pb, node_type_to_pb,
-    settings_from_pb,
+    definition_from_pb, definition_to_pb, flow_list_to_pb, flow_to_pb, folder_to_pb,
+    node_type_to_pb, settings_from_pb,
 };
 use super::pb::{self, flow_service_server::FlowService};
 use super::{app_err, db_err, parse_id};
@@ -642,6 +642,45 @@ impl FlowService for FlowApi {
         Ok(Response::new(pb::SaveFlowResponse {
             flow: Some(flow_to_pb(row)),
             warnings,
+        }))
+    }
+
+    async fn review_node_rename(
+        &self,
+        req: Request<pb::ReviewNodeRenameRequest>,
+    ) -> Result<Response<pb::ReviewNodeRenameResponse>, Status> {
+        super::require_behavior_client(&req, self.state.registry.versioned_writes())?;
+        let tenant = auth::require_scope(&req, Scope::FlowsWrite)?.tenant_id;
+        let input = req.into_inner();
+        let mut flow = input
+            .flow
+            .ok_or_else(|| Status::invalid_argument("flow required"))?;
+        let mut definition = definition_from_pb(&flow)?;
+        let result = node_rename::review(
+            &self.state.pool,
+            tenant,
+            parse_id(&flow.id)?,
+            &mut definition,
+            &input.node_id,
+            &input.new_id,
+        )
+        .await
+        .map_err(app_err)?;
+        (flow.nodes, flow.edges) = definition_to_pb(definition);
+        let references = |list: Vec<node_rename::Reference>| {
+            list.into_iter()
+                .map(|item| pb::NodeReference {
+                    node_id: item.node,
+                    field: item.field,
+                })
+                .collect()
+        };
+        Ok(Response::new(pb::ReviewNodeRenameResponse {
+            flow: Some(flow),
+            connections: result.connections as u32,
+            updated: references(result.updated),
+            check: references(result.check),
+            warnings: result.warnings,
         }))
     }
 

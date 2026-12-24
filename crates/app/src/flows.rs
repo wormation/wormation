@@ -3,10 +3,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use wormation_db::{PgPool, Uuid, flows as store, retention::FlowSettings, triggers, versions};
-use wormation_engine::{Edge, FlowDefinition, Node, NodeSettings, Position};
+use wormation_engine::{Edge, FlowDefinition, Node, NodeSettings, Position, link};
 use wormation_nodes::Registry;
 
-use crate::{Error, Result};
+use crate::{
+    Error, Result,
+    node_rename::{self, Rename},
+};
 
 fn gated_kinds() -> impl Iterator<Item = &'static str> {
     [
@@ -17,13 +20,19 @@ fn gated_kinds() -> impl Iterator<Item = &'static str> {
         "core.mapFields",
         wormation_engine::internal_table::KIND,
         wormation_engine::LOOP_KIND,
+        link::OUT_KIND,
+        link::IN_KIND,
     ]
     .into_iter()
     .chain(wormation_triggers::input::VERSIONED)
 }
 
+/// Older workers know the version before this one. Version 1 is a new kind that
+/// they cannot run at all.
 fn gated_version(kind: &str) -> u32 {
-    if matches!(kind, "core.log" | wormation_engine::internal_table::KIND) {
+    if matches!(kind, link::OUT_KIND | link::IN_KIND) {
+        1
+    } else if matches!(kind, "core.log" | wormation_engine::internal_table::KIND) {
         3
     } else {
         2
@@ -318,7 +327,11 @@ pub async fn require_capabilities(pool: &PgPool, definition: &FlowDefinition) ->
         .iter()
         .filter_map(|node| {
             let version = node.behavior_version.or_else(|| {
-                matches!(node.kind.as_str(), "core.variable" | "core.stack").then_some(1)
+                matches!(
+                    node.kind.as_str(),
+                    "core.variable" | "core.stack" | link::OUT_KIND | link::IN_KIND
+                )
+                .then_some(1)
             });
             version.map(|v| format!("{}@{v}", node.kind))
         })
@@ -490,6 +503,17 @@ pub enum Patch {
         from_port: Option<String>,
         to_port: Option<String>,
     },
+    /// Change a node's ID and the references to it. Later operations use the new ID.
+    SetNodeId {
+        node: String,
+        id: String,
+    },
+    /// Set a node's display name. An empty name shows the node type.
+    SetNodeName {
+        node: String,
+        name: String,
+    },
+    /// Rename the flow.
     Rename {
         name: String,
     },
@@ -514,6 +538,7 @@ impl From<Coordinates> for Position {
     }
 }
 
+/// Apply and save ordered edits. Also reports the node IDs they changed.
 pub async fn patch(
     pool: &PgPool,
     registry: &Registry,
@@ -522,14 +547,14 @@ pub async fn patch(
     updates: Vec<Patch>,
     parallel_nodes: Option<bool>,
     authority: wormation_db::internal_tables::Authority,
-) -> Result<store::FlowRow> {
+) -> Result<(store::FlowRow, Vec<Rename>)> {
     let mut original = get(pool, tenant, id).await?;
     if expected_draft_version.is_some_and(|version| version != original.draft_version) {
         return Err(Error::Conflict(
             "draft changed; reload with get_flow and review before retrying",
         ));
     }
-    apply_for_workers(
+    let mut renames = apply_for_workers(
         pool,
         registry,
         &mut original.name,
@@ -537,10 +562,13 @@ pub async fn patch(
         updates,
     )
     .await?;
+    for rename in &mut renames {
+        rename.warnings = node_rename::warnings(pool, &original, &rename.from).await?;
+    }
     if let Some(enabled) = parallel_nodes {
         original.settings.0.parallel_nodes = enabled;
     }
-    save_version(
+    let saved = save_version(
         pool,
         registry,
         tenant,
@@ -560,7 +588,8 @@ pub async fn patch(
             ..Default::default()
         },
     )
-    .await
+    .await?;
+    Ok((saved, renames))
 }
 
 /// Apply ordered edits to a private draft. The save operation validates the
@@ -569,7 +598,7 @@ pub fn apply(
     name: &mut String,
     definition: &mut FlowDefinition,
     updates: Vec<Patch>,
-) -> Result<()> {
+) -> Result<Vec<Rename>> {
     apply_versioned(&Registry::default(), name, definition, updates)
 }
 
@@ -578,7 +607,7 @@ pub fn apply_versioned(
     name: &mut String,
     definition: &mut FlowDefinition,
     updates: Vec<Patch>,
-) -> Result<()> {
+) -> Result<Vec<Rename>> {
     apply_edits(registry, name, definition, updates, &[])
 }
 
@@ -589,7 +618,7 @@ pub async fn apply_for_workers(
     name: &mut String,
     definition: &mut FlowDefinition,
     updates: Vec<Patch>,
-) -> Result<()> {
+) -> Result<Vec<Rename>> {
     let mut gated = vec![];
     for kind in gated_kinds() {
         if registry.versioned_writes()
@@ -610,12 +639,13 @@ fn apply_edits(
     definition: &mut FlowDefinition,
     updates: Vec<Patch>,
     gated: &[&str],
-) -> Result<()> {
+) -> Result<Vec<Rename>> {
     if updates.len() > 100 {
         return Err(Error::Invalid(
             "a patch can apply at most 100 operations".into(),
         ));
     }
+    let mut renames = Vec::new();
     for edit in updates {
         match edit {
             Patch::AddNode {
@@ -659,6 +689,11 @@ fn apply_edits(
                 {
                     return Err(Error::Conflict(
                         "Upgrade all online workers before adding Log v3 messages",
+                    ));
+                }
+                if gated.contains(&kind.as_str()) && gated_version(&kind) == 1 {
+                    return Err(Error::Conflict(
+                        "Upgrade all online workers before adding Link Out or Link In",
                     ));
                 }
                 definition.nodes.push(Node {
@@ -743,13 +778,20 @@ fn apply_edits(
                     })?;
                 definition.edges.remove(index);
             }
+            Patch::SetNodeId { node, id } => {
+                renames.push(node_rename::rename(definition, &node, &id)?);
+            }
+            Patch::SetNodeName { node, name } => {
+                node_rename::validate_name(&name)?;
+                node_mut(definition, &node)?.name = name;
+            }
             Patch::Rename { name: replacement } => *name = replacement,
             Patch::Move { node, position } => {
                 node_mut(definition, &node)?.position = Some(position.into())
             }
         }
     }
-    Ok(())
+    Ok(renames)
 }
 
 fn edge(from: String, to: String, source: Option<String>, target: Option<String>) -> Edge {

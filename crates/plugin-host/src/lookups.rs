@@ -1,4 +1,4 @@
-//! Reviewed read profiles. A guest cannot supply a URL or run in a lookup job.
+//! Reviewed GET declarations and built-in profiles. Lookup jobs never run guest code.
 use crate::{host::HttpRequest, http::Network};
 use anyhow::{Result, ensure};
 use reqwest::Url;
@@ -9,7 +9,10 @@ use std::time::Duration;
 use wormation_credentials::Resolved;
 use wormation_db::{PgPool, Uuid, credential_jobs::Job, plugin_choices as jobs};
 
-const INVALID: &str = "Check the lookup field, connection and literal repository.";
+mod declared;
+pub(super) use declared::describe;
+const INVALID: &str = "Check the lookup field, connection and literal parent values.";
+const UNEXPECTED: &str = "Unexpected service response. Enter a value manually.";
 const UNAVAILABLE: &str = "Lookup unavailable. Enter a value manually.";
 const DENIED: &str = "Check lookup approval, connection access and the installed version.";
 const RATE: &str = "Lookup rate limit reached. Retry in a minute.";
@@ -25,6 +28,11 @@ fn key(name: &str) -> bool {
 }
 
 pub(super) fn requirements(schema: &Value, requires: &mut BTreeSet<String>) -> Result<()> {
+    crate::lookup_schema::validate(schema).map_err(anyhow::Error::msg)?;
+    if let Some(declared) = schema["lookups"].as_object() {
+        ensure!(requires.contains("http"), "declared lookups require HTTP");
+        requires.extend(declared.keys().map(|name| format!("choices:{name}")));
+    }
     let Some(fields) = schema["fields"].as_array() else {
         return Ok(());
     };
@@ -90,12 +98,18 @@ pub struct Request {
 pub struct Choice {
     pub label: String,
     pub value: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 pub struct Page {
     pub choices: Vec<Choice>,
     pub continuation: Option<Uuid>,
+    #[serde(default)]
+    pub truncated: bool,
+    #[serde(default)]
+    pub skipped: u32,
 }
 
 fn repository(value: &str) -> bool {
@@ -166,11 +180,13 @@ fn project(profile: &str, body: &[u8], search: &str, auth: &Resolved) -> Option<
         choices.push(Choice {
             label: label.to_owned(),
             value,
+            detail: String::new(),
         });
     }
     Some(Page {
         choices,
         continuation: (rows.len() == 25).then(Uuid::new_v4),
+        ..Default::default()
     })
 }
 
@@ -236,11 +252,11 @@ pub async fn lookup(pool: &PgPool, caller: jobs::Caller, request: Request) -> Re
         || request.kind.len() > 512
         || request.search.len() > 256
         || request.search.chars().any(char::is_control)
-        || request.parents.len() > 1
+        || request.parents.len() > 3
         || request
             .parents
             .iter()
-            .any(|(k, v)| !key(k) || !repository(v))
+            .any(|(k, v)| !key(k) || !declared::literal(v))
     {
         return Err(INVALID.into());
     }
@@ -260,6 +276,11 @@ pub async fn lookup(pool: &PgPool, caller: jobs::Caller, request: Request) -> Re
         jobs::Admission::Queued(id) => id,
         jobs::Admission::Denied => return Err(DENIED.into()),
         jobs::Admission::Throttled => return Err(RATE.into()),
+        jobs::Admission::Upgrade => {
+            return Err(
+                "Upgrade all live workers to use this lookup. Enter a value manually.".into(),
+            );
+        }
     };
     let mut pending = Pending(pool.clone(), caller, Some(id));
     tokio::time::timeout(Duration::from_secs(12), async {
@@ -299,26 +320,41 @@ pub async fn execute(
     let fetch = async {
         let task = authorized().await?;
         let credential = job.credential_id.ok_or(DENIED)?;
-        let auth = resolver.resolve(credential).await.map_err(|_| DENIED)?;
-        let target = url(
-            &task.profile,
-            task.parent.as_deref().unwrap_or_default(),
-            &task.search,
-            task.page,
-            &auth,
-        )
-        .ok_or(INVALID)?;
-        let (hosts, ranges) = wormation_db::plugin_network::for_request(
+        if let Some(d) = &task.declaration {
+            declared::validate_parents(d, &task.parents).ok_or(INVALID)?;
+        } else if task.parent.as_deref().is_some_and(|s| !repository(s)) {
+            return Err(INVALID);
+        }
+        let (mut hosts, ranges) = wormation_db::plugin_network::for_request(
             pool,
             job.tenant_id,
             task.installation,
             Some(credential),
-            None,
+            task.recipe.as_deref(),
             None,
         )
         .await
         .map_err(|_| UNAVAILABLE)?
         .ok_or(DENIED)?;
+        let source = resolver
+            .resolve(credential)
+            .await
+            .map_err(|_| "Connection unavailable. Check or reconnect the account.")?;
+        let converted =
+            declared::connection(pool, job.tenant_id, &task, &source, &mut hosts).await?;
+        let auth = converted.as_ref().unwrap_or(&source);
+        let target = if let Some(d) = &task.declaration {
+            declared::url(d, &task, auth)
+        } else {
+            url(
+                &task.profile,
+                task.parent.as_deref().unwrap_or_default(),
+                &task.search,
+                task.page,
+                auth,
+            )
+        }
+        .ok_or(INVALID)?;
         let network = Network::scoped(ranges);
         let request = HttpRequest {
             method: "GET".into(),
@@ -327,30 +363,53 @@ pub async fn execute(
             body: None,
         };
         let prepared = network
-            .prepare(&HashSet::from_iter(hosts), request, Some(&auth), None)
+            .prepare(&HashSet::from_iter(hosts), request, Some(auth), None)
             .map_err(|_| DENIED)?;
         authorized().await?;
         let (response, encoded) = Network::dispatch(prepared).await.map_err(|_| UNAVAILABLE)?;
         match response.status().as_u16() {
             200 => {}
             401 => return Err("Connection expired. Reconnect or enter a value manually."),
-            403 => return Err(DENIED),
+            403 => return Err("The connection lacks permission at the service."),
+            404 => return Err("The requested resource was not found at the service."),
             429 => return Err(RATE),
-            _ => return Err(UNAVAILABLE),
+            _ => return Err(UNEXPECTED),
         }
-        let response =
-            Network::read_response(response, Some(&auth), encoded, Some(2 * 1024 * 1024))
+        let (page, cursor) = if let Some(d) = &task.declaration {
+            // Check decoded strings too: a reflection can contain JSON escapes.
+            let response = Network::read_response(response, None, None, Some(2 * 1024 * 1024))
                 .await
-                .map_err(|_| UNAVAILABLE)?;
-        let page =
-            project(&task.profile, &response.body, &task.search, &auth).ok_or(UNAVAILABLE)?;
+                .map_err(|_| UNEXPECTED)?;
+            let extra = encoded.as_ref().map(|s| s.as_str()).unwrap_or_default();
+            let redactors = [
+                auth.secrets.redactor(&[extra]),
+                source.secrets.redactor(&[]),
+            ];
+            declared::project(d, &task, &response.body, &redactors).ok_or(UNEXPECTED)?
+        } else {
+            let response =
+                Network::read_response(response, Some(auth), encoded, Some(2 * 1024 * 1024))
+                    .await
+                    .map_err(|_| UNEXPECTED)?;
+            (
+                project(&task.profile, &response.body, &task.search, auth).ok_or(UNEXPECTED)?,
+                None,
+            )
+        };
         let payload = serde_json::to_value(&page).map_err(|_| UNAVAILABLE)?;
         if payload.to_string().len() > 32768 {
             return Err(UNAVAILABLE);
         }
-        jobs::complete(pool, job.tenant_id, job.id, payload, page.continuation)
-            .await
-            .map_err(|_| UNAVAILABLE)
+        jobs::complete(
+            pool,
+            job.tenant_id,
+            job.id,
+            payload,
+            page.continuation,
+            cursor.as_deref(),
+        )
+        .await
+        .map_err(|_| UNAVAILABLE)
     };
     let cancel = async {
         loop {

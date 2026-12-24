@@ -202,6 +202,7 @@ fn to_pb(version: plugins::Version) -> pb::PluginVersion {
         credential_provider: version.kinds.is_empty(),
         installation: version.installation.to_string(),
         operations: operations(version.operation_requests, &version.operation_grants),
+        lookups_json: version.lookups.to_string(),
         provider_pin: version.provider_pin.unwrap_or_default(),
         credential_usage: None,
         node_count: None,
@@ -451,6 +452,7 @@ fn preview(value: &Value) -> Result<pb::PluginVersion, Status> {
     );
     Ok(pb::PluginVersion {
         credential_provider: package["credential_provider"] == true,
+        lookups_json: package["lookups"].to_string(),
         operations: operations(
             package
                 .get("operations")
@@ -528,12 +530,15 @@ impl PluginService for PluginApi {
             .await
             .map_err(Status::failed_precondition)?;
         Ok(Response::new(pb::LookupPluginChoicesResponse {
+            truncated: page.truncated,
+            skipped: page.skipped,
             choices: page
                 .choices
                 .into_iter()
                 .map(|ch| pb::PluginChoice {
                     label: ch.label,
                     value: ch.value,
+                    detail: ch.detail,
                 })
                 .collect(),
             continuation: page
@@ -1630,9 +1635,15 @@ impl PluginService for PluginApi {
         )
         .await
         .map_err(db_err)?;
-        plugins::record_operations(&mut tx, tenant, &mut result, package.operations())
-            .await
-            .map_err(db_err)?;
+        plugins::record_capabilities(
+            &mut tx,
+            tenant,
+            &mut result,
+            package.operations(),
+            &package.prepared.lookups,
+        )
+        .await
+        .map_err(db_err)?;
         wormation_db::triggers::callback_ingress::record(
             &mut tx,
             tenant,
@@ -1773,9 +1784,15 @@ impl PluginService for PluginApi {
         )
         .await
         .map_err(db_err)?;
-        plugins::record_operations(&mut tx, tenant, &mut result, package.operations())
-            .await
-            .map_err(db_err)?;
+        plugins::record_capabilities(
+            &mut tx,
+            tenant,
+            &mut result,
+            package.operations(),
+            &package.prepared.lookups,
+        )
+        .await
+        .map_err(db_err)?;
         wormation_db::triggers::callback_ingress::record(
             &mut tx,
             tenant,

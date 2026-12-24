@@ -3,12 +3,13 @@ import type { Connection, Edge } from '@xyflow/vue'
 import type { NodeType } from '@/gen/wormation/v1/flow_pb'
 
 import { type EdgeData, graphEdge, port } from './convert'
-import { type Config, ERROR, MAIN, inputPorts, outputPorts } from './schema'
+import { type Config, ERROR, LINK_IN, LINK_OUT, MAIN, inputPorts, outputPorts } from './schema'
 
 type InsertionPorts = { input: string; output: string }
 
 export function insertionPorts(type: NodeType, config: Config, runtimePorts?: string[]): InsertionPorts | undefined {
-  if (type.trigger) return
+  // Each end of a link has a paired side that takes no ordinary wire.
+  if (type.trigger || type.type === LINK_OUT || type.type === LINK_IN) return
   const input = inputPorts(type, config)[0]
   const outputs = outputPorts(type, config, undefined, runtimePorts)
   const output = outputs.includes(MAIN) ? MAIN : outputs.find((id) => id !== ERROR)

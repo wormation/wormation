@@ -5,7 +5,7 @@ import type { ComputedRef, InjectionKey } from 'vue'
 import type { NodeType } from '@/gen/wormation/v1/flow_pb'
 
 import { port } from './convert'
-import { type Config, MAIN, inputPorts, outputPorts } from './schema'
+import { type Config, MAIN, inputPorts, outputPorts, wirePorts } from './schema'
 
 export type XY = { x: number; y: number }
 
@@ -33,10 +33,10 @@ export function tileHeight(inputs: number, outputs: number) {
 /** Edge between the link's node and a new node of `type`, using the new node's first matching port. */
 export function quickAddConnection(type: NodeType | undefined, config: Config, id: string, link: QuickAddLink): Connection | undefined {
   if (link.side === 'source') {
-    const to = inputPorts(type, config)[0]
+    const to = wirePorts(type, config).inputs[0]
     return to ? { source: link.nodeId, sourceHandle: link.port, target: id, targetHandle: to } : undefined
   }
-  const from = outputPorts(type, config)[0]
+  const from = wirePorts(type, config).outputs[0]
   return from ? { source: id, sourceHandle: from, target: link.nodeId, targetHandle: link.port } : undefined
 }
 

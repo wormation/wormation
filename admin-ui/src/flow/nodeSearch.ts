@@ -3,7 +3,7 @@ import type { NodeType } from '@/gen/wormation/v1/flow_pb'
 
 import { insertionPorts } from './connections'
 import { compareCategories } from './nodeCategories'
-import { defaultConfig, hiddenFromPicker, inputPorts, outputPorts } from './schema'
+import { defaultConfig, hiddenFromPicker, wirePorts } from './schema'
 
 /** [start, end) character ranges in the display name that matched the query. */
 export type MatchRange = [number, number]
@@ -31,9 +31,9 @@ const tokens = (query: string) => normalize(query).text.split(/\s+/).filter(Bool
 export function canProvide(type: NodeType, need: PortNeed | undefined): boolean {
   if (hiddenFromPicker(type)) return false
   if (!need) return true
-  if (need === 'input') return !type.trigger && inputPorts(type).length > 0
+  if (need === 'input') return !type.trigger && wirePorts(type).inputs.length > 0
   if (need === 'both') return !!insertionPorts(type, defaultConfig(type))
-  return outputPorts(type, defaultConfig(type)).length > 0
+  return wirePorts(type, defaultConfig(type)).outputs.length > 0
 }
 
 function scoreToken(token: string, name: string, extra: { id: string; category: string; description: string }) {

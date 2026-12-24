@@ -312,7 +312,9 @@ impl SqlExpr {
                 query
                     .push(format!("{prefix}(CASE WHEN ({ident} #>> "))
                     .push_bind(path.clone())
-                    .push(format!("::text[]) ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN ({ident} #>> "))
+                    .push(format!(
+                        "::text[]) ~ '^-?[0-9]+(\\.[0-9]+)?$' THEN ({ident} #>> "
+                    ))
                     .push_bind(path.clone())
                     .push(format!("::text[])::numeric END){suffix}"));
             }
@@ -330,7 +332,12 @@ fn measure_sql_expr(
         .map(str::trim)
         .filter(|s| !s.is_empty());
     match measure.op {
-        MeasureOp::CountRows => Ok((SqlExpr::Static("count(*)::text".into()), "bigint".into(), None, None)),
+        MeasureOp::CountRows => Ok((
+            SqlExpr::Static("count(*)::text".into()),
+            "bigint".into(),
+            None,
+            None,
+        )),
         MeasureOp::CountDistinct => {
             let col = resolve_col(schema, measure.column.as_deref().unwrap_or_default())?;
             let ident = column_sql(col.id);
@@ -341,8 +348,9 @@ fn measure_sql_expr(
                         format!("{}: JSON path requires a JSON column", col.name),
                     ));
                 }
-                let segs = parse_json_path(p)
-                    .map_err(|e| DashboardError::new(PanelErrorKind::InvalidQuery, e.to_string()))?;
+                let segs = parse_json_path(p).map_err(|e| {
+                    DashboardError::new(PanelErrorKind::InvalidQuery, e.to_string())
+                })?;
                 let label = json_path_label(&col.name, &segs);
                 Ok((
                     SqlExpr::JsonExtract {
@@ -374,8 +382,9 @@ fn measure_sql_expr(
                         format!("{}: JSON path requires a JSON column", col.name),
                     ));
                 }
-                let segs = parse_json_path(p)
-                    .map_err(|e| DashboardError::new(PanelErrorKind::InvalidQuery, e.to_string()))?;
+                let segs = parse_json_path(p).map_err(|e| {
+                    DashboardError::new(PanelErrorKind::InvalidQuery, e.to_string())
+                })?;
                 let label = json_path_label(&col.name, &segs);
                 Ok((
                     SqlExpr::JsonNumeric {
@@ -423,8 +432,9 @@ fn measure_sql_expr(
                         format!("{}: JSON path requires a JSON column", col.name),
                     ));
                 }
-                let segs = parse_json_path(p)
-                    .map_err(|e| DashboardError::new(PanelErrorKind::InvalidQuery, e.to_string()))?;
+                let segs = parse_json_path(p).map_err(|e| {
+                    DashboardError::new(PanelErrorKind::InvalidQuery, e.to_string())
+                })?;
                 let label = json_path_label(&col.name, &segs);
                 Ok((
                     SqlExpr::JsonNumeric {
@@ -449,7 +459,12 @@ fn measure_sql_expr(
                 } else {
                     format!("round(avg({ident})::numeric, 6)::text")
                 };
-                Ok((SqlExpr::Static(expr), "decimal".into(), Some(col.id.to_string()), None))
+                Ok((
+                    SqlExpr::Static(expr),
+                    "decimal".into(),
+                    Some(col.id.to_string()),
+                    None,
+                ))
             }
         }
         MeasureOp::Min => {
@@ -462,8 +477,9 @@ fn measure_sql_expr(
                         format!("{}: JSON path requires a JSON column", col.name),
                     ));
                 }
-                let segs = parse_json_path(p)
-                    .map_err(|e| DashboardError::new(PanelErrorKind::InvalidQuery, e.to_string()))?;
+                let segs = parse_json_path(p).map_err(|e| {
+                    DashboardError::new(PanelErrorKind::InvalidQuery, e.to_string())
+                })?;
                 let label = json_path_label(&col.name, &segs);
                 Ok((
                     SqlExpr::JsonExtract {
@@ -495,8 +511,9 @@ fn measure_sql_expr(
                         format!("{}: JSON path requires a JSON column", col.name),
                     ));
                 }
-                let segs = parse_json_path(p)
-                    .map_err(|e| DashboardError::new(PanelErrorKind::InvalidQuery, e.to_string()))?;
+                let segs = parse_json_path(p).map_err(|e| {
+                    DashboardError::new(PanelErrorKind::InvalidQuery, e.to_string())
+                })?;
                 let label = json_path_label(&col.name, &segs);
                 Ok((
                     SqlExpr::JsonExtract {
@@ -876,8 +893,9 @@ async fn run_row_table(
                         format!("{}: JSON path extraction requires a JSON column", col.name),
                     ));
                 }
-                let segs = parse_json_path(&jc.path)
-                    .map_err(|e| DashboardError::new(PanelErrorKind::InvalidQuery, e.to_string()))?;
+                let segs = parse_json_path(&jc.path).map_err(|e| {
+                    DashboardError::new(PanelErrorKind::InvalidQuery, e.to_string())
+                })?;
                 let label = jc
                     .label
                     .as_deref()
@@ -1017,9 +1035,13 @@ async fn run_aggregate(
     filters: Option<&EngFilters<rows::CheckedFilter>>,
     page: usize,
 ) -> Result<QueryResult, DashboardError> {
-    type DimSpec<'a> = (DimensionKind, &'a Column, Option<Vec<String>>, Option<String>);
-    let mut dim_cols: Vec<DimSpec<'_>> =
-        Vec::with_capacity(panel.query.dimensions.len());
+    type DimSpec<'a> = (
+        DimensionKind,
+        &'a Column,
+        Option<Vec<String>>,
+        Option<String>,
+    );
+    let mut dim_cols: Vec<DimSpec<'_>> = Vec::with_capacity(panel.query.dimensions.len());
     let mut has_time_bucket = false;
     let mut bucket_col: Option<&Column> = None;
 

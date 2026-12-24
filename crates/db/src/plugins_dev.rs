@@ -138,6 +138,7 @@ pub struct Build<'a> {
     pub policy: Option<&'a Value>,
     /// Callback triggers by `devlink.` node type.
     pub callback_triggers: BTreeMap<String, Declaration>,
+    pub lookups: serde_json::Value,
 }
 
 /// Serialize creates per tenant; fence reloads against unlink/relink and
@@ -160,9 +161,9 @@ pub async fn publish(
     let result=sqlx::query(
         "INSERT INTO plugin_dev_links(tenant_id,package,root,path,component_path,manifest,digest,component,kinds,
             approved_hosts,extra_hosts,credential_recipes,approved_types,allow_credential,icons,created_by,
-            approved_policy,approved_by,callback_triggers)
+            approved_policy,approved_by,callback_triggers,lookups)
          SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$19,
-            CASE WHEN $19::jsonb IS NULL THEN NULL ELSE $16 END,$20
+            CASE WHEN $19::jsonb IS NULL THEN NULL ELSE $16 END,$20,$21
          WHERE $17::uuid IS NULL
             OR EXISTS(SELECT FROM plugin_dev_links WHERE tenant_id=$1 AND installation=$17 AND last_checked_at=$18 FOR UPDATE)
          ON CONFLICT(tenant_id,package) DO UPDATE SET manifest=excluded.manifest,
@@ -171,6 +172,7 @@ pub async fn publish(
             allow_credential=excluded.allow_credential,icons=excluded.icons,last_built_at=clock_timestamp(),
             last_checked_at=clock_timestamp(),last_error=NULL,failed_digest=NULL,revision=gen_random_uuid(),
             approved_policy=excluded.approved_policy,callback_triggers=excluded.callback_triggers,
+            lookups=excluded.lookups,
             approved_by=CASE WHEN plugin_dev_links.approved_policy IS NOT DISTINCT FROM excluded.approved_policy
                 THEN plugin_dev_links.approved_by ELSE $16 END,
             pending_digest=NULL,pending_policy=NULL,pending_changes='{}',pending_token=NULL,pending_declined=false
@@ -181,6 +183,7 @@ pub async fn publish(
         .bind(previous.map(|l|l.installation)).bind(previous.map(|l|l.last_checked_at))
         .bind(b.policy)
         .bind((!b.callback_triggers.is_empty()).then_some(sqlx::types::Json(&b.callback_triggers)))
+        .bind(b.lookups)
         .execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(result.rows_affected() == 1)

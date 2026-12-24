@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Plugin authors can offer **Look up** for string fields using a declared GET
+  and a saved connection. Review each route under **Manage capabilities**.
+  Upgrade all workers before using these lookups. Manual entry remains available.
 - Create **Dashboards** from Internal Tables and connected databases
   (PostgreSQL, MySQL, MariaDB and SQL Server) with **Bar**, **Line**, **Pie**
   and **Table** panels powered by Apache ECharts (SVG), a shared URL-synced time
@@ -22,6 +25,16 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   tool with separate confirmations for administration and permanent deletion.
   Existing grants keep their tools. Upgrade every server and then the Admin
   UI before reopening discovery and consent.
+- Change a node's ID under **Parameters → Node ID**. Connections and expressions
+  such as `$('http1')` change with it in one undoable edit. The dialog lists fields
+  to check by hand and what publishing the new ID resets. MCP `patch_flow` and the
+  Flow assistant accept `set_node_id` and `set_node_name`. Update all servers before
+  the Admin UI.
+- Replace a long wire with **Link Out** and **Link In**. Select a connection and
+  choose **Convert to link**, or pick destinations and sources in the node panel.
+  Links stay hidden until you select one of their ends, and **Go to node** jumps to
+  the other one. Both ends belong to the same flow. Update all servers and workers
+  before you add links.
 
 ### Changed
 
@@ -34,6 +47,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- **Reload now** in Linked directories shows progress and reports the result
+  for that directory, even when the build digest stays the same.
 - New workflow bundles and flow packages use `wormation:credential:` placeholders.
   Existing exports still import. Upgrade the destination server before importing
   new exports that contain credentials.

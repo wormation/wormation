@@ -17,6 +17,7 @@ import ProtectedBindings from '@/components/ProtectedBindings.vue'
 import PluginUpgradeAssistant from '@/components/PluginUpgradeAssistant.vue'
 import NativeReferences from '@/components/NativeReferences.vue'
 import type { PluginCredentialCandidate, PluginCredentialRequest, PluginVersion } from '@/gen/wormation/v1/plugin_pb'
+import { lookupReviews } from '@/lib/lookupReviews'
 import { useFlowStore } from '@/stores/flows'
 import PluginMarketplace from '@/components/PluginMarketplace.vue'
 import DevPluginLinks from '@/components/DevPluginLinks.vue'
@@ -50,6 +51,7 @@ const fileInput = ref<HTMLInputElement>()
 const busy = ref(false)
 const uploadProgress = ref<{ name: string; stage: 'Read file' | 'Upload' }>()
 const editing = ref<PluginVersion>()
+const reviews = computed(() => lookupReviews(editing.value?.lookupsJson))
 const justInstalled = ref(false)
 const editOpen = ref(false)
 const hosts = ref<string[]>([])
@@ -697,7 +699,7 @@ async function reloadPlugins(removed: boolean) {
             <legend class="font-semibold">
               Node permissions
             </legend>
-            <p>Uncheck a permission to revoke it. Nodes missing a required permission cannot run.</p>
+            <p>Uncheck a permission to revoke it. Lookups are optional. Approve only read-only routes whose data flow editors may see.</p>
             <label
               v-for="(op, index) in editing.operations"
               :key="`${op.kind}:${op.operation}`"
@@ -718,6 +720,10 @@ async function reloadPlugins(removed: boolean) {
               <span v-else-if="op.operation === 'protected-forgejo-sign'">Sign approved federation requests as a dedicated Forgejo actor</span>
               <span v-else-if="op.operation === 'protected-capture'">Seal a newly issued token into an empty destination</span>
               <span v-else-if="op.operation === 'protected-consume'">Use a sealed credential for the approved verification or runner operation</span>
+              <span
+                v-else-if="op.operation.startsWith('choices:')"
+                class="min-w-0 break-all"
+              >{{ reviews.get(`${op.kind}:${op.operation}`) ?? 'Lookup details unavailable. Leave unchecked.' }}</span>
               <span v-else-if="op.operation.startsWith('lookup:repositories:')">Search Forgejo repositories · GET /api/v1/repos/search → data[].full_name</span>
               <span v-else-if="op.operation.startsWith('lookup:branches:')">Read Forgejo branches · GET /api/v1/repos/{owner}/{repo}/branches → name</span>
               <span v-else-if="op.operation.startsWith('lookup:labels:') || op.operation.startsWith('lookup:labelIds:')">Read Forgejo labels · GET /api/v1/repos/{owner}/{repo}/labels → {{ op.operation.startsWith('lookup:labels:') ? 'name' : 'name and ID' }}</span>

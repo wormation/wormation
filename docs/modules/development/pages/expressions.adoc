@@ -226,6 +226,10 @@ output. Both return `null` when the completed node has no output items.
 `$('prices').linked()` returns the `prices` item that contributed to the current
 input, using the original output port and item index rather than the current position.
 
+`prices` is the *Node ID* under *Parameters*, not the display name. To pick a readable
+ID and update the expressions that use it, see
+xref:development:editor-tools.adoc#node-id[Change a node ID].
+
 For example, if the node ID is `validateId`, use this HTTP Request URL,
 replacing `bookmarks.example.test` with your own host:
 

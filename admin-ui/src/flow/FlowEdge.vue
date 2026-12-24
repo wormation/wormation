@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { type Edge, type EdgeProps, EdgeToolbar, SmoothStepEdge, StraightEdge, getSmoothStepPath } from '@xyflow/vue'
-import { Plus, Trash2 } from '@lucide/vue'
+import { Link2, Plus, Trash2 } from '@lucide/vue'
 import { computed, inject } from 'vue'
 
 import { useRunStore } from '@/stores/run'
@@ -16,11 +16,15 @@ const props = withDefaults(defineProps<EdgeProps<Edge<EdgeData>> & {
   stepPosition?: number
   showActions: boolean
   animateRouting: boolean
+  /** A Link Out to Link In pairing. It takes no node in between. */
+  link: boolean
+  canConvert: boolean
 }>(), { borderRadius: undefined, offset: undefined, stepPosition: undefined })
 
 const run = useRunStore()
 const emit = defineEmits<{
   insert: [position: XY, button: HTMLButtonElement]
+  convert: []
   remove: []
 }>()
 const results = inject(canvasRun, undefined)
@@ -51,7 +55,7 @@ function insert(event: MouseEvent) {
 </script>
 
 <template>
-  <g :class="{ 'routed-edge': routed, 'recorded-edge': routed && recorded }">
+  <g :class="{ 'routed-edge': routed, 'recorded-edge': routed && recorded, 'link-edge': link }">
     <StraightEdge
       v-if="sourceHandleId === 'body'"
       v-bind="$props"
@@ -88,6 +92,7 @@ function insert(event: MouseEvent) {
       :class="{ '-translate-y-2': edgeLabel }"
     >
       <button
+        v-if="!link"
         type="button"
         data-insert-node
         aria-label="Insert node"
@@ -96,6 +101,16 @@ function insert(event: MouseEvent) {
         @click="insert"
       >
         <Plus aria-hidden="true" />
+      </button>
+      <button
+        v-if="canConvert"
+        type="button"
+        aria-label="Convert to link"
+        title="Convert to link"
+        class="edge-action"
+        @click="emit('convert')"
+      >
+        <Link2 aria-hidden="true" />
       </button>
       <button
         type="button"
@@ -119,6 +134,9 @@ function insert(event: MouseEvent) {
 }
 .recorded-edge :deep(.vue-flow__edge-path) {
   stroke-dasharray: 6 4;
+}
+.link-edge :deep(.vue-flow__edge-path) {
+  stroke-dasharray: 10 7;
 }
 .routing-pulse {
   fill: none;

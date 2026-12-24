@@ -3,7 +3,7 @@ import type { NodeType } from '@/gen/wormation/v1/flow_pb'
 import { connectionAvailable } from './connections'
 import { graphEdge, port, type NodeData } from './convert'
 import { GROUP, LOOP, type Wire } from './frames'
-import { defaultConfig, ERROR, hiddenFromPicker, inputPorts, MAIN, outputPorts } from './schema'
+import { defaultConfig, ERROR, hiddenFromPicker, inputPorts, LINK_IN, LINK_OUT, MAIN, outputPorts } from './schema'
 
 export function replaceable(kind: string) {
   return kind !== GROUP && kind !== LOOP && kind !== 'core.note'
@@ -15,6 +15,8 @@ export function replacementChoices(types: NodeType[], kind: string, trigger: boo
     if (!replaceable(type.type) || hiddenFromPicker(type) || identity(type.type) === identity(kind)) return false
     if (trigger !== undefined && type.trigger !== trigger) return false
     if (!inLoop) return true
+    // One end of a link cannot take a step's place in the chain.
+    if (type.type === LINK_OUT || type.type === LINK_IN) return false
     const config = defaultConfig(type)
     return !type.trigger && inputPorts(type, config).includes(MAIN) && outputPorts(type, config).includes(MAIN)
   })
@@ -33,7 +35,9 @@ function primary(outputs: string[]) {
 
 /** Rebuild incident wires in draft order. Check endpoints before generating IDs:
  * connectionAvailable treats a stored edge with the same ID as itself. */
-export function replacementEdges(id: string, edges: Wire[], oldOutputs: string[], inputs: string[], outputs: string[]) {
+export function replacementEdges(
+  id: string, edges: Wire[], oldOutputs: string[], inputs: string[], outputs: string[], allowed: (edge: Wire) => boolean = () => true,
+) {
   const kept: Wire[] = []
   const lost: Wire[] = []
   const before = primary(oldOutputs)
@@ -52,8 +56,10 @@ export function replacementEdges(id: string, edges: Wire[], oldOutputs: string[]
         connectionAvailable({ source, target, sourceHandle: from ?? null, targetHandle: input }, kept)
       if (!inputs.includes(to) || !available(to)) to = inputs.find(available)
     }
-    if (from && to && connectionAvailable({ source, target, sourceHandle: from, targetHandle: to }, kept)) {
-      kept.push(graphEdge(source, from, target, to))
+    const next = from && to ? graphEdge(source, from, target, to) : undefined
+    // Leave out the ID here: connectionAvailable would skip a stored edge with the same one.
+    if (next && allowed(next) && connectionAvailable({ source, target, sourceHandle: next.sourceHandle ?? null, targetHandle: next.targetHandle ?? null }, kept)) {
+      kept.push(next)
     } else lost.push(edge)
   }
   return { kept, lost }

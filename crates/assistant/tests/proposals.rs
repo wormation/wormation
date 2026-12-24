@@ -26,6 +26,27 @@ fn preview_validates_atomic_edit_without_changing_original() {
 }
 
 #[test]
+fn link_pairs_are_proposed_only_as_a_whole() {
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    let base = default_definition();
+    let out = json!({"op":"add_node","type":"core.linkOut","id":"toLog","after":"start"});
+    let into = json!({"op":"add_node","type":"core.linkIn","id":"fromStart","after":"toLog"});
+    let pair = serde_json::from_value(json!([out, into])).unwrap();
+    let (_, preview) = proposal(&registry, "Links", &base, pair).unwrap();
+    assert!(
+        preview
+            .edges
+            .iter()
+            .any(|edge| edge.from == "toLog" && edge.to == "fromStart")
+    );
+    let half = serde_json::from_value(json!([out])).unwrap();
+    let error = proposal(&registry, "Links", &base, half)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Link Out `toLog` needs"), "{error}");
+}
+
+#[test]
 fn editor_context_contains_draft_and_catalogue_within_the_limit() {
     let registry = Registry::with_builtins(&BuiltinOptions::default());
     let mut request = Request {
@@ -168,6 +189,15 @@ fn date_proposals_validate_changed_fields_only() {
     let edits =
         serde_json::from_value(json!([{"op":"rename","name":"Keep existing formatting"}])).unwrap();
     assert!(proposal(&registry, "Date", &existing, edits).is_ok());
+    // A new ID does not turn an old format into an edit.
+    let edits = serde_json::from_value(json!([
+        {"op":"set_node_id","node":"date","id":"reportDate"},
+        {"op":"set_node_name","node":"reportDate","name":"Report date"}
+    ]))
+    .unwrap();
+    let (_, renamed) = proposal(&registry, "Date", &existing, edits).unwrap();
+    assert_eq!(renamed.node("reportDate").unwrap().name, "Report date");
+    assert_eq!(renamed.edges.last().unwrap().to, "reportDate");
 }
 
 #[test]

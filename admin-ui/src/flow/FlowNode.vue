@@ -11,6 +11,7 @@ import { canvasRun } from './nodeData'
 
 import type { NodeData } from './convert'
 import { pinActions } from './pins'
+import { linkRole } from './links'
 import { loopContext } from './iteration'
 import { categoryStyle } from './nodeCategories'
 import { outputKey, quickAddKey } from './quickAdd'
@@ -21,7 +22,7 @@ import NoteBody from './NoteBody.vue'
 import NotePalette from './NotePalette.vue'
 import { stickyNote, NOTE_MIN_WIDTH, NOTE_MIN_HEIGHT, NOTE_MAX_WIDTH, NOTE_MAX_HEIGHT } from './stickyNote'
 
-const props = defineProps<NodeProps<Node<NodeData>> & { breakpoint?: boolean; paused?: boolean; warning?: string; readonly?: boolean; multi?: boolean; resizingNote?: boolean }>()
+const props = defineProps<NodeProps<Node<NodeData>> & { breakpoint?: boolean; paused?: boolean; warning?: string; readonly?: boolean; multi?: boolean; resizingNote?: boolean; peers?: string[] }>()
 const emit = defineEmits<{ 'resize-start': [ResizeParams]; 'resize-end': [ResizeParams]; 'style-note': [NodeData['config']]; edit: [] }>()
 const note = computed(() => stickyNote(props.data.config))
 const flows = useFlowStore()
@@ -32,7 +33,12 @@ const run = useRunStore()
 const { updateNodeInternals } = useVueFlow()
 const quickAdd = inject(quickAddKey, undefined)
 const target = computed(() => quickAdd?.connectTarget.value?.nodeId === props.id ? quickAdd.connectTarget.value : undefined)
-const showStub = (port: string) => !!quickAdd?.enabled.value && !quickAdd.connectedOutputs.value.has(outputKey(props.id, port))
+const link = computed(() => linkRole(props.data.type))
+const peerCount = computed(() => {
+  const count = props.peers?.length ?? 0
+  return link.value === 'out' ? `→ ${count} destination${count === 1 ? '' : 's'}` : `← ${count} source${count === 1 ? '' : 's'}`
+})
+const showStub = (port: string) => link.value !== 'out' && !!quickAdd?.enabled.value && !quickAdd.connectedOutputs.value.has(outputKey(props.id, port))
 
 const type = computed(() => flows.resolve(props.data))
 const compiling = computed(() => !type.value && flows.isPluginCompiling(props.data.type))
@@ -129,6 +135,8 @@ watch(
           :id="port"
           :title="portLabel(port, data.config) || undefined"
           type="target"
+          :connectable="link === 'in' ? false : undefined"
+          :class="{ 'paired-port': link === 'in' }"
           :position="Position.Left"
           :style="{ top: handleTop(i, inputs.length) }"
         />
@@ -228,7 +236,8 @@ watch(
           :id="port"
           :title="port === bypass ? `Pass-through output: ${bypassLabel}` : portLabel(port, data.config) || undefined"
           type="source"
-          :class="{ 'error-port': port === ERROR, 'bypass-port': port === bypass }"
+          :connectable="link === 'out' ? false : undefined"
+          :class="{ 'error-port': port === ERROR, 'bypass-port': port === bypass, 'paired-port': link === 'out' }"
           :position="Position.Right"
           :style="{ top: handleTop(i, outputs.length) }"
         >
@@ -273,6 +282,13 @@ watch(
         :title="id"
       >
         {{ conversion || id }}
+      </div>
+      <div
+        v-if="link"
+        class="text-[0.65rem] text-muted-foreground"
+        :title="peers?.join(', ')"
+      >
+        {{ peerCount }}
       </div>
       <div
         v-if="missing"
@@ -421,6 +437,10 @@ watch(
 .bypass-port {
   outline: 2px solid var(--primary);
   outline-offset: 1px;
+}
+/* The other end is chosen in the panel, so this side starts no connection. */
+.paired-port {
+  opacity: 0;
 }
 .note {
   width: 100%;

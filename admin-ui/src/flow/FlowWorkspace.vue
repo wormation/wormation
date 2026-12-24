@@ -48,6 +48,7 @@ import FlowEdge from './FlowEdge.vue'
 import FlowIcon from './FlowIcon.vue'
 import FlowNode from './FlowNode.vue'
 import ManagePins from './ManagePins.vue'
+import NodeIdDialog from './NodeIdDialog.vue'
 import { capturePins, pinActions, pinnedSources, planPins, readPins, validatePins, type Pins } from './pins'
 import { canvasRun, type DataView, dataLabel } from './nodeData'
 import { ancestors, changedSteps, hasBinary, hasOutput, inputItems, markFlow, markGraph, pinDigest } from './runSources'
@@ -66,6 +67,8 @@ import NodePalette from './NodePalette.vue'
 import { executeFlow as executeKind, extractBody, extractLoop, inlineSubflow, wrapLoop } from './itemLoop'
 import { changeMode, controlled, loopContext, preset } from './iteration'
 import FrameNode from './FrameNode.vue'
+import LinkPanel from './LinkPanel.vue'
+import { isLink, leadsTo, linkAllowed, linkEdge, linkPeers, type LinkRole, linkRole, linkWire, unpairedLinks, withPeers } from './links'
 import { absolute, arrangeFrames, descendants, GROUP, LOOP, members, steps, type Tile } from './frames'
 import QuickAddPopup from './QuickAddPopup.vue'
 import NodeSidePanel from './NodeSidePanel.vue'
@@ -81,8 +84,8 @@ import { editorTimezone, flowZone } from './timezone'
 import { type AssistantEntry, editorAssistant, expressionDraft } from './assistant'
 import { mappingContext, mappingNeighbors } from './fields/mapping'
 import { connectionAvailable, insertionPorts, sameConnection, splitEdge } from './connections'
-import { copyGraph, duplicateGraph, EditorHistory, layoutGraph, layouts, type LayoutAxis, preservesTrigger } from './editorCommands'
-import { type Config, DRAG_TYPE, bypassPort, defaultConfig, hasRuntimePorts, inputPorts, isCallbackTrigger, isDatabaseNode, isPlugin, outputPorts, parameterExpression, setParameterExpression } from './schema'
+import { copyGraph, duplicateGraph, EditorHistory, type IdChange, layoutGraph, layouts, type LayoutAxis, preservesTrigger } from './editorCommands'
+import { type Config, DRAG_TYPE, bypassPort, defaultConfig, hasRuntimePorts, inputPorts, isCallbackTrigger, isDatabaseNode, isPlugin, LINK_IN, LINK_OUT, outputPorts, parameterExpression, setParameterExpression } from './schema'
 import type { PortNeed } from './nodeSearch'
 import { flowPackage } from './packageContext'
 import { type QuickAddLink, type XY, inputPortFree, outputKey, overlaps, placeAtPoint, quickAddConnection, quickAddKey } from './quickAdd'
@@ -334,6 +337,136 @@ const activeEdge = computed(() =>
 )
 
 const selected = computed(() => nodes.value.find((n) => n.id === selectedId.value))
+// --- links ------------------------------------------------------------------
+const kindOf = (id: string) => canvasNodes.value.get(id)?.data.type
+const unpaired = computed(() => unpairedLinks(nodes.value, edges.value))
+const warningFor = (id: string) => unpaired.value.get(id) ?? nodeWarnings.value.get(id)
+/** Links stay hidden until one of their ends or the line itself is selected. */
+const linkHidden = (edge: Edge) => isLink(edge, kindOf) && edge.id !== selectedEdgeId.value
+  && ![edge.source, edge.target].some(id => id === selectedId.value || canvasNodes.value.get(id)?.selected)
+// Like a collapsed frame, this is canvas state: saving and undo ignore it.
+watch(() => edges.value.filter(edge => !!edge.hidden !== linkHidden(edge)).map(edge => edge.id).join('\n'), stale => {
+  if (stale) edges.value = edges.value.map(edge => !!edge.hidden === linkHidden(edge) ? edge : { ...edge, hidden: !edge.hidden })
+}, { immediate: true })
+const linkNames = (id: string, role: LinkRole) => linkPeers(id, role, edges.value).map(peer => ({ id: peer, name: nodeName(peer) }))
+const selectedLink = computed(() => {
+  const node = selected.value
+  const role = linkRole(node?.data?.type)
+  if (!node || !role) return
+  const other = role === 'out' ? LINK_IN : LINK_OUT
+  return {
+    role, peers: linkNames(node.id, role), canCreate: store.typeMap.has(other),
+    choices: nodes.value.filter(n => n.data.type === other).map(({ id }) => ({ id, name: nodeName(id) })),
+  }
+})
+
+function linkProblem(id: string, role: LinkRole, peer: string, wires: Edge<EdgeData>[]) {
+  const edge = linkEdge(id, role, peer)
+  if (leadsTo(edge.target, edge.source, wires)) return 'This would lead back to the same Link Out.'
+  if (!validConnection(edge, wires)) return 'A loop body cannot branch or share its steps.'
+}
+
+/** Check `peer` together with the pairings that are already picked. */
+function peerProblem(id: string, role: LinkRole, peer: string, picked: string[]) {
+  if (linkPeers(id, role, edges.value).includes(peer)) return
+  return linkProblem(id, role, peer, withPeers(id, role, picked, edges.value, kindOf))
+}
+
+/** Pairings, and the other end if it is new, change in one edit. */
+function applyPeers(id: string, role: LinkRole, picked: string[], create: boolean) {
+  const node = canvasNodes.value.get(id)
+  if (readonly.value || !node || linkRole(node.data.type) !== role) return
+  const current = linkPeers(id, role, edges.value)
+  let next = withPeers(id, role, picked.filter(peer => current.includes(peer)), edges.value, kindOf)
+  for (const peer of picked) {
+    if (current.includes(peer)) continue
+    const problem = canvasNodes.value.has(peer) ? linkProblem(id, role, peer, next) : 'This node was removed.'
+    if (problem) {
+      toast.error(`Could not link ${nodeName(peer)}. ${problem}`)
+      return
+    }
+    next = [...next, linkEdge(id, role, peer)]
+  }
+  if (create) {
+    const type = role === 'out' ? LINK_IN : LINK_OUT
+    if (!store.typeMap.has(type)) return
+    if (loopOwner(id) && picked.length) {
+      toast.error('A loop body cannot branch or share its steps.')
+      return
+    }
+    const { x, y } = absolute(node, canvasNodes.value)
+    const added = linkNode(type, { x: x + (role === 'out' ? 280 : -280), y })
+    nodes.value = [...nodes.value, added]
+    next = [...next, linkEdge(id, role, added.id)]
+    rememberNodeType(type)
+  }
+  edges.value = next
+}
+
+function linkNode(type: string, { x, y }: XY, others: XY[] = []): Node<NodeData> {
+  const taken = [...nodes.value.filter(n => n.data.type !== 'core.note' && n.data.type !== GROUP)
+    .map(n => ({ position: absolute(n, canvasNodes.value) })), ...others.map(position => ({ position }))]
+  let spot = { x, y }
+  for (let i = 1; i <= 20 && overlaps(spot, taken); i++) spot = { x, y: y + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 130 }
+  const nodeType = store.typeMap.get(type)
+  return {
+    id: nextNodeId(type, nodes.value.map(n => n.id)), type: NODE_COMPONENT, position: spot,
+    data: { type, behaviorVersion: nodeType?.behaviorVersion, config: defaultConfig(nodeType), disabled: false },
+  }
+}
+
+function linkedWire(edge: Edge<EdgeData>) {
+  const source = canvasNodes.value.get(edge.source)?.data
+  const target = canvasNodes.value.get(edge.target)?.data
+  if (readonly.value || !source || !target || !store.typeMap.has(LINK_OUT) || !store.typeMap.has(LINK_IN)
+    || boundLoop(edge.target)) return
+  const taken = nodes.value.map(n => n.id)
+  const ids = { out: nextNodeId(LINK_OUT, taken), in: nextNodeId(LINK_IN, taken) }
+  const next = linkWire(edges.value, edge, ids, outputPorts(typeOf(edge.source), source.config, source.settings, source.runtimePorts),
+    typeOf(edge.target), target.config, kindOf)
+  return next && { ids, next }
+}
+
+function convertToLink(id: string) {
+  const edge = activeEdge.value
+  const plan = edge?.id === id ? linkedWire(edge) : undefined
+  const source = edge && canvasNodes.value.get(edge.source)
+  const target = edge && canvasNodes.value.get(edge.target)
+  if (!plan || !source || !target) return
+  closeQuickAdd()
+  const from = absolute(source, canvasNodes.value)
+  const to = absolute(target, canvasNodes.value)
+  const out = linkNode(LINK_OUT, { x: from.x + (source.measured?.width ?? 108) + 60, y: from.y })
+  const into = linkNode(LINK_IN, { x: to.x - 168, y: to.y }, [out.position])
+  // Both refs change in the same tick; the snapshot watcher records one edit.
+  nodes.value = [...nodes.value.map(n => n.selected ? { ...n, selected: false } : n), { ...out, selected: true }, into]
+  edges.value = plan.next.map(e => e.selected ? { ...e, selected: false } : e)
+  selectedEdgeId.value = undefined
+  selectedId.value = out.id
+  canvas.value?.focus({ preventScroll: true })
+}
+
+/** Selects a node, pans to it and focuses it. Changes nothing in the draft. */
+async function goToNode(id: string) {
+  const node = canvasNodes.value.get(id)
+  if (!node) return
+  clearConnectionActions()
+  resetSelectedElements()
+  // Inside a collapsed frame, show the frame.
+  let visible = node
+  while (visible.hidden) {
+    const parent = visible.parentId ? canvasNodes.value.get(visible.parentId) : undefined
+    if (!parent) break
+    visible = parent
+  }
+  addSelectedNodes([visible])
+  selectedId.value = id
+  await nextTick()
+  const shown = canvasNodes.value.get(visible.id)
+  if (shown) centerCanvasOnNode(shown)
+  canvas.value?.querySelector<HTMLElement>(`.vue-flow__node[data-id="${CSS.escape(visible.id)}"]`)?.focus({ preventScroll: true })
+}
+
 function boundLoop(id: string) {
   return nodes.value.find(n => controlled(n.data) && n.data.config.mode === 'pagination' && n.data.config.source === id)
 }
@@ -508,10 +641,18 @@ useEventListener(window, 'pointercancel', finishCancelledDrag)
 async function restoreHistory(direction: 'undo' | 'redo') {
   if (!loaded.value || readonly.value) return
   flushNote()
+  const renamed = history.idChange(direction)
   const value = history[direction]()
   if (!value) return
   applyingHistory.value = true
   const flow = fromJsonString(FlowSchema, value)
+  if (renamed) {
+    applyNodeId(flow, renamed)
+    flowSettings.value = flow.settings ?? create(FlowSettingsSchema)
+    await nextTick()
+    applyingHistory.value = false
+    return
+  }
   applyAssistantDraft(flow)
   flowSettings.value = flow.settings ?? create(FlowSettingsSchema)
   await nextTick()
@@ -669,6 +810,54 @@ function openAssistant(entry: AssistantEntry) {
 provide(editorAssistant, computed(() => assistantAvailable.value ? openAssistant : undefined))
 provide(expressionDraft, computed(() => assistantAvailable.value && !readonly.value ? draft : undefined))
 
+// --- node ID ----------------------------------------------------------------
+const renamingId = ref<string>()
+const renamingNode = computed(() => nodes.value.some(node => node.id === renamingId.value) ? renamingId.value : undefined)
+watch(renamingNode, (id) => { if (!id) renamingId.value = undefined })
+const idProblem = computed(() => runBusy.value || paused.value ? 'Wait until the run ends to change the ID.' : undefined)
+const renameDraft = computed(draft)
+const renameRevision = computed(() => JSON.stringify([
+  renameDraft.value.nodes.map(node => [node.id, node.type, node.name, node.configJson]),
+  renameDraft.value.edges.map(edge => [edge.from, edge.fromPort, edge.to, edge.toPort]),
+]))
+/** Panel keys that follow renamed nodes, so their details stay mounted. */
+const panelIds = shallowRef(new Map<string, string>())
+const panelId = (id: string) => panelIds.value.get(id) ?? id
+
+/** Show a draft in which one node has a new ID, and move editor state to that ID. */
+function applyNodeId(result: Flow, { from, to }: IdChange) {
+  clearConnectionActions()
+  nodeMenu.value = undefined
+  const previous = new Map(nodes.value.map(node => [node.id === from ? to : node.id, node]))
+  const ids = new Map(panelIds.value)
+  // A new node can take the old ID. It must not share this node's panel.
+  panelIds.value = ids.set(to, panelId(from)).set(from, crypto.randomUUID())
+  const graph = toGraph(result)
+  name.value = result.name
+  nodes.value = graph.nodes.map((node) => {
+    const old = previous.get(node.id)
+    if (!node.data || !old) return node
+    return { ...node, selected: old.selected, data: { ...node.data, runtimePorts: old.data.runtimePorts } }
+  })
+  edges.value = graph.edges
+  selectedEdgeId.value = undefined
+  if (selectedId.value === from) selectedId.value = to
+  if (inputTrigger.value === from) inputTrigger.value = to
+  if (breakpoints.value.has(from)) {
+    breakpoints.value = new Set([...breakpoints.value].map(id => id === from ? to : id))
+  }
+}
+
+function changeNodeId(result: Flow, to: string) {
+  const from = renamingNode.value
+  if (!from || readonly.value || idProblem.value) return
+  flushNote()
+  // Keep the name and settings of the open draft; only nodes and edges were reviewed.
+  applyNodeId(create(FlowSchema, { ...draft(), nodes: result.nodes, edges: result.edges }), { from, to })
+  history.record(toJsonString(FlowSchema, draft()), { from, to })
+  renamingId.value = undefined
+}
+
 function applyAssistantDraft(result: Flow) {
   if (readonly.value || result.id !== props.id) return false
   clearConnectionActions()
@@ -740,7 +929,7 @@ function unwrap(id: string) {
   }
   const graph = draft()
   graph.nodes = graph.nodes.filter(n => n.id !== id)
-  graph.edges = fromGraph([], next).edges
+  graph.edges = fromGraph([], next.filter(edge => linkAllowed(edge, kindOf))).edges
   applyAssistantDraft(graph)
 }
 
@@ -772,6 +961,11 @@ function moveIntoFrame(id: string) {
   if (target?.data.type === LOOP && (typeOf(id)?.trigger || node.data.type === 'core.note'
     || !inputPorts(typeOf(id), node.data.config).includes('main') || !outputPorts(typeOf(id), node.data.config).includes('main'))) {
     toast.error('Choose a step with a main input and output.')
+    arrange()
+    return
+  }
+  if (linkRole(node.data.type) && (target?.data.type === LOOP || kindOf(node.parentId ?? '') === LOOP)) {
+    toast.info('Select both ends of the link and choose Wrap in loop, or convert a wire inside the loop.')
     arrange()
     return
   }
@@ -961,9 +1155,10 @@ type CanvasAction = { label: string; invoke: () => void }
 
 function nodeCenter(node: Node<NodeData>) {
   const measured = getInternalNode(node.id)?.measured
+  const { x, y } = absolute(node, canvasNodes.value)
   return {
-    x: node.position.x + (measured?.width ?? 0) / 2,
-    y: node.position.y + (measured?.height ?? 0) / 2,
+    x: x + (measured?.width ?? 0) / 2,
+    y: y + (measured?.height ?? 0) / 2,
   }
 }
 
@@ -1014,6 +1209,15 @@ function validateDraft(automatic: boolean) {
       toast.error(message)
     }
     return message
+  }
+  const [link] = unpaired.value
+  if (link) {
+    const [id, problem] = link
+    if (!automatic) {
+      showDetails(id)
+      toast.error(problem)
+    }
+    return problem
   }
 }
 
@@ -1076,7 +1280,7 @@ async function setActive(active: boolean) {
 function addNode(type: string, position?: XY) {
   if (readonly.value) return
   const from = position ? undefined : selected.value
-  const fromPort = from && from.data
+  const fromPort = from?.data && from.data.type !== LINK_OUT
     ? outputPorts(typeOf(from.id), from.data.config, from.data.settings, from.data.runtimePorts)[0]
     : undefined
   const pos = position ?? (from ? freeSpot(from.position.x + 280, from.position.y) : screenToFlowPosition(canvasCenter()))
@@ -1330,7 +1534,7 @@ function openQuickAddBeside(nodeId: string, portId: string, anchor: HTMLElement)
 /** Tab on the canvas: after the selected node, or unconnected at the pointer. */
 function openQuickAddFromKeyboard() {
   const from = selected.value
-  const fromPort = from?.data
+  const fromPort = from?.data && from.data.type !== LINK_OUT
     ? outputPorts(typeOf(from.id), from.data.config, from.data.settings, from.data.runtimePorts)[0]
     : undefined
   const rect = canvas.value?.getBoundingClientRect()
@@ -1403,7 +1607,8 @@ async function replaceNode(state: ReplaceQuickAdd, kind: string) {
       return
     }
     const before = outputPorts(previous, node.data.config, node.data.settings, oldPorts)
-    const remap = () => replacementEdges(id, edges.value, before, inputs, outputs)
+    const allowed = (edge: Edge) => linkAllowed(edge, step => step === id ? type.type : kindOf(step))
+    const remap = () => replacementEdges(id, edges.value, before, inputs, outputs, allowed)
     const losses = remap().lost.map(e =>
       `${nodeName(e.source)} (${port(e.sourceHandle)}) → ${nodeName(e.target)} (${port(e.targetHandle)})`)
     for (const key of Object.keys(parseConfig(node.data.pinData ?? ''))) losses.push(`Pinned output: ${key}`)
@@ -1467,20 +1672,21 @@ function loopOwner(id: string) {
   return parent && canvasNodes.value.get(parent)?.data.type === LOOP ? parent : undefined
 }
 
-function validConnection(c: Connection | Edge): boolean {
+function validConnection(c: Connection | Edge, wires = edges.value): boolean {
+  if (!linkAllowed(c, kindOf)) return false
   const owner = c.sourceHandle === 'body' ? c.source : loopOwner(c.source)
   if (owner || loopOwner(c.target)) {
-    const existing = edges.value.find(e => e.target === c.target)
+    const existing = wires.find(e => e.target === c.target)
     if (existing) return existing.source === c.source && existing.sourceHandle === c.sourceHandle && existing.targetHandle === c.targetHandle
     if (!owner || c.target === owner || port(c.targetHandle) !== 'main'
       || (c.sourceHandle !== 'body' && port(c.sourceHandle) !== 'main')
-      || edges.value.some(e => (e.source === c.source && e.sourceHandle === c.sourceHandle)
+      || wires.some(e => (e.source === c.source && e.sourceHandle === c.sourceHandle)
         || (e.source === c.target && e.sourceHandle !== 'body'))) return false
   }
   const data = nodes.value.find((node) => node.id === c.target)?.data
   const target = store.resolve(data)
   return !!target && !target.trigger && inputPorts(target, data?.config).includes(port(c.targetHandle))
-    && connectionAvailable(c, edges.value)
+    && connectionAvailable(c, wires)
 }
 
 function connect(c: Connection) {
@@ -1622,7 +1828,7 @@ function onCanvasKey(event: KeyboardEvent) {
     if (edge && !edge.selected) addSelectedEdges([edge])
     selectEdge(id)
   } else if (event.key === 'Tab' && !event.shiftKey && activeEdge.value?.id === id) {
-    const insert = canvas.value?.querySelector<HTMLButtonElement>('.vue-flow__edge-toolbar [data-insert-node]')
+    const insert = canvas.value?.querySelector<HTMLButtonElement>('.vue-flow__edge-toolbar button')
     if (insert) {
       event.preventDefault()
       insert.focus({ preventScroll: true })
@@ -3784,7 +3990,7 @@ async function copyLocal() {
           :selection-mode="SelectionMode.Full"
           auto-pan-on-node-drag
           :on-before-delete="beforeDelete"
-          :is-valid-connection="readonly ? null : validConnection"
+          :is-valid-connection="readonly ? null : (connection) => validConnection(connection)"
           :connection-line-type="ConnectionLineType.SmoothStep"
           :min-zoom="0.2"
           fit-view
@@ -3818,7 +4024,10 @@ async function copyLocal() {
               v-bind="edge"
               :show-actions="activeEdge?.id === edge.id"
               :animate-routing="run.active || (debugRunVisible && !stash)"
+              :link="isLink(edge, kindOf)"
+              :can-convert="activeEdge?.id === edge.id && !!linkedWire(activeEdge)"
               @insert="(position, button) => openEdgeInsertion(edge.id, position, button)"
+              @convert="convertToLink(edge.id)"
               @remove="removeConnection(edge.id)"
             />
           </template>
@@ -3865,7 +4074,8 @@ async function copyLocal() {
               :multi="multi"
               :resizing-note="!!resizing"
               class="nokey"
-              :warning="nodeWarnings.get(node.id)"
+              :warning="warningFor(node.id)"
+              :peers="linkRole(node.data.type) && linkNames(node.id, linkRole(node.data.type)!).map(peer => peer.name)"
               :breakpoint="!readonly && breakpoints.has(node.id)"
               :paused="paused?.nodeId === node.id"
               @resize-start="flushNote(); resizing = $event"
@@ -4008,6 +4218,16 @@ async function copyLocal() {
       @published="updateVersionState"
     />
 
+    <NodeIdDialog
+      v-if="renamingNode && !readonly"
+      :key="renamingNode"
+      :node-id="renamingNode"
+      :draft="renameDraft"
+      :revision="renameRevision"
+      :blocked="idProblem"
+      @apply="changeNodeId"
+      @close="renamingId = undefined"
+    />
     <ManagePins
       v-if="managed?.data && pinPorts(managed.id).length"
       :key="managed.id"
@@ -4019,10 +4239,12 @@ async function copyLocal() {
     />
     <NodeSidePanel
       v-if="detailsOpen && selected?.data"
-      :key="JSON.stringify([id, selected.id, selected.data.type, readonly])"
+      :key="JSON.stringify([id, panelId(selected.id), selected.data.type, readonly])"
       ref="nodePanel"
+      :panel-key="panelId(selected.id)"
+      :id-problem="idProblem"
       :node-id="selected.id"
-      :warning="nodeWarnings.get(selected.id)"
+      :warning="warningFor(selected.id)"
       :schedule-error="scheduleFailure?.id === selected.id && scheduleFailure.config === JSON.stringify(selected.data.config) ? scheduleFailure.message : undefined"
       :node-type="store.resolve(selected.data)"
       :compiling="store.isPluginCompiling(selected.data.type)"
@@ -4072,6 +4294,7 @@ async function copyLocal() {
       @unpin="unpin([selected.id])"
       @run-from="runFrom(selected.id)"
       @delete="deleteNode(selected.id)"
+      @change-id="renamingId = selected.id"
       @close="closeDetails"
       @keydown.esc="!$event.defaultPrevented && closeDetails()"
     >
@@ -4100,6 +4323,19 @@ async function copyLocal() {
         />
       </template>
       <template #parameters>
+        <LinkPanel
+          v-if="selectedLink"
+          :key="selected.id"
+          :name="nodeName(selected.id)"
+          :role="selectedLink.role"
+          :peers="selectedLink.peers"
+          :choices="selectedLink.choices"
+          :readonly="readonly"
+          :can-create="selectedLink.canCreate"
+          :problem="(peer, picked) => peerProblem(selected!.id, selectedLink!.role, peer, picked)"
+          @go="goToNode"
+          @apply="(picked, create) => applyPeers(selected!.id, selectedLink!.role, picked, create)"
+        />
         <TriggerPanel
           v-if="selectedTriggerPanel"
           :key="selected.id"

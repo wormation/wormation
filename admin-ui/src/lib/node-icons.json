@@ -145,6 +145,16 @@
     "kind": "core.limit"
   },
   {
+    "category": "Flow",
+    "icon": "arrow-right-to-line",
+    "kind": "core.linkIn"
+  },
+  {
+    "category": "Flow",
+    "icon": "arrow-right-from-line",
+    "kind": "core.linkOut"
+  },
+  {
     "category": "Utility",
     "icon": "scroll-text",
     "kind": "core.log"

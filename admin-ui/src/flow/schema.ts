@@ -66,6 +66,7 @@ export type Field = {
   searchable?: boolean
   lookup?: string
   lookupParent?: string
+  lookupParents?: { name: string; label: string; optional: boolean }[]
   dependsOn?: string
   confirmationFor?: string
   operators?: WorkflowOperator[]
@@ -282,8 +283,20 @@ export function outputPorts(type: NodeType | undefined, config: Config, settings
   const main = settings?.onError === OnError.CONTINUE
     || (settings?.emitEmptySuccess && ports.some((port) => port !== ERROR))
   if (main && !ports.includes(MAIN)) ports = [...ports, MAIN]
-  if (settings?.onError === OnError.ERROR_OUTPUT && !ports.includes(ERROR)) ports = [...ports, ERROR]
+  // A Link Out passes items on and has nothing to route to an error output.
+  if (settings?.onError === OnError.ERROR_OUTPUT && type?.type !== LINK_OUT && !ports.includes(ERROR)) ports = [...ports, ERROR]
   return ports
+}
+
+export const LINK_OUT = 'core.linkOut'
+export const LINK_IN = 'core.linkIn'
+
+/** Ports that take an ordinary wire. The paired side of a link does not. */
+export function wirePorts(type: NodeType | undefined, config: Config = {}) {
+  return {
+    inputs: type?.type === LINK_IN ? [] : inputPorts(type, config),
+    outputs: type?.type === LINK_OUT ? [] : outputPorts(type, config),
+  }
 }
 
 export function inputPorts(type: NodeType | undefined, config: Config = {}): string[] {

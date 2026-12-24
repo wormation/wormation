@@ -365,3 +365,45 @@ pub fn parse(source: &str) -> Result<Expr<'_>, ExprError> {
     parser.expect(Token::End)?;
     Ok(expression)
 }
+
+/// Byte ranges of the literal arguments in `$('id')` calls that name `id`.
+pub fn node_literals(source: &str, id: &str) -> Result<Vec<std::ops::Range<usize>>, ExprError> {
+    #[derive(PartialEq)]
+    enum State {
+        Start,
+        Name,
+        Open,
+        Literal,
+        Comma,
+    }
+    let mut lexer = Lexer {
+        source,
+        rest: source,
+        count: 0,
+    };
+    let mut state = State::Start;
+    let mut member = false;
+    let mut literal = 0..0;
+    let mut found = Vec::new();
+    loop {
+        let start = source.len() - lexer.rest.trim_start().len();
+        let token = lexer.next()?;
+        let end = source.len() - lexer.rest.len();
+        state = match (state, &token) {
+            (_, Token::End) => return Ok(found),
+            (_, Token::Ident("$")) if !member => State::Name,
+            (State::Name, Token::OpenParen) => State::Open,
+            (State::Open, Token::Literal(Value::String(name))) if name == id => {
+                literal = start..end;
+                State::Literal
+            }
+            (State::Literal, Token::Comma) => State::Comma,
+            (State::Literal | State::Comma, Token::CloseParen) => {
+                found.push(literal.clone());
+                State::Start
+            }
+            _ => State::Start,
+        };
+        member = token == Token::Dot;
+    }
+}

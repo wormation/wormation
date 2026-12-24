@@ -184,6 +184,16 @@ See xref:nodes:nodes.adoc#_conditions[Conditions] for the shared rule editor.
 |Join items from multiple branches.
 |Waits for connected inputs; appends, chooses one branch, or combines items by position or matching fields. See xref:nodes:nodes.adoc#merge-inputs[Merge modes].
 
+|*Link In* +
+`core.linkIn`
+|Continue a branch that ends in a Link Out elsewhere on the canvas.
+|Combines the items of all its Link Outs in the order of the connections. See xref:development:editor-tools.adoc#link-nodes[Replace a long connection].
+
+|*Link Out* +
+`core.linkOut`
+|Send items to a distant step without a long connection.
+|Passes every item to each chosen Link In in the same flow. See xref:development:editor-tools.adoc#link-nodes[Replace a long connection].
+
 |*Switch* +
 `core.switch`
 |Route items among several rules, such as one branch per order type.

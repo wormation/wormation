@@ -46,9 +46,13 @@ wormation-plugin-sdk = {{ path = "{name}", features = ["guest-v3", "forms"] }}
         args = ["plugin", "pack", "--component", component, "--output", bundle, "--manifest"]
         manifest = ref / "manifest.toml"
         mismatch = root / "missing.toml"
-        mismatch.write_text(manifest.read_text().replace(f', "{required}"', ''))
-        rejected = subprocess.run([api.SERVER, *args, mismatch], capture_output=True, text=True)
-        assert rejected.returncode and "execution policies" in rejected.stderr, rejected
+        requirements = [required]
+        if fixture == "choices":
+            requirements.append("choices:entry")
+        for operation in requirements:
+            mismatch.write_text(manifest.read_text().replace(f', "{operation}"', ''))
+            rejected = subprocess.run([api.SERVER, *args, mismatch], capture_output=True, text=True)
+            assert rejected.returncode and "execution policies" in rejected.stderr, rejected
         subprocess.run([api.SERVER, *args, manifest], check=True)
         bundle.replace(dest / bundle.name)
         component.replace(dest / component.name)
@@ -66,8 +70,24 @@ def run():
     def respond(method, path, headers, raw):
         assert method == "GET" and not raw
         calls.append((method, path))
-        if headers["x-fixture-origin"] == "https://projects.example":
+        if headers["x-fixture-origin"] in ("https://projects.example", "https://192.168.10.20"):
             assert headers["authorization"] == "Bearer " + canary
+            if path.startswith("/projects/"):
+                assert path.startswith("/projects/a%2Fb/entries?group=alpha%26beta")
+                if "&after=" in path:
+                    assert path.endswith("&after=private%26cursor")
+                    return 200, {"rows": []}
+                if mode == "rotate":
+                    call.sql("UPDATE credentials SET updated_at=clock_timestamp() WHERE type='httpBearer'")
+                if mode == "revoke":
+                    activate(False)
+                if mode == "oversized":
+                    return 200, b"[" + b" " * (2 * 1024 * 1024) + b"]"
+                if isinstance(mode, int):
+                    return mode, {"message": canary}, {"Location": "https://other.example"}
+                return 200, {"rows": [{"title": "", "slug": "Notes", "id": 42, "locale": "en"},
+                                      {"title": canary, "id": 5}, {"title": "Bad", "id": "{{bad}}"}],
+                             "next": "private&cursor"}
             assert path == "/api/projects?page=1&limit=25"
             return 200, {"values": [{"id": "123", "name": "Build", "secret": canary}]}
         assert headers["x-fixture-origin"] == "https://choices.example"
@@ -93,12 +113,23 @@ def run():
         return 200, [{"name": "feature/a", "owner": canary}]
 
     with api.tenant(respond) as call:
-        plugin = api.install(call, Path("target/choices/choices.wormation-plugin"))
+        bundle = Path("target/choices/choices.wormation-plugin")
+        incomplete = json.loads(bundle.read_bytes())
+        incomplete["manifest"]["execution"]["fixture.projects"]["requires"].remove("choices:entry")
+        try:
+            call("PluginService/UploadPlugin", manifestJson=json.dumps(incomplete["manifest"]),
+                 component=incomplete["component"])
+        except RuntimeError as error:
+            assert "execution policies" in str(error), error
+        else:
+            raise AssertionError("installed a lookup without its requirement")
+        plugin = api.install(call, bundle)
         kind, project = plugin["kinds"]
 
         def activate(lookups):
             ops = [dict(o, approved=True) for o in plugin["operations"]
-                   if lookups or not o["operation"].startswith("lookup:")]
+                   if o["operation"] != "choices:projects" and
+                   (lookups or not o["operation"].startswith(("lookup:", "choices:")))]
             call("PluginService/SetPluginActivation", package=plugin["package"], version=plugin["version"],
                  installation=plugin["installation"], enabled=True, hosts=plugin["requestedHosts"],
                  operations=ops, allowCredential=True)
@@ -124,6 +155,10 @@ def run():
             raise AssertionError("lookup should have been denied")
 
         denied(branch, message="approval")
+        entry = dict(base, kind=project, credentialId=second, field="entry",
+                     parents={"project": "a/b", "group": "alpha&beta"})
+        denied(entry, message="approval")
+        assert json.loads(plugin["lookupsJson"])[project]["routes"]["entry"]["path"] == "/projects/{project}/entries"
         config = dict(resource="pulls", operation="listPulls", repo="team/tools", branch="feature/a", credential=auth)
         result = api.run(call, kind, config, [{}])
         assert json.loads(result["itemsJson"]) == rows and calls == [("GET", action)], result
@@ -158,10 +193,47 @@ def run():
         denied(dict(branch, flowId=str(foreign_flow)), message="approval")
         for field, stored in (("label", "Bug"), ("labelId", "42")):
             assert call(lookup, **dict(branch, field=field))["choices"] == [dict(label="Bug", value=stored)]
+        # A field named after a profile must never borrow the profile's approval.
+        denied(dict(base, kind=project, credentialId=second, field="projects"))
         assert call(lookup, **dict(base, kind=project, credentialId=second, field="project"))["choices"] == [
             dict(label="Build", value="123")]
+        # A mixed fleet blocks only the new operation, without dispatch.
+        epoch = "SET wormation.behavior_epoch='1'; SET wormation.plugin_protocol='0.3.0'; "
+        call.sql(epoch + "UPDATE worker_registrations SET node_capabilities=array_remove(node_capabilities,'host:plugin-declared-choices-v1')")
+        denied(entry, message="Upgrade")
+        before = len(calls)
+        api.run(call, project, {"project": "manual", "entry": "42", "credential": second}, [{}])
+        assert len(calls) == before
+        call.sql(epoch + "UPDATE worker_registrations SET node_capabilities=array_append(node_capabilities,'host:plugin-declared-choices-v1')")
+        denied(dict(entry, flowId=str(foreign_flow)))
+        denied(dict(entry, credentialId=auth))
+        denied(dict(entry, parents={"project": ".."}))
+        data = call(lookup, **entry)
+        expected = [dict(value="42", label="Notes", detail="en")]
+        assert data["choices"] == expected and data["skipped"] == 2, data
+        assert "private&cursor" not in str(data)
+        assert not call(lookup, **entry, continuation=data["continuation"])
+        private_id = call("CredentialService/CreateCredential", name="Private", type="httpBearer",
+                          fields=dict(origin="https://192.168.10.20", token=canary))["credential"]["id"]
+        private = dict(entry, credentialId=private_id)
+        denied(private)
+        call.sql(f"""INSERT INTO tenant_network_allowlist(tenant_id,cidr,description,enabled)
+                     SELECT tenant_id,'192.168.10.20/32','fixture',true FROM credentials WHERE id='{private_id}'""")
+        assert call(lookup, **private)["choices"] == expected
+        call.sql("UPDATE tenant_network_allowlist SET enabled=false")
+        denied(private)
+        mode = "rotate"
+        denied(entry, 1)
+        for mode, message in [(401, "expired"), (403, "permission"), (404, "not found"),
+                              (429, "Retry"), (307, "Unexpected"), ("oversized", "Unexpected")]:
+            denied(entry, 1, message)
+        mode = "revoke"
+        denied(entry, 1)
+        denied(entry)
+        activate(True)
+        mode = ""
         token = call("AuthService/IssueApiToken", name="Lookup", scopes=["flows:write", "credentials:read"])["token"]
-        args = dict(kind=kind, flow_id=flow["id"], credential_id=auth, field="labelId", parents=branch["parents"])
+        args = dict(kind=project, flow_id=flow["id"], credential_id=second, field="entry", parents=entry["parents"])
         body = dict(jsonrpc="2.0", id=1, method="tools/call",
                     params=dict(name="lookup_plugin_choices", arguments=args))
         req = urllib.request.Request(call.url + "/mcp", json.dumps(body).encode(), {
@@ -171,14 +243,15 @@ def run():
             data = response.read().decode()
         if not data.startswith("{"):
             data = next(line[5:] for line in data.splitlines() if line.startswith("data:") and "result" in line)
-        assert json.loads(data)["result"]["structuredContent"]["choices"] == [dict(label="Bug", value="42")]
+        result = json.loads(data)["result"]["structuredContent"]
+        assert result["choices"] == expected and result["skipped"] == 2
         assert canary not in data and canary not in call.sql("SELECT choice_result FROM credential_jobs")
         for mode in ("hostile", "oversized", "throttle", "revoke"):
             denied(branch, 1, "Retry" if mode == "throttle" else "")
         mode = ""
         denied(branch)
         activate(True)
-        assert call.sql("SELECT count(*) FROM runs") == "1"
+        assert call.sql("SELECT count(*) FROM runs") == "2"
         assert call.sql("SELECT max(attempts) FROM credential_jobs WHERE kind='plugin_choices'") == "1"
         assert call.sql("""SELECT bool_and(expires_at <= created_at + interval '2 minutes')
                            FROM credential_jobs WHERE kind='plugin_choices'""") == "t"

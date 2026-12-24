@@ -7,6 +7,8 @@ const MAX_PACKAGES: i64 = 16;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Version {
+    #[sqlx(default)]
+    pub lookups: serde_json::Value,
     #[sqlx(default, json)]
     pub operation_requests: Operations,
     #[sqlx(default, json)]
@@ -47,7 +49,7 @@ macro_rules! columns {
     () => {
         "installation, signer, provider_pin, package, version, digest, kinds, requested_hosts, approved_hosts,
          requests_credential, allow_credential, enabled, provenance, credential_recipes, approved_types,
-         tenant_hosts, hosts_from_credentials, icon, icons, operation_requests, operation_grants"
+         tenant_hosts, hosts_from_credentials, icon, icons, operation_requests, operation_grants, lookups"
     };
 }
 
@@ -447,15 +449,26 @@ pub async fn record_operations(
     result: &mut UploadResult,
     requests: Operations,
 ) -> Result<()> {
+    record_capabilities(db, tenant, result, requests, &serde_json::json!({})).await
+}
+
+pub async fn record_capabilities(
+    db: &mut sqlx::PgConnection,
+    tenant: Uuid,
+    result: &mut UploadResult,
+    requests: Operations,
+    lookups: &serde_json::Value,
+) -> Result<()> {
     if let UploadResult::Installed(row) = result
         && !requests.is_empty()
     {
         row.operation_requests = sqlx::query_scalar::<_,sqlx::types::Json<Operations>>(
-            "UPDATE plugin_versions SET operation_requests=$3 WHERE tenant_id=$1 AND installation=$2
+            "UPDATE plugin_versions SET operation_requests=$3,lookups=$4 WHERE tenant_id=$1 AND installation=$2
              AND operation_requests='{}' AND NOT enabled AND NOT EXISTS
              (SELECT FROM jsonb_object_keys($3::jsonb) k WHERE NOT (k=ANY(kinds)))
              RETURNING operation_requests"
-        ).bind(tenant).bind(row.installation).bind(sqlx::types::Json(requests)).fetch_one(db).await?.0;
+        ).bind(tenant).bind(row.installation).bind(sqlx::types::Json(requests)).bind(lookups).fetch_one(db).await?.0;
+        row.lookups = lookups.clone();
     }
     Ok(())
 }

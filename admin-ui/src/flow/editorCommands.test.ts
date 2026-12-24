@@ -77,6 +77,13 @@ describe('editor commands', () => {
     history.record('different')
     expect(history.redo()).toBeUndefined()
     expect(history.undo()).toBe('start')
+    history.record('renamed', { from: 'a', to: 'b' })
+    history.record('renamed')
+    expect(history.idChange('undo')).toEqual({ from: 'b', to: 'a' })
+    expect(history.idChange('redo')).toBeUndefined()
+    expect(history.undo()).toBe('start')
+    expect(history.idChange('undo')).toBeUndefined()
+    expect(history.idChange('redo')).toEqual({ from: 'a', to: 'b' })
   })
 
   it('preserves selected connections, references, pins, and disabled nodes through the clipboard', () => {

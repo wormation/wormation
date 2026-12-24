@@ -53,6 +53,37 @@ impl Node for NoOp {
     }
 }
 
+/// One end of a link. The engine checks which kinds it can connect to.
+pub enum Link {
+    Out,
+    In,
+}
+
+#[async_trait]
+impl Node for Link {
+    fn descriptor(&self) -> NodeDescriptor {
+        let (kind, name, description, icon) = match self {
+            Self::Out => (
+                wormation_engine::link::OUT_KIND,
+                "Link Out",
+                "Sends items to Link In nodes elsewhere in this flow, without a long wire.",
+                "arrow-right-from-line",
+            ),
+            Self::In => (
+                wormation_engine::link::IN_KIND,
+                "Link In",
+                "Receives items from Link Out nodes elsewhere in this flow.",
+                "arrow-right-to-line",
+            ),
+        };
+        descriptor(kind, name, "Flow", description, icon, schema::form(vec![]))
+    }
+
+    async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
+        Ok(NodeResult::main(ctx.pass_through_main()))
+    }
+}
+
 /// Canvas annotation, with no executable ports.
 pub struct Note;
 

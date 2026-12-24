@@ -3,6 +3,7 @@ import { FlowSchema, type Flow, type NodeType, FlowEdgeSchema, FlowNodeSchema } 
 import { nextNodeId, parseConfig } from './convert'
 import { duplicateGraph } from './editorCommands'
 import { LOOP } from './frames'
+import { LINK_OUT } from './schema'
 
 export const executeFlow = 'core.executeFlow'
 export const loopDefaults = { mode: 'batches', batchSize: 1, batchFailure: 'stop', collectResults: false }
@@ -34,6 +35,14 @@ export function extractBody(parent: Flow, id: string, ids: Set<string>, trigger:
     return parent
   }
   return { child, replace, loopId, steps: internal.map(n => n.name || n.id).join(', ') }
+}
+
+/** The two ends of a link are an ordinary step only together. */
+function keepLinksTogether(flow: Flow, ids: Set<string>) {
+  const outs = new Set(flow.nodes.filter(n => n.type === LINK_OUT).map(n => n.id))
+  if (flow.edges.some(e => outs.has(e.from) && ids.has(e.from) !== ids.has(e.to))) {
+    throw new Error('Select both ends of each link, or neither.')
+  }
 }
 
 export function inlineSubflow(parent: Flow, id: string, child: Flow, loop: NodeType) {
@@ -81,6 +90,7 @@ export function inlineSubflow(parent: Flow, id: string, child: Flow, loop: NodeT
 }
 
 export function wrapLoop(parent: Flow, ids: Set<string>, loop: NodeType): Flow {
+  keepLinksTogether(parent, ids)
   const selected = parent.nodes.filter(n => ids.has(n.id))
   const incoming = parent.edges.filter(e => !ids.has(e.from) && ids.has(e.to))
   const exiting = parent.edges.filter(e => ids.has(e.from) && !ids.has(e.to) && e.fromPort !== 'body')
@@ -110,6 +120,7 @@ export function wrapLoop(parent: Flow, ids: Set<string>, loop: NodeType): Flow {
 }
 
 export function extractLoop(parent: Flow, ids: Set<string>, trigger: NodeType, execute: NodeType) {
+  keepLinksTogether(parent, ids)
   const selected = parent.nodes.filter(n => ids.has(n.id))
   const entering = parent.edges.filter(e => !ids.has(e.from) && ids.has(e.to))
   const leaving = parent.edges.filter(e => ids.has(e.from) && !ids.has(e.to))

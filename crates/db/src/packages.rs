@@ -73,6 +73,29 @@ pub async fn membership<'e>(
     .await?)
 }
 
+/// Titles of the package draft's entries that start or end at this member node.
+pub async fn entries_using_node(
+    pool: &sqlx::PgPool,
+    tenant: Uuid,
+    flow: Uuid,
+    node: &str,
+) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT entry.value->>'title' FROM flows f
+         JOIN flow_packages p ON p.tenant_id = f.tenant_id AND p.name = f.package_name
+         CROSS JOIN LATERAL jsonb_each(p.draft->'entries') AS entry
+         WHERE f.tenant_id = $1 AND f.id = $2 AND f.package_release_id IS NULL
+           AND entry.value->>'member' = f.package_member_key::text
+           AND $3 IN (entry.value->>'trigger_node', entry.value->>'result_node')
+         ORDER BY 1",
+    )
+    .bind(tenant)
+    .bind(flow)
+    .bind(node)
+    .fetch_all(pool)
+    .await?)
+}
+
 #[derive(sqlx::FromRow)]
 pub struct Entry {
     pub member: Uuid,

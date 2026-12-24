@@ -104,6 +104,7 @@ pub struct Prepared {
     pub qualified_kinds: Vec<String>,
     /// Callback triggers by qualified kind.
     pub callback_triggers: BTreeMap<String, wormation_triggers::callback::Declaration>,
+    pub lookups: serde_json::Value,
 }
 
 impl Manifest {
@@ -400,6 +401,28 @@ impl Manifest {
         // `required` must agree for all bindings of a kind.
         let mut bound = HashSet::new();
         for (kind, policy) in &self.execution {
+            if policy.requires.iter().any(|op| op.starts_with("choices:")) {
+                use wormation_credentials::plugin::Auth;
+                let eligible = self.credential_types.iter().any(|d| {
+                    matches!(
+                        d.auth,
+                        Auth::Bearer { .. }
+                            | Auth::Header { .. }
+                            | Auth::Basic { .. }
+                            | Auth::OAuth2ClientCredentials { .. }
+                    ) && self
+                        .credential_bindings
+                        .iter()
+                        .any(|b| b.local_id == d.id && b.kinds.contains(kind))
+                });
+                ensure!(
+                    self.requires_provider.is_none()
+                        && policy.requires.contains("http")
+                        && policy.forge().is_none()
+                        && (self.http_credential || eligible),
+                    "declared lookups require a bound HTTP connection"
+                );
+            }
             if policy.requires.iter().any(|op| op.starts_with("lookup:")) {
                 ensure!(
                     self.http_credential
@@ -1277,6 +1300,7 @@ impl Catalog {
                 digest,
                 qualified_kinds: Vec::new(),
                 callback_triggers: BTreeMap::new(),
+                lookups: json!({}),
             });
         }
         ensure!(
@@ -1303,6 +1327,21 @@ impl Catalog {
             }
         };
         let qualified_kinds = kinds.iter().map(|kind| qualified(kind)).collect();
+        let mut lookups = json!({});
+        for descriptor in &compiled.descriptors {
+            let schema = &descriptor.config_schema;
+            if let Some(routes) = schema["lookups"].as_object() {
+                let mut labels = json!({});
+                for field in schema["fields"].as_array().into_iter().flatten() {
+                    if let Some(name) = field["name"].as_str() {
+                        labels[name] = field["label"].clone();
+                    }
+                }
+                lookups[qualified(&descriptor.kind)] = json!({
+                    "kind": descriptor.kind, "labels": labels, "routes": routes
+                });
+            }
+        }
         let callback_triggers = compiled
             .descriptors
             .iter()
@@ -1314,6 +1353,7 @@ impl Catalog {
             digest,
             qualified_kinds,
             callback_triggers,
+            lookups,
         })
     }
 
@@ -1571,6 +1611,7 @@ impl Catalog {
             .map(|descriptor| {
                 let guest_kind = descriptor.kind.to_string();
                 let mut descriptor = descriptor.clone();
+                super::lookups::describe(&mut descriptor.config_schema);
                 descriptor.kind = if dev {
                     descriptor.config_schema["devDigest"] = json!(hex::encode(digest));
                     format!("devlink.{}.{guest_kind}", version.package)

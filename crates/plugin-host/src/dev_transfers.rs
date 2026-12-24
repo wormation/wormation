@@ -809,6 +809,115 @@ async fn linked_project_uses_protected_bindings(pool: PgPool) {
     std::fs::remove_dir_all(project).unwrap();
 }
 
+/// Two development builds in separate directories. The build fixture swaps
+/// the fixed API host for scoped.example so no external call can be made.
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres and WORMATION_PICKER_PROJECTS"]
+async fn declared_choices_on_linked_projects(pool: PgPool) {
+    let Some(root) = std::env::var_os("WORMATION_PICKER_PROJECTS") else {
+        return;
+    };
+    let _serial = SCOPED_TEST.lock().await;
+    let pool = database(&pool).await;
+    let catalog = tenant::Catalog::default();
+    let worker = Uuid::new_v4();
+    use wormation_db::{plugin_choices, workers};
+    workers::heartbeat(&pool, worker, "picker", "test", None, "test", None)
+        .await
+        .unwrap();
+    workers::report_capabilities(&pool, worker, &[workers::PLUGIN_CHOICES.into()])
+        .await
+        .unwrap();
+    requests();
+    for (folder, cases) in [
+        (
+            "site",
+            [
+                (
+                    "entryId",
+                    "Docker",
+                    "Docker notes",
+                    "00000000-0000-0000-0000-000000000001",
+                ),
+                (
+                    "shortlinkId",
+                    "",
+                    "notes",
+                    "00000000-0000-0000-0000-000000000006",
+                ),
+            ],
+        ),
+        (
+            "space",
+            [
+                ("structureId", "Book", "Book", "book"),
+                ("propertyId", "", "Author", "author"),
+            ],
+        ),
+    ] {
+        let project = std::path::Path::new(&root).join(folder);
+        dev::link(&catalog, &pool, TENANT, source(&project, &[]))
+            .await
+            .unwrap();
+        let versions = plugins_dev::runtime_versions(&pool, TENANT).await.unwrap();
+        let version = versions
+            .iter()
+            .find(|v| v.hosts_from_credentials == (folder == "site"))
+            .unwrap();
+        let kind = &version.kinds[0];
+        let recipe = version.credential_recipes.keys().next().unwrap();
+        let public = [("origin".to_owned(), "https://scoped.example".to_owned())].into();
+        let account = account(&pool, recipe, public, "token").await;
+        let flow = save(&pool, &[kind]).await;
+        let user = sqlx::query_scalar("SELECT user_id FROM memberships WHERE tenant_id=$1")
+            .bind(TENANT)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let caller = plugin_choices::Caller {
+            tenant: TENANT,
+            user,
+            token: None,
+        };
+        let mut selected = String::new();
+        for (field, search, label, expected) in cases {
+            let mut request = lookups::Request {
+                flow,
+                kind: kind.clone(),
+                field: field.into(),
+                credential: account.id,
+                parents: Default::default(),
+                search: search.into(),
+                continuation: None,
+            };
+            if field == "propertyId" {
+                request.parents.insert("structureId".into(), selected);
+            }
+            let process = async {
+                loop {
+                    if let Some(job) = wormation_db::credential_jobs::claim(&pool).await.unwrap() {
+                        return lookups::execute(&pool, &job, &account).await;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            };
+            let (page, done) = tokio::join!(
+                lookups::lookup(&pool, caller, request),
+                tokio::time::timeout(std::time::Duration::from_secs(8), process)
+            );
+            let page = page.unwrap();
+            done.unwrap().unwrap();
+            assert_eq!(page.choices[0].label, label);
+            assert_eq!(page.choices[0].value, expected);
+            selected = page.choices[0].value.clone();
+        }
+    }
+    assert_eq!(
+        requests(),
+        ["entries", "shortlinks", "structures", "structures"]
+    );
+}
+
 /// Forge accounts and field lookups, and access changes without a review.
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres and WORMATION_CHOICES_WASM"]

@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod internal_table;
 pub mod iteration;
+pub mod link;
 pub mod log;
 mod node_settings;
 pub mod state;
@@ -220,6 +221,8 @@ pub enum ValidationError {
     InputTaken { node: String, port: String },
     #[error("duplicate connection {0}")]
     DuplicateEdge(String),
+    #[error("{0}")]
+    Link(String),
 }
 
 impl FlowDefinition {
@@ -267,6 +270,13 @@ impl FlowDefinition {
             }
         }
         if order.len() != self.nodes.len() {
+            // Links are hidden on the canvas, so name the pair to look for.
+            if let Some(edge) = link::pair_on_cycle(self) {
+                return Err(ValidationError::Link(format!(
+                    "Link Out `{}` leads back to itself through Link In `{}`. Remove one of the connections between them.",
+                    edge.from, edge.to
+                )));
+            }
             return Err(ValidationError::Cycle);
         }
         Ok(order)
@@ -552,6 +562,7 @@ impl FlowDefinition {
                     port: edge.to_port.clone(),
                 });
             }
+            link::check_edge(edge, from, to).map_err(ValidationError::Link)?;
             if !seen_edges.insert(edge) {
                 return Err(ValidationError::DuplicateEdge(format!(
                     "{}:{} -> {}:{}",
@@ -569,6 +580,14 @@ impl FlowDefinition {
                 });
             }
         }
+        // A partial run can stop at a Link Out, before its destinations.
+        link::check_pairs(self, |node| {
+            scope.as_ref().is_none_or(|scope| {
+                scope.contains(node.id.as_str())
+                    && (node.kind == link::IN_KIND || target != Some(node.id.as_str()))
+            })
+        })
+        .map_err(ValidationError::Link)?;
         let bodies = self.loop_bodies()?;
         if !bodies.is_empty() {
             let owners: HashMap<_, _> = bodies

@@ -29,6 +29,8 @@ pub(super) fn fallback(run: &queue::ClaimedRun, order: &[&Node]) -> Option<&'sta
                     | "trigger.cron"
                     | "trigger.subflow"
                     | "core.noop"
+                    | wormation_engine::link::OUT_KIND
+                    | wormation_engine::link::IN_KIND
                     | "core.note"
                     | "core.group"
                     | "core.set"

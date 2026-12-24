@@ -252,7 +252,10 @@ impl SqlBuilder {
         Ok((expr, segs))
     }
 
-    fn measure_expr(&mut self, m: &Measure) -> Result<(String, Option<String>), DashboardQueryError> {
+    fn measure_expr(
+        &mut self,
+        m: &Measure,
+    ) -> Result<(String, Option<String>), DashboardQueryError> {
         let json_path = m
             .json_path
             .as_deref()
@@ -275,7 +278,11 @@ impl SqlBuilder {
             }
             MeasureOp::Sum | MeasureOp::Avg => {
                 let agg = if m.op == MeasureOp::Sum { "SUM" } else { "AVG" };
-                let prefix = if m.op == MeasureOp::Sum { "Sum of" } else { "Avg of" };
+                let prefix = if m.op == MeasureOp::Sum {
+                    "Sum of"
+                } else {
+                    "Avg of"
+                };
                 let col_name = m.column.as_deref().unwrap_or_default();
                 let col = self.quote_col(col_name)?;
                 if let Some(p) = json_path {
@@ -290,7 +297,11 @@ impl SqlBuilder {
             }
             MeasureOp::Min | MeasureOp::Max => {
                 let agg = if m.op == MeasureOp::Min { "MIN" } else { "MAX" };
-                let prefix = if m.op == MeasureOp::Min { "Min of" } else { "Max of" };
+                let prefix = if m.op == MeasureOp::Min {
+                    "Min of"
+                } else {
+                    "Max of"
+                };
                 let col_name = m.column.as_deref().unwrap_or_default();
                 let col = self.quote_col(col_name)?;
                 if let Some(p) = json_path {

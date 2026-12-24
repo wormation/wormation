@@ -9678,6 +9678,7 @@ dependencies = [
  "wormation-dashboards",
  "wormation-db",
  "wormation-engine",
+ "wormation-expr",
  "wormation-nodes",
  "wormation-plugin-host",
  "wormation-queue",

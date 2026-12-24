@@ -229,9 +229,62 @@ For MCP, authorize `lookup_plugin_choices` on the connection with
 `flow_id`, the complete installed `kind`, `field`, `credential_id` and,
 when required, `parents` such as `{"repo":"team/tools"}`. Repeat with
 the same filters and returned `continuation` within two minutes. Each
-action allows one GET, up to 10 seconds, 2 MiB upstream, 25 choices and
+action allows one GET, up to 10 seconds, 2 MiB upstream, 25 choices per page and
 32 KiB of results. Search is limited to 256 UTF-8 bytes. Each user may
 have two requests in flight per tenant and 30 requests per minute.
+
+=== Declare a service lookup
+
+For a protocol 0.3.0 node, add `lookups` to the form and `choices:entryId`
+alongside `http` in the kind's manifest `requires`. Upgrade the packer,
+verification host, server and all workers first. A mixed fleet blocks new
+lookups. Manual entry and expressions remain available.
+
+[source,json]
+----
+{
+  "fields": [
+    {"name":"collection","label":"Collection","type":"string"},
+    {"name":"entryId","label":"Entry","type":"string"}
+  ],
+  "lookups": {
+    "entryId": {
+      "path":"/api/entries",
+      "query":{"active":{"value":"true"},"group":{"field":"collection","optional":true}},
+      "search":"query","page":{"param":"page","size":"page_size"},
+      "items":"/entries","label":["/title","/slug"],"value":"/id","detail":"/locale"
+    }
+  }
+}
+----
+
+* Review the exact GET, fixed values, search text, parent fields and returned
+  data under *Manage capabilities* for each installed version. Check that the
+  service treats the route as read-only and the results are safe for editors.
+  Linked development builds use their manifest grants automatically.
+* Use a bound bearer, header, Basic or OAuth client credentials type, or
+  `http_credential = true` for HTTP Bearer, Header or Basic. Shared providers,
+  secret URLs and protected credentials are excluded. The worker appends
+  `path` below the connection's service URL and checks approved hosts and the
+  tenant network allowlist. It never follows redirects.
+* Use up to three earlier string or select fields. A whole path segment
+  such as `\{collection}` inserts a literal value. A query `field` can be
+  optional. Omit empty optional inputs. Remove expressions from parents
+  before looking up a value. Use at most eight distinct query names,
+  including search and paging. The form allows 16 lookups including profiles,
+  one per string field, and 32 KiB total. Paths and JSON Pointers allow 256 bytes each.
+* `items` points to the list (`""` for a root array). For nested lists add
+  `within: {"match":"/id","field":"collection","items":"/entries"}` to select
+  one row and read its entries. Use one or two label pointers in priority
+  order. The optional detail and the ID help distinguish identical titles.
+  Only the ID is saved, as a string of up to 512 bytes. Whole numbers are
+  converted to strings. Missing or unsafe rows count toward `skipped`.
+* Without `search`, filtering uses labels and details on the current page.
+  Omit `page` for up to 100 matches; narrow the search if `truncated` is true.
+  Page numbers start at one; `size` is optional and requests 25 rows.
+  For cursor paging use `page: {"cursor":"after","next":"/next"}`.
+  Only the worker sees the upstream cursor. MCP discovery lists `lookupParents`
+  with each field. Pass their literal values in `parents`.
 
 == Approve a protected HTTP request
 

@@ -284,6 +284,7 @@ struct Candidate {
     digest: [u8; 32],
     qualified_kinds: Vec<String>,
     callback_triggers: BTreeMap<String, wormation_triggers::callback::Declaration>,
+    lookups: serde_json::Value,
     hosts: Vec<String>,
     extra: Vec<String>,
     /// Access of a protocol 0.3.0 plugin or provider.
@@ -337,6 +338,7 @@ async fn candidate(
         digest: prepared.digest,
         qualified_kinds: prepared.qualified_kinds,
         callback_triggers: prepared.callback_triggers,
+        lookups: prepared.lookups,
         hosts: hosts.into_iter().collect(),
         extra,
         policy,
@@ -416,6 +418,7 @@ async fn publish(
         actor: source.actor,
         policy: c.policy.as_ref(),
         callback_triggers: c.callback_triggers,
+        lookups: c.lookups,
     };
     ensure!(
         db::publish(pool, tenant, build, old).await?,

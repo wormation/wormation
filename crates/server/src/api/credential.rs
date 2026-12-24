@@ -3346,6 +3346,7 @@ mod tests {
                 extra_hosts: &[],
                 actor: None,
                 policy: Some(&policy),
+                lookups: serde_json::json!({}),
                 callback_triggers: Default::default(),
             };
             assert!(

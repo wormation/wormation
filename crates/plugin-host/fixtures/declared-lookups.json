@@ -1,0 +1,23 @@
+{
+  "fields": [
+    {"name":"scope","type":"string","label":"Scope"},
+    {"name":"group","type":"select","label":"Group","options":[{"value":"all","label":"All"}]},
+    {"name":"id","type":"string","label":"Entry"}
+  ],
+  "valid": [
+    {"path":"/api/{scope}/entries","items":"/entries","query":{"filter":{"field":"group","optional":true},"active":{"value":"true"}},"search":"query","page":{"param":"page","size":"page_size"},"label":["/title","/slug"],"value":"/entry_id","detail":"/locale"},
+    {"path":"/groups","items":"","within":{"match":"/key","field":"group","items":"/rows"},"label":["/name"],"value":"/id"},
+    {"path":"/feed","items":"/data","page":{"cursor":"after","next":"/next"},"label":[""],"value":""}
+  ],
+  "invalidOverrides": [
+    {"method":"POST"}, {"path":"https://evil.example"}, {"path":"//other"},
+    {"path":"/a/../b"}, {"path":"/%2F"}, {"path":"/%5C"}, {"path":"/a?b"}, {"path":"/a#b"},
+    {"path":"/{scope"}, {"path":"/{unknown}"}, {"path":"/{id}"}, {"path":"/{{scope}}"},
+    {"label":[]}, {"label":["/a","/b","/c"]}, {"value":"id"}, {"detail":"/~3"},
+    {"within":{"field":"id","match":"","items":""}}, {"within":{"field":"scope","match":""}},
+    {"page":{"param":"p","cursor":"c"}}, {"page":{"cursor":"x"}}, {"page":{"param":"query"}},
+    {"query":{"x":{"value":"a","field":"scope"}}}, {"query":{"a":{"field":"group","optional":1}}},
+    {"query":{"a":{"value":"{{ secret }}"}}}, {"search":null}, {"items":null},
+    {"query":{"a":{"value":"1"},"b":{"value":"2"},"c":{"value":"3"},"d":{"value":"4"},"e":{"value":"5"},"f":{"value":"6"}}}
+  ]
+}
