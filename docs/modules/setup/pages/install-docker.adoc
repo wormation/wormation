@@ -15,13 +15,11 @@ with the release tag:
 * `ghcr.io/wormation/wormation-worker:<tag>`
 * `ghcr.io/wormation/wormation-admin-ui:<tag>`
 
-Packages are private by default; pulling them requires `docker login ghcr.io` with a
-GitHub token that has `read:packages`. See
+The images are public, so you can pull them without a registry login. See
 xref:setup:deployment.adoc#release-images[Release container images] for details.
 
 .Prerequisites
 * A Linux x86-64 host with Docker Engine and the Compose v2 plugin (`docker compose version`)
-* A GitHub account with read access to the packages, if they are private
 
 == 1. Download the Compose file and the environment template
 
