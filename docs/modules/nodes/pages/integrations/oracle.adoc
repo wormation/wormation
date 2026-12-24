@@ -8,7 +8,7 @@ Credentials:: `credential` (required): oracle
 Inputs:: `main`
 Outputs:: Configuration-dependent. Preview. Select Rows with pagination adds a `page` output. Row Exists has `true` and `false` outputs. See xref:nodes:integrations.adoc#oracle[Oracle Database settings and data types].
 
-
+Parameterized SQL, paged reads, row checks, counts, mapped writes and PL/SQL routines.
 
 
 
