@@ -21,13 +21,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-Wormation 0.60.0 — third-party notices
+Wormation 0.61.0 — third-party notices
 Retain notices and license terms when redistributing. See component source links for MPL-2.0 files.
 Third-party product names and marks belong to their respective owners. Use does not imply endorsement.
 
 Component | License | Shipped in | Text ID
 Lucide Icons & Feather Icons 1.89.0 | ISC AND MIT | admin-ui | text-b495047bd93a9b06
-Wormation brand icons and emoji catalog 0.60.0 | MIT | admin-ui | text-2ae5d2f567cbeafa
+Wormation brand icons and emoji catalog 0.61.0 | MIT | admin-ui | text-2ae5d2f567cbeafa
 shadcn-vue vendored | MIT | admin-ui | text-69f84f4ad77be299
 @bufbuild/protobuf 2.17.0 | (Apache-2.0 AND BSD-3-Clause) | admin-ui | text-0acf7c4af2e05265
 @codemirror/autocomplete 6.20.4 | MIT | admin-ui | text-05c6130cda97e760
@@ -777,7 +777,7 @@ asset:Lucide Icons & Feather Icons@1.89.0
 Copyright (c) 2026 Lucide Icons and Contributors
 https://github.com/lucide-icons/lucide
 
-asset:Wormation brand icons and emoji catalog@0.60.0
+asset:Wormation brand icons and emoji catalog@0.61.0
 Copyright (c) 2026 Christian Münch
 Third-party product names and marks belong to their respective owners. Use does not imply endorsement. airtable.svg, discord.svg, forgejo.svg, github.svg, gitlab.svg, gmail.svg, google-sheets.svg, graphql.svg, kafka.svg, mqtt.svg, mysql.svg, notion.svg, postgresql.svg, rabbitmq.svg, redis.svg, s3.svg, slack.svg, telegram.svg
 

@@ -6,25 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
-### Removed
-
-- **Breaking:** Removed the built-in **Strava Activity Trigger**
-  (`trigger.stravaActivity`). Flows that use it no longer receive events and cannot
-  run, be saved or be published until the node is replaced. **Plugins → Native
-  integrations** and `wormation-server node-versions --retirement` list them. Install the
-  [Strava plugin](https://github.com/wormation/plugin-strava), approve
-  `callback-trigger`, add its trigger to the draft with the same settings, then test
-  and publish. Existing callbacks and linked athletes keep working. Drain Strava runs
-  and upgrade all servers and workers together.
+## [0.61.0] - 2026-12-24
 
 ### Added
 
-- Oracle Database preview: browse schemas, run parameterized SQL and PL/SQL,
-  page through rows, map writes and call packaged routines. Upgrade the server
-  and workers together. Workers need permission to start child processes.
-  Connections are disabled by default. Use `WORMATION_ENABLE_ORACLE_PREVIEW=true`
-  only for local tests with trusted direct listeners. A redirect can expose
-  sign-in traffic before the worker rejects a downgrade to TCP.
 - Internal tables can share a name across folders. Search table and link
   choices by folder path and check the destination in the Quick menu. Upgrade
   the server and Admin UI together before reusing names.
@@ -45,6 +30,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `randomToken`, and lists of numbers such as page offsets with `range`. `uuid("v7")`
   returns time-ordered IDs. `hash` supports SHA-384 and SHA-512, and Base64 or
   Base64url output. Update all servers and workers before using them.
+- Oracle Database preview: browse schemas, run parameterized SQL and PL/SQL,
+  page through rows, map writes and call packaged routines. Upgrade the server
+  and workers together. Workers need permission to start child processes.
+  Connections are disabled by default. Use `WORMATION_ENABLE_ORACLE_PREVIEW=true`
+  only for local tests with trusted direct listeners. A redirect can expose
+  sign-in traffic before the worker rejects a downgrade to TCP.
 - Installed plugins can define trigger nodes for services that send events to one
   callback per application. Approve `callback-trigger` for the node, configure the
   callback in `WORMATION_CALLBACK_APPS_FILE` and link accounts with
@@ -65,23 +56,26 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
-- Development links no longer ask for a review. A linked project receives the
+- **Breaking for development links:** A linked project receives the
   access in its manifest at once, and every successful rebuild becomes active
-  automatically. `plugin link --confirm` and the MCP tool `review_dev_plugin` are
-  removed.
+  without review. The CLI option `plugin link --confirm` and the MCP tool
+  `review_dev_plugin` are removed. The gRPC method `ReviewDevPlugin` now returns
+  `FAILED_PRECONDITION`.
 - **Save** in the table row form keeps the form open and asks before discarding
   unsaved changes. Fields can be filled in right away; **Clear** replaces the
   **Empty** checkbox.
-- Existing Strava callbacks, `WORMATION_STRAVA_APPS_FILE` and `strava-athlete` now
-  serve the Strava plugin. Linked athletes are kept. During the update, servers on
-  the previous version answer Strava notifications with an error and Strava sends
-  them again, up to three attempts in total. Update all servers promptly.
 - **Browse…** for development plugins shows the full path of every location in
   `WORMATION_PLUGIN_DEV_BROWSE_ROOTS`, so folders with the same name can be told
   apart. A location that cannot be opened is listed with the reason and no longer
   hides the others, also in MCP `browse_dev_plugin_directories`.
 - **Recently used** in the node palette can be collapsed like the node
   categories. It starts open, and the editor remembers the choice per browser.
+
+### Removed
+
+- **Breaking:** Flows using the built-in Strava Activity Trigger must switch to
+  the [Strava plugin](https://github.com/wormation/plugin-strava) before they can
+  run again. Existing callback settings and athlete links carry over.
 
 ## [0.60.0] - 2026-12-23
 
@@ -1327,7 +1321,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.60.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.61.0...main
+[0.61.0]: https://github.com/wormation/wormation/compare/v0.60.0...v0.61.0
 [0.60.0]: https://github.com/wormation/wormation/compare/v0.59.0...v0.60.0
 [0.59.0]: https://github.com/wormation/wormation/compare/v0.58.0...v0.59.0
 [0.58.0]: https://github.com/wormation/wormation/compare/v0.57.0...v0.58.0
