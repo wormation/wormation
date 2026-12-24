@@ -17,7 +17,7 @@ service PluginService {
   rpc ListDevPlugins(ListDevPluginsRequest) returns (ListDevPluginsResponse);
   // Plan 313: validate a project and show the access it would run with.
   rpc PreviewDevPlugin(PreviewDevPluginRequest) returns (PreviewDevPluginResponse);
-  // Plan 313: approve or decline a rebuild that changes the reviewed policy.
+  // Deprecated: builds apply automatically. Always returns FAILED_PRECONDITION.
   rpc ReviewDevPlugin(ReviewDevPluginRequest) returns (ReviewDevPluginResponse);
   rpc ListPluginCredentials(ListPluginCredentialsRequest) returns (ListPluginCredentialsResponse);
   rpc SaveMarketplaceInstance(SaveMarketplaceInstanceRequest) returns (SaveMarketplaceInstanceResponse);
@@ -134,8 +134,7 @@ message LinkDevPluginRequest {
   string path = 1;
   string component_path = 2;
   repeated string tenant_hosts = 3;
-  // Confirmation from PreviewDevPlugin. Required for protocol 0.3.0
-  // projects; never inferred, so older clients cannot link them.
+  // Deprecated: ignored.
   string confirmation = 4;
 }
 message LinkDevPluginResponse {
@@ -169,10 +168,10 @@ message PreviewDevPluginResponse {
   bool hosts_from_credentials = 8;
   bool http_credential = 9;
   repeated DevPluginCredentialAccess credentials = 10;
-  // Empty when no review is needed (protocol 0.2.0).
+  // Deprecated: always empty.
   string confirmation = 11;
 }
-// A rebuild outside the reviewed policy. The active build keeps running.
+// Deprecated: never returned.
 message DevPluginReview {
   // "pending" | "declined"
   string status = 1;
@@ -221,6 +220,10 @@ message DevPlugin {
   string revision = 13;
   // Review state, separate from compile_status.
   DevPluginReview review = 14;
+  // Owner of the protected HTTP bindings of this link.
+  string installation = 15;
+  // Node types, starting with `devlink.`.
+  repeated string kinds = 16;
 }
 
 message PluginVersion {

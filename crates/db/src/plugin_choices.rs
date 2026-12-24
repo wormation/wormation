@@ -59,7 +59,7 @@ pub async fn begin(pool: &PgPool, caller: Caller, selection: Selection<'_>) -> R
           choice_operation,choice_parents,choice_search,choice_page)
          SELECT $1,$2,'plugin_choices','queued',c.id,c.updated_at,now()+interval '2 minutes',
           $3,$4,$5,v.installation,v.digest,$6,op,$9,$10,coalesce(prev.choice_page+1,1)
-         FROM plugin_versions v
+         FROM plugin_access v
          JOIN credentials c ON c.tenant_id=v.tenant_id AND c.id=$7
          CROSS JOIN LATERAL jsonb_array_elements_text(v.operation_requests->$6::text) op
          LEFT JOIN credential_jobs prev ON prev.tenant_id=$2 AND prev.choice_next=$11
@@ -68,7 +68,7 @@ pub async fn begin(pool: &PgPool, caller: Caller, selection: Selection<'_>) -> R
            AND prev.choice_flow=$5 AND prev.choice_installation=v.installation AND prev.choice_digest=v.digest
            AND prev.choice_kind=$6 AND prev.choice_operation=op AND prev.credential_id=c.id
            AND prev.credential_version=c.updated_at AND prev.choice_parents=$9 AND prev.choice_search=$10
-         WHERE v.tenant_id=$2 AND $6=ANY(v.kinds) AND starts_with($6,'tenantpkg.')
+         WHERE v.tenant_id=$2 AND $6=ANY(v.kinds) AND (starts_with($6,'tenantpkg.') OR v.dev)
            AND starts_with(op,'lookup:') AND split_part(op,':',3)=$8
            AND (($9='{}' AND split_part(op,':',4)='') OR
                 ($9<>'{}' AND $9::jsonb ? split_part(op,':',4)))

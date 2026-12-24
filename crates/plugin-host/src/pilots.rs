@@ -10,7 +10,7 @@ use wormation_db::{
 use wormation_nodes::RunInfo;
 
 const SPACE: &str = "ac7abb59-b1fd-4102-b549-78e5443610ac";
-const TOKEN: &str = "pilot-secret-sentinel";
+pub(super) const TOKEN: &str = "pilot-secret-sentinel";
 #[derive(Default)]
 struct Trace {
     mode: &'static str,
@@ -40,7 +40,9 @@ pub(super) fn tls_client(url: &mut reqwest::Url) -> Option<reqwest::Client> {
     )
 }
 
-static SCOPED: Mutex<Vec<Value>> = Mutex::new(Vec::new());
+pub(super) static SCOPED: Mutex<Vec<Value>> = Mutex::new(Vec::new());
+/// Tests that read `SCOPED` must not overlap.
+pub(super) static SCOPED_TEST: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub(super) async fn scoped_request(mut req: reqwest::Request) -> Result<reqwest::Response, String> {
     use http_body_util::BodyExt;
@@ -49,6 +51,18 @@ pub(super) async fn scoped_request(mut req: reqwest::Request) -> Result<reqwest:
         ("GET", "/file") => {
             SCOPED.lock().unwrap().push(json!("download"));
             data.to_vec()
+        }
+        // The GitLab plugin from its own project directory.
+        ("GET", "/api/v4/projects/42/repository/files/docs%2Fa.bin/raw") => {
+            assert_eq!(req.headers()["authorization"], format!("Bearer {TOKEN}"));
+            SCOPED.lock().unwrap().push(json!("gitlab"));
+            data.to_vec()
+        }
+        // The Google Sheets plugin with either kind of account.
+        ("GET", "/v4/spreadsheets/book/values/A1") => {
+            assert_eq!(req.headers()["authorization"], format!("Bearer {TOKEN}"));
+            SCOPED.lock().unwrap().push(json!("sheets"));
+            br#"{"values":[["ok"]]}"#.to_vec()
         }
         ("POST", "/file") => {
             assert!(
@@ -69,11 +83,38 @@ pub(super) async fn scoped_request(mut req: reqwest::Request) -> Result<reqwest:
             SCOPED.lock().unwrap().push(json!("upload"));
             vec![]
         }
+        // The Discord plugin from its own project directory.
+        ("POST", "/api/v10/channels/123/messages") => {
+            let auth = req.headers()["authorization"].to_str().unwrap().to_owned();
+            let body: Value =
+                serde_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap();
+            SCOPED
+                .lock()
+                .unwrap()
+                .push(json!({"auth":auth,"body":body}));
+            br#"{"id":"900"}"#.to_vec()
+        }
         ("POST", "/channels/123/messages") => {
             assert_eq!(req.headers()["authorization"], TOKEN);
             let body = serde_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap();
             SCOPED.lock().unwrap().push(body);
             TOKEN.as_bytes().to_vec()
+        }
+        // The protected and choices fixtures as linked projects.
+        ("GET", "/api/v1/user") => {
+            assert_eq!(req.headers()["authorization"], format!("token {TOKEN}"));
+            SCOPED.lock().unwrap().push(json!("verify"));
+            br#"{"id":7,"login":"fixture"}"#.to_vec()
+        }
+        ("GET", "/sub/api/v1/count") => {
+            assert_eq!(req.headers()["authorization"], format!("token {TOKEN}"));
+            SCOPED.lock().unwrap().push(json!("forge"));
+            br#"[{"count":2}]"#.to_vec()
+        }
+        ("GET", "/sub/api/v1/repos/search") => {
+            assert_eq!(req.headers()["authorization"], format!("token {TOKEN}"));
+            SCOPED.lock().unwrap().push(json!("lookup"));
+            br#"{"data":[{"full_name":"team/tools"}]}"#.to_vec()
         }
         _ => panic!("unexpected scoped request"),
     };
@@ -133,11 +174,11 @@ pub(super) fn intercept(req: &reqwest::Request) -> Option<Result<reqwest::Respon
     Some(Ok(reqwest::Response::from(::http::Response::new(body))))
 }
 
-struct Account {
-    id: Uuid,
-    kind: String,
-    public: BTreeMap<String, String>,
-    field: &'static str,
+pub(super) struct Account {
+    pub id: Uuid,
+    pub kind: String,
+    pub public: BTreeMap<String, String>,
+    pub field: &'static str,
 }
 #[async_trait]
 impl CredentialResolver for Account {
@@ -146,8 +187,22 @@ impl CredentialResolver for Account {
         Ok(Resolved {
             kind: self.kind.clone(),
             public: self.public.clone(),
-            secrets: SecretFields::from_strings([(self.field.into(), TOKEN.into())].into()),
+            secrets: SecretFields::from_strings(
+                [
+                    (self.field.into(), TOKEN.into()),
+                    // Delegated accounts store the scope that was granted.
+                    (
+                        "grantedScope".into(),
+                        self.public.get("scope").cloned().unwrap_or_default(),
+                    ),
+                ]
+                .into(),
+            ),
         })
+    }
+
+    async fn protected(&self, _binding: Uuid, id: Uuid) -> Result<Resolved, ResolveError> {
+        self.resolve(id).await
     }
 }
 
@@ -159,6 +214,7 @@ async fn installed_operations_use_the_claim_and_resume_once(pool: PgPool) {
     let Some(path) = std::env::var_os("WORMATION_SCOPED_WASM") else {
         return;
     };
+    let _serial = SCOPED_TEST.lock().await;
     let pool = wormation_db::pool_options(5)
         .connect_with((*pool.connect_options()).clone())
         .await

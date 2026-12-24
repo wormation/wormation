@@ -736,6 +736,28 @@ impl Grant {
     }
 }
 
+/// The recipe as one development link binds it. Links that use the same
+/// provider share the recipe ID, but not its node bindings.
+pub async fn granted_dev_recipe(
+    pool: &PgPool,
+    tenant: Uuid,
+    installation: Uuid,
+    id: &str,
+) -> Result<Option<Grant>> {
+    let row: Option<(sqlx::types::Json<Recipe>, Vec<String>, bool)> = sqlx::query_as(concat!(
+        "SELECT r.value, approved_hosts, hosts_from_credentials FROM enabled_dev_plugins,
+                LATERAL (SELECT credential_recipes -> $2::text AS value) r
+         WHERE tenant_id=$1 AND installation=$3 AND $2 = ANY(approved_types) AND ",
+        granted_origin!("approved_hosts")
+    ))
+    .bind(tenant)
+    .bind(id)
+    .bind(installation)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(Grant::from))
+}
+
 pub async fn granted_recipe(pool: &PgPool, tenant: Uuid, id: &str) -> Result<Option<Grant>> {
     let row: Option<(sqlx::types::Json<Recipe>, Vec<String>, bool)> = sqlx::query_as(concat!(
         "SELECT r.value, approved_hosts, hosts_from_credentials FROM runtime_plugin_grants,
@@ -747,11 +769,21 @@ pub async fn granted_recipe(pool: &PgPool, tenant: Uuid, id: &str) -> Result<Opt
     .bind(id)
     .fetch_optional(pool)
     .await?;
-    Ok(
-        row.map(|(recipe, approved_hosts, hosts_from_credentials)| Grant {
+    Ok(row.map(Grant::from))
+}
+
+impl From<(sqlx::types::Json<Recipe>, Vec<String>, bool)> for Grant {
+    fn from(
+        (recipe, approved_hosts, hosts_from_credentials): (
+            sqlx::types::Json<Recipe>,
+            Vec<String>,
+            bool,
+        ),
+    ) -> Self {
+        Self {
             recipe: recipe.0,
             approved_hosts,
             hosts_from_credentials,
-        }),
-    )
+        }
+    }
 }

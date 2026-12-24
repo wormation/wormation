@@ -1,4 +1,4 @@
-//! An installed bot may request one signed response on its own run and node.
+//! An installed or linked bot may request one signed response on its own run and node.
 //! The host binds the recipient and action IDs and owns the durable receipt.
 use super::{extended::Access, host::HttpRequest};
 use serde_json::{Value, json};

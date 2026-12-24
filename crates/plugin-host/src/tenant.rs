@@ -1171,12 +1171,7 @@ impl Catalog {
         self
     }
 
-    pub async fn reload_dev(
-        &self,
-        pool: &PgPool,
-        tenant: Uuid,
-        package: &str,
-    ) -> Result<super::dev_policy::Outcome> {
+    pub async fn reload_dev(&self, pool: &PgPool, tenant: Uuid, package: &str) -> Result<String> {
         #[cfg(all(feature = "plugin-dev-links", debug_assertions))]
         return crate::dev::reload(self, pool, tenant, package).await;
         #[cfg(not(all(feature = "plugin-dev-links", debug_assertions)))]
@@ -1186,7 +1181,7 @@ impl Catalog {
         }
     }
 
-    /// Plan 313: validate a project for review without storing it.
+    /// Show the access of a project without storing it.
     pub async fn preview_dev(
         &self,
         pool: &PgPool,
@@ -1205,7 +1200,6 @@ impl Catalog {
                 component,
                 hosts,
                 actor: None,
-                confirmation: None,
             },
         )
         .await;
@@ -1216,14 +1210,13 @@ impl Catalog {
         }
     }
 
-    /// Plan 313: link a project, with the confirmation of its review.
+    /// Link a project with the access that its manifest declares.
     pub async fn link_dev(
         &self,
         pool: &PgPool,
         tenant: Uuid,
         actor: Uuid,
         (path, component, hosts): (String, String, Vec<String>),
-        confirmation: Option<String>,
     ) -> Result<String> {
         #[cfg(all(feature = "plugin-dev-links", debug_assertions))]
         return crate::dev::link(
@@ -1235,40 +1228,12 @@ impl Catalog {
                 component,
                 hosts,
                 actor: Some(actor),
-                confirmation,
             },
         )
         .await;
         #[cfg(not(all(feature = "plugin-dev-links", debug_assertions)))]
         {
-            let _ = (pool, tenant, actor, path, component, hosts, confirmation);
-            anyhow::bail!("development plugin links disabled")
-        }
-    }
-
-    /// Plan 313: approve (`true`) or decline a pending policy change.
-    pub async fn review_dev(
-        &self,
-        pool: &PgPool,
-        tenant: Uuid,
-        actor: Uuid,
-        package: &str,
-        confirmation: &str,
-        approve: bool,
-    ) -> Result<Option<String>> {
-        #[cfg(all(feature = "plugin-dev-links", debug_assertions))]
-        return if approve {
-            crate::dev::approve(self, pool, tenant, package, confirmation, actor)
-                .await
-                .map(Some)
-        } else {
-            crate::dev::decline(pool, tenant, package, confirmation)
-                .await
-                .map(|()| None)
-        };
-        #[cfg(not(all(feature = "plugin-dev-links", debug_assertions)))]
-        {
-            let _ = (pool, tenant, actor, package, confirmation, approve);
+            let _ = (pool, tenant, actor, path, component, hosts);
             anyhow::bail!("development plugin links disabled")
         }
     }
@@ -1298,23 +1263,14 @@ impl Catalog {
         bytes: Arc<[u8]>,
         dev: bool,
     ) -> Result<Prepared> {
-        if dev && manifest.protocol.is_some() {
-            // Name installed-only access first, even if the manifest would
-            // also fail other checks that only an installed package needs.
-            super::dev_policy::check(&manifest)?;
-        }
         manifest.validate()?;
-        ensure!(
-            !dev || manifest.provider_pin().is_none(),
-            "install provider packages and their consumers as tenant bundles"
-        );
         if manifest.credential_provider {
             ensure!(
                 bytes.is_empty(),
                 "a credential provider must not contain a component"
             );
             let digest = manifest.contract_digest();
-            let signer = manifest.verify(digest)?;
+            let signer = if dev { None } else { manifest.verify(digest)? };
             return Ok(Prepared {
                 signer,
                 manifest,
@@ -1337,10 +1293,6 @@ impl Catalog {
         let (_, compiled) = self.compile(digest, bytes).await?;
         self.report("Checking node forms and exported kinds against the manifest.");
         manifest.validate_component(&compiled)?;
-        if dev && manifest.protocol.is_some() {
-            // Effective requirements also come from the descriptors.
-            super::dev_policy::check_policies(&compiled.policies)?;
-        }
         let kinds = &manifest.kinds;
         self.report(format!("Validated {} node export(s).", kinds.len()));
         let qualified = |kind: &str| {
@@ -1596,8 +1548,7 @@ impl Catalog {
         (runtime, compiled): Loaded,
     ) -> Result<()> {
         let dev = version.version == "dev";
-        let approvals = if !dev
-            && version.allow_credential
+        let approvals = if version.allow_credential
             && compiled
                 .policies
                 .values()
@@ -1640,7 +1591,6 @@ impl Catalog {
                         .policies
                         .get(&guest_kind)
                         .and_then(super::extended::Policy::forge)
-                        .filter(|_| !dev)
                     {
                         forge.fields
                     } else if required {
@@ -1674,9 +1624,8 @@ impl Catalog {
                         .as_ref()
                         .map(|p| &p["kinds"][guest_kind.as_str()]);
                     let mismatch = (policy.and_then(|p| serde_json::to_value(p).ok()).as_ref()
-                        != approved
-                        || super::dev_policy::check_policies(&compiled.policies).is_err())
-                    .then(|| "Development build does not match its reviewed policy".to_owned());
+ != approved)
+                    .then(|| "Development build does not match its manifest".to_owned());
                     super::DevAuthority {
                         pool: pool.clone(),
                         tenant,
@@ -1725,7 +1674,9 @@ impl Catalog {
             return Ok(registry);
         }
         for version in Self::load_versions(pool, tenant, only).await? {
+            // Linked providers have no component to load.
             if !version.enabled
+                || version.kinds.is_empty()
                 || only.is_some_and(|only| {
                     !version
                         .kinds
@@ -1770,7 +1721,9 @@ impl Catalog {
             return Ok(registry);
         }
         for version in Self::load_versions(pool, tenant, only).await? {
+            // Linked providers have no component to load.
             if !version.enabled
+                || version.kinds.is_empty()
                 || only.is_some_and(|only| {
                     !version
                         .kinds
@@ -1827,7 +1780,9 @@ impl Catalog {
         let mut pending_packages = BTreeSet::new();
         let mut pending_message = String::new();
         for version in Self::load_versions(pool, tenant, only).await? {
+            // Linked providers have no component to load.
             if !version.enabled
+                || version.kinds.is_empty()
                 || only.is_some_and(|only| {
                     !version
                         .kinds
@@ -1961,6 +1916,7 @@ fn bind_credential(
             )
         })
         .collect();
+    let dev = version.version == "dev";
     let alternative = version
         .operation_grants
         .get::<str>(descriptor.kind.as_ref())
@@ -2002,6 +1958,7 @@ fn bind_credential(
     }
     Some(super::GrantedBinding {
         http_origin: first.origin.clone().filter(|_| alternative),
+        dev: dev.then_some(version.installation),
         pool: pool.clone(),
         tenant,
         types,

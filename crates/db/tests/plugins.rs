@@ -378,7 +378,6 @@ async fn dev_links_have_no_count_limit(pool: PgPool) {
                 extra_hosts: &[],
                 actor: None,
                 policy: None,
-                revision: None,
             },
             None,
         )
@@ -424,7 +423,6 @@ async fn dev_links_fence_tenants_stale_builds_and_disabled_workers(pool: PgPool)
         extra_hosts: &[],
         actor: None,
         policy: None,
-        revision: None,
     };
     assert!(dev::publish(&pool, tenant, build(), None).await.unwrap());
     assert!(!dev::publish(&pool, tenant, build(), None).await.unwrap());
@@ -1591,10 +1589,9 @@ async fn reviewed_dev_builds_bind_runs_and_fence_changes(pool: PgPool) {
             extra_hosts: &[],
             actor: None,
             policy,
-            revision: None,
         };
     let policy: &'static serde_json::Value = Box::leak(Box::new(policy));
-    // A 0.3 link can never be stored without a reviewed policy.
+    // A 0.3 link can never be stored without its policy.
     assert!(
         dev::publish(&pool, tenant, build(&[1; 32], None), None)
             .await
@@ -1714,10 +1711,10 @@ async fn reviewed_dev_builds_bind_runs_and_fence_changes(pool: PgPool) {
             &pool,
             tenant,
             second.installation,
-            revision,
-            digest,
+            (revision, digest),
             claim,
             "devlink.shop.shop.api",
+            None,
         )
         .await
         .unwrap()
@@ -1755,6 +1752,7 @@ async fn reviewed_dev_builds_bind_runs_and_fence_changes(pool: PgPool) {
             second.installation,
             second.revision,
             None,
+            None,
             None
         )
         .await
@@ -1768,6 +1766,7 @@ async fn reviewed_dev_builds_bind_runs_and_fence_changes(pool: PgPool) {
             second.installation,
             first.revision,
             None,
+            None,
             None
         )
         .await
@@ -1775,49 +1774,12 @@ async fn reviewed_dev_builds_bind_runs_and_fence_changes(pool: PgPool) {
         .is_none()
     );
 
-    // A policy change waits for review without replacing the active build.
-    let changes = ["Host added: other.example".to_string()];
-    let pending = dev::Pending {
-        digest: &[3; 32],
-        policy: &json!({}),
-        changes: &changes,
-        token: "token-a",
-    };
-    assert!(dev::pending(&pool, tenant, &second, pending).await.unwrap());
-    assert!(
-        !dev::decline(&pool, tenant, "shop", "token-b")
-            .await
-            .unwrap()
-    );
-    assert!(
-        dev::decline(&pool, tenant, "shop", "token-a")
-            .await
-            .unwrap()
-    );
-    let reviewed = dev::list(&pool, tenant).await.unwrap().remove(0);
-    assert_eq!(reviewed.revision, second.revision);
-    assert_eq!(reviewed.digest, vec![2; 32]);
-    assert!(reviewed.pending_declined && reviewed.pending_changes == changes);
-    // Approving against a stale revision is refused.
-    let mut approve = build(&[3; 32], Some(policy));
-    approve.revision = Some(first.revision);
-    assert!(
-        !dev::publish(&pool, tenant, approve, Some(&reviewed))
-            .await
-            .unwrap()
-    );
-    assert_eq!(
-        check(fresh_claim, second.revision, &[2; 32]).await,
-        Authority::Active
-    );
-
-    // Reverting to the active files clears the review without a new revision.
-    let reviewed = dev::list(&pool, tenant).await.unwrap().remove(0);
-    assert!(dev::settled(&pool, tenant, &reviewed).await.unwrap());
+    // The same files clear an earlier error without a new revision.
+    let settled = dev::list(&pool, tenant).await.unwrap().remove(0);
+    assert!(dev::settled(&pool, tenant, &settled).await.unwrap());
+    assert!(!dev::settled(&pool, tenant, &settled).await.unwrap());
     let settled = dev::list(&pool, tenant).await.unwrap().remove(0);
     assert_eq!(settled.revision, second.revision);
-    assert!(settled.pending_token.is_none() && !settled.pending_declined);
-    assert!(!dev::settled(&pool, tenant, &reviewed).await.unwrap());
     // Unlink and relink of identical bytes is a different build identity.
     assert!(dev::unlink(&pool, tenant, "shop").await.unwrap());
     assert_eq!(
@@ -1835,10 +1797,10 @@ async fn reviewed_dev_builds_bind_runs_and_fence_changes(pool: PgPool) {
             &pool,
             tenant,
             relinked.installation,
-            relinked.revision,
-            &[2; 32],
+            (relinked.revision, &[2; 32]),
             fresh_claim,
             "devlink.shop.shop.api",
+            None,
         )
         .await
         .unwrap(),
@@ -1852,10 +1814,10 @@ async fn reviewed_dev_builds_bind_runs_and_fence_changes(pool: PgPool) {
             &pool,
             tenant,
             relinked.installation,
-            relinked.revision,
-            &[2; 32],
+            (relinked.revision, &[2; 32]),
             last_claim,
             "devlink.shop.shop.api",
+            None,
         )
         .await
         .unwrap()

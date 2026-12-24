@@ -450,7 +450,7 @@ pub(super) fn attach(schema: &mut Value, bindings: &[Binding]) {
 }
 
 pub(super) fn selected<'a>(node: &'a ComponentNode, config: &Value) -> Result<&'a Binding, String> {
-    if node.installation.is_none()
+    if node.owner().is_none()
         || !config.as_object().is_some_and(|m| m.len() == 3)
         || config["confirm"] != config["binding"]
     {
@@ -584,13 +584,13 @@ pub(super) async fn dispatch(
     limit: usize,
 ) -> Result<ResultItems> {
     let binding = selected(node, ctx.config).map_err(anyhow::Error::msg)?;
-    let (pool, tenant, installation) = node.installation.as_ref().context(DENIED)?;
+    let (pool, tenant, installation, dev) = node.owner().context(DENIED)?;
     let action = Action::parse(&binding.action)?;
     let target: Target = serde_json::from_value(binding.target.clone())?;
     let meta = credentials::get(
         pool,
         Address {
-            tenant: *tenant,
+            tenant,
             credential: binding.auth,
         },
     )
@@ -614,11 +614,25 @@ pub(super) async fn dispatch(
     let claim = node.claim.context(DENIED)?;
     let operations = action.operations();
     for op in &operations {
+        if let Some(build) = dev {
+            super::extended::dev_authority(
+                pool,
+                tenant,
+                installation,
+                build,
+                Some(claim),
+                &binding.kind,
+                Some(op),
+            )
+            .await
+            .map_err(anyhow::Error::msg)?;
+            continue;
+        }
         ensure!(
             wormation_db::plugin_network::active_invocation(
                 pool,
-                *tenant,
-                *installation,
+                tenant,
+                installation,
                 claim,
                 &binding.kind,
                 Some(op)
@@ -656,7 +670,7 @@ pub(super) async fn dispatch(
             credentials::get(
                 pool,
                 Address {
-                    tenant: *tenant,
+                    tenant,
                     credential: id,
                 },
             )
@@ -719,8 +733,8 @@ pub(super) async fn dispatch(
     };
     let (hosts, ranges) = wormation_db::plugin_network::for_request(
         pool,
-        *tenant,
-        *installation,
+        tenant,
+        installation,
         Some(binding.auth),
         None,
         None,
@@ -759,10 +773,11 @@ pub(super) async fn dispatch(
         req.body = Some(serde_json::to_vec(&body)?);
     }
     let dispatch = db::Dispatch {
+        dev,
         operations: &operations,
         endpoint: target.remote(),
         host: &request.host,
-        tenant: *tenant,
+        tenant,
         binding,
         claim,
         node: ctx.node_id,
@@ -861,7 +876,7 @@ pub(super) async fn dispatch(
                 key.id(),
                 key.seal_fields(
                     Address {
-                        tenant: *tenant,
+                        tenant,
                         credential: binding.destination.context(UNCERTAIN)?,
                     },
                     &fields,

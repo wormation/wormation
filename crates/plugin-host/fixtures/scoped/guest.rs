@@ -5,7 +5,7 @@ struct Scoped;
 impl api::exports::wormation::node::node::Guest for Scoped {
     fn descriptors() -> Vec<Descriptor> {
         [("test.download",Capability::BinaryDownload),("test.upload",Capability::BinaryUpload),("test.notify",Capability::Approval)]
-            .into_iter().map(|(kind,cap)|Descriptor{
+            .into_iter().filter(|(kind,_)|!cfg!(feature="files") || *kind!="test.notify").map(|(kind,cap)|Descriptor{
                 kind:kind.into(),display_name:kind.into(),description:"Exercise a scoped host operation".into(),
                 category:"Examples".into(),icon:"file".into(),inputs:vec!["main".into()],outputs:vec!["main".into()],
                 dynamic_outputs:false,automatic_retry:kind=="test.download",requires:vec![cap],

@@ -47,7 +47,8 @@ pub async fn for_node(
 
 /// Recheck the exact installation and its credential binding at request time.
 /// A selection without a recipe needs either the package HTTP grant or the
-/// separately reviewed HTTP alternative on this exact installed kind.
+/// separately granted HTTP alternative on this exact kind. Also covers the
+/// active build of a development link.
 pub async fn for_request(
     pool: &PgPool,
     tenant: Uuid,
@@ -59,7 +60,7 @@ pub async fn for_request(
     Ok(sqlx::query_as(
         "SELECT approved_hosts, ARRAY(SELECT cidr FROM tenant_network_allowlist
             WHERE tenant_id=$1 AND enabled)
-         FROM plugin_versions WHERE tenant_id=$1 AND installation=$2 AND enabled
+         FROM plugin_access WHERE tenant_id=$1 AND installation=$2
          AND ($3::uuid IS NULL OR
              ($4::text IS NULL AND
                (CASE WHEN $5::text IS NULL THEN allow_credential

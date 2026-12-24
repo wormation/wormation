@@ -1,5 +1,5 @@
 //! Development-only filesystem access. Workers use only the published snapshot.
-pub use crate::dev_policy::{CredentialAccess, KindAccess, Outcome, Preview};
+pub use crate::dev_policy::{CredentialAccess, KindAccess, Preview};
 use crate::{
     cli, icon,
     tenant::{Catalog, MAX_HOSTS, MAX_ICONS, MAX_MANIFEST, Manifest, valid_host},
@@ -104,8 +104,6 @@ pub struct Source {
     pub component: String,
     pub hosts: Vec<String>,
     pub actor: Option<Uuid>,
-    /// Review confirmation from a preview. Required for protocol 0.3.0.
-    pub confirmation: Option<String>,
 }
 
 struct Files {
@@ -113,6 +111,8 @@ struct Files {
     path: String,
     component: String,
     manifest: Manifest,
+    /// `provider.toml` of a project that uses a credential provider.
+    provider: Option<Manifest>,
     bytes: Arc<[u8]>,
 }
 
@@ -146,7 +146,6 @@ fn load(
         bundle || component.ends_with(".wasm"),
         "choose a .wasm component or .wormation-plugin bundle"
     );
-    let mut stamp = Stamp::from([(component.to_owned(), metadata(&dir, component)?)]);
     let name = if bundle {
         None
     } else if dir.try_exists("manifest.toml")? {
@@ -154,6 +153,20 @@ fn load(
     } else {
         Some("manifest.json")
     };
+    let mut stamp = Stamp::new();
+    // Only a credential provider may omit the component.
+    let data_only = match name {
+        Some(name) if !dir.try_exists(component)? => read(&dir, name, MAX_MANIFEST)
+            .and_then(|raw| manifest(&dir, name, &raw, &mut Stamp::new()))
+            .is_ok_and(|m| m.credential_provider),
+        _ => false,
+    };
+    if !data_only {
+        stamp.insert(component.to_owned(), metadata(&dir, component)?);
+    }
+    if name.is_some() && dir.try_exists(PROVIDER)? {
+        stamp.insert(PROVIDER.into(), metadata(&dir, PROVIDER)?);
+    }
     if let Some(name) = name {
         stamp.insert(name.into(), metadata(&dir, name)?);
     }
@@ -177,10 +190,25 @@ fn load(
     };
     let (manifest, bytes) = match name {
         None => cli::decode_bundle(&raw),
-        Some(name) => manifest(&dir, name, &raw, &mut stamp)
-            .and_then(|m| Ok((m, read(&dir, component, 24 * 1024 * 1024)?))),
+        Some(name) => manifest(&dir, name, &raw, &mut stamp).and_then(|m| {
+            let bytes = if m.credential_provider {
+                Vec::new()
+            } else {
+                read(&dir, component, 24 * 1024 * 1024)?
+            };
+            Ok((m, bytes))
+        }),
     }
     .inspect_err(|_| *failed = Some(Sha256::digest(&raw).to_vec()))?;
+    let provider = if manifest.requires_provider.is_some() && stamp.contains_key(PROVIDER) {
+        let raw = read(&dir, PROVIDER, MAX_MANIFEST)?;
+        let parsed = std::str::from_utf8(&raw)
+            .map_err(anyhow::Error::from)
+            .and_then(|text| Ok(toml::from_str(text)?));
+        Some(parsed.context("read provider.toml")?)
+    } else {
+        None
+    };
     ensure!(
         serde_json::to_vec(&manifest)?.len() <= MAX_MANIFEST,
         "manifest exceeds 96 KiB"
@@ -189,12 +217,65 @@ fn load(
         Files {
             root,
             path: path.to_owned(),
-            component: component.into(),
+            component: if data_only {
+                String::new()
+            } else {
+                component.into()
+            },
             manifest,
+            provider,
             bytes: bytes.into(),
         },
         stamp,
     )))
+}
+
+/// The provider manifest that `plugin pack --provider-manifest` also uses.
+const PROVIDER: &str = "provider.toml";
+
+/// Add the provider's credential types and hosts, as `plugin pack` does.
+/// `provider.toml` always decides, so linking or unlinking a provider never
+/// changes a consumer that has one.
+async fn resolve_provider(
+    pool: &PgPool,
+    tenant: Uuid,
+    manifest: &mut Manifest,
+    local: Option<&Manifest>,
+) -> Result<()> {
+    let Some(reference) = manifest.requires_provider.clone() else {
+        return Ok(());
+    };
+    // Bundles already carry the resolved contract.
+    if !manifest.credential_types.is_empty() {
+        return Ok(());
+    }
+    let name = reference.split('#').next().unwrap_or_default();
+    let id = name.split('@').next().unwrap_or_default();
+    let (provider, source): (Manifest, _) = match local {
+        Some(local) => (
+            serde_json::from_value(serde_json::to_value(local)?)?,
+            PROVIDER,
+        ),
+        None => {
+            let link = db::list(pool, tenant)
+                .await?
+                .into_iter()
+                .find(|l| l.package == id && l.manifest["credential_provider"] == true)
+                .with_context(|| {
+                    format!(
+                        "This plugin uses the credential provider `{name}`. Copy the provider's manifest into this project as provider.toml, or link the provider first."
+                    )
+                })?;
+            (
+                serde_json::from_value(link.manifest)?,
+                "the linked provider",
+            )
+        }
+    };
+    let found = provider.provider_pin().unwrap_or_default();
+    manifest
+        .resolve_provider(provider)
+        .with_context(|| format!("This plugin requires `{reference}`, but {source} is `{found}`"))
 }
 
 /// A validated build and the permission set it would run with.
@@ -205,8 +286,8 @@ struct Candidate {
     callback_triggers: BTreeMap<String, wormation_triggers::callback::Declaration>,
     hosts: Vec<String>,
     extra: Vec<String>,
-    /// Canonical policy and review token, for protocol 0.3.0 only.
-    review: Option<(serde_json::Value, String)>,
+    /// Access of a protocol 0.3.0 plugin or provider.
+    policy: Option<serde_json::Value>,
 }
 
 async fn candidate(
@@ -217,7 +298,8 @@ async fn candidate(
     files: &Files,
     old: Option<&Link>,
 ) -> Result<Candidate> {
-    let manifest = serde_json::from_value(serde_json::to_value(&files.manifest)?)?;
+    let mut manifest: Manifest = serde_json::from_value(serde_json::to_value(&files.manifest)?)?;
+    resolve_provider(pool, tenant, &mut manifest, files.provider.as_ref()).await?;
     let prepared = catalog
         .prepare_build(manifest, files.bytes.clone(), true)
         .await?;
@@ -243,25 +325,13 @@ async fn candidate(
     ensure!(extra.iter().all(|h| valid_host(h)), "invalid tenant host");
     hosts.extend(extra.iter().cloned());
     ensure!(hosts.len() <= MAX_HOSTS, "too many hosts");
-    let review = if m.protocol.is_some() {
-        // Linking must never activate the protocol.
-        ensure!(
-            wormation_db::plugin_protocol_v3(pool).await?,
-            "Plugin protocol 0.3.0 is not active. Open Workers → Update protocol, then link the project again."
-        );
-        let policy = crate::dev_policy::canonical(&m, &extra);
-        let token = crate::dev_policy::token(
-            tenant,
-            &files.root,
-            old.map(|l| l.revision),
-            &prepared.digest,
-            &serde_json::to_vec(&m)?,
-            &policy,
-        );
-        Some((policy, token))
-    } else {
-        None
-    };
+    // Linking must never activate the protocol.
+    ensure!(
+        m.protocol.is_none() || wormation_db::plugin_protocol_v3(pool).await?,
+        "Plugin protocol 0.3.0 is not active. Open Workers → Update protocol, then link the project again."
+    );
+    let policy = (m.protocol.is_some() || m.credential_provider)
+        .then(|| crate::dev_policy::canonical(&m, &extra));
     Ok(Candidate {
         manifest: m,
         digest: prepared.digest,
@@ -269,7 +339,7 @@ async fn candidate(
         callback_triggers: prepared.callback_triggers,
         hosts: hosts.into_iter().collect(),
         extra,
-        review,
+        policy,
     })
 }
 
@@ -280,70 +350,28 @@ async fn publish(
     source: Source,
     files: Files,
     old: Option<&Link>,
-) -> Result<Outcome> {
+) -> Result<String> {
     let c = candidate(catalog, pool, tenant, source.hosts, &files, old).await?;
     let m = &c.manifest;
-    let mut approval = None;
-    if let Some((policy, token)) = &c.review {
-        if let Some(old) = old
-            && old.approved_policy.as_ref() == Some(policy)
-            && old.digest == c.digest
-            && old.manifest == serde_json::to_value(m)?
-        {
-            // Identical to the active build: never invalidate admitted runs.
-            ensure!(
-                db::settled(pool, tenant, old).await?,
-                "link exists or changed concurrently"
-            );
-            return Ok(Outcome::Published(hex::encode(c.digest)));
-        }
-        let confirmed = source.confirmation.as_deref() == Some(token.as_str());
-        match old.and_then(|l| l.approved_policy.as_ref()) {
-            // A code-only rebuild within the reviewed policy.
-            Some(approved) if approved == policy && !confirmed => {}
-            _ if confirmed => approval = old.map(|l| l.revision).or(Some(Uuid::nil())),
-            None => {
-                ensure!(
-                    source.confirmation.is_none(),
-                    "The project changed during review. Preview it again."
-                );
-                anyhow::bail!(
-                    "Review this protocol 0.3.0 project before linking it: preview it, then confirm the shown access."
-                )
-            }
-            Some(approved) => {
-                let old = old.expect("approved link");
-                let changes = crate::dev_policy::changes(approved, policy);
-                let same = old.pending_token.as_deref() == Some(token.as_str());
-                if !same
-                    && !db::pending(
-                        pool,
-                        tenant,
-                        old,
-                        db::Pending {
-                            digest: &c.digest,
-                            policy,
-                            changes: &changes,
-                            token,
-                        },
-                    )
-                    .await?
-                {
-                    anyhow::bail!("link exists or changed concurrently");
-                }
-                ensure!(
-                    source.confirmation.is_none(),
-                    "The project changed during review. Review the new changes."
-                );
-                return Ok(Outcome::Review {
-                    active: hex::encode(&old.digest),
-                    pending: hex::encode(c.digest),
-                    changes,
-                    declined: same && old.pending_declined,
-                });
-            }
-        }
+    if (c.policy.is_some() || m.requires_provider.is_some())
+        && let Some(old) = old
+        && old.approved_policy == c.policy
+        && old.digest == c.digest
+        && old.manifest == serde_json::to_value(m)?
+    {
+        // Identical to the active build: never invalidate admitted runs.
+        ensure!(
+            db::settled(pool, tenant, old).await?,
+            "link exists or changed concurrently"
+        );
+        return Ok(hex::encode(c.digest));
     }
+    // Accounts belong to the provider, so linked consumers can share them.
+    let owner = m
+        .requires_provider
+        .as_deref()
+        .and_then(|pin| pin.split('@').next())
+        .unwrap_or(&m.id);
     let recipes = m
         .recipes(&c.digest)
         .into_values()
@@ -356,7 +384,7 @@ async fn publish(
             (
                 format!(
                     "plugin:devlink.{}.{}:{}",
-                    m.id,
+                    owner,
                     r.definition.id,
                     hex::encode(hash)
                 ),
@@ -386,15 +414,14 @@ async fn publish(
         component_path: &files.component,
         extra_hosts: &c.extra,
         actor: source.actor,
-        policy: c.review.as_ref().map(|(policy, _)| policy),
-        revision: approval.filter(|r| !r.is_nil()),
+        policy: c.policy.as_ref(),
         callback_triggers: c.callback_triggers,
     };
     ensure!(
         db::publish(pool, tenant, build, old).await?,
         "link exists or changed concurrently"
     );
-    Ok(Outcome::Published(hex::encode(c.digest)))
+    Ok(hex::encode(c.digest))
 }
 
 /// Validate the project without storing anything. Cancel leaves the
@@ -439,6 +466,11 @@ pub async fn preview(
         credentials: m
             .credential_types
             .iter()
+            // A consumer can only use the provider types that it binds.
+            .filter(|d| {
+                m.requires_provider.is_none()
+                    || m.credential_bindings.iter().any(|b| b.local_id == d.id)
+            })
             .map(|d| {
                 let bound = m
                     .credential_bindings
@@ -454,7 +486,6 @@ pub async fn preview(
                 }
             })
             .collect(),
-        confirmation: c.review.map(|(_, token)| token).unwrap_or_default(),
     })
 }
 
@@ -471,10 +502,7 @@ pub async fn link(
         tokio::task::spawn_blocking(move || load(&path, None, &component, None, &mut None))
             .await??
             .context("no build")?;
-    match publish(catalog, pool, tenant, source, files, None).await? {
-        Outcome::Published(digest) => Ok(digest),
-        Outcome::Review { .. } => anyhow::bail!("review required"),
-    }
+    publish(catalog, pool, tenant, source, files, None).await
 }
 
 async fn check(
@@ -484,8 +512,7 @@ async fn check(
     old: &Link,
     stamps: &mut HashMap<Uuid, Stamp>,
     force: bool,
-    approval: Option<(String, Uuid)>,
-) -> Result<Outcome> {
+) -> Result<String> {
     let path = old.path.clone();
     let root = old.root.clone();
     let component = old.component_path.clone();
@@ -501,26 +528,23 @@ async fn check(
         .await?;
         digest = failed;
         let Some((files, stamp)) = loaded? else {
-            return Ok(Outcome::Published(hex::encode(&old.digest)));
+            return Ok(hex::encode(&old.digest));
         };
         let hash = Sha256::digest(&files.bytes).to_vec();
         digest = Some(hash.clone());
         if !force
             && old.last_error.is_none()
-            && old.pending_token.is_none()
             && hash == old.digest
             && serde_json::to_value(&files.manifest)? == old.manifest
         {
             stamps.insert(old.installation, stamp);
-            return Ok(Outcome::Published(hex::encode(hash)));
+            return Ok(hex::encode(hash));
         }
-        let (confirmation, actor) = approval.unzip();
         let source = Source {
             path: old.path.clone(),
             component: old.component_path.clone(),
             hosts: old.extra_hosts.clone(),
-            actor,
-            confirmation,
+            actor: None,
         };
         attempted = Some(stamp.clone());
         let build = publish(catalog, pool, tenant, source, files, Some(old)).await?;
@@ -556,64 +580,10 @@ pub async fn reload(
     pool: &PgPool,
     tenant: Uuid,
     package: &str,
-) -> Result<Outcome> {
-    ensure!(enabled(), "development plugin links disabled");
-    let link = find(pool, tenant, package).await?;
-    check(
-        catalog,
-        pool,
-        tenant,
-        &link,
-        &mut HashMap::new(),
-        true,
-        None,
-    )
-    .await
-}
-
-/// Approve a pending change. The files are read again: if they changed
-/// during review, the new candidate needs its own review.
-pub async fn approve(
-    catalog: &Catalog,
-    pool: &PgPool,
-    tenant: Uuid,
-    package: &str,
-    confirmation: &str,
-    actor: Uuid,
 ) -> Result<String> {
     ensure!(enabled(), "development plugin links disabled");
     let link = find(pool, tenant, package).await?;
-    ensure!(
-        link.pending_token.as_deref() == Some(confirmation),
-        "This review is out of date. Review the current changes."
-    );
-    let approval = Some((confirmation.to_owned(), actor));
-    match check(
-        catalog,
-        pool,
-        tenant,
-        &link,
-        &mut HashMap::new(),
-        true,
-        approval,
-    )
-    .await?
-    {
-        Outcome::Published(digest) => Ok(digest),
-        Outcome::Review { .. } => {
-            anyhow::bail!("The project changed during review. Review the new changes.")
-        }
-    }
-}
-
-/// Keep the active build and stop offering these files.
-pub async fn decline(pool: &PgPool, tenant: Uuid, package: &str, confirmation: &str) -> Result<()> {
-    ensure!(enabled(), "development plugin links disabled");
-    ensure!(
-        db::decline(pool, tenant, package, confirmation).await?,
-        "This review is out of date. Review the current changes."
-    );
-    Ok(())
+    check(catalog, pool, tenant, &link, &mut HashMap::new(), true).await
 }
 
 pub async fn poll(catalog: Catalog, pool: PgPool) {
@@ -640,7 +610,7 @@ pub async fn poll(catalog: Catalog, pool: PgPool) {
                 for link in db::list(&pool, tenant).await? {
                     active.insert(link.installation);
                     if let Err(error) =
-                        check(&catalog, &pool, tenant, &link, &mut stamps, false, None).await
+                        check(&catalog, &pool, tenant, &link, &mut stamps, false).await
                     {
                         tracing::debug!(%tenant,%error,"plugin reload failed");
                     }

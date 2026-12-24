@@ -9,7 +9,7 @@ import SimpleSelect from './SimpleSelect.vue'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 
-const props = defineProps<{ plugin: PluginVersion }>()
+const props = defineProps<{ plugin: Pick<PluginVersion, 'installation' | 'kinds' | 'enabled' | 'allowCredential'> }>()
 const flows = useFlowStore()
 const confirm = useConfirm()
 const open = ref(false)

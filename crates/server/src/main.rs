@@ -367,7 +367,6 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                     path,
                     component_path,
                     host,
-                    confirm,
                 },
         }) => {
             use wormation_plugin_host::dev;
@@ -375,24 +374,13 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 .await?
                 .context("tenant not found")?;
             let catalog = wormation_plugin_host::tenant::Catalog::default();
-            let source = || dev::Source {
-                path: path.clone(),
-                component: component_path.clone(),
-                hosts: host.clone(),
+            let source = dev::Source {
+                path,
+                component: component_path,
+                hosts: host,
                 actor: None,
-                confirmation: confirm.clone(),
             };
-            if confirm.is_none() {
-                let preview = dev::preview(&catalog, &pool, id, source()).await?;
-                if !preview.confirmation.is_empty() {
-                    println!("{}", serde_json::to_string_pretty(&preview)?);
-                    anyhow::bail!(
-                        "review the access above, then link again with --confirm {}",
-                        preview.confirmation
-                    );
-                }
-            }
-            let digest = dev::link(&catalog, &pool, id, source()).await?;
+            let digest = dev::link(&catalog, &pool, id, source).await?;
             println!("Linked build {digest}");
             Ok(())
         }
@@ -816,7 +804,7 @@ async fn serve_with_registry(
     #[cfg(all(feature = "plugin-dev-links", debug_assertions))]
     if dev_links {
         tracing::warn!(
-            "Development plugin links active: unsigned local builds auto-approve manifest capabilities"
+            "Development plugin links active: unsigned local builds receive all access that their manifests declare"
         );
         tokio::spawn(wormation_plugin_host::dev::poll(
             state.plugins.clone(),

@@ -65,8 +65,8 @@ pub mod workflow_state;
 pub mod workflow_variables;
 pub mod workspace;
 
-pub use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+pub use sqlx::{PgExecutor, PgPool};
 pub use uuid::Uuid;
 
 /// Channel used by `NOTIFY` when a run is enqueued.
@@ -184,6 +184,12 @@ pub fn pool_options(max_connections: u32) -> PgPoolOptions {
                     .await?;
                 // Plan 313: this replica authorizes development build runs.
                 sqlx::query("SET wormation.plugin_dev_builds = '1'")
+                    .execute(&mut *connection)
+                    .await?;
+                // Plan 371: it also authorizes their file transfers (2),
+                // approvals and signed responses (3), providers (4), and forge,
+                // protected and lookup operations (5).
+                sqlx::query("SET wormation.plugin_dev_level = '5'")
                     .execute(connection)
                     .await?;
                 Ok(())

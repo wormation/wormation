@@ -217,7 +217,16 @@ impl Network {
         #[cfg(test)]
         let client = fixture.as_ref().unwrap_or(client);
         #[cfg(test)]
-        if request.url().host_str() == Some("scoped.example") {
+        if matches!(
+            request.url().host_str(),
+            Some(
+                "scoped.example"
+                    | "discord.com"
+                    | "sheets.googleapis.com"
+                    | "git.example"
+                    | "choices.example"
+            )
+        ) {
             return Ok((super::pilots::scoped_request(request).await?, encoded));
         }
         #[cfg(test)]

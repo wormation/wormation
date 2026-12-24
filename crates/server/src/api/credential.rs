@@ -693,11 +693,18 @@ impl CredentialService for CredentialApi {
                 ..Default::default()
             })
             .collect();
-        for version in wormation_db::plugins_dev::runtime_versions(&self.state.pool, tenant)
+        let mut versions = wormation_db::plugins_dev::runtime_versions(&self.state.pool, tenant)
             .await
-            .map_err(db_err)?
-        {
+            .map_err(db_err)?;
+        // Linked consumers share the types of their provider. List each type
+        // once, from the provider if it is linked too.
+        versions.sort_by_key(|v| v.version == "dev" && !v.kinds.is_empty());
+        let mut linked = std::collections::HashSet::new();
+        for version in versions {
             for (id, recipe) in version.credential_recipes {
+                if version.version == "dev" && !linked.insert(id.clone()) {
+                    continue;
+                }
                 let d = recipe.definition;
                 let credential_provider = version.kinds.is_empty();
                 let unavailable = (!version.enabled && !credential_provider)
@@ -3282,6 +3289,117 @@ mod tests {
         );
         assert!(fields.get("credentialVersion").is_some());
         approve(&[]).await;
+        assert_eq!(
+            begin().await.unwrap_err().code(),
+            tonic::Code::FailedPrecondition
+        );
+    }
+
+    /// Plan 371: accounts of linked providers use the same consent flow.
+    #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+    #[ignore = "needs Postgres (just test-db)"]
+    async fn linked_provider_accounts_authorize_while_linked(pool: PgPool) {
+        use wormation_db::{plugins, plugins_dev};
+        let (mut api, p, _) = draft_api(&pool).await;
+        api.state.oauth_redirect =
+            Some("https://wormation.example/oauth/callback".parse().unwrap());
+        fn req<T>(body: T, p: &auth::Principal) -> Request<T> {
+            let mut r = Request::new(body);
+            r.extensions_mut().insert(p.clone());
+            r
+        }
+        plugins_dev::configure(&pool, true).await.unwrap();
+        let kind = "plugin:devlink.accounts.files:fixture";
+        let hosts = ["auth.example".to_owned(), "shared.example".to_owned()];
+        let recipe: wormation_credentials::plugin::Recipe = serde_json::from_value(serde_json::json!({"definition":{
+            "id":"files","label":"Files","origin":"https://shared.example",
+            "fields":[{"name":"client_id","label":"Client ID","secret":false},{"name":"client_secret","label":"Client secret","secret":true}],
+            "auth":{"kind":"oauth2_authorization_code","authorization_url":"https://auth.example/authorize",
+              "token_url":"https://auth.example/token","client_id":"client_id","client_secret":"client_secret",
+              "scope":"files.read","offline":true,"routes":[{"method":"GET","path":"/files/v1"}]}
+        },"bindings":[]})).unwrap();
+        let policy = serde_json::json!({"provider":true});
+        let nodes = ["devlink.reader.files.read".to_owned()];
+        for (package, kinds, component) in [
+            ("reader", &nodes[..], &b"wasm"[..]),
+            ("accounts", &[][..], &[][..]),
+        ] {
+            let build = plugins_dev::Build {
+                upload: plugins::Upload {
+                    package,
+                    version: "dev",
+                    digest: &[4; 32],
+                    kinds,
+                    hosts: &hosts,
+                    tenant_hosts: false,
+                    hosts_from_credentials: false,
+                    credential: false,
+                    component,
+                    recipes: [(kind.to_owned(), recipe.clone())].into(),
+                    icon: "",
+                    icons: serde_json::json!({}),
+                },
+                manifest: serde_json::json!({"id":package,"hosts":hosts}),
+                root: package,
+                path: package,
+                component_path: "",
+                extra_hosts: &[],
+                actor: None,
+                policy: Some(&policy),
+                callback_triggers: Default::default(),
+            };
+            assert!(
+                plugins_dev::publish(&pool, p.tenant_id, build, None)
+                    .await
+                    .unwrap()
+            );
+        }
+        // Two links share the type, but it is offered once, by the provider.
+        let types = api
+            .list_credential_types(req(pb::ListCredentialTypesRequest {}, &p))
+            .await
+            .unwrap()
+            .into_inner()
+            .types;
+        let types: Vec<_> = types.iter().filter(|t| t.r#type == kind).collect();
+        assert_eq!(types.len(), 1);
+        assert!(types[0].authorization_code && types[0].credential_provider);
+        assert_eq!(types[0].plugin_package, "accounts");
+        let saved = api
+            .create_credential(req(
+                pb::CreateCredentialRequest {
+                    r#type: kind.into(),
+                    name: "Files".into(),
+                    fields: [
+                        ("client_id".into(), "client".into()),
+                        ("client_secret".into(), "sentinel-secret".into()),
+                    ]
+                    .into(),
+                    ..Default::default()
+                },
+                &p,
+            ))
+            .await
+            .unwrap()
+            .into_inner()
+            .credential
+            .unwrap();
+        let begin = || {
+            api.begin_o_auth(req(
+                pb::BeginOAuthRequest {
+                    id: saved.id.clone(),
+                },
+                &p,
+            ))
+        };
+        for package in ["accounts", "reader"] {
+            let url = begin().await.unwrap().into_inner().authorization_url;
+            assert!(url.starts_with("https://auth.example/authorize?"), "{url}");
+            assert!(!url.contains("sentinel"));
+            plugins_dev::unlink(&pool, p.tenant_id, package)
+                .await
+                .unwrap();
+        }
         assert_eq!(
             begin().await.unwrap_err().code(),
             tonic::Code::FailedPrecondition

@@ -196,6 +196,8 @@ pub(super) struct Pending {
 pub(super) struct Fence<'a> {
     pub tenant: Uuid,
     pub installation: Uuid,
+    /// Revision and digest of a reviewed development build.
+    pub dev: Option<(Uuid, [u8; 32])>,
     pub claim: wormation_db::queue::Claim,
     pub kind: &'a str,
 }
@@ -264,7 +266,26 @@ impl Pending {
             return Err("incomplete or unreferenced download".into());
         }
         let fence = fence.ok_or("download requires an active claim")?;
-        if !wormation_db::plugin_network::active_invocation(
+        if let Some(build) = fence.dev {
+            wormation_db::plugins_dev::hold(
+                &mut tx,
+                fence.tenant,
+                fence.installation,
+                fence.claim.id,
+            )
+            .await
+            .map_err(|_| "could not validate download")?;
+            super::extended::dev_authority(
+                &mut *tx,
+                fence.tenant,
+                fence.installation,
+                build,
+                Some(fence.claim),
+                fence.kind,
+                Some("binary-download"),
+            )
+            .await?;
+        } else if !wormation_db::plugin_network::active_invocation(
             &mut *tx,
             fence.tenant,
             fence.installation,
@@ -442,6 +463,7 @@ async fn scoped_streams_commit_only_referenced_files(pool: PgPool) {
     let fence = Some(Fence {
         tenant: TENANT,
         installation: version.installation,
+        dev: None,
         claim,
         kind,
     });

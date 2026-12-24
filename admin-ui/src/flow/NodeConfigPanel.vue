@@ -896,7 +896,7 @@ function applyExpanded() {
             </Button>
           </div>
           <PluginChoices
-            v-if="!readonly && nodeType?.type.startsWith('tenantpkg.') && field.type === 'string' && field.lookup"
+            v-if="!readonly && nodeType && /^(tenantpkg|devlink)\./.test(nodeType.type) && field.type === 'string' && field.lookup"
             :key="`${nodeId}:${field.name}`"
             :flow-id="context?.flowId ?? ''"
             :kind="nodeType.type"

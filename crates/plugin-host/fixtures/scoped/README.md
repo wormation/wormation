@@ -12,6 +12,18 @@ WORMATION_SCOPED_WASM="$PWD/target/scoped/plugin.wasm" \
   cargo test --locked -p wormation-plugin-host --lib installed_operations -- --include-ignored
 ```
 
+For the same transfers from a development link, build the guest without its
+approval node:
+
+```sh
+cargo build --locked --manifest-path crates/plugin-host/fixtures/scoped/Cargo.toml \
+  --features files --target-dir target/scoped-files --target wasm32-unknown-unknown --release
+wasm-tools component new target/scoped-files/wasm32-unknown-unknown/release/scoped_guest.wasm \
+  -o target/scoped-files/plugin.wasm
+WORMATION_SCOPED_FILES_WASM="$PWD/target/scoped-files/plugin.wasm" \
+  cargo test --locked -p wormation-plugin-host --features plugin-dev-links --lib linked_projects -- --include-ignored
+```
+
 The test installs the compiled guest and its manifest, checks denial before
 grants, streams a binary file through the run store, then reserves a pair of
 approval actions and exercises the decision and resume paths. HTTP transport

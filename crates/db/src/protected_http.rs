@@ -1,6 +1,6 @@
 //! Tenant-scoped protected HTTP approvals. Only public receipt fields and
 //! references cross this boundary. Secret writes arrive already sealed.
-use crate::{DbError, PgPool, Result, Uuid, plugin_network, queue::Claim};
+use crate::{DbError, PgPool, Result, Uuid, plugin_network, plugins_dev, queue::Claim};
 use serde_json::Value;
 use sqlx::{Postgres, Transaction, types::Json};
 use wormation_credentials::{PublicMeta, SealedFields};
@@ -86,12 +86,22 @@ pub async fn approve(
 ) -> Result<()> {
     let b = approval.binding;
     let mut tx = pool.begin().await?;
+    // The view cannot be locked. Lock whichever row owns this installation.
+    for lock in [
+        "SELECT FROM plugin_versions WHERE tenant_id=$1 AND installation=$2 FOR UPDATE",
+        "SELECT FROM plugin_dev_links WHERE tenant_id=$1 AND installation=$2 FOR UPDATE",
+    ] {
+        sqlx::query(lock)
+            .bind(tenant)
+            .bind(b.installation)
+            .execute(&mut *tx)
+            .await?;
+    }
     let digest: Vec<u8> = sqlx::query_scalar(
-        "SELECT digest FROM plugin_versions WHERE tenant_id=$1 AND installation=$2 AND enabled
+        "SELECT digest FROM plugin_access WHERE tenant_id=$1 AND installation=$2
          AND allow_credential AND $3=ANY(kinds) AND $4=ANY(approved_hosts)
          AND cardinality($5::text[]) > 0 AND operation_grants->$3::text ?& $5
-         AND ($6::text IS NULL OR $6=ANY(approved_hosts))
-         FOR UPDATE",
+         AND ($6::text IS NULL OR $6=ANY(approved_hosts))",
     )
     .bind(tenant)
     .bind(b.installation)
@@ -192,6 +202,8 @@ pub async fn retire(
 }
 
 pub struct Dispatch<'a> {
+    /// Revision and digest of a development build.
+    pub dev: Option<(Uuid, [u8; 32])>,
     pub operations: &'a [String],
     pub endpoint: Option<&'a str>,
     pub host: &'a str,
@@ -209,8 +221,25 @@ impl Dispatch<'_> {
         if self.operations.is_empty() {
             return Err(DbError::InvalidCredentialReference);
         }
+        if self.dev.is_some() {
+            plugins_dev::hold(tx, self.tenant, b.installation, self.claim.id).await?;
+        }
         for operation in self.operations {
-            if !plugin_network::active_invocation(
+            if let Some((revision, digest)) = &self.dev {
+                let authority = plugins_dev::authority(
+                    &mut **tx,
+                    self.tenant,
+                    b.installation,
+                    (*revision, digest),
+                    self.claim,
+                    &b.kind,
+                    Some(operation),
+                )
+                .await?;
+                if authority != plugins_dev::Authority::Active {
+                    return Err(DbError::InvalidCredentialReference);
+                }
+            } else if !plugin_network::active_invocation(
                 &mut **tx,
                 self.tenant,
                 b.installation,
@@ -223,8 +252,8 @@ impl Dispatch<'_> {
                 return Err(DbError::InvalidCredentialReference);
             }
         }
-        sqlx::query_scalar::<_,Uuid>("SELECT b.id FROM plugin_http_bindings b JOIN plugin_versions v
-            ON v.tenant_id=b.tenant_id AND v.installation=b.installation AND v.digest=b.digest
+        sqlx::query_scalar::<_,Uuid>("SELECT b.id FROM plugin_http_bindings b JOIN plugin_access v
+            ON v.tenant_id=b.tenant_id AND v.installation=b.installation AND (v.dev OR v.digest=b.digest)
             JOIN credentials a ON a.tenant_id=b.tenant_id AND a.id=b.auth
             WHERE b.tenant_id=$1 AND b.id=$2 AND b.kind=$3 AND b.installation=$4 AND v.allow_credential
             AND b.action=$5 AND b.target=$6 AND b.auth=$7 AND a.protected_only

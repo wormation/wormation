@@ -8,6 +8,10 @@ publish = false
 path = "guest.rs"
 crate-type = ["cdylib"]
 
+[features]
+# Only the file nodes, for development links (plan 371).
+files = []
+
 [dependencies]
 serde_json = "1"
 wormation-plugin-sdk = { version = "=0.2.0", features = ["guest-v3"] }

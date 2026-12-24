@@ -765,17 +765,9 @@ impl PluginService for PluginApi {
                     compile_message,
                     protocol,
                     revision,
-                    review: l.pending_token.map(|token| pb::DevPluginReview {
-                        status: if l.pending_declined {
-                            "declined"
-                        } else {
-                            "pending"
-                        }
-                        .into(),
-                        pending_digest: l.pending_digest.map(hex::encode).unwrap_or_default(),
-                        changes: l.pending_changes,
-                        confirmation: token,
-                    }),
+                    review: None,
+                    installation: l.installation.to_string(),
+                    kinds: l.kinds,
                 }
             })
             .collect();
@@ -826,7 +818,6 @@ impl PluginService for PluginApi {
                 tenant,
                 actor,
                 (r.path, r.component_path, r.tenant_hosts),
-                Some(r.confirmation).filter(|c| !c.is_empty()),
             )
             .await
             .map_err(|e| Status::invalid_argument(format!("{e:#}")))?;
@@ -881,7 +872,7 @@ impl PluginService for PluginApi {
                     required: c.required,
                 })
                 .collect(),
-            confirmation: p.confirmation,
+            confirmation: String::new(),
         }))
     }
 
@@ -890,62 +881,27 @@ impl PluginService for PluginApi {
         req: Request<pb::ReviewDevPluginRequest>,
     ) -> Result<Response<pb::ReviewDevPluginResponse>, Status> {
         require_dev_links()?;
-        let (tenant, actor) = caller(&req)?;
-        let r = req.into_inner();
-        if r.confirmation.is_empty() {
-            return Err(Status::invalid_argument("confirmation required"));
-        }
-        let digest = self
-            .0
-            .plugins
-            .review_dev(
-                &self.0.pool,
-                tenant,
-                actor,
-                &r.package,
-                &r.confirmation,
-                r.approve,
-            )
-            .await
-            .map_err(|e| Status::failed_precondition(format!("{e:#}")))?;
-        Ok(Response::new(pb::ReviewDevPluginResponse {
-            digest: digest.unwrap_or_default(),
-        }))
+        caller(&req)?;
+        Err(Status::failed_precondition(
+            "Development links apply every build automatically and need no review",
+        ))
     }
 
     async fn reload_dev_plugin(
         &self,
         req: Request<pb::ReloadDevPluginRequest>,
     ) -> Result<Response<pb::ReloadDevPluginResponse>, Status> {
-        use wormation_plugin_host::dev_policy::Outcome;
         require_dev_links()?;
         let (tenant, _) = caller(&req)?;
-        let outcome = self
+        let digest = self
             .0
             .plugins
             .reload_dev(&self.0.pool, tenant, &req.into_inner().package)
             .await
             .map_err(|e| Status::invalid_argument(format!("{e:#}")))?;
-        Ok(Response::new(match outcome {
-            Outcome::Published(digest) => pb::ReloadDevPluginResponse {
-                digest,
-                review: None,
-            },
-            Outcome::Review {
-                active,
-                pending,
-                changes,
-                declined,
-            } => pb::ReloadDevPluginResponse {
-                digest: active,
-                // The confirmation comes from ListDevPlugins, never from reload.
-                review: Some(pb::DevPluginReview {
-                    status: if declined { "declined" } else { "pending" }.into(),
-                    pending_digest: pending,
-                    changes,
-                    confirmation: String::new(),
-                }),
-            },
+        Ok(Response::new(pb::ReloadDevPluginResponse {
+            digest,
+            review: None,
         }))
     }
 

@@ -19,7 +19,7 @@ pub(super) struct Access {
     pub tenant: Uuid,
     pub installation: Uuid,
     /// Plan 313: revision and digest of a reviewed development build.
-    /// Such builds have no installed package grants.
+    /// The policy approved for that revision grants its operations.
     pub dev: Option<(Uuid, [u8; 32])>,
     pub claim: Option<wormation_db::queue::Claim>,
     pub kind: String,
@@ -32,34 +32,42 @@ pub(super) struct Access {
 
 /// Live authority of a reviewed development build: the worker claim, the
 /// link revision and digest, and the run's admission binding.
-pub(super) async fn dev_authority(
-    pool: &PgPool,
+pub(super) async fn dev_authority<'e>(
+    pool: impl wormation_db::PgExecutor<'e>,
     tenant: Uuid,
     installation: Uuid,
     (revision, digest): (Uuid, [u8; 32]),
     claim: Option<wormation_db::queue::Claim>,
     kind: &str,
+    operation: Option<&str>,
 ) -> Result<Uuid, String> {
     use wormation_db::plugins_dev::{Authority, authority};
     let claim = claim.ok_or("development plugin requires a worker claim")?;
-    match authority(pool, tenant, installation, revision, &digest, claim, kind)
-        .await
-        .map_err(|_| "could not check development plugin authority")?
+    match authority(
+        pool,
+        tenant,
+        installation,
+        (revision, &digest),
+        claim,
+        kind,
+        operation,
+    )
+    .await
+    .map_err(|_| "could not check development plugin authority")?
     {
         Authority::Active => Ok(claim.id),
         Authority::Claim => Err("plugin operation unavailable or invocation expired".into()),
         Authority::Changed => Err(wormation_nodes::DEV_BUILD_CHANGED.into()),
+        Authority::Denied => Err(format!(
+            "{} is not approved for this development link",
+            operation.unwrap_or("operation")
+        )),
     }
 }
 
 impl Access {
     pub async fn authorize(&self, capability: Option<&str>) -> Result<Uuid, String> {
         if let Some(build) = self.dev {
-            if let Some(capability) = capability {
-                return Err(format!(
-                    "{capability} requires an installed package; use Upload package"
-                ));
-            }
             return dev_authority(
                 &self.pool,
                 self.tenant,
@@ -67,6 +75,7 @@ impl Access {
                 build,
                 self.claim,
                 &self.kind,
+                capability,
             )
             .await;
         }
@@ -104,6 +113,7 @@ impl Access {
                 revision,
                 self.credential,
                 self.recipe.as_deref(),
+                self.http_alternative.then_some(self.kind.as_str()),
             )
             .await
             .map_err(|_| "could not check plugin access")?
@@ -933,7 +943,7 @@ pub(super) async fn execute(
     let total = main.len();
     let protected = policy.protected();
     if protected
-        && (node.installation.is_none()
+        && (node.owner().is_none()
             || total == 0
             || ctx.inputs.len() != 1
             || ctx.resumed
@@ -1218,18 +1228,25 @@ pub(super) async fn execute(
     if ctx.cancellation.is_cancelled() {
         return Err(trap("plugin execution cancelled"));
     }
+    let owner = node
+        .installation
+        .as_ref()
+        .map(|(_, tenant, installation)| (*tenant, *installation, None))
+        .or_else(|| {
+            node.dev
+                .as_ref()
+                .map(|d| (d.tenant, d.installation, Some((d.revision, d.digest))))
+        });
     let fence =
-        node.installation
-            .as_ref()
-            .zip(node.claim)
-            .map(
-                |((_, tenant, installation), claim)| super::transfer::Fence {
-                    tenant: *tenant,
-                    installation: *installation,
-                    claim,
-                    kind: &node.descriptor.kind,
-                },
-            );
+        owner.zip(node.claim).map(
+            |((tenant, installation, dev), claim)| super::transfer::Fence {
+                tenant,
+                installation,
+                dev,
+                claim,
+                kind: &node.descriptor.kind,
+            },
+        );
     pending.finish(&output, fence).await.map_err(trap)?;
     Ok(output)
 }

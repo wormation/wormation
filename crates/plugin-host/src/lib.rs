@@ -30,6 +30,8 @@ mod code;
 #[cfg(all(feature = "plugin-dev-links", debug_assertions))]
 pub mod dev;
 pub mod dev_policy;
+#[cfg(all(test, feature = "plugin-dev-links", debug_assertions))]
+mod dev_transfers;
 pub mod directories;
 mod extended;
 mod http;
@@ -511,8 +513,17 @@ fn guests_see_connection_data_but_never_the_credential_selection() {
     assert_eq!(guest_config(&config, false, None), config.to_string());
 }
 
+type Owner<'a> = (
+    &'a wormation_db::PgPool,
+    wormation_db::Uuid,
+    wormation_db::Uuid,
+    Option<(wormation_db::Uuid, [u8; 32])>,
+);
+
 struct GrantedBinding {
     http_origin: Option<String>,
+    /// The development link that owns this binding.
+    dev: Option<wormation_db::Uuid>,
     pool: wormation_db::PgPool,
     tenant: wormation_db::Uuid,
     /// Bound credential type IDs and whether each is currently approved.
@@ -558,10 +569,14 @@ impl ComponentNode {
         let Some(origin) = self.binding.as_ref().and_then(|b| b.http_origin.as_ref()) else {
             return Ok(false);
         };
-        let Some((pool, tenant, installation)) = &self.installation else {
-            return Err(NodeError::Config(
-                "HTTP alternatives require installation".into(),
-            ));
+        let (pool, tenant) = match (&self.installation, &self.dev) {
+            (Some((pool, tenant, _)), _) => (pool, tenant),
+            (None, Some(dev)) => (&dev.pool, &dev.tenant),
+            _ => {
+                return Err(NodeError::Config(
+                    "HTTP alternatives require an installed or reviewed plugin".into(),
+                ));
+            }
         };
         let address = wormation_credentials::Address {
             tenant: *tenant,
@@ -574,15 +589,33 @@ impl ComponentNode {
         if meta.kind.starts_with("plugin:") {
             return Ok(false);
         }
-        let grant = wormation_db::plugin_network::for_request(
-            pool,
-            *tenant,
-            *installation,
-            Some(id),
-            None,
-            Some(&self.descriptor.kind),
-        )
-        .await
+        let kind = Some(self.descriptor.kind.as_ref());
+        let grant = match (&self.installation, &self.dev) {
+            (None, Some(dev)) => {
+                wormation_db::plugins_dev::for_request(
+                    pool,
+                    *tenant,
+                    dev.installation,
+                    dev.revision,
+                    Some(id),
+                    None,
+                    kind,
+                )
+                .await
+            }
+            (Some((_, _, installation)), _) => {
+                wormation_db::plugin_network::for_request(
+                    pool,
+                    *tenant,
+                    *installation,
+                    Some(id),
+                    None,
+                    kind,
+                )
+                .await
+            }
+            _ => Ok(None),
+        }
         .map_err(|_| NodeError::Execution("could not validate HTTP alternative".into()))?;
         if !wormation_nodes::HTTP_CREDENTIALS.contains(&meta.kind.as_str())
             || meta.public_meta.get("origin") != Some(origin)
@@ -597,6 +630,18 @@ impl ComponentNode {
             ));
         }
         Ok(true)
+    }
+
+    /// Tenant and installation of this build, plus the revision and digest of
+    /// a development link.
+    fn owner(&self) -> Option<Owner<'_>> {
+        if let Some((pool, tenant, installation)) = &self.installation {
+            return Some((pool, *tenant, *installation, None));
+        }
+        self.dev.as_ref().map(|d| {
+            let build = Some((d.revision, d.digest));
+            (&d.pool, d.tenant, d.installation, build)
+        })
     }
 
     /// The node config as the guest sees it: the host-owned `credential`
@@ -742,13 +787,10 @@ impl Node for ComponentNode {
             if let Some(mismatch) = &dev.mismatch {
                 return Err(NodeError::Execution(mismatch.clone()));
             }
-            let policy = self.policy.as_ref().ok_or_else(|| {
-                NodeError::Execution("development build has no execution policy".into())
-            })?;
-            if let Some(denied) = policy.requires.iter().find(|r| !dev_policy::allowed(r)) {
-                return Err(NodeError::Config(format!(
-                    "{denied} requires an installed package; use Upload package"
-                )));
+            if self.policy.is_none() {
+                return Err(NodeError::Execution(
+                    "development build has no execution policy".into(),
+                ));
             }
             if self
                 .claim
@@ -765,6 +807,7 @@ impl Node for ComponentNode {
                 (dev.revision, dev.digest),
                 self.claim,
                 &descriptor.kind,
+                None,
             )
             .await
             .map_err(NodeError::Execution)?;
@@ -875,12 +918,25 @@ impl Node for ComponentNode {
                             })?;
                             recipe_id = Some(recipe.clone());
                             Some(
-                                wormation_db::plugins::granted_recipe(
-                                    &binding.pool,
-                                    binding.tenant,
-                                    recipe,
-                                )
-                                .await
+                                match binding.dev {
+                                    Some(link) => {
+                                        wormation_db::plugins::granted_dev_recipe(
+                                            &binding.pool,
+                                            binding.tenant,
+                                            link,
+                                            recipe,
+                                        )
+                                        .await
+                                    }
+                                    None => {
+                                        wormation_db::plugins::granted_recipe(
+                                            &binding.pool,
+                                            binding.tenant,
+                                            recipe,
+                                        )
+                                        .await
+                                    }
+                                }
                                 .map_err(|_| {
                                     NodeError::Execution("could not check plugin grant".into())
                                 })?
@@ -973,6 +1029,7 @@ impl Node for ComponentNode {
                 dev.revision,
                 None,
                 None,
+                None,
             )
             .await
             .map_err(|_| NodeError::Execution("could not load plugin network policy".into()))?
@@ -984,20 +1041,7 @@ impl Node for ComponentNode {
                 .clone()
                 .unwrap_or_else(|| runtime.http.clone())
         };
-        let authority = self
-            .installation
-            .as_ref()
-            .map(|(pool, tenant, installation)| (pool, *tenant, *installation, None))
-            .or_else(|| {
-                self.dev.as_ref().map(|d| {
-                    (
-                        &d.pool,
-                        d.tenant,
-                        d.installation,
-                        Some((d.revision, d.digest)),
-                    )
-                })
-            });
+        let authority = self.owner();
         let access =
             authority
                 .filter(|_| self.policy.is_some())

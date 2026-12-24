@@ -51,9 +51,24 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   `wormation-server callback-account`. Development links support these nodes too and
   always use the event rules of the current build. Update all servers and workers
   before installing or linking such a plugin.
+- Development links accept plugins that download or upload files, send approval
+  requests or wait for signed responses, such as the GitLab and Discord plugins.
+  Update all servers and workers before linking such a project; older workers
+  cannot claim its runs.
+- Development links accept credential providers and the plugins that use them,
+  such as the Google plugins, including accounts that need consent at the service
+  and matching HTTP credentials as an alternative. A consumer reads the provider
+  contract from `provider.toml` in its project, or from a linked provider.
+- Development links accept GitHub, GitLab and Forgejo API operations, field
+  lookups and protected HTTP. Protected bindings are managed below the linked
+  directory and survive rebuilds.
 
 ### Changed
 
+- Development links no longer ask for a review. A linked project receives the
+  access in its manifest at once, and every successful rebuild becomes active
+  automatically. `plugin link --confirm` and the MCP tool `review_dev_plugin` are
+  removed.
 - **Save** in the table row form keeps the form open and asks before discarding
   unsaved changes. Fields can be filled in right away; **Clear** replaces the
   **Empty** checkbox.

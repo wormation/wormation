@@ -49,7 +49,7 @@ just dev
 Choose *Add plugin directory*, paste the absolute project directory on the server and choose *Save directory*.
 If validation fails, correct the path or build in the open dialog and try again.
 Repeat for other checkouts, even on different drives. No parent directory list or restart is needed.
-The server reads `manifest.toml` or `manifest.json` and `plugin.wasm`.
+The server reads `manifest.toml` or `manifest.json` and `plugin.wasm`. Credential providers have no component.
 Expand *Component path and tenant hosts* to specify a relative `.wasm` path or a `.wormation-plugin` bundle instead.
 Parent traversal and symlinks outside the project are rejected.
 . Add the *Dev* node to a draft. For Adobe Commerce, create a development access token credential with the shop's HTTPS Service URL and select it on the node.
@@ -60,37 +60,58 @@ If validation fails, the last good build stays active. Check *Linked directories
 From another shell with the same environment, use
 `just server plugin link "$(cd ../plugin-adobe-commerce && pwd -P)" --tenant default` to link a project,
 or `just server plugin unlink adobe-commerce --tenant default`.
-For a protocol 0.3.0 project, the first `plugin link` prints the reviewed access and a confirmation.
-Run it again with `--confirm <confirmation>` after checking that access.
 MCP administrators can call `reload_dev_plugin` with the manifest `id` after building.
-`list_dev_plugins` shows each link's protocol, active digest and any change awaiting review.
-After the administrator has checked the listed changes, `review_dev_plugin` approves or declines them with the confirmation from `list_dev_plugins`.
+`list_dev_plugins` shows each link's protocol, active digest and last build error.
 `list_node_types` marks linked nodes with `development: true`.
 
 [#protocol-0-3-0]
 == Protocol 0.3.0 projects
 
 Protocol 0.3.0 links require an active plugin protocol. If *Workers → Update protocol* is still pending, complete it first; linking never activates the protocol.
-After *Save directory*, the dialog shows the package, digest, each node kind with its capabilities and automatic retries, destinations and credential access.
-Select *I trust this project and allow this access* and choose *Trust and link*. *Cancel* stores nothing.
 
-Linked builds may use `clock`, `expressions`, `batch` and `http`, plus `callback-trigger`, `required-http-credential`, `http-body-10m`, `paged-reads`, `extended-pages` and `random-hex` under their usual limits.
-Plugin-owned development accounts and explicitly requested generic HTTP credentials are supported.
-Approvals, binary transfers, signed responses, forge operations, HTTP alternatives, credential providers and their consumers, delegated OAuth and unknown requirements need an installed package.
-The error names the affected kind and capability. Use *Upload package* instead. A project with any such kind is rejected entirely.
+Linking is enough: a linked project receives all access that its manifest declares, without a review.
+Development links are off until you enable them on the server, so that setting is the decision to trust linked projects.
 
-Every rebuild that keeps the reviewed access is published automatically, including changed code, forms and ports.
-Version numbers, icons and labels do not affect the review.
-A change to capabilities, retries, hosts, tenant hosts or credential types and bindings shows *Review changes* with the differences and the pending digest.
-The last approved build keeps running until you choose *Approve changes*.
-Approval reads the files again; if they changed during review, review the new changes.
-*Decline* keeps the active build and the same files are not offered again.
+Linked builds can use every capability that an installed plugin can use, under the same limits.
+This includes file transfers, approval requests, signed responses, callback triggers, GitHub, GitLab and Forgejo API operations, field lookups and protected HTTP.
+A project that needs a capability unknown to this Wormation version is rejected. Upgrade Wormation first.
+
+Every successful rebuild becomes active automatically, even if it changes capabilities, hosts or credential types.
+If a rebuild fails, the last good build stays active.
 To change the package ID or the protocol, unlink the project and link it again.
+
+[#protected-http]
+=== Protected HTTP bindings
+
+A node with protected HTTP fields runs only against a target that you select, as it does for an installed plugin.
+Open *Protected HTTP bindings* below the linked directory, choose the action, connection and target, and save the binding. Then select it on the *Dev* node.
+The connection becomes dedicated to protected actions.
+Bindings survive rebuilds. If you unlink the project, create them again after linking.
+
+[#credential-providers]
+=== Credential providers and OAuth accounts
+
+A project with `requires_provider` takes the credential types and hosts from `provider.toml` in its directory, the same file that `plugin pack --provider-manifest` uses.
+Without that file, link the provider's directory first. Wormation then uses the linked provider with the same ID.
+The contract must match the pinned version and digest; otherwise the error shows both and the last good build stays active.
+
+A provider project needs only its manifest. Linking it adds its credential types but no nodes.
+If a project uses the linked provider without `provider.toml`, choose *Reload now* on that project after you change the provider.
+
+To use an account with consent, such as Google:
+
+. Link the plugin, or its provider, and open *Credentials*.
+. Create a credential of the type marked `dev`, enter the client ID and secret and authorize it at the service. The redirect URL is the same as for installed plugins.
+. Select it on the *Dev* node.
+
+Linked plugins of the same provider share an account if they bind its type.
+Installed plugins cannot use development accounts, and linked plugins cannot use accounts of installed ones.
+An account stays available while at least one linked project offers its type.
 
 [#callback-triggers]
 === Test a callback trigger
 
-For a node with a xref:development:plugin-auth.adoc#callback-triggers[callback trigger], linking approves `callback-trigger`.
+For a node with a xref:development:plugin-auth.adoc#callback-triggers[callback trigger], linking also allows `callback-trigger`.
 
 . Add the *Dev* node to a flow, enter any valid IDs, choose *Generate example* and run the draft. This needs no callback or account at the service.
 . Edit the code, run `sh build.sh`, and test again.
@@ -105,12 +126,14 @@ An event that withdraws access under the linked build's rules also removes the a
 Each run is bound to the build that was active when it started.
 If the project is rebuilt, unlinked or disabled before a node runs, the node stops with `Development build changed. Start a new run.` and is not retried.
 Earlier steps are never replayed. Requests that were already sent may have completed.
+A file that was still downloading is discarded. Check the destination before you repeat an upload.
+A run that waits for a signed response also stops after a rebuild. Its question stays in the channel, but an answer no longer continues the run.
 Authority is rechecked before each request, including later batch windows.
 Development requests and credential tests follow the tenant network allowlist for private addresses, even if the worker permits private targets.
 Local mocks need an allowlist entry.
 
 Upgrade the server, workers and Admin UI together. Disable links and let affected runs finish first.
-Older workers cannot claim runs that use a protocol 0.3.0 development build.
+Older workers cannot claim runs that use a protocol 0.3.0 development build, or a build with file transfers, approvals, signed responses, credential providers, HTTP alternatives, forge operations, lookups or protected HTTP if they predate that support.
 To roll back, disable links, drain affected runs and unlink protocol 0.3.0 projects before you start older binaries.
 
 The poll interval is `WORMATION_PLUGIN_DEV_POLL_MS` (default 1500 ms, minimum 250).
@@ -122,7 +145,6 @@ Replace development nodes with installed versions before distributing a flow.
 
 WARNING: Enable this only on a trusted development installation. Every tenant administrator can link any plugin project readable by the server.
 Each linked directory is its own filesystem boundary. Links skip signature checks.
-Protocol 0.2.0 links automatically approve manifest hosts and credential capabilities on every rebuild.
-A trusted protocol 0.3.0 project can use all previously approved access with new code, so use dedicated development credentials and review the project source.
+Every build receives the hosts, credentials and capabilities in its manifest without a review, so use dedicated development credentials and link only projects you trust.
 Enter additional exact hosts only for `tenant_hosts`; `hosts_from_credentials` uses the selected credential's origin.
 Protocol 0.2.0 links follow the worker's `WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS` setting, so local mocks can be reachable when it is `true`. Redirects are disabled.

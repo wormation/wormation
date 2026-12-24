@@ -527,7 +527,6 @@ async fn link_build(pool: &PgPool, digest: u8, declaration: callback::Declaratio
         extra_hosts: &[],
         actor: None,
         policy: Some(&policy),
-        revision: None,
         callback_triggers: [(LINKED.to_owned(), declaration)].into(),
     };
     assert!(

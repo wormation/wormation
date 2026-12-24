@@ -513,16 +513,6 @@ struct DevPluginId {
 }
 
 #[derive(Deserialize, JsonSchema)]
-struct DevPluginReview {
-    /// Local manifest package ID.
-    id: String,
-    /// `review.confirmation` from `list_dev_plugins`.
-    confirmation: String,
-    /// True approves the shown changes; false declines and keeps the active build.
-    approve: bool,
-}
-
-#[derive(Deserialize, JsonSchema)]
 struct Id {
     /// UUID of the flow or run.
     id: String,
@@ -1840,36 +1830,24 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Reload a linked local plugin after building it and await validation. A protocol 0.3.0 rebuild that changes the reviewed access returns `review` and keeps the active build. Development servers and administrators only."
+        description = "Reload a linked local plugin after building it and await validation. A failed build keeps the active one. Development servers and administrators only."
     )]
     async fn reload_dev_plugin(
         &self,
         Extension(parts): Extension<Parts>,
         Parameters(input): Parameters<DevPluginId>,
     ) -> Tool {
-        use wormation_plugin_host::dev_policy::Outcome;
         let tenant = tenant(&parts, Scope::Admin)?;
-        let outcome = self
+        let digest = self
             .plugins
             .reload_dev(&self.pool, tenant, &input.id)
             .await
             .map_err(|e| ErrorData::invalid_params(format!("{e:#}"), None))?;
-        output(match outcome {
-            Outcome::Published(digest) => json!({"id":input.id,"digest":digest}),
-            Outcome::Review {
-                active,
-                pending,
-                changes,
-                declined,
-            } => json!({"id":input.id,"digest":active,"review":{
-                "status": if declined {"declined"} else {"pending"},
-                "pending_digest":pending,"changes":changes,
-                "next":"Show the changes to the administrator, then call review_dev_plugin with the confirmation from list_dev_plugins."}}),
-        })
+        output(json!({"id":input.id,"digest":digest}))
     }
 
     #[tool(
-        description = "List linked development plugins with protocol, active digest, compile error and any access change awaiting review. Development servers and administrators only.",
+        description = "List linked development plugins with protocol, active digest and last build error. Development servers and administrators only.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_dev_plugins(&self, Extension(parts): Extension<Parts>) -> Tool {
@@ -1894,40 +1872,7 @@ impl Mcp {
             "digest": hex::encode(&l.digest),
             "revision": l.approved_policy.as_ref().map(|_| l.revision),
             "last_error": l.last_error,
-            "review": l.pending_token.as_ref().map(|token| json!({
-                "status": if l.pending_declined {"declined"} else {"pending"},
-                "pending_digest": l.pending_digest.as_ref().map(hex::encode),
-                "changes": l.pending_changes,
-                "confirmation": token,
-            })),
         })).collect::<Vec<_>>()}))
-    }
-
-    #[tool(
-        description = "Approve or decline a linked plugin's access change after the administrator reviewed `changes`. Never approve without explicit confirmation from the administrator. Development servers and administrators only."
-    )]
-    async fn review_dev_plugin(
-        &self,
-        Extension(parts): Extension<Parts>,
-        Parameters(input): Parameters<DevPluginReview>,
-    ) -> Tool {
-        let tenant = tenant(&parts, Scope::Admin)?;
-        let actor = actor(&parts).ok_or_else(|| {
-            ErrorData::invalid_params("review requires an administrator session token", None)
-        })?;
-        let digest = self
-            .plugins
-            .review_dev(
-                &self.pool,
-                tenant,
-                actor,
-                &input.id,
-                &input.confirmation,
-                input.approve,
-            )
-            .await
-            .map_err(|e| ErrorData::invalid_params(format!("{e:#}"), None))?;
-        output(json!({"id":input.id,"approved":input.approve,"digest":digest}))
     }
 
     #[tool(

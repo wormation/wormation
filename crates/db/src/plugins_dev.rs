@@ -19,6 +19,7 @@ pub struct Link {
     pub approved_hosts: Vec<String>,
     pub digest: Vec<u8>,
     pub manifest: Value,
+    pub kinds: Vec<String>,
     pub last_built_at: DateTime<Utc>,
     pub last_checked_at: DateTime<Utc>,
     pub last_error: Option<String>,
@@ -26,10 +27,6 @@ pub struct Link {
     pub revision: Uuid,
     /// Reviewed canonical policy of a protocol 0.3 link; `None` for 0.2.
     pub approved_policy: Option<Value>,
-    pub pending_digest: Option<Vec<u8>>,
-    pub pending_changes: Vec<String>,
-    pub pending_token: Option<String>,
-    pub pending_declined: bool,
 }
 
 impl Link {
@@ -64,16 +61,15 @@ pub async fn enabled(pool: &PgPool) -> Result<bool> {
 }
 
 pub async fn list(pool: &PgPool, tenant: Uuid) -> Result<Vec<Link>> {
-    Ok(sqlx::query_as("SELECT installation,package,root,path,component_path,extra_hosts,approved_hosts,digest,manifest,
-        last_built_at,last_checked_at,last_error,failed_digest,revision,approved_policy,pending_digest,pending_changes,
-        pending_token,pending_declined FROM plugin_dev_links WHERE tenant_id=$1 ORDER BY package")
+    Ok(sqlx::query_as("SELECT installation,package,root,path,component_path,extra_hosts,approved_hosts,digest,manifest,kinds,
+        last_built_at,last_checked_at,last_error,failed_digest,revision,approved_policy FROM plugin_dev_links WHERE tenant_id=$1 ORDER BY package")
         .bind(tenant).fetch_all(pool).await?)
 }
 
 pub async fn revisions(pool: &PgPool, tenant: Uuid) -> Result<Vec<(String, String)>> {
     Ok(sqlx::query_as(
         "SELECT package,encode(digest,'hex') || ':' || extract(epoch from last_built_at)::text
-        FROM enabled_dev_plugins WHERE tenant_id=$1",
+        FROM enabled_dev_plugins WHERE tenant_id=$1 AND cardinality(kinds)>0",
     )
     .bind(tenant)
     .fetch_all(pool)
@@ -85,7 +81,9 @@ pub async fn runtime_versions(pool: &PgPool, tenant: Uuid) -> Result<Vec<Version
     versions.extend(sqlx::query_as::<_,Version>("SELECT installation,NULL::text signer,package,'dev'::text version,digest,kinds,
         ARRAY(SELECT jsonb_array_elements_text(manifest->'hosts')) requested_hosts,approved_hosts,
         allow_credential requests_credential,allow_credential,true enabled,NULL::jsonb provenance,credential_recipes,
-        approved_types,coalesce((manifest->>'tenant_hosts')::boolean,false) tenant_hosts,hosts_from_credentials,
+        approved_types,(SELECT operation_grants FROM plugin_access a
+            WHERE a.tenant_id=$1 AND a.installation=enabled_dev_plugins.installation) operation_grants,
+        coalesce((manifest->>'tenant_hosts')::boolean,false) tenant_hosts,hosts_from_credentials,
         coalesce(manifest->>'icon','') icon,icons,
         CASE WHEN approved_policy IS NULL THEN NULL ELSE revision END dev_revision,approved_policy dev_policy
         FROM enabled_dev_plugins WHERE tenant_id=$1")
@@ -122,13 +120,7 @@ pub async fn checked(
     error: Option<&str>,
     digest: Option<&[u8]>,
 ) -> Result<()> {
-    // A failed candidate supersedes any change awaiting review.
-    sqlx::query("UPDATE plugin_dev_links SET last_checked_at=clock_timestamp(),last_error=$4,failed_digest=$5,
-            pending_digest=CASE WHEN $4::text IS NULL THEN pending_digest END,
-            pending_policy=CASE WHEN $4::text IS NULL THEN pending_policy END,
-            pending_changes=CASE WHEN $4::text IS NULL THEN pending_changes ELSE '{}' END,
-            pending_token=CASE WHEN $4::text IS NULL THEN pending_token END,
-            pending_declined=$4::text IS NULL AND pending_declined
+    sqlx::query("UPDATE plugin_dev_links SET last_checked_at=clock_timestamp(),last_error=$4,failed_digest=$5
         WHERE tenant_id=$1 AND installation=$2 AND last_checked_at=$3")
         .bind(tenant).bind(link.installation).bind(link.last_checked_at).bind(error).bind(digest).execute(pool).await?;
     Ok(())
@@ -142,10 +134,8 @@ pub struct Build<'a> {
     pub component_path: &'a str,
     pub extra_hosts: &'a [String],
     pub actor: Option<Uuid>,
-    /// Canonical reviewed policy for protocol 0.3 links.
+    /// Access of this protocol 0.3 build. It grants the operations.
     pub policy: Option<&'a Value>,
-    /// Approving a pending change must still match the reviewed revision.
-    pub revision: Option<Uuid>,
     /// Callback triggers by `devlink.` node type.
     pub callback_triggers: BTreeMap<String, Declaration>,
 }
@@ -172,10 +162,9 @@ pub async fn publish(
             approved_hosts,extra_hosts,credential_recipes,approved_types,allow_credential,icons,created_by,
             approved_policy,approved_by,callback_triggers)
          SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$19,
-            CASE WHEN $19::jsonb IS NULL THEN NULL ELSE $16 END,$21
+            CASE WHEN $19::jsonb IS NULL THEN NULL ELSE $16 END,$20
          WHERE $17::uuid IS NULL
-            OR EXISTS(SELECT FROM plugin_dev_links WHERE tenant_id=$1 AND installation=$17 AND last_checked_at=$18
-                AND ($20::uuid IS NULL OR revision=$20) FOR UPDATE)
+            OR EXISTS(SELECT FROM plugin_dev_links WHERE tenant_id=$1 AND installation=$17 AND last_checked_at=$18 FOR UPDATE)
          ON CONFLICT(tenant_id,package) DO UPDATE SET manifest=excluded.manifest,
             digest=excluded.digest,component=excluded.component,kinds=excluded.kinds,approved_hosts=excluded.approved_hosts,
             extra_hosts=excluded.extra_hosts,credential_recipes=excluded.credential_recipes,approved_types=excluded.approved_types,
@@ -185,45 +174,16 @@ pub async fn publish(
             approved_by=CASE WHEN plugin_dev_links.approved_policy IS NOT DISTINCT FROM excluded.approved_policy
                 THEN plugin_dev_links.approved_by ELSE $16 END,
             pending_digest=NULL,pending_policy=NULL,pending_changes='{}',pending_token=NULL,pending_declined=false
-         WHERE plugin_dev_links.installation=$17 AND plugin_dev_links.last_checked_at=$18
-            AND ($20::uuid IS NULL OR plugin_dev_links.revision=$20)")
+         WHERE plugin_dev_links.installation=$17 AND plugin_dev_links.last_checked_at=$18")
         .bind(tenant).bind(u.package).bind(b.root).bind(b.path).bind(b.component_path).bind(b.manifest)
         .bind(u.digest).bind(u.component).bind(u.kinds).bind(u.hosts).bind(b.extra_hosts)
         .bind(sqlx::types::Json(&u.recipes)).bind(types).bind(u.credential).bind(u.icons).bind(b.actor)
         .bind(previous.map(|l|l.installation)).bind(previous.map(|l|l.last_checked_at))
-        .bind(b.policy).bind(b.revision)
+        .bind(b.policy)
         .bind((!b.callback_triggers.is_empty()).then_some(sqlx::types::Json(&b.callback_triggers)))
         .execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(result.rows_affected() == 1)
-}
-
-/// Record a rebuild that needs review. Repeated checks of the same files
-/// keep a decline, so the poller does not offer it again.
-pub async fn pending(
-    pool: &PgPool,
-    tenant: Uuid,
-    link: &Link,
-    pending: Pending<'_>,
-) -> Result<bool> {
-    Ok(sqlx::query(
-        "UPDATE plugin_dev_links SET last_checked_at=clock_timestamp(),last_error=NULL,failed_digest=NULL,
-            pending_digest=$5,pending_policy=$6,pending_changes=$7,pending_token=$8,
-            pending_declined=pending_declined AND pending_token IS NOT DISTINCT FROM $8
-         WHERE tenant_id=$1 AND installation=$2 AND last_checked_at=$3 AND revision=$4",
-    )
-    .bind(tenant)
-    .bind(link.installation)
-    .bind(link.last_checked_at)
-    .bind(link.revision)
-    .bind(pending.digest)
-    .bind(pending.policy)
-    .bind(pending.changes)
-    .bind(pending.token)
-    .execute(pool)
-    .await?
-    .rows_affected()
-        == 1)
 }
 
 /// The files match the active build again. Clear stale errors and reviews
@@ -244,21 +204,6 @@ pub async fn settled(pool: &PgPool, tenant: Uuid, link: &Link) -> Result<bool> {
         == 1)
 }
 
-/// Keep the active build. The same files are not offered again.
-pub async fn decline(pool: &PgPool, tenant: Uuid, package: &str, token: &str) -> Result<bool> {
-    Ok(sqlx::query(
-        "UPDATE plugin_dev_links SET pending_declined=true,last_checked_at=clock_timestamp()
-         WHERE tenant_id=$1 AND package=$2 AND pending_token=$3",
-    )
-    .bind(tenant)
-    .bind(package)
-    .bind(token)
-    .execute(pool)
-    .await?
-    .rows_affected()
-        == 1)
-}
-
 /// Result of the execution-time authority check for a development build.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Authority {
@@ -267,26 +212,34 @@ pub enum Authority {
     Claim,
     /// The link was unlinked, rebuilt, disabled or differs from the run binding.
     Changed,
+    /// The reviewed policy does not include the operation for this kind.
+    Denied,
 }
 
 /// Verify the live claim, the link revision and the run's admission binding.
-pub async fn authority(
-    pool: &PgPool,
+/// The policy approved for that revision grants the named operation.
+pub async fn authority<'e>(
+    pool: impl sqlx::PgExecutor<'e>,
     tenant: Uuid,
     installation: Uuid,
-    revision: Uuid,
-    digest: &[u8],
+    (revision, digest): (Uuid, &[u8]),
     claim: crate::queue::Claim,
     kind: &str,
+    operation: Option<&str>,
 ) -> Result<Authority> {
-    let row: Option<(bool, bool)> = sqlx::query_as(
+    let row: Option<(bool, bool, bool)> = sqlx::query_as(
         "SELECT r.attempts=$5 AND r.status='running' AND NOT r.cancel_requested,
             EXISTS(SELECT FROM plugin_dev_links d JOIN plugin_dev_settings s ON s.enabled
                 WHERE d.tenant_id=$1 AND d.installation=$2 AND d.revision=$3 AND d.digest=$4
                   AND d.approved_policy IS NOT NULL AND $7=ANY(d.kinds)
                   AND r.dev_builds->($2::text)->>'revision'=$3::text
                   AND r.dev_builds->($2::text)->>'digest'=encode($4,'hex')
-                  AND EXISTS(SELECT FROM plugin_protocol_epoch))
+                  AND EXISTS(SELECT FROM plugin_protocol_epoch)),
+            $8::text IS NULL OR EXISTS(SELECT FROM plugin_dev_links d,
+                LATERAL (SELECT d.approved_policy->'kinds'
+                    ->substr($7,length('devlink.' || d.package || '.')+1)->'requires' ops) p
+                WHERE d.tenant_id=$1 AND d.installation=$2 AND p.ops ? $8
+                  AND ($8 NOT IN ('binary-upload-form-data','binary-upload-raw') OR p.ops ? 'binary-upload'))
          FROM runs r WHERE r.tenant_id=$1 AND r.id=$6",
     )
     .bind(tenant)
@@ -296,13 +249,36 @@ pub async fn authority(
     .bind(claim.attempt)
     .bind(claim.id)
     .bind(kind)
+    .bind(operation)
     .fetch_optional(pool)
     .await?;
     Ok(match row {
-        Some((true, true)) => Authority::Active,
-        Some((true, false)) => Authority::Changed,
+        Some((true, true, true)) => Authority::Active,
+        Some((true, true, false)) => Authority::Denied,
+        Some((true, false, _)) => Authority::Changed,
         _ => Authority::Claim,
     })
+}
+
+/// Keep the link, the opt-in and the run unchanged until the caller's
+/// transaction ends. Check `authority` afterwards in the same transaction.
+pub async fn hold(
+    tx: &mut sqlx::PgConnection,
+    tenant: Uuid,
+    installation: Uuid,
+    run: Uuid,
+) -> Result<()> {
+    sqlx::query(
+        "SELECT FROM plugin_dev_links d, plugin_dev_settings s, runs r
+         WHERE d.tenant_id=$1 AND d.installation=$2 AND r.tenant_id=$1 AND r.id=$3
+         FOR SHARE OF r,d,s",
+    )
+    .bind(tenant)
+    .bind(installation)
+    .bind(run)
+    .execute(tx)
+    .await?;
+    Ok(())
 }
 
 /// Approved hosts and tenant private ranges, if the exact revision and the
@@ -314,6 +290,7 @@ pub async fn for_request(
     revision: Uuid,
     credential: Option<Uuid>,
     recipe: Option<&str>,
+    alternative_kind: Option<&str>,
 ) -> Result<Option<(Vec<String>, Vec<String>)>> {
     Ok(sqlx::query_as(
         "SELECT approved_hosts, ARRAY(SELECT cidr FROM tenant_network_allowlist
@@ -321,7 +298,9 @@ pub async fn for_request(
          FROM enabled_dev_plugins WHERE tenant_id=$1 AND installation=$2 AND revision=$3
          AND approved_policy IS NOT NULL
          AND ($4::uuid IS NULL
-             OR ($5::text IS NULL AND allow_credential
+             OR ($5::text IS NULL AND (CASE WHEN $6::text IS NULL THEN allow_credential
+                 ELSE $6=ANY(kinds) AND approved_policy->'kinds'
+                    ->substr($6,length('devlink.' || package || '.')+1)->'requires' ? 'http-alternative' END)
                  AND EXISTS (SELECT FROM credentials WHERE tenant_id=$1 AND id=$4 AND type NOT LIKE 'plugin:%'))
              OR ($5=ANY(approved_types) AND EXISTS (SELECT FROM active_plugin_credentials
                  WHERE tenant_id=$1 AND id=$4 AND recipe=$5 AND installation=$2)))",
@@ -331,6 +310,7 @@ pub async fn for_request(
     .bind(revision)
     .bind(credential)
     .bind(recipe)
+    .bind(alternative_kind)
     .fetch_optional(pool)
     .await?)
 }

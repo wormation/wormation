@@ -590,7 +590,7 @@ pub async fn plugin_definition(
         sqlx::query_scalar(
             "SELECT coalesce(c.plugin_contract->'definition',
                 (SELECT d.credential_recipes->c.type->'definition' FROM enabled_dev_plugins d
-                 WHERE d.tenant_id=c.tenant_id AND c.type=ANY(d.approved_types)))
+                 WHERE d.tenant_id=c.tenant_id AND c.type=ANY(d.approved_types) LIMIT 1))
              FROM credentials c WHERE c.tenant_id = $1 AND c.id = $2",
         )
         .bind(address.tenant)

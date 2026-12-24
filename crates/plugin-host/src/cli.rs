@@ -33,10 +33,6 @@ pub enum Command {
         component_path: String,
         #[arg(long)]
         host: Vec<String>,
-        /// Confirm the reviewed access of a protocol 0.3.0 project. Run once
-        /// without it to print the access and the confirmation to pass.
-        #[arg(long)]
-        confirm: Option<String>,
     },
     #[cfg(all(feature = "plugin-dev-links", debug_assertions))]
     Unlink {
