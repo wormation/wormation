@@ -1,117 +1,95 @@
 <script setup lang="ts">
-import { ArrowLeft, ChevronLeft, ChevronRight, Download, RefreshCw } from '@lucide/vue'
+import { ChevronRight, CircleCheck, Download, RefreshCw } from '@lucide/vue'
+import { refDebounced } from '@vueuse/core'
 import { computed, ref, shallowRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
 import { errorMessage, flowClient, versionClient } from '@/api/client'
-import { notifyError } from '@/lib/errorNotifications'
-import StatusBadge from '@/components/StatusBadge.vue'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import FlowIcon from '@/flow/FlowIcon.vue'
-import { formatTime } from '@/flow/runview'
-import {
-  PublishedDependencyRelation,
-  PublishedDependencyStatus,
-  PublishedTriggerStatus,
-  type ListPublishedFleetResponse,
-  type PublishedFleetEntry,
-} from '@/gen/wormation/v1/flow_pb'
+import { Input } from '@/components/ui/input'
+import FlowActivityBars from '@/flow/FlowActivityBars.vue'
+import FlowHealthRow from '@/flow/FlowHealthRow.vue'
+import FlowOverview from '@/flow/FlowOverview.vue'
+import { sum } from '@/flow/health'
+import { FlowHealthState, type ListFlowHealthResponse } from '@/gen/wormation/v1/flow_pb'
 import { downloadJson } from '@/lib/download'
+import { notifyError } from '@/lib/errorNotifications'
 import { useAuthStore } from '@/stores/auth'
 
-type FlowHealthState = { kind: 'loading' }
-  | { kind: 'error'; message: string }
-  | { kind: 'ready'; page: ListPublishedFleetResponse }
-
 const auth = useAuthStore()
+const route = useRoute()
+const router = useRouter()
 const tenant = computed(() => auth.user?.tenantId)
-const pageIndex = ref(0)
-const cursors = ref([''])
-const cursor = computed(() => cursors.value[pageIndex.value] ?? '')
+// The previous result stays visible while a new one loads.
+const page = shallowRef<ListFlowHealthResponse>()
+const checkedAt = ref<Date>()
+const loading = ref(false)
+const failure = ref('')
 const revision = ref(0)
-const state = shallowRef<FlowHealthState>({ kind: 'loading' })
 const exporting = ref(false)
-const loadingDetails = ref(new Set<string>())
 
-const triggerLabels: Record<PublishedTriggerStatus, string> = {
-  [PublishedTriggerStatus.UNSPECIFIED]: 'Unknown',
-  [PublishedTriggerStatus.READY]: 'Ready',
-  [PublishedTriggerStatus.ON_DEMAND]: 'On demand',
-  [PublishedTriggerStatus.INACTIVE]: 'Inactive',
-  [PublishedTriggerStatus.UNREGISTERED]: 'Registration missing',
-  [PublishedTriggerStatus.AWAITING_POLL]: 'Awaiting first poll',
-  [PublishedTriggerStatus.POLLING]: 'Polling',
-  [PublishedTriggerStatus.OVERDUE]: 'Poll overdue',
-  [PublishedTriggerStatus.FAILED]: 'Poll failed',
-  [PublishedTriggerStatus.CONNECTING]: 'Connecting',
-  [PublishedTriggerStatus.DISCONNECTED]: 'Disconnected',
+const { FAILING, WARNING, HEALTHY, INACTIVE } = FlowHealthState
+const groups = [
+  { value: 'attention', label: 'Needs attention', states: [FAILING, WARNING] },
+  { value: 'healthy', label: 'Healthy', states: [HEALTHY] },
+  { value: 'inactive', label: 'Inactive', states: [INACTIVE] },
+]
+const filters = [{ value: 'all', label: 'All flows', states: [] as FlowHealthState[] }, ...groups]
+
+function queryText(name: string) {
+  const value = route.query[name]
+  return typeof value === 'string' ? value : ''
 }
-const dependencyLabels: Record<PublishedDependencyStatus, string> = {
-  [PublishedDependencyStatus.UNSPECIFIED]: 'Unknown',
-  [PublishedDependencyStatus.READY]: 'Ready',
-  [PublishedDependencyStatus.DYNAMIC]: 'Dynamic target',
-  [PublishedDependencyStatus.INVALID]: 'Invalid target',
-  [PublishedDependencyStatus.MISSING]: 'Missing target',
-  [PublishedDependencyStatus.UNPUBLISHED]: 'Unpublished target',
-  [PublishedDependencyStatus.INACTIVE]: 'Inactive target',
-  [PublishedDependencyStatus.MISSING_TRIGGER]: 'Required trigger missing',
-  [PublishedDependencyStatus.ARCHIVED]: 'Archived target',
-}
-const relations: Record<PublishedDependencyRelation, string> = {
-  [PublishedDependencyRelation.UNSPECIFIED]: 'Flow reference',
-  [PublishedDependencyRelation.EXECUTE_FLOW]: 'Execute Flow',
-  [PublishedDependencyRelation.AGENT_TOOL]: 'Agent tool',
-  [PublishedDependencyRelation.ERROR_FLOW]: 'Error flow',
-  [PublishedDependencyRelation.PACKAGE_ENTRY]: 'Package entry',
+const search = computed(() => queryText('q'))
+const offset = computed(() => Math.max(0, Math.trunc(Number(queryText('offset'))) || 0))
+const filter = computed(() => filters.find(({ value }) => value === queryText('state')) ?? filters[0])
+const filtered = computed(() => !!search.value || filter.value.value !== 'all')
+
+// Any other filter starts again at the first page.
+function change(query: Record<string, string | undefined>) {
+  return router.replace({ query: { ...route.query, offset: undefined, ...query } })
 }
 
-watch(tenant, () => {
-  cursors.value = ['']
-  pageIndex.value = 0
+const text = ref(search.value)
+const typed = refDebounced(text, 250)
+watch(typed, (value) => {
+  const next = value.trim()
+  if (route.name === 'flow-health' && next !== search.value) void change({ q: next || undefined })
 })
-watch([tenant, cursor, revision], async ([, afterFlowId], _, onCleanup) => {
+watch(search, (value) => {
+  if (value !== text.value.trim()) text.value = value
+})
+
+watch(tenant, () => { page.value = undefined })
+watch([tenant, search, () => filter.value.value, offset, revision], async (_, __, onCleanup) => {
   const controller = new AbortController()
   onCleanup(() => controller.abort())
-  state.value = { kind: 'loading' }
+  loading.value = true
+  failure.value = ''
   try {
-    const page = await flowClient.listPublishedFleet({ afterFlowId }, { signal: controller.signal })
-    if (!controller.signal.aborted) state.value = { kind: 'ready', page }
+    const result = await flowClient.listFlowHealth({
+      search: search.value, states: filter.value.states, offset: offset.value,
+    }, { signal: controller.signal })
+    if (controller.signal.aborted) return
+    page.value = result
+    checkedAt.value = new Date()
   } catch (error) {
-    if (!controller.signal.aborted) state.value = { kind: 'error', message: errorMessage(error) }
+    if (!controller.signal.aborted) failure.value = errorMessage(error)
+  } finally {
+    if (!controller.signal.aborted) loading.value = false
   }
 }, { immediate: true })
 
-function nextPage() {
-  if (state.value.kind !== 'ready' || !state.value.page.nextAfterFlowId) return
-  cursors.value[pageIndex.value + 1] = state.value.page.nextAfterFlowId
-  pageIndex.value++
-}
-
-async function moreDetails(row: PublishedFleetEntry) {
-  if (row.nextDetailOffset === undefined || loadingDetails.value.has(row.id)) return
-  const requestedTenant = tenant.value
-  const requestedCursor = cursor.value
-  loadingDetails.value.add(row.id)
-  try {
-    const { flows: [extra] } = await flowClient.listPublishedFleet({ flowId: row.id, detailOffset: row.nextDetailOffset })
-    if (!extra || tenant.value !== requestedTenant || cursor.value !== requestedCursor || state.value.kind !== 'ready') return
-    if (extra.version !== row.version) {
-      revision.value++
-      return
-    }
-    const page = state.value.page
-    state.value = {
-      kind: 'ready',
-      page: { ...page, flows: page.flows.map((flow) => flow === row ? { ...extra, facts: [...row.facts, ...extra.facts] } : flow) },
-    }
-  } catch (error) {
-    if (tenant.value === requestedTenant && cursor.value === requestedCursor) {
-      notifyError('Could not load more published flow details', { error })
-    }
-  } finally {
-    loadingDetails.value.delete(row.id)
-  }
-}
+const attention = computed(() => page.value ? page.value.failing + page.value.warning : 0)
+const counts = computed<Record<string, number>>(() => {
+  const { healthy = 0, inactive = 0 } = page.value ?? {}
+  return { all: attention.value + healthy + inactive, attention: attention.value, healthy, inactive }
+})
+const sections = computed(() => groups
+  .map(group => ({ ...group, flows: page.value?.flows.filter(({ state }) => group.states.includes(state)) ?? [] }))
+  .filter(({ flows }) => flows.length))
+const failed = computed(() => sum(page.value?.activity?.failed))
+const succeeded = computed(() => sum(page.value?.activity?.succeeded))
 
 async function exportPublishedFlows() {
   exporting.value = true
@@ -127,201 +105,159 @@ async function exportPublishedFlows() {
 </script>
 
 <template>
-  <div class="h-full overflow-auto">
-    <section class="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-8">
-      <header class="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 class="text-2xl font-semibold">
-            Flow health
-          </h1>
-          <p class="mt-1 text-sm text-muted-foreground">
-            Check activation, trigger health, dependencies, and recent production activity for published flows, including inactive ones.
+  <FlowOverview :attention="page && attention">
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <p class="text-sm text-muted-foreground">
+        Published flows and their production executions.
+        <template v-if="checkedAt">
+          Checked at {{ checkedAt.toLocaleTimeString() }}.
+        </template>
+      </p>
+      <div class="flex flex-wrap gap-2">
+        <Button
+          variant="outline"
+          :disabled="loading"
+          @click="revision++"
+        >
+          <RefreshCw :class="{ 'animate-spin': loading }" />
+          Refresh
+        </Button>
+        <Button
+          v-if="auth.editor"
+          variant="outline"
+          :disabled="exporting"
+          @click="exportPublishedFlows"
+        >
+          <Download />
+          Export published flows
+        </Button>
+      </div>
+    </div>
+
+    <p
+      v-if="failure"
+      role="alert"
+      class="py-2 text-sm text-destructive"
+    >
+      {{ failure }}
+    </p>
+    <p
+      v-if="!page && loading"
+      role="status"
+      class="py-4 text-sm text-muted-foreground"
+    >
+      Checking published flows…
+    </p>
+    <template v-if="page">
+      <div class="grid gap-3 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div
+          role="group"
+          aria-label="Filter by health"
+          class="grid grid-cols-2 gap-3 sm:grid-cols-4"
+        >
+          <button
+            v-for="option in filters"
+            :key="option.value"
+            type="button"
+            :aria-pressed="filter.value === option.value"
+            class="rounded-md border p-3 text-start hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring aria-pressed:border-primary aria-pressed:bg-muted/50"
+            @click="change({ state: option.value === 'all' ? undefined : option.value })"
+          >
+            <span
+              class="block text-2xl font-semibold"
+              :class="{ 'text-destructive': option.value === 'attention' && page.failing }"
+            >{{ counts[option.value] }}</span>
+            <span class="text-sm text-muted-foreground">{{ option.label }}</span>
+          </button>
+        </div>
+        <div class="flex flex-col justify-between gap-2 rounded-md border p-3 text-sm">
+          <FlowActivityBars
+            :activity="page.activity"
+            class="h-9"
+          />
+          <p class="flex flex-wrap justify-between gap-x-3 text-xs text-muted-foreground tabular-nums">
+            <span>Executions, last 24 h</span>
+            <span class="flex gap-3">
+              <span><span class="inline-block size-2 rounded-xs bg-muted-foreground/40" /> {{ succeeded }} succeeded</span>
+              <span><span class="inline-block size-2 rounded-xs bg-destructive" /> {{ failed }} failed</span>
+            </span>
           </p>
         </div>
-        <div class="flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            as-child
-          >
-            <RouterLink :to="{ name: 'flows' }"><ArrowLeft /> Flows</RouterLink>
-          </Button>
-          <Button
-            variant="outline"
-            :disabled="state.kind === 'loading'"
-            @click="revision++"
-          >
-            <RefreshCw class="size-4" />
-            Refresh
-          </Button>
-          <Button
-            v-if="auth.editor"
-            variant="outline"
-            :disabled="exporting"
-            @click="exportPublishedFlows"
-          >
-            <Download class="size-4" />
-            Export published flows
-          </Button>
-        </div>
-      </header>
+      </div>
 
       <p
-        v-if="state.kind === 'loading'"
+        v-if="counts.all && !attention"
         role="status"
-        class="py-4 text-sm text-muted-foreground"
+        class="flex items-center gap-2 rounded-md border p-3 text-sm"
       >
-        Loading published workflows…
+        <CircleCheck
+          class="size-4 shrink-0 text-success"
+          aria-hidden="true"
+        />
+        No published flow needs attention.
       </p>
-      <p
-        v-else-if="state.kind === 'error'"
-        role="alert"
-        class="py-4 text-sm text-destructive"
+
+      <Input
+        v-if="counts.all"
+        v-model="text"
+        type="search"
+        class="w-full sm:w-72"
+        maxlength="200"
+        placeholder="Search flows…"
+        aria-label="Search published flows"
+      />
+
+      <div
+        class="space-y-6"
+        :aria-busy="loading"
       >
-        {{ state.message }}
-      </p>
-      <template v-else>
+        <section
+          v-for="section in sections"
+          :key="section.value"
+          :aria-labelledby="`health-${section.value}`"
+        >
+          <h2
+            :id="`health-${section.value}`"
+            class="border-b pb-2 font-medium"
+          >
+            {{ section.label }}
+          </h2>
+          <ul class="divide-y">
+            <FlowHealthRow
+              v-for="flow in section.flows"
+              :key="flow.id"
+              :flow="flow"
+            />
+          </ul>
+        </section>
         <p
-          v-if="!state.page.flows.length"
+          v-if="!sections.length"
           class="border-t py-5 text-sm text-muted-foreground"
         >
-          No published workflows on this page.
+          {{ filtered || offset ? 'No published flows match these filters.' : 'No published flows. Publish a flow to check it here.' }}
         </p>
-        <ul
-          v-else
-          class="divide-y border-y"
+      </div>
+
+      <nav
+        v-if="offset || page.nextOffset !== undefined"
+        aria-label="Published flows pages"
+        class="flex justify-end gap-2"
+      >
+        <Button
+          variant="outline"
+          :disabled="!offset"
+          @click="change({})"
         >
-          <li
-            v-for="row in state.page.flows"
-            :key="row.id"
-            class="py-4"
-          >
-            <details class="space-y-4">
-              <summary class="cursor-pointer rounded-sm text-sm focus-visible:outline-2 focus-visible:outline-ring">
-                <span class="ml-1 font-semibold">
-                  <FlowIcon class="me-1.5 inline-block align-text-bottom" />{{ row.name }}
-                </span>
-                <span class="ml-2 whitespace-nowrap text-muted-foreground">Version {{ row.version }}</span>
-                <Badge
-                  class="ml-2"
-                  :variant="row.active ? 'default' : 'secondary'"
-                >
-                  {{ row.active ? 'Active' : 'Inactive' }}
-                </Badge>
-                <Badge
-                  v-if="row.triggerIssues"
-                  class="ml-2"
-                  variant="destructive"
-                >
-                  Trigger issues: {{ row.triggerIssues }}
-                </Badge>
-                <Badge
-                  v-if="row.dependencyIssues"
-                  class="ml-2"
-                  variant="destructive"
-                >
-                  Dependency issues: {{ row.dependencyIssues }}
-                </Badge>
-                <span
-                  v-if="!row.recentActivity"
-                  class="ml-2 text-muted-foreground"
-                >No production runs in 24 hours</span>
-              </summary>
-              <div class="flex flex-wrap items-center gap-x-4 gap-y-2 pl-4 text-sm">
-                <RouterLink
-                  :to="{ name: 'flow', params: { id: row.id } }"
-                  class="text-primary underline-offset-4 hover:underline"
-                >
-                  Open workflow
-                </RouterLink>
-                <template v-if="row.lastRun">
-                  <RouterLink
-                    :to="{ name: 'flow', params: { id: row.id }, query: { run: row.lastRun.id } }"
-                    class="text-primary underline-offset-4 hover:underline"
-                  >
-                    Last retained production run
-                  </RouterLink>
-                  <StatusBadge :status="row.lastRun.status" />
-                  <span class="text-muted-foreground">{{ formatTime(row.lastRun.createdAt) }} (v{{ row.lastRun.version || '—' }})</span>
-                </template>
-                <span
-                  v-else-if="row.lastRetainedActivity"
-                  class="text-muted-foreground"
-                >
-                  Last recorded start: {{ formatTime(row.lastRetainedActivity) }}
-                </span>
-              </div>
-              <ul class="ml-4 divide-y rounded-md border text-sm">
-                <li
-                  v-for="({ detail }, index) in row.facts"
-                  :key="index"
-                  class="flex flex-wrap items-start gap-x-4 gap-y-1 px-3 py-2"
-                >
-                  <template v-if="detail.case === 'trigger'">
-                    <span class="w-24 shrink-0 text-muted-foreground">Trigger</span>
-                    <span>{{ detail.value.nodeType }} ({{ detail.value.nodeId }})</span>
-                    <span class="font-medium">{{ triggerLabels[detail.value.status] ?? 'Unknown' }}</span>
-                    <span
-                      v-if="detail.value.lastAttemptAt"
-                      class="text-muted-foreground"
-                    >Last checked {{ formatTime(detail.value.lastAttemptAt) }}</span>
-                    <span
-                      v-if="detail.value.nextAt"
-                      class="text-muted-foreground"
-                    >Next {{ formatTime(detail.value.nextAt) }}</span>
-                  </template>
-                  <template v-else-if="detail.case === 'dependency'">
-                    <span class="w-24 shrink-0 text-muted-foreground">Dependency</span>
-                    <span>{{ relations[detail.value.relation] ?? 'Flow reference' }}<template v-if="detail.value.nodeId"> ({{ detail.value.nodeId }})</template></span>
-                    <span v-if="detail.value.targetName || detail.value.targetId">{{ detail.value.targetName || detail.value.targetId }}</span>
-                    <span class="font-medium">{{ dependencyLabels[detail.value.status] ?? 'Unknown' }}</span>
-                  </template>
-                  <template v-else-if="detail.case === 'model'">
-                    <span class="w-24 shrink-0 text-muted-foreground">Model</span>
-                    <span>{{ detail.value.nodeType }} ({{ detail.value.nodeId }})</span>
-                    <span class="font-medium">{{ detail.value.model || 'Provider default' }}</span>
-                  </template>
-                  <template v-else-if="detail.case === 'nodeType'">
-                    <span class="w-24 shrink-0 text-muted-foreground">{{ detail.value.integration ? 'Integration' : 'Node type' }}</span>
-                    <span>{{ detail.value.nodeType }}</span>
-                    <span class="text-muted-foreground">× {{ detail.value.count }}</span>
-                  </template>
-                </li>
-              </ul>
-              <Button
-                v-if="row.nextDetailOffset !== undefined"
-                class="ml-4"
-                variant="outline"
-                :disabled="loadingDetails.has(row.id)"
-                @click="moreDetails(row)"
-              >
-                More details
-              </Button>
-            </details>
-          </li>
-        </ul>
-        <nav
-          v-if="pageIndex || state.page.nextAfterFlowId"
-          aria-label="Published flows pages"
-          class="flex justify-end gap-2"
+          First page
+        </Button>
+        <Button
+          variant="outline"
+          :disabled="page.nextOffset === undefined"
+          @click="router.push({ query: { ...route.query, offset: String(page.nextOffset) } })"
         >
-          <Button
-            variant="outline"
-            :disabled="!pageIndex"
-            @click="pageIndex--"
-          >
-            <ChevronLeft class="size-4" />
-            Previous
-          </Button>
-          <Button
-            variant="outline"
-            :disabled="!state.page.nextAfterFlowId"
-            @click="nextPage"
-          >
-            Next
-            <ChevronRight class="size-4" />
-          </Button>
-        </nav>
-      </template>
-    </section>
-  </div>
+          Next <ChevronRight />
+        </Button>
+      </nav>
+    </template>
+  </FlowOverview>
 </template>

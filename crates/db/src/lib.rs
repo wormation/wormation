@@ -58,6 +58,7 @@ pub mod triggers;
 pub mod update_check;
 pub mod users;
 pub mod versions;
+pub mod webhook_endpoints;
 pub mod webhook_verifiers;
 pub mod workers;
 pub mod workflow_archive;

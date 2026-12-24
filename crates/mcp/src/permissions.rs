@@ -53,6 +53,7 @@ reviewed_tools! {
         | "review_plugin_upgrade"
         | "list_plugin_upgrade_flows"
         | "get_event_trigger_health"
+        | "list_webhook_endpoints"
         | "preview_flow_purge"
         | "get_retention"
         | "list_workflow_variables"
@@ -79,7 +80,7 @@ reviewed_tools! {
         "activate_flow" | "deactivate_flow" => ("Production", vec![FlowsWrite]),
         "publish_flow" => ("Production", vec![publish_scope()]),
         "list_native_references" => ("Production", vec![FlowsRead, FlowsWrite, RunsRead]),
-        "list_published_fleet" => ("Production", vec![FlowsRead, RunsRead]),
+        "list_published_fleet" | "list_flow_health" => ("Production", vec![FlowsRead, RunsRead]),
         "get_run"
         | "list_run_trace"
         | "list_run_logs"

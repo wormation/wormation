@@ -47,6 +47,23 @@ async fn published_inventory_uses_both_read_scopes_and_omits_drafts(pool: PgPool
         .await
         .unwrap_err();
     assert!(denied.to_string().contains("runs:read"), "{denied}");
+    let denied = limited
+        .call_tool(tool("list_flow_health", json!({})))
+        .await
+        .unwrap_err();
+    assert!(denied.to_string().contains("runs:read"), "{denied}");
+    let health = reader
+        .call_tool(tool(
+            "list_flow_health",
+            json!({"search":"first","states":["healthy"]}),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(health["counts"]["healthy"], 2);
+    assert_eq!(health["flows"][0]["name"], "First published workflow");
+    assert!(!health.to_string().contains("private prompt"));
     let reply = reader
         .call_tool(tool("list_published_fleet", json!({"limit":1})))
         .await

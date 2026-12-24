@@ -14,6 +14,7 @@ Login attempts are limited to ten per email address per five minutes on each ser
 See xref:setup:team-access.adoc[] for tenant roles, OpenID Connect, and MCP authorization.
 
 Webhook authentication and legacy per-flow bearer secrets are described in xref:nodes:triggers.adoc[].
+Check xref:nodes:triggers.adoc#webhook-overview[*Flows → Overview → Webhooks*] for URLs that accept requests without authentication.
 Disable a published flow using the *Active* switch to stop receiving production webhooks.
 
 == Shell Execute

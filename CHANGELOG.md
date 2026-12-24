@@ -8,12 +8,28 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Flows → Overview** combines **Health** with a new **Webhooks** list. It
+  shows every live webhook URL of the tenant and marks it **Open**,
+  **Protected** or **Unavailable**. The `ListWebhookEndpoints` RPC and the
+  `list_webhook_endpoints` MCP tool return the same data with `flows:read`.
+- The Webhook and GitHub Issues Trigger settings show the published
+  protection next to the production URL.
 - Server, worker and Admin UI Docker images now share one version tag
   across Linux amd64 and arm64. The same Compose download works with
   Linux containers on Apple silicon and Windows with WSL 2.
 
 ### Changed
 
+- **Flow health** moved from its own button in **Flows** to
+  **Overview → Health**. Its URL stays the same.
+- **Health** lists flows that need attention first, with the cause and a direct
+  link to the failed execution, trigger or target flow. Failed executions
+  now count as a problem; targets chosen at run time no longer do. The page adds
+  search, filters and 24-hour activity. The `ListFlowHealth` RPC and the
+  `list_flow_health` MCP tool return the same data.
+- A schedule that is more than five minutes late is reported as overdue.
+- The production URL in trigger settings now uses `WORMATION_PUBLIC_BASE_URL`
+  when it is set, instead of the address in the browser.
 - Pushing a new stable version tag starts parallel builds on GitHub-hosted
   AMD64 and ARM64 runners. GitHub Actions publishes the verified images
   and GitHub Release. Local image commands are for testing only.

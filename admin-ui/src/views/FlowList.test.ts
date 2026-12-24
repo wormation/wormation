@@ -48,7 +48,7 @@ async function openFlows(path = '/flows', role = 'viewer') {
     routes: [
       { path: '/flows', name: 'flows', component: FlowList },
       { path: '/flows/archive', name: 'flow-archive', component: { render: () => null } },
-      { path: '/flows/health', name: 'flow-health', component: { render: () => null } },
+      { path: '/flows/overview', name: 'flow-overview', component: { render: () => null } },
       { path: '/flows/:id', component: { render: () => null } },
     ],
   })

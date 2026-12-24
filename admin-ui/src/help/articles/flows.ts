@@ -35,8 +35,9 @@ export default {
     {
       title: 'Check published flows',
       paragraphs: [
-        'Operators and higher roles can choose Flow health next to Archive to check published versions, triggers, dependencies, and recent production activity, including for inactive flows.',
-        'Editors and higher roles can use Export published flows on the Flow health page to download a bundle of published versions.',
+        'Choose Overview next to Archive and open Webhooks to see every live webhook URL and whether it is protected.',
+        'Operators and higher roles can open Health in the same overview to check published versions, triggers, dependencies, and recent production activity, including for inactive flows.',
+        'Editors and higher roles can use Export published flows on Health to download a bundle of published versions.',
       ],
     },
   ],

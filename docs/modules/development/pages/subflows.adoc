@@ -74,7 +74,7 @@ an unavailable target, or invalid child input stops the call before a child is
 queued. Both manual and production runs use the selected sub-flow's published
 version. An already queued child is reused after worker recovery.
 
-*Flow health* lists all configured targets. Include all of them when exporting
+*Details* in *Flows → Overview → Health* lists all configured targets. Include all of them when exporting
 a workflow bundle so the importer can remap their IDs. Dynamic calls are
 available in ordinary workflows; package members use fixed targets.
 

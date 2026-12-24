@@ -67,6 +67,16 @@ describe('role-aware navigation', () => {
     }
   })
 
+  it.each([['viewer', 'flow-webhooks'], ['operator', 'flow-health']])('opens the flow overview for %s on %s', async (role, name) => {
+    setActivePinia(createPinia())
+    useAuthStore().user = create(UserSchema, { role, tenantId: 'active' })
+    await router.push('/flows')
+    await router.push('/flows/overview')
+    expect(router.currentRoute.value.name).toBe(name)
+    await router.push('/flows/webhooks')
+    expect(router.currentRoute.value.name).toBe('flow-webhooks')
+  })
+
   it('keeps the settings deep link when sign-in is required', async () => {
     setActivePinia(createPinia())
     const deepLink = `${adminSettingsPath}/environment-variables?environment=staging`

@@ -72,6 +72,19 @@ impl SigningKeys {
         Ok(keys)
     }
 
+    pub(crate) fn contains(&self, tenant: Uuid, path: &str) -> bool {
+        self.0
+            .get(&tenant)
+            .is_some_and(|paths| paths.contains_key(path))
+    }
+
+    pub(crate) fn paths(&self) -> HashMap<Uuid, HashSet<String>> {
+        self.0
+            .iter()
+            .map(|(tenant, paths)| (*tenant, paths.keys().cloned().collect()))
+            .collect()
+    }
+
     fn secret(&self, route: &GitHubIssuesRoute) -> Option<&[u8]> {
         self.0
             .get(&route.tenant_id)?

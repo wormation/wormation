@@ -125,6 +125,7 @@ const groups = computed<Choices[]>(() => {
     key: 'navigation', label: 'Go to',
     entries: [
       ...navigation.filter((entry) => navigationPaths.has(entry.to) && entry.visible(auth)),
+      { to: '/flows/overview', label: 'Flow overview' },
       ...visibleAdminSettings(auth).filter(section => section.path === 'changelog')
         .map(section => ({ to: `${adminSettingsPath}/${section.path}`, label: section.label })),
     ].filter(entry => matches(`Go to ${entry.label}`))

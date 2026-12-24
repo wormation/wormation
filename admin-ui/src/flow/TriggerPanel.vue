@@ -6,6 +6,8 @@ import { toast } from 'vue-sonner'
 import { errorMessage, flowClient } from '@/api/client'
 import { notifyError } from '@/lib/errorNotifications'
 import { Button } from '@/components/ui/button'
+import WebhookProtectionBadge from '@/flow/WebhookProtectionBadge.vue'
+import { webhookAuthentication, webhookAuthenticationChanged, webhookUrl } from '@/flow/webhooks'
 import { EventPollOutcome, EventStreamProblem, EventStreamStatus, type Flow, type GetFlowTriggersResponse } from '@/gen/wormation/v1/flow_pb'
 
 const props = defineProps<{
@@ -16,6 +18,7 @@ const props = defineProps<{
   savedSnapshot: string
   active: boolean
   publishedVersion: bigint
+  config: Record<string, unknown>
   buildDraft: () => Flow
 }>()
 const emit = defineEmits<{ run: [id: string] }>()
@@ -26,12 +29,13 @@ const starting = ref(false)
 const controller = new AbortController()
 let statusRequest: AbortController | undefined
 const registration = computed(() => saved.value?.registrations.find(({ nodeId }) => nodeId === props.nodeId))
-const productionUrl = computed(() => {
-  const active = registration.value
+const webhook = computed(() => {
   const expected = props.kind === 'trigger.githubIssues' ? 'github_issues' : 'webhook'
-  if (!saved.value || !active?.path || active.kind !== expected) return ''
-  return new URL(`/webhook/${saved.value.tenantSlug}/${active.path}`, window.location.origin).href
+  return registration.value?.kind === expected ? registration.value.webhook : undefined
 })
+const productionUrl = computed(() => webhook.value ? webhookUrl(webhook.value) : '')
+const authenticationChanged = computed(() => props.kind === 'trigger.webhook' && !!webhook.value
+  && webhookAuthenticationChanged(webhook.value, props.config))
 const nextFire = computed(() => {
   const time = registration.value?.nextFireAt
   return time ? new Date(time).toLocaleString() : ''
@@ -209,6 +213,19 @@ async function copy(url: string) {
         >
           Copy production URL
         </Button>
+        <p
+          v-if="webhook"
+          class="mt-2 flex flex-wrap items-center gap-2"
+        >
+          <WebhookProtectionBadge :protection="webhook.protection" />
+          <span class="text-muted-foreground">{{ webhookAuthentication(webhook) }}</span>
+        </p>
+        <p
+          v-if="authenticationChanged"
+          class="mt-1 text-muted-foreground"
+        >
+          The draft uses different authentication. It applies after you publish the flow.
+        </p>
       </div>
       <p
         v-else

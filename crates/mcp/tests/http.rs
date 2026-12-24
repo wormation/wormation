@@ -18,6 +18,7 @@ mod published_fleet;
 mod run_logs;
 mod tenant_search;
 mod trigger_samples;
+mod webhook_endpoints;
 mod workflow_endpoints;
 
 // Use raw JSON-RPC here so the fixture and server cannot silently agree on
@@ -449,6 +450,7 @@ async fn oauth_management(pool: PgPool) {
             vec![],
             Some(resource.parse().unwrap()),
             false,
+            Default::default(),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         urls.push(format!("http://{}/mcp", listener.local_addr().unwrap()));

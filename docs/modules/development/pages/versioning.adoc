@@ -218,21 +218,30 @@ The legacy `DeleteFlow` RPC now performs the same operation as `ArchiveFlow`.
 [[_published_fleet]]
 == Flow health
 
-Operators can choose *Flows → Flow health* to inspect published workflow versions,
-including inactive ones. Expand a row to see its trigger health, flow
-dependencies, configured AI models, and node types. A missing target, a
-failed poll, and no production runs in the last 24 hours are shown
-separately. Dynamic targets are listed as unresolved. An inactive published
-sub-flow remains callable when it has a Sub-flow Trigger; an inactive
-error flow will not receive failures. The last production run excludes
-editor and manual executions. If the run's details have expired, the
-view can still show its last recorded start.
+Operators can choose *Flows → Overview → Health* to see which published flows need
+attention. Drafts and archived flows are not listed. The list starts with the most
+urgent flows and names the cause of each problem:
 
-The same view is available via the `list_published_fleet` MCP tool with
-`flows:read` and `runs:read` scopes. Use `next_after` to page workflows, or
-set `flow_id` and `detail_offset` to continue a workflow's details.
+Failing:: The latest finished execution failed, a trigger is not registered, overdue,
+failed or disconnected, or a called flow or package is missing, invalid, archived,
+unpublished or lacks the required trigger.
+Warning:: Executions failed in the last 24 hours but the latest one succeeded, the
+published version has not finished an execution since an older version failed, or the
+error flow is inactive.
+Healthy:: No problem was found.
+Inactive:: The flow is switched off. An inactive sub-flow that ran in the last 24 hours is
+checked like an active one, because other flows can still call it.
 
-Editors can use *Export published flows* on the Flow health page to download all published graphs
+Only production executions count, not editor and manual executions. A schedule is overdue
+when it is more than five minutes late. Targets chosen at run time are not a problem.
+*Details* lists the triggers, dependencies, AI models and node types of a flow.
+
+API clients call `FlowService.ListFlowHealth`; agents use the `list_flow_health` MCP tool.
+Both need `flows:read` and `runs:read`. The full inventory of all published flows remains
+available with the `list_published_fleet` MCP tool and the same scopes. Use `next_after` to
+page workflows, or set `flow_id` and `detail_offset` to continue a workflow's details.
+
+Editors can use *Export published flows* on *Health* to download all published graphs
 in a single portable bundle of up to 200 flows and 2 MiB. Its batches of at
 most 50 flows share one ID map, so a workflow can refer to a target in
 another batch. Missing or unpublished dependencies block the export.

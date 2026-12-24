@@ -33,7 +33,9 @@ export const router = createRouter({
       children: [
         { path: '', name: 'flows', component: () => import('./views/FlowList.vue'), meta: { title: 'Flows', help: 'flows' } },
         { path: 'archive', name: 'flow-archive', component: () => import('./views/FlowArchiveView.vue'), meta: { title: 'Flow archive', help: 'flow-archive' } },
+        { path: 'overview', name: 'flow-overview', redirect: { name: 'flow-health' } },
         { path: 'health', name: 'flow-health', component: () => import('./views/FlowHealthView.vue'), meta: { title: 'Flow health', operator: true, help: 'flow-health' } },
+        { path: 'webhooks', name: 'flow-webhooks', component: () => import('./views/FlowWebhooksView.vue'), meta: { title: 'Webhooks', help: 'flow-webhooks' } },
         { path: ':id', name: 'flow', component: () => import('./views/FlowEditor.vue'), props: true, meta: { title: 'Flow editor', help: 'flow' } },
       ],
     },
@@ -102,7 +104,8 @@ router.beforeEach(async (to) => {
   }
   if (to.meta.settingsAccess && !auth[to.meta.settingsAccess]) return '/flows'
   if (to.meta.editor && !auth.editor) return '/flows'
-  if (to.meta.operator && !auth.operator) return '/flows'
+  // Viewers can open the overview but not its health report.
+  if (to.meta.operator && !auth.operator) return to.redirectedFrom?.name === 'flow-overview' ? { name: 'flow-webhooks' } : '/flows'
   return true
 })
 

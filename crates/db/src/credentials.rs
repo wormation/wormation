@@ -450,6 +450,61 @@ pub struct Inbound {
     pub managed_fields: Json<crate::secret_managers::Approved>,
 }
 
+/// How a caller proves access to an incoming webhook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InboundScheme<'a> {
+    Bearer,
+    Basic { username: &'a str },
+    Header { name: &'a str },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InboundSecret<'a> {
+    Local {
+        verifier: &'a str,
+    },
+    Managed {
+        field: &'static str,
+        reference: Uuid,
+    },
+}
+
+impl Inbound {
+    /// The check that request handling applies and the webhook list reports.
+    /// `None` means that no request can pass.
+    pub fn requirement(&self) -> Option<(InboundScheme<'_>, InboundSecret<'_>)> {
+        let meta = &self.public_meta.0;
+        let scheme = match self.kind.as_str() {
+            "webhookBearer" => InboundScheme::Bearer,
+            "webhookBasic" => InboundScheme::Basic {
+                username: meta.get("username")?,
+            },
+            "webhookHeader" => InboundScheme::Header {
+                name: meta.get("header").filter(|name| header_name(name))?,
+            },
+            _ => return None,
+        };
+        let field = wormation_credentials::descriptor::by_id(&self.kind)?.inbound_secret()?;
+        let secret = match self.managed_fields.0.get(field) {
+            Some(reference) => InboundSecret::Managed {
+                field,
+                reference: *reference,
+            },
+            None => InboundSecret::Local {
+                verifier: self.verifier.as_deref()?,
+            },
+        };
+        Some((scheme, secret))
+    }
+}
+
+fn header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
+}
+
 pub async fn inbound(pool: &PgPool, address: Address) -> Result<Option<Inbound>> {
     Ok(sqlx::query_as(
         "SELECT type AS kind, public_meta, inbound_verifier AS verifier, managed_fields

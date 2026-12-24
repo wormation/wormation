@@ -1046,7 +1046,7 @@ test('open Flow health from Flows, inspect a version, and export published flows
 
   let healthRequests = 0
   page.on('request', (request) => {
-    if (request.url().endsWith('/ListPublishedFleet')) healthRequests++
+    if (request.url().endsWith('/ListFlowHealth')) healthRequests++
   })
   await page.goto(folderUrl)
   const search = page.getByRole('searchbox', { name: 'Search flows, tags, and folders' })
@@ -1055,7 +1055,7 @@ test('open Flow health from Flows, inspect a version, and export published flows
   await expect(page.getByRole('link', { name, exact: true })).toBeVisible()
   expect(healthRequests).toBe(0)
   const filteredList = page.url()
-  const healthLink = page.getByRole('link', { name: 'Flow health', exact: true })
+  const healthLink = page.getByRole('link', { name: 'Overview', exact: true })
   const nav = page.getByRole('navigation', { name: 'Main navigation' })
   await expect(nav.getByRole('link', { name: 'Published fleet' })).toHaveCount(0)
   await healthLink.click()
@@ -1073,20 +1073,14 @@ test('open Flow health from Flows, inspect a version, and export published flows
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog', { name: 'User Guide' })).toBeHidden()
 
-  const row = page.locator('details').filter({ has: page.getByText(name, { exact: true }) })
-  const refresh = page.getByRole('button', { name: 'Refresh', exact: true })
-  const next = page.getByRole('navigation', { name: 'Published flows pages' }).getByRole('button', { name: 'Next', exact: true })
-  await expect(refresh).toBeEnabled()
-  while (!await row.isVisible() && await next.isVisible() && await next.isEnabled()) {
-    const response = page.waitForResponse((response) => response.url().endsWith('/ListPublishedFleet'))
-    await next.click()
-    await response
-    await expect(refresh).toBeEnabled()
-  }
-  await expect(row.getByText('Inactive', { exact: true })).toBeVisible()
+  await page.getByRole('searchbox', { name: 'Search published flows' }).fill('Flow health')
+  await expect(page).toHaveURL('/flows/health?q=Flow+health')
+  const inactive = page.getByRole('region', { name: 'Inactive', exact: true })
+  const row = inactive.getByRole('listitem').filter({ has: page.getByRole('link', { name, exact: true }) })
+  await expect(row.getByRole('img', { name: 'Inactive', exact: true })).toBeVisible()
+  await expect(row.getByText('No executions in 24 h', { exact: true })).toBeVisible()
   await expect(page.getByText(draft, { exact: true })).toHaveCount(0)
-  await expect(row.getByText('No production runs in 24 hours', { exact: true })).toBeVisible()
-  await row.locator('summary').click()
+  await row.getByText('Details', { exact: true }).click()
   await expect(row.getByText('On demand', { exact: true })).toBeVisible()
   await expect(row.getByText('trigger.start', { exact: true })).toBeVisible()
   const download = page.waitForEvent('download')
@@ -1104,7 +1098,7 @@ test('open Flow health from Flows, inspect a version, and export published flows
 
   await page.goto('/published-fleet')
   await expect(page).toHaveURL(/\/flows\/health$/)
-  await expect(page.getByRole('heading', { name: 'Flow health', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Flow overview', exact: true })).toBeVisible()
   await page.goto('/help/published-fleet#export')
   await expect(page).toHaveURL(/\/help\/flows\/health#export$/)
   await expect(page.getByRole('dialog', { name: 'User Guide' }).getByRole('heading', { name: 'Export published flows' })).toBeFocused()

@@ -9,6 +9,8 @@ import "wormation/v1/table.proto";
 service FlowService {
   rpc ListFlows(ListFlowsRequest) returns (ListFlowsResponse);
   rpc ListPublishedFleet(ListPublishedFleetRequest) returns (ListPublishedFleetResponse);
+  // Published flows with their problems, the most urgent first.
+  rpc ListFlowHealth(ListFlowHealthRequest) returns (ListFlowHealthResponse);
   rpc GetFlowListViews(GetFlowListViewsRequest) returns (GetFlowListViewsResponse);
   rpc RememberFlowListView(RememberFlowListViewRequest) returns (RememberFlowListViewResponse);
   rpc CreateFlowListView(CreateFlowListViewRequest) returns (CreateFlowListViewResponse);
@@ -47,6 +49,8 @@ service FlowService {
   rpc InspectNodePorts(InspectNodePortsRequest) returns (InspectNodePortsResponse);
   rpc InspectNodeConfigs(InspectNodeConfigsRequest) returns (InspectNodeConfigsResponse);
   rpc RotateLegacyWebhookSecret(RotateLegacyWebhookSecretRequest) returns (RotateLegacyWebhookSecretResponse);
+  // Live webhook addresses of the tenant and how each one is protected.
+  rpc ListWebhookEndpoints(ListWebhookEndpointsRequest) returns (ListWebhookEndpointsResponse);
   rpc GetFlowTriggers(GetFlowTriggersRequest) returns (GetFlowTriggersResponse);
   rpc ListenForWebhook(ListenForWebhookRequest) returns (ListenForWebhookResponse);
   rpc GetWebhookListener(GetWebhookListenerRequest) returns (GetWebhookListenerResponse);
@@ -111,6 +115,7 @@ message PublishedFleetTrigger {
   string last_attempt_at = 4;
   string last_success_at = 5;
   string next_at = 6;
+  string node_name = 7;
 }
 
 enum PublishedTriggerStatus {
@@ -153,6 +158,82 @@ enum PublishedDependencyStatus {
   PUBLISHED_DEPENDENCY_STATUS_INACTIVE = 6;
   PUBLISHED_DEPENDENCY_STATUS_MISSING_TRIGGER = 7;
   PUBLISHED_DEPENDENCY_STATUS_ARCHIVED = 8;
+}
+
+message ListFlowHealthRequest {
+  string search = 1;
+  // Empty for all states.
+  repeated FlowHealthState states = 2;
+  uint32 offset = 3;
+  uint32 limit = 4;
+}
+
+message ListFlowHealthResponse {
+  repeated FlowHealth flows = 1;
+  optional uint32 next_offset = 2;
+  // The counts and the activity cover the tenant, independent of the filters.
+  uint32 failing = 3;
+  uint32 warning = 4;
+  uint32 healthy = 5;
+  uint32 inactive = 6;
+  FlowHealthActivity activity = 7;
+}
+
+enum FlowHealthState {
+  FLOW_HEALTH_STATE_UNSPECIFIED = 0;
+  FLOW_HEALTH_STATE_FAILING = 1;
+  FLOW_HEALTH_STATE_WARNING = 2;
+  FLOW_HEALTH_STATE_HEALTHY = 3;
+  FLOW_HEALTH_STATE_INACTIVE = 4;
+}
+
+message FlowHealth {
+  string id = 1;
+  string name = 2;
+  int64 version = 3;
+  bool active = 4;
+  FlowHealthState state = 5;
+  repeated FlowProblem problems = 6;
+  repeated PublishedFleetTrigger triggers = 7;
+  FlowHealthActivity activity = 8;
+  string last_start_at = 9;
+}
+
+// Finished production executions in each of the last 24 hours, oldest first.
+message FlowHealthActivity {
+  repeated uint32 succeeded = 1;
+  repeated uint32 failed = 2;
+}
+
+enum FlowProblemKind {
+  FLOW_PROBLEM_KIND_UNSPECIFIED = 0;
+  // The latest finished execution failed.
+  FLOW_PROBLEM_KIND_EXECUTIONS_FAILING = 1;
+  // Executions failed, but the latest one succeeded.
+  FLOW_PROBLEM_KIND_EXECUTIONS_RECOVERED = 2;
+  FLOW_PROBLEM_KIND_TRIGGER = 3;
+  FLOW_PROBLEM_KIND_DEPENDENCY = 4;
+}
+
+message FlowProblem {
+  FlowProblemKind kind = 1;
+  bool warning = 2;
+  string node_id = 3;
+  string node_name = 4;
+  string node_type = 5;
+  PublishedTriggerStatus trigger_status = 6;
+  PublishedDependencyRelation relation = 7;
+  PublishedDependencyStatus dependency_status = 8;
+  string target_id = 9;
+  string target_name = 10;
+  string run_id = 11;
+  // Version of the failed execution.
+  int64 version = 12;
+  string message = 13;
+  // When the execution was created, or when the trigger last worked.
+  string at = 14;
+  // Failures in a row, at most 20.
+  uint32 failures = 15;
 }
 
 message PublishedFleetModel {
@@ -353,6 +434,83 @@ message TriggerRegistration {
   EventPollHealth poll_health = 5;
   WebhookDeliveryHealth delivery_health = 6;
   EventStreamHealth stream_health = 7;
+  // Only for webhook addresses that currently accept requests.
+  WebhookEndpoint webhook = 8;
+}
+
+message ListWebhookEndpointsRequest {
+  string cursor = 1;
+  // Defaults to 50, at most 100.
+  uint32 limit = 2;
+  // Matches the path and the flow name.
+  string search = 3;
+  WebhookProtection protection = 4;
+  string flow_id = 5;
+}
+
+message ListWebhookEndpointsResponse {
+  repeated WebhookEndpoint endpoints = 1;
+  string next_cursor = 2;
+  // All open endpoints of the tenant, independent of the filters.
+  uint32 open_count = 3;
+}
+
+message WebhookEndpoint {
+  string flow_id = 1;
+  string flow_name = 2;
+  // Empty for the legacy route, which starts the flow without a node.
+  string node_id = 3;
+  string node_name = 4;
+  WebhookSource source = 5;
+  // Absolute if the installation has a public base URL, otherwise a path.
+  string url = 6;
+  repeated string methods = 7;
+  WebhookProtection protection = 8;
+  WebhookAuthentication authentication = 9;
+  WebhookProtectionReason reason = 10;
+  bool secret_manager = 11;
+  // 0 if unlimited.
+  uint32 requests_per_minute = 12;
+  // Only with credentials:read.
+  string credential_id = 13;
+  string credential_name = 14;
+}
+
+enum WebhookSource {
+  WEBHOOK_SOURCE_UNSPECIFIED = 0;
+  WEBHOOK_SOURCE_WEBHOOK = 1;
+  WEBHOOK_SOURCE_GITHUB_ISSUES = 2;
+  WEBHOOK_SOURCE_LEGACY = 3;
+}
+
+enum WebhookProtection {
+  WEBHOOK_PROTECTION_UNSPECIFIED = 0;
+  // Anyone who knows the address can start the flow.
+  WEBHOOK_PROTECTION_OPEN = 1;
+  WEBHOOK_PROTECTION_PROTECTED = 2;
+  // A secret is required, but no request can currently pass.
+  WEBHOOK_PROTECTION_UNAVAILABLE = 3;
+}
+
+enum WebhookAuthentication {
+  // The stored setting or credential cannot be read.
+  WEBHOOK_AUTHENTICATION_UNSPECIFIED = 0;
+  WEBHOOK_AUTHENTICATION_NONE = 1;
+  WEBHOOK_AUTHENTICATION_BEARER = 2;
+  WEBHOOK_AUTHENTICATION_BASIC = 3;
+  WEBHOOK_AUTHENTICATION_HEADER = 4;
+  WEBHOOK_AUTHENTICATION_GITHUB_SIGNATURE = 5;
+  WEBHOOK_AUTHENTICATION_LEGACY = 6;
+}
+
+enum WebhookProtectionReason {
+  WEBHOOK_PROTECTION_REASON_UNSPECIFIED = 0;
+  WEBHOOK_PROTECTION_REASON_CREDENTIAL_MISSING = 1;
+  WEBHOOK_PROTECTION_REASON_CREDENTIAL_UNUSABLE = 2;
+  WEBHOOK_PROTECTION_REASON_SIGNING_KEY_MISSING = 3;
+  WEBHOOK_PROTECTION_REASON_INVALID_CONFIGURATION = 4;
+  // The next request can still trigger a successful check.
+  WEBHOOK_PROTECTION_REASON_SECRET_CHECK_FAILED = 5;
 }
 
 message EventStreamHealth {

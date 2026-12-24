@@ -132,6 +132,7 @@ test('guide contents follow the signed-in menu while standalone articles preserv
       const contents = dialog.getByRole('navigation', { name: 'User Guide topics' })
       const primary = ['Flows', 'Flow editor', 'Flow archive']
       if (role !== 'viewer') primary.push('Flow health')
+      primary.push('Webhooks')
       primary.push('Library')
       if (role === 'editor' || role === 'admin') primary.push('Package draft')
       if (role !== 'viewer') primary.push('Executions', 'Approvals', 'Chat')
@@ -145,9 +146,11 @@ test('guide contents follow the signed-in menu while standalone articles preserv
       ])
       await signedIn.goto('/admin/settings/workers')
       await expect(signedIn).toHaveURL(/\/flows$/)
-      const healthLink = signedIn.getByRole('link', { name: 'Flow health', exact: true })
+      const healthLink = signedIn.getByRole('link', { name: 'Overview', exact: true })
       if (role === 'viewer') {
-        await expect(healthLink).toHaveCount(0)
+        await healthLink.click()
+        await expect(signedIn).toHaveURL(/\/flows\/webhooks$/)
+        await expect(signedIn.getByRole('navigation', { name: 'Flow overview' }).getByRole('link')).toHaveText([/^Webhooks/])
         for (const path of ['/flows/health', '/published-fleet']) {
           await signedIn.goto(path)
           await expect(signedIn).toHaveURL(/\/flows$/)

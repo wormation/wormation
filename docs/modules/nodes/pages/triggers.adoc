@@ -76,6 +76,22 @@ Use *Listen for test event* to test an unsaved draft. The test URL expires after
 Legacy callers can still use `POST /hooks/\{flow_id}` with the original JSON input shape.
 Call the authenticated `FlowService.RotateLegacyWebhookSecret` RPC to issue a per-flow bearer secret. Deploy the new `Authorization: Bearer …` header on callers using this endpoint.
 
+[#webhook-overview]
+=== Find live webhooks and check their protection
+
+Open *Flows → Overview → Webhooks* to list every URL that starts a published, active flow in the tenant:
+
+Open:: Anyone who knows the URL can start the flow.
+Protected:: Callers need the Bearer, Basic or Header secret, a GitHub signature, or the legacy bearer secret.
+Unavailable:: Authentication is required, but no request can pass. The credential is missing or unusable, or this server has no GitHub signing key for the path.
+
+The list shows the published settings, so a changed draft has no effect until you publish it.
+It covers Webhook nodes, GitHub Issues triggers and `/hooks/\{flow_id}` for flows with a legacy secret. An API token with `runs:execute` can use `/hooks/\{flow_id}` for any active flow.
+Plugin callbacks, test URLs and MCP workflow endpoints are not listed.
+
+API clients call `FlowService.ListWebhookEndpoints`; agents use the `list_webhook_endpoints` MCP tool. Both need `flows:read` and return credential names only with `credentials:read`.
+URLs are absolute if `WORMATION_PUBLIC_BASE_URL` is set. Otherwise they are paths on the server.
+
 == Conversation Trigger
 
 . Add one enabled *Conversation Trigger* to a standalone flow and connect it to one enabled *Reply to Conversation* node. The trigger emits one item containing `message` and `conversationId`.

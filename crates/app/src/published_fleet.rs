@@ -17,6 +17,8 @@ use crate::{Error, Result};
 
 const MAX_PAGE: u32 = 12;
 const DETAIL_PAGE: usize = 20;
+/// A schedule this late has been missed, not just delayed by a busy server.
+const SCHEDULE_GRACE: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
 
 #[derive(Default)]
 pub struct Query {
@@ -67,6 +69,7 @@ pub enum Fact {
 #[derive(Serialize)]
 pub struct Trigger {
     pub node_id: String,
+    pub node_name: String,
     pub node_type: String,
     pub status: TriggerStatus,
     pub last_attempt_at: Option<DateTime<Utc>>,
@@ -90,7 +93,7 @@ pub enum TriggerStatus {
 }
 
 impl TriggerStatus {
-    fn issue(self) -> bool {
+    pub(crate) fn issue(self) -> bool {
         matches!(
             self,
             Self::Unregistered | Self::Overdue | Self::Failed | Self::Disconnected
@@ -130,7 +133,7 @@ pub enum DependencyStatus {
 }
 
 impl DependencyStatus {
-    fn issue(self, relation: Relation) -> bool {
+    pub(crate) fn issue(self, relation: Relation) -> bool {
         match self {
             Self::Ready => false,
             Self::Inactive => relation == Relation::ErrorFlow,
@@ -188,12 +191,29 @@ pub async fn list(pool: &PgPool, tenant: Uuid, query: Query) -> Result<Page> {
     } else {
         None
     };
-    if rows.is_empty() {
-        return Ok(Page {
-            flows: Vec::new(),
-            next_after,
-        });
-    }
+    let flows = inspect(&mut tx, tenant, rows)
+        .await?
+        .into_iter()
+        .map(|row| entry(row, query.detail_offset))
+        .collect();
+    tx.commit().await.map_err(wormation_db::DbError::from)?;
+    Ok(Page { flows, next_after })
+}
+
+/// A published flow with everything the inventory knows about it, issues first.
+pub(crate) struct Inspected {
+    pub row: store::Published,
+    pub facts: Vec<Fact>,
+    trigger_issues: u32,
+    dependency_issues: u32,
+}
+
+/// Health and inventory share these rules, so both report the same state.
+pub(crate) async fn inspect(
+    tx: &mut sqlx::PgConnection,
+    tenant: Uuid,
+    rows: Vec<store::Published>,
+) -> Result<Vec<Inspected>> {
     let flow_ids: Vec<_> = rows.iter().map(|row| row.id).collect();
     let mut prepared = Vec::with_capacity(rows.len());
     let mut package_entries = BTreeMap::new();
@@ -250,7 +270,6 @@ pub async fn list(pool: &PgPool, tenant: Uuid, query: Query) -> Result<Page> {
         .collect();
     let registrations = triggers::list_for_flows(&mut *tx, tenant, &flow_ids).await?;
     let callbacks = triggers::callback_ingress::kinds(&mut *tx, tenant).await?;
-    tx.commit().await.map_err(wormation_db::DbError::from)?;
     let mut by_flow = BTreeMap::<_, BTreeMap<_, _>>::new();
     for row in registrations {
         by_flow
@@ -258,24 +277,16 @@ pub async fn list(pool: &PgPool, tenant: Uuid, query: Query) -> Result<Page> {
             .or_default()
             .insert(row.node_id.clone(), row);
     }
-    let flows = prepared
+    Ok(prepared
         .into_iter()
         .map(|(row, links)| {
             let registrations = by_flow.remove(&row.id).unwrap_or_default();
-            entry(
-                row,
-                links,
-                &targets,
-                &registrations,
-                &callbacks,
-                query.detail_offset,
-            )
+            facts(row, links, &targets, &registrations, &callbacks)
         })
-        .collect();
-    Ok(Page { flows, next_after })
+        .collect())
 }
 
-fn label(value: &str) -> String {
+pub(crate) fn label(value: &str) -> String {
     value.chars().take(200).collect()
 }
 
@@ -378,7 +389,12 @@ fn trigger_status(
         };
     }
     if !row.is_poll {
-        return Ready;
+        let late = |at| Utc::now() - at > SCHEDULE_GRACE;
+        return if row.next_fire_at.is_some_and(late) {
+            Overdue
+        } else {
+            Ready
+        };
     }
     match (
         row.poll.outcome,
@@ -394,14 +410,13 @@ fn trigger_status(
     }
 }
 
-fn entry(
+fn facts(
     row: store::Published,
     links: Vec<Dependency>,
     targets: &BTreeMap<Uuid, store::Target>,
     registrations: &BTreeMap<String, SavedTrigger>,
     callbacks: &BTreeSet<String>,
-    offset: u32,
-) -> Entry {
+) -> Inspected {
     let mut facts = Vec::new();
     let mut models = Vec::new();
     let mut types = BTreeMap::<_, u32>::new();
@@ -436,6 +451,7 @@ fn entry(
             trigger_issues += u32::from(status.issue());
             facts.push(Fact::Trigger(Trigger {
                 node_id: label(&node.id),
+                node_name: label(&node.name),
                 node_type: label(kind),
                 status,
                 last_attempt_at: registration.and_then(|row| {
@@ -517,6 +533,21 @@ fn entry(
             integration: kind.starts_with("integration."),
         })
     }));
+    Inspected {
+        row,
+        facts,
+        trigger_issues,
+        dependency_issues,
+    }
+}
+
+fn entry(inspected: Inspected, offset: u32) -> Entry {
+    let Inspected {
+        row,
+        facts,
+        trigger_issues,
+        dependency_issues,
+    } = inspected;
     let next_detail_offset = (facts.len() > offset as usize + DETAIL_PAGE)
         .then_some(offset.saturating_add(DETAIL_PAGE as u32));
     Entry {

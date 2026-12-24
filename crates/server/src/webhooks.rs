@@ -12,9 +12,11 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::sync::{Semaphore, broadcast};
-use wormation_credentials::{Address, descriptor};
+use wormation_credentials::Address;
 use wormation_db::{
-    DbError, Uuid, credential_jobs, credentials, runs, trigger_samples, triggers, webhook_verifiers,
+    DbError, Uuid, credential_jobs,
+    credentials::{self, InboundScheme, InboundSecret},
+    runs, trigger_samples, triggers, webhook_verifiers,
 };
 use wormation_triggers::{ResponseMode, Webhook, WebhookResponse};
 use zeroize::Zeroizing;
@@ -302,26 +304,22 @@ async fn authenticate(
         .await
         .map_err(internal)?
         .ok_or(StatusCode::UNAUTHORIZED)?;
-    let kind = inbound.kind;
-    let (secret_header, secret) = match kind.as_str() {
-        "webhookBearer" => (
+    let (scheme, expected) = inbound.requirement().ok_or(StatusCode::UNAUTHORIZED)?;
+    let (secret_header, secret) = match scheme {
+        InboundScheme::Bearer => (
             None,
             credential_header(headers, "Bearer").map(str::to_owned),
         ),
-        "webhookHeader" => {
-            let name = inbound
-                .public_meta
-                .0
-                .get("header")
-                .and_then(|value| HeaderName::from_bytes(value.as_bytes()).ok())
-                .ok_or(StatusCode::UNAUTHORIZED)?;
+        InboundScheme::Header { name } => {
+            let name =
+                HeaderName::from_bytes(name.as_bytes()).map_err(|_| StatusCode::UNAUTHORIZED)?;
             let value = headers
                 .get(&name)
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_owned);
             (Some(name), value)
         }
-        "webhookBasic" => {
+        InboundScheme::Basic { username } => {
             let encoded = credential_header(headers, "Basic").ok_or(StatusCode::UNAUTHORIZED)?;
             let decoded = Zeroizing::new(
                 STANDARD
@@ -330,46 +328,40 @@ async fn authenticate(
             );
             let plain = std::str::from_utf8(&decoded).map_err(|_| StatusCode::UNAUTHORIZED)?;
             let (user, secret) = plain.split_once(':').ok_or(StatusCode::UNAUTHORIZED)?;
-            if inbound
-                .public_meta
-                .0
-                .get("username")
-                .is_none_or(|expected| expected != user)
-            {
+            if username != user {
                 return Err(StatusCode::UNAUTHORIZED);
             }
             (None, Some(secret.to_owned()))
         }
-        _ => return Err(StatusCode::UNAUTHORIZED),
     };
     let secret = Zeroizing::new(
         secret
             .filter(|value| value.len() <= 16_384)
             .ok_or(StatusCode::UNAUTHORIZED)?,
     );
-    let field = descriptor::by_id(&kind)
-        .and_then(|kind| kind.inbound_secret())
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    if let Some(reference) = inbound.managed_fields.0.get(field).copied() {
-        let hash = fresh_managed_hash(state, tenant, credential, field, reference).await?;
-        if verify_secret(state, &hash, &secret).await? {
-            return Ok(secret_header);
+    let (field, reference) = match expected {
+        InboundSecret::Local { verifier } => {
+            return if verify_secret(state, verifier, &secret).await? {
+                Ok(secret_header)
+            } else {
+                Err(StatusCode::UNAUTHORIZED)
+            };
         }
-        // One coalesced refresh per freshness window lets a rotated value take
-        // effect without allowing provider reads on every failed request.
-        if !webhook_verifiers::claim_mismatch_refresh(&state.pool, tenant, credential, reference)
-            .await
-            .map_err(internal)?
-        {
-            return Err(StatusCode::UNAUTHORIZED);
-        }
-        let hash = refresh_and_wait(state, tenant, credential, field, reference).await?;
-        if verify_secret(state, &hash, &secret).await? {
-            return Ok(secret_header);
-        }
+        InboundSecret::Managed { field, reference } => (field, reference),
+    };
+    let hash = fresh_managed_hash(state, tenant, credential, field, reference).await?;
+    if verify_secret(state, &hash, &secret).await? {
+        return Ok(secret_header);
+    }
+    // One coalesced refresh per freshness window lets a rotated value take
+    // effect without allowing provider reads on every failed request.
+    if !webhook_verifiers::claim_mismatch_refresh(&state.pool, tenant, credential, reference)
+        .await
+        .map_err(internal)?
+    {
         return Err(StatusCode::UNAUTHORIZED);
     }
-    let hash = inbound.verifier.ok_or(StatusCode::UNAUTHORIZED)?;
+    let hash = refresh_and_wait(state, tenant, credential, field, reference).await?;
     if verify_secret(state, &hash, &secret).await? {
         Ok(secret_header)
     } else {
@@ -572,7 +564,7 @@ fn output(response: WebhookResponse) -> Result<Response, StatusCode> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use axum::{Router, routing::any};
@@ -585,7 +577,7 @@ mod tests {
     use super::*;
     use crate::AppState;
 
-    fn state(pool: &wormation_db::PgPool) -> AppState {
+    pub(crate) fn state(pool: &wormation_db::PgPool) -> AppState {
         AppState {
             pool: pool.clone(),
             registry: Default::default(),
@@ -604,7 +596,7 @@ mod tests {
         }
     }
 
-    async fn managed_webhook_flow(pool: &wormation_db::PgPool) -> (Uuid, Uuid) {
+    pub(crate) async fn managed_webhook_flow(pool: &wormation_db::PgPool) -> (Uuid, Uuid) {
         let tenant = DEFAULT_TENANT_ID;
         let user = users::create(
             pool,

@@ -10,7 +10,7 @@ pub fn page(page: fleet::Page) -> pb::ListPublishedFleetResponse {
     }
 }
 
-fn timestamp(time: Option<DateTime<Utc>>) -> String {
+pub fn timestamp(time: Option<DateTime<Utc>>) -> String {
     time.map(|value| value.to_rfc3339()).unwrap_or_default()
 }
 
@@ -38,57 +38,14 @@ fn entry(row: fleet::Entry) -> pb::PublishedFleetEntry {
 fn fact(fact: fleet::Fact) -> pb::PublishedFleetFact {
     use pb::published_fleet_fact::Detail;
     let detail = match fact {
-        fleet::Fact::Trigger(row) => {
-            use fleet::TriggerStatus::*;
-            use pb::PublishedTriggerStatus as Status;
-            let status = match row.status {
-                Ready => Status::Ready,
-                OnDemand => Status::OnDemand,
-                Inactive => Status::Inactive,
-                Unregistered => Status::Unregistered,
-                AwaitingPoll => Status::AwaitingPoll,
-                Polling => Status::Polling,
-                Overdue => Status::Overdue,
-                Failed => Status::Failed,
-                Connecting => Status::Connecting,
-                Disconnected => Status::Disconnected,
-            };
-            Detail::Trigger(pb::PublishedFleetTrigger {
-                node_id: row.node_id,
-                node_type: row.node_type,
-                status: status.into(),
-                last_attempt_at: timestamp(row.last_attempt_at),
-                last_success_at: timestamp(row.last_success_at),
-                next_at: timestamp(row.next_at),
-            })
-        }
-        fleet::Fact::Dependency(row) => {
-            use fleet::DependencyStatus::*;
-            use pb::PublishedDependencyStatus as Status;
-            let status = match row.status {
-                Ready => Status::Ready,
-                Dynamic => Status::Dynamic,
-                Invalid => Status::Invalid,
-                Missing => Status::Missing,
-                Unpublished => Status::Unpublished,
-                Inactive => Status::Inactive,
-                MissingTrigger => Status::MissingTrigger,
-                Archived => Status::Archived,
-            };
-            let relation = match row.relation {
-                fleet::Relation::ExecuteFlow => pb::PublishedDependencyRelation::ExecuteFlow,
-                fleet::Relation::AgentTool => pb::PublishedDependencyRelation::AgentTool,
-                fleet::Relation::ErrorFlow => pb::PublishedDependencyRelation::ErrorFlow,
-                fleet::Relation::PackageEntry => pb::PublishedDependencyRelation::PackageEntry,
-            };
-            Detail::Dependency(pb::PublishedFleetDependency {
-                relation: relation.into(),
-                node_id: row.node_id.unwrap_or_default(),
-                target_id: row.target_id.map(|id| id.to_string()).unwrap_or_default(),
-                target_name: row.target_name.unwrap_or_default(),
-                status: status.into(),
-            })
-        }
+        fleet::Fact::Trigger(row) => Detail::Trigger(trigger(row)),
+        fleet::Fact::Dependency(row) => Detail::Dependency(pb::PublishedFleetDependency {
+            relation: relation(row.relation).into(),
+            node_id: row.node_id.unwrap_or_default(),
+            target_id: row.target_id.map(|id| id.to_string()).unwrap_or_default(),
+            target_name: row.target_name.unwrap_or_default(),
+            status: dependency_status(row.status).into(),
+        }),
         fleet::Fact::Model(row) => Detail::Model(pb::PublishedFleetModel {
             node_id: row.node_id,
             node_type: row.node_type,
@@ -102,5 +59,58 @@ fn fact(fact: fleet::Fact) -> pb::PublishedFleetFact {
     };
     pb::PublishedFleetFact {
         detail: Some(detail),
+    }
+}
+
+pub fn trigger(row: fleet::Trigger) -> pb::PublishedFleetTrigger {
+    pb::PublishedFleetTrigger {
+        node_id: row.node_id,
+        node_name: row.node_name,
+        node_type: row.node_type,
+        status: trigger_status(row.status).into(),
+        last_attempt_at: timestamp(row.last_attempt_at),
+        last_success_at: timestamp(row.last_success_at),
+        next_at: timestamp(row.next_at),
+    }
+}
+
+pub fn trigger_status(status: fleet::TriggerStatus) -> pb::PublishedTriggerStatus {
+    use fleet::TriggerStatus::*;
+    use pb::PublishedTriggerStatus as Status;
+    match status {
+        Ready => Status::Ready,
+        OnDemand => Status::OnDemand,
+        Inactive => Status::Inactive,
+        Unregistered => Status::Unregistered,
+        AwaitingPoll => Status::AwaitingPoll,
+        Polling => Status::Polling,
+        Overdue => Status::Overdue,
+        Failed => Status::Failed,
+        Connecting => Status::Connecting,
+        Disconnected => Status::Disconnected,
+    }
+}
+
+pub fn dependency_status(status: fleet::DependencyStatus) -> pb::PublishedDependencyStatus {
+    use fleet::DependencyStatus::*;
+    use pb::PublishedDependencyStatus as Status;
+    match status {
+        Ready => Status::Ready,
+        Dynamic => Status::Dynamic,
+        Invalid => Status::Invalid,
+        Missing => Status::Missing,
+        Unpublished => Status::Unpublished,
+        Inactive => Status::Inactive,
+        MissingTrigger => Status::MissingTrigger,
+        Archived => Status::Archived,
+    }
+}
+
+pub fn relation(relation: fleet::Relation) -> pb::PublishedDependencyRelation {
+    match relation {
+        fleet::Relation::ExecuteFlow => pb::PublishedDependencyRelation::ExecuteFlow,
+        fleet::Relation::AgentTool => pb::PublishedDependencyRelation::AgentTool,
+        fleet::Relation::ErrorFlow => pb::PublishedDependencyRelation::ErrorFlow,
+        fleet::Relation::PackageEntry => pb::PublishedDependencyRelation::PackageEntry,
     }
 }

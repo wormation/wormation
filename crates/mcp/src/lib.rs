@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use axum::{
     Router,
@@ -36,7 +39,16 @@ pub(crate) struct Mcp {
     plugins: wormation_plugin_host::tenant::Catalog,
     events: RunEvents,
     editor_trace_detail: bool,
+    webhooks: Arc<WebhookContext>,
     tool_router: ToolRouter<Self>,
+}
+
+/// Server settings that the webhook list depends on. Never holds a signing key.
+#[derive(Default)]
+pub struct WebhookContext {
+    pub public_url: Option<url::Url>,
+    /// GitHub webhook paths with a signing key, by tenant.
+    pub signed_paths: HashMap<Uuid, HashSet<String>>,
 }
 
 pub fn router(
@@ -45,7 +57,15 @@ pub fn router(
     events: RunEvents,
     allowed_hosts: Vec<String>,
 ) -> Router {
-    router_with_resource(pool, registry, events, allowed_hosts, None, false)
+    router_with_resource(
+        pool,
+        registry,
+        events,
+        allowed_hosts,
+        None,
+        false,
+        WebhookContext::default(),
+    )
 }
 
 pub fn router_with_resource(
@@ -55,8 +75,15 @@ pub fn router_with_resource(
     allowed_hosts: Vec<String>,
     resource: Option<url::Url>,
     editor_trace_detail: bool,
+    webhooks: WebhookContext,
 ) -> Router {
-    let mcp = Mcp::new(pool.clone(), registry, events, editor_trace_detail);
+    let mcp = Mcp::new(
+        pool.clone(),
+        registry,
+        events,
+        editor_trace_detail,
+        webhooks,
+    );
     let mut config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
         .with_json_response(true)

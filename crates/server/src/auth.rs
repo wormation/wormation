@@ -173,6 +173,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.FlowService/ReviewPluginUpgrade"
         | "/wormation.v1.FlowService/WatchFlow"
         | "/wormation.v1.FlowService/GetFlowTriggers"
+        | "/wormation.v1.FlowService/ListWebhookEndpoints"
         | "/wormation.v1.FlowService/PreviewFlowPurge"
         | "/wormation.v1.FlowService/ListNodeTypes"
         | "/wormation.v1.FlowService/InspectNodePorts"
@@ -191,7 +192,8 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         "/wormation.v1.FlowService/ListNativeReferences" => {
             scoped(Scope::FlowsRead) && scoped(Scope::FlowsWrite) && scoped(Scope::RunsRead)
         }
-        "/wormation.v1.FlowService/ListPublishedFleet" => {
+        "/wormation.v1.FlowService/ListPublishedFleet"
+        | "/wormation.v1.FlowService/ListFlowHealth" => {
             scoped(Scope::FlowsRead) && scoped(Scope::RunsRead)
         }
         "/wormation.v1.FlowService/CreateFlow"

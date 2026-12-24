@@ -7,8 +7,9 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use wormation_app::{
-    credential_inventory, database_catalog, environments, flow_directory, flows, internal_tables,
-    mcp_workflows, packages, plugin_upgrade, run_trace, runs, search, trigger_samples,
+    credential_inventory, database_catalog, environments, flow_directory, flow_health, flows,
+    internal_tables, mcp_workflows, packages, plugin_upgrade, run_trace, runs, search,
+    trigger_samples, webhook_endpoints,
 };
 use wormation_auth::Scope;
 use wormation_db::{
@@ -857,6 +858,30 @@ struct ListPublishedFleet {
     limit: Option<u32>,
     flow_id: Option<String>,
     detail_offset: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ListFlowHealth {
+    /// Matches the flow name.
+    search: Option<String>,
+    /// All states if omitted. Use failing and warning to find problems.
+    states: Option<Vec<flow_health::State>>,
+    /// next_offset of the previous page.
+    offset: Option<u32>,
+    /// Defaults to 10, at most 25.
+    limit: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ListWebhookEndpoints {
+    /// next_cursor of the previous page.
+    cursor: Option<String>,
+    /// Defaults to 25, at most 50.
+    limit: Option<u32>,
+    /// Matches the path and the flow name.
+    search: Option<String>,
+    protection: Option<webhook_endpoints::Protection>,
+    flow_id: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -3221,6 +3246,64 @@ impl Mcp {
     }
 
     #[tool(
+        description = "Find published flows that need attention and why: failing executions, broken triggers and missing dependencies, most urgent first. counts and activity cover the whole tenant. activity holds finished production executions per hour, oldest first.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_flow_health(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<ListFlowHealth>,
+    ) -> Tool {
+        let tenant_id = tenant(&parts, Scope::FlowsRead)?;
+        tenant(&parts, Scope::RunsRead)?;
+        let page = flow_health::list(
+            &self.pool,
+            tenant_id,
+            flow_health::Query {
+                search: input.search.unwrap_or_default(),
+                states: input.states.unwrap_or_default(),
+                offset: input.offset.unwrap_or_default(),
+                limit: Some(input.limit.unwrap_or(10).min(25)),
+            },
+        )
+        .await
+        .map_err(app_error)?;
+        output(json!(page))
+    }
+
+    #[tool(
+        description = "List live webhook URLs of published, active flows and whether each is open, protected or unavailable. open_count covers the whole tenant. A url without a host is relative to this server. Credential names need credentials:read.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_webhook_endpoints(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<ListWebhookEndpoints>,
+    ) -> Tool {
+        let tenant_id = tenant(&parts, Scope::FlowsRead)?;
+        let signed = self.webhooks.signed_paths.get(&tenant_id);
+        let page = webhook_endpoints::list(
+            &self.pool,
+            tenant_id,
+            webhook_endpoints::Access {
+                public_url: self.webhooks.public_url.as_ref(),
+                signing_key: &|path| signed.is_some_and(|paths| paths.contains(path)),
+                credentials: tenant(&parts, Scope::CredentialsRead).is_ok(),
+            },
+            webhook_endpoints::Query {
+                cursor: input.cursor,
+                limit: Some(input.limit.unwrap_or(25).min(50)),
+                search: input.search.unwrap_or_default(),
+                protection: input.protection,
+                flow: input.flow_id.as_deref().map(id).transpose()?,
+            },
+        )
+        .await
+        .map_err(app_error)?;
+        output(json!(page))
+    }
+
+    #[tool(
         description = "Archive a standalone workflow. Stops new runs and keeps its history.",
         annotations(
             destructive_hint = false,
@@ -5044,6 +5127,7 @@ impl Mcp {
         registry: wormation_nodes::Registry,
         events: wormation_app::events::RunEvents,
         editor_trace_detail: bool,
+        webhooks: crate::WebhookContext,
     ) -> Self {
         Self {
             pool,
@@ -5051,6 +5135,7 @@ impl Mcp {
             plugins: wormation_plugin_host::tenant::Catalog::default(),
             events,
             editor_trace_detail,
+            webhooks: webhooks.into(),
             tool_router: Self::tool_router(),
         }
     }

@@ -4346,6 +4346,7 @@ async function copyLocal() {
           :saved-snapshot="savedSnapshot"
           :active="enabled"
           :published-version="publishedVersion"
+          :config="selected.data.config"
           :build-draft="draft"
           @run="openRun($event, 'test')"
         />

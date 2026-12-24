@@ -933,6 +933,10 @@ async fn serve_with_registry(
             .collect(),
         state.public_url.as_ref().and_then(mcp_oauth::resource),
         state.editor_trace_detail,
+        wormation_mcp::WebhookContext {
+            public_url: state.public_url.clone(),
+            signed_paths: state.github_signing_keys.paths(),
+        },
     );
     let authoring = grpc.merge(mcp).layer(middleware::from_fn_with_state(
         Arc::new((state.pool.clone(), state.registry.clone())),

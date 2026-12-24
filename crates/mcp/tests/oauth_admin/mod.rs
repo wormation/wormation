@@ -54,6 +54,7 @@ async fn admin_grant_obeys_live_policy(pool: PgPool) {
         vec![],
         Some(resource.parse().unwrap()),
         false,
+        Default::default(),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/mcp", listener.local_addr().unwrap());

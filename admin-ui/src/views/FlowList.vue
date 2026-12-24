@@ -751,12 +751,11 @@ registerQuickActions('Flow list actions', [
           </RouterLink>
         </Button>
         <Button
-          v-if="auth.operator"
           variant="outline"
           as-child
         >
-          <RouterLink :to="{ name: 'flow-health' }">
-            <Activity /> Flow health
+          <RouterLink :to="{ name: 'flow-overview' }">
+            <Activity /> Overview
           </RouterLink>
         </Button>
         <SegmentedControl

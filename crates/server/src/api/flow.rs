@@ -149,6 +149,16 @@ impl FlowService for FlowApi {
         Ok(Response::new(super::published_fleet::page(page)))
     }
 
+    async fn list_flow_health(
+        &self,
+        req: Request<pb::ListFlowHealthRequest>,
+    ) -> Result<Response<pb::ListFlowHealthResponse>, Status> {
+        let tenant = auth::tenant(&req)?;
+        super::flow_health::list(&self.state.pool, tenant, req.into_inner())
+            .await
+            .map(Response::new)
+    }
+
     async fn list_flows(
         &self,
         req: Request<pb::ListFlowsRequest>,
@@ -1266,6 +1276,16 @@ impl FlowService for FlowApi {
         }))
     }
 
+    async fn list_webhook_endpoints(
+        &self,
+        req: Request<pb::ListWebhookEndpointsRequest>,
+    ) -> Result<Response<pb::ListWebhookEndpointsResponse>, Status> {
+        let principal = auth::principal(&req)?.clone();
+        super::webhook_endpoints::list(&self.state, &principal, req.into_inner())
+            .await
+            .map(Response::new)
+    }
+
     async fn get_flow_triggers(
         &self,
         req: Request<pb::GetFlowTriggersRequest>,
@@ -1280,10 +1300,16 @@ impl FlowService for FlowApi {
             .await
             .map_err(db_err)?
             .ok_or_else(|| Status::not_found("tenant not found"))?;
+        let mut webhooks =
+            super::webhook_endpoints::for_flow(&self.state, auth::principal(&req)?, flow).await?;
         let registrations = status
             .registrations
             .into_iter()
             .map(|r| pb::TriggerRegistration {
+                webhook: webhooks
+                    .iter()
+                    .position(|endpoint| endpoint.node_id == r.node_id)
+                    .map(|index| webhooks.swap_remove(index)),
                 node_id: r.node_id,
                 path: if matches!(
                     r.kind.as_str(),

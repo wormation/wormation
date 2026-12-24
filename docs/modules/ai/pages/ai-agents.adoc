@@ -397,6 +397,8 @@ artifact and grants again. Neither tool is available to delegated OAuth clients.
 * *Trace:* `list_run_trace` shows attempts, phases and waits. See
   xref:development:editor-tools.adoc[Find slow parts of an execution].
   `get_event_trigger_health` reports activation and polling status with `flows:read`.
+  `list_flow_health` finds published flows that need attention and why, with `flows:read` and `runs:read`.
+  `list_webhook_endpoints` lists live webhook URLs and their protection with `flows:read`.
 * *Stop or retry:* `cancel_run` requests cancellation. Confirm with `get_run`.
   `retry_run` starts a new execution. Use `from: "start"` or
   `from: "failed_node"` to reuse checkpoints. The original definition is

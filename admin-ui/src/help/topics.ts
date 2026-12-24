@@ -42,6 +42,7 @@ export const topics = {
   flows: { title: 'Flows', slug: 'flows', load: () => import('./articles/flows') },
   'flow-archive': { title: 'Flow archive', slug: 'flows/archive', load: () => import('./articles/flow-archive') },
   'flow-health': { title: 'Flow health', slug: 'flows/health', load: () => import('./articles/flow-health') },
+  'flow-webhooks': { title: 'Webhooks', slug: 'flows/webhooks', load: () => import('./articles/flow-webhooks') },
   flow: { title: 'Flow editor', slug: 'flows/editor', load: () => import('./articles/flow') },
   library: { title: 'Library', slug: 'library', load: () => import('./articles/library') },
   skills: { title: 'Skills', slug: 'ai/skills', load: () => import('./articles/skills') },

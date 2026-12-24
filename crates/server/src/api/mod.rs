@@ -5,6 +5,7 @@ mod credential;
 mod dashboard;
 mod expressions;
 mod flow;
+mod flow_health;
 mod flow_package;
 mod flow_watch;
 mod plugin;
@@ -16,6 +17,7 @@ mod table;
 mod team;
 mod trigger_sample;
 mod version;
+mod webhook_endpoints;
 mod workflow_chat;
 mod workflow_endpoint;
 
