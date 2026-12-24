@@ -9,6 +9,8 @@ import { useAuthStore } from '@/stores/auth'
 import { guideHref, opensGuideInPlace, type GuideDestination } from './topics'
 import { useGuide } from './useGuide'
 
+defineProps<{ iconOnly?: boolean }>()
+
 const auth = useAuthStore()
 const route = useRoute()
 const guide = useGuide()
@@ -34,11 +36,15 @@ function open(event: MouseEvent) {
     as="a"
     :href="guideHref(destination)"
     variant="ghost"
-    size="sm"
+    :size="iconOnly ? 'icon-sm' : 'sm'"
+    :aria-label="iconOnly ? 'Help' : undefined"
+    :title="iconOnly ? 'Help' : undefined"
     aria-haspopup="dialog"
     @click="open"
   >
     <CircleHelp aria-hidden="true" />
-    Help
+    <template v-if="!iconOnly">
+      Help
+    </template>
   </Button>
 </template>

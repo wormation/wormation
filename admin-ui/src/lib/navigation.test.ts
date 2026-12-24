@@ -6,11 +6,15 @@ import { UserSchema } from '@/gen/wormation/v1/auth_pb'
 import { router } from '@/router'
 import { useAuthStore } from '@/stores/auth'
 
-import { adminSettingsPath, adminSettingsSections, navigation, visibleAdminSettings } from './navigation'
+import { adminSettingsPath, adminSettingsSections, navigation, primaryNavigation, visibleAdminSettings } from './navigation'
 
-const viewerLinks = ['/flows', '/library', '/tables', '/dashboards']
-const operatorLinks = [...viewerLinks, '/chat', '/executions', '/approvals']
-const editorLinks = [...operatorLinks, '/ai', '/credentials', '/environments']
+const build = ['/flows', '/library']
+const run = ['/executions', '/approvals', '/chat']
+const data = ['/tables', '/dashboards']
+const configure = ['/ai', '/credentials', '/environments']
+const viewerLinks = [build, data]
+const operatorLinks = [build, run, data]
+const editorLinks = [build, run, data, configure]
 const tenantSections = ['team', 'tenant-profile', 'retention', 'plugins', 'environment-variables', 'git-sync', 'workflow-endpoints', 'flow-assistant', 'oauth-apps', 'secret-managers']
 const installationSections = ['authentication', 'system', 'changelog', 'workers', 'tenants', 'network-access', 'deployment-environment', 'appearance']
 
@@ -29,7 +33,8 @@ describe('role-aware navigation', () => {
     auth.user = create(UserSchema, { role, superAdmin, tenantId: 'active' })
     const visible = navigation.filter((entry) => entry.visible(auth))
 
-    expect(visible.filter((entry) => entry.group === 'primary').map((entry) => entry.to)).toEqual(primary)
+    expect(primaryNavigation(auth).map((entries) => entries.map((entry) => entry.to))).toEqual(primary)
+    expect(visible.filter((entry) => entry.group === 'primary').map((entry) => entry.to)).toEqual(primary.flat())
     expect(visible.filter((entry) => entry.group === 'account').map((entry) => entry.to))
       .toEqual(['/profile', ...(sections.length ? [adminSettingsPath] : []), '/api-tokens', '/mcp-connections', '/licenses'])
     expect(visibleAdminSettings(auth).map((section) => section.path)).toEqual(sections)

@@ -3,6 +3,7 @@ import type { GuideArticle } from '../topics'
 export default {
   intro: 'Use the header and account menu to change your working context and personal appearance.',
   sections: [
+    { title: 'Move between areas', paragraphs: ['Select an area in the header. Lines separate areas for building flows, checking runs, working with data and configuring connections. Icons appear when there is enough room. In a narrow window, select Open navigation to see the same areas and your account pages.'] },
     { title: 'Check your account', paragraphs: ['Open My profile from the account menu to check your email, active tenant and role, or copy the MCP server URL for a coding agent.'] },
     { title: 'Compare workspaces', paragraphs: ['Choose All tenants in the tenant switcher to compare logos, roles and tags. Tenants marked SSO required need a new sign-in through your organization.'] },
     {

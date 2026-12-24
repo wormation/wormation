@@ -1,4 +1,4 @@
-import { Activity, Braces, Building2, ClipboardCheck, GitBranch, History, KeyRound, LayoutDashboard, MessageSquare, Package, Palette, Plug, Server, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Table2, Terminal, Ticket, Users, Vault, Workflow, type LucideIcon } from '@lucide/vue'
+import { Activity, Bot, Braces, Building2, ClipboardCheck, GitBranch, History, KeyRound, LayoutDashboard, MessageSquare, Package, Palette, Plug, Server, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Table2, Terminal, Ticket, Users, Vault, Workflow, type LucideIcon } from '@lucide/vue'
 import { Network, Scale, ScrollText, UserRound } from '@lucide/vue'
 import type { RouteComponent } from 'vue-router'
 
@@ -6,13 +6,14 @@ import type { useAuthStore } from '@/stores/auth'
 
 type NavigationAuth = Pick<ReturnType<typeof useAuthStore>, 'operator' | 'editor' | 'administrator' | 'installationAdmin'>
 
-interface NavigationEntry {
+const primarySections = ['build', 'run', 'data', 'configure'] as const
+
+type NavigationEntry = {
   to: string
   label: string
   icon: LucideIcon
   visible: (auth: NavigationAuth) => boolean
-  group: 'primary' | 'account'
-}
+} & ({ group: 'primary', section: typeof primarySections[number] } | { group: 'account' })
 
 export const adminSettingsPath = '/admin/settings'
 
@@ -50,19 +51,26 @@ export function visibleAdminSettings(auth: NavigationAuth) {
 }
 
 export const navigation: readonly NavigationEntry[] = [
-  { to: '/flows', label: 'Flows', icon: Workflow, visible: () => true, group: 'primary' },
-  { to: '/library', label: 'Library', icon: Package, visible: () => true, group: 'primary' },
-  { to: '/tables', label: 'Tables', icon: Table2, visible: () => true, group: 'primary' },
-  { to: '/dashboards', label: 'Dashboards', icon: LayoutDashboard, visible: () => true, group: 'primary' },
-  { to: '/chat', label: 'Chat', icon: MessageSquare, visible: (auth) => auth.operator, group: 'primary' },
-  { to: '/executions', label: 'Executions', icon: History, visible: (auth) => auth.operator, group: 'primary' },
-  { to: '/approvals', label: 'Approvals', icon: ClipboardCheck, visible: (auth) => auth.operator, group: 'primary' },
-  { to: '/ai', label: 'AI', icon: Sparkles, visible: (auth) => auth.editor, group: 'primary' },
-  { to: '/credentials', label: 'Credentials', icon: KeyRound, visible: (auth) => auth.editor, group: 'primary' },
-  { to: '/environments', label: 'Environments', icon: SlidersHorizontal, visible: (auth) => auth.editor, group: 'primary' },
+  { to: '/flows', label: 'Flows', icon: Workflow, visible: () => true, group: 'primary', section: 'build' },
+  { to: '/library', label: 'Library', icon: Package, visible: () => true, group: 'primary', section: 'build' },
+  { to: '/executions', label: 'Executions', icon: History, visible: (auth) => auth.operator, group: 'primary', section: 'run' },
+  { to: '/approvals', label: 'Approvals', icon: ClipboardCheck, visible: (auth) => auth.operator, group: 'primary', section: 'run' },
+  { to: '/chat', label: 'Chat', icon: MessageSquare, visible: (auth) => auth.operator, group: 'primary', section: 'run' },
+  { to: '/tables', label: 'Tables', icon: Table2, visible: () => true, group: 'primary', section: 'data' },
+  { to: '/dashboards', label: 'Dashboards', icon: LayoutDashboard, visible: () => true, group: 'primary', section: 'data' },
+  { to: '/ai', label: 'AI', icon: Bot, visible: (auth) => auth.editor, group: 'primary', section: 'configure' },
+  { to: '/credentials', label: 'Credentials', icon: KeyRound, visible: (auth) => auth.editor, group: 'primary', section: 'configure' },
+  { to: '/environments', label: 'Environments', icon: SlidersHorizontal, visible: (auth) => auth.editor, group: 'primary', section: 'configure' },
   { to: '/profile', label: 'My profile', icon: UserRound, visible: () => true, group: 'account' },
   { to: adminSettingsPath, label: 'Admin settings', icon: Settings, visible: (auth) => visibleAdminSettings(auth).length > 0, group: 'account' },
   { to: '/api-tokens', label: 'API tokens', icon: Ticket, visible: () => true, group: 'account' },
   { to: '/mcp-connections', label: 'MCP connections', icon: Plug, visible: () => true, group: 'account' },
   { to: '/licenses', label: 'Open-source licenses', icon: Scale, visible: () => true, group: 'account' },
 ]
+
+/** Visible primary entries by section, without empty sections. */
+export function primaryNavigation(auth: NavigationAuth) {
+  return primarySections
+    .map((section) => navigation.filter((entry) => entry.group === 'primary' && entry.section === section && entry.visible(auth)))
+    .filter((entries) => entries.length)
+}

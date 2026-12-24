@@ -23,7 +23,7 @@ import { Button } from '@/components/ui/button'
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import GuideLink from '@/help/GuideLink.vue'
 import { notifyError } from '@/lib/errorNotifications'
-import { adminSettingsPath, navigation } from '@/lib/navigation'
+import { adminSettingsPath, navigation, primaryNavigation } from '@/lib/navigation'
 import { useAuthStore } from '@/stores/auth'
 import { useFlowStore } from '@/stores/flows'
 import { toast } from 'vue-sonner'
@@ -105,10 +105,9 @@ function revealLinkedDirectories() {
     document.getElementById('linked-directories')?.scrollIntoView({ block: 'nearest' })
   }
 }
-// Match Tailwind's lg breakpoint so the primary links and account controls fit on one row.
-const wide = useMediaQuery('(min-width: 64rem)')
-const visible = computed(() => navigation.filter((entry) => entry.visible(auth)))
-const primary = computed(() => visible.value.filter(({ group }) => group === 'primary'))
+// Match Tailwind's xl breakpoint so the primary labels and account controls fit on one row.
+const wide = useMediaQuery('(min-width: 80rem)')
+const primary = computed(() => primaryNavigation(auth))
 const primaryNav = useTemplateRef('primaryNav')
 const underline = ref<{ transform: string; width: string }>()
 
@@ -122,7 +121,8 @@ function positionUnderline() {
 watch([() => router.currentRoute.value.path, primary], positionUnderline, { flush: 'post' })
 useResizeObserver(primaryNav, positionUnderline)
 
-const account = computed(() => visible.value.filter(({ group }) => group === 'account'))
+const account = computed(() => navigation.filter((entry) => entry.group === 'account' && entry.visible(auth)))
+const menuGroups = computed(() => [...primary.value, account.value])
 const displayName = computed(() => auth.user?.displayName.trim() || auth.user?.email)
 const initials = computed(() => auth.user?.displayName.trim().split(/\s+/).slice(0, 2)
   .map((word) => Array.from(word)[0]).join('').toLocaleUpperCase())
@@ -199,29 +199,41 @@ async function logout() {
           aria-label="Main navigation"
           class="grid gap-1 px-3 pb-3 text-sm"
         >
-          <RouterLink
-            v-for="entry in visible"
-            :key="entry.to"
-            v-slot="{ href, navigate, isActive }"
-            :to="entry.to"
-            custom
+          <template
+            v-for="(entries, index) in menuGroups"
+            :key="index"
           >
-            <SheetClose as-child>
-              <a
-                :href="href"
-                :aria-current="isActive ? 'page' : undefined"
-                :class="isActive ? 'bg-accent font-medium text-accent-foreground' : 'text-muted-foreground'"
-                class="flex items-center gap-3 rounded-md px-3 py-2 hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring"
-                @click="navigate"
-              >
-                <component
-                  :is="entry.icon"
-                  class="size-4"
-                />
-                {{ entry.label }}
-              </a>
-            </SheetClose>
-          </RouterLink>
+            <span
+              v-if="index"
+              data-nav-separator
+              aria-hidden="true"
+              class="mx-3 my-1 h-px bg-muted-foreground/35"
+            />
+            <RouterLink
+              v-for="entry in entries"
+              :key="entry.to"
+              v-slot="{ href, navigate, isActive }"
+              :to="entry.to"
+              custom
+            >
+              <SheetClose as-child>
+                <a
+                  :href="href"
+                  :aria-current="isActive ? 'page' : undefined"
+                  :class="isActive ? 'bg-accent font-medium text-accent-foreground' : 'text-muted-foreground'"
+                  class="flex items-center gap-3 rounded-md px-3 py-2 hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                  @click="navigate"
+                >
+                  <component
+                    :is="entry.icon"
+                    class="size-4"
+                    aria-hidden="true"
+                  />
+                  {{ entry.label }}
+                </a>
+              </SheetClose>
+            </RouterLink>
+          </template>
         </nav>
       </SheetContent>
     </Sheet>
@@ -235,24 +247,43 @@ async function logout() {
 
     <nav
       ref="primaryNav"
-      class="relative hidden h-full min-w-0 flex-1 items-stretch gap-4 text-sm font-medium whitespace-nowrap lg:flex"
+      class="@container relative hidden h-full min-w-0 flex-1 items-stretch gap-3 text-sm font-medium whitespace-nowrap xl:flex"
       aria-label="Main navigation"
     >
-      <RouterLink
-        v-for="entry in primary"
-        :key="entry.to"
-        v-slot="{ href, navigate, isActive }"
-        :to="entry.to"
-        custom
+      <template
+        v-for="(entries, index) in primary"
+        :key="index"
       >
-        <a
-          :href="href"
-          :aria-current="isActive ? 'page' : undefined"
-          :class="isActive ? 'text-foreground' : 'text-muted-foreground'"
-          class="flex items-center hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-safe:transition-colors"
-          @click="navigate"
-        >{{ entry.label }}</a>
-      </RouterLink>
+        <!-- The muted text color stays visible on schemes with their own header color. -->
+        <span
+          v-if="index"
+          data-nav-separator
+          aria-hidden="true"
+          class="mx-0.5 h-4 w-px shrink-0 self-center bg-muted-foreground/35 @min-[59rem]:mx-1"
+        />
+        <RouterLink
+          v-for="entry in entries"
+          :key="entry.to"
+          v-slot="{ href, navigate, isActive }"
+          :to="entry.to"
+          custom
+        >
+          <a
+            :href="href"
+            :aria-current="isActive ? 'page' : undefined"
+            :class="isActive ? 'text-foreground' : 'text-muted-foreground'"
+            class="flex items-center gap-1.5 rounded-sm hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-safe:transition-colors"
+            @click="navigate"
+          >
+            <component
+              :is="entry.icon"
+              class="hidden size-[15px] shrink-0 @min-[59rem]:block"
+              aria-hidden="true"
+            />
+            {{ entry.label }}
+          </a>
+        </RouterLink>
+      </template>
       <span
         v-if="underline"
         aria-hidden="true"
@@ -280,13 +311,19 @@ async function logout() {
         />
         <span
           v-if="indicator.warning"
-          class="hidden sm:inline"
+          class="hidden sm:max-xl:inline 2xl:inline"
         >{{ indicator.warning }}</span>
-        <span v-else>{{ indicator.count }}<span class="hidden xl:inline"> {{ indicator.count === 1 ? 'update' : 'updates' }}</span></span>
+        <span
+          v-if="indicator.count"
+          :class="{ 'hidden xl:max-2xl:inline': indicator.warning }"
+        >{{ indicator.count }}<span
+          v-if="!indicator.warning"
+          class="hidden 2xl:inline"
+        > {{ indicator.count === 1 ? 'update' : 'updates' }}</span></span>
       </RouterLink>
       <QuickMenu />
       <slot />
-      <GuideLink />
+      <GuideLink icon-only />
       <DropdownMenuRoot v-if="wide && auth.tenants.length > 1">
         <DropdownMenuTrigger as-child>
           <Button
