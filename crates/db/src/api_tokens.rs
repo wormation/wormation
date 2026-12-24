@@ -108,6 +108,8 @@ pub async fn authenticate(
               LEFT JOIN memberships m ON m.tenant_id = t.tenant_id AND m.user_id = t.user_id
               WHERE t.token_hash = $1 AND (t.expires_at IS NULL OR t.expires_at > now())
                 AND (t.resource IS NULL OR t.resource = $2)
+                AND (t.resource IS NULL OR t.mcp_tools IS NOT NULL
+                     OR NOT (t.scopes && ARRAY['admin','flows:purge']::text[]))
                 AND (t.user_id IS NULL OR m.user_id IS NOT NULL)
          ), touched AS (
              UPDATE api_tokens t SET last_used_at = now() FROM identified i

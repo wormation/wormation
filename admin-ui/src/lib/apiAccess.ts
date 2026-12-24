@@ -61,10 +61,10 @@ export const scopePresets: ScopePreset[] = [
   { id: 'trigger', label: 'Trigger only', description: 'Start runs from another system', scopes: ['runs:execute'] },
 ]
 
-export function oauthSnippets(url: string): Snippet[] {
+export function oauthSnippets(url: string, requested: readonly string[] = ['flows:read']): Snippet[] {
   const json = (config: object) => JSON.stringify(config, null, 2)
-  const scopes = 'flows:read flows:write'
-  const check = 'Check the requested scopes at sign-in. If the client omits scopes, access defaults to inspection.'
+  const scopes = requested.join(' ')
+  const check = 'This example relies on client discovery. Check the requested scopes at sign-in. If the client omits scopes, access defaults to inspection.'
   return [
     {
       id: 'claude-code', label: 'Claude Code', language: 'json', file: '.mcp.json',
@@ -74,7 +74,7 @@ export function oauthSnippets(url: string): Snippet[] {
     {
       id: 'codex', label: 'OpenAI Codex', language: 'toml', file: '~/.codex/config.toml',
       hint: 'Run codex mcp login wormation, then check /mcp.',
-      code: `[mcp_servers.wormation]\nurl = ${JSON.stringify(url)}\noauth_resource = ${JSON.stringify(url)}\nscopes = ["flows:read", "flows:write"]`,
+      code: `[mcp_servers.wormation]\nurl = ${JSON.stringify(url)}\noauth_resource = ${JSON.stringify(url)}\nscopes = ${JSON.stringify(requested)}`,
     },
     {
       id: 'opencode', label: 'OpenCode v2', language: 'json', file: 'opencode.json',
@@ -84,7 +84,7 @@ export function oauthSnippets(url: string): Snippet[] {
     {
       id: 'vibe', label: 'Mistral Vibe', language: 'shell', file: 'Terminal',
       hint: 'Run the command to open browser sign-in.',
-      code: `vibe mcp add wormation --url '${url.replaceAll("'", "'\\''")}' --scope flows:read --scope flows:write`,
+      code: `vibe mcp add wormation --url '${url.replaceAll("'", "'\\''")}' ${requested.map(s => `--scope ${s}`).join(' ')}`,
     },
     {
       id: 'claude-desktop', label: 'Claude Desktop', language: 'shell', file: 'Remote connector URL',

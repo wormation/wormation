@@ -12,6 +12,7 @@ use wormation_db::{PgPool, RunStatus, Uuid, queue};
 use wormation_nodes::{BuiltinOptions, Registry};
 
 mod internal_tables;
+mod oauth_admin;
 mod published_fleet;
 mod run_logs;
 mod tenant_search;

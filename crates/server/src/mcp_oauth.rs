@@ -20,9 +20,13 @@ use wormation_db::{
 
 use crate::{AppState, auth};
 
+mod profiles;
+use profiles::{Profile, profiles};
+use wormation_mcp::ManagementTool;
+
 const READ: &str = "flows:read";
 const GRANTS: [&str; 2] = ["authorization_code", "refresh_token"];
-const SCOPES: [(Scope, &str); 8] = [
+const SCOPES: [(Scope, &str); 10] = [
     (Scope::FlowsRead, "Read and validate flows"),
     (
         Scope::FlowsWrite,
@@ -32,11 +36,19 @@ const SCOPES: [(Scope, &str); 8] = [
     (Scope::RunsExecute, "Start, retry and cancel runs"),
     (
         Scope::CredentialsRead,
-        "List credential metadata, not secrets",
+        "Read credential metadata and use approved connections",
     ),
     (Scope::TablesRead, "Read tables, rows and saved views"),
     (Scope::TablesWrite, "Create, edit and delete rows"),
     (Scope::TablesManage, "Change table schemas"),
+    (
+        Scope::Admin,
+        "Administer plugins, environments and workflow endpoints",
+    ),
+    (
+        Scope::FlowsPurge,
+        "Permanently delete archived flows and their history",
+    ),
 ];
 
 pub fn router() -> Router<AppState> {
@@ -213,13 +225,11 @@ async fn request_client(state: &AppState, input: &Authorization) -> Result<Clien
 }
 
 fn requested_scopes(
-    input: &Authorization,
+    requested: Option<&str>,
     principal: &Principal,
 ) -> Result<Vec<String>, StatusCode> {
     let mut scopes = vec![];
-    for raw in input
-        .scope
-        .as_deref()
+    for raw in requested
         .filter(|scope| !scope.is_empty())
         .unwrap_or(READ)
         .split_ascii_whitespace()
@@ -259,55 +269,85 @@ fn html(text: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-fn available_tools(scopes: &[String]) -> impl Iterator<Item = wormation_mcp::ManagementTool> {
-    wormation_mcp::management_tools()
-        .into_iter()
-        .filter(move |tool| {
-            tool.scopes
-                .iter()
-                .all(|s| scopes.iter().any(|name| name == s.as_str()))
-        })
+fn has(scopes: &[String], scope: Scope) -> bool {
+    scopes.iter().any(|name| name == scope.as_str())
 }
 
-fn picker(scopes: &[String], previous: Option<&[String]>) -> String {
+pub(crate) fn connection_profiles(
+    tools: &[ManagementTool],
+    caller: &Principal,
+) -> Vec<wormation_api_proto::McpProfile> {
+    profiles(tools)
+        .into_iter()
+        .filter(|p| p.scopes.iter().all(|s| caller.allows(*s)))
+        .map(|p| wormation_api_proto::McpProfile {
+            name: p.name.into(),
+            description: p.description.into(),
+            scopes: p.scopes.iter().map(|s| s.as_str().into()).collect(),
+        })
+        .collect()
+}
+
+fn profile_button(profile: &Profile<'_>, scopes: &[String], initial: bool) -> String {
+    let missing: Vec<_> = profile
+        .scopes
+        .iter()
+        .filter(|s| !has(scopes, **s))
+        .map(|s| s.as_str())
+        .collect();
+    let (attributes, hint) = if missing.is_empty() {
+        (
+            format!("data-tools=\"{}\"", html(&profile.tools.join(" "))),
+            String::new(),
+        )
+    } else {
+        (
+            "disabled".to_owned(),
+            format!("<span>Missing: <code>{}</code></span>", missing.join(" ")),
+        )
+    };
+    let id = profile.name.replace(' ', "-");
+    format!(
+        "<div><button type=\"button\" {attributes} aria-pressed=\"{initial}\" \
+         aria-describedby=\"{id}-hint\">{}</button>\
+         <div id=\"{id}-hint\">{}{hint}</div></div>",
+        profile.name, profile.description,
+    )
+}
+
+fn picker(tools: &[ManagementTool], scopes: &[String], selected: &[String]) -> String {
     let mut result = String::new();
     let mut category = "";
-    for tool in available_tools(scopes) {
+    for tool in tools
+        .iter()
+        .filter(|t| t.scopes.iter().all(|s| has(scopes, *s)))
+    {
         if tool.category != category {
+            if !category.is_empty() {
+                result.push_str("</section>");
+            }
             category = tool.category;
-            result.push_str(&format!("<h3>{category}</h3>"));
+            result.push_str(&format!("<section><h3>{category}</h3>"));
         }
-        let preset = match tool.name.as_str() {
-            "get_management_context"
-            | "list_flows"
-            | "list_flow_folders"
-            | "list_flow_icon_choices"
-            | "list_flow_subflows"
-            | "get_flow"
-            | "list_node_types"
-            | "get_flow_authoring_guide"
-            | "search_documentation"
-            | "find_flow_examples"
-            | "get_flow_example"
-            | "describe_node_type"
-            | "preview_mapping"
-            | "preview_document"
-            | "preview_log"
-            | "validate_flow" => "inspect",
-            "create_flow" | "patch_flow" | "update_flow_tags" => "edit",
-            _ => "custom",
-        };
-        let checked = if previous.map_or(preset == "inspect", |p| p.contains(&tool.name)) {
+        let checked = if selected.contains(&tool.name) {
             "checked"
         } else {
             ""
         };
         let name = html(&tool.name);
         result.push_str(&format!(
-            "<label><input type=\"checkbox\" name=\"{name}\" data-preset=\"{preset}\" {checked}> \
-             <code>{name}</code><small>{}</small></label>",
+            "<label><input type=\"checkbox\" name=\"{name}\" {checked}> \
+             <code>{name}</code><small class=\"scopes\">{}</small><small>{}</small></label>",
+            tool.scopes
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(" "),
             html(&tool.description)
         ));
+    }
+    if !category.is_empty() {
+        result.push_str("</section>");
     }
     result
 }
@@ -333,7 +373,7 @@ async fn authorize(
             .finish();
         return Ok(Redirect::to(&format!("{path}?{query}")).into_response());
     };
-    let scopes = requested_scopes(&input, &principal)?;
+    let scopes = requested_scopes(input.scope.as_deref(), &principal)?;
     let tenant = wormation_db::team::memberships(
         &state.pool,
         principal.user_id.ok_or(StatusCode::UNAUTHORIZED)?,
@@ -357,6 +397,41 @@ async fn authorize(
     let previous = mcp_oauth::preferences(&state.pool, tenant.id, user, client.id)
         .await
         .map_err(internal)?;
+    let catalogue = wormation_mcp::management_tools();
+    let first_visit = previous.is_none();
+    let mut selected = previous.unwrap_or_default();
+    let mut buttons = String::new();
+    for profile in profiles(&catalogue) {
+        let initial = first_visit
+            && profile.name == "Inspect flows"
+            && profile.scopes.iter().all(|s| has(&scopes, *s));
+        if initial {
+            selected.extend(profile.tools.iter().map(|name| name.to_string()));
+        }
+        buttons.push_str(&profile_button(&profile, &scopes, initial));
+    }
+    let mut confirmations = String::new();
+    for (scope, field, warning) in [
+        (
+            Scope::Admin,
+            "confirm_admin",
+            "Allow administrative changes, including production, tenant settings and plugin credential links.",
+        ),
+        (
+            Scope::FlowsPurge,
+            "confirm_purge",
+            "Allow permanent deletion of archived flows and their history. This cannot be undone.",
+        ),
+    ] {
+        if has(&scopes, scope) {
+            confirmations.push_str(&format!(
+                "<label><input type=\"checkbox\" autocomplete=\"off\" name=\"{field}\" \
+                 value=\"yes\" data-scope=\"{}\"> {warning} <code>{}</code></label>",
+                scope.as_str(),
+                scope.as_str()
+            ));
+        }
+    }
     let nonce = new_token();
     let body = format!(
         include_str!("mcp_oauth/consent.html"),
@@ -371,12 +446,9 @@ async fn authorize(
         tenant_id = tenant.id,
         user_id = user,
         email = html(&principal.email),
-        tools = picker(&scopes, previous.as_deref()),
-        edit = if scopes.iter().any(|s| s == READ) && scopes.iter().any(|s| s == "flows:write") {
-            ""
-        } else {
-            "disabled"
-        },
+        tools = picker(&catalogue, &scopes, &selected),
+        profiles = buttons,
+        confirmations = confirmations,
         script = include_str!("mcp_oauth/consent.js"),
     );
     // Chromium applies form-action to redirects after a form submission.
@@ -410,9 +482,36 @@ struct Consent {
     csrf: String,
     tenant: Uuid,
     user: Uuid,
+    confirm_admin: Option<String>,
+    confirm_purge: Option<String>,
     #[serde(flatten)]
     tools: std::collections::BTreeMap<String, String>,
     decision: Decision,
+}
+
+fn approved_access(
+    mut scopes: Vec<String>,
+    form: &Consent,
+) -> Result<(Vec<String>, Vec<String>), StatusCode> {
+    for (scope, confirmation) in [
+        (Scope::Admin, &form.confirm_admin),
+        (Scope::FlowsPurge, &form.confirm_purge),
+    ] {
+        match confirmation.as_deref() {
+            Some("yes") if has(&scopes, scope) => {}
+            None => scopes.retain(|name| name != scope.as_str()),
+            _ => return Err(StatusCode::BAD_REQUEST),
+        }
+    }
+    let tools: Vec<_> = wormation_mcp::management_tools()
+        .into_iter()
+        .filter(|t| form.tools.contains_key(&t.name) && t.scopes.iter().all(|s| has(&scopes, *s)))
+        .map(|t| t.name)
+        .collect();
+    if scopes.is_empty() || tools.is_empty() || tools.len() != form.tools.len() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    Ok((scopes, tools))
 }
 
 async fn consent(
@@ -435,14 +534,8 @@ async fn consent(
         if form.renewal.as_deref() != Some("30d") {
             return Err(StatusCode::CONFLICT);
         }
-        let scopes = requested_scopes(&input, &principal)?;
-        let tools: Vec<_> = available_tools(&scopes)
-            .filter(|t| form.tools.contains_key(&t.name))
-            .map(|t| t.name)
-            .collect();
-        if tools.len() != form.tools.len() || tools.is_empty() {
-            return Err(StatusCode::BAD_REQUEST);
-        }
+        let (scopes, tools) =
+            approved_access(requested_scopes(input.scope.as_deref(), &principal)?, &form)?;
         let code = new_token();
         let resource = resource(issuer(&state)?).ok_or(StatusCode::NOT_FOUND)?;
         mcp_oauth::authorize(
@@ -598,4 +691,87 @@ async fn exchange(
         })),
     )
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wormation_auth::Role;
+
+    #[test]
+    fn only_tenant_admins_and_owners_can_request_privileged_scopes() {
+        let mut caller = Principal {
+            user_id: Some(Uuid::new_v4()),
+            tenant_id: Uuid::new_v4(),
+            email: String::new(),
+            display_name: String::new(),
+            api_token: None,
+            role: Role::Viewer,
+            super_admin: false,
+        };
+        let tools = wormation_mcp::management_tools();
+        for role in [
+            Role::Viewer,
+            Role::Operator,
+            Role::Editor,
+            Role::Admin,
+            Role::Owner,
+        ] {
+            caller.role = role;
+            assert_eq!(requested_scopes(None, &caller).unwrap(), [READ]);
+            let admin = matches!(role, Role::Admin | Role::Owner);
+            assert_eq!(
+                connection_profiles(&tools, &caller)
+                    .iter()
+                    .any(|p| p.name == "Admin"),
+                admin
+            );
+            for scope in ["admin", "flows:purge"] {
+                let result = requested_scopes(Some(scope), &caller);
+                if admin {
+                    assert_eq!(result.unwrap(), [scope]);
+                } else {
+                    assert_eq!(result.unwrap_err(), StatusCode::FORBIDDEN);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn custom_grants_require_independent_requested_confirmations() {
+        let mut form = Consent {
+            renewal: Some("30d".into()),
+            csrf: String::new(),
+            user: Uuid::new_v4(),
+            tenant: Uuid::new_v4(),
+            confirm_admin: None,
+            confirm_purge: None,
+            decision: Decision::Approve,
+            tools: Default::default(),
+        };
+        let requested = || vec![READ.into(), "admin".into(), "flows:purge".into()];
+        assert!(approved_access(requested(), &form).is_err());
+        form.tools.insert("get_flow".into(), "on".into());
+        assert_eq!(approved_access(requested(), &form).unwrap().0, [READ]);
+        form.confirm_admin = Some("yes".into());
+        assert!(approved_access(vec![READ.into()], &form).is_err());
+        form.tools.insert("create_environment".into(), "on".into());
+        assert_eq!(
+            approved_access(requested(), &form).unwrap().0,
+            [READ, "admin"]
+        );
+        form.tools
+            .insert("purge_archived_flows".into(), "on".into());
+        assert!(approved_access(requested(), &form).is_err());
+        form.confirm_purge = Some("yes".into());
+        form.confirm_admin = None;
+        assert!(approved_access(requested(), &form).is_err());
+        form.tools.remove("create_environment");
+        assert_eq!(
+            approved_access(requested(), &form).unwrap().0,
+            [READ, "flows:purge"]
+        );
+        form.tools.insert("unknown".into(), "on".into());
+        assert!(approved_access(requested(), &form).is_err());
+    }
 }

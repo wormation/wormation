@@ -252,7 +252,9 @@ impl AuthService for AuthApi {
                     last_used_at: super::convert::time(row.last_used_at),
                 })
                 .collect();
-        let tools = wormation_mcp::management_tools()
+        let catalogue = wormation_mcp::management_tools();
+        let profiles = crate::mcp_oauth::connection_profiles(&catalogue, caller);
+        let tools = catalogue
             .into_iter()
             .map(|tool| pb::McpTool {
                 name: tool.name,
@@ -272,6 +274,7 @@ impl AuthService for AuthApi {
         Ok(Response::new(pb::ListMcpConnectionsResponse {
             connections,
             tools,
+            profiles,
             url,
         }))
     }

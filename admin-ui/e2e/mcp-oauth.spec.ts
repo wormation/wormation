@@ -7,7 +7,11 @@ const inspect = [
   'search_documentation', 'find_flow_examples', 'get_flow_example', 'describe_node_type',
   'preview_mapping', 'preview_document', 'preview_log', 'validate_flow',
 ].sort()
-const edit = [...inspect, 'create_flow', 'patch_flow', 'update_flow_tags'].sort()
+const previousEdit = [...inspect, 'create_flow', 'patch_flow', 'update_flow_tags'].sort()
+const edit = [...previousEdit, 'compile_grpc_definition'].sort()
+const runs = ['list_runs', 'list_executions', 'get_execution_statistics', 'get_run', 'list_run_trace', 'list_run_logs', 'get_node_data']
+const allScopes = ['flows:read', 'flows:write', 'flows:purge', 'runs:read', 'runs:execute',
+  'credentials:read', 'admin', 'tables:read', 'tables:write', 'tables:manage']
 
 function tokens(value: unknown) {
   if (!value || typeof value !== 'object'
@@ -25,10 +29,10 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   expect(challenge.headers()['www-authenticate']).toContain('oauth-protected-resource/mcp')
   const metadata: unknown = await (await request.get('/.well-known/oauth-protected-resource/mcp')).json()
   if (!metadata || typeof metadata !== 'object' || !('resource' in metadata) || typeof metadata.resource !== 'string') throw Error('Missing resource')
-  expect(metadata).toMatchObject({ scopes_supported: expect.arrayContaining(['flows:read', 'flows:write']) })
+  expect(metadata).toMatchObject({ scopes_supported: expect.arrayContaining(allScopes) })
   const resource = metadata.resource
   const discovery: unknown = await (await request.get('/.well-known/oauth-authorization-server')).json()
-  expect(discovery).toMatchObject({ grant_types_supported: ['authorization_code', 'refresh_token'] })
+  expect(discovery).toMatchObject({ grant_types_supported: ['authorization_code', 'refresh_token'], scopes_supported: expect.arrayContaining(allScopes) })
   const redirect = `${baseURL}/test-agent/callback`
   await page.route(`${redirect}*`, route => route.fulfill({ contentType: 'text/plain', body: 'Approved' }))
   const registered: unknown = await (await request.post('/oauth/register', {
@@ -46,19 +50,25 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   await page.getByLabel('Email', { exact: true }).fill('smoke@example.test')
   await page.getByLabel('Password', { exact: true }).fill('browser-smoke-password')
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  const selected = () => page.locator('input[type=checkbox]:checked').evaluateAll(inputs => inputs.map(i => i.getAttribute('name')).sort())
+  const selected = () => page.locator('.tools input:checked').evaluateAll(inputs => inputs.map(i => i.getAttribute('name')).sort())
   await expect(page.getByText(/30 days from approval/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Admin', exact: true })).toBeDisabled()
+  expect(await selected()).toEqual(inspect)
   await page.getByRole('button', { name: 'Edit drafts' }).click()
   expect(await selected()).toEqual(edit)
   await page.getByRole('button', { name: 'Inspect flows' }).click()
   expect(await selected()).toEqual(inspect)
   await page.getByRole('button', { name: 'Edit drafts' }).click()
+  await page.locator('[name=compile_grpc_definition]').uncheck()
+  expect(await selected()).toEqual(previousEdit)
   await page.getByRole('button', { name: /^Authorize/ }).click()
   await page.waitForURL(`${redirect}*`)
   const callback = new URL(page.url()).searchParams
   expect(callback.get('state')).toEqual('test-state')
   const form = { ...client, grant_type: 'authorization_code', code: callback.get('code') ?? '', code_verifier: verifier }
   const token = tokens(await (await request.post('/oauth/token', { form })).json())
+  await page.goto(`/oauth/authorize?${query}`)
+  expect(await selected()).toEqual(previousEdit)
   expect((await request.post('/oauth/token', { form })).status()).toBe(400)
   const headers = { Authorization: `Bearer ${token.access}`, Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25' }
   const call = (name: string, args: Record<string, unknown>) => request.post('/mcp', {
@@ -82,6 +92,10 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   await page.getByRole('combobox', { name: 'OAuth client' }).click()
   await page.getByRole('option', { name: 'OpenAI Codex' }).click()
   await expect(page.locator('.code-snippet')).toContainText(`oauth_resource = "${resource}"`)
+  await expect(page.locator('.code-snippet')).toContainText('scopes = ["flows:read"]')
+  await page.getByRole('combobox', { name: 'Tool profile' }).click()
+  await page.getByRole('option', { name: 'Admin', exact: true }).click()
+  await expect(page.locator('.code-snippet')).toContainText(JSON.stringify(allScopes))
   await page.getByRole('checkbox', { name: /^patch_flow/ }).uncheck()
   await page.getByRole('button', { name: 'Save restrictions' }).click()
   await page.getByRole('button', { name: 'Remove access' }).click()
@@ -129,4 +143,107 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   expect(await (await renew(next.refresh)).json()).toEqual({ error: 'invalid_grant' })
   headers.Authorization = `Bearer ${next.access}`
   expect((await call('get_flow', { id: flow.id })).status()).toBe(401)
+
+  query.set('scope', allScopes.join(' '))
+  await page.goto(`/oauth/authorize?${query}`)
+  await page.setViewportSize({ width: 375, height: 812 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  const choose = (name: string) => page.getByRole('button', { name, exact: true }).click()
+  const authorize = page.getByRole('button', { name: /^Authorize/ })
+  const admin = page.locator('[name=confirm_admin]')
+  const purge = page.locator('[name=confirm_purge]')
+  await choose('Inspect runs')
+  expect(await selected()).toEqual(['get_management_context', ...runs].sort())
+  await choose('Run and debug')
+  expect(await selected()).toEqual([...edit, ...runs, 'run_flow', 'get_agent_preview', 'retry_run', 'cancel_run', 'continue_run'].sort())
+  await choose('Release flows')
+  expect(await selected()).toEqual([...inspect, 'publish_flow', 'activate_flow', 'deactivate_flow'].sort())
+  await choose('Inspect tables')
+  expect(await selected()).toEqual(['get_management_context', 'list_internal_tables', 'list_internal_table_folders',
+    'list_table_icon_choices', 'get_internal_table', 'list_internal_table_views', 'list_internal_rows', 'get_internal_row'].sort())
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await choose('Admin')
+  const all = await selected()
+  expect(all).toHaveLength(128)
+  expect(all).toEqual(expect.arrayContaining(['try_mcp_tool', 'check_mcp_bindings', 'decide_agent_tool',
+    'begin_grpc_reflection', 'get_grpc_reflection', 'list_native_references', 'purge_archived_flows', 'review_plugin_credentials']))
+  await expect(authorize).toBeDisabled()
+  await admin.check()
+  await expect(authorize).toBeDisabled()
+  // Bypass the button to exercise server-side confirmation validation.
+  const rejected = page.waitForResponse(r => r.url().includes('/oauth/authorize?') && r.request().method() === 'POST')
+  await authorize.evaluate(button => button.removeAttribute('disabled'))
+  await authorize.click()
+  expect((await rejected).status()).toBe(400)
+  await page.goto(`/oauth/authorize?${query}`)
+  await choose('Admin')
+  await admin.check()
+  await purge.check()
+  await expect(authorize).toBeEnabled()
+  const search = page.getByRole('searchbox')
+  await search.fill('purge_archived_flows')
+  await expect(page.locator('.tools label:visible')).toHaveCount(1)
+  await page.locator('[name=purge_archived_flows]').uncheck()
+  await expect(page.locator('#selection')).toContainText('Custom')
+  await choose('Inspect flows')
+  expect(await selected()).toEqual(inspect)
+  await expect(admin).not.toBeChecked()
+  await expect(purge).not.toBeChecked()
+  await authorize.click()
+  await page.waitForURL(`${redirect}*`)
+  const exchange = async () => {
+    const code = new URL(page.url()).searchParams.get('code') ?? ''
+    const result: unknown = await (await request.post('/oauth/token', { form: { ...form, code } })).json()
+    if (!result || typeof result !== 'object' || !('scope' in result) || typeof result.scope !== 'string') throw Error('No granted scopes')
+    headers.Authorization = `Bearer ${tokens(result).access}`
+    return result.scope.split(' ').sort()
+  }
+  expect(await exchange()).toEqual(allScopes.filter(s => !['admin', 'flows:purge'].includes(s)).sort())
+  const inspection = headers.Authorization
+  expect(await (await call('create_environment', { name: 'blocked' })).json()).toMatchObject({ error: { message: expect.stringContaining('Tool unavailable') } })
+  for (const [name, scope] of Object.entries({ create_environment: 'admin', purge_archived_flows: 'flows:purge' })) {
+    const challenge = await request.post('/mcp', {
+      headers: { ...headers, 'Mcp-Method': 'tools/call', 'Mcp-Name': name },
+      data: { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name, arguments: {} } },
+    })
+    expect(challenge.status()).toBe(403)
+    expect(challenge.headers()['www-authenticate']).toContain(`scope="${scope}"`)
+  }
+  await page.goto(`/oauth/authorize?${query}`)
+  await choose('Admin')
+  await purge.check()
+  await expect(authorize).toBeDisabled()
+  await admin.check()
+  await authorize.click()
+  await page.waitForURL(`${redirect}*`)
+  expect(await exchange()).toEqual([...allScopes].sort())
+  const grpc = await request.post('/wormation.v1.AuthService/GetCurrentUser', {
+    headers: { Authorization: headers.Authorization, 'Content-Type': 'application/grpc-web+proto' },
+    data: Buffer.alloc(5),
+  })
+  expect(grpc.headers()['grpc-status']).toBe('16') // Unauthenticated outside management /mcp.
+  const context: unknown = await (await call('get_management_context', {})).json()
+  expect(context).toMatchObject({ result: { structuredContent: { tools: expect.arrayContaining(all) } } })
+  expect(await (await call('list_workflow_endpoints', {})).json()).toHaveProperty('result.structuredContent.endpoints')
+  // Fresh consent for the same client must leave its earlier grant unchanged.
+  headers.Authorization = inspection
+  expect(await (await call('list_workflow_endpoints', {})).json()).toMatchObject({ error: { message: expect.stringContaining('Tool unavailable') } })
+  expect(await (await call('get_management_context', {})).json()).toMatchObject({ result: { structuredContent: { tools: expect.arrayContaining(inspect) } } })
+  await page.goto(`/oauth/authorize?${query}`)
+  expect(await selected()).toEqual(all)
+  await expect(admin).not.toBeChecked()
+  await expect(purge).not.toBeChecked()
+  await expect(authorize).toBeDisabled()
+  query.set('scope', 'runs:read')
+  await page.goto(`/oauth/authorize?${query}`)
+  await expect(page.getByRole('button', { name: 'Inspect flows' })).toBeDisabled()
+  await expect(page.locator('[name=confirm_admin]')).toHaveCount(0)
+  await expect(page.locator('[name=create_environment]')).toHaveCount(0)
+  await choose('Inspect runs')
+  expect(await selected()).toEqual(['get_management_context', ...runs].sort())
+  for (const name of await selected()) {
+    if (name) await page.locator(`[name="${name}"]`).uncheck()
+  }
+  await expect(authorize).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Deny' })).toBeEnabled()
 })

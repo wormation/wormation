@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file wormation/v1/auth.proto.
  */
 export const file_wormation_v1_auth: GenFile = /*@__PURE__*/
-  fileDesc("Chd3b3JtYXRpb24vdjEvYXV0aC5wcm90bxIMd29ybWF0aW9uLnYxIhcKFUdldFNldHVwU3RhdHVzUmVxdWVzdCIrChZHZXRTZXR1cFN0YXR1c1Jlc3BvbnNlEhEKCWF2YWlsYWJsZRgBIAEoCCI6ChdDcmVhdGVGaXJzdEFkbWluUmVxdWVzdBINCgVlbWFpbBgBIAEoCRIQCghwYXNzd29yZBgCIAEoCSIaChhDcmVhdGVGaXJzdEFkbWluUmVzcG9uc2UiGwoZTGlzdE1jcENvbm5lY3Rpb25zUmVxdWVzdCKBAQoaTGlzdE1jcENvbm5lY3Rpb25zUmVzcG9uc2USCwoDdXJsGAEgASgJEjAKC2Nvbm5lY3Rpb25zGAIgAygLMhsud29ybWF0aW9uLnYxLk1jcENvbm5lY3Rpb24SJAoFdG9vbHMYAyADKAsyFS53b3JtYXRpb24udjEuTWNwVG9vbCJqCgdNY3BUb29sEgwKBG5hbWUYASABKAkSEwoLZGVzY3JpcHRpb24YAiABKAkSFwoPcmVxdWlyZWRfc2NvcGVzGAMgAygJEhEKCXBlcm1pdHRlZBgEIAEoCBIQCghjYXRlZ29yeRgFIAEoCSKCAQoNTWNwQ29ubmVjdGlvbhIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg4KBnNjb3BlcxgDIAMoCRINCgV0b29scxgEIAMoCRIOCgZsZWdhY3kYBSABKAgSEgoKZXhwaXJlc19hdBgGIAEoCRIUCgxsYXN0X3VzZWRfYXQYByABKAkiOQocUmVzdHJpY3RNY3BDb25uZWN0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCRINCgV0b29scxgCIAMoCSIfCh1SZXN0cmljdE1jcENvbm5lY3Rpb25SZXNwb25zZSKDAQoIQXBpVG9rZW4SCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIPCgdzZXJ2aWNlGAMgASgIEg4KBnNjb3BlcxgEIAMoCRISCgpleHBpcmVzX2F0GAUgASgJEhQKDGxhc3RfdXNlZF9hdBgGIAEoCRISCgpjcmVhdGVkX2F0GAcgASgJIhYKFExpc3RBcGlUb2tlbnNSZXF1ZXN0InsKFUxpc3RBcGlUb2tlbnNSZXNwb25zZRImCgZ0b2tlbnMYASADKAsyFi53b3JtYXRpb24udjEuQXBpVG9rZW4SGAoQYXZhaWxhYmxlX3Njb3BlcxgCIAMoCRIgChhjYW5faXNzdWVfc2VydmljZV90b2tlbnMYAyABKAgiWQoUSXNzdWVBcGlUb2tlblJlcXVlc3QSDAoEbmFtZRgBIAEoCRIPCgdzZXJ2aWNlGAIgASgIEg4KBnNjb3BlcxgDIAMoCRISCgpleHBpcmVzX2F0GAQgASgJIlAKFUlzc3VlQXBpVG9rZW5SZXNwb25zZRIoCghtZXRhZGF0YRgBIAEoCzIWLndvcm1hdGlvbi52MS5BcGlUb2tlbhINCgV0b2tlbhgCIAEoCSIjChVSZXZva2VBcGlUb2tlblJlcXVlc3QSCgoCaWQYASABKAkiGAoWUmV2b2tlQXBpVG9rZW5SZXNwb25zZSKQAQoEVXNlchIKCgJpZBgBIAEoCRINCgVlbWFpbBgCIAEoCRIUCgxkaXNwbGF5X25hbWUYAyABKAkSEQoJdGVuYW50X2lkGAQgASgJEgwKBHJvbGUYBSABKAkSEwoLc3VwZXJfYWRtaW4YBiABKAgSIQoZdGVuYW50X3NlbGVjdGlvbl9yZXF1aXJlZBgHIAEoCCJICgxMb2dpblJlcXVlc3QSDQoFZW1haWwYASABKAkSEAoIcGFzc3dvcmQYAiABKAkSFwoPYnJvd3Nlcl9zZXNzaW9uGAMgASgIImMKDUxvZ2luUmVzcG9uc2USDQoFdG9rZW4YASABKAkSIAoEdXNlchgCIAEoCzISLndvcm1hdGlvbi52MS5Vc2VyEiEKGXRlbmFudF9zZWxlY3Rpb25fcmVxdWlyZWQYAyABKAgiDwoNTG9nb3V0UmVxdWVzdCIQCg5Mb2dvdXRSZXNwb25zZSIXChVHZXRDdXJyZW50VXNlclJlcXVlc3QiOgoWR2V0Q3VycmVudFVzZXJSZXNwb25zZRIgCgR1c2VyGAEgASgLMhIud29ybWF0aW9uLnYxLlVzZXIynQcKC0F1dGhTZXJ2aWNlElsKDkdldFNldHVwU3RhdHVzEiMud29ybWF0aW9uLnYxLkdldFNldHVwU3RhdHVzUmVxdWVzdBokLndvcm1hdGlvbi52MS5HZXRTZXR1cFN0YXR1c1Jlc3BvbnNlEmEKEENyZWF0ZUZpcnN0QWRtaW4SJS53b3JtYXRpb24udjEuQ3JlYXRlRmlyc3RBZG1pblJlcXVlc3QaJi53b3JtYXRpb24udjEuQ3JlYXRlRmlyc3RBZG1pblJlc3BvbnNlEkAKBUxvZ2luEhoud29ybWF0aW9uLnYxLkxvZ2luUmVxdWVzdBobLndvcm1hdGlvbi52MS5Mb2dpblJlc3BvbnNlEkMKBkxvZ291dBIbLndvcm1hdGlvbi52MS5Mb2dvdXRSZXF1ZXN0Ghwud29ybWF0aW9uLnYxLkxvZ291dFJlc3BvbnNlElsKDkdldEN1cnJlbnRVc2VyEiMud29ybWF0aW9uLnYxLkdldEN1cnJlbnRVc2VyUmVxdWVzdBokLndvcm1hdGlvbi52MS5HZXRDdXJyZW50VXNlclJlc3BvbnNlElgKDUxpc3RBcGlUb2tlbnMSIi53b3JtYXRpb24udjEuTGlzdEFwaVRva2Vuc1JlcXVlc3QaIy53b3JtYXRpb24udjEuTGlzdEFwaVRva2Vuc1Jlc3BvbnNlEmcKEkxpc3RNY3BDb25uZWN0aW9ucxInLndvcm1hdGlvbi52MS5MaXN0TWNwQ29ubmVjdGlvbnNSZXF1ZXN0Gigud29ybWF0aW9uLnYxLkxpc3RNY3BDb25uZWN0aW9uc1Jlc3BvbnNlEnAKFVJlc3RyaWN0TWNwQ29ubmVjdGlvbhIqLndvcm1hdGlvbi52MS5SZXN0cmljdE1jcENvbm5lY3Rpb25SZXF1ZXN0Gisud29ybWF0aW9uLnYxLlJlc3RyaWN0TWNwQ29ubmVjdGlvblJlc3BvbnNlElgKDUlzc3VlQXBpVG9rZW4SIi53b3JtYXRpb24udjEuSXNzdWVBcGlUb2tlblJlcXVlc3QaIy53b3JtYXRpb24udjEuSXNzdWVBcGlUb2tlblJlc3BvbnNlElsKDlJldm9rZUFwaVRva2VuEiMud29ybWF0aW9uLnYxLlJldm9rZUFwaVRva2VuUmVxdWVzdBokLndvcm1hdGlvbi52MS5SZXZva2VBcGlUb2tlblJlc3BvbnNlYgZwcm90bzM");
+  fileDesc("Chd3b3JtYXRpb24vdjEvYXV0aC5wcm90bxIMd29ybWF0aW9uLnYxIhcKFUdldFNldHVwU3RhdHVzUmVxdWVzdCIrChZHZXRTZXR1cFN0YXR1c1Jlc3BvbnNlEhEKCWF2YWlsYWJsZRgBIAEoCCI6ChdDcmVhdGVGaXJzdEFkbWluUmVxdWVzdBINCgVlbWFpbBgBIAEoCRIQCghwYXNzd29yZBgCIAEoCSIaChhDcmVhdGVGaXJzdEFkbWluUmVzcG9uc2UiGwoZTGlzdE1jcENvbm5lY3Rpb25zUmVxdWVzdCKtAQoaTGlzdE1jcENvbm5lY3Rpb25zUmVzcG9uc2USCwoDdXJsGAEgASgJEjAKC2Nvbm5lY3Rpb25zGAIgAygLMhsud29ybWF0aW9uLnYxLk1jcENvbm5lY3Rpb24SJAoFdG9vbHMYAyADKAsyFS53b3JtYXRpb24udjEuTWNwVG9vbBIqCghwcm9maWxlcxgEIAMoCzIYLndvcm1hdGlvbi52MS5NY3BQcm9maWxlIj8KCk1jcFByb2ZpbGUSDAoEbmFtZRgBIAEoCRITCgtkZXNjcmlwdGlvbhgCIAEoCRIOCgZzY29wZXMYAyADKAkiagoHTWNwVG9vbBIMCgRuYW1lGAEgASgJEhMKC2Rlc2NyaXB0aW9uGAIgASgJEhcKD3JlcXVpcmVkX3Njb3BlcxgDIAMoCRIRCglwZXJtaXR0ZWQYBCABKAgSEAoIY2F0ZWdvcnkYBSABKAkiggEKDU1jcENvbm5lY3Rpb24SCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIOCgZzY29wZXMYAyADKAkSDQoFdG9vbHMYBCADKAkSDgoGbGVnYWN5GAUgASgIEhIKCmV4cGlyZXNfYXQYBiABKAkSFAoMbGFzdF91c2VkX2F0GAcgASgJIjkKHFJlc3RyaWN0TWNwQ29ubmVjdGlvblJlcXVlc3QSCgoCaWQYASABKAkSDQoFdG9vbHMYAiADKAkiHwodUmVzdHJpY3RNY3BDb25uZWN0aW9uUmVzcG9uc2UigwEKCEFwaVRva2VuEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHc2VydmljZRgDIAEoCBIOCgZzY29wZXMYBCADKAkSEgoKZXhwaXJlc19hdBgFIAEoCRIUCgxsYXN0X3VzZWRfYXQYBiABKAkSEgoKY3JlYXRlZF9hdBgHIAEoCSIWChRMaXN0QXBpVG9rZW5zUmVxdWVzdCJ7ChVMaXN0QXBpVG9rZW5zUmVzcG9uc2USJgoGdG9rZW5zGAEgAygLMhYud29ybWF0aW9uLnYxLkFwaVRva2VuEhgKEGF2YWlsYWJsZV9zY29wZXMYAiADKAkSIAoYY2FuX2lzc3VlX3NlcnZpY2VfdG9rZW5zGAMgASgIIlkKFElzc3VlQXBpVG9rZW5SZXF1ZXN0EgwKBG5hbWUYASABKAkSDwoHc2VydmljZRgCIAEoCBIOCgZzY29wZXMYAyADKAkSEgoKZXhwaXJlc19hdBgEIAEoCSJQChVJc3N1ZUFwaVRva2VuUmVzcG9uc2USKAoIbWV0YWRhdGEYASABKAsyFi53b3JtYXRpb24udjEuQXBpVG9rZW4SDQoFdG9rZW4YAiABKAkiIwoVUmV2b2tlQXBpVG9rZW5SZXF1ZXN0EgoKAmlkGAEgASgJIhgKFlJldm9rZUFwaVRva2VuUmVzcG9uc2UikAEKBFVzZXISCgoCaWQYASABKAkSDQoFZW1haWwYAiABKAkSFAoMZGlzcGxheV9uYW1lGAMgASgJEhEKCXRlbmFudF9pZBgEIAEoCRIMCgRyb2xlGAUgASgJEhMKC3N1cGVyX2FkbWluGAYgASgIEiEKGXRlbmFudF9zZWxlY3Rpb25fcmVxdWlyZWQYByABKAgiSAoMTG9naW5SZXF1ZXN0Eg0KBWVtYWlsGAEgASgJEhAKCHBhc3N3b3JkGAIgASgJEhcKD2Jyb3dzZXJfc2Vzc2lvbhgDIAEoCCJjCg1Mb2dpblJlc3BvbnNlEg0KBXRva2VuGAEgASgJEiAKBHVzZXIYAiABKAsyEi53b3JtYXRpb24udjEuVXNlchIhChl0ZW5hbnRfc2VsZWN0aW9uX3JlcXVpcmVkGAMgASgIIg8KDUxvZ291dFJlcXVlc3QiEAoOTG9nb3V0UmVzcG9uc2UiFwoVR2V0Q3VycmVudFVzZXJSZXF1ZXN0IjoKFkdldEN1cnJlbnRVc2VyUmVzcG9uc2USIAoEdXNlchgBIAEoCzISLndvcm1hdGlvbi52MS5Vc2VyMp0HCgtBdXRoU2VydmljZRJbCg5HZXRTZXR1cFN0YXR1cxIjLndvcm1hdGlvbi52MS5HZXRTZXR1cFN0YXR1c1JlcXVlc3QaJC53b3JtYXRpb24udjEuR2V0U2V0dXBTdGF0dXNSZXNwb25zZRJhChBDcmVhdGVGaXJzdEFkbWluEiUud29ybWF0aW9uLnYxLkNyZWF0ZUZpcnN0QWRtaW5SZXF1ZXN0GiYud29ybWF0aW9uLnYxLkNyZWF0ZUZpcnN0QWRtaW5SZXNwb25zZRJACgVMb2dpbhIaLndvcm1hdGlvbi52MS5Mb2dpblJlcXVlc3QaGy53b3JtYXRpb24udjEuTG9naW5SZXNwb25zZRJDCgZMb2dvdXQSGy53b3JtYXRpb24udjEuTG9nb3V0UmVxdWVzdBocLndvcm1hdGlvbi52MS5Mb2dvdXRSZXNwb25zZRJbCg5HZXRDdXJyZW50VXNlchIjLndvcm1hdGlvbi52MS5HZXRDdXJyZW50VXNlclJlcXVlc3QaJC53b3JtYXRpb24udjEuR2V0Q3VycmVudFVzZXJSZXNwb25zZRJYCg1MaXN0QXBpVG9rZW5zEiIud29ybWF0aW9uLnYxLkxpc3RBcGlUb2tlbnNSZXF1ZXN0GiMud29ybWF0aW9uLnYxLkxpc3RBcGlUb2tlbnNSZXNwb25zZRJnChJMaXN0TWNwQ29ubmVjdGlvbnMSJy53b3JtYXRpb24udjEuTGlzdE1jcENvbm5lY3Rpb25zUmVxdWVzdBooLndvcm1hdGlvbi52MS5MaXN0TWNwQ29ubmVjdGlvbnNSZXNwb25zZRJwChVSZXN0cmljdE1jcENvbm5lY3Rpb24SKi53b3JtYXRpb24udjEuUmVzdHJpY3RNY3BDb25uZWN0aW9uUmVxdWVzdBorLndvcm1hdGlvbi52MS5SZXN0cmljdE1jcENvbm5lY3Rpb25SZXNwb25zZRJYCg1Jc3N1ZUFwaVRva2VuEiIud29ybWF0aW9uLnYxLklzc3VlQXBpVG9rZW5SZXF1ZXN0GiMud29ybWF0aW9uLnYxLklzc3VlQXBpVG9rZW5SZXNwb25zZRJbCg5SZXZva2VBcGlUb2tlbhIjLndvcm1hdGlvbi52MS5SZXZva2VBcGlUb2tlblJlcXVlc3QaJC53b3JtYXRpb24udjEuUmV2b2tlQXBpVG9rZW5SZXNwb25zZWIGcHJvdG8z");
 
 /**
  * @generated from message wormation.v1.GetSetupStatusRequest
@@ -108,6 +108,11 @@ export type ListMcpConnectionsResponse = Message<"wormation.v1.ListMcpConnection
    * @generated from field: repeated wormation.v1.McpTool tools = 3;
    */
   tools: McpTool[];
+
+  /**
+   * @generated from field: repeated wormation.v1.McpProfile profiles = 4;
+   */
+  profiles: McpProfile[];
 };
 
 /**
@@ -116,6 +121,33 @@ export type ListMcpConnectionsResponse = Message<"wormation.v1.ListMcpConnection
  */
 export const ListMcpConnectionsResponseSchema: GenMessage<ListMcpConnectionsResponse> = /*@__PURE__*/
   messageDesc(file_wormation_v1_auth, 5);
+
+/**
+ * @generated from message wormation.v1.McpProfile
+ */
+export type McpProfile = Message<"wormation.v1.McpProfile"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string description = 2;
+   */
+  description: string;
+
+  /**
+   * @generated from field: repeated string scopes = 3;
+   */
+  scopes: string[];
+};
+
+/**
+ * Describes the message wormation.v1.McpProfile.
+ * Use `create(McpProfileSchema)` to create a new message.
+ */
+export const McpProfileSchema: GenMessage<McpProfile> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_auth, 6);
 
 /**
  * @generated from message wormation.v1.McpTool
@@ -152,7 +184,7 @@ export type McpTool = Message<"wormation.v1.McpTool"> & {
  * Use `create(McpToolSchema)` to create a new message.
  */
 export const McpToolSchema: GenMessage<McpTool> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 6);
+  messageDesc(file_wormation_v1_auth, 7);
 
 /**
  * @generated from message wormation.v1.McpConnection
@@ -199,7 +231,7 @@ export type McpConnection = Message<"wormation.v1.McpConnection"> & {
  * Use `create(McpConnectionSchema)` to create a new message.
  */
 export const McpConnectionSchema: GenMessage<McpConnection> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 7);
+  messageDesc(file_wormation_v1_auth, 8);
 
 /**
  * @generated from message wormation.v1.RestrictMcpConnectionRequest
@@ -221,7 +253,7 @@ export type RestrictMcpConnectionRequest = Message<"wormation.v1.RestrictMcpConn
  * Use `create(RestrictMcpConnectionRequestSchema)` to create a new message.
  */
 export const RestrictMcpConnectionRequestSchema: GenMessage<RestrictMcpConnectionRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 8);
+  messageDesc(file_wormation_v1_auth, 9);
 
 /**
  * @generated from message wormation.v1.RestrictMcpConnectionResponse
@@ -234,7 +266,7 @@ export type RestrictMcpConnectionResponse = Message<"wormation.v1.RestrictMcpCon
  * Use `create(RestrictMcpConnectionResponseSchema)` to create a new message.
  */
 export const RestrictMcpConnectionResponseSchema: GenMessage<RestrictMcpConnectionResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 9);
+  messageDesc(file_wormation_v1_auth, 10);
 
 /**
  * @generated from message wormation.v1.ApiToken
@@ -281,7 +313,7 @@ export type ApiToken = Message<"wormation.v1.ApiToken"> & {
  * Use `create(ApiTokenSchema)` to create a new message.
  */
 export const ApiTokenSchema: GenMessage<ApiToken> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 10);
+  messageDesc(file_wormation_v1_auth, 11);
 
 /**
  * @generated from message wormation.v1.ListApiTokensRequest
@@ -294,7 +326,7 @@ export type ListApiTokensRequest = Message<"wormation.v1.ListApiTokensRequest"> 
  * Use `create(ListApiTokensRequestSchema)` to create a new message.
  */
 export const ListApiTokensRequestSchema: GenMessage<ListApiTokensRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 11);
+  messageDesc(file_wormation_v1_auth, 12);
 
 /**
  * @generated from message wormation.v1.ListApiTokensResponse
@@ -321,7 +353,7 @@ export type ListApiTokensResponse = Message<"wormation.v1.ListApiTokensResponse"
  * Use `create(ListApiTokensResponseSchema)` to create a new message.
  */
 export const ListApiTokensResponseSchema: GenMessage<ListApiTokensResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 12);
+  messageDesc(file_wormation_v1_auth, 13);
 
 /**
  * @generated from message wormation.v1.IssueApiTokenRequest
@@ -355,7 +387,7 @@ export type IssueApiTokenRequest = Message<"wormation.v1.IssueApiTokenRequest"> 
  * Use `create(IssueApiTokenRequestSchema)` to create a new message.
  */
 export const IssueApiTokenRequestSchema: GenMessage<IssueApiTokenRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 13);
+  messageDesc(file_wormation_v1_auth, 14);
 
 /**
  * @generated from message wormation.v1.IssueApiTokenResponse
@@ -379,7 +411,7 @@ export type IssueApiTokenResponse = Message<"wormation.v1.IssueApiTokenResponse"
  * Use `create(IssueApiTokenResponseSchema)` to create a new message.
  */
 export const IssueApiTokenResponseSchema: GenMessage<IssueApiTokenResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 14);
+  messageDesc(file_wormation_v1_auth, 15);
 
 /**
  * @generated from message wormation.v1.RevokeApiTokenRequest
@@ -396,7 +428,7 @@ export type RevokeApiTokenRequest = Message<"wormation.v1.RevokeApiTokenRequest"
  * Use `create(RevokeApiTokenRequestSchema)` to create a new message.
  */
 export const RevokeApiTokenRequestSchema: GenMessage<RevokeApiTokenRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 15);
+  messageDesc(file_wormation_v1_auth, 16);
 
 /**
  * @generated from message wormation.v1.RevokeApiTokenResponse
@@ -409,7 +441,7 @@ export type RevokeApiTokenResponse = Message<"wormation.v1.RevokeApiTokenRespons
  * Use `create(RevokeApiTokenResponseSchema)` to create a new message.
  */
 export const RevokeApiTokenResponseSchema: GenMessage<RevokeApiTokenResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 16);
+  messageDesc(file_wormation_v1_auth, 17);
 
 /**
  * @generated from message wormation.v1.User
@@ -456,7 +488,7 @@ export type User = Message<"wormation.v1.User"> & {
  * Use `create(UserSchema)` to create a new message.
  */
 export const UserSchema: GenMessage<User> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 17);
+  messageDesc(file_wormation_v1_auth, 18);
 
 /**
  * @generated from message wormation.v1.LoginRequest
@@ -485,7 +517,7 @@ export type LoginRequest = Message<"wormation.v1.LoginRequest"> & {
  * Use `create(LoginRequestSchema)` to create a new message.
  */
 export const LoginRequestSchema: GenMessage<LoginRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 18);
+  messageDesc(file_wormation_v1_auth, 19);
 
 /**
  * @generated from message wormation.v1.LoginResponse
@@ -514,7 +546,7 @@ export type LoginResponse = Message<"wormation.v1.LoginResponse"> & {
  * Use `create(LoginResponseSchema)` to create a new message.
  */
 export const LoginResponseSchema: GenMessage<LoginResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 19);
+  messageDesc(file_wormation_v1_auth, 20);
 
 /**
  * @generated from message wormation.v1.LogoutRequest
@@ -527,7 +559,7 @@ export type LogoutRequest = Message<"wormation.v1.LogoutRequest"> & {
  * Use `create(LogoutRequestSchema)` to create a new message.
  */
 export const LogoutRequestSchema: GenMessage<LogoutRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 20);
+  messageDesc(file_wormation_v1_auth, 21);
 
 /**
  * @generated from message wormation.v1.LogoutResponse
@@ -540,7 +572,7 @@ export type LogoutResponse = Message<"wormation.v1.LogoutResponse"> & {
  * Use `create(LogoutResponseSchema)` to create a new message.
  */
 export const LogoutResponseSchema: GenMessage<LogoutResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 21);
+  messageDesc(file_wormation_v1_auth, 22);
 
 /**
  * @generated from message wormation.v1.GetCurrentUserRequest
@@ -553,7 +585,7 @@ export type GetCurrentUserRequest = Message<"wormation.v1.GetCurrentUserRequest"
  * Use `create(GetCurrentUserRequestSchema)` to create a new message.
  */
 export const GetCurrentUserRequestSchema: GenMessage<GetCurrentUserRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 22);
+  messageDesc(file_wormation_v1_auth, 23);
 
 /**
  * @generated from message wormation.v1.GetCurrentUserResponse
@@ -570,7 +602,7 @@ export type GetCurrentUserResponse = Message<"wormation.v1.GetCurrentUserRespons
  * Use `create(GetCurrentUserResponseSchema)` to create a new message.
  */
 export const GetCurrentUserResponseSchema: GenMessage<GetCurrentUserResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_auth, 23);
+  messageDesc(file_wormation_v1_auth, 24);
 
 /**
  * Local login, browser sessions and scoped API tokens.

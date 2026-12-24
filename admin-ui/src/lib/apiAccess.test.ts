@@ -11,15 +11,18 @@ describe('MCP authentication methods', () => {
     for (const entry of examples) {
       expect(entry.code).toContain(url)
       expect(entry.code).not.toMatch(/Bearer|API_TOKEN|Authorization/)
+      expect(entry.code).not.toMatch(/flows:write|admin|flows:purge/)
       if (entry.language === 'json') expect(() => JSON.parse(entry.code)).not.toThrow()
     }
   })
 
   it('requests draft scopes in each client’s own format', () => {
-    const code = (id: string) => examples.find(entry => entry.id === id)?.code
+    const drafts = oauthSnippets(url, ['flows:read', 'flows:write'])
+    const code = (id: string) => drafts.find(entry => entry.id === id)?.code
     expect(code('claude-code')).toContain('"scopes": "flows:read flows:write"')
     expect(code('opencode')).toContain('"scope": "flows:read flows:write"')
     expect(code('codex')).toContain(`oauth_resource = "${url}"`)
+    expect(code('codex')).toContain('scopes = ["flows:read","flows:write"]')
     expect(code('vibe')).toContain('--scope flows:read --scope flows:write')
   })
 

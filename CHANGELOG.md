@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Choose **Inspect runs**, **Run and debug**, **Release flows**, **Inspect
+  tables** or **Admin** during MCP OAuth consent. **Edit drafts** now includes
+  local gRPC compilation. Tenant admins and owners can delegate every management
+  tool with separate confirmations for administration and permanent deletion.
+  Existing grants keep their tools. Upgrade every server and then the Admin
+  UI before reopening discovery and consent.
+
 ### Changed
 
 - The main navigation now shows **Workflow Chat** as **Chat**.

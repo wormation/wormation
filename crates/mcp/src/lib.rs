@@ -128,9 +128,7 @@ async fn authenticate(
                     && let Some(name) = req.headers().get("Mcp-Name").and_then(|v| v.to_str().ok())
                     && let Some((_, required)) = permissions::requirements(name)
                     && required.iter().any(|s| !identity.principal.allows(*s))
-                    && required
-                        .iter()
-                        .all(|s| identity.principal.role.allows(*s) && *s != Scope::Admin)
+                    && required.iter().all(|s| identity.principal.role.allows(*s))
                     && let Some(url) = resource
                         .as_ref()
                         .and_then(|url| url.join("/.well-known/oauth-protected-resource/mcp").ok())

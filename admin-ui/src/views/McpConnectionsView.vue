@@ -21,7 +21,10 @@ const selected = ref('')
 const allowed = ref<string[]>([])
 const current = computed(() => data.value?.connections.find(c => c.id === selected.value))
 const client = ref('claude-code')
-const examples = computed(() => oauthSnippets(data.value?.url ?? ''))
+const profileName = ref('Inspect flows')
+const profiles = computed(() => data.value?.profiles.map(p => ({ value: p.name, label: p.name })) ?? [])
+const profile = computed(() => data.value?.profiles.find(p => p.name === profileName.value))
+const examples = computed(() => oauthSnippets(data.value?.url ?? '', profile.value?.scopes))
 const clients = computed(() => examples.value.map(({ id, label }) => ({ value: id, label })))
 const example = computed(() => examples.value.find(entry => entry.id === client.value))
 const groups = computed(() => {
@@ -54,6 +57,7 @@ async function load() {
   try {
     const response = await authClient.listMcpConnections({})
     data.value = response
+    if (!profile.value) profileName.value = 'Inspect flows'
     select(response.connections.find(c => c.id === selected.value) ?? response.connections[0])
   } catch (e) {
     data.value = undefined
@@ -137,22 +141,39 @@ onMounted(load)
           </Button>
         </div>
         <p class="text-sm text-muted-foreground">
-          Choose Inspect flows for read access. For Edit drafts, the client must request <code>flows:read flows:write</code>.
+          Choose a tool profile below to see which scopes to request. Review the tools when you sign in.
         </p>
         <details class="space-y-3 text-sm">
           <summary class="cursor-pointer font-medium">
             Client setup examples
           </summary>
-          <SimpleSelect
-            v-model="client"
-            :options="clients"
-            aria-label="OAuth client"
-            class="max-w-xs"
-          />
+          <div class="grid max-w-xl gap-3 sm:grid-cols-2">
+            <SimpleSelect
+              v-model="client"
+              :options="clients"
+              aria-label="OAuth client"
+            />
+            <SimpleSelect
+              v-if="profiles.length"
+              v-model="profileName"
+              :options="profiles"
+              aria-label="Tool profile"
+            />
+          </div>
+          <template v-if="profile">
+            <p>{{ profile.description }}</p>
+            <p
+              v-if="profile.scopes.includes('admin')"
+              class="font-medium"
+            >
+              Confirm administrative access separately at sign-in. Permanent deletion needs its own confirmation.
+            </p>
+            <p>Requested scopes: <code class="break-words select-all">{{ profile.scopes.join(' ') }}</code></p>
+          </template>
           <template v-if="example">
             <p>{{ example.hint }}</p>
             <CodeSnippet
-              :key="example.id"
+              :key="`${example.id}-${profileName}`"
               :code="example.code"
               :language="example.language"
               :file="example.file"
@@ -213,7 +234,7 @@ onMounted(load)
           </p>
           <template v-else>
             <p class="text-sm">
-              Each tool includes all its permitted actions. Uncheck tools to remove access. To add tools, authorize again from your agent.
+              Each tool includes all its permitted actions. Uncheck tools to remove access. To remove scopes, revoke and reconnect. To add tools, authorize again from your agent.
             </p>
             <div class="flex flex-wrap items-center gap-3">
               <Input

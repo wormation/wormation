@@ -34,7 +34,7 @@ body {
   color: var(--text);
 }
 main {
-  width: min(100%, 32rem);
+  width: min(100%, 46rem);
   min-width: 0;
   padding: clamp(1.25rem, 5vw, 2rem);
   overflow-wrap: anywhere;
@@ -82,6 +82,37 @@ li code {
   font-size: .75rem;
 }
 form { margin-top: 1.5rem; }
+.profiles { margin: .75rem 0 1.5rem; }
+.profiles > div {
+  display: grid;
+  grid-template-columns: 10rem 1fr;
+  align-items: center;
+  gap: .75rem;
+  padding: .375rem 0;
+  font-size: .8125rem;
+  color: var(--muted);
+}
+.profiles span { display: block; color: var(--text); }
+.profiles button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: inset .25rem 0 var(--accent);
+}
+input { accent-color: var(--accent); }
+input[type="search"] {
+  width: 100%;
+  margin: .75rem 0;
+  padding: .75rem;
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  font: inherit;
+}
+.scopes { color: var(--accent); }
+.confirmations:not(:empty) { margin-top: 1rem; font-size: .875rem; }
+#notice { color: var(--text); font-weight: 600; }
+[hidden], #notice:empty { display: none; }
 .actions { display: flex; gap: .75rem; margin: 1rem 0; }
 .tools { max-height: 36vh; overflow: auto; padding: 0 .75rem; background: var(--page); }
 h3 { font-size: .875rem; }
@@ -104,9 +135,10 @@ button[value="approve"] {
   color: var(--on-accent);
 }
 button:hover { filter: brightness(.92); }
-button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 
 @media (max-width: 28rem) {
+  .profiles > div { grid-template-columns: minmax(0, 1fr); gap: .375rem; }
   dl { grid-template-columns: 1fr; gap: .125rem; }
   dt:not(:first-child) { margin-top: .5rem; }
   li { flex-direction: column; align-items: start; }

@@ -31,6 +31,12 @@ message ListMcpConnectionsResponse {
   string url = 1;
   repeated McpConnection connections = 2;
   repeated McpTool tools = 3;
+  repeated McpProfile profiles = 4;
+}
+message McpProfile {
+  string name = 1;
+  string description = 2;
+  repeated string scopes = 3;
 }
 message McpTool {
   string name = 1;

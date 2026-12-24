@@ -8,13 +8,14 @@ see xref:ai:ai-nodes.adoc[AI nodes].
 
 == Quick start
 
-. Open *Account → MCP connections* in Wormation. Copy the full URL ending
-  in `/mcp`. If the URL is missing, see <<server-setup>>.
+. Open *Account → MCP connections* in Wormation. Under *Client setup examples*,
+  choose your client and tool profile. Copy the configuration or the full URL
+  ending in `/mcp`. If the URL is missing, see <<server-setup>>.
 . <<_connect_a_coding_agent_with_oauth_20,Configure your client>>.
   Start with `flows:read` for inspection. To create or edit drafts, request
   `flows:read flows:write`.
 . Sign in through the browser. Check the client name, callback URL, account
-  and tenant. Choose *Inspect flows* or *Edit drafts*, review the checked
+  and tenant. Choose a tool profile, review the checked
   tools and authorize. An existing session may take you straight to consent.
 . Return to the agent and try this read-only request:
 
@@ -48,9 +49,10 @@ with your installation's URL already filled in.
 <<vscode,VS Code with GitHub Copilot>> · <<_google_antigravity,Google Antigravity>>
 |===
 
-The explicit examples request draft editing. For inspection only, remove
-`flows:write`. If a client omits the scope, Wormation defaults to
-`flows:read`. If it requests more than your role allows, sign-in fails.
+The examples request `flows:read` for *Inspect flows*. This is also the
+default if a client omits the scope. For *Edit drafts*, add `flows:write`.
+For other profiles, see <<_manage_agent_permissions,Manage agent permissions>>.
+If the client requests more than your role allows, sign-in fails.
 OpenCode 2.6.1 has been tested against Wormation. The other setups follow
 the linked client documentation; OAuth behavior can vary by version.
 
@@ -65,7 +67,7 @@ In the project's `.mcp.json`, add:
     "wormation": {
       "type": "http",
       "url": "https://automation.example.com/mcp",
-      "oauth": { "scopes": "flows:read flows:write" }
+      "oauth": { "scopes": "flows:read" }
     }
   }
 }
@@ -85,7 +87,7 @@ Add this section to `~/.codex/config.toml`. Use the same URL on both lines.
 [mcp_servers.wormation]
 url = "https://automation.example.com/mcp"
 oauth_resource = "https://automation.example.com/mcp"
-scopes = ["flows:read", "flows:write"]
+scopes = ["flows:read"]
 ----
 
 Run `codex mcp login wormation`, then open `/mcp` in
@@ -106,7 +108,7 @@ In `opencode.json` for https://opencode.ai/docs/mcp-servers[OpenCode v2], add:
       "wormation": {
         "type": "remote",
         "url": "https://automation.example.com/mcp",
-        "oauth": { "scope": "flows:read flows:write" }
+        "oauth": { "scope": "flows:read" }
       }
     }
   }
@@ -124,7 +126,7 @@ one `--scope` per permission and opens your browser for sign-in:
 [source,shell]
 ----
 vibe mcp add wormation --url https://automation.example.com/mcp \
-  --scope flows:read --scope flows:write
+  --scope flows:read
 ----
 
 === Claude Desktop
@@ -181,27 +183,57 @@ If the client cannot complete that flow, see <<_connect_a_client>>.
 
 == Manage agent permissions
 
-The requested scopes determine which tools you can select. The checked
-tools determine what this connection can call. Wormation also checks your
-current role and tenant policy on every request.
+The client requests scopes. Your role and those scopes determine which
+tools you can select. Choosing a profile replaces all selections, including
+tools hidden by search. Uncheck individual tools to make a *Custom* selection.
+Wormation checks the approved list, your current role and tenant policy on
+every request. Ask your client to request any missing scopes and reconnect.
 
 [cols="1,2,2",options="header"]
 |===
 |Goal |Request |Choose at consent
 |Inspect flows |`flows:read` |*Inspect flows* includes discovery, examples, validation, folder and tag lists, icon choices, direct subflows and previews of mappings, documents and logs using supplied samples.
-|Create and edit drafts |`flows:read flows:write` |*Edit drafts* adds `create_flow`, `patch_flow` and `update_flow_tags`. Publishing, activation, execution and directory changes stay unchecked.
-|Inspect runs |`runs:read` |Select only the history, trace and data tools you need. Retained data may be sensitive.
-|Test a draft |`flows:read flows:write runs:execute runs:read` |Choose *Edit drafts*, then enable `run_flow`, `get_run` and any required inspection tools.
+|Create and edit drafts |`flows:read flows:write` |*Edit drafts* adds `create_flow`, `patch_flow`, `update_flow_tags` and `compile_grpc_definition` for local `.proto` files. Publishing, activation, execution and directory changes stay unchecked.
+|Inspect runs |`runs:read` |*Inspect runs* reads history, statistics, logs, traces and node data. Retained data may be sensitive.
+|Test a draft |`flows:read flows:write runs:read runs:execute` |*Run and debug* combines editing and run inspection with start, retry, cancel, continue and preview inspection. Runs can change external systems. Approving a pending agent tool call requires selecting `decide_agent_tool` separately.
+|Release a flow |`flows:read flows:write` plus `admin` for admin-only publishing |*Release flows* adds publication, activation and deactivation to inspection. Activating an unpublished flow can publish it.
+|Inspect tables |`tables:read` |*Inspect tables* reads schemas, folders, icons, saved views and row data.
+|Administer the tenant through MCP |All scopes below |*Admin* selects every registered management tool. Only tenant admins and owners can approve it.
 |Find credentials |`credentials:read` |Select `list_credentials` for names, IDs and types. Include `flows:read` to read the credential resource.
 |===
+
+Each checked tool includes all actions allowed by the granted scopes.
+For example, `runs:read` lets `get_flow` include pinned data. Validating or
+editing an Internal Table node needs `tables:read`, plus `tables:write` for
+write operations. Request the smallest scope set that supports the task.
+
+For *Admin*, use a client that can explicitly request these scopes:
+
+[source,text]
+----
+flows:read flows:write flows:purge runs:read runs:execute credentials:read admin tables:read tables:write tables:manage
+----
+
+[WARNING]
+====
+Confirm `admin` and `flows:purge` separately, including on reconnect.
+Administrative access can change production, plugin credential links,
+workflow endpoints and tenant settings. Purging permanently deletes archived
+flows and their history. To withhold a permission, leave it unconfirmed and
+uncheck every tool requiring it. Switching profiles clears both confirmations.
+The token response reports the granted scopes. Use those scopes or omit
+`scope` when refreshing. Feature settings, operation confirmations and
+approval requirements still apply. The grant works only at management `/mcp`.
+====
 
 *Account → MCP connections* lists active grants. Select a connection,
 uncheck tools and save restrictions to block new calls immediately. Revoke
 the grant to stop all new calls. Refresh the client's tool list after a
 change. To add tools or switch tenants, authorize again. For the same client,
 account and tenant, the consent form remembers your last selection. Select
-a preset again to include its new tools and review the checkboxes before
-approving. Existing grants keep their tool selections.
+a profile again to include its new tools and review the checkboxes before
+approving. Existing grants keep their tool selections. To remove a scope,
+revoke the old connection and authorize again.
 
 Access tokens last one hour. Clients that support refresh tokens can renew
 access automatically for 30 days from approval, including after a server
@@ -444,3 +476,8 @@ Set `WORMATION_PUBLIC_BASE_URL` to the browser-facing origin, for example
 Use HTTPS outside loopback. Local API servers normally use
 `http://localhost:8080/mcp` with the default `WORMATION_LISTEN`.
 Loopback is allowed by default. Requests are stateless across replicas.
+
+During an upgrade, pause new `/oauth/authorize` requests and discovery at the
+proxy until all server replicas enforce per-tool administrative access.
+Then update the Admin UI and reopen discovery and consent. Existing grants
+do not gain tools on refresh. No worker update or grant migration is needed.

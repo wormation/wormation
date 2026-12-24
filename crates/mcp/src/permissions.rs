@@ -10,9 +10,31 @@ pub struct ManagementTool {
     pub category: &'static str,
 }
 
-pub(super) fn requirements(name: &str) -> Option<(&'static str, Vec<Scope>)> {
-    use Scope::*;
-    Some(match name {
+// Keep the reviewed names enumerable so tests can also catch stale permissions.
+macro_rules! reviewed_tools {
+    ($($($name:literal)|+ => $policy:expr),+ $(,)?) => {
+        pub(super) fn requirements(name: &str) -> Option<(&'static str, Vec<Scope>)> {
+            use Scope::*;
+            Some(match name {
+                $($($name)|+ => $policy,)+
+                _ => return None,
+            })
+        }
+
+        #[test]
+        fn every_registered_tool_has_one_reviewed_policy() {
+            let mut reviewed = vec![$($($name,)+)+];
+            reviewed.sort_unstable();
+            assert!(reviewed.windows(2).all(|pair| pair[0] != pair[1]));
+            let mut registered: Vec<_> = crate::tools::registered_tools()
+                .into_iter().map(|t| t.name.into_owned()).collect();
+            registered.sort_unstable();
+            assert_eq!(reviewed, registered);
+        }
+    };
+}
+
+reviewed_tools! {
         "get_management_context" | "search_tenant" => ("Discovery", vec![]),
         "list_node_types"
         | "get_flow_authoring_guide"
@@ -65,9 +87,7 @@ pub(super) fn requirements(name: &str) -> Option<(&'static str, Vec<Scope>)> {
         | "list_executions"
         | "get_execution_statistics"
         | "get_node_data" => ("Run data", vec![RunsRead]),
-        "run_flow" | "retry_run" | "cancel_run" | "continue_run" => {
-            ("Run control", vec![RunsExecute])
-        }
+        "run_flow" | "retry_run" | "cancel_run" | "continue_run" => ("Run control", vec![RunsExecute]),
         "get_agent_preview" => ("Run data", vec![FlowsWrite, RunsExecute, RunsRead]),
         "decide_agent_tool" => ("Run control", vec![FlowsWrite, RunsExecute]),
         "prepare_trigger_sample"
@@ -83,10 +103,13 @@ pub(super) fn requirements(name: &str) -> Option<(&'static str, Vec<Scope>)> {
         | "export_package"
         | "import_package"
         | "publish_package" => ("Packages", vec![FlowsWrite]),
-        "deprecate_package" | "delete_package_release" => ("Packages", vec![publish_scope()]),
-        "list_credentials" | "begin_graphql_schema" | "get_graphql_schema" => {
-            ("Credentials", vec![CredentialsRead])
-        }
+        "deprecate_package" | "delete_package_release" => ("Packages", {
+            let mut scopes = vec![FlowsWrite, publish_scope()];
+            scopes.dedup();
+            scopes
+        }),
+        "list_credentials" | "begin_graphql_schema" | "get_graphql_schema" =>
+            ("Credentials", vec![CredentialsRead]),
         "try_mcp_tool" | "begin_grpc_reflection" | "get_grpc_reflection" => (
             "Credentials",
             vec![CredentialsRead, FlowsWrite, RunsExecute],
@@ -94,10 +117,9 @@ pub(super) fn requirements(name: &str) -> Option<(&'static str, Vec<Scope>)> {
         "check_mcp_bindings"
         | "list_credential_flows"
         | "apply_plugin_upgrade"
-        | "review_plugin_replacement" => {
-            ("Credentials", vec![CredentialsRead, FlowsRead, FlowsWrite])
-        }
-        "compile_grpc_definition" => ("Credentials", vec![FlowsWrite]),
+        | "review_plugin_replacement" =>
+            ("Credentials", vec![CredentialsRead, FlowsRead, FlowsWrite]),
+        "compile_grpc_definition" => ("Manage flows", vec![FlowsWrite]),
         "browse_remote_directory"
         | "lookup_plugin_choices"
         | "begin_database_catalog"
@@ -119,9 +141,24 @@ pub(super) fn requirements(name: &str) -> Option<(&'static str, Vec<Scope>)> {
         | "save_internal_table_folder"
         | "delete_internal_table_folder"
         | "move_internal_table" => ("Tables", vec![TablesManage]),
-        // Admin, purge and unclassified tools are outside the OAuth catalogue.
-        _ => return None,
-    })
+        "browse_dev_plugin_directories" | "reload_dev_plugin" | "list_dev_plugins" =>
+            ("Development plugins", vec![Admin]),
+        "browse_github_plugins"
+        | "browse_instance_plugins"
+        | "browse_public_github_plugins"
+        | "get_marketplace_plugin_listing"
+        | "open_github_plugin"
+        | "get_github_plugin_listing"
+        | "inspect_plugin_removal"
+        | "remove_unused_plugin" => ("Plugin administration", vec![Admin]),
+        "list_plugin_credentials" | "review_plugin_credentials" =>
+            ("Plugin administration", vec![Admin, CredentialsRead]),
+        "create_environment" | "set_environment_variable" => ("Environments", vec![Admin]),
+        "list_workflow_endpoints"
+        | "get_workflow_endpoint"
+        | "publish_workflow_endpoint"
+        | "unpublish_workflow_endpoint" => ("Workflow endpoints", vec![Admin]),
+        "purge_archived_flows" => ("Permanent deletion", vec![FlowsPurge]),
 }
 
 pub fn management_tools() -> Vec<ManagementTool> {
@@ -193,4 +230,50 @@ pub(crate) fn require_tool(parts: &Parts, name: &str) -> Result<(), ErrorData> {
         ),
         None,
     ))
+}
+
+#[test]
+fn admin_dispatch_requires_both_tool_and_scope() {
+    use wormation_auth::{ApiToken, Role};
+    use wormation_db::Uuid;
+    let catalogue = management_tools();
+    let names: Vec<_> = catalogue.iter().map(|t| t.name.clone()).collect();
+    let (mut parts, _) = axum::http::Request::new(()).into_parts();
+    parts.extensions.insert(Principal {
+        user_id: Some(Uuid::new_v4()),
+        tenant_id: Uuid::new_v4(),
+        email: String::new(),
+        display_name: String::new(),
+        api_token: Some(ApiToken {
+            id: Uuid::new_v4(),
+            scopes: Scope::ALL.into(),
+        }),
+        role: Role::Admin,
+        super_admin: false,
+    });
+    parts.extensions.insert(Policy {
+        tenant_name: String::new(),
+        tools: Some(names),
+    });
+    fn token(parts: &mut Parts) -> &mut ApiToken {
+        parts
+            .extensions
+            .get_mut::<Principal>()
+            .unwrap()
+            .api_token
+            .as_mut()
+            .unwrap()
+    }
+    for tool in &catalogue {
+        require_tool(&parts, &tool.name).unwrap();
+        for &scope in &tool.scopes {
+            token(&mut parts).scopes.remove(&scope);
+            assert!(require_tool(&parts, &tool.name).is_err(), "{}", tool.name);
+            token(&mut parts).scopes.insert(scope);
+        }
+    }
+    parts.extensions.get_mut::<Policy>().unwrap().tools = Some(vec![]);
+    for tool in &catalogue {
+        assert!(require_tool(&parts, &tool.name).is_err(), "{}", tool.name);
+    }
 }
