@@ -7,10 +7,12 @@ use wormation_db::{
     PgPool, Uuid, credentials,
     retention::FlowSettings,
     trigger_samples::{self as store, Acquisition, Outcome, Sample, Selection},
+    triggers::callback_ingress,
 };
 use wormation_engine::{FlowDefinition, Node};
 use wormation_triggers::{
     Webhook,
+    callback::Declaration,
     event::{self, Poll, Source, Stream},
     sample::{self, Capture},
 };
@@ -90,6 +92,8 @@ struct Binding<'a> {
     node: &'a Node,
     draft_key: [u8; 32],
     settings: FlowSettings,
+    /// Set for a trigger of an installed plugin.
+    callback: Option<Declaration>,
 }
 
 async fn binding<'a>(pool: &PgPool, tenant: Uuid, draft: &Draft<'a>) -> Result<Binding<'a>> {
@@ -100,8 +104,12 @@ async fn binding<'a>(pool: &PgPool, tenant: Uuid, draft: &Draft<'a>) -> Result<B
     let node = draft
         .definition
         .node(draft.trigger)
-        .filter(|node| !node.disabled && sample::contract(&node.kind).is_some())
+        .filter(|node| !node.disabled)
         .ok_or(Error::NotFound("enabled draft trigger"))?;
+    let callback = callback_ingress::declaration(pool, tenant, &node.kind).await?;
+    if callback.is_none() && sample::contract(&node.kind).is_none() {
+        return Err(Error::NotFound("enabled draft trigger"));
+    }
     if draft.definition.edges.iter().any(|edge| edge.to == node.id) {
         return Err(Error::Invalid(
             "a trigger must be a root node in the draft".into(),
@@ -128,6 +136,7 @@ async fn binding<'a>(pool: &PgPool, tenant: Uuid, draft: &Draft<'a>) -> Result<B
         node,
         draft_key: draft_key.into(),
         settings,
+        callback,
     })
 }
 
@@ -142,6 +151,7 @@ pub async fn prepare(
         node,
         draft_key,
         settings,
+        callback,
     } = binding(pool, caller.tenant, &draft).await?;
     let selection = Selection {
         tenant: caller.tenant,
@@ -152,23 +162,27 @@ pub async fn prepare(
     };
     let mut webhook_path = None;
     let action = match action {
-        Action::Generate => Action::Example(
-            sample::example_in_zone(
+        Action::Generate => Action::Example(match &callback {
+            Some(declaration) => declaration.sample(),
+            None => sample::example_in_zone(
                 &node.kind,
                 &node.config,
                 Utc::now(),
                 settings.run_timezone()?,
             )
             .map_err(Error::Invalid)?,
-        ),
+        }),
         action => action,
     };
     let created = match action {
         Action::Example(input) => {
             let outcome = Outcome::from_input(input);
             if let Outcome::Ready(value) = &outcome {
-                sample::validate_example(&node.kind, &node.config, value)
-                    .map_err(Error::Invalid)?;
+                match &callback {
+                    Some(declaration) => sample::check_fields(&declaration.contract(), value),
+                    None => sample::validate_example(&node.kind, &node.config, value),
+                }
+                .map_err(Error::Invalid)?;
             }
             store::create(pool, selection, Acquisition::Example(outcome)).await?
         }
@@ -177,6 +191,7 @@ pub async fn prepare(
             let trigger = match node.kind.as_str() {
                 wormation_triggers::github::KIND => "github_issues",
                 wormation_triggers::strava::KIND => "strava_activity",
+                _ if callback.is_some() => wormation_triggers::callback::REGISTRATION,
                 _ => {
                     return Err(Error::Invalid(
                         "this trigger does not use retained events as samples".into(),
@@ -205,9 +220,7 @@ pub async fn prepare(
             .await?
         }
         Action::Capture => {
-            let contract =
-                sample::contract(&node.kind).expect("binding requires a sample contract");
-            match contract.capture {
+            match sample::contract(&node.kind).and_then(|contract| contract.capture) {
                 Some(Capture::Webhook) => {
                     if node.config["auth"] == "credential" && !caller.can_use_credentials {
                         return Err(Error::Permission(
@@ -331,6 +344,7 @@ pub async fn load(
         node,
         draft_key,
         settings,
+        ..
     } = binding(pool, caller.tenant, &draft).await?;
     if sample.draft_key != draft_key {
         return Err(Error::Conflict(

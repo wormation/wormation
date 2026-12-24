@@ -342,8 +342,18 @@ impl NodeDescriptor {
     }
 
     pub fn trigger_input(&self) -> Option<wormation_triggers::sample::Contract> {
+        if !self.trigger {
+            return None;
+        }
+        self.callback_trigger()
+            .map(|declaration| declaration.contract())
+            .or_else(|| wormation_triggers::sample::contract(&self.kind))
+    }
+
+    /// Set only for triggers that an installed plugin declares.
+    pub fn callback_trigger(&self) -> Option<wormation_triggers::callback::Declaration> {
         self.trigger
-            .then(|| wormation_triggers::sample::contract(&self.kind))
+            .then(|| wormation_triggers::callback::Declaration::from_schema(&self.config_schema))
             .flatten()
     }
 }
@@ -473,6 +483,34 @@ impl Registry {
                 .retain(|_, node| !node.requires_credential_access());
         }
         self
+    }
+
+    /// Triggers to register on publication, including those of plugins.
+    pub fn registrations(
+        &self,
+        definition: &wormation_engine::FlowDefinition,
+    ) -> Result<Vec<wormation_triggers::Registration>, wormation_triggers::Error> {
+        let mut result = wormation_triggers::registrations(definition)?;
+        for node in definition.nodes.iter().filter(|node| !node.disabled) {
+            let Some(declaration) = self
+                .nodes
+                .get(node.kind.as_str())
+                .and_then(|node| node.descriptor().callback_trigger())
+            else {
+                continue;
+            };
+            let trigger = declaration
+                .resolve(&node.kind, &node.config)
+                .map_err(|error| wormation_triggers::Error::Node {
+                    node: node.id.clone(),
+                    error: Box::new(error),
+                })?;
+            result.push(wormation_triggers::Registration {
+                node_id: node.id.clone(),
+                kind: wormation_triggers::Kind::Callback(trigger),
+            });
+        }
+        Ok(result)
     }
 
     /// Tenant registries and service clones share the one-way database cutover.

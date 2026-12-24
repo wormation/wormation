@@ -102,6 +102,8 @@ pub struct Prepared {
     pub manifest: Manifest,
     pub digest: Fingerprint,
     pub qualified_kinds: Vec<String>,
+    /// Callback triggers by qualified kind.
+    pub callback_triggers: BTreeMap<String, wormation_triggers::callback::Declaration>,
 }
 
 impl Manifest {
@@ -408,6 +410,17 @@ impl Manifest {
                     "choice lookups require a native HTTP connection"
                 );
             }
+            ensure!(
+                !policy
+                    .requires
+                    .contains(wormation_triggers::callback::REQUIREMENT)
+                    || (policy.requires.len() == 1
+                        && !self
+                            .credential_bindings
+                            .iter()
+                            .any(|b| b.kinds.contains(kind))),
+                "a callback trigger cannot use credentials or other operations"
+            );
             if policy.requires.contains("signed-response") {
                 let mut bindings = self
                     .credential_bindings
@@ -1307,6 +1320,7 @@ impl Catalog {
                 manifest,
                 digest,
                 qualified_kinds: Vec::new(),
+                callback_triggers: BTreeMap::new(),
             });
         }
         ensure!(
@@ -1329,21 +1343,25 @@ impl Catalog {
         }
         let kinds = &manifest.kinds;
         self.report(format!("Validated {} node export(s).", kinds.len()));
-        let qualified_kinds = kinds
+        let qualified = |kind: &str| {
+            if dev {
+                format!("devlink.{}.{kind}", manifest.id)
+            } else {
+                qualify(&manifest.id, &manifest.version, &digest, kind)
+            }
+        };
+        let qualified_kinds = kinds.iter().map(|kind| qualified(kind)).collect();
+        let callback_triggers = compiled
+            .descriptors
             .iter()
-            .map(|kind| {
-                if dev {
-                    format!("devlink.{}.{kind}", manifest.id)
-                } else {
-                    qualify(&manifest.id, &manifest.version, &digest, kind)
-                }
-            })
+            .filter_map(|d| Some((qualified(&d.kind), d.callback_trigger()?)))
             .collect();
         Ok(Prepared {
             signer,
             manifest,
             digest,
             qualified_kinds,
+            callback_triggers,
         })
     }
 

@@ -182,6 +182,53 @@ Handle a missing activity or revoked grant without assuming that a deletion
 hint can still be fetched. Athlete deauthorization hints remove the link and
 do not start an activity run.
 
+[#plugin-callbacks]
+== Callback triggers from plugins
+
+An installed plugin can add a trigger node for a service that sends its events
+to one address per application, such as Strava. The plugin only declares which
+event fields to compare. Wormation answers the callback, checks it and starts the
+runs. No plugin code runs before that.
+
+. Install and enable the plugin. In *Manage capabilities*, approve
+  `callback-trigger` for the node.
+. Configure the API server with a private JSON file at
+  `WORMATION_CALLBACK_APPS_FILE`:
++
+[source,json]
+----
+[
+  {
+    "package": "strava",
+    "kind": "strava.activity",
+    "applicationId": 12345,
+    "tenantId": "00000000-0000-0000-0000-000000000001",
+    "callbackToken": "<random URL-safe token of 32–128 characters>",
+    "verifyToken": "<different random token of 16–128 bytes>",
+    "subscriptionId": null
+  }
+]
+----
+. Register `https://your-wormation-host/callbacks/strava/12345/<callbackToken>`
+  with the service, set the returned `subscriptionId` in the file and restart all
+  server replicas. Forward `/callbacks/` to the API server and keep its paths out
+  of access logs.
+. Link each account that has authorized the application:
+  `wormation-server callback-account --package strava --app 12345 --account 222 link`.
+  Use `unlink` to stop accepting its events.
+. Add the trigger node, enter the IDs, then publish and activate the flow.
+
+An existing Strava callback needs no changes. The `/strava/push/` address,
+`WORMATION_STRAVA_APPS_FILE` and the `strava-athlete` command serve the plugin
+and the built-in node at the same time, with the same linked athletes. Configure
+each application in only one of the two files.
+
+The run input is `{verified: false, applicationId, event}`. Repeated events are
+ignored for 24 hours. The body is limited to 16 KiB. *Blocked* in trigger health
+means that the plugin version is disabled or `callback-trigger` is not approved.
+Plugin developers can use a xref:development:local-links.adoc#callback-triggers[development link] instead.
+Tenant backups do not contain linked accounts. Link them again after a restore.
+
 == Event-trigger health
 
 Select an RSS, file, IMAP, Kafka, MQTT, or RabbitMQ trigger and open its *Parameters*.

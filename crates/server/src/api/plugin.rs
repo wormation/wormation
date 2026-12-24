@@ -1669,6 +1669,14 @@ impl PluginService for PluginApi {
         plugins::record_operations(&mut tx, tenant, &mut result, package.operations())
             .await
             .map_err(db_err)?;
+        wormation_db::triggers::callback_ingress::record(
+            &mut tx,
+            tenant,
+            &result,
+            &package.prepared.callback_triggers,
+        )
+        .await
+        .map_err(db_err)?;
         let conflict = if matches!(result, plugins::UploadResult::Conflict) {
             sqlx::query_scalar::<_,bool>("SELECT digest<>$4 OR manifest_hash IS DISTINCT FROM $5 FROM plugin_versions WHERE tenant_id=$1 AND package=$2 AND version=$3")
                 .bind(tenant).bind(&r.package).bind(&package.prepared.manifest.version).bind(package.prepared.digest.as_slice())
@@ -1804,6 +1812,14 @@ impl PluginService for PluginApi {
         plugins::record_operations(&mut tx, tenant, &mut result, package.operations())
             .await
             .map_err(db_err)?;
+        wormation_db::triggers::callback_ingress::record(
+            &mut tx,
+            tenant,
+            &result,
+            &package.prepared.callback_triggers,
+        )
+        .await
+        .map_err(db_err)?;
         tx.commit().await.map_err(super::database_error)?;
         Ok(Response::new(pb::UploadPluginResponse {
             plugin: Some(installed(result)?),

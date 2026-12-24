@@ -136,6 +136,11 @@ export function isPlugin(type?: NodeType) {
   return type?.type.startsWith('tenantpkg.') || type?.type.startsWith('devlink.')
 }
 
+/** The host lets plugins declare callback triggers only. */
+export function isCallbackTrigger(type?: NodeType) {
+  return !!type?.trigger && !!isPlugin(type)
+}
+
 /** Present the host-owned binding separately; leave the descriptor and draft untouched. */
 export function editorFields(type?: NodeType): Field[] {
   const form = fields(type)

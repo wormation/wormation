@@ -21,6 +21,7 @@ use wormation_credentials::Resolved;
 use wormation_nodes::{
     HttpOptions, Node, NodeContext, NodeDescriptor, NodeError, NodeResult, PortItems, Registry,
 };
+use wormation_triggers::callback;
 
 mod bindings;
 pub mod choices;
@@ -183,6 +184,10 @@ impl Runtime {
             !compiled.policies.values().any(extended::Policy::protected),
             "protected HTTP requires installation"
         );
+        ensure!(
+            !compiled.descriptors.iter().any(|d| d.trigger),
+            "callback triggers require installation"
+        );
         let nodes = compiled
             .descriptors
             .into_iter()
@@ -245,6 +250,13 @@ impl Runtime {
                         .get(descriptor.kind.as_ref())
                         .is_some_and(extended::Policy::protected),
                 "protected HTTP requires protocol 0.3.0"
+            );
+            ensure!(
+                !descriptor.trigger
+                    || policies
+                        .get(descriptor.kind.as_ref())
+                        .is_some_and(|p| p.requires.contains(callback::REQUIREMENT)),
+                "callback triggers require protocol 0.3.0"
             );
             if choices::validate(&descriptor.config_schema)? {
                 let policy = policies
@@ -667,6 +679,13 @@ impl Node for ComponentNode {
                     .is_some_and(|s| s.parse::<wormation_db::Uuid>().is_ok()))
         {
             return Err("approve HTTP credential access and select a valid HTTP credential".into());
+        }
+        if let Some(declaration) =
+            callback::Declaration::from_schema(&self.descriptor.config_schema)
+        {
+            declaration
+                .resolve(&self.descriptor.kind, config)
+                .map_err(|error| error.to_string())?;
         }
         if let Some(binding) = &self.binding {
             let value = &config["credential"];
@@ -1264,7 +1283,7 @@ fn validate_descriptor(d: types::Descriptor) -> Result<NodeDescriptor> {
         inputs: d.inputs,
         outputs: d.outputs,
         dynamic_outputs: d.dynamic_outputs,
-        trigger: false,
+        trigger: config_schema.get(callback::SCHEMA_KEY).is_some(),
         config_schema,
         credentials: &[],
     })

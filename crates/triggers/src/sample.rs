@@ -388,6 +388,22 @@ pub fn validate_example(kind: &str, config: &Value, value: &Value) -> Result<(),
         }
         return Ok(());
     }
+    check_fields(&contract, value)?;
+    if kind == CONVERSATION
+        && !value["conversationId"].as_str().is_some_and(|id| {
+            id.strip_prefix(CONVERSATION_PREFIX)
+                .is_some_and(|id| Uuid::parse_str(id).is_ok())
+        })
+    {
+        return Err("use a generated test conversation ID".into());
+    }
+    if kind == event::MQTT && value["payload"]["id"].as_str().is_none_or(str::is_empty) {
+        return Err("provide a nonempty string payload.id".into());
+    }
+    Ok(())
+}
+
+pub fn check_fields(contract: &Contract, value: &Value) -> Result<(), String> {
     if !value.is_object() {
         return Err("provide one JSON object for this trigger".into());
     }
@@ -408,17 +424,6 @@ pub fn validate_example(kind: &str, config: &Value, value: &Value) -> Result<(),
                 field.value_type.as_str()
             ));
         }
-    }
-    if kind == CONVERSATION
-        && !value["conversationId"].as_str().is_some_and(|id| {
-            id.strip_prefix(CONVERSATION_PREFIX)
-                .is_some_and(|id| Uuid::parse_str(id).is_ok())
-        })
-    {
-        return Err("use a generated test conversation ID".into());
-    }
-    if kind == event::MQTT && value["payload"]["id"].as_str().is_none_or(str::is_empty) {
-        return Err("provide a nonempty string payload.id".into());
     }
     Ok(())
 }

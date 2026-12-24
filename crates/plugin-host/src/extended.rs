@@ -213,6 +213,7 @@ impl Policy {
                     | "approval"
                     | "http-alternative"
                     | "signed-response"
+                    | wormation_triggers::callback::REQUIREMENT
             ) || op.starts_with("lookup:")
                 || FORGES.iter().any(|f| f.operation == *op)
         })
@@ -324,6 +325,22 @@ pub(super) fn descriptors(
                 "signed responses require non-retryable HTTP and expressions"
             );
             requires.insert("signed-response".into());
+        }
+        if schema
+            .get(wormation_triggers::callback::SCHEMA_KEY)
+            .is_some()
+        {
+            wormation_triggers::callback::Declaration::check(&schema)
+                .map_err(anyhow::Error::msg)?;
+            ensure!(
+                !d.automatic_retry
+                    && !d.dynamic_outputs
+                    && d.inputs.is_empty()
+                    && d.outputs == ["main"]
+                    && requires.is_empty(),
+                "a callback trigger needs no inputs, one main output, no capabilities and no automatic retry"
+            );
+            requires.insert(wormation_triggers::callback::REQUIREMENT.into());
         }
         if schema["httpAlternative"] == true {
             ensure!(

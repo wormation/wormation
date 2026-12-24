@@ -89,7 +89,7 @@ async function readRuns(signal?: AbortSignal) {
     const result = await runClient.listRuns({ flowId: flow, offset: nextOffset.value, limit: PAGE }, { signal })
     if (!current()) return
     runs.value.push(...result.runs.filter((run) => run.triggerNodeId === trigger && run.finishedAt && !run.dataDiscarded
-      && (run.trigger === 'github_issues' || run.trigger === 'strava_activity'))
+      && ['github_issues', 'strava_activity', 'callback'].includes(run.trigger))
       .map((run) => ({ value: run.id, label: `${formatTime(run.createdAt)} (${run.status})` })))
     nextOffset.value += result.runs.length
     hasMore.value = result.runs.length === PAGE

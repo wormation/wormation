@@ -60,6 +60,10 @@ one `{"$approval":"reject"}` in place of the two Discord button IDs. The
 host supplies both IDs for the same run and Approval node and returns only
 the HTTP status. Signed callbacks still require a pending Approval, a linked
 reviewer and the configured application. A notification never decides a run.
+
+`callback-trigger` makes the node a trigger. It cannot be combined with other
+requirements. See xref:development:plugin-auth.adoc#callback-triggers[callback triggers].
+
 Declaring `http` does not grant network access. Set `automatic_retry = false`
 for a write whose result cannot safely be repeated after interruption.
 

@@ -82,7 +82,7 @@ import { type AssistantEntry, editorAssistant, expressionDraft } from './assista
 import { mappingContext, mappingNeighbors } from './fields/mapping'
 import { connectionAvailable, insertionPorts, sameConnection, splitEdge } from './connections'
 import { copyGraph, duplicateGraph, EditorHistory, layoutGraph, layouts, type LayoutAxis, preservesTrigger } from './editorCommands'
-import { type Config, DRAG_TYPE, bypassPort, defaultConfig, hasRuntimePorts, inputPorts, isDatabaseNode, isPlugin, outputPorts, parameterExpression, setParameterExpression } from './schema'
+import { type Config, DRAG_TYPE, bypassPort, defaultConfig, hasRuntimePorts, inputPorts, isCallbackTrigger, isDatabaseNode, isPlugin, outputPorts, parameterExpression, setParameterExpression } from './schema'
 import type { PortNeed } from './nodeSearch'
 import { flowPackage } from './packageContext'
 import { type QuickAddLink, type XY, inputPortFree, outputKey, overlaps, placeAtPoint, quickAddConnection, quickAddKey } from './quickAdd'
@@ -355,7 +355,8 @@ const selectedTriggerPanel = computed(() => {
   const kind = selected.value?.data?.type
   if (!kind || stash.value) return undefined
   if (eventTriggerKinds.has(kind)) return 'poll'
-  if (kind === 'trigger.githubIssues' || kind === 'trigger.stravaActivity') return kind
+  if (kind === 'trigger.githubIssues') return kind
+  if (kind === 'trigger.stravaActivity' || isCallbackTrigger(typeOf(selectedId.value))) return 'callback'
   if (!readonly.value && (kind === 'trigger.webhook' || kind === 'trigger.cron')) return kind
   return undefined
 })

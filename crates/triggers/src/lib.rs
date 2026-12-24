@@ -7,6 +7,7 @@ use serde_json::Value;
 use uuid::Uuid;
 use wormation_engine::FlowDefinition;
 
+pub mod callback;
 pub mod discord_approval;
 pub mod event;
 pub mod github;
@@ -52,6 +53,8 @@ pub enum Error {
     GitHub(&'static str),
     #[error("Strava Activity trigger: {0}")]
     Strava(&'static str),
+    #[error("callback trigger: {0}")]
+    Callback(String),
     #[error("trigger `{node}`: {error}")]
     Node { node: String, error: Box<Error> },
 }
@@ -283,6 +286,8 @@ pub enum Kind {
     #[serde(rename = "github_issues")]
     GitHubIssues(github::Issues),
     StravaActivity(strava::Activity),
+    /// Declared by an installed plugin and served by the shared callback route.
+    Callback(callback::Trigger),
     Cron(Cron),
     Poll(event::Poll),
     /// Keeps a connection open instead of polling.

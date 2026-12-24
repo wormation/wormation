@@ -71,15 +71,21 @@ def service(respond, tls=None):
 
 
 @contextmanager
-def tenant(respond, *, tls=None, discord_application=None, log=None, trace=False):
-    """Run only the isolated worker built by mock_worker.py, never the default worker."""
-    revision = (WORKER.parents[1] / "revision").read_text().strip()
-    print("Mock transport worker built from", revision)
+def tenant(respond, *, tls=None, discord_application=None, log=None, trace=False,
+           worker_binary=None, server_options=None):
+    """Run the isolated worker built by mock_worker.py.
+
+    Only plugins without HTTP access may pass another worker_binary.
+    """
+    if worker_binary is None:
+        revision = (WORKER.parents[1] / "revision").read_text().strip()
+        print("Mock transport worker built from", revision)
+    worker_binary = worker_binary or WORKER
     with tempfile.TemporaryDirectory() as work, cutover.database() as (cid, port), service(respond, tls) as mock:
         tmp = Path(work)
         key = tmp / "key"
         env = dict(PATH=os.environ["PATH"], HOME=work)
-        public = cutover.cmd(WORKER, "credentials", "keygen", "--private-key-file", key,
+        public = cutover.cmd(worker_binary, "credentials", "keygen", "--private-key-file", key,
                              env=env, cwd=tmp, text=True).strip()
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -90,7 +96,8 @@ def tenant(respond, *, tls=None, discord_application=None, log=None, trace=False
                           WORMATION_EDITOR_TRACE_DETAIL=str(trace).lower(),
                           WORMATION_PUBLIC_BASE_URL=url,
                           WORMATION_BOOTSTRAP_ADMIN_EMAIL=cutover.EMAIL,
-                          WORMATION_BOOTSTRAP_ADMIN_PASSWORD=cutover.PASSWORD)
+                          WORMATION_BOOTSTRAP_ADMIN_PASSWORD=cutover.PASSWORD,
+                          **(server_options or {}))
         worker_env = dict(env, WORMATION_CREDENTIALS_PRIVATE_KEY_FILE=str(key),
                           FIXTURE_HTTP_PORT=str(mock))
         if discord_application:
@@ -151,11 +158,12 @@ def tenant(respond, *, tls=None, discord_application=None, log=None, trace=False
         with cutover.process(SERVER, server_env, tmp, **options) as server:
             wait(server)
         assert sql("SELECT EXISTS (SELECT FROM plugin_protocol_epoch)") == "t"
-        with cutover.process(SERVER, server_env, tmp, **options) as server, cutover.process(WORKER, worker_env, tmp, **options) as worker:
+        with cutover.process(SERVER, server_env, tmp, **options) as server, cutover.process(worker_binary, worker_env, tmp, **options) as worker:
             wait(server)
             cutover.ready(lambda: sql("SELECT EXISTS (SELECT FROM worker_registrations WHERE NOT stopped)") == "t", worker)
             token = call("AuthService/Login", email=cutover.EMAIL, password=cutover.PASSWORD)["token"]
             call.url = url
+            call.database = env["DATABASE_URL"]
             call.sql = sql
             if discord_application:
                 call.interact = interact

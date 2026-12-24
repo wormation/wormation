@@ -3361,7 +3361,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Read polling, event stream and signed delivery health for a flow's active published event triggers. Reports timing and safe outcome codes without event payloads.",
+        description = "Read polling, event stream and callback delivery health for a flow's active published event triggers. Reports timing and safe outcome codes without event payloads.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_event_trigger_health(
@@ -3381,7 +3381,12 @@ impl Mcp {
                     Some(json!({"node_id": r.node_id, "kind": r.kind, "health": r.poll}))
                 } else if let Some(stream) = r.stream {
                     Some(json!({"node_id": r.node_id, "kind": r.kind, "health": stream}))
-                } else if r.kind == wormation_triggers::github::REGISTRATION {
+                } else if matches!(
+                    r.kind.as_str(),
+                    wormation_triggers::github::REGISTRATION
+                        | wormation_triggers::strava::REGISTRATION
+                        | wormation_triggers::callback::REGISTRATION
+                ) {
                     Some(json!({"node_id": r.node_id, "kind": r.kind, "health": r.delivery}))
                 } else {
                     None
@@ -3777,7 +3782,8 @@ impl Mcp {
         registry
             .credential_references(&definition)
             .map_err(|error| ErrorData::invalid_params(error, None))?;
-        wormation_triggers::registrations(&definition)
+        registry
+            .registrations(&definition)
             .map_err(|error| ErrorData::invalid_params(error.to_string(), None))?;
         let mut warnings: Vec<_> = definition
             .nodes

@@ -249,6 +249,7 @@ pub async fn list(pool: &PgPool, tenant: Uuid, query: Query) -> Result<Page> {
         .map(|target| (target.id, target))
         .collect();
     let registrations = triggers::list_for_flows(&mut *tx, tenant, &flow_ids).await?;
+    let callbacks = triggers::callback_ingress::kinds(&mut *tx, tenant).await?;
     tx.commit().await.map_err(wormation_db::DbError::from)?;
     let mut by_flow = BTreeMap::<_, BTreeMap<_, _>>::new();
     for row in registrations {
@@ -261,7 +262,14 @@ pub async fn list(pool: &PgPool, tenant: Uuid, query: Query) -> Result<Page> {
         .into_iter()
         .map(|(row, links)| {
             let registrations = by_flow.remove(&row.id).unwrap_or_default();
-            entry(row, links, &targets, &registrations, query.detail_offset)
+            entry(
+                row,
+                links,
+                &targets,
+                &registrations,
+                &callbacks,
+                query.detail_offset,
+            )
         })
         .collect();
     Ok(Page { flows, next_after })
@@ -391,6 +399,7 @@ fn entry(
     links: Vec<Dependency>,
     targets: &BTreeMap<Uuid, store::Target>,
     registrations: &BTreeMap<String, SavedTrigger>,
+    callbacks: &BTreeSet<String>,
     offset: u32,
 ) -> Entry {
     let mut facts = Vec::new();
@@ -417,7 +426,7 @@ fn entry(
                 | event::SSE
                 | wormation_triggers::github::KIND
                 | wormation_triggers::strava::KIND
-        );
+        ) || callbacks.contains(kind);
         if scheduled || matches!(kind, MANUAL | ERROR | subflow::KIND) {
             let registration = registrations.get(&node.id);
             let status = if kind == ERROR && !row.active {

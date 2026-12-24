@@ -356,6 +356,7 @@ async fn dev_links_have_no_count_limit(pool: PgPool) {
             &pool,
             DEFAULT_TENANT_ID,
             dev::Build {
+                callback_triggers: Default::default(),
                 upload: plugins::Upload {
                     recipes: Default::default(),
                     package: &package,
@@ -401,6 +402,7 @@ async fn dev_links_fence_tenants_stale_builds_and_disabled_workers(pool: PgPool)
     .unwrap();
     let kinds = ["devlink.shop.shop.api".to_string()];
     let build = || dev::Build {
+        callback_triggers: Default::default(),
         upload: plugins::Upload {
             recipes: Default::default(),
             package: "shop",
@@ -1567,6 +1569,7 @@ async fn reviewed_dev_builds_bind_runs_and_fence_changes(pool: PgPool) {
     let policy = json!({"protocol":"0.3.0","kinds":{"shop.api":{"automatic_retry":false,"requires":["http"]}}});
     let build =
         |digest: &'static [u8; 32], policy: Option<&'static serde_json::Value>| dev::Build {
+            callback_triggers: Default::default(),
             upload: plugins::Upload {
                 recipes: Default::default(),
                 package: "shop",

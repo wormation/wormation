@@ -11,7 +11,7 @@ import { EventPollOutcome, EventStreamProblem, EventStreamStatus, type Flow, typ
 const props = defineProps<{
   flowId: string
   nodeId: string
-  kind: 'trigger.webhook' | 'trigger.cron' | 'trigger.githubIssues' | 'trigger.stravaActivity' | 'poll'
+  kind: 'trigger.webhook' | 'trigger.cron' | 'trigger.githubIssues' | 'callback' | 'poll'
   nodeType: string
   savedSnapshot: string
   active: boolean
@@ -83,7 +83,10 @@ const deliveryOutcome = computed(() => {
     case 'enqueued': return 'Run enqueued'
     case 'duplicate': return 'Duplicate delivery'
     case 'ignored': return 'Ignored delivery'
-    default: return props.kind === 'trigger.stravaActivity' ? 'No matching delivery yet' : 'No verified delivery yet'
+    case 'denied': return props.nodeType.startsWith('devlink.')
+      ? 'Blocked · check the linked plugin and this node’s settings'
+      : 'Blocked · enable the plugin version and approve callback-trigger'
+    default: return props.kind === 'callback' ? 'No matching delivery yet' : 'No verified delivery yet'
   }
 })
 
@@ -260,11 +263,11 @@ async function copy(url: string) {
         Listen for test event
       </Button>
     </template>
-    <template v-else-if="kind === 'trigger.stravaActivity'">
+    <template v-else-if="kind === 'callback'">
       <p class="text-muted-foreground">
-        Strava uses one administrator-managed callback per application. Notifications provide unverified event hints.
+        An administrator manages one callback per application. Notifications are unverified hints.
       </p>
-      <div v-if="registration?.kind === 'strava_activity'">
+      <div v-if="registration?.kind === 'callback' || registration?.kind === 'strava_activity'">
         <p class="font-medium">
           Published trigger health
         </p>

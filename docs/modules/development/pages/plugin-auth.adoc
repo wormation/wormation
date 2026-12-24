@@ -279,6 +279,52 @@ deadline, run and node, supplies the nonce and keeps the receipt.
 Suspend until the RFC 3339 `until` value or emit the returned `item`.
 Resuming a wait reads its recorded result without posting again.
 
+[#callback-triggers]
+A tenant plugin can define a trigger node for services that send events to one
+address per application. Declare `callbackTrigger` in the node's form and
+`callback-trigger` as its only execution requirement. The node has no inputs, one
+`main` output and no automatic retry:
+
+[source,json]
+----
+{
+  "fields": [
+    {"name": "applicationId", "label": "Application ID", "type": "string"},
+    {"name": "accountId", "label": "Account ID", "type": "string"},
+    {"name": "changes", "label": "Changes", "type": "string", "default": "create,delete"}
+  ],
+  "callbackTrigger": {
+    "challenge": "hub-json",
+    "app": {"field": "applicationId", "integer": true},
+    "source": "/subscription_id",
+    "account": {"event": "/owner_id", "field": "accountId", "integer": true},
+    "positive": ["/object_id"],
+    "require": [{"event": "/object_type", "in": ["activity"]}],
+    "select": [{"event": "/aspect_type", "field": "changes", "in": ["create", "delete"]}],
+    "revoke": {"time": "/event_time", "when": [
+      {"event": "/object_type", "in": ["athlete"]},
+      {"event": "/object_id", "same": "/owner_id"}
+    ]},
+    "example": {"object_type": "activity", "aspect_type": "create", "object_id": 1,
+      "owner_id": 2, "subscription_id": 3, "event_time": 1767225600}
+  }
+}
+----
+
+Event fields are JSON Pointers. `source` must equal the subscription configured by
+the administrator, and `account` must be a linked account. `positive`, `require`
+and `select` decide which events start a run. `select` compares with a
+comma-separated setting. An event that matches `revoke` removes the link instead,
+unless the link is newer than the event. `example` must match these rules. The
+editor uses it for test input and field mapping. Up to 16 conditions are allowed.
+
+The host answers the address check and the event itself. The component first runs
+in a worker, with `{verified: false, applicationId, event}` as its `main` input.
+Check the settings again and return the items. See
+xref:nodes:triggers.adoc#plugin-callbacks[callback setup] for the administrator steps.
+Directory plugins cannot define triggers. For fast iteration use a
+xref:development:local-links.adoc#callback-triggers[development link].
+
 For batched HTTP, `httpBodyMiB: 10` and `http-body-10m` raise the installed
 guest request and response ceilings from 2 to 10 MiB. Set the request's
 response limit explicitly. Memory, input, output and deadline budgets still apply.

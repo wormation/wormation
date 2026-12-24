@@ -711,6 +711,7 @@ async function reloadPlugins(removed: boolean) {
               <span class="break-all">{{ op.operation }} · {{ op.kind }}</span>
               <span v-if="op.operation === 'binary-upload-form-data'">Send one named file in a form</span>
               <span v-else-if="op.operation === 'binary-upload-raw'">Send the file as the entire request body</span>
+              <span v-else-if="op.operation === 'callback-trigger'">Start published flows from an administrator-configured callback</span>
               <span v-else-if="op.operation === 'protected-input'">Send a bound secret to an approved target</span>
               <span v-else-if="op.operation === 'protected-forgejo-v2'">Allow scoped Forgejo actions on upgraded workers</span>
               <span v-else-if="op.operation === 'protected-read'">Read approved public fields without returning secret data</span>

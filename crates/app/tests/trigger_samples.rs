@@ -276,3 +276,88 @@ async fn only_authorized_retained_github_and_strava_events_can_be_loaded(pool: P
         ));
     }
 }
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn installed_callback_triggers_use_their_declared_samples(pool: PgPool) {
+    use wormation_db::{plugins, triggers::callback_ingress};
+    let node = "tenantpkg.shop.shop.order@1.0.0:fixture";
+    let mut tx = pool.begin().await.unwrap();
+    let result = plugins::install(
+        &mut tx,
+        TENANT,
+        plugins::Upload {
+            package: "shop",
+            version: "1.0.0",
+            kinds: &[node.into()],
+            digest: &[1; 32],
+            component: &[1],
+            hosts: &[],
+            credential: false,
+            tenant_hosts: false,
+            hosts_from_credentials: false,
+            recipes: Default::default(),
+            icon: "",
+            icons: json!({}),
+        },
+        &[2; 32],
+        None,
+        None,
+        plugins::Provider::Standalone,
+    )
+    .await
+    .unwrap();
+    let declaration = serde_json::from_value(json!({
+        "challenge":"hub-json",
+        "app":{"field":"app"},
+        "source":"/subscription",
+        "account":{"event":"/shop","field":"shop"},
+        "example":{"subscription":"s1","shop":"eu","order":7},
+    }))
+    .unwrap();
+    let declared = [(node.to_owned(), declaration)].into();
+    callback_ingress::record(&mut tx, TENANT, &result, &declared)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let graph: FlowDefinition = serde_json::from_value(json!({
+        "nodes":[{"id":"start","type":node,"config":{"app":"a","shop":"eu"}},
+                 {"id":"target","type":"core.set"}],
+        "edges":[{"from":"start","to":"target"}]
+    }))
+    .unwrap();
+    let flow = save(&pool, &graph).await;
+    let draft = || Draft {
+        flow,
+        definition: &graph,
+        trigger: "start",
+        settings: None,
+    };
+    // A disabled version offers no samples.
+    assert!(matches!(
+        prepare(&pool, caller(), draft(), Action::Generate).await,
+        Err(Error::NotFound(_))
+    ));
+    sqlx::query("UPDATE plugin_versions SET enabled = true")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let caller = caller();
+    let sample = prepare(&pool, caller, draft(), Action::Generate)
+        .await
+        .unwrap()
+        .sample;
+    let input = load(&pool, caller, draft(), "target", sample.id)
+        .await
+        .unwrap()
+        .input;
+    let event = json!({"subscription":"s1","shop":"eu","order":7});
+    let expected = json!({"verified":false,"applicationId":"example","event":event});
+    assert_eq!(input, expected);
+    let mut incomplete = expected.clone();
+    incomplete["event"].as_object_mut().unwrap().remove("shop");
+    assert!(matches!(
+        prepare(&pool, caller, draft(), Action::Example(incomplete)).await,
+        Err(Error::Invalid(_))
+    ));
+}

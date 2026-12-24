@@ -202,6 +202,7 @@ struct Candidate {
     manifest: Manifest,
     digest: [u8; 32],
     qualified_kinds: Vec<String>,
+    callback_triggers: BTreeMap<String, wormation_triggers::callback::Declaration>,
     hosts: Vec<String>,
     extra: Vec<String>,
     /// Canonical policy and review token, for protocol 0.3.0 only.
@@ -265,6 +266,7 @@ async fn candidate(
         manifest: m,
         digest: prepared.digest,
         qualified_kinds: prepared.qualified_kinds,
+        callback_triggers: prepared.callback_triggers,
         hosts: hosts.into_iter().collect(),
         extra,
         review,
@@ -386,6 +388,7 @@ async fn publish(
         actor: source.actor,
         policy: c.review.as_ref().map(|(policy, _)| policy),
         revision: approval.filter(|r| !r.is_nil()),
+        callback_triggers: c.callback_triggers,
     };
     ensure!(
         db::publish(pool, tenant, build, old).await?,

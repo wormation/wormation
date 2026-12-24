@@ -4,13 +4,16 @@ use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::{PgExecutor, Postgres, Transaction, types::Json};
 use wormation_engine::FlowDefinition;
-use wormation_triggers::{Kind, Missed, Registration, ResponseMode, Webhook, github, strava};
+use wormation_triggers::{
+    Kind, Missed, Registration, ResponseMode, Webhook, callback, github, strava,
+};
 
 use crate::{
     DbError, PgPool, Result, Uuid, event_triggers::Outcome, maintenance, queue,
     retention::FlowSettings, stream_triggers::Health,
 };
 
+pub mod callback_ingress;
 pub mod strava_ingress;
 
 pub async fn replace(
@@ -79,13 +82,22 @@ pub async fn replace(
         if unchanged.contains(&registration.node_id.as_str()) {
             continue;
         }
-        let strava_key;
+        let route_key;
         let (kind, key, next) = match &registration.kind {
             Kind::Webhook(webhook) => ("webhook", webhook.path.as_str(), None),
             Kind::GitHubIssues(issues) => (github::REGISTRATION, issues.path.as_str(), None),
             Kind::StravaActivity(activity) => {
-                strava_key = activity.route_key();
-                (strava::REGISTRATION, strava_key.as_str(), None)
+                route_key = activity.route_key();
+                (strava::REGISTRATION, route_key.as_str(), None)
+            }
+            Kind::Callback(trigger) => {
+                let Some((package, kind)) = callback::identity(&trigger.node) else {
+                    return Err(DbError::Sqlx(sqlx::Error::Protocol(
+                        "callback triggers require an installed plugin".into(),
+                    )));
+                };
+                route_key = callback::route_key(package, kind, &trigger.app, &trigger.account);
+                (callback::REGISTRATION, route_key.as_str(), None)
             }
             Kind::Cron(cron) => (
                 "cron",
@@ -515,7 +527,11 @@ pub async fn lookup_ingress(
                 generation,
                 config,
             })),
-            Kind::Cron(_) | Kind::Poll(_) | Kind::Stream(_) | Kind::StravaActivity(_) => None,
+            Kind::Cron(_)
+            | Kind::Poll(_)
+            | Kind::Stream(_)
+            | Kind::StravaActivity(_)
+            | Kind::Callback(_) => None,
         },
     ))
 }

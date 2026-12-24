@@ -1259,6 +1259,7 @@ impl FlowService for FlowApi {
                     r.kind.as_str(),
                     wormation_triggers::github::REGISTRATION
                         | wormation_triggers::strava::REGISTRATION
+                        | wormation_triggers::callback::REGISTRATION
                 )
                 .then(|| pb::WebhookDeliveryHealth {
                     last_received_at: super::convert::time(r.delivery.delivery_received_at),

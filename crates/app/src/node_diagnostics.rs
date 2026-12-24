@@ -71,11 +71,12 @@ pub fn check_config(registry: &Registry, node: &Node) -> std::result::Result<(),
     }
     registry.check_config(node)?;
     if registry.is_trigger(&node.kind) {
-        wormation_triggers::registrations(&FlowDefinition {
-            nodes: vec![node.clone()],
-            edges: vec![],
-        })
-        .map_err(|error| error.to_string())?;
+        registry
+            .registrations(&FlowDefinition {
+                nodes: vec![node.clone()],
+                edges: vec![],
+            })
+            .map_err(|error| error.to_string())?;
     }
     if node.kind == wormation_engine::internal_table::KIND {
         wormation_engine::internal_table::Config::parse(&node.config)?;

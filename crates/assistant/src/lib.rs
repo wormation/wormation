@@ -416,7 +416,8 @@ pub fn proposal_in_zone(
     registry
         .credential_references(&draft)
         .map_err(wormation_app::Error::Invalid)?;
-    wormation_triggers::registrations(&draft)
+    registry
+        .registrations(&draft)
         .map_err(|error| wormation_app::Error::Invalid(error.to_string()))?;
     if name.trim().is_empty() {
         return Err(wormation_app::Error::Invalid("proposal must have a name".into()).into());

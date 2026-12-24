@@ -15,6 +15,19 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   images.
 - Edit Long text and JSON table cells in a large dialog with **Open editor** or
   Shift+F2. JSON is highlighted there and in the row form.
+- Installed plugins can define trigger nodes for services that send events to one
+  callback per application. Approve `callback-trigger` for the node, configure the
+  callback in `WORMATION_CALLBACK_APPS_FILE` and link accounts with
+  `wormation-server callback-account`. Development links support these nodes too and
+  always use the event rules of the current build. Update all servers and workers
+  before installing or linking such a plugin.
+
+### Changed
+
+- Existing Strava callbacks, `WORMATION_STRAVA_APPS_FILE` and `strava-athlete` also
+  serve the Strava plugin. Linked athletes are kept. During the update, servers on
+  the previous version answer Strava notifications with an error and Strava sends
+  them again, up to three attempts in total. Update all servers promptly.
 
 ## [0.60.0] - 2026-12-23
 

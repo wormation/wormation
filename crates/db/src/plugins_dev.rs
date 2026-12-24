@@ -5,6 +5,8 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 use serde_json::Value;
+use std::collections::BTreeMap;
+use wormation_triggers::callback::Declaration;
 
 #[derive(sqlx::FromRow)]
 pub struct Link {
@@ -144,6 +146,8 @@ pub struct Build<'a> {
     pub policy: Option<&'a Value>,
     /// Approving a pending change must still match the reviewed revision.
     pub revision: Option<Uuid>,
+    /// Callback triggers by `devlink.` node type.
+    pub callback_triggers: BTreeMap<String, Declaration>,
 }
 
 /// Serialize creates per tenant; fence reloads against unlink/relink and
@@ -166,9 +170,9 @@ pub async fn publish(
     let result=sqlx::query(
         "INSERT INTO plugin_dev_links(tenant_id,package,root,path,component_path,manifest,digest,component,kinds,
             approved_hosts,extra_hosts,credential_recipes,approved_types,allow_credential,icons,created_by,
-            approved_policy,approved_by)
+            approved_policy,approved_by,callback_triggers)
          SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$19,
-            CASE WHEN $19::jsonb IS NULL THEN NULL ELSE $16 END
+            CASE WHEN $19::jsonb IS NULL THEN NULL ELSE $16 END,$21
          WHERE $17::uuid IS NULL
             OR EXISTS(SELECT FROM plugin_dev_links WHERE tenant_id=$1 AND installation=$17 AND last_checked_at=$18
                 AND ($20::uuid IS NULL OR revision=$20) FOR UPDATE)
@@ -177,7 +181,7 @@ pub async fn publish(
             extra_hosts=excluded.extra_hosts,credential_recipes=excluded.credential_recipes,approved_types=excluded.approved_types,
             allow_credential=excluded.allow_credential,icons=excluded.icons,last_built_at=clock_timestamp(),
             last_checked_at=clock_timestamp(),last_error=NULL,failed_digest=NULL,revision=gen_random_uuid(),
-            approved_policy=excluded.approved_policy,
+            approved_policy=excluded.approved_policy,callback_triggers=excluded.callback_triggers,
             approved_by=CASE WHEN plugin_dev_links.approved_policy IS NOT DISTINCT FROM excluded.approved_policy
                 THEN plugin_dev_links.approved_by ELSE $16 END,
             pending_digest=NULL,pending_policy=NULL,pending_changes='{}',pending_token=NULL,pending_declined=false
@@ -188,6 +192,7 @@ pub async fn publish(
         .bind(sqlx::types::Json(&u.recipes)).bind(types).bind(u.credential).bind(u.icons).bind(b.actor)
         .bind(previous.map(|l|l.installation)).bind(previous.map(|l|l.last_checked_at))
         .bind(b.policy).bind(b.revision)
+        .bind((!b.callback_triggers.is_empty()).then_some(sqlx::types::Json(&b.callback_triggers)))
         .execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(result.rows_affected() == 1)

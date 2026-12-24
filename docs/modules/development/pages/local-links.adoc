@@ -59,7 +59,7 @@ Protocol 0.3.0 links require an active plugin protocol. If *Workers → Update p
 After *Save directory*, the dialog shows the package, digest, each node kind with its capabilities and automatic retries, destinations and credential access.
 Select *I trust this project and allow this access* and choose *Trust and link*. *Cancel* stores nothing.
 
-Linked builds may use `clock`, `expressions`, `batch` and `http`, plus `required-http-credential`, `http-body-10m`, `paged-reads`, `extended-pages` and `random-hex` under their usual limits.
+Linked builds may use `clock`, `expressions`, `batch` and `http`, plus `callback-trigger`, `required-http-credential`, `http-body-10m`, `paged-reads`, `extended-pages` and `random-hex` under their usual limits.
 Plugin-owned development accounts and explicitly requested generic HTTP credentials are supported.
 Approvals, binary transfers, signed responses, forge operations, HTTP alternatives, credential providers and their consumers, delegated OAuth and unknown requirements need an installed package.
 The error names the affected kind and capability. Use *Upload package* instead. A project with any such kind is rejected entirely.
@@ -71,6 +71,21 @@ The last approved build keeps running until you choose *Approve changes*.
 Approval reads the files again; if they changed during review, review the new changes.
 *Decline* keeps the active build and the same files are not offered again.
 To change the package ID or the protocol, unlink the project and link it again.
+
+[#callback-triggers]
+=== Test a callback trigger
+
+For a node with a xref:development:plugin-auth.adoc#callback-triggers[callback trigger], linking approves `callback-trigger`.
+
+. Add the *Dev* node to a flow, enter any valid IDs, choose *Generate example* and run the draft. This needs no callback or account at the service.
+. Edit the code, run `sh build.sh`, and test again.
+. To receive real events, xref:nodes:triggers.adoc#plugin-callbacks[configure the callback and link the account], then publish and activate the flow. Linked and installed versions share both.
+
+Event rules always come from the active build, so a changed filter applies without publishing the flow again.
+Publish again if you change which settings hold the application or account ID.
+If a linked and an installed version are both active, each starts its own run for an event.
+*Blocked* in trigger health means that the link is missing or disabled, or that the saved settings do not fit the current build.
+An event that withdraws access under the linked build's rules also removes the account link for installed versions.
 
 Each run is bound to the build that was active when it started.
 If the project is rebuilt, unlinked or disabled before a node runs, the node stops with `Development build changed. Start a new run.` and is not retried.

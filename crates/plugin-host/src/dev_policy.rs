@@ -24,6 +24,8 @@ pub const ALLOWED: &[&str] = &[
     "extended-pages",
     "random-hex",
     crate::choices::REQUIREMENT,
+    // Approved by the trust review. Core checks the link at each delivery.
+    wormation_triggers::callback::REQUIREMENT,
 ];
 
 const UPLOAD: &str = "Use Upload package to install it as a tenant package";
@@ -296,6 +298,14 @@ mod tests {
             "execution":{"x.clock":{"automatic_retry":true,"requires":[]}}}),
         );
         check(&clock).unwrap();
+        let trigger = manifest(
+            json!({"kinds":["x.event"],"credential_types":[],"credential_bindings":[],
+            "execution":{"x.event":{"automatic_retry":false,"requires":["callback-trigger"]}}}),
+        );
+        check(&trigger).unwrap();
+        // Adding it to an existing link needs a new review.
+        let (before, after) = (canonical(&clock, &[]), canonical(&trigger, &[]));
+        assert_ne!(before, after);
         for denied in [
             "binary-upload",
             "approval",

@@ -286,7 +286,8 @@ pub fn prepare(
     let credentials = registry
         .credential_references(definition)
         .map_err(Error::Invalid)?;
-    let registrations = wormation_triggers::registrations(definition)
+    let registrations = registry
+        .registrations(definition)
         .map_err(|error| Error::Invalid(error.to_string()))?;
     Ok(Prepared {
         credentials,

@@ -9,7 +9,7 @@ import { Select } from '@/components/ui/select'
 import { ListCredentialsResponseSchema } from '@/gen/wormation/v1/credential_pb'
 import { NodeTypeSchema } from '@/gen/wormation/v1/flow_pb'
 import NodeConfigPanel from './NodeConfigPanel.vue'
-import { editorFields, missingValue, type Field } from './schema'
+import { editorFields, isCallbackTrigger, missingValue, type Field } from './schema'
 
 const auth = vi.hoisted(() => ({ administrator: true }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
@@ -146,4 +146,12 @@ it('offers inline creation only with approval and returns focus on cancel', asyn
   expect(event.defaultPrevented).toBe(true)
   expect(document.activeElement).toBe(view.get('#n-credential').element)
   expect(view.emitted('update:config')).toBeUndefined()
+})
+
+it('treats only installed triggers as callback triggers', () => {
+  const kind = 'tenantpkg.strava.strava.activity@0.1.0:abc'
+  expect(isCallbackTrigger(create(NodeTypeSchema, { type: kind, trigger: true }))).toBe(true)
+  expect(isCallbackTrigger(create(NodeTypeSchema, { type: kind }))).toBe(false)
+  expect(isCallbackTrigger(create(NodeTypeSchema, { type: 'trigger.webhook', trigger: true }))).toBe(false)
+  expect(isCallbackTrigger(undefined)).toBe(false)
 })

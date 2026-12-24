@@ -1,41 +1,22 @@
 use sha2::{Digest, Sha256};
 
-use super::*;
+use super::{
+    callback_ingress::{App, linked, unlink},
+    *,
+};
 use wormation_triggers::strava::Delivery;
 
-pub async fn link(pool: &PgPool, tenant: Uuid, application: i64, athlete: i64) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO strava_athletes (tenant_id, application_id, athlete_id) VALUES ($1, $2, $3)
-         ON CONFLICT (tenant_id, application_id, athlete_id) DO UPDATE
-         SET linked_at = EXCLUDED.linked_at",
-    )
-    .bind(tenant)
-    .bind(application)
-    .bind(athlete)
-    .execute(pool)
-    .await?;
-    Ok(())
-}
+const PACKAGE: &str = "strava";
+const KIND: &str = "strava.activity";
 
-pub async fn unlink(
-    pool: &PgPool,
-    tenant: Uuid,
-    application: i64,
-    athlete: i64,
-    event_time: Option<i64>,
-) -> Result<bool> {
-    let removed = sqlx::query(
-        "DELETE FROM strava_athletes
-          WHERE tenant_id = $1 AND application_id = $2 AND athlete_id = $3
-            AND ($4::bigint IS NULL OR floor(extract(epoch FROM linked_at)) <= $4)",
-    )
-    .bind(tenant)
-    .bind(application)
-    .bind(athlete)
-    .bind(event_time)
-    .execute(pool)
-    .await?;
-    Ok(removed.rows_affected() != 0)
+/// The native node shares its athlete links with the Strava plugin.
+pub fn app(tenant: Uuid, application: &str) -> App<'_> {
+    App {
+        tenant,
+        package: PACKAGE,
+        kind: KIND,
+        app: application,
+    }
 }
 
 pub async fn deliver(
@@ -44,31 +25,17 @@ pub async fn deliver(
     application: i64,
     event: &Delivery,
 ) -> Result<()> {
+    let app_id = application.to_string();
     if event.is_deauthorization() {
-        unlink(
-            pool,
-            tenant,
-            application,
-            event.owner_id,
-            Some(event.event_time),
-        )
-        .await?;
+        let account = event.owner_id.to_string();
+        unlink(pool, app(tenant, &app_id), &account, Some(event.event_time)).await?;
         return Ok(());
     }
     if !event.is_activity() {
         return Ok(());
     }
     let mut tx = pool.begin().await?;
-    let linked: Option<i64> = sqlx::query_scalar(
-        "SELECT athlete_id FROM strava_athletes
-          WHERE tenant_id = $1 AND application_id = $2 AND athlete_id = $3 FOR SHARE",
-    )
-    .bind(tenant)
-    .bind(application)
-    .bind(event.owner_id)
-    .fetch_optional(&mut *tx)
-    .await?;
-    if linked.is_none() {
+    if !linked(&mut tx, app(tenant, &app_id), &event.owner_id.to_string()).await? {
         return Ok(());
     }
     let route = strava::route_key(application, event.owner_id);

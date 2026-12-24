@@ -610,3 +610,41 @@ async fn a_source_from_a_newer_release_does_not_block_other_triggers(pool: PgPoo
     assert_eq!(known.node_id, "known");
     assert!(event_triggers::claim(&pool).await.unwrap().is_none());
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs Postgres (just test-db)"]
+async fn strava_links_move_to_callback_accounts_with_their_age(pool: PgPool) {
+    use wormation_db::{
+        DEFAULT_TENANT_ID as TENANT, MIGRATOR,
+        triggers::{callback_ingress, strava_ingress},
+    };
+    MIGRATOR.run_to(20261223190000, &pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO strava_athletes (tenant_id, application_id, athlete_id, linked_at)
+         VALUES ($1, 111, 222, to_timestamp(1000)), ($1, 111, 333, to_timestamp(5000))",
+    )
+    .bind(TENANT)
+    .execute(&pool)
+    .await
+    .unwrap();
+    MIGRATOR.run(&pool).await.unwrap();
+    let app = strava_ingress::app(TENANT, "111");
+    // A deauthorization from second 2000 is newer than the first link only.
+    for (account, removed) in [("222", true), ("333", false)] {
+        assert_eq!(
+            callback_ingress::unlink(&pool, app, account, Some(2000))
+                .await
+                .unwrap(),
+            removed
+        );
+    }
+    let left: Vec<(String, String, String, String)> =
+        sqlx::query_as("SELECT package, kind, app, account FROM callback_accounts")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let expected = ("strava", "strava.activity", "111", "333");
+    assert_eq!(left.len(), 1);
+    let (package, kind, app, account) = &left[0];
+    assert_eq!((&**package, &**kind, &**app, &**account), expected);
+}

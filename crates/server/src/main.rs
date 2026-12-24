@@ -1,5 +1,6 @@
 mod api;
 mod auth;
+mod callbacks;
 mod changelog;
 mod discord_approvals;
 mod github_webhooks;
@@ -7,7 +8,6 @@ mod mcp_oauth;
 mod oauth_callback;
 mod oidc_login;
 mod retirement;
-mod strava_webhooks;
 mod updates;
 mod webhooks;
 
@@ -99,14 +99,25 @@ enum Command {
         #[command(subcommand)]
         action: discord_approvals::AccountCommand,
     },
-    /// Manage athletes authorized to route activity notifications.
+    /// Manage accounts allowed to start flows through a plugin's callback trigger.
+    CallbackAccount {
+        #[arg(long)]
+        package: String,
+        #[arg(long)]
+        app: String,
+        #[arg(long)]
+        account: String,
+        #[command(subcommand)]
+        action: callbacks::AccountCommand,
+    },
+    /// Manage Strava athletes. Same as callback-account --package strava.
     StravaAthlete {
         #[arg(long)]
         application_id: i64,
         #[arg(long)]
         athlete_id: i64,
         #[command(subcommand)]
-        action: strava_webhooks::AthleteCommand,
+        action: callbacks::AccountCommand,
     },
     /// Show or change a tenant's execution data defaults.
     ExecutionData {
@@ -239,6 +250,9 @@ struct ServeArgs {
     discord_application_id: Option<String>,
     #[arg(long, env = "WORMATION_DISCORD_INTERACTION_PUBLIC_KEY")]
     discord_interaction_public_key: Option<String>,
+    /// Local JSON file describing the callbacks of plugin triggers.
+    #[arg(long, env = "WORMATION_CALLBACK_APPS_FILE")]
+    callback_apps_file: Option<PathBuf>,
     /// Local JSON file describing shared Strava callbacks.
     #[arg(long, env = "WORMATION_STRAVA_APPS_FILE")]
     strava_apps_file: Option<PathBuf>,
@@ -445,8 +459,24 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             athlete_id,
             action,
         }) => {
-            let apps = strava_webhooks::Apps::load(cli.serve.strava_apps_file.as_deref())?;
-            strava_webhooks::athlete_command(&pool, &apps, application_id, athlete_id, action).await
+            let apps = callbacks::Apps::load(
+                cli.serve.callback_apps_file.as_deref(),
+                cli.serve.strava_apps_file.as_deref(),
+            )?;
+            let (app, account) = (application_id.to_string(), athlete_id.to_string());
+            callbacks::account_command(&pool, &apps, "strava", &app, &account, action).await
+        }
+        Some(Command::CallbackAccount {
+            package,
+            app,
+            account,
+            action,
+        }) => {
+            let apps = callbacks::Apps::load(
+                cli.serve.callback_apps_file.as_deref(),
+                cli.serve.strava_apps_file.as_deref(),
+            )?;
+            callbacks::account_command(&pool, &apps, &package, &app, &account, action).await
         }
         Some(Command::NodeVersions { tenant, .. }) => {
             let tenant = tenant.unwrap_or_else(|| "default".into());
@@ -742,9 +772,12 @@ async fn serve_with_registry(
         non_empty(&config.discord_application_id),
         non_empty(&config.discord_interaction_public_key),
     )?;
-    let strava = strava_webhooks::router(
+    let callbacks = callbacks::router(
         pool.clone(),
-        strava_webhooks::Apps::load(config.strava_apps_file.as_deref())?,
+        callbacks::Apps::load(
+            config.callback_apps_file.as_deref(),
+            config.strava_apps_file.as_deref(),
+        )?,
     );
     let state = AppState {
         registry,
@@ -936,7 +969,7 @@ async fn serve_with_registry(
         .with_state(state)
         .merge(authoring)
         .merge(discord)
-        .merge(strava)
+        .merge(callbacks)
         .layer(middleware::from_fn(observability::trace_request));
 
     let listener = tokio::net::TcpListener::bind(config.listen).await?;
