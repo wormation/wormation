@@ -1,0 +1,226 @@
+{
+  "format": 1,
+  "variables": {},
+  "flows": [
+    {
+      "key": "5b0c1c0e-3f0f-4d0b-9f43-7a1f0a6b3674",
+      "name": "74 · Random values, ranges and hashes",
+      "credentials": [],
+      "settings": {
+        "tags": [
+          "node-smoke-test"
+        ]
+      },
+      "definition": {
+        "nodes": [
+          {
+            "id": "guide",
+            "name": "How to run and what to expect",
+            "type": "core.note",
+            "position": {
+              "x": -20,
+              "y": -360
+            },
+            "config": {
+              "text": "Run with no input. Values creates new random values on every run. Pages emits offsets 0, 100 and 200. The 10% sample sends 10 rolls to true and 90 to false. The split sends 70 rolls to 0, 20 to 1 and 10 to fallback."
+            }
+          },
+          {
+            "id": "start",
+            "name": "Run with synthetic data",
+            "type": "trigger.start",
+            "position": {
+              "x": 0,
+              "y": 0
+            },
+            "config": {}
+          },
+          {
+            "id": "total",
+            "name": "250 rows to read",
+            "type": "core.set",
+            "position": {
+              "x": 310,
+              "y": 0
+            },
+            "config": {
+              "assignments": [
+                {
+                  "name": "total",
+                  "type": "number",
+                  "value": "250"
+                },
+                {
+                  "name": "token",
+                  "type": "string",
+                  "value": "{{ randomToken() }}"
+                }
+              ]
+            }
+          },
+          {
+            "id": "values",
+            "name": "Random values, hashes and ranges",
+            "type": "core.set",
+            "position": {
+              "x": 620,
+              "y": 0
+            },
+            "config": {
+              "assignments": [
+                {
+                  "name": "id",
+                  "type": "auto",
+                  "value": "{{ uuid() }}"
+                },
+                {
+                  "name": "eventId",
+                  "type": "auto",
+                  "value": "{{ uuid('v7') }}"
+                },
+                {
+                  "name": "code",
+                  "type": "auto",
+                  "value": "{{ randomString(6, \"digits\") }}"
+                },
+                {
+                  "name": "tokenHash",
+                  "type": "auto",
+                  "value": "{{ hash($json.token, \"sha512\", \"base64url\") }}"
+                },
+                {
+                  "name": "digest",
+                  "type": "auto",
+                  "value": "{{ hash(\"abc\", \"sha384\") }}"
+                },
+                {
+                  "name": "roll",
+                  "type": "auto",
+                  "value": "{{ randomInt(1, 100) }}"
+                },
+                {
+                  "name": "offsets",
+                  "type": "auto",
+                  "value": "{{ range(0, $json.total - 1, 100) }}"
+                },
+                {
+                  "name": "rolls",
+                  "type": "auto",
+                  "value": "{{ range(1, 100) }}"
+                }
+              ]
+            }
+          },
+          {
+            "id": "pages",
+            "name": "Pages",
+            "type": "core.splitOut",
+            "position": {
+              "x": 930,
+              "y": -150
+            },
+            "config": {
+              "field": "offsets",
+              "outputField": "offset"
+            }
+          },
+          {
+            "id": "rolls",
+            "name": "One item per roll",
+            "type": "core.splitOut",
+            "position": {
+              "x": 930,
+              "y": 100
+            },
+            "config": {
+              "field": "rolls",
+              "outputField": "roll"
+            }
+          },
+          {
+            "id": "sample",
+            "name": "10% sample",
+            "type": "core.if",
+            "position": {
+              "x": 1260,
+              "y": 0
+            },
+            "config": {
+              "conditions": {
+                "conditions": [
+                  {
+                    "left": "{{ $json.roll }}",
+                    "operator": "lte",
+                    "right": "10"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "split",
+            "name": "70 / 20 / 10 split",
+            "type": "core.switch",
+            "position": {
+              "x": 1260,
+              "y": 200
+            },
+            "config": {
+              "fallback": true,
+              "rules": [
+                {
+                  "conditions": {
+                    "conditions": [
+                      {
+                        "left": "{{ $json.roll }}",
+                        "operator": "lte",
+                        "right": "70"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "conditions": {
+                    "conditions": [
+                      {
+                        "left": "{{ $json.roll }}",
+                        "operator": "lte",
+                        "right": "90"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": "start",
+            "to": "total"
+          },
+          {
+            "from": "total",
+            "to": "values"
+          },
+          {
+            "from": "values",
+            "to": "pages"
+          },
+          {
+            "from": "values",
+            "to": "rolls"
+          },
+          {
+            "from": "rolls",
+            "to": "sample"
+          },
+          {
+            "from": "rolls",
+            "to": "split"
+          }
+        ]
+      }
+    }
+  ]
+}

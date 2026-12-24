@@ -9730,6 +9730,7 @@ dependencies = [
  "chrono-tz",
  "hex",
  "md-5",
+ "rand 0.10.5",
  "regex",
  "serde",
  "serde_json",

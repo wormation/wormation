@@ -153,6 +153,55 @@ Use `+` to concatenate strings. `&&`, `||`, `??`, and the conditional operator e
 Functions can also be called as methods: `upper($json.name)` and `$json.name.upper()` are equivalent.
 Expressions have limits on length, evaluation work, and intermediate values. The language has no scripts or custom functions.
 
+[[random-values]]
+== Random values, ranges and hashes
+
+[source,expression]
+----
+{{ randomString(6, "digits") }}
+{{ randomToken() }}
+{{ randomInt(1, 100) }}
+{{ uuid("v7") }}
+{{ range(0, $json.total - 1, 100) }}
+{{ hash($json.token, "sha512", "base64url") }}
+----
+
+`randomString` returns text, so a digit code keeps its leading zeros. `randomToken`
+is safe in URLs. Both, like `randomInt` and `uuid`, use the operating system's secure
+random source. Use xref:nodes:nodes.adoc#faker[Faker] for sample data instead: its values
+are repeatable and must not be used as secrets.
+
+*Every call returns a new value.* Two fields with `uuid()` differ, the preview differs
+from the run, and a retry evaluates the expression again. To reuse a value, write it to a
+field with *Edit Fields* and read that field in later steps. Do this for an idempotency
+key, so that a retried HTTP Request sends the same key.
+
+To sample about 10% of the items, compare `{{ randomInt(1, 100) }}` in *If* using
+*Number* → *is less than or equal to* and `10`. For a 70/20/10 split, first write
+`{{ randomInt(1, 100) }}` to `roll` with Edit Fields. In *Switch*, choose *First matching rule*,
+send `roll` up to 70 to the first rule and up to 90 to the second, and enable the fallback for the rest.
+Do not call `randomInt` in each rule: every rule would roll again. The same customer can
+land in a different group on the next run. Store the group in an Internal Table to keep it.
+
+`range` includes the end when the step reaches it, and counts down with a negative step.
+It returns up to 10,000 integers. To read an API with a known total, write the offsets to
+a field with `{{ range(0, $json.total - 1, 100) }}`, turn them into items with *Split Out*
+and request each page in a *For each* loop. Check first that the total is above zero.
+If the response says whether more pages follow, use
+xref:subflows.adoc#controlled-loops[Loop pagination], which stops after the last page.
+
+For a magic link, send `$json.token` to the recipient and store
+`{{ hash($json.token) }}` with the expiry `{{ $now.add(15, "minutes") }}` in an Internal Table.
+When the link is opened, hash the received token and look up an unexpired row. A short
+numeric code also needs a limit on attempts, because its hash is easy to guess.
+
+Generated values are ordinary node data. They are stored while the run is active and
+afterwards according to xref:execution-data.adoc#_node_data_policies[Keep node data for].
+
+`hash` accepts `sha256` (default), `sha384`, `sha512` and `md5`, with `hex` (default), `base64`
+or `base64url` output. It is not suited to storing passwords. Expressions cannot read
+credentials, so there is no function for keyed signatures such as HMAC.
+
 == Transform collections
 
 Use `mapBy(array, expression)` to compute a value for each element, `filterBy(array, predicate)`

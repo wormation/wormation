@@ -34,6 +34,10 @@ The original example below exercises unversioned behavior.
 
 Run [50 · Data operations](50-data-operations.json) with no input. The two shops produce totals of 8 and 12. Expect one `east` group with median 10 and population standard deviation 2.
 
+## Random values and ranges
+
+Run [74 · Random values, ranges and hashes](74-random-values-and-ranges.json) with no input. Inspect **Random values, hashes and ranges** and run again: `id`, `eventId`, `code`, `roll` and `token` change, `digest` starts with `cb00753f`. **Pages** emits offsets 0, 100 and 200. **10% sample** sends 10 items to `true`; the split sends 70, 20 and 10 items to `0`, `1` and `fallback`.
+
 ## Variables and stacks
 
 Import [53 · Persistent cursor and temporary stack](53-variable-and-stack.json) as a new flow. Run twice without input. The first Pop finds JSON null at depth zero; the second recovers `1`. The last node reports `variable.value` of `1` then `2`. Open Flow settings → Variables → Test runs to inspect or delete `cursor`. The stack is private to each run.

@@ -15,6 +15,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   images.
 - Edit Long text and JSON table cells in a large dialog with **Open editor** or
   Shift+F2. JSON is highlighted there and in the row form.
+- Expressions can create secure random values with `randomInt`, `randomString` and
+  `randomToken`, and lists of numbers such as page offsets with `range`. `uuid("v7")`
+  returns time-ordered IDs. `hash` supports SHA-384 and SHA-512, and Base64 or
+  Base64url output. Update all servers and workers before using them.
 - Installed plugins can define trigger nodes for services that send events to one
   callback per application. Approve `callback-trigger` for the node, configure the
   callback in `WORMATION_CALLBACK_APPS_FILE` and link accounts with

@@ -277,6 +277,9 @@ samples, while re-execution within the same run uses the same seed. Values are
 sampled independently and may repeat. Related fields such as street, city, and
 postal code are not guaranteed to describe one real location.
 
+Faker values are predictable. For codes, tokens and other values that must be hard to
+guess, use the xref:development:expressions.adoc#random-values[random expression functions].
+
 For agents, MCP's `describe_node_type` with type `core.faker` returns the generator
 catalog and the names, types, and defaults of its options.
 
@@ -1068,3 +1071,5 @@ to nest conditions that use a different combinator. A condition list without
 any entries matches every item. Editing the conditions within a Switch rule
 keeps that rule’s output port and connections. Upgrade servers and workers
 before publishing workflows that use nested conditions.
+
+To sample or split items at random, see xref:development:expressions.adoc#random-values[random values].

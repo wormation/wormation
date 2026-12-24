@@ -321,6 +321,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn random_value_smoke_flow_samples_and_splits_every_roll() {
+        let bundle: Value = serde_json::from_str(include_str!(
+            "../../../../examples/node-smoke-tests/74-random-values-and-ranges.json"
+        ))
+        .unwrap();
+        let registry = crate::Registry::with_builtins(&crate::BuiltinOptions::default());
+        let nodes = bundle["flows"][0]["definition"]["nodes"]
+            .as_array()
+            .unwrap();
+        let run = async |id: &str, items: Items| {
+            let step = nodes.iter().find(|node| node["id"] == id).unwrap();
+            let node = registry.get(step["type"].as_str().unwrap()).unwrap();
+            node.check_config(&step["config"]).unwrap();
+            node.execute(ctx(&step["config"], items)).await.unwrap()
+        };
+        let total = port(run("total", vec![json!({})]).await, MAIN);
+        let values = port(run("values", total.clone()).await, MAIN);
+        let again = port(run("values", total).await, MAIN);
+        for field in ["id", "eventId"] {
+            assert_ne!(values[0][field], again[0][field], "{field}");
+        }
+        // Six digits stay text, including leading zeros.
+        assert_eq!(values[0]["code"].as_str().unwrap().len(), 6);
+        assert!((1..=100).contains(&values[0]["roll"].as_i64().unwrap()));
+
+        let pages = port(run("pages", values.clone()).await, MAIN);
+        let offsets: Vec<_> = pages.iter().map(|page| page["offset"].clone()).collect();
+        assert_eq!(json!(offsets), json!([0, 100, 200]));
+
+        let rolls = port(run("rolls", values).await, MAIN);
+        for (id, expected) in [
+            ("sample", &[("true", 10), ("false", 90)][..]),
+            ("split", &[("0", 70), ("1", 20), ("fallback", 10)]),
+        ] {
+            for (output, count) in expected {
+                let items = port(run(id, rolls.clone()).await, output);
+                assert_eq!(items.len(), *count, "{id} {output}");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn typed_orders_route_with_nested_conditions_and_rule_local_conversion() {
         let group = json!({"combinator":"and","conditions":[
             {"left":"{{ $json.tags }}","operator":"arrayContains","right":"\"priority\""},

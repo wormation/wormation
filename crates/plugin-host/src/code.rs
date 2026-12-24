@@ -121,6 +121,17 @@ mod tests {
                 out[0]["id"].to_string(),
                 if version == Some(2) { "1484" } else { "1484.0" }
             );
+            // Expression randomness needs the guest's WASI random source.
+            let random = run(
+                &*node,
+                "all",
+                "return [{code:expr('randomString',6,'digits'),pages:expr('range',0,200,100)}];",
+                input.clone(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(random[0]["code"].as_str().unwrap().len(), 6);
+            assert_eq!(random[0]["pages"].as_array().unwrap().len(), 3);
             let each = run(
                 &*node,
                 "each",

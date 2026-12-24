@@ -161,6 +161,74 @@ async fn controlled_requests_use_child_only_tokens(pool: PgPool) {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn range_offsets_read_every_row_once(pool: PgPool) {
+    use axum::{Json, Router, extract::Query, routing::get};
+    use std::sync::{Arc, Mutex};
+    const ROWS: usize = 250;
+    let served = Arc::new(Mutex::new(Vec::<usize>::new()));
+    let log = served.clone();
+    let app = Router::new().route(
+        "/",
+        get(
+            move |Query(params): Query<std::collections::HashMap<String, usize>>| async move {
+                let end = (params["offset"] + params["limit"]).min(ROWS);
+                let rows: Vec<_> = (params["offset"]..end).collect();
+                log.lock().unwrap().extend(&rows);
+                Json(json!({"rows":rows}))
+            },
+        ),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let definition = FlowDefinition {
+        nodes: vec![
+            node("start", "trigger.start", Value::Null),
+            node(
+                "offsets",
+                "core.set",
+                json!({"assignments":[{"name":"offsets","type":"auto",
+                    "value":"{{ range(0, $json.total - 1, 100) }}"}]}),
+            ),
+            node(
+                "pages",
+                "core.splitOut",
+                json!({"field":"offsets","outputField":"offset"}),
+            ),
+            node("each", "core.loop", json!({"batchSize":1})),
+            node(
+                "fetch",
+                "core.http",
+                json!({"url":format!("{url}/?offset={{{{ $json.offset }}}}&limit=100"),
+                    "responseFormat":"json"}),
+            ),
+        ],
+        edges: vec![
+            Edge::new("start", "offsets"),
+            Edge::new("offsets", "pages"),
+            Edge::new("pages", "each"),
+            Edge::new("each", "fetch").ports("body", "main"),
+        ],
+    };
+    let mut run = start(&pool, definition, json!({"total":ROWS})).await;
+    let root = run.id;
+    let mut children = 0;
+    while execute(&pool, run).await == Outcome::Suspended {
+        run = claim(&pool, "next").await;
+        if run.id != root {
+            finish_child(&pool, run).await;
+            children += 1;
+            run = claim(&pool, "parent").await;
+        }
+        assert_eq!(run.id, root);
+    }
+    assert_eq!(children, 3);
+    assert_eq!(*served.lock().unwrap(), (0..ROWS).collect::<Vec<_>>());
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn controlled_examples_round_trip(pool: PgPool) {
     use wormation_app::bundles;
     use wormation_nodes::{BuiltinOptions, Registry};

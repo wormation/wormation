@@ -280,6 +280,17 @@ export default {
       ],
     },
     {
+      title: 'Create codes, tokens and page offsets',
+      id: 'random-values',
+      steps: [
+        'In a field that offers Expression, enter {{ randomString(6, "digits") }} for a one-time code, {{ randomToken() }} for a link token or {{ uuid("v7") }} for a time-ordered ID.',
+        'Every call returns a new value, also in the preview and on a retry. To use a value more than once, write it to a field with Edit Fields and read that field in later steps.',
+        'To send about 10% of items down another path, add If and compare {{ randomInt(1, 100) }} using Number → is less than or equal to and 10. For more than two paths, save the number in a field first and compare that field in Switch.',
+        'To read pages when you know the total, write {{ range(0, $json.total - 1, 100) }} to a field, add Split Out for one item per offset and request each page in a loop.',
+        'Generated values appear in the node output. Check Keep node data for in Flow settings → History before you create tokens or codes.',
+      ],
+    },
+    {
       title: 'Limit how many items reach the next step',
       id: 'limit-items',
       steps: [

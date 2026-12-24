@@ -16,7 +16,7 @@
 |Text |`urlEncode(text)` → text |Percent-encode a URL component. |`+urlEncode(" Hello ")+`
 |Text |`escapeHtml(text)` → text |Escape text for HTML content and quoted attributes. |`+escapeHtml(" Hello ")+`
 |Text |`base64(text)` → text |Encode UTF-8 bytes with Base64. |`+base64(" Hello ")+`
-|Text |`hash(text, algorithm?)` → text |Return a SHA-256 or MD5 hex digest. |`+hash(" Hello ")+`
+|Text |`hash(text, algorithm?, encoding?)` → text |Return a digest of UTF-8 text. Defaults to SHA-256 as hex. |`+hash(" Hello ")+`
 |Numbers |`clamp(number, low, high)` → number |Limit a number to inclusive bounds. Low must not exceed high. |`+clamp(15, 0, 10)+`
 |Numbers |`round(number)` → number |Round to the nearest integer. |`+round(3.5)+`
 |Numbers |`floor(number)` → number |Round down. |`+floor(3.5)+`
@@ -42,6 +42,7 @@
 |Arrays |`mapBy(array, expression)` → array |Transform each element using $value and $index. |`+mapBy([1, 2], $value * 2)+`
 |Arrays |`filterBy(array, predicate)` → array |Keep elements where the predicate returns true. |`+filterBy([1, 2], $value > 1)+`
 |Arrays |`findBy(array, predicate)` → JSON |Return the first element matching the predicate, or null. |`+findBy([1, 2], $value > 1)+`
+|Arrays |`range(start, end, step?)` → array |List up to 10,000 integers from start to end. Includes the end when the step reaches it. Use a negative step to count down. |`+range(0, 300, 100)+`
 |Objects |`keys(object)` → array |List object keys. |`+keys({"a":1})+`
 |Objects |`values(object)` → array |List object values. |`+values({"a":1})+`
 |Objects |`merge(objects…)` → object |Combine objects; later keys overwrite earlier keys. |`+merge({"a":1}, {"b":2})+`
@@ -70,7 +71,10 @@
 |Types |`toString(value)` → text |Convert a value to display text. |`+toString(" Hello ")+`
 |Types |`toJson(value)` → text |Serialize a value as JSON text. |`+toJson(" Hello ")+`
 |Types |`parseJson(text)` → JSON |Parse JSON text. |`+parseJson("[1,2]")+`
-|Types |`uuid()` → text |Generate a random UUID. |`+uuid()+`
+|Random |`uuid(version?)` → text |Generate a random v4 (default) or time-ordered v7 UUID. Changes on every call. |`+uuid()+`
+|Random |`randomInt(min, max)` → number |Pick a secure random integer, including both bounds. Changes on every call. |`+randomInt(1, 100)+`
+|Random |`randomString(length, characters?)` → text |Generate 1–1,024 secure random characters, alphanumeric by default. Changes on every call. |`+randomString(6, "digits")+`
+|Random |`randomToken(bytes?)` → text |Generate a URL-safe token from 16–128 secure random bytes (default 32). Changes on every call. |`+randomToken()+`
 |===
 
 [[date-format-codes]]

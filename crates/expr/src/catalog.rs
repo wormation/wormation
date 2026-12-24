@@ -32,7 +32,12 @@ impl Function {
                         ],
                         ("diff", "unit") => &["seconds", "minutes", "hours", "days"],
                         ("toUnix" | "fromUnix", "unit") => &["seconds", "milliseconds"],
-                        ("hash", "algorithm") => &["sha256", "md5"],
+                        ("hash", "algorithm") => &["sha256", "sha384", "sha512", "md5"],
+                        ("hash", "encoding") => &["hex", "base64", "base64url"],
+                        ("uuid", "version") => &["v4", "v7"],
+                        ("randomString", "characters") => {
+                            &["alphanumeric", "letters", "digits", "hex"]
+                        }
                         _ => &[],
                     };
                 (label, choices)
@@ -44,7 +49,7 @@ impl Function {
             "contains" | "startsWith" | "endsWith" | "includes" | "isEmpty" | "isNumber" => {
                 "boolean"
             }
-            "length" | "sum" | "toUnix" | "diff" => "number",
+            "length" | "sum" | "toUnix" | "diff" | "randomInt" => "number",
             "avg" => "number or null",
             "keys" | "values" | "split" => "array",
             "first" | "last" | "findBy" | "defaultIfEmpty" | "parseJson" => "JSON",
@@ -61,7 +66,10 @@ impl Function {
 
     pub fn example(&self) -> String {
         let args = match self.name {
-            "now" | "uuid" => "",
+            "now" | "uuid" | "randomToken" => "",
+            "range" => "0, 300, 100",
+            "randomInt" => "1, 100",
+            "randomString" => "6, \"digits\"",
             "today" => "\"Europe/Berlin\"",
             "add" | "plus" | "sub" | "minus" => "$now, 15, \"minutes\"",
             "startOf" => "$now, \"week\", \"Europe/Berlin\"",

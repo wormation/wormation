@@ -205,3 +205,179 @@ fn resolves_bounded_node_outputs_by_id_and_position() {
     assert!(evaluate("$($json.node).item", &scope).is_err());
     assert!(evaluate("$('future').item", &scope).is_err());
 }
+
+#[test]
+fn ranges_include_a_reached_end_and_fail_before_allocating() {
+    let scope = Scope::bare("fixture", &Value::Null);
+    for (expression, expected) in [
+        ("range(1, 5)", json!([1, 2, 3, 4, 5])),
+        ("range(5, 1, -2)", json!([5, 3, 1])),
+        ("range(0, 249, 100)", json!([0, 100, 200])),
+        ("range(3, 3)", json!([3])),
+        ("range(3, 3, -1)", json!([3])),
+        ("range(-2, 1.0)", json!([-2, -1, 0, 1])),
+        ("0.range(2)", json!([0, 1, 2])),
+        (
+            "range(9007199254740990, 9007199254740991)",
+            json!([9_007_199_254_740_990_i64, 9_007_199_254_740_991_i64]),
+        ),
+        ("range(1, 10000).length", json!(10_000)),
+        ("sum(range(1, 100).mapBy($value * 2))", json!(10_100)),
+    ] {
+        assert_eq!(
+            evaluate(expression, &scope).unwrap(),
+            expected,
+            "{expression}"
+        );
+    }
+    for expression in [
+        "range(1, 10001)",
+        "range(-9007199254740991, 9007199254740991)",
+        "range(9007199254740991, -9007199254740991, -1)",
+        "range(1, 100).mapBy(range(1, 10000))",
+    ] {
+        assert!(
+            matches!(evaluate(expression, &scope), Err(ExprError::Limit(_))),
+            "{expression}"
+        );
+    }
+    for (expression, message) in [
+        ("range(1, 5, 0)", "must not be 0"),
+        ("range(5, 1)", "negative step"),
+        ("range(1, 5, -1)", "negative step"),
+        ("range(1, 9007199254740992)", "safe JSON integer"),
+        ("range(1, 2.5)", "expected an integer"),
+        ("range('1', 2)", "expected a number"),
+        ("range(1)", "wrong number of arguments"),
+    ] {
+        let error = evaluate(expression, &scope).unwrap_err().to_string();
+        assert!(error.contains(message), "{expression}: {error}");
+    }
+}
+
+#[test]
+fn hashes_match_published_vectors_in_each_encoding() {
+    let scope = Scope::bare("fixture", &Value::Null);
+    // FIPS 180-4 example message "abc".
+    let sha384 = "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed\
+                  8086072ba1e7cc2358baeca134c825a7";
+    let sha512 = "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a\
+                  2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f";
+    for (expression, expected) in [
+        ("hash('abc', 'sha384')", sha384),
+        ("hash('abc', 'sha512')", sha512),
+        ("'abc'.hash('sha512', 'hex')", sha512),
+        (
+            "hash('abc', 'sha384', 'base64')",
+            "ywB1P0WjXou1oD1pmsZQBycsMqsO3tFjGotgWkP/W+2AhgcroefMI1i67KE0yCWn",
+        ),
+        (
+            "hash('abc', 'sha384', 'base64url')",
+            "ywB1P0WjXou1oD1pmsZQBycsMqsO3tFjGotgWkP_W-2AhgcroefMI1i67KE0yCWn",
+        ),
+        (
+            "hash('abc', 'sha512', 'base64')",
+            "3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw==",
+        ),
+        (
+            "hash('abc', 'sha512', 'base64url')",
+            "3a81oZNherrMQXNJriBBMRLm-k6JqX6iCp7u5ktV05ohkpkqJ0_BqDa6PCOj_uu9RU1EI2Q86A4qmslPpUyknw",
+        ),
+        (
+            "hash('abc')",
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        ),
+        ("hash('abc', 'md5')", "900150983cd24fb0d6963f7d28e17f72"),
+    ] {
+        assert_eq!(
+            evaluate(expression, &scope).unwrap(),
+            expected,
+            "{expression}"
+        );
+    }
+    for (expression, message) in [
+        ("hash('abc', 'sha1')", "sha256, sha384, sha512 or md5"),
+        (
+            "hash('abc', 'sha256', 'latin1')",
+            "hex, base64 or base64url",
+        ),
+    ] {
+        let error = evaluate(expression, &scope).unwrap_err().to_string();
+        assert!(error.contains(message), "{expression}: {error}");
+    }
+}
+
+#[test]
+fn random_values_respect_their_bounds_and_change_on_every_call() {
+    let scope = Scope::bare("fixture", &Value::Null);
+    let text = |expression: &str| {
+        let value = evaluate(expression, &scope).unwrap();
+        value.as_str().unwrap().to_owned()
+    };
+    for (expression, version) in [("uuid()", 4), ("uuid('v4')", 4), ("uuid('v7')", 7)] {
+        let id = uuid::Uuid::parse_str(&text(expression)).unwrap();
+        assert_eq!(id.get_version_num(), version, "{expression}");
+    }
+    for (characters, allowed) in [
+        ("'letters'", char::is_ascii_alphabetic as fn(&char) -> bool),
+        ("'digits'", char::is_ascii_digit),
+        ("'alphanumeric'", char::is_ascii_alphanumeric),
+        ("'hex'", |c| matches!(c, '0'..='9' | 'a'..='f')),
+    ] {
+        let value = text(&format!("randomString(1024, {characters})"));
+        assert_eq!(value.len(), 1024);
+        assert!(value.chars().all(|c| allowed(&c)), "{characters}");
+    }
+    assert_eq!(text("randomString(1)").len(), 1);
+    for (expression, length) in [
+        ("randomToken()", 43),
+        ("randomToken(16)", 22),
+        ("randomToken(128)", 171),
+    ] {
+        let value = text(expression);
+        assert_eq!(value.len(), length);
+        assert!(
+            value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
+        );
+    }
+    // Every value of a small range appears: a miss has odds below 1e-17.
+    let rolls = evaluate(
+        "unique(range(1, 150).mapBy(randomInt(-1, 2))).sort()",
+        &scope,
+    );
+    assert_eq!(rolls.unwrap(), json!([-1, 0, 1, 2]));
+    assert_eq!(evaluate("randomInt(7, 7)", &scope).unwrap(), 7);
+    assert!(
+        evaluate("randomInt(-9007199254740991, 9007199254740991)", &scope)
+            .unwrap()
+            .is_i64()
+    );
+    for call in ["uuid()", "uuid('v7')", "randomString(32)", "randomToken()"] {
+        assert_eq!(
+            evaluate(&format!("{call} != {call}"), &scope).unwrap(),
+            true,
+            "{call}"
+        );
+    }
+    for (expression, message) in [
+        ("uuid('v1')", "v4 or v7"),
+        ("uuid(4)", "expected text"),
+        ("randomInt(2, 1)", "min must not exceed max"),
+        ("randomInt(1)", "wrong number of arguments"),
+        ("randomInt(0.5, 2)", "expected an integer"),
+        ("randomInt(0, 9007199254740992)", "safe JSON integer"),
+        ("randomString(0)", "from 1 to 1,024"),
+        ("randomString(1025)", "from 1 to 1,024"),
+        (
+            "randomString(6, 'emoji')",
+            "alphanumeric, letters, digits or hex",
+        ),
+        ("randomToken(15)", "from 16 to 128"),
+        ("randomToken(129)", "from 16 to 128"),
+    ] {
+        let error = evaluate(expression, &scope).unwrap_err().to_string();
+        assert!(error.contains(message), "{expression}: {error}");
+    }
+}

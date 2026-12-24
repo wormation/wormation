@@ -11,6 +11,10 @@ Expressions support literals, arithmetic, comparisons, &&, ||, !, ??, and
 condition ? yes : no. Function calls and method syntax are equivalent:
 upper($json.name) and $json.name.upper().
 
+uuid(), randomInt(), randomString() and randomToken() return a new value on
+every call, including retries and previews. Write the value to a field with
+Edit Fields before using it twice, for example in several Switch rules.
+
 $('node-id').all() reads a completed node's first populated output, preferring
 main. $('node-id').item selects the current input position, or reuses the only
 item. Use connected inputs or match by key if the data has been reordered.

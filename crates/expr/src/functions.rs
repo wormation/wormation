@@ -1,12 +1,15 @@
 use std::{collections::BTreeSet, fmt::Write};
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use base64::{
+    Engine as _,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use chrono::{DateTime, Days, NaiveDate, NaiveDateTime, TimeZone, Utc, format::Item};
 use chrono_tz::Tz;
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha384, Sha512};
 
-use crate::{ExprError, to_text};
+use crate::{ExprError, random, to_text};
 use chrono::{Datelike, Months, SubsecRound, TimeDelta};
 
 /// Only the expression clock is limited to the precision of timestamp columns.
@@ -75,7 +78,7 @@ catalog! {
         urlEncode(1) => "urlEncode(text)", "Percent-encode a URL component.";
         escapeHtml(1) => "escapeHtml(text)", "Escape text for HTML content and quoted attributes.";
         base64(1) => "base64(text)", "Encode UTF-8 bytes with Base64.";
-        hash(1, 2) => "hash(text, algorithm?)", "Return a SHA-256 or MD5 hex digest.";
+        hash(1, 3) => "hash(text, algorithm?, encoding?)", "Return a digest of UTF-8 text. Defaults to SHA-256 as hex.";
     }
     "Numbers" => {
         clamp(3) => "clamp(number, low, high)", "Limit a number to inclusive bounds. Low must not exceed high.";
@@ -105,6 +108,7 @@ catalog! {
         mapBy(2) => "mapBy(array, expression)", "Transform each element using $value and $index.";
         filterBy(2) => "filterBy(array, predicate)", "Keep elements where the predicate returns true.";
         findBy(2) => "findBy(array, predicate)", "Return the first element matching the predicate, or null.";
+        range(2, 3) => "range(start, end, step?)", "List up to 10,000 integers from start to end. Includes the end when the step reaches it. Use a negative step to count down.";
     }
     "Objects" => {
         keys(1) => "keys(object)", "List object keys.";
@@ -139,11 +143,16 @@ catalog! {
         toString(1) => "toString(value)", "Convert a value to display text.";
         toJson(1) => "toJson(value)", "Serialize a value as JSON text.";
         parseJson(1) => "parseJson(text)", "Parse JSON text.";
-        uuid(0) => "uuid()", "Generate a random UUID.";
+    }
+    "Random" => {
+        uuid(0, 1) => "uuid(version?)", "Generate a random v4 (default) or time-ordered v7 UUID. Changes on every call.";
+        randomInt(2) => "randomInt(min, max)", "Pick a secure random integer, including both bounds. Changes on every call.";
+        randomString(1, 2) => "randomString(length, characters?)", "Generate 1–1,024 secure random characters, alphanumeric by default. Changes on every call.";
+        randomToken(0, 1) => "randomToken(bytes?)", "Generate a URL-safe token from 16–128 secure random bytes (default 32). Changes on every call.";
     }
 }
 
-fn invalid(message: impl Into<String>) -> ExprError {
+pub(crate) fn invalid(message: impl Into<String>) -> ExprError {
     ExprError::Evaluation(message.into())
 }
 
@@ -378,6 +387,28 @@ fn safe_integer(value: &Value) -> Result<i64, ExprError> {
     Ok(n)
 }
 
+fn integers(start: i64, end: i64, step: i64) -> Result<Value, ExprError> {
+    if step == 0 {
+        return Err(invalid("range step must not be 0"));
+    }
+    // Safe integers keep these differences within i64.
+    let distance = end - start;
+    if distance != 0 && (distance > 0) != (step > 0) {
+        return Err(invalid(
+            "range step points away from the end; use a negative step to count down",
+        ));
+    }
+    let count = distance / step + 1;
+    if count > MAX_ITEMS as i64 {
+        return Err(ExprError::Limit("range size (10,000 integers)"));
+    }
+    Ok(Value::Array(
+        (0..count)
+            .map(|index| (start + index * step).into())
+            .collect(),
+    ))
+}
+
 fn timestamp(dt: DateTime<impl TimeZone>) -> Result<Value, ExprError> {
     let dt = dt.fixed_offset();
     if !(0..=9999).contains(&dt.year()) {
@@ -579,10 +610,22 @@ pub fn call_in_zone(
         "base64" => STANDARD.encode(text(first)?).into(),
         "hash" => {
             let data = text(first)?.as_bytes();
-            match args.get(1).map(text).transpose()?.unwrap_or("sha256") {
-                "sha256" => hex::encode(Sha256::digest(data)).into(),
-                "md5" => hex::encode(md5::Md5::digest(data)).into(),
-                _ => return Err(invalid("hash algorithm must be sha256 or md5")),
+            let digest = match args.get(1).map(text).transpose()?.unwrap_or("sha256") {
+                "sha256" => Sha256::digest(data).to_vec(),
+                "sha384" => Sha384::digest(data).to_vec(),
+                "sha512" => Sha512::digest(data).to_vec(),
+                "md5" => md5::Md5::digest(data).to_vec(),
+                _ => {
+                    return Err(invalid(
+                        "hash algorithm must be sha256, sha384, sha512 or md5",
+                    ));
+                }
+            };
+            match args.get(2).map(text).transpose()?.unwrap_or("hex") {
+                "hex" => hex::encode(digest).into(),
+                "base64" => STANDARD.encode(digest).into(),
+                "base64url" => URL_SAFE_NO_PAD.encode(digest).into(),
+                _ => return Err(invalid("hash encoding must be hex, base64 or base64url")),
             }
         }
         "round" => finite(number(first)?.round())?,
@@ -834,7 +877,19 @@ pub fn call_in_zone(
         "toString" => to_text(first).into(),
         "toJson" => first.to_string().into(),
         "parseJson" => serde_json::from_str(text(first)?).map_err(|_| invalid("invalid JSON"))?,
-        "uuid" => uuid::Uuid::new_v4().to_string().into(),
+        "range" => integers(
+            safe_integer(first)?,
+            safe_integer(&args[1])?,
+            args.get(2).map(safe_integer).transpose()?.unwrap_or(1),
+        )?,
+        "uuid" => random::uuid(args.first().map(text).transpose()?)?.into(),
+        "randomInt" => random::integer(safe_integer(first)?, safe_integer(&args[1])?)?.into(),
+        "randomString" => {
+            random::string(safe_integer(first)?, args.get(1).map(text).transpose()?)?.into()
+        }
+        "randomToken" => {
+            random::token(args.first().map(safe_integer).transpose()?.unwrap_or(32))?.into()
+        }
         _ => unreachable!("function arity already checked"),
     };
     value_size(&out)?;
