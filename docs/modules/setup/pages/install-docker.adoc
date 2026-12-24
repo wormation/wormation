@@ -2,7 +2,8 @@
 :page-aliases: ROOT:install-docker.adoc
 
 Released Docker images run the full stack — Admin UI, API server, worker, and
-PostgreSQL — on a single Linux x86-64 Docker host.
+PostgreSQL — on a single Docker host. Docker selects the image for the
+engine's CPU. All four services run as Linux containers.
 This is the fastest way to run your own Wormation server; no Rust or Node.js
 toolchain is needed on the host.
 For development from a source checkout, see xref:development:source.adoc[] instead.
@@ -19,21 +20,47 @@ The images are public, so you can pull them without a registry login. See
 xref:setup:deployment.adoc#release-images[Release container images] for details.
 
 .Prerequisites
-* A Linux x86-64 host with Docker Engine and the Compose v2 plugin (`docker compose version`)
+* Docker with Compose v2 (`docker compose version`).
+* Linux on x86-64 or ARM64 with Docker Engine, macOS on Intel or Apple silicon
+  with Docker Desktop, or Windows 11 x86-64 with Docker Desktop using WSL 2.
+  Windows container mode and native macOS containers are unsupported.
+
+Run `docker context show` and `docker info --format '{{.OSType}}/{{.Architecture}}'`
+to check the connected engine. Expect `linux` and an x86-64 or ARM64 CPU.
+For a “no matching manifest” error, switch Docker Desktop to Linux containers,
+remove any `DOCKER_DEFAULT_PLATFORM` override and check the exact tag with
+`docker buildx imagetools inspect ghcr.io/wormation/wormation-server:<tag>`.
+Releases through v0.62.0 were built for Linux x86-64 only.
 
 == 1. Download the Compose file and the environment template
 
-Pick the release you want to run and download the matching files from that tag
-(the Compose file pins its three images to the same tag):
+Start in a new directory so you keep existing secrets. Download the matching
+release files (the Compose file pins all three images to the same tag).
+On Linux, macOS or in a WSL shell:
 
 [source,shell]
 ----
-mkdir -p ~/wormation && cd ~/wormation
-TAG=$(curl -fsSL https://api.github.com/repos/wormation/wormation/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')
-curl -fsSLO "https://raw.githubusercontent.com/wormation/wormation/${TAG}/docker/compose.production.yml"
-curl -fsSLO "https://raw.githubusercontent.com/wormation/wormation/${TAG}/docker/.env.production.example"
+mkdir ~/wormation && cd ~/wormation || exit 1
 umask 077
-mv .env.production.example .env
+TAG=$(curl -fsSL https://api.github.com/repos/wormation/wormation/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')
+curl -fsSLO "https://github.com/wormation/wormation/releases/download/${TAG}/compose.production.yml"
+curl -fsSLO "https://raw.githubusercontent.com/wormation/wormation/${TAG}/docker/.env.production.example"
+mv -n .env.production.example .env
+chmod 600 .env
+mkdir -p oidc
+----
+
+On Windows in PowerShell:
+
+[listing]
+----
+New-Item -ItemType Directory "$HOME\wormation" -ErrorAction Stop
+Set-Location "$HOME\wormation"
+$tag = (Invoke-RestMethod https://api.github.com/repos/wormation/wormation/releases/latest).tag_name
+Invoke-WebRequest "https://github.com/wormation/wormation/releases/download/$tag/compose.production.yml" -OutFile compose.production.yml
+Invoke-WebRequest "https://raw.githubusercontent.com/wormation/wormation/$tag/docker/.env.production.example" -OutFile .env
+icacls .env /inheritance:r /grant:r "$([System.Security.Principal.WindowsIdentity]::GetCurrent().Name):(F)"
+New-Item -ItemType Directory oidc
 ----
 
 Alternatively, clone the repository and work in `docker/`:
@@ -41,7 +68,10 @@ Alternatively, clone the repository and work in `docker/`:
 
 == 2. Fill in `.env`
 
-Open `.env` (mode `600`) and set at least the required values:
+Open the private `.env` file and set `WORMATION_OIDC_KEY_DIRECTORY=./oidc`
+to use the local directory mounted read-only by the server. If using OIDC,
+make its `key` file readable to container UID 10001. In Docker Desktop,
+allow file sharing for this project directory. Set the required values:
 
 [cols="2,1,3",options="header"]
 |===
@@ -94,6 +124,7 @@ container receives it. See <<seal-flow-credentials>>.
 
 [source,shell]
 ----
+docker compose --env-file .env -f compose.production.yml pull
 docker compose --env-file .env -f compose.production.yml up -d --wait
 ----
 
@@ -179,13 +210,9 @@ xref:setup:credentials.adoc#_configure_keys[Configure keys] and xref:setup:backu
   for each version you cross. For https://github.com/wormation/wormation/releases/tag/v0.54.0[v0.54.0],
   drain Marketplace jobs before upgrading. Wait until all servers and workers
   have been upgraded before connecting a GitHub credential for public releases.
-. Point the three image tags in `compose.production.yml` at the new release:
-+
-[source,shell]
-----
-sed -i 's/:v0\.53\.0$/:v0.54.0/' compose.production.yml   # example: v0.53.0 to v0.54.0
-----
-+
+. Download the next release's Compose asset to a separate directory and
+  compare it with your copy. Update all three Wormation image tags together.
+  Keep your original `.env`, keys, Compose project name and database volume.
 . Pull and restart:
 +
 [source,shell]

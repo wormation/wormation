@@ -264,20 +264,32 @@ lint: target-check
     pnpm -C admin-ui icons:check
     pnpm -C admin-ui typecheck
 
+# Build and smoke-test local images: native, amd64, arm64 or all
+images arch="native":
+    python3 docker/local_images.py build {{quote(arch)}}
+
+# Verify both architectures from a clean local version tag without publishing
+images-prepare tag:
+    python3 docker/local_images.py prepare {{quote(tag)}}
+
+# Publish previously prepared images and the GitHub Release for this exact tag
+images-publish tag:
+    python3 docker/local_images.py publish {{quote(tag)}}
+
 # Check that all dependencies use allowed free-software licenses (needs cargo-deny)
-licenses:
+licenses notices="":
     cargo deny --locked check licenses bans sources
     pnpm -C admin-ui licenses list --prod --json | node admin-ui/scripts/check-licenses.mjs
-    just licenses-check
+    just licenses-check {{quote(notices)}}
 
+# Refresh the reviewed amd64 and arm64 notice snapshots
 licenses-generate:
-    node scripts/licenses/generate.mjs
-    node scripts/licenses/generate.mjs --target arm64
+    node scripts/licenses/generate.mjs --target both
 
-licenses-check:
+# Check both target inventories using one production UI graph
+licenses-check notices="":
     pnpm -r licenses list --json | node admin-ui/scripts/check-licenses.mjs --workspace
-    node scripts/licenses/generate.mjs --check
-    node scripts/licenses/generate.mjs --check --target arm64
+    node scripts/licenses/generate.mjs --check --target both {{if notices == "" { "" } else { "--out " + quote(notices) }}}
     node --test scripts/licenses/model.test.mjs
 
 # Scan Git history for secrets (requires Gitleaks)

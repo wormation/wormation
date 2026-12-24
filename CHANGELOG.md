@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Server, worker and Admin UI Docker images now share one version tag
+  across Linux amd64 and arm64. The same Compose download works with
+  Linux containers on Apple silicon and Windows with WSL 2.
+
+### Changed
+
+- Maintainers build and verify releases locally with `just images-prepare`
+  and publish explicitly with `just images-publish`. Git tag pushes no
+  longer publish Docker images or create server releases.
+
 ## [0.62.0] - 2026-12-24
 
 ### Added

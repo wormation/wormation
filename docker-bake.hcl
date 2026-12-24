@@ -10,8 +10,8 @@ variable "IMAGE_SOURCE" {
 variable "WORMATION_BUILD_COMMIT" {
   default = ""
 }
-variable "IMAGE_CACHE" {
-  default = "off"
+variable "IMAGE_EXPORT" {
+  default = ""
 }
 
 group "default" {
@@ -34,21 +34,20 @@ target "_rust" {
   args = {
     WORMATION_BUILD_COMMIT = WORMATION_BUILD_COMMIT
   }
-  cache-from = IMAGE_CACHE == "off" ? [] : ["type=gha,scope=wormation-rust"]
 }
 
 target "server" {
   inherits = ["_rust"]
   target = "server"
   tags = ["${IMAGE_PREFIX}-server:${IMAGE_TAG}"]
-  # Both targets share the compiler stages. Only one may write this scope.
-  cache-to = IMAGE_CACHE == "write" ? ["type=gha,scope=wormation-rust,mode=max,ignore-error=true"] : []
+  output = IMAGE_EXPORT == "" ? [] : ["type=docker,oci-mediatypes=true,dest=${IMAGE_EXPORT}/server.tar"]
 }
 
 target "worker" {
   inherits = ["_rust"]
   target = "worker"
   tags = ["${IMAGE_PREFIX}-worker:${IMAGE_TAG}"]
+  output = IMAGE_EXPORT == "" ? [] : ["type=docker,oci-mediatypes=true,dest=${IMAGE_EXPORT}/worker.tar"]
 }
 
 target "admin-ui" {
@@ -56,6 +55,5 @@ target "admin-ui" {
   dockerfile = "docker/Dockerfile"
   target = "admin-ui"
   tags = ["${IMAGE_PREFIX}-admin-ui:${IMAGE_TAG}"]
-  cache-from = IMAGE_CACHE == "off" ? [] : ["type=gha,scope=wormation-ui"]
-  cache-to = IMAGE_CACHE == "write" ? ["type=gha,scope=wormation-ui,mode=max,ignore-error=true"] : []
+  output = IMAGE_EXPORT == "" ? [] : ["type=docker,oci-mediatypes=true,dest=${IMAGE_EXPORT}/admin-ui.tar"]
 }

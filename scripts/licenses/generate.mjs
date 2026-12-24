@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { directory, render, sha, trademarks, verify } from './model.mjs'
 
-const { values: { target, out, check, bundle } } = parseArgs({ options: {
+const { values: { target: requested, out, check, bundle } } = parseArgs({ options: {
   bundle: { type: 'boolean' },
   target: { type: 'string', default: 'amd64' }, out: { type: 'string' }, check: { type: 'boolean' },
 } })
-const triple = new Map([['amd64', 'x86_64-unknown-linux-gnu'], ['arm64', 'aarch64-unknown-linux-gnu']]).get(target)
-assert(triple, `Unsupported Linux release target: ${target}`)
+const triples = new Map([['amd64', 'x86_64-unknown-linux-gnu'], ['arm64', 'aarch64-unknown-linux-gnu']])
+const targets = requested === 'both' ? [...triples.keys()] : [requested]
+assert(targets.every(t => triples.has(t)), `Unsupported Linux release target: ${requested}`)
 if (out) assert.notEqual(resolve(out), resolve(directory), 'Use a separate output directory')
 if (bundle) assert(check && out, 'Production bundle requires --check and --out')
 const read = file => readFileSync(file, 'utf8')
@@ -23,8 +24,8 @@ const own = read('LICENSE')
 for (const p of metadata.packages.filter(p => !p.source)) assert.equal(p.license, 'MIT', p.name)
 for (const dir of ['.', 'admin-ui', 'docs']) assert.equal(JSON.parse(read(`${dir}/package.json`)).license, 'MIT')
 
-const components = []
-const license_texts = {}
+let components = []
+let license_texts = {}
 function add(ecosystem, p, shipped_in, text, notice_text, obligation_notes) {
   const { name, version, license } = p
   const id = `${ecosystem}:${name}@${version}`
@@ -65,27 +66,29 @@ function clarification(p) {
   throw Error(`Missing license: ${p.name} ${p.version}`)
 }
 
-const scopes = new Map()
-for (const scope of ['server', 'worker', 'code-wasm']) {
-  const wasm = scope === 'code-wasm'
-  const tree = run('cargo', 'tree', '--locked', '--offline', '--target', wasm ? 'wasm32-wasip2' : triple,
-    '-p', wasm ? 'wormation-code-plugin' : `wormation-${scope}`, '--prefix', 'none', '-e', 'normal,no-proc-macro')
-  for (const line of new Set(tree.trim().split('\n'))) {
-    const key = line.split(' ').slice(0, 2).join(' ')
-    const p = packages.get(key)
-    assert(p, `Unknown package ${key}`)
-    // A locally staged external SDK is still shipped in the Code component.
-    if (workspace.has(p.id)) continue
-    if (!scopes.has(key)) scopes.set(key, new Set())
-    scopes.get(key).add(scope)
+function addRust(triple) {
+  const scopes = new Map()
+  for (const scope of ['server', 'worker', 'code-wasm']) {
+    const wasm = scope === 'code-wasm'
+    const tree = run('cargo', 'tree', '--locked', '--offline', '--target', wasm ? 'wasm32-wasip2' : triple,
+      '-p', wasm ? 'wormation-code-plugin' : `wormation-${scope}`, '--prefix', 'none', '-e', 'normal,no-proc-macro')
+    for (const line of new Set(tree.trim().split('\n'))) {
+      const key = line.split(' ').slice(0, 2).join(' ')
+      const p = packages.get(key)
+      assert(p, `Unknown package ${key}`)
+      // A locally staged external SDK is still shipped in the Code component.
+      if (workspace.has(p.id)) continue
+      if (!scopes.has(key)) scopes.set(key, new Set())
+      scopes.get(key).add(scope)
+    }
   }
-}
-for (const [key, shipped] of scopes) {
-  const p = packages.get(key)
-  const dir = join(p.manifest_path, '..')
-  add(shipped.size === 1 && shipped.has('code-wasm') ? 'rust-wasm' : 'rust',
-    { ...p, repository: p.repository ?? (p.name.match(/^(cranelift-|wasmtime-)/) ? 'https://github.com/bytecodealliance/wasmtime' : p.homepage),
-      license: p.license?.replace(/\s*\/\s*/g, ' OR ') }, [...shipped], licenses(dir) || clarification(p), notices(dir))
+  for (const [key, shipped] of scopes) {
+    const p = packages.get(key)
+    const dir = join(p.manifest_path, '..')
+    add(shipped.size === 1 && shipped.has('code-wasm') ? 'rust-wasm' : 'rust',
+      { ...p, repository: p.repository ?? (p.name.match(/^(cranelift-|wasmtime-)/) ? 'https://github.com/bytecodealliance/wasmtime' : p.homepage),
+        license: p.license?.replace(/\s*\/\s*/g, ' OR ') }, [...shipped], licenses(dir) || clarification(p), notices(dir))
+  }
 }
 
 // Vite's output graph includes lazy chunks and excludes tree-shaken build tools.
@@ -139,31 +142,49 @@ add('asset', { name: 'shadcn-vue', version: 'vendored', license: 'MIT', reposito
 const brands = readdirSync('admin-ui/src/lib/brand-icons/svg').filter(f => f.endsWith('.svg')).sort()
 add('asset', { name: 'Wormation brand icons and emoji catalog', version, license: 'MIT' }, ['admin-ui'], own, undefined, `${trademarks} ${brands.join(', ')}`)
 
-components.sort((a, b) => Buffer.compare(Buffer.from(a.id), Buffer.from(b.id)))
-const model = { schema_version: 1, wormation_version: version, wormation_license: 'MIT', wormation_license_text: own,
-  generated_from: Object.fromEntries(['Cargo.lock', 'pnpm-lock.yaml'].map(path => [path, sha(read(path))])),
-  components, license_texts: Object.fromEntries(Object.entries(license_texts).sort(([a], [b]) => a.localeCompare(b))) }
-const text = render(model)
-model.notice_sha256 = sha(text)
-verify(model, text, own)
-const artifacts = [['THIRD_PARTY_LICENSES.txt', text], ['third-party-licenses.json', JSON.stringify(model) + '\n']]
-// Keep the full amd64 review snapshot and pin both outputs for other release architectures.
-const pin = `scripts/licenses/${target}.sha256`
-const hashes = artifacts.map(([file, content]) => `${sha(content)}  ${file}\n`).join('')
-if (check) {
-  const baseline = JSON.parse(read(`${directory}/third-party-licenses.json`))
-  const expected = new Map(baseline.components.map(c => [c.id, c]))
-  const changed = components.filter(c => JSON.stringify(expected.get(c.id)) !== JSON.stringify(c)).map(c => c.id)
-  for (const c of components) expected.delete(c.id)
-  const hint = `Review ${[...changed, ...expected.keys()].join(', ') || 'lockfiles or rendered terms'}; run just licenses-generate`
-  if (target === 'amd64') {
-    for (const [file, content] of artifacts) assert(read(`${directory}/${file}`) === content, `Stale ${file}. ${hint}`)
-  } else assert(read(pin) === hashes, `Stale ${pin}. ${hint}`)
+// One Vite production graph per audit. Never carry Rust-only terms across targets.
+const uiComponents = components
+const uiTexts = license_texts
+for (const target of targets) {
+  components = [...uiComponents]
+  license_texts = { ...uiTexts }
+  addRust(triples.get(target))
+  emit(target, out && targets.length > 1 ? join(out, target) : out)
 }
-if (out) mkdirSync(out, { recursive: true })
-else if (!check && target !== 'amd64') writeFileSync(pin, hashes)
-for (const [file, content] of artifacts) {
-  if (out || (!check && target === 'amd64')) writeFileSync(join(out ?? directory, file), content)
-  if (bundle) writeFileSync(join('admin-ui/dist/licenses', file), content)
-  console.log(sha(content), file, components.length, 'components')
+
+function emit(target, out) {
+  components.sort((a, b) => Buffer.compare(Buffer.from(a.id), Buffer.from(b.id)))
+  const model = { schema_version: 1, wormation_version: version, wormation_license: 'MIT', wormation_license_text: own,
+    generated_from: Object.fromEntries(['Cargo.lock', 'pnpm-lock.yaml'].map(path => [path, sha(read(path))])),
+    components, license_texts: Object.fromEntries(Object.entries(license_texts).sort(([a], [b]) => a.localeCompare(b))) }
+  const text = render(model)
+  model.notice_sha256 = sha(text)
+  verify(model, text, own)
+  const artifacts = [['THIRD_PARTY_LICENSES.txt', text], ['third-party-licenses.json', JSON.stringify(model) + '\n']]
+  // Keep the full amd64 review snapshot and pin both outputs for other release architectures.
+  const pin = `scripts/licenses/${target}.sha256`
+  const hashes = artifacts.map(([file, content]) => `${sha(content)}  ${file}\n`).join('')
+  if (check) {
+    const baseline = JSON.parse(read(`${directory}/third-party-licenses.json`))
+    const expected = new Map(baseline.components.map(c => [c.id, c]))
+    const changed = components.filter(c => JSON.stringify(expected.get(c.id)) !== JSON.stringify(c)).map(c => c.id)
+    for (const c of components) expected.delete(c.id)
+    const hint = `Review ${[...changed, ...expected.keys()].join(', ') || 'lockfiles or rendered terms'}; run just licenses-generate`
+    if (target === 'amd64') {
+      for (const [file, content] of artifacts) assert(read(`${directory}/${file}`) === content, `Stale ${file}. ${hint}`)
+    } else assert(read(pin) === hashes, `Stale ${pin}. ${hint}`)
+  }
+  if (out) mkdirSync(out, { recursive: true })
+  else if (!check && target !== 'amd64') writeFileSync(pin, hashes)
+  for (const [file, content] of artifacts) {
+    if (out || (!check && target === 'amd64')) writeFileSync(join(out ?? directory, file), content)
+    if (bundle) {
+      const path = join('admin-ui/dist/licenses', file)
+      // Vite copies the public amd64 snapshot. A shared bundle must leave
+      // these paths empty until the image selects the correct CPU's files.
+      if (targets.length === 1) writeFileSync(path, content)
+      else rmSync(path, { force: true })
+    }
+    console.log(sha(content), file, components.length, 'components')
+  }
 }

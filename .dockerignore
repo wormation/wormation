@@ -3,9 +3,11 @@
 **/.env.*
 **/.DS_Store
 **/coverage
+**/__pycache__
 admin-ui/playwright-report
 admin-ui/test-results
 **/node_modules
 admin-ui/dist
 docs/build
 .git
+.wormation

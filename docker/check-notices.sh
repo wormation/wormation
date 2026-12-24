@@ -2,7 +2,11 @@
 set -euo pipefail
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"; if [[ -n ${id:-} ]]; then docker rm -f "$id" >/dev/null; fi' EXIT
-docker buildx build --target notice-export -f docker/Dockerfile --output "type=local,dest=$dir" .
+if [[ -n ${FRESH_NOTICES:-} ]]; then
+  cp "$FRESH_NOTICES"/{THIRD_PARTY_LICENSES.txt,third-party-licenses.json} "$dir/"
+else
+  docker buildx build --target notice-export -f docker/Dockerfile --output "type=local,dest=$dir" .
+fi
 prefix=${IMAGE_PREFIX:-wormation}
 tag=${IMAGE_TAG:-ci}
 for component in server worker admin-ui; do

@@ -251,8 +251,8 @@ queries, grants scripts, or backup filters that refer to the old schema names.
 [#release-images]
 == Release container images
 
-Pushing a new `v*` Git tag publishes Linux x86-64 images to GitHub Container Registry
-(`.github/workflows/images_publish.yml`). Each image uses the exact Git tag as its
+Maintainers build Linux amd64 and arm64 images locally and publish them
+to GitHub Container Registry. Each image uses the exact Git tag as its
 image tag, and the server and workers must run the same version:
 
 * `ghcr.io/wormation/wormation-server:<tag>`
@@ -260,26 +260,22 @@ image tag, and the server and workers must run the same version:
 * `ghcr.io/wormation/wormation-admin-ui:<tag>`
 
 The images are public and can be pulled without a registry login. Before publishing
-the GitHub release, the workflow checks this for all three images. In a fork, GitHub
-creates new packages as private: set each package to public in its GitHub package
-settings, then rerun the failed job.
+the GitHub Release, the local publisher checks both CPU variants of all three
+images. If GitHub creates private packages, set each package to public in
+its GitHub package settings, then retry publication.
 
-The release job builds all three images together with Buildx Bake. Server and
-worker share one native build; the Code component and Admin UI can build in
-parallel. CI on `main` warms separate Rust and UI caches without publishing.
-Tags read those caches. For a local build without GitHub credentials, run
-`docker buildx bake --load` from the repository root. This produces the three
-local `wormation-*:ci` images.
-
-The job checks the local images before starting the three pushes in parallel.
-It reports each image's digest and checks it against the registry. The pushes
-are not atomic: if one fails, wait for the other results and rerun the failed
-job for the original tag. Deploy only after all three digests have been verified.
+Each multi-platform tag points to an OCI index. Docker chooses the matching Linux image
+on each host. Pin the index digest to keep this selection across CPUs.
+For a local build, run `just images` from the repository root. Server
+and worker share one Rust build per CPU. `just images all` checks the stack
+on both CPUs. Registry updates across the three repositories are independent;
+deploy from a published GitHub Release. See
+xref:development:contribute.adoc[local builds and release recovery].
 
 == Production Docker Compose
 
 `docker/compose.production.yml` runs the server, worker, Admin UI, and PostgreSQL on
-a single Linux x86-64 Docker host and pulls the release images above without building
+a single Linux container engine and pulls the release images above without building
 from source. For a guided setup — downloading the files, filling in `.env`, first
 login, TLS reverse proxy, upgrades — see xref:setup:install-docker.adoc[Install on a server
 with Docker]. From the repository root, the same stack starts with:

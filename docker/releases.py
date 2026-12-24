@@ -113,13 +113,14 @@ def history(refs):
     rows = []
     changelog = Path("CHANGELOG.md").read_text()
     for tag, sha in refs.items():
-        paths = run("git", "ls-tree", "-r", "--name-only", sha, "--", "CHANGELOG.md", COMPOSE).splitlines()
+        paths = run("git", "ls-tree", "-r", "--name-only", sha, "--", "CHANGELOG.md", COMPOSE,
+                    "docker/images.py").splitlines()
         read = lambda path: run("git", "show", f"{sha}:{path}") if path in paths else ""
         date, yanked, changes = section(tag, read("CHANGELOG.md"))
         if not date:
             date, yanked, changes = section(tag, changelog)
         rows.append(dict(tag=tag, sha=sha, date=date or run("git", "show", "-s", "--format=%cs", sha).strip(),
-                         yanked=yanked, changes=changes, template=read(COMPOSE)))
+                         multi_arch="docker/images.py" in paths, yanked=yanked, changes=changes, template=read(COMPOSE)))
     rows.sort(key=lambda r: (r["date"], version(r["tag"]), not prerelease(r["tag"]), r["tag"]))
     previous = None
     for row in rows:
@@ -166,6 +167,13 @@ def migration(row, refs):
     return "\n\n".join(notes), review
 
 
+def guidance(row, refs):
+    text, review = migration(row, refs)
+    path = Path("docker/migrations") / f"{row['tag']}.md"
+    extra = path.read_text().strip() if path.exists() else ""
+    return (text + "\n\n" + extra, False) if extra else (text, review)
+
+
 def notes(row, guidance):
     tag, previous = row["tag"], row["previous"]
     web = f"https://github.com/{REPO}"
@@ -176,20 +184,31 @@ def notes(row, guidance):
     else:
         generated = run("git", "log", "--format=- %s (%h)", row["sha"])
     refs = "\n".join(f"- `{image}`" for image in images(tag).values())
-    guides = run("git", "ls-tree", "-r", "--name-only", row["sha"], "--", "docs/modules").splitlines()
+    guides = run("git", "ls-tree", "-r", "--name-only", row["sha"], "--", "docs/modules",
+                 "docker/.env.production.example").splitlines()
     setup = next((path for path in guides if path.endswith("/pages/install-docker.adoc")), "README.md")
+    environment = "docker/.env.production.example" if "docker/.env.production.example" in guides else ".env.example"
     return (f"{row['changes'] or generated}\n\n## Migration\n\n{guidance}\n\n"
             f"## Deployment\n\nDownload `compose.production.yml` below. "
-            f"[Environment]({web}/blob/{tag}/.env.example) · [Setup]({web}/blob/{tag}/{setup})\n\n{refs}\n\n"
+            f"[Environment]({web}/blob/{tag}/{environment}) · [Setup]({web}/blob/{tag}/{setup})\n\n{refs}\n\n"
             + (f"{generated}\n\n" if row["changes"] else "") + f"[Full history]({link})\n")
 
 
-def publish(row, body, compose):
+def publish(row, body, compose, manifests=None, proofs=None):
     tag = row["tag"]
     if remote().get(tag) != row["sha"]:
         raise RuntimeError(f"Missing or moved tag {tag}")
     if tag in releases():
         return
+    if row["multi_arch"]:
+        # Backfills and local publication must meet the same public pull gate.
+        subprocess.run(["python3", "docker/images.py", "public"], check=True, env={
+            **os.environ, "IMAGE_PREFIX": PREFIX.rstrip("-"), "IMAGE_TAG": tag,
+            "WORMATION_BUILD_COMMIT": row["sha"], "IMAGE_SOURCE": f"https://github.com/{REPO}",
+            "IMAGE_EXPORT": str(proofs or ""), "IMAGE_INDEXES": json.dumps(manifests),
+        })
+        if remote().get(tag) != row["sha"]:
+            raise RuntimeError(f"Tag moved while verifying {tag}")
     with tempfile.TemporaryDirectory() as work:
         asset = Path(work) / "compose.production.yml"
         asset.write_text(compose)
@@ -215,7 +234,10 @@ def main():
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--tag")
     parser.add_argument("--commit")
+    parser.add_argument("--proofs", type=Path, help="Directory of expected local digest records")
     args = parser.parse_args()
+    if args.proofs and not args.tag:
+        parser.error("--proofs requires a single tag")
     refs = remote()
     if (args.tag or args.commit) and (not args.commit or refs.get(args.tag) != args.commit):
         parser.error("Provide --tag and its exact remote --commit")
@@ -241,16 +263,12 @@ def main():
         elif issue or not all(manifests.values()) or row["yanked"]:
             action = "blocked"
         else:
-            guidance, review = migration(row, refs)
-            review_path = Path("docker/migrations") / f"{tag}.md"
-            if review_path.exists() and review_path.read_text().strip():
-                guidance += "\n\n" + review_path.read_text().strip()
-                review = False
+            instructions, review = guidance(row, refs)
             action = "review migration" if review else "create"
-            body = notes(row, guidance)
+            body = notes(row, instructions)
             print(body)
             if not review:
-                pending.append((row, body, compose))
+                pending.append((row, body, compose, manifests, args.proofs))
         if action not in ("skip existing", "create"):
             blocked.append(tag)
         print(json.dumps(dict(tag=tag, commit=row["sha"], previous=row["previous"], date=row["date"],

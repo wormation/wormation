@@ -1,9 +1,6 @@
 import contextlib
 import io
-import os
 from pathlib import Path
-import subprocess
-import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -29,29 +26,17 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "tags changed"):
                 r.promote(refs, candidate)
 
-    def test_release_depends_on_three_verified_pushes(self):
-        workflow = Path(".github/workflows/images_publish.yml").read_text()
-        self.assertIn("release:\n    needs: publish", workflow)
-        # Must run before the login, and before the release becomes visible.
-        self.assertRegex(workflow, r"(?s)needs: publish.*check-public-images\.sh.*docker login.*releases\.py")
-        with tempfile.TemporaryDirectory() as work:
-            docker = Path(work) / "docker"
-            docker.write_text("""#!/bin/sh
-case "$1" in
-  push)
-    if [ "$2" = wormation-worker:test ] && [ "$FAIL" = push ]; then exit 1; fi
-    printf 'digest: sha256:%064d\\n' 0 ;;
-  buildx)
-    if [ "$FAIL" = mismatch ]; then printf 'sha256:%064d\\n' 1; else printf 'sha256:%064d\\n' 0; fi ;;
-  *) exit 2 ;;
-esac
-""")
-            docker.chmod(0o755)
-            for failure in ("push", "mismatch", ""):
-                env = dict(os.environ, PATH=work + ":" + os.environ["PATH"], IMAGE_PREFIX="wormation",
-                           IMAGE_TAG="test", FAIL=failure)
-                result = subprocess.run(["bash", "docker/publish-images.sh"], env=env, capture_output=True)
-                self.assertEqual(result.returncode, 1 if failure else 0)
+    def test_release_waits_for_both_architectures_and_verified_indexes(self):
+        self.assertFalse(Path(".github/workflows/images_publish.yml").exists())
+        self.assertNotIn("images-publish", Path(".github/workflows/ci.yml").read_text())
+        with (patch.object(r, "remote", return_value={"v1.0.0": "abc"}),
+              patch.object(r, "releases", return_value={}),
+              patch.object(r.subprocess, "run", side_effect=RuntimeError("pull failed")) as check,
+              patch.object(r, "run") as create):
+            with self.assertRaisesRegex(RuntimeError, "pull failed"):
+                r.publish(dict(tag="v1.0.0", sha="abc", multi_arch=True), "", "", {})
+            self.assertEqual(check.call_args.args[0][-1], "public")
+            create.assert_not_called()
 
     def test_exact_section_and_rendering(self):
         text = "## [Unreleased]\nfuture\n## [0.2.0] - 2026-01-01\nonly\n## [0.1.0]\npast"

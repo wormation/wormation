@@ -86,16 +86,77 @@ Run `just docs-ci` to check the published layout, old bookmarks and attachment
 copies. The latest patch tag per minor supplies its own pages and fixtures.
 Promote with a normal stable release tag, then check `latest` and one earlier minor.
 
+== Local Docker builds
+
+Use the repository root in a Linux, macOS or WSL 2 shell. Install the
+workspace dependencies with `pnpm install --frozen-lockfile`. You need
+Node.js 24, Python 3.11+, `just`, Bash, jq, OpenSSL, curl, Docker with Buildx and
+Compose v2. Use a current BuildKit with Dockerfile 1.19 or later for
+`COPY --exclude`. Point Docker at a local Linux engine. To test both CPUs the
+engine must also run the other CPU's binaries, for example via Docker
+Desktop's emulation support.
+
+[source,shell]
+----
+just images                 # daemon's native CPU
+just images all             # native first, then the other CPU
+----
+
+Use `just images amd64` or `just images arm64` to check one CPU explicitly.
+Each build leaves three local images, for example `wormation-local-arm64-server:vX.Y.Z`.
+The checks use an isolated Compose project, temporary database and loopback
+port. They sign in and execute a Start → Code workflow. Set `CHECK_RESTART=1`
+to check persistence after container recreation. These recipes never publish.
+
+To rehearse an upgrade on an AMD64 engine or with AMD64 emulation, specify
+an earlier stable release compatible with the current Compose configuration:
+
+[source,shell]
+----
+CHECK_UPGRADE_FROM=v0.61.0 just images amd64
+----
+
+This pulls the three public images for the earlier tag, creates a disposable
+database, credential and keys, then switches the same project to the local
+images. It checks the original run, credential and keys and runs the flow
+again. It removes the temporary project and volume on exit.
+
 == Server GitHub Releases
 
-The tag workflow verifies all three remote image digests before its release job can run.
-Retry a failed release job with *Re-run failed jobs*; do not move the tag or republish images.
+Releases are prepared and published from the maintainer's machine. Pushing
+a Git tag still triggers the separate documentation workflow. It does not
+build or publish release images. Use a full checkout with all tags, Rust,
+`cargo-deny` and the local build prerequisites above.
+
+. Review migrations in `docker/migrations/<tag>.md` for deployment changes.
+  Commit the version, changelog, notices and migration notes before tagging.
+. With the clean, locally tagged commit checked out, run
+  `just images-prepare vX.Y.Z`. This checks licenses, refreshes base images,
+  builds and tests both architectures and saves the verified archives in
+  `.wormation/images/<tag>-<commit>/`. A repeat checks the saved hashes
+  and reuses the set without refreshing the bases. Keep this directory private
+  and intact until publication succeeds.
+. For publication use `origin` pointing to Wormation and the same tag on
+  the remote. Install `regctl` (tested with 0.12.0), authenticate `gh` for
+  release creation and Docker for GHCR package writes. Use one publisher
+  per version. Run `just images-publish vX.Y.Z` to upload the six checked
+  manifests by digest, create the three version tags, verify anonymous
+  pulls and create the GitHub Release with its Compose asset.
+
+If publication stops, check the error and GHCR package visibility. Retry
+`just images-publish` with the same tag and original archives. Matching
+indexes are reused. Stop if archives are lost or a published digest conflicts.
+Never move a tag or overwrite a conflicting index. No Docker `latest` tag
+is created.
+
+=== Inventory and historical releases
+
 From a full checkout with `origin` pointing to Wormation, authenticate `gh` and Docker for GHCR and run:
 
 [source,shell]
 ----
 git fetch --tags origin
-python3 -m unittest discover -s docker -p test_releases.py
+python3 -m unittest discover -s docker
 python3 docker/releases.py
 ----
 
