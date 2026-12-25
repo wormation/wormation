@@ -137,7 +137,10 @@ stack on its native CPU. The documentation workflow runs separately.
   fresh artifacts. Once both builds pass, the publish job verifies their
   hashes and source revision, uploads manifests by digest to GHCR and
   creates the three versioned indexes. The release job verifies six
-  anonymous pulls and attaches the pinned Compose file to the GitHub Release.
+  anonymous pulls and attaches the pinned Compose file and its SHA-256
+  checksum to the GitHub Release. Latest moves only when both are available.
+. The last job installs the public release with the tagged `scripts/install.sh`
+  on both CPUs. Then <<quick-start-installer,publish the installer>>.
 
 If publication stops, check the error and GHCR package visibility. Choose
 *Re-run failed jobs* on the original run within the seven-day artifact
@@ -149,6 +152,26 @@ For an optional local rehearsal, use `just images-prepare vX.Y.Z` from
 a clean local tag with Rust and `cargo-deny` installed. This stores verified
 archives in `.wormation/images/<tag>-<commit>/` for local reuse only.
 The release workflow never reads files from a maintainer's machine.
+
+[#quick-start-installer]
+=== Quick start installer
+
+`scripts/install.sh` is the source of `https://wormation.com/install.sh`.
+Run `just installer-check` after a change. It needs ShellCheck and tests the
+script with fake Docker and downloads. CI repeats this on Linux and macOS.
+
+After a release that changes the script, and once its *installer* job passed:
+
+. Copy the tagged file to `install.sh` in the `wormation.github.io` repository without edits and record the tag in its `AGENTS.md`.
+. After the site is live, compare both files. The command prints nothing if they match:
++
+[source,shell]
+----
+curl -fsSL https://wormation.com/install.sh | diff - <(git show vX.Y.Z:scripts/install.sh)
+----
+
+To withdraw a faulty script, restore the previous copy on the site.
+Raise `FIRST_VERSION` in the script only if it needs something that older releases lack.
 
 === Inventory and historical releases
 

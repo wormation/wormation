@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 # Mirrors the local quality gate (`just lint`, `just test-db`, `just test-e2e`, `just licenses`,
-# `just gitleaks`, `just docs-ci`). Version tags use images_publish.yml.
+# `just gitleaks`, `just installer-check`, `just docs-ci`). Version tags use images_publish.yml.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -287,6 +287,26 @@ jobs:
 
       - name: Verify release inventory and Compose rendering
         run: python3 -m unittest discover -s docker
+
+  installer:
+    name: Installer (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: ShellCheck
+        if: runner.os == 'Linux'
+        run: shellcheck -s sh scripts/install.sh
+
+      - name: Test with fake Docker and downloads
+        run: python3 docker/test_install.py
 
   docs:
     name: Docs (Antora, all versions)

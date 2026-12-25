@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -28,6 +29,34 @@ class ReleaseTests(unittest.TestCase):
             remote.return_value = {**refs, "v5.0.0": "racing"}
             with self.assertRaisesRegex(RuntimeError, "tags changed"):
                 r.promote(refs, candidate)
+
+    def test_checksum_covers_the_published_compose_bytes(self):
+        uploaded = {}
+
+        def create(*cmd, **kwargs):
+            uploaded.update({Path(p).name: Path(p).read_bytes() for p in cmd[4:6]})
+
+        compose = r.pin(Path(r.COMPOSE).read_text(), "v2.3.4")
+        with (patch.object(r, "remote", return_value={"v2.3.4": "abc"}), patch.object(r, "releases", return_value={}),
+              patch.object(r, "run", side_effect=create), contextlib.redirect_stdout(io.StringIO())):
+            r.publish(dict(tag="v2.3.4", sha="abc", multi_arch=False), "", compose)
+        self.assertEqual(tuple(uploaded), r.ASSETS)
+        self.assertEqual(uploaded[r.ASSETS[0]], compose.encode())
+        digest = hashlib.sha256(uploaded[r.ASSETS[0]]).hexdigest()
+        self.assertEqual(uploaded[r.ASSETS[1]], f"{digest}  compose.production.yml\n".encode())
+
+    def test_installer_releases_need_both_assets_before_latest(self):
+        refs = {"v2.0.0": "new"}
+        release = dict(id=2, draft=False, prerelease=False,
+                       assets=[dict(name=r.ASSETS[0], state="uploaded"), dict(name=r.ASSETS[1], state="starter")])
+        with (patch.object(r, "remote", return_value=refs), patch.object(r, "releases", return_value={"v2.0.0": release}),
+              patch.object(r, "latest", side_effect=["v1.0.0", "v1.0.0", "v2.0.0"]), patch.object(r, "run") as call):
+            with self.assertRaisesRegex(RuntimeError, "sha256"):
+                r.promote(refs, "v2.0.0", installer=True)
+            call.assert_not_called()
+            release["assets"][1]["state"] = "uploaded"
+            r.promote(refs, "v2.0.0", installer=True)
+            call.assert_called_once()
 
     def test_release_waits_for_both_architectures_and_verified_indexes(self):
         workflow = Path(".github/workflows/images_publish.yml").read_text()

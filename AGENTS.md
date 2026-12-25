@@ -101,9 +101,10 @@ All tasks go through `just` (run `just` to list recipes). Binaries and `just` re
 | Docs site (all versions) | `just docs` (output in `docs/build/site`); CI: `just docs-ci` |
 | Full Docker stack | `just stack` (UI on :8000, API on :8080) |
 | List local URLs | `just dev-urls` |
-| CI (GitHub Actions) | `.github/workflows/ci.yml` mirrors `just lint`, `just test-db`, `just licenses`, `just gitleaks`, `just docs-ci`; keep both in sync |
+| CI (GitHub Actions) | `.github/workflows/ci.yml` mirrors `just lint`, `just test-db`, `just licenses`, `just gitleaks`, `just installer-check`, `just docs-ci`; keep both in sync |
 | License check (free software only) | `just licenses` (needs `cargo install --locked cargo-deny`) |
 | Scan Git history for secrets | `just gitleaks` (needs Gitleaks) |
+| Check the quick start installer | `just installer-check` (needs ShellCheck) |
 | Create a user | `just server user create --email you@example.com` |
 
 Dev and test builds share a profile with line tables for workspace crates and no dependency debug info. Reuse the target directory across feature work. Run `just target-check` before each direct Cargo build, test, check, clippy or run invocation. The main dev, build, test and lint recipes do this automatically. This checks existing usage, not growth during a build. Run `just target-size` after each release in a long session: version bumps can leave old binaries behind. If over budget, pause compilation and report the breakdown. Stop builds before cleanup. Prefer `just clean-incremental` for large incremental caches or `just clean-workspace` for stale workspace artifacts. Reserve `just clean-rust` for a full reset: it also removes dependencies and other files under `target/`.

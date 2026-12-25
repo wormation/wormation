@@ -1,14 +1,92 @@
 = Quick Start
 
-. For a release, xref:setup:install-docker.adoc[install the Docker images]. No compiler is needed.
-. To work on the source, xref:development:source.adoc[start the development stack].
+Start Wormation on your own computer with one command.
+To run it on a server, xref:setup:install-docker.adoc[install the Docker images]. To work on the source, xref:development:source.adoc[start the development stack].
+
+[#install]
+== Install with one command
+
+You need one of these, with Docker running:
+
+* macOS on Intel or Apple silicon with Docker Desktop.
+* Linux on x86-64 or ARM64 with Docker Engine and the Compose v2 plugin.
+* Windows 11 on x86-64 with WSL 2 and Docker Desktop. In Docker Desktop, open *Settings > Resources > WSL integration* and enable your distribution. Run the command in the distribution, for example Ubuntu, not in PowerShell or Git Bash.
+
+[source,shell]
+----
+curl -fsSL https://wormation.com/install.sh | sh
+----
+
+. Wait for *Ready*. The first run downloads the container images and can take several minutes.
+. Open the printed address, usually http://127.0.0.1:8000. With WSL 2, use your Windows browser.
+. Continue with <<_first_login>>.
+
+The address works only on this computer. The command needs no `sudo` and does not install Docker or change your shell profile.
+
+=== Choose a version or port
+
+[source,shell]
+----
+curl -fsSL https://wormation.com/install.sh | sh -s -- --version vX.Y.Z --port 8001
+----
+
+The oldest supported version is v0.64.0. Without `--version` you get the latest stable release.
+
+=== Inspect the script first
+
+The command runs code from wormation.com. To read it before you run it:
+
+[source,shell]
+----
+curl -fsSL https://wormation.com/install.sh -o install.sh && less install.sh
+sh install.sh
+----
+
+Each release keeps its own copy at `\https://github.com/wormation/wormation/blob/vX.Y.Z/scripts/install.sh`.
+The script checks the Compose file against the checksum in the same release. This detects damaged downloads, not a compromised release.
+
+In scripts, also download first and check the result: if `curl` fails in a pipe, `sh` gets no input and can still report success.
+
+=== Manage the installation
+
+Settings are in `~/.wormation/quickstart`. The database is in the Docker volume `wormation-quickstart_pgdata`.
+Run these commands in that folder:
+
+[cols="1,2",options="header"]
+|===
+|Task |Command
+
+|Stop
+|`docker compose stop`
+
+|Start
+|`docker compose up -d --wait`
+
+|Show logs
+|`docker compose logs -f server worker`
+
+|Remove containers, keep data
+|`docker compose down`
+|===
+
+Run the installer again to check or resume an installation. It keeps your version, port, keys and data, and never upgrades or resets them.
+To upgrade, see xref:setup:install-docker.adoc#_upgrade_to_a_new_release[Upgrade to a new release]. Afterwards, use `docker compose` instead of the installer, because it stops when `compose.yaml` was changed.
+
+Back up two things and store them separately:
+
+* `~/.wormation/quickstart`, especially `.env`. It holds the database password and the only copy of the key for your saved credentials.
+* The database. In the folder, run `docker compose exec -T postgres pg_dump -U wormation -Fc wormation > wormation.dump`. See xref:setup:backup-restore.adoc[] to restore it.
+
+WARNING: `docker compose down --volumes` deletes all flows, accounts and credentials.
+
+Before you allow access from other computers, sign in, set `WORMATION_ALLOW_FIRST_ADMIN_SETUP=false` in `.env` and run `docker compose up -d --wait`. Then follow xref:setup:install-docker.adoc#_expose_the_installation_with_tls[Expose the installation with TLS].
 
 == First login
 
-On a fresh local database, `just dev` and `just stack` offer a one-time administrator form.
+On a fresh local database, the quick start command, `just dev` and `just stack` offer a one-time administrator form.
 Keep the installation private until you finish: anyone with access could claim it.
 
-. Open http://localhost:5173 (`just dev`) or http://127.0.0.1:8000 (`just stack`).
+. Open the printed address, http://localhost:5173 (`just dev`) or http://127.0.0.1:8000 (`just stack`).
 . Enter your email, choose a password of at least eight characters and confirm it.
 . Select *Create administrator*, then sign in with the same email and password.
 

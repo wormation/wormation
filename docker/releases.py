@@ -1,5 +1,6 @@
 """Inventory by default. Publish only verified remote tags; never create or move a tag."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,8 @@ API = f"repos/{REPO}/releases"
 PREFIX = f"ghcr.io/{REPO.split('/')[0].lower()}/wormation-"
 SERVICES = ("server", "worker", "admin-ui")
 COMPOSE = "docker/compose.production.yml"
+INSTALLER = "scripts/install.sh"
+ASSETS = ("compose.production.yml", "compose.production.yml.sha256")
 VERSION = re.compile(r"v(\d+)\.(\d+)\.(\d+)(-[\w.-]+)?")
 # The five pre-rename releases are disconnected snapshot roots. Only these
 # reviewed pairs can cross a history boundary, never arbitrary future tags.
@@ -114,13 +117,14 @@ def history(refs):
     changelog = Path("CHANGELOG.md").read_text()
     for tag, sha in refs.items():
         paths = run("git", "ls-tree", "-r", "--name-only", sha, "--", "CHANGELOG.md", COMPOSE,
-                    "docker/images.py").splitlines()
+                    "docker/images.py", INSTALLER).splitlines()
         read = lambda path: run("git", "show", f"{sha}:{path}") if path in paths else ""
         date, yanked, changes = section(tag, read("CHANGELOG.md"))
         if not date:
             date, yanked, changes = section(tag, changelog)
         rows.append(dict(tag=tag, sha=sha, date=date or run("git", "show", "-s", "--format=%cs", sha).strip(),
-                         multi_arch="docker/images.py" in paths, yanked=yanked, changes=changes, template=read(COMPOSE)))
+                         multi_arch="docker/images.py" in paths, installer=INSTALLER in paths,
+                         yanked=yanked, changes=changes, template=read(COMPOSE)))
     rows.sort(key=lambda r: (r["date"], version(r["tag"]), not prerelease(r["tag"]), r["tag"]))
     previous = None
     for row in rows:
@@ -188,8 +192,9 @@ def notes(row, guidance):
                  "docker/.env.production.example").splitlines()
     setup = next((path for path in guides if path.endswith("/pages/install-docker.adoc")), "README.md")
     environment = "docker/.env.production.example" if "docker/.env.production.example" in guides else ".env.example"
+    verify = f"Verify it with `sha256sum -c {ASSETS[1]}`. " if row.get("installer") else ""
     return (f"{row['changes'] or generated}\n\n## Migration\n\n{guidance}\n\n"
-            f"## Deployment\n\nDownload `compose.production.yml` below. "
+            f"## Deployment\n\nDownload `compose.production.yml` below. {verify}"
             f"[Environment]({web}/blob/{tag}/{environment}) · [Setup]({web}/blob/{tag}/{setup})\n\n{refs}\n\n"
             + (f"{generated}\n\n" if row["changes"] else "") + f"[Full history]({link})\n")
 
@@ -209,6 +214,15 @@ def require_tag_workflow(tag, commit):
         raise ValueError("Publication requires a new stable tag in the GitHub-hosted release workflow")
 
 
+def write_assets(directory, compose):
+    """The checksum covers the final pinned bytes, in the format of sha256sum."""
+    asset, checksum = (directory / name for name in ASSETS)
+    data = compose.encode()
+    asset.write_bytes(data)
+    checksum.write_bytes(f"{hashlib.sha256(data).hexdigest()}  {asset.name}\n".encode())
+    return str(asset), str(checksum)
+
+
 def publish(row, body, compose, manifests=None, proofs=None):
     tag = row["tag"]
     if remote().get(tag) != row["sha"]:
@@ -225,20 +239,23 @@ def publish(row, body, compose, manifests=None, proofs=None):
         if remote().get(tag) != row["sha"]:
             raise RuntimeError(f"Tag moved while verifying {tag}")
     with tempfile.TemporaryDirectory() as work:
-        asset = Path(work) / "compose.production.yml"
-        asset.write_text(compose)
-        run("gh", "release", "create", tag, str(asset), "--repo", REPO, "--verify-tag",
+        assets = write_assets(Path(work), compose)
+        run("gh", "release", "create", tag, *assets, "--repo", REPO, "--verify-tag",
             "--title", tag, "--notes-file", "-", "--latest=false",
             *(["--prerelease"] if prerelease(tag) else []), input=body)
     print("Created", tag)
 
 
-def promote(refs, candidate):
+def promote(refs, candidate, installer=False):
     if refs != remote():
         raise RuntimeError("Remote tags changed; rerun inventory before promotion")
     release = releases().get(candidate)
     if not release or release["draft"] or release["prerelease"] or latest() == candidate:
         return
+    # The installer follows Latest, so both files must be ready for download.
+    ready = {a["name"] for a in release.get("assets", []) if a["state"] == "uploaded"}
+    if installer and not ready.issuperset(ASSETS):
+        raise RuntimeError(f"{candidate} lacks installer assets: {sorted(set(ASSETS) - ready)}")
     run("gh", "api", "-X", "PATCH", f"{API}/{release['id']}", "-f", "make_latest=true")
     if latest() != candidate:
         raise RuntimeError("Latest verification failed")
@@ -298,7 +315,7 @@ def main():
             publish(*item)
         if args.tag in blocked:
             raise SystemExit(f"Review blocked release {args.tag}")
-        promote(refs, candidate)
+        promote(refs, candidate, any(r["installer"] for r in rows if r["tag"] == candidate))
 
 
 if __name__ == "__main__":

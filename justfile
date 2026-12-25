@@ -317,6 +317,11 @@ licenses-check notices="":
     node scripts/licenses/generate.mjs --check --target both {{if notices == "" { "" } else { "--out " + quote(notices) }}}
     node --test scripts/licenses/model.test.mjs
 
+# Check the quick start installer with fake Docker and downloads (requires ShellCheck)
+installer-check:
+    shellcheck -s sh scripts/install.sh
+    python3 docker/test_install.py
+
 # Scan Git history for secrets (requires Gitleaks)
 gitleaks:
     gitleaks git --no-banner --redact=100 --verbose .

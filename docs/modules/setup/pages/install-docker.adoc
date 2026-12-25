@@ -6,6 +6,7 @@ PostgreSQL — on a single Docker host. Docker selects the image for the
 engine's CPU. All four services run as Linux containers.
 This is the fastest way to run your own Wormation server; no Rust or Node.js
 toolchain is needed on the host.
+To try Wormation on your own computer, use the xref:ROOT:quick-start.adoc[quick start command] instead of these steps.
 For development from a source checkout, see xref:development:source.adoc[] instead.
 After installation, xref:ROOT:quick-start.adoc#_first_login[sign in] and verify xref:tutorials:first-flow.adoc[].
 
@@ -44,11 +45,16 @@ mkdir ~/wormation && cd ~/wormation || exit 1
 umask 077
 TAG=$(curl -fsSL https://api.github.com/repos/wormation/wormation/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')
 curl -fsSLO "https://github.com/wormation/wormation/releases/download/${TAG}/compose.production.yml"
+curl -fsSLO "https://github.com/wormation/wormation/releases/download/${TAG}/compose.production.yml.sha256"
 curl -fsSLO "https://raw.githubusercontent.com/wormation/wormation/${TAG}/docker/.env.production.example"
 mv -n .env.production.example .env
 chmod 600 .env
 mkdir -p oidc
 ----
+
+Check the download with `sha256sum -c compose.production.yml.sha256`, or on macOS
+with `shasum -a 256 -c compose.production.yml.sha256`. Expect `compose.production.yml: OK`.
+Releases through v0.63.0 have no checksum file.
 
 On Windows in PowerShell:
 

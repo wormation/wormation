@@ -152,3 +152,25 @@ jobs:
           printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           python3 docker/releases.py --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" \
             --proofs .wormation/images/proofs --apply
+
+  # A failure here does not withdraw the release. Do not refresh
+  # wormation.com/install.sh from this tag until it passes.
+  installer:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the public release, recreate it and run the installer again
+        run: |
+          sh -s -- --version "$GITHUB_REF_NAME" < scripts/install.sh
+          cd ~/.wormation/quickstart
+          docker compose down
+          cp .env "$RUNNER_TEMP/before"
+          sh -s < "$GITHUB_WORKSPACE/scripts/install.sh"
+          cmp .env "$RUNNER_TEMP/before"

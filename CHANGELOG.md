@@ -12,6 +12,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   **German** turn `Grüße aus Köln` into `gruesse-aus-koeln`. Omit the language
   to keep Unicode. Existing nodes keep their behavior. Upgrade servers and
   workers together and rebuild the Code component to use `slug` in `expr()`.
+- One command starts a private local installation on macOS, Linux or Windows
+  with WSL 2: `curl -fsSL https://wormation.com/install.sh | sh`. It creates
+  the settings and credential keys, checks that all services run and keeps
+  settings and data when you run it again. It installs v0.64.0 or later.
+- Each release includes a SHA-256 checksum for `compose.production.yml`.
 
 ## [0.63.0] - 2026-12-25
 
