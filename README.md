@@ -11,7 +11,17 @@ Wormation is a self-hosted, low-code automation platform. Build workflows as gra
 - Use AI nodes and the flow assistant, or manage workflows from an MCP client.
 - Extend the node catalog with WebAssembly plugins and move flows between environments using bundles or Git sync.
 
-## Run locally
+## Quick start
+
+With Docker running, paste this into a terminal on macOS, Linux or a WSL 2 distribution on Windows 11:
+
+```sh
+curl -fsSL https://wormation.com/install.sh | sh
+```
+
+Open the printed address and select **Create administrator**. This starts a private installation for one computer in `~/.wormation/quickstart`. See the [quick start](docs/modules/ROOT/pages/quick-start.adoc) for options, or [install on a server](docs/modules/setup/pages/install-docker.adoc).
+
+## Develop from source
 
 Prerequisites: Rust, Node.js 24, pnpm, `just`, `curl`, and Docker with Compose.
 
