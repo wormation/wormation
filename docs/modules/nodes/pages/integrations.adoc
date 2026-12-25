@@ -1620,13 +1620,13 @@ always report a broker authorization failure for a publish.
 
 A blank *TLS mode* uses verified TLS, even on port `1883`. For a plain MQTT
 listener, edit the credential and select *Disable TLS (unencrypted)* only on a
-trusted network. Passwords and messages travel in clear text. An explicit port
-stays fixed. A blank port defaults to `8883` with TLS and `1883` without it.
+trusted network. Passwords and messages travel in clear text. Check the port
+when switching modes. A blank port defaults to `8883` with TLS and `1883` without it.
 
-When changing modes, select *Stored in Wormation* and re-enter the password
+When changing mode, host or port, select *Stored in Wormation* and re-enter the password
 before choosing *Test connection* or *Save credential*. Anonymous connections
-need no password. To keep a secret manager or deployment alias, or to change
-the host or an explicit port, create a new credential. Saving a mode change
+need no password. To keep a secret manager or deployment alias,
+create a new credential. Saving a mode change
 affects all linked flows on their next connection without republishing them.
 
 An MQTT 5.0 trigger requests seven days of broker session expiry. Brokers can

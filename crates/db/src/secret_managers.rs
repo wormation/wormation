@@ -183,6 +183,29 @@ pub async fn lookup(pool: &PgPool, tenant: Uuid, id: Uuid) -> Result<Reference> 
     .await?
     .ok_or(DbError::InvalidCredentialReference)
 }
+/// Read-only check for draft edits. Do not fetch a manager's sealed login
+/// or publish a reference until the credential is saved.
+pub async fn valid_bindings(pool: &PgPool, tenant: Uuid, fields: &Bindings) -> Result<bool> {
+    for binding in fields.values() {
+        let (id, kind) = match binding {
+            Binding::Approved(id) => (id, "approved"),
+            Binding::Connect { manager_id, .. } => (manager_id, "connect"),
+            Binding::Draft { manager_id, .. } => (manager_id, "kv"),
+        };
+        let valid: bool = sqlx::query_scalar(
+            "SELECT CASE WHEN $3='approved' THEN EXISTS(
+                 SELECT FROM secret_references WHERE tenant_id=$1 AND id=$2)
+             ELSE EXISTS(SELECT FROM secret_managers WHERE tenant_id=$1 AND id=$2 AND
+                 (($3='connect' AND provider='onepassword') OR ($3='kv' AND provider IN ('openbao','vault'))))
+             END",
+        ).bind(tenant).bind(id).bind(kind).fetch_one(pool).await?;
+        if !valid {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 pub(crate) async fn bind(
     tx: &mut Transaction<'_, Postgres>,
     tenant: Uuid,

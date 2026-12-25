@@ -28,6 +28,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - The plugin pages have a new layout. **Installed** shows the quality level of
   tested releases, has a search and keeps nodes and access details folded.
+- Administrators can edit saved connection destinations, including OpenAI-compatible
+  Base URLs, without replacing flow references. Changing the destination requires
+  re-entering the secrets. Older clients must reload with a current editor to
+  rotate secrets on connections with editable destinations.
 - MCP results and resources are limited to 8 KiB so that OpenCode, Mistral Vibe,
   Antigravity CLI and Claude Code pass them to the model uncut. Longer results
   start with `complete: false` and explain how to read the rest. Clients that

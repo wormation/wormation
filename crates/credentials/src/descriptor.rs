@@ -683,6 +683,11 @@ impl CredentialType {
                 return Err(Error::RequiredField(field.name));
             } else {
                 let value = value.trim();
+                if field.name == "baseUrl"
+                    && matches!(self.id, "openAiApi" | "anthropicApi" | "ollama")
+                {
+                    crate::edit::ai_base(self.id, value)?;
+                }
                 if self.id == "forgejoActor" && field.name == "actor" {
                     public.insert(
                         name,
@@ -715,8 +720,22 @@ impl CredentialType {
                 if self.id == "oracle" {
                     validate_oracle_field(field.name, value)?;
                 }
-                if matches!(self.id, "mqtt" | "amqp" | "oracle")
+                if field.name == "port"
+                    && !value.is_empty()
+                    && value.parse::<std::num::NonZeroU16>().is_err()
+                {
+                    return Err(Error::InvalidConnectionPort);
+                }
+                if self.id == "smtp"
                     && field.name == "tls"
+                    && !matches!(value, "" | "starttls" | "implicit")
+                {
+                    return Err(Error::InvalidSmtpTls);
+                }
+                if matches!(
+                    self.id,
+                    "mqtt" | "amqp" | "oracle" | "mysql" | "kafka" | "redis"
+                ) && field.name == "tls"
                     && !matches!(value, "" | "verify-full" | "disable")
                 {
                     return Err(Error::InvalidBrokerTls);

@@ -73,6 +73,24 @@ pub(super) fn bindings(
         })
         .collect()
 }
+/// Reject missing, foreign, or incompatible references before queuing a
+/// connection test. The save transaction still validates them under lock.
+pub(super) async fn validate_bindings(
+    pool: &wormation_db::PgPool,
+    tenant: Uuid,
+    fields: &Bindings,
+) -> Result<(), Status> {
+    if !db::valid_bindings(pool, tenant, fields)
+        .await
+        .map_err(db_err)?
+    {
+        return Err(Status::invalid_argument(
+            "Choose a valid secret reference in this tenant",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn oauth(
     p: &auth::Principal,
     fields: HashMap<String, pb::ManagedSecret>,

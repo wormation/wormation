@@ -404,7 +404,7 @@ async function check(item: Credential, authorize: boolean, approval?: HostKeyApp
       id = jobId
     } else {
       id = item.type.startsWith('plugin:') ? (await credentialClient.testDraftCredential({
-        type: item.type, credentialId: item.id, fields: item.publicMeta,
+        type: item.type, credentialId: item.id, expectedUpdatedAt: item.updatedAt,
       }, options)).jobId : (await credentialClient.testCredential({
         id: item.id,
         sftpHostKeyApproval: approval,

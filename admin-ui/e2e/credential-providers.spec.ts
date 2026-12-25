@@ -101,6 +101,20 @@ test('Commerce and order sync require independent credential grants', async ({ p
     await link(commerce, id, true)
     await link(sync, id, true)
     expect(await links(id)).toHaveLength(2)
+    const saved = (await credentials.listCredentials({}, caller)).credentials.find(c => c.id === id)
+    if (saved?.publicMeta.service_path === '/instance') {
+      const current = { id, expectedUpdatedAt: saved.updatedAt }
+      const origin = 'https://example.com'
+      await expect(credentials.updateCredential({ ...current, fields: { origin } }, caller)).rejects.toMatchObject({ code: Code.InvalidArgument })
+      const { credential: moved } = await credentials.updateCredential({
+        ...current, fields: { origin, client_secret: 'replacement-fixture' },
+      }, caller)
+      expect(moved?.publicMeta.service_path).toBe('')
+      expect(moved?.linkedPluginTypes).toHaveLength(2)
+      await credentials.updateCredential({
+        id, expectedUpdatedAt: moved?.updatedAt, fields: { origin: `${origin}/instance`, client_secret: 'fixture-secret' },
+      }, caller)
+    }
     await plugins.setPluginActivation(suspend, caller)
     expect(await links(id)).toEqual([])
     await expect(credentials.updateCredential({ id, name: 'Blocked' }, caller)).rejects.toThrow()

@@ -1071,6 +1071,7 @@ mod tests {
             "/wormation.v1.TeamService/UpdateTenantProfile",
             "/wormation.v1.TeamService/SetTenantLogo",
             "/wormation.v1.TeamService/ListTenantIconChoices",
+            "/wormation.v1.CredentialService/UpdateCredential",
             "/wormation.v1.CredentialService/TestDraftCredential",
             "/wormation.v1.CredentialService/ListOAuthApps",
             "/wormation.v1.CredentialService/CreateOAuthApp",

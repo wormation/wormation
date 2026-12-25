@@ -83,6 +83,134 @@ async fn external_alias_replaces_a_sealed_field_and_can_switch_back(pool: PgPool
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn saved_edits_are_versioned_and_never_reclaimed_by_legacy_workers(pool: PgPool) {
+    let tenant = DEFAULT_TENANT_ID;
+    let user = users::create(&pool, tenant, "edits@example.invalid", "Test", "unused")
+        .await
+        .unwrap();
+    let address = Address {
+        tenant,
+        credential: Uuid::new_v4(),
+    };
+    let key = OpenKey::generate().public();
+    let key_id = key.id();
+    let original = credentials::create(
+        &pool,
+        credentials::Create {
+            address,
+            owner: user.id,
+            name: "Original",
+            kind: "mcpServer",
+            key_id: &key_id,
+            sealed_fields: &Default::default(),
+            public_meta: &[("baseUrl".into(), "https://first.invalid".into())].into(),
+            inbound_verifier: None,
+        },
+    )
+    .await
+    .unwrap();
+    let changed = credentials::update(
+        &pool,
+        address,
+        "Renamed",
+        &key_id,
+        &Default::default(),
+        &Default::default(),
+        None,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let draft = credential_jobs::DraftTestMeta {
+        kind: original.kind,
+        public_meta: [("baseUrl".into(), "https://second.invalid".into())].into(),
+        external_fields: Default::default(),
+        managed_fields: Default::default(),
+        probe: None,
+    };
+    let id = Uuid::new_v4();
+    let payload = key
+        .seal_fields(
+            Address {
+                tenant,
+                credential: id,
+            },
+            &SecretFields::from_strings([("token".into(), "temporary".into())].into()),
+        )
+        .unwrap();
+    let enqueue = |revision| {
+        credential_jobs::draft_at(
+            &pool,
+            tenant,
+            Some((address.credential, revision)),
+            id,
+            &draft,
+            &payload,
+            true,
+        )
+    };
+    assert!(!enqueue(original.updated_at).await.unwrap());
+    assert!(
+        credentials::update_at(
+            &pool,
+            address,
+            credentials::Changes {
+                name: "Stale",
+                key_id: &key_id,
+                fields: &Default::default(),
+                public: &draft.public_meta,
+                inbound_verifier: None,
+                clear_inbound_verifier: false,
+                clear_webhook_verifier: false,
+                references: &Default::default(),
+                managed: &Default::default(),
+            },
+            Some(original.updated_at),
+            false,
+            None
+        )
+        .await
+        .unwrap()
+        .is_none()
+    );
+    assert!(enqueue(changed.updated_at).await.unwrap());
+    assert_eq!(
+        credential_jobs::status(&pool, tenant, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        "queued"
+    );
+    let internal: String =
+        sqlx::query_scalar("SELECT status FROM credential_jobs WHERE tenant_id=$1 AND id=$2")
+            .bind(tenant)
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(internal, "edit_queued");
+    let job = credential_jobs::claim(&pool).await.unwrap().unwrap();
+    assert_eq!(job.attempts, 3);
+    sqlx::query("UPDATE credential_jobs SET started_at=now()-interval '91 seconds' WHERE tenant_id=$1 AND id=$2")
+        .bind(tenant).bind(id).execute(&pool).await.unwrap();
+    assert!(credential_jobs::claim(&pool).await.unwrap().is_none());
+    let scrubbed:bool=sqlx::query_scalar("SELECT status='failed' AND sealed_payload='{}' AND draft_meta IS NULL FROM credential_jobs WHERE tenant_id=$1 AND id=$2")
+        .bind(tenant).bind(id).fetch_one(&pool).await.unwrap();
+    assert!(scrubbed);
+    assert_eq!(
+        credentials::get(&pool, address)
+            .await
+            .unwrap()
+            .unwrap()
+            .public_meta
+            .0,
+        original.public_meta.0
+    );
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn database_catalog_results_are_scoped_to_the_current_credential(pool: PgPool) {
     let tenant = DEFAULT_TENANT_ID;
     let other: Uuid = sqlx::query_scalar(

@@ -2,6 +2,7 @@
 //! only workers holding the corresponding private key can open the box.
 
 pub mod descriptor;
+pub mod edit;
 #[cfg(feature = "external")]
 pub mod external;
 pub mod forge;
@@ -125,6 +126,8 @@ pub enum Error {
     FieldTooLong(&'static str),
     #[error("credential field `{0}` must be an HTTP(S) URL without user information")]
     InvalidUrl(&'static str),
+    #[error("Enter an HTTP(S) Base URL without user information, a query string or a fragment")]
+    InvalidAiBase,
     #[error("credential origin must contain only the scheme, host, and optional port")]
     InvalidOrigin,
     #[error("use a test path starting with `/`, without a host, query, or fragment")]
@@ -133,6 +136,10 @@ pub enum Error {
     InvalidMqttVersion,
     #[error("choose verify-full or disable for TLS")]
     InvalidBrokerTls,
+    #[error("choose STARTTLS or implicit TLS for SMTP")]
+    InvalidSmtpTls,
+    #[error("enter a port between 1 and 65535")]
+    InvalidConnectionPort,
     #[error("choose explicit, implicit or disable for FTP security")]
     InvalidFtpSecurity,
     #[error("choose ldaps, starttls or disable for LDAP security")]

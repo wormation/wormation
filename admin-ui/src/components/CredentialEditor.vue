@@ -19,6 +19,7 @@ import { nodeIcon } from '@/lib/icons'
 import { forgeDefaults, forgeIcon, forgeProviders } from '@/lib/forgeCredentials'
 import { statusStyle } from '@/lib/status'
 import { httpTestPath } from '@/lib/httpTestPath'
+import { destinationChange, withServicePath } from '@/lib/credentialEdits'
 
 import SimpleSelect from './SimpleSelect.vue'
 
@@ -74,10 +75,7 @@ let authController: AbortController | undefined
 let copyTimer: ReturnType<typeof setTimeout> | undefined
 let verificationTimer: ReturnType<typeof setTimeout> | undefined
 
-const fixedFields = new Set([
-  'origin', 'baseUrl', 'authorizationUrl', 'tokenUrl', 'tokenAuthMethod', 'clientId', 'scope',
-  'host', 'port', 'database', 'serviceName', 'tls', 'bucket', 'fingerprint',
-])
+const draftPin = ref<HostKeyApproval>()
 const mqttVersions = ['3.1', '3.1.1', '5.0'].map((version) => ({ value: version, label: version }))
 const defaultTlsMode = computed(() => ({ smtp: 'starttls', ftp: 'explicit', ldap: 'ldaps' })[typeId.value ?? ''] ?? 'verify-full')
 const tlsModes = computed(() => {
@@ -107,13 +105,6 @@ const tlsModes = computed(() => {
   if (typeId.value === 'mssql') return [verify, encrypt]
   return typeId.value === 'postgres' ? [verify, encrypt, disable] : [verify, disable]
 })
-const editableTls = computed(() => ['postgres', 'mssql', 'oracle', 'mqtt'].includes(typeId.value ?? ''))
-const tlsChanged = computed(() => editableTls.value && !!activeCredential.value
-  && (values.value.tls || 'verify-full') !== (activeCredential.value.publicMeta.tls || 'verify-full'))
-const tlsNeedsPassword = computed(() => tlsChanged.value && (
-  typeId.value !== 'mqtt' || activeCredential.value?.secretStorage !== CredentialSecretStorage.NONE
-  || !!values.value.username?.trim() || sources.value.password === 'external' || sources.value.password === 'managed'
-))
 const tokenAuthMethods = [
   { value: 'post', label: 'POST body (default)' },
   { value: 'basic', label: 'HTTP Basic header' },
@@ -153,16 +144,17 @@ const savedMcpToken = computed(() => typeId.value === 'mcpServer' && !!activeCre
   && activeCredential.value.secretStorage !== CredentialSecretStorage.NONE)
 const useMcpToken = ref(false)
 const mcpBearer = computed(() => savedMcpToken.value || useMcpToken.value)
-const editableFields = computed(() => selected.value?.fields.filter((field) => {
+const editableFields = computed(() => activeCredential.value?.editLockReason ? [] : selected.value?.fields.filter((field) => {
   if (typeId.value === 'mcpServer' && field.name === 'token' && !mcpBearer.value) return false
   return !replacingSecrets.value || field.secret
 }) ?? [])
 const presetFixedFieldNames = computed(() => new Set(Object.keys(selectedPreset.value?.fixedFields ?? {})))
 const hasPresetScopeOptions = computed(() => Boolean(selectedPreset.value?.scopeOptions.length && !activeCredential.value))
 
-const isOAuthCode = computed(() => typeId.value === 'oauth2AuthorizationCode' && !replacingSecrets.value)
+const isOAuthCode = computed(() => !replacingSecrets.value &&
+  (typeId.value === 'oauth2AuthorizationCode' || selected.value?.authorizationCode))
 const matchingOAuthApps = computed(() => {
-  if (!isOAuthCode.value) return []
+  if (!isOAuthCode.value || selected.value?.pluginPackage) return []
   const providerId = selectedPreset.value?.providerId
   return oauthApps.value.filter((app) =>
     !app.encryptionKeyMismatch && (!providerId || app.providerId === providerId),
@@ -191,17 +183,48 @@ const primaryFields = computed(() => {
 
 const touched = ref(new Set<string>())
 watch([open, typeId], () => touched.value.clear())
-const serviceUrlChanged = computed(() => {
+const changedTarget = computed(() => {
   const saved = activeCredential.value
-  return saved && selected.value?.pluginPackage && !replacingSecrets.value
-    && selected.value.fields.some(f => f.name === 'origin')
-    && withServicePath(saved.publicMeta).origin !== values.value.origin
+  if (saved && !replacingSecrets.value) return destinationChange(saved, editableFields.value, values.value)
+  return undefined
 })
+const serviceUrlChanged = computed(() => selected.value?.pluginPackage && changedTarget.value?.name === 'origin')
+const movingHost = computed(() => !!changedTarget.value && editableFields.value.some(f => f.name === 'fingerprint'))
+
+function lockReason(field: CredentialField) {
+  if (props.lockBaseUrl && field.name === 'baseUrl') return 'This URL belongs to the selected marketplace. Open Credentials to change it.'
+  if (presetFixedFieldNames.value.has(field.name)) return 'This setting is fixed by the service preset. Use a custom credential for another value.'
+  if (!activeCredential.value) return ''
+  if (field.editPolicy === 'destination' && usingOAuthApp.value) return 'This connection uses a shared OAuth app. Create a separate credential to change it.'
+  if (field.editPolicy === 'locked') return field.lockReason
+  if (!field.secret && !['public', 'destination'].includes(field.editPolicy)) return 'Upgrade the server to edit this setting.'
+  return ''
+}
+
+function needsReentry(field: CredentialField) {
+  return !!changedTarget.value && field.secret && (field.required || activeCredential.value?.configuredSecrets.includes(field.name)
+    || sources.value[field.name] === 'external' || sources.value[field.name] === 'managed'
+    || (typeId.value === 'mqtt' && !!values.value.username?.trim()))
+}
+
+const reentryFields = computed(() => editableFields.value.filter(needsReentry))
+const replacingReference = computed(() => reentryFields.value.some(({ name }) =>
+  activeCredential.value?.externalFields[name] || activeCredential.value?.managedFields[name]
+  || sources.value[name] === 'external' || sources.value[name] === 'managed'))
+
+function hint(field: CredentialField) {
+  if (needsReentry(field)) return `Re-enter ${field.label} to change ${changedTarget.value?.label}`
+  if (field.secret && activeCredential.value && !replacingSecrets.value) return 'Leave blank to keep current value'
+  if (field.placeholder) return field.placeholder
+  if (field.name === 'origin' && selected.value?.pluginAnyHost) return 'https://api.example.com'
+  if (field.name === 'origin' && selected.value?.pluginHosts.length) return `https://${selected.value.pluginHosts[0]}`
+  return field.defaultValue || undefined
+}
 
 function required(field: CredentialField) {
   const saved = activeCredential.value
   if (typeId.value === 'mcpServer' && field.name === 'token' && useMcpToken.value) return true
-  if (field.name === 'password' && tlsNeedsPassword.value) return true
+  if (needsReentry(field)) return true
   if (sources.value[field.name] === 'external' || sources.value[field.name] === 'managed') return true
   if (saved?.managedFields[field.name] || saved?.externalFields[field.name]) return true
   return field.required && (!field.secret || !saved || replacingSecrets.value || !!serviceUrlChanged.value)
@@ -242,15 +265,28 @@ const testing = computed(() => testStatus.value?.kind === 'running')
 const authorizing = computed(() => authStatus.value?.kind === 'running' || authStatus.value?.kind === 'waiting')
 const testAppearance = computed(() => testStatus.value ? statusStyle(testStatus.value.kind) : undefined)
 const authAppearance = computed(() => authStatus.value ? statusStyle(authStatus.value.kind) : undefined)
-const showTestButton = computed(() => Boolean(selected.value?.testable && !replacingSecrets.value))
-const requiresAuthBeforeTest = computed(() =>
-  typeId.value === 'oauth2AuthorizationCode'
-  && !authorizedInSession.value
-  && (!activeCredential.value || activeCredential.value.oauthStatus === CredentialOAuthStatus.NOT_AUTHORIZED),
-)
+const showTestButton = computed(() => Boolean(selected.value?.testable && !replacingSecrets.value && !activeCredential.value?.editLockReason))
+const consentChanged = computed(() => {
+  const saved = activeCredential.value
+  if (!isOAuthCode.value || !saved) return false
+  return !!changedTarget.value || editableFields.value.some(({ secret, name }) => {
+    if (!secret) return !!selected.value?.pluginPackage && values.value[name] !== withServicePath(saved.publicMeta)[name]
+    if (sources.value[name] === 'external') return saved.externalFields[name] !== externalFields.value[name]
+    if (sources.value[name] === 'managed') return !managedFields.value[name]?.id || saved.managedFields[name]?.id !== managedFields.value[name]?.id
+    return !!values.value[name]
+  })
+})
+const requiresAuthBeforeTest = computed(() => {
+  if (!isOAuthCode.value) return false
+  if (consentChanged.value) return true
+  if (authorizedInSession.value) return false
+  const saved = activeCredential.value
+  return !saved || (selected.value?.pluginPackage
+    ? !saved.oauthAuthorizedAt : saved.oauthStatus === CredentialOAuthStatus.NOT_AUTHORIZED)
+})
 const savedOAuthStatusBadge = computed(() => {
   const credential = activeCredential.value
-  if (!credential || !isOAuthCode.value || authStatus.value) return undefined
+  if (!credential || !isOAuthCode.value || authStatus.value || consentChanged.value) return undefined
   switch (credential.oauthStatus) {
     case CredentialOAuthStatus.AUTHORIZED:
       return {
@@ -276,6 +312,7 @@ const savedOAuthStatusBadge = computed(() => {
 })
 const connectButtonLabel = computed(() => {
   if (authorizing.value) return 'Connecting…'
+  if (consentChanged.value) return 'Save & Connect'
   const label = selectedPreset.value?.displayName
   if (activeCredential.value) return label ? `Reconnect ${label}` : 'Reconnect'
   return label ? `Save & Connect ${label}` : 'Save & Authorize'
@@ -374,15 +411,9 @@ function applyPresetDefaults(preset: CredentialPreset) {
   }
 }
 
-/** Show a plugin Service URL with its stored base path as one URL. */
-function withServicePath(meta: Record<string, string>) {
-  const { service_path: path, ...rest } = meta
-  if (path && rest.origin) rest.origin = `${rest.origin}${path}`
-  return rest
-}
-
 watch(open, async (visible, _, cleanup) => {
   cleanupAll()
+  draftPin.value = undefined
   copiedRedirect.value = false
   authorizedInSession.value = false
   if (!visible) {
@@ -522,6 +553,7 @@ function changeSource(field: string, value?: string) {
 function setFieldValue(field: string, value: string) {
   if (values.value[field] !== value) {
     resetTest()
+    if (field === 'host' || field === 'port') draftPin.value = undefined
     dirty.value = true
   }
   values.value[field] = value
@@ -555,17 +587,19 @@ function buildDraftPayload() {
       throw new Error('Provide a bearer token or choose No authentication.')
     }
   }
-  if (tlsNeedsPassword.value && (sources.value.password === 'external' || sources.value.password === 'managed' || !values.value.password)) {
-    throw new Error('Choose Stored in Wormation and re-enter the password to change TLS mode.')
+  for (const field of editableFields.value) {
+    if (needsReentry(field) && (sources.value[field.name] === 'external' || sources.value[field.name] === 'managed' || !values.value[field.name]?.trim())) {
+      throw new Error(`Choose Stored in Wormation and re-enter ${field.label} to change ${changedTarget.value?.label}.`)
+    }
   }
+  const previous = withServicePath(credential?.publicMeta ?? {})
   const fields = Object.fromEntries(editableFields.value.flatMap((field) => {
     if (usingOAuthApp.value && (field.name === 'clientId' || field.name === 'clientSecret')) return []
-    if (credential && fixedFields.has(field.name) && !(field.name === 'tls' && tlsChanged.value)
-      && !(field.name === 'origin' && serviceUrlChanged.value)) return []
+    if (credential && (lockReason(field) || (!field.secret && previous[field.name] === values.value[field.name]))) return []
     if (sources.value[field.name] === 'external' || sources.value[field.name] === 'managed') return []
     const value = values.value[field.name]
     if (field.name === 'testPath' && !selected.value?.pluginPackage && value !== undefined) {
-      return [[field.name, httpTestPath(value, credential?.publicMeta.origin ?? values.value.origin)]]
+      return [[field.name, httpTestPath(value, values.value.origin)]]
     }
     if (credential && field.name === 'protocolVersion'
       && (value ?? '3.1.1') === (credential.publicMeta[field.name] ?? '3.1.1')) return []
@@ -584,11 +618,11 @@ function buildDraftPayload() {
     if (!r) throw new Error('Choose a saved secret or check a new key first.')
     if (r.id !== credential?.managedFields[field]?.id || !r.id) bindings[field] = r
   }
-  return { fields, externalFields: references, managedFields: bindings }
+  return { fields, externalFields: references, managedFields: bindings, expectedUpdatedAt: credential?.updatedAt, draftHostKey: draftPin.value }
 }
 
 async function persistCredential(): Promise<Credential | undefined> {
-  if (!selected.value || saving.value || !validatePluginFields()) return undefined
+  if (!selected.value || saving.value || activeCredential.value?.editLockReason || !validatePluginFields()) return undefined
   saving.value = true
   error.value = ''
   try {
@@ -608,9 +642,10 @@ async function persistCredential(): Promise<Credential | undefined> {
       })
     if (!response.credential) throw new Error('The server did not return the saved credential.')
     activeCredential.value = response.credential
-    for (const field of selected.value.fields) {
-      if (field.secret) values.value[field.name] = ''
-    }
+    values.value = withServicePath(response.credential.publicMeta)
+    managedFields.value = { ...response.credential.managedFields }
+    externalFields.value = { ...response.credential.externalFields }
+    draftPin.value = undefined
     dirty.value = false
     emit('saved', response.credential)
     if (response.credential.webhookVerification?.state === 'pending') {
@@ -636,20 +671,23 @@ async function testConnection(approval?: HostKeyApproval) {
   try {
     let jobId: string
     const credential = activeCredential.value
-    if (approval && credential) {
+    if (approval && credential && !movingHost.value) {
       jobId = (await credentialClient.testCredential({
         id: credential.id,
         sftpHostKeyApproval: approval,
       }, options)).jobId
       if (request.signal.aborted) return
       values.value.fingerprint = approval.fingerprint
+      const saved = (await credentialClient.listCredentials({}, options)).credentials.find(item => item.id === credential.id)
+      if (request.signal.aborted) return
+      if (!saved || saved.publicMeta.fingerprint !== approval.fingerprint) throw new Error('Credential changed. Reload Credentials.')
+      activeCredential.value = saved
+      emit('saved', saved)
     } else {
       const payload = buildDraftPayload()
       jobId = (await credentialClient.testDraftCredential({
         type: selected.value.type,
-        fields: payload.fields,
-        externalFields: payload.externalFields,
-        managedFields: payload.managedFields,
+        ...payload,
         credentialId: credential?.id,
         presetId: credential ? undefined : presetId.value,
       }, options)).jobId
@@ -758,6 +796,7 @@ function trustAndRetest() {
   const prompt = hostKeyPrompt.value
   if (!prompt) return
   if (activeCredential.value) {
+    if (movingHost.value) draftPin.value = prompt
     void testConnection(prompt)
     return
   }
@@ -796,7 +835,7 @@ async function submit() {
             OAuth sign-in is unavailable.
           </template>
           <template v-else>
-            Secret values are write-only.
+            {{ activeCredential ? 'Leave secrets blank to keep them on the same connection.' : 'Secret values are write-only.' }}
           </template>
         </DialogDescription>
       </DialogHeader>
@@ -812,6 +851,43 @@ async function submit() {
         >
           <AlertDescription>{{ error }}</AlertDescription>
         </Alert>
+        <p
+          v-if="activeCredential?.editLockReason"
+          class="text-sm"
+        >
+          {{ activeCredential.editLockReason }}
+        </p>
+        <p
+          v-else-if="activeCredential && !replacingSecrets"
+          class="text-sm text-muted-foreground"
+        >
+          Saving affects everyone using this credential.
+          <a
+            :href="`/credentials?credential=${encodeURIComponent(activeCredential.id)}`"
+            target="_blank"
+            rel="noopener"
+            class="underline"
+          >Review flow usage</a>
+        </p>
+        <p
+          v-if="changedTarget"
+          aria-live="polite"
+          class="text-sm"
+        >
+          {{ changedTarget.label }} changed.
+          <template v-if="reentryFields.length">
+            Re-enter {{ reentryFields.map(f => f.label).join(', ') }} before testing or saving.
+            <template v-if="replacingReference">
+              Choosing Stored in Wormation replaces the reference with a local secret. To keep external storage, create a separate credential.
+            </template>
+          </template>
+          <template v-if="movingHost && !draftPin">
+            Test the connection and verify the new host key before saving.
+          </template>
+          <template v-if="selected?.authorizationCode">
+            Save and reconnect before testing.
+          </template>
+        </p>
         <p
           v-if="replacingSecrets"
           class="text-sm text-muted-foreground"
@@ -831,7 +907,8 @@ async function submit() {
             required
             maxlength="200"
             :placeholder="selectedPreset ? selectedPreset.displayName : undefined"
-            @update:model-value="dirty = true"
+            :disabled="!!activeCredential?.editLockReason"
+            @update:model-value="resetTest(); dirty = true"
           />
         </label>
         <div
@@ -1145,7 +1222,7 @@ async function submit() {
             :id="`credential-${field.name}`"
             :model-value="values.tls || defaultTlsMode"
             :options="tlsModes"
-            :disabled="!!activeCredential && !editableTls"
+            :disabled="!!lockReason(field)"
             @update:model-value="setFieldValue(field.name, $event || defaultTlsMode)"
           />
           <SimpleSelect
@@ -1153,6 +1230,7 @@ async function submit() {
             :id="`credential-${field.name}`"
             :model-value="values[field.name] ?? '3.1.1'"
             :options="mqttVersions"
+            :disabled="!!lockReason(field)"
             @update:model-value="setFieldValue(field.name, $event ?? '3.1.1')"
           />
           <SimpleSelect
@@ -1160,7 +1238,7 @@ async function submit() {
             :id="`credential-${field.name}`"
             :model-value="values[field.name] || 'post'"
             :options="tokenAuthMethods"
-            :disabled="!!activeCredential"
+            :disabled="!!lockReason(field)"
             @update:model-value="setFieldValue(field.name, $event ?? 'post')"
           />
           <SimpleSelect
@@ -1169,6 +1247,7 @@ async function submit() {
             :id="`credential-${field.name}`"
             :model-value="values[field.name] || field.defaultValue || undefined"
             :options="field.options.map(({ value, label }) => ({ value, label }))"
+            :disabled="!!lockReason(field)"
             @update:model-value="setFieldValue(field.name, $event ?? '')"
           />
           <Textarea
@@ -1179,20 +1258,20 @@ async function submit() {
             spellcheck="false"
             autocomplete="off"
             :model-value="values[field.name] ?? ''"
-            :required="!activeCredential || replacingSecrets || !!activeCredential.managedFields[field.name] || !!activeCredential.externalFields[field.name]"
-            :placeholder="activeCredential && !replacingSecrets ? 'Leave blank to keep current value' : 'Paste the complete private key, including header and footer'"
+            :required="required(field)"
+            :placeholder="hint(field) || 'Paste the complete private key, including header and footer'"
             @update:model-value="setFieldValue(field.name, String($event))"
           />
           <Input
             v-else
             v-bind="control"
             :id="`credential-${field.name}`"
-            :model-value="values[field.name] ?? ''"
+            :model-value="field.name === 'fingerprint' && movingHost ? draftPin?.fingerprint ?? '' : values[field.name] ?? ''"
             :type="field.secret ? 'password' : 'text'"
             :autocomplete="field.secret ? 'new-password' : 'off'"
             :required="required(field) && !(selected?.pluginPackage && field.defaultValue && values[field.name] === undefined)"
-            :disabled="(!!activeCredential && fixedFields.has(field.name) && !(field.name === 'origin' && selected?.pluginPackage)) || (lockBaseUrl && field.name === 'baseUrl')"
-            :placeholder="field.secret && serviceUrlChanged ? 'Re-enter the secret to change the Service URL' : field.placeholder ? field.placeholder : field.name === 'origin' && selected?.pluginAnyHost ? 'https://api.example.com' : field.name === 'origin' && selected?.pluginHosts.length ? `https://${selected.pluginHosts[0]}` : field.name === 'password' && tlsNeedsPassword ? 'Re-enter password to change TLS mode' : activeCredential && field.secret && !replacingSecrets ? 'Leave blank to keep current value' : field.defaultValue || undefined"
+            :disabled="!!lockReason(field)"
+            :placeholder="hint(field)"
             @update:model-value="setFieldValue(field.name, String($event))"
           />
           <span
@@ -1202,16 +1281,16 @@ async function submit() {
             To change the Service URL, enter the secrets again.
           </span>
           <span
-            v-if="field.name === 'tls' && tlsNeedsPassword"
+            v-if="lockReason(field)"
             class="text-xs font-normal text-muted-foreground"
           >
-            Choose Stored in Wormation and re-enter the password before testing or saving this change.
+            {{ lockReason(field) }}
           </span>
           <span
-            v-if="field.name === 'fingerprint' && !values[field.name]"
+            v-if="field.name === 'fingerprint' && !activeCredential && !values[field.name]"
             class="text-xs font-normal text-muted-foreground"
           >
-            {{ activeCredential ? 'Run Test connection to verify and trust the server key.' : 'Leave blank to verify and trust the server key during a connection test.' }}
+            Leave blank to verify and trust the server key during a connection test.
           </span>
           <span
             v-else-if="field.name === 'testPath' && !selected?.pluginPackage"
@@ -1313,7 +1392,7 @@ async function submit() {
                 :id="`credential-${field.name}`"
                 :model-value="values[field.name] || 'post'"
                 :options="tokenAuthMethods"
-                :disabled="!!activeCredential"
+                :disabled="!!lockReason(field)"
                 @update:model-value="setFieldValue(field.name, $event ?? 'post')"
               />
               <Input
@@ -1323,9 +1402,13 @@ async function submit() {
                 type="text"
                 autocomplete="off"
                 :required="field.required && !activeCredential"
-                :disabled="(!!activeCredential && fixedFields.has(field.name)) || (lockBaseUrl && field.name === 'baseUrl')"
+                :disabled="!!lockReason(field)"
                 @update:model-value="setFieldValue(field.name, String($event))"
               />
+              <span
+                v-if="lockReason(field)"
+                class="text-xs font-normal text-muted-foreground"
+              >{{ lockReason(field) }}</span>
             </div>
           </div>
         </details>
@@ -1469,7 +1552,7 @@ async function submit() {
           <Button
             type="submit"
             :variant="isOAuthCode && !authorizedInSession ? 'outline' : 'default'"
-            :disabled="!selected || selected.unavailable || loading || saving || authorizing"
+            :disabled="!selected || selected.unavailable || loading || saving || authorizing || !!activeCredential?.editLockReason"
           >
             {{ saving ? 'Saving…' : replacingSecrets ? 'Replace secrets' : authorizedInSession && !dirty ? 'Done' : 'Save credential' }}
           </Button>

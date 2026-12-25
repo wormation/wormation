@@ -42,12 +42,11 @@ pub struct Client {
 impl Client {
     /// Use a pooled authenticated client with redirects and environment proxies disabled.
     pub fn from_credential(http: reqwest::Client, credential: &Resolved) -> Result<Self, Error> {
-        let (provider, default) = match credential.kind.as_str() {
-            "anthropicApi" => (Provider::Anthropic, "https://api.anthropic.com/v1/"),
-            "openAiApi" => (Provider::Compatible, "https://api.openai.com/v1/"),
-            "ollama" => (Provider::Compatible, "http://127.0.0.1:11434/v1/"),
-            OPPER_API => (Provider::Opper, "https://api.opper.ai/v3/compat/"),
-            OPENROUTER_API => (Provider::OpenRouter, "https://openrouter.ai/api/v1/"),
+        let provider = match credential.kind.as_str() {
+            "anthropicApi" => Provider::Anthropic,
+            "openAiApi" | "ollama" => Provider::Compatible,
+            OPPER_API => Provider::Opper,
+            OPENROUTER_API => Provider::OpenRouter,
             _ => return Err(Error::Credential),
         };
         let key = credential
@@ -57,32 +56,19 @@ impl Client {
         if credential.kind != "ollama" && key.as_ref().is_none_or(|key| key.trim().is_empty()) {
             return Err(Error::Credential);
         }
-        let configured = match provider {
-            Provider::Opper | Provider::OpenRouter => None,
-            _ => credential
-                .public
-                .get("baseUrl")
-                .filter(|url| !url.is_empty()),
+        let base = match provider {
+            Provider::Opper => {
+                Url::parse("https://api.opper.ai/v3/compat/").map_err(|_| Error::Endpoint)?
+            }
+            Provider::OpenRouter => {
+                Url::parse("https://openrouter.ai/api/v1/").map_err(|_| Error::Endpoint)?
+            }
+            _ => wormation_credentials::edit::ai_base(
+                &credential.kind,
+                credential.public.get("baseUrl").map_or("", String::as_str),
+            )
+            .map_err(|_| Error::Endpoint)?,
         };
-        let mut base =
-            Url::parse(configured.map_or(default, String::as_str)).map_err(|_| Error::Endpoint)?;
-        if !matches!(base.scheme(), "http" | "https")
-            || base.host().is_none()
-            || base.query().is_some()
-            || base.fragment().is_some()
-            || !base.username().is_empty()
-            || base.password().is_some()
-        {
-            return Err(Error::Endpoint);
-        }
-        if credential.kind == "ollama" && base.path() == "/" {
-            base.set_path("/v1/");
-        }
-        if !base.path().ends_with('/') {
-            base.path_segments_mut()
-                .map_err(|_| Error::Endpoint)?
-                .push("");
-        }
         let provider = if credential.kind == "openAiApi"
             && base.scheme() == "https"
             && base.port().is_none()

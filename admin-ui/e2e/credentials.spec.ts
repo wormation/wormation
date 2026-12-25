@@ -1,12 +1,14 @@
-import { create } from '@bufbuild/protobuf'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { create, toJsonString } from '@bufbuild/protobuf'
 import { Code, createClient } from '@connectrpc/connect'
 import { createTestTransport } from './transport'
 import { expect, test, type Page } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
-import { CredentialSecretStorage, CredentialService } from '../src/gen/wormation/v1/credential_pb'
+import { CredentialSchema, CredentialSecretStorage, CredentialService } from '../src/gen/wormation/v1/credential_pb'
 import { FlowNodeSchema, FlowService } from '../src/gen/wormation/v1/flow_pb'
-import { RunService } from '../src/gen/wormation/v1/run_pb'
+import { GetRunResponseSchema, RunService } from '../src/gen/wormation/v1/run_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
 import { VersionService } from '../src/gen/wormation/v1/version_pb'
 
@@ -61,6 +63,11 @@ test('browse credential folders, follow saved flow references, and read Credenti
   await expect(credentials.listCredentials({ includeUsage: true }, limitedOptions))
     .rejects.toMatchObject({ code: Code.PermissionDenied })
   await expect(credentials.listCredentialFlows({ credentialId: localId }, limitedOptions))
+    .rejects.toMatchObject({ code: Code.PermissionDenied })
+  const replacement = { fields: { origin: 'https://other.invalid', token: 'replacement' }, expectedUpdatedAt: local.credential.updatedAt }
+  await expect(credentials.updateCredential({ id: localId, ...replacement }, limitedOptions))
+    .rejects.toMatchObject({ code: Code.PermissionDenied })
+  await expect(credentials.testDraftCredential({ type: 'httpBearer', credentialId: localId, ...replacement }, limitedOptions))
     .rejects.toMatchObject({ code: Code.PermissionDenied })
 
   const start = { id: 'start', type: 'trigger.start', configJson: '{}' }
@@ -214,6 +221,152 @@ test('browse credential folders, follow saved flow references, and read Credenti
   }
 })
 
+test('edit OpenAI-compatible Base URL without forwarding the saved key or replacing the flow reference', async ({ page, baseURL, request }) => {
+  if (!baseURL) throw new Error('Expected the Playwright base URL')
+  const transport = createTestTransport(baseURL)
+  const auth = createClient(AuthService, transport)
+  const { token } = await auth.login(admin)
+  const options = { headers: { Authorization: `Bearer ${token}` } }
+  const client = createClient(CredentialService, transport)
+  const runs = createClient(RunService, transport)
+  const fixtureKeys = /(?:first|second)-fixture/
+  const requests: string[] = []
+  const providers = ['first', 'second'].map(name => createServer((req, res) => {
+    req.resume()
+    const matches = req.headers.authorization === `Bearer ${name}-fixture`
+    requests.push(`${name}:${req.url}:${matches ? 'ok' : 'wrong key'}`)
+    res.writeHead(matches ? 200 : 401, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      data: [{ id: 'fixture' }], choices: [{ message: { content: '{"qty":2}' } }],
+    }))
+  }))
+  try {
+    const [first, second] = await Promise.all(providers.map(async server => {
+      server.listen(0, '127.0.0.1')
+      await once(server, 'listening')
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('Missing fixture address')
+      return `http://127.0.0.1:${address.port}/v1`
+    }))
+    if (!first || !second) throw new Error('Expected two providers')
+    const { credential } = await client.createCredential({
+      name: 'Editable AI', type: 'openAiApi',
+      fields: { apiKey: 'first-fixture', baseUrl: first, model: 'fixture', inputPricePerMillion: '2' },
+    }, options)
+    if (!credential) throw new Error('Expected a credential')
+    const { flow } = await createClient(FlowService, transport).saveFlow({ flow: {
+      name: 'Editable provider', nodes: [{ id: 'start', type: 'trigger.start', configJson: '{}' }, {
+        id: 'extract', type: 'ai.extract', x: 300, configJson: JSON.stringify({
+          credential: credential.id, prompt: 'Quantity 2',
+          outputSchema: { type: 'object', properties: { qty: { type: 'integer' } }, required: ['qty'], additionalProperties: false },
+        }),
+      }], edges: [{ from: 'start', to: 'extract' }],
+    } }, options)
+    if (!flow) throw new Error('Expected a flow')
+    const run = async (provider: string) => {
+      const { runId } = await runs.startRun({ flowId: flow.id }, options)
+      await expect.poll(async () => (await runs.getRun({ runId }, options)).state?.run?.status).toBe('succeeded')
+      expect(toJsonString(GetRunResponseSchema, await runs.getRun({ runId }, options))).not.toMatch(fixtureKeys)
+      expect(requests).toContain(`${provider}:/v1/chat/completions:ok`)
+    }
+    await signIn(page)
+    await page.goto(`/credentials?credential=${credential.id}`)
+    await page.getByRole('button', { name: 'Actions for credential Editable AI' }).click()
+    await page.getByRole('menuitem', { name: 'Edit', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: 'Edit credential' })
+    const url = dialog.locator('#credential-baseUrl')
+    const key = dialog.locator('#credential-apiKey')
+    await expect(url).toHaveValue(first)
+    await expect(key).toHaveValue('')
+    await url.fill('')
+    await expect(key).toHaveAttribute('required')
+    await url.fill(`${first}/other`)
+    await expect(key).toHaveAttribute('required')
+    await url.fill(first)
+    await expect(key).not.toHaveAttribute('required')
+    await url.fill(`${first}/`)
+    await expect(key).not.toHaveAttribute('required')
+    await url.fill(second)
+    await dialog.getByRole('button', { name: 'Test connection' }).click()
+    await expect(dialog.getByRole('status')).toContainText('re-enter API key')
+    expect(requests).toEqual([])
+    await key.fill('second-fixture')
+    await dialog.getByRole('button', { name: 'Test connection' }).click()
+    await expect(dialog.getByRole('status')).toContainText('Connection test passed')
+    expect(requests).toEqual(['second:/v1/models:ok'])
+    await url.fill(`${second}?invalid=1`)
+    await expect(dialog.getByText('Connection test passed')).toHaveCount(0)
+    await dialog.getByRole('button', { name: 'Save credential' }).click()
+    await expect(dialog.getByRole('alert')).toContainText('Base URL')
+    await expect(dialog.getByRole('alert')).not.toContainText('second-fixture')
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await run('first')
+    await page.goto(`/flows/${flow.id}`)
+    await page.locator('.rm-node').filter({ hasText: 'AI Extract' }).locator('.node-tile').dblclick()
+    const edit = page.getByRole('button', { name: 'Edit credential', exact: true })
+    await edit.click()
+    await expect(url).toHaveValue(first)
+    await expect(key).toHaveValue('')
+    await url.fill(second)
+    await key.fill('second-fixture')
+    await dialog.getByRole('button', { name: 'Save credential' }).click()
+    await expect(dialog).toBeHidden()
+    await edit.click()
+    await expect(url).toHaveValue(second)
+    await expect(key).toHaveValue('')
+    const inventory = (await client.listCredentials({}, options)).credentials
+    const saved = inventory.find(c => c.id === credential.id)
+    if (!saved) throw new Error('The saved credential ID changed')
+    expect(saved.publicMeta).toMatchObject({ baseUrl: second, model: 'fixture', inputPricePerMillion: '2' })
+    expect(toJsonString(CredentialSchema, saved)).not.toMatch(fixtureKeys)
+    const { bundleJson } = await createClient(VersionService, transport).exportBundle({ flowIds: [flow.id] }, options)
+    expect(bundleJson).not.toMatch(fixtureKeys)
+    const grant = await auth.issueApiToken({ name: 'Check credential metadata', scopes: ['credentials:read'] }, options)
+    try {
+      let found = false
+      for (let offset = 0; offset < inventory.length && !found; offset += 10) {
+        const reply = await request.post('/mcp', {
+          headers: { Authorization: `Bearer ${grant.token}`, Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25' },
+          data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
+            name: 'list_credentials', arguments: { offset, limit: 10 },
+          } },
+        })
+        const text = await reply.text()
+        expect(text).not.toMatch(fixtureKeys)
+        found = text.includes(credential.id)
+      }
+      expect(found).toBe(true)
+    } finally {
+      await auth.revokeApiToken({ id: grant.metadata?.id }, options)
+    }
+    const { jobId } = await client.beginModelList({ id: credential.id }, options)
+    let models: string[] = []
+    for await (const { job } of client.watchCredentialJob({ jobId }, options)) {
+      if (job?.status === 'succeeded') models = job.models
+    }
+    expect(models).toContain('fixture')
+    await run('second')
+    expect(requests.some(r => r.includes('wrong key'))).toBe(false)
+
+    // Saving a cleared URL restores the default. Do not send a test request to the public provider.
+    const revision = { id: credential.id, expectedUpdatedAt: saved.updatedAt }
+    await expect(client.updateCredential({ ...revision, fields: { baseUrl: '', apiKey: '••••••' } }, options))
+      .rejects.toMatchObject({ code: Code.InvalidArgument })
+    const { credential: cleared } = await client.updateCredential({
+      ...revision, fields: { baseUrl: '', apiKey: 'default-fixture' },
+    }, options)
+    if (!cleared) throw new Error('Missing credential after restoring the default URL')
+    expect(cleared.publicMeta.baseUrl).toBe('')
+    const { credential: equivalent } = await client.updateCredential({
+      id: cleared.id, expectedUpdatedAt: cleared.updatedAt, fields: { baseUrl: 'https://api.openai.com/v1', model: 'changed' },
+    }, options)
+    expect(equivalent?.publicMeta.model).toBe('changed')
+    expect(equivalent?.id).toBe(credential.id)
+  } finally {
+    providers.forEach(server => server.close())
+  }
+})
+
 test('edit MQTT TLS on the saved credential without reusing its password', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('Expected the Playwright base URL')
   const transport = createTestTransport(baseURL)
@@ -230,14 +383,14 @@ test('edit MQTT TLS on the saved credential without reusing its password', async
   await page.getByRole('button', { name: 'Actions for credential MQTT transport test' }).click()
   await page.getByRole('menuitem', { name: 'Edit', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Edit credential' })
-  await expect(dialog.getByLabel('Host', { exact: true })).toBeDisabled()
-  await expect(dialog.getByLabel('Port', { exact: true })).toBeDisabled()
+  await expect(dialog.getByLabel('Host', { exact: true })).toBeEditable()
+  await expect(dialog.getByLabel('Port', { exact: true })).toBeEditable()
   const tls = dialog.locator('#credential-tls')
   await expect(tls).toContainText('Verify certificate and hostname')
   await tls.click()
   await page.getByRole('option', { name: 'Disable TLS (unencrypted)' }).click()
   await dialog.getByRole('button', { name: 'Test connection' }).click()
-  await expect(dialog.getByRole('status')).toContainText('re-enter the password')
+  await expect(dialog.getByRole('status')).toContainText('re-enter Password')
   await dialog.getByLabel('Password', { exact: true }).fill('fresh-fixture-only')
   await dialog.getByRole('button', { name: 'Save credential' }).click()
   await expect(dialog).toBeHidden()
@@ -515,7 +668,7 @@ test('connect a manager inline, preserve the draft and reject a private origin',
     const result=await credentials.checkSecretManager({draft,path:'api',key:'token'},options)
     expect(result.result).toBe('Key is readable')
     await credentials.saveSecretManager(draft,options)
-    await credentials.updateCredential({id:credential.id,managedFields:{token:{managerId:manager.id,path:'api',key:'token',label:'AppRole'}}},options)
+    await credentials.updateCredential({id:credential.id,expectedUpdatedAt:credential.updatedAt,managedFields:{token:{managerId:manager.id,path:'api',key:'token',label:'AppRole'}}},options)
     await run()
   }
 })
