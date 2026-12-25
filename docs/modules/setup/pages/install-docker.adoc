@@ -1,198 +1,83 @@
-= Install on a server with Docker
+= Install with Docker
 :page-aliases: ROOT:install-docker.adoc
 
-Released Docker images run the full stack — Admin UI, API server, worker, and
-PostgreSQL — on a single Docker host. Docker selects the image for the
-engine's CPU. All four services run as Linux containers.
-This is the fastest way to run your own Wormation server; no Rust or Node.js
-toolchain is needed on the host.
-To try Wormation on your own computer, use the xref:ROOT:quick-start.adoc[quick start command] instead of these steps.
-For development from a source checkout, see xref:development:source.adoc[] instead.
-After installation, xref:ROOT:quick-start.adoc#_first_login[sign in] and verify xref:tutorials:first-flow.adoc[].
+== On your own computer
 
-Each `v*` release publishes three images to GitHub Container Registry, all tagged
-with the release tag:
-
-* `ghcr.io/wormation/wormation-server:<tag>`
-* `ghcr.io/wormation/wormation-worker:<tag>`
-* `ghcr.io/wormation/wormation-admin-ui:<tag>`
-
-The images are public, so you can pull them without a registry login. See
-xref:setup:deployment.adoc#release-images[Release container images] for details.
-
-.Prerequisites
-* Docker with Compose v2 (`docker compose version`).
-* Linux on x86-64 or ARM64 with Docker Engine, macOS on Intel or Apple silicon
-  with Docker Desktop, or Windows 11 x86-64 with Docker Desktop using WSL 2.
-  Windows container mode and native macOS containers are unsupported.
-
-Run `docker context show` and `docker info --format '{{.OSType}}/{{.Architecture}}'`
-to check the connected engine. Expect `linux` and an x86-64 or ARM64 CPU.
-For a “no matching manifest” error, switch Docker Desktop to Linux containers,
-remove any `DOCKER_DEFAULT_PLATFORM` override and check the exact tag with
-`docker buildx imagetools inspect ghcr.io/wormation/wormation-server:<tag>`.
-Releases through v0.62.0 were built for Linux x86-64 only.
-
-== 1. Download the Compose file and the environment template
-
-Start in a new directory so you keep existing secrets. Download the matching
-release files (the Compose file pins all three images to the same tag).
-On Linux, macOS or in a WSL shell:
+With Docker running, paste this into a terminal on macOS, Linux or a WSL 2 distribution on Windows 11:
 
 [source,shell]
 ----
-mkdir ~/wormation && cd ~/wormation || exit 1
-umask 077
-TAG=$(curl -fsSL https://api.github.com/repos/wormation/wormation/releases/latest | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')
-curl -fsSLO "https://github.com/wormation/wormation/releases/download/${TAG}/compose.production.yml"
-curl -fsSLO "https://github.com/wormation/wormation/releases/download/${TAG}/compose.production.yml.sha256"
-curl -fsSLO "https://raw.githubusercontent.com/wormation/wormation/${TAG}/docker/.env.production.example"
-mv -n .env.production.example .env
-chmod 600 .env
-mkdir -p oidc
+curl -fsSL https://wormation.com/install.sh | sh
 ----
 
-Check the download with `sha256sum -c compose.production.yml.sha256`, or on macOS
-with `shasum -a 256 -c compose.production.yml.sha256`. Expect `compose.production.yml: OK`.
-Releases through v0.63.0 have no checksum file.
+Open the printed address and create your account. That is all. See xref:ROOT:quick-start.adoc[] for options and backups.
 
-On Windows in PowerShell:
+== On a server
 
-[listing]
-----
-New-Item -ItemType Directory "$HOME\wormation" -ErrorAction Stop
-Set-Location "$HOME\wormation"
-$tag = (Invoke-RestMethod https://api.github.com/repos/wormation/wormation/releases/latest).tag_name
-Invoke-WebRequest "https://github.com/wormation/wormation/releases/download/$tag/compose.production.yml" -OutFile compose.production.yml
-Invoke-WebRequest "https://raw.githubusercontent.com/wormation/wormation/$tag/docker/.env.production.example" -OutFile .env
-icacls .env /inheritance:r /grant:r "$([System.Security.Principal.WindowsIdentity]::GetCurrent().Name):(F)"
-New-Item -ItemType Directory oidc
-----
+You need Linux on x86-64 or ARM64 with Docker Engine and Compose v2. The same steps work on macOS and in WSL 2.
 
-Alternatively, clone the repository and work in `docker/`:
-`git clone --depth 1 --branch "$TAG" https://github.com/wormation/wormation.git`.
+=== 1. Create the installation
 
-== 2. Fill in `.env`
-
-Open the private `.env` file and set `WORMATION_OIDC_KEY_DIRECTORY=./oidc`
-to use the local directory mounted read-only by the server. If using OIDC,
-make its `key` file readable to container UID 10001. In Docker Desktop,
-allow file sharing for this project directory. Set the required values:
-
-[cols="2,1,3",options="header"]
-|===
-|Variable |Default |Purpose
-
-|`POSTGRES_PASSWORD`
-|(required)
-|Password of the database role inside the bundled PostgreSQL. Generate one with
-`openssl rand -hex 32`. Keep the existing value when reusing an initialized
-`pgdata` volume.
-
-|`POSTGRES_USER`, `POSTGRES_DB`
-|`wormation`
-|Database role and database name.
-
-|`WORMATION_BOOTSTRAP_ADMIN_EMAIL`, `WORMATION_BOOTSTRAP_ADMIN_PASSWORD`
-|empty
-|Credentials of the first administrator, created on an empty database only.
-Clear both after the first login (step 4).
-
-|`WORMATION_ALLOW_FIRST_ADMIN_SETUP`
-|`false`
-|For a fresh installation with private loopback access, set `true` and leave both bootstrap variables empty to choose credentials in the browser. See step 4.
-
-|`WORMATION_HTTP_BIND`, `WORMATION_HTTP_PORT`
-|`127.0.0.1`, `8000`
-|Address and port where the host publishes the Admin UI. Loopback by default;
-put a TLS reverse proxy in front for external access (below).
-
-|`WORMATION_PUBLIC_BASE_URL`
-|empty
-|External HTTPS URL of the installation, for example `https://wormation.example.com`.
-Webhook trigger URLs and the MCP endpoint are built from it.
-
-|`WORMATION_MCP_ALLOWED_HOSTS`
-|empty
-|Comma-separated hostnames accepted on the `/mcp` endpoint.
-
-|`WORMATION_TRUSTED_PROXIES`
-|empty
-|Comma-separated addresses and ranges of the proxies in front of the server. Needed for webhook IP allowlists. See <<trusted-proxies>>.
-
-|`WORMATION_CREDENTIALS_PUBLIC_KEY`
-|empty
-|Public key used to seal flow credentials. Only the server container receives it.
-
-|`WORMATION_CREDENTIALS_PRIVATE_KEY`
-|empty
-|Private key used to unseal credentials at execution time. Only the worker
-container receives it. See <<seal-flow-credentials>>.
-|===
-
-== 3. Start the stack
+[[_1_download_the_compose_file_and_the_environment_template]][[_2_fill_in_env]]This creates `~/wormation` with the Compose file of the latest release and a private `.env` with a new database password and credential keys. It stops if the folder already exists.
 
 [source,shell]
 ----
-docker compose --env-file .env -f compose.production.yml pull
-docker compose --env-file .env -f compose.production.yml up -d --wait
+(
+  set -eu
+  umask 077
+  mkdir ~/wormation
+  cd ~/wormation
+  TAG=$(curl -fsSLo /dev/null -w '%{url_effective}' https://github.com/wormation/wormation/releases/latest | sed 's|.*/||')
+  curl -fsSLo compose.yaml "https://github.com/wormation/wormation/releases/download/$TAG/compose.production.yml"
+  mkdir -m 755 oidc
+  echo "POSTGRES_PASSWORD=$(openssl rand -hex 32)" > .env
+  echo "WORMATION_OIDC_KEY_DIRECTORY=./oidc" >> .env
+  echo "WORMATION_ALLOW_FIRST_ADMIN_SETUP=true" >> .env
+  docker run --rm --log-driver none --entrypoint sh "ghcr.io/wormation/wormation-worker:$TAG" -ec '
+    public=$(wormation-worker credentials keygen --private-key-file /tmp/key)
+    echo "WORMATION_CREDENTIALS_PUBLIC_KEY=$public"
+    echo "WORMATION_CREDENTIALS_PRIVATE_KEY=$(cat /tmp/key)"' >> .env
+)
 ----
 
-`--wait` returns once the server and the Admin UI report healthy.
-Check status with `docker compose -f compose.production.yml ps` and follow logs with
-`docker compose -f compose.production.yml logs -f server worker`.
+Back up `.env` separately from the database. It holds the only copy of the key that opens your saved credentials.
 
-== 4. First login
+=== 2. Start it
 
-Keep external ingress closed until you have verified sign-in. Choose one method:
-
-=== Automatic provisioning
-
-Open http://127.0.0.1:8000 and sign in with the bootstrap admin credentials.
-The server creates that user only while the database has no users yet.
-After the first login, remove the two `WORMATION_BOOTSTRAP_ADMIN_*` lines from `.env`
-and rerun the `up` command from step 3 so the server restarts without them.
-
-=== One-time browser setup
-
-Anyone who can reach the setup service can claim the installation.
-Use a release whose `.env.production.example` includes `WORMATION_ALLOW_FIRST_ADMIN_SETUP`; older versions require automatic provisioning or the server CLI.
-Keep `WORMATION_HTTP_BIND=127.0.0.1` and enable `WORMATION_ALLOW_FIRST_ADMIN_SETUP=true` before starting the stack with a fresh database.
-Leave both bootstrap variables empty. For a remote server, run `ssh -L 8000:127.0.0.1:8000 user@server` on your workstation.
-
-. Open http://127.0.0.1:8000, enter your email and confirm a password of at least eight characters.
-. Select *Create administrator* and sign in.
-. Set `WORMATION_ALLOW_FIRST_ADMIN_SETUP=false`, repeat the step 3 command and verify sign-in in a private window before enabling the reverse proxy.
-
-If the installation was upgraded, already has an account or requires single sign-on, the form stays closed.
-For an empty upgrade, use automatic provisioning. Contact the installation operator for account recovery.
-
-== What runs where
-
-.Containers and ports in the Docker installation
-[mermaid]
+[source,shell]
 ----
-flowchart LR
-  B[Browser / webhook caller] -->|HTTP, published on 127.0.0.1:8000| UI[admin-ui container<br/>nginx on :80]
-  UI -- gRPC-Web, /hooks, /mcp proxy --> S[server container on :8080]
-  S -- enqueue runs --> PG[(postgres container<br/>pgdata volume)]
-  W[worker container] -- claim runs --> PG
+cd ~/wormation
+docker compose up -d --wait
 ----
 
-Only the Admin UI publishes a host port (`WORMATION_HTTP_BIND:WORMATION_HTTP_PORT`,
-`127.0.0.1:8000` by default). Its nginx also proxies the gRPC-Web API, webhook
-triggers (`/hooks/...`), OAuth callbacks, and `/mcp` to the server, so one published
-port is the only ingress. The server (`:8080`) and PostgreSQL have no published host
-ports. All data lives in the `wormation-prod_pgdata` volume, which survives container
-replacements.
+[[_3_start_the_stack]]The first start downloads the images and sets up the database. This can take several minutes.
+
+[#_one_time_browser_setup]
+=== 3. Create your account
+
+[[_4_first_login]]Wormation listens only on the server itself. Until you create the first account, anyone who can open it could claim it.
+
+. On your own computer, open a tunnel: `ssh -L 8000:127.0.0.1:8000 user@server`.
+. Open http://127.0.0.1:8000, enter your email, choose a password and select *Create administrator*. Then sign in.
+. On the server, set `WORMATION_ALLOW_FIRST_ADMIN_SETUP=false` in `~/wormation/.env` and run `docker compose up -d --wait` again.
+
+Next, <<_expose_the_installation_with_tls,make it reachable for others>> or build xref:tutorials:first-flow.adoc[your first flow].
+
+To create the account without a browser, set `WORMATION_BOOTSTRAP_ADMIN_EMAIL` and `WORMATION_BOOTSTRAP_ADMIN_PASSWORD` in `.env` before the first start. Remove both after you sign in.
 
 == Expose the installation with TLS
 
-Point a TLS reverse proxy (nginx, Caddy, Traefik, ...) at `127.0.0.1:8000` and set
-`WORMATION_PUBLIC_BASE_URL` (and `WORMATION_MCP_ALLOWED_HOSTS` when exposing `/mcp`)
-in `.env`, then rerun the `up` command.
-Keep `WORMATION_HTTP_BIND=127.0.0.1` so the UI port is not reachable directly.
-Webhook and MCP URLs shown in the Admin UI come from `WORMATION_PUBLIC_BASE_URL`.
+. Point a TLS reverse proxy, such as Caddy, nginx or Traefik, at `127.0.0.1:8000`.
+. Add your address to `.env`. Webhook and MCP URLs use it:
++
+[source,shell]
+----
+WORMATION_PUBLIC_BASE_URL=https://wormation.example.com
+WORMATION_MCP_ALLOWED_HOSTS=wormation.example.com
+----
+. Run `docker compose up -d --wait`.
+
+Keep `WORMATION_HTTP_BIND` at its default, `127.0.0.1`, so nobody can bypass the proxy.
 
 [#trusted-proxies]
 === Trust your reverse proxies
@@ -214,7 +99,7 @@ docker network inspect wormation-prod_default --format '{{range .IPAM.Config}}{{
 WORMATION_TRUSTED_PROXIES=172.18.0.0/16,192.0.2.10
 ----
 . Make sure that the outermost proxy appends the caller to `X-Forwarded-For` or replaces the header.
-. Rerun the `up` command. An invalid value stops the server at startup.
+. Run `docker compose up -d --wait`. An invalid value stops the server at startup.
 . Call a webhook from an allowed and from another address. The other address must receive `403`.
 
 WARNING: Keep `WORMATION_HTTP_BIND=127.0.0.1`. Docker can replace the address of callers on a published port with its gateway address, which is inside the trusted range. Anyone who reaches that port directly could then forge the header and pass the allowlist. List only addresses that belong to your proxies.
@@ -223,59 +108,90 @@ All server replicas need the same value. Set `RUST_LOG=info,wormation_server=deb
 
 Upgrade all servers before you use an allowlist. Before a downgrade, deactivate the flows that use one: older servers return an error for them, and publishing such a flow there drops the list.
 
-[#seal-flow-credentials]
-== Seal flow credentials
+== Manage the installation
 
-Without a key pair, the server cannot seal credential fields.
-Generate one with the worker image. This command adds both values to `.env`, which then holds the only copy of the private key:
+[[_day_2_operations]]Run these commands in `~/wormation`:
+
+[cols="1,2",options="header"]
+|===
+|Task |Command
+
+|Show status
+|`docker compose ps`
+
+|Show logs
+|`docker compose logs -f server worker`
+
+|Apply a change in `.env`
+|`docker compose up -d --wait`
+
+|Run three workers
+|`docker compose up -d --wait --scale worker=3`
+
+|Stop, keep data
+|`docker compose down`
+|===
+
+WARNING: `docker compose down --volumes` deletes all flows, accounts and credentials.
+
+All settings are in xref:setup:environment-variables.adoc[]. Back up the database as described in xref:setup:backup-restore.adoc[].
+
+If your installation uses the file name `compose.production.yml`, add `--env-file .env -f compose.production.yml` after `docker compose` in every command.
+
+== Upgrade to a new release
+
+. xref:setup:backup-restore.adoc[Back up] the database and `.env`.
+. Read *Migration* in the https://github.com/wormation/wormation/releases[release notes] of each version you cross.
+. In your installation folder, download the new Compose file and replace `vX.Y.Z` with the version. If you edited the old file, copy your changes over. Keep `.env`.
++
+[source,shell]
+----
+curl -fsSLo compose.yaml https://github.com/wormation/wormation/releases/download/vX.Y.Z/compose.production.yml
+docker compose pull
+docker compose up -d --wait
+----
+
+The server updates the database before the worker starts. All images in the file have the same version; do not mix versions.
+
+[#seal-flow-credentials]
+== Add credential keys to an older installation
+
+Without a key pair, Wormation cannot save credentials. The steps above create one. If your `.env` has no `WORMATION_CREDENTIALS_PRIVATE_KEY`, run this once with your installed version, then `docker compose up -d --wait`:
 
 [source,shell]
 ----
+TAG=vX.Y.Z
 docker run --rm --log-driver none --entrypoint sh "ghcr.io/wormation/wormation-worker:${TAG}" -ec '
   public=$(wormation-worker credentials keygen --private-key-file /tmp/key)
   echo "WORMATION_CREDENTIALS_PUBLIC_KEY=$public"
   echo "WORMATION_CREDENTIALS_PRIVATE_KEY=$(cat /tmp/key)"' >> .env
 ----
 
-Run it only once. A new key cannot open existing credentials. Then repeat the `up` command from step 3.
+A new key cannot open existing credentials. See xref:setup:credentials.adoc#_configure_keys[Configure keys].
 
-The server reads only the public key; the worker reads the private key.
-Back up the private key separately from the database — see
-xref:setup:credentials.adoc#_configure_keys[Configure keys] and xref:setup:backup-restore.adoc[].
+== What runs where
 
-== Upgrade to a new release
-
-. Take a backup first (xref:setup:backup-restore.adoc[]).
-. Read the *Migration* section of the https://github.com/wormation/wormation/releases[release notes]
-  for each version you cross. For https://github.com/wormation/wormation/releases/tag/v0.54.0[v0.54.0],
-  drain Marketplace jobs before upgrading. Wait until all servers and workers
-  have been upgraded before connecting a GitHub credential for public releases.
-. Download the next release's Compose asset to a separate directory and
-  compare it with your copy. Update all three Wormation image tags together.
-  Keep your original `.env`, keys, Compose project name and database volume.
-. Pull and restart:
-+
-[source,shell]
+.Containers and ports in the Docker installation
+[mermaid]
 ----
-docker compose --env-file .env -f compose.production.yml pull
-docker compose --env-file .env -f compose.production.yml up -d --wait
+flowchart LR
+  B[Browser / webhook caller] -->|HTTP, published on 127.0.0.1:8000| UI[admin-ui container<br/>nginx on :80]
+  UI -- gRPC-Web, /hooks, /mcp proxy --> S[server container on :8080]
+  S -- enqueue runs --> PG[(postgres container<br/>pgdata volume)]
+  W[worker container] -- claim runs --> PG
 ----
 
-The server applies database migrations on startup before it reports healthy, and the
-worker waits for the server. Keep the server and workers on the same release tag.
+Only the Admin UI publishes a host port (`WORMATION_HTTP_BIND:WORMATION_HTTP_PORT`,
+`127.0.0.1:8000` by default). Its nginx also proxies the gRPC-Web API, webhook
+triggers (`/hooks/...`), OAuth callbacks, and `/mcp` to the server, so one published
+port is the only ingress. The server (`:8080`) and PostgreSQL have no published host
+ports. All data lives in the `wormation-prod_pgdata` volume, which survives container
+replacements.
 
-== Day-2 operations
+== If Docker cannot start the images
 
-* More workers: `docker compose --env-file .env -f compose.production.yml up -d --scale worker=3`.
-  Each container registers with its own worker ID; tune per-worker run concurrency with
-  `WORMATION_WORKER_CONCURRENCY` (default `4`) in `.env`.
-* Stop the stack: `docker compose -f compose.production.yml down` keeps the `pgdata`
-  volume. `down --volumes` deletes all data — only use it with a backup.
-* Security defaults: `WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS` defaults to `false` in Compose, so
-  HTTP Request nodes cannot reach private networks; the Shell Execute node stays
-  disabled. See xref:setup:security.adoc[] and xref:setup:environment-variables.adoc[] for all settings.
+* *No matching manifest:* Run `docker info --format '{{.OSType}}/{{.Architecture}}'`. It must show `linux` and an x86-64 or ARM64 CPU. Switch Docker Desktop to Linux containers and unset `DOCKER_DEFAULT_PLATFORM`.
+* *Server not healthy:* Run `docker compose logs server`, fix the reported setting and start again.
+* *Verify the download:* Each release since v0.64.0 has a `compose.production.yml.sha256` with the checksum of the Compose file.
 
-== Reference
-
-* Every environment variable: xref:setup:environment-variables.adoc[].
-* Image tags and visibility, the Helm chart and scaling guidance: xref:setup:deployment.adoc[].
+[[_reference]]For Kubernetes, separate hosts and image details, see xref:setup:deployment.adoc[].
