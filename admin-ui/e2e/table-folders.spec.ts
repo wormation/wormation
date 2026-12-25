@@ -128,6 +128,8 @@ test('organize tables by drag and by menu, and preserve the directory view', asy
   const { folder: child } = await tables.saveTableFolder({ parentId: source.id, name: 'Folder test nested' }, auth)
   if (!child) throw new Error('Expected the nested folder')
 
+  // Keep the source and destination in view even after other tests add rows.
+  await page.setViewportSize({ width: 1920, height: 3000 })
   await page.goto('/tables')
   await page.getByLabel('Email', { exact: true }).fill(account.email)
   await page.getByLabel('Password', { exact: true }).fill(account.password)
