@@ -20,7 +20,8 @@ pub use time::{
     offset_segments, parse_timezone, resolve_range, round_down_10s,
 };
 
-pub const DEFINITION_VERSION: u32 = 3;
+pub const DEFINITION_VERSION: u32 = 4;
+pub const MAX_RICH_TEXT_BYTES: usize = 32_768;
 pub const MAX_DASHBOARDS_PER_TENANT: i64 = 100;
 pub const MAX_PANELS_PER_DASHBOARD: usize = 24;
 pub const MAX_SERIES: usize = 10;
@@ -60,7 +61,16 @@ pub struct DashboardDefinition {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_zone: Option<String>,
     #[serde(default)]
-    pub panels: Vec<Panel>,
+    pub panels: Vec<DashboardPanel>,
+}
+
+impl DashboardDefinition {
+    pub fn has_database_panels(&self) -> bool {
+        self.panels
+            .iter()
+            .filter_map(DashboardPanel::data)
+            .any(|p| p.source.is_database())
+    }
 }
 
 impl Default for DashboardDefinition {
@@ -75,7 +85,7 @@ impl Default for DashboardDefinition {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Panel {
+pub struct PanelLayout {
     pub id: Uuid,
     pub title: String,
     #[serde(default)]
@@ -87,11 +97,93 @@ pub struct Panel {
     /// Optional explicit height in pixels when resized directly in edit mode (180..=1000).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height_px: Option<u16>,
+}
+
+/// Only data panels can enter the query engine and worker payloads.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Panel {
+    #[serde(flatten)]
+    pub layout: PanelLayout,
     pub source: PanelSource,
     pub chart: ChartConfig,
     pub query: PanelQuery,
     #[serde(default)]
     pub display: DisplayOptions,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", try_from = "Value")]
+pub enum DashboardPanel {
+    RichText {
+        #[serde(flatten)]
+        layout: PanelLayout,
+        text: String,
+    },
+    #[serde(untagged)]
+    Data(Box<Panel>),
+}
+
+// Dispatch explicitly: an untagged fallback must never swallow an unknown
+// discriminator or silently drop a conflicting field (including JSON null).
+impl TryFrom<Value> for DashboardPanel {
+    type Error = String;
+
+    fn try_from(mut value: Value) -> std::result::Result<Self, String> {
+        let fields = value.as_object_mut().ok_or("expected a dashboard panel")?;
+        match fields.remove("kind") {
+            None => {
+                if fields.contains_key("text") {
+                    return Err("data panels cannot contain text".into());
+                }
+                serde_json::from_value::<Panel>(value)
+                    .map(Self::from)
+                    .map_err(|e| e.to_string())
+            }
+            Some(Value::String(kind)) if kind == "rich_text" => {
+                for key in ["source", "chart", "query", "display"] {
+                    if fields.contains_key(key) {
+                        return Err(format!("Rich Text panels cannot contain {key}"));
+                    }
+                }
+                let Some(Value::String(text)) = fields.remove("text") else {
+                    return Err("Rich Text panels require a text string".into());
+                };
+                let layout = serde_json::from_value(value).map_err(|e| e.to_string())?;
+                Ok(Self::RichText { layout, text })
+            }
+            Some(_) => Err("unsupported dashboard panel kind; update Wormation".into()),
+        }
+    }
+}
+
+impl From<Panel> for DashboardPanel {
+    fn from(panel: Panel) -> Self {
+        Self::Data(Box::new(panel))
+    }
+}
+
+impl DashboardPanel {
+    pub fn layout(&self) -> &PanelLayout {
+        match self {
+            Self::Data(panel) => &panel.layout,
+            Self::RichText { layout, .. } => layout,
+        }
+    }
+
+    pub fn renew_id(&mut self) {
+        let layout = match self {
+            Self::Data(panel) => &mut panel.layout,
+            Self::RichText { layout, .. } => layout,
+        };
+        layout.id = Uuid::new_v4();
+    }
+
+    pub fn data(&self) -> Option<&Panel> {
+        match self {
+            Self::Data(panel) => Some(panel),
+            Self::RichText { .. } => None,
+        }
+    }
 }
 
 fn default_width() -> u8 {
@@ -668,6 +760,27 @@ pub fn validate_dashboard(def: &DashboardDefinition) -> Result<()> {
     }
     let mut ids = BTreeSet::new();
     for panel in &def.panels {
+        let id = panel.layout().id;
+        if !ids.insert(id) {
+            return Err(Error::Invalid(format!("duplicate panel id {id}")));
+        }
+        let panel = match panel {
+            DashboardPanel::RichText { layout, text } => {
+                if def.version < 4 {
+                    return Err(Error::Invalid(
+                        "Rich Text requires dashboard version 4".into(),
+                    ));
+                }
+                validate_layout(layout)?;
+                if text.trim().is_empty() || text.len() > MAX_RICH_TEXT_BYTES {
+                    return Err(Error::Invalid(format!(
+                        "Rich Text requires nonblank text of at most {MAX_RICH_TEXT_BYTES} UTF-8 bytes"
+                    )));
+                }
+                continue;
+            }
+            DashboardPanel::Data(panel) => panel,
+        };
         if def.version < 2
             && !matches!(
                 panel.chart,
@@ -692,15 +805,12 @@ pub fn validate_dashboard(def: &DashboardDefinition) -> Result<()> {
                 "grouping by expression requires dashboard version 3".into(),
             ));
         }
-        if !ids.insert(panel.id) {
-            return Err(Error::Invalid(format!("duplicate panel id {}", panel.id)));
-        }
         validate_panel(panel)?;
     }
     Ok(())
 }
 
-pub fn validate_panel(panel: &Panel) -> Result<()> {
+fn validate_layout(panel: &PanelLayout) -> Result<()> {
     let title = panel.title.trim();
     if title.is_empty() || title.chars().count() > 120 {
         return Err(Error::Invalid(
@@ -724,6 +834,11 @@ pub fn validate_panel(panel: &Panel) -> Result<()> {
             "panel height must be between 180 and 1000 pixels".into(),
         ));
     }
+    Ok(())
+}
+
+pub fn validate_panel(panel: &Panel) -> Result<()> {
+    validate_layout(&panel.layout)?;
     if let Some(decimals) = panel.display.decimals
         && decimals > 10
     {
@@ -1004,6 +1119,7 @@ fn validate_group(
 pub fn referenced_credentials(def: &DashboardDefinition) -> BTreeSet<Uuid> {
     def.panels
         .iter()
+        .filter_map(DashboardPanel::data)
         .filter_map(|p| p.source.credential_id())
         .collect()
 }
@@ -1033,12 +1149,14 @@ mod tests {
         measures: Vec<Measure>,
     ) -> Panel {
         Panel {
-            id: Uuid::new_v4(),
-            title: "Orders".into(),
-            description: String::new(),
-            width: 6,
-            height: PanelHeight::Medium,
-            height_px: None,
+            layout: PanelLayout {
+                id: Uuid::new_v4(),
+                title: "Orders".into(),
+                description: String::new(),
+                width: 6,
+                height: PanelHeight::Medium,
+                height_px: None,
+            },
             source: PanelSource::InternalTable {
                 table_id: Uuid::new_v4(),
             },
@@ -1075,11 +1193,7 @@ mod tests {
             version: 3,
             default_range: TimeRange::Last7d,
             time_zone: None,
-            panels: vec![sample_panel(
-                bar,
-                vec![dimension.clone()],
-                vec![count.clone()],
-            )],
+            panels: vec![sample_panel(bar, vec![dimension.clone()], vec![count.clone()]).into()],
         };
         validate_dashboard(&def).unwrap();
         let saved = serde_json::to_value(&def).unwrap();
@@ -1169,7 +1283,7 @@ mod tests {
             ..Default::default()
         });
         let mut def = DashboardDefinition {
-            panels: vec![stat.clone(), area],
+            panels: vec![stat.clone().into(), area.into()],
             ..Default::default()
         };
         assert!(validate_dashboard(&def).is_err());
@@ -1263,7 +1377,7 @@ mod tests {
                 vec![count.clone(); measures],
             );
             let mut def = DashboardDefinition {
-                panels: vec![panel.clone()],
+                panels: vec![panel.clone().into()],
                 ..Default::default()
             };
             assert!(validate_dashboard(&def).is_err());
@@ -1372,11 +1486,68 @@ mod tests {
         let mut def = DashboardDefinition::default();
         for i in 0..=MAX_PANELS_PER_DASHBOARD {
             let mut p = bar.clone();
-            p.id = Uuid::new_v4();
-            p.title = format!("Panel {i}");
-            def.panels.push(p);
+            p.layout.id = Uuid::new_v4();
+            p.layout.title = format!("Panel {i}");
+            def.panels.push(p.into());
         }
         assert!(validate_dashboard(&def).is_err());
+    }
+
+    #[test]
+    fn rich_text_round_trip_limits_and_version() {
+        let text = format!("  {}  ", "é".repeat((MAX_RICH_TEXT_BYTES - 4) / 2));
+        let saved = serde_json::json!({"version":4,"panels":[{
+            "id":Uuid::new_v4(),"title":"Orders","kind":"rich_text","text":text,
+            "width":12,"height":"small","height_px":200
+        }]});
+        let mut def: DashboardDefinition = serde_json::from_value(saved).unwrap();
+        validate_dashboard(&def).unwrap();
+        assert!(referenced_credentials(&def).is_empty());
+        assert!(!def.has_database_panels());
+        let wire = serde_json::to_value(&def).unwrap();
+        assert_eq!(wire["panels"][0]["kind"], "rich_text");
+        assert_eq!(wire["panels"][0]["text"], text);
+        assert_eq!(
+            serde_json::from_value::<DashboardDefinition>(wire).unwrap(),
+            def
+        );
+        for version in 1..4 {
+            def.version = version;
+            assert!(validate_dashboard(&def).is_err());
+        }
+        def.version = 4;
+        def.panels.push(def.panels[0].clone());
+        assert!(validate_dashboard(&def).is_err());
+        def.panels.pop();
+        for invalid in [format!("{text}!"), " \n\t".into(), String::new()] {
+            let DashboardPanel::RichText { text, .. } = &mut def.panels[0] else {
+                panic!()
+            };
+            *text = invalid;
+            assert!(validate_dashboard(&def).is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_ambiguous_panel_definitions() {
+        let mut data =
+            serde_json::to_value(sample_panel(ChartConfig::Stat, vec![], vec![])).unwrap();
+        assert!(data.get("kind").is_none());
+        for key in ["kind", "text"] {
+            data[key] = Value::Null;
+            assert!(serde_json::from_value::<DashboardPanel>(data.clone()).is_err());
+            data.as_object_mut().unwrap().remove(key);
+        }
+        data["kind"] = "unknown".into();
+        assert!(serde_json::from_value::<DashboardPanel>(data).is_err());
+        let mut panel = serde_json::json!({"id":Uuid::new_v4(),"title":"Text","kind":"rich_text"});
+        assert!(serde_json::from_value::<DashboardPanel>(panel.clone()).is_err());
+        panel["text"] = "body".into();
+        for key in ["source", "chart", "query", "display"] {
+            let mut mixed = panel.clone();
+            mixed[key] = Value::Null;
+            assert!(serde_json::from_value::<DashboardPanel>(mixed).is_err());
+        }
     }
 
     #[test]
@@ -1386,26 +1557,31 @@ mod tests {
             version: 1,
             default_range: TimeRange::Last7d,
             time_zone: None,
-            panels: vec![Panel {
-                id: Uuid::new_v4(),
-                title: "DB".into(),
-                description: String::new(),
-                width: 6,
-                height: PanelHeight::Medium,
-                height_px: None,
-                source: PanelSource::Database {
-                    credential_id: cred,
-                    schema: "public".into(),
-                    table: "orders".into(),
-                    time_zone: None,
-                },
-                chart: ChartConfig::Table { page_size: 25 },
-                query: PanelQuery {
-                    columns: vec!["id".into()],
-                    ..PanelQuery::default()
-                },
-                display: DisplayOptions::default(),
-            }],
+            panels: vec![
+                Panel {
+                    layout: PanelLayout {
+                        id: Uuid::new_v4(),
+                        title: "DB".into(),
+                        description: String::new(),
+                        width: 6,
+                        height: PanelHeight::Medium,
+                        height_px: None,
+                    },
+                    source: PanelSource::Database {
+                        credential_id: cred,
+                        schema: "public".into(),
+                        table: "orders".into(),
+                        time_zone: None,
+                    },
+                    chart: ChartConfig::Table { page_size: 25 },
+                    query: PanelQuery {
+                        columns: vec!["id".into()],
+                        ..PanelQuery::default()
+                    },
+                    display: DisplayOptions::default(),
+                }
+                .into(),
+            ],
         };
         assert_eq!(referenced_credentials(&def), [cred].into_iter().collect());
     }

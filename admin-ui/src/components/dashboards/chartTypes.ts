@@ -2,7 +2,7 @@ import {
   BarChart3, ChartArea, ChartRadar, Columns3, Funnel, Gauge, Hash, LayoutDashboard,
   LineChart, Network, PieChart, Table2,
 } from '@lucide/vue'
-import type { ChartConfig } from '@/lib/dashboards'
+import type { ChartConfig, DashboardDefinition } from '@/lib/dashboards'
 
 export const chartTypes = [
   { kind: 'stat', label: 'Single value', description: 'Show one count, total or average', icon: Hash },
@@ -24,3 +24,24 @@ export const chartTypes = [
   description: string
   icon: typeof Hash
 }[]
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+// The server validates the definition. Check the version and variant before
+// using it here, since an older UI may be talking to a newer server.
+export function supportsDefinition(def: unknown): def is DashboardDefinition {
+  if (!record(def) || typeof def.version !== 'number' || ![1, 2, 3, 4].includes(def.version)
+    || !record(def.default_range) || !Array.isArray(def.panels)) return false
+  return def.panels.every((panel: unknown) => {
+    if (!record(panel) || typeof panel.id !== 'string' || typeof panel.title !== 'string') return false
+    if (panel.kind === 'rich_text') {
+      return def.version === 4 && typeof panel.text === 'string'
+        && !['source', 'query', 'chart', 'display'].some(key => key in panel)
+    }
+    const chart = panel.chart
+    return !('kind' in panel) && !('text' in panel) && record(panel.source) && record(panel.query)
+      && Array.isArray(panel.query.dimensions) && record(chart) && chartTypes.some(type => type.kind === chart.kind)
+  })
+}

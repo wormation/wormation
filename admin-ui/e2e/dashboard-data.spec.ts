@@ -1,19 +1,185 @@
 import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
+import { fromBinary } from '@bufbuild/protobuf'
 import { createClient } from '@connectrpc/connect'
 import { expect, test } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
-import { DashboardService, PanelQueryStatus } from '../src/gen/wormation/v1/dashboard_pb'
+import { DashboardService, PanelQueryStatus, QueryPanelRequestSchema } from '../src/gen/wormation/v1/dashboard_pb'
 import { InternalColumnKind as Kind } from '../src/gen/wormation/v1/table_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
-import { panelStarter } from '../src/lib/dashboards'
+import { panelStarter, richTextPanel } from '../src/lib/dashboards'
 import { tableFixture } from './tables'
 import { releaseTestTenants } from './tenant-fixture'
 import { createTestTransport } from './transport'
 
 test.use({ trace: 'off' })
+test('create, arrange and read Rich Text without a source or a query', async ({ page, baseURL, request }) => {
+  const transport = createTestTransport(baseURL ?? '')
+  const api = createClient(DashboardService, transport)
+  const accounts = createClient(AuthService, transport)
+  const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
+  const { token } = await accounts.login(account)
+  const auth = { headers: { Authorization: `Bearer ${token}` } }
+  const { dashboard } = await api.saveDashboard({ name: 'Order handbook', definitionJson: '{"version":1,"panels":[]}' }, auth)
+  if (!dashboard) throw Error('Missing dashboard')
+  const calls: string[] = []
+  page.on('request', req => {
+    if (/DashboardService\/(QueryPanel|PreviewPanel|GetDashboardQueryResult)|tracking\.invalid/.test(req.url())) calls.push(req.url())
+  })
+  await page.goto('/dashboards')
+  await page.getByLabel('Email', { exact: true }).fill(account.email)
+  await page.getByLabel('Password', { exact: true }).fill(account.password)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page.getByText('Order handbook', { exact: true })).toBeVisible()
+  await page.goto(`/dashboards/${dashboard.id}?refresh=30`)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Edit Rich Text' })
+  await page.getByRole('button', { name: /Rich Text/ }).click()
+  await expect(dialog.getByText('Apply', { exact: true })).toBeDisabled()
+  await dialog.getByLabel('Title', { exact: true }).fill('Reading order counts')
+  const visual = dialog.getByLabel('Panel rich text')
+  await visual.focus()
+  await visual.evaluate(el => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/html', 'Only <b>paid</b> <a href="javascript:alert(1)">orders</a> count.<img src="https://tracking.invalid/paste"><script>alert(1)</script>')
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+  })
+  await expect(dialog.locator('section strong')).toHaveText('paid')
+  await expect(dialog.locator('img, script, a')).toHaveCount(0)
+  await dialog.getByText('Markdown', { exact: true }).click()
+  const source = dialog.getByLabel('Panel Markdown')
+  await expect(source).toHaveValue('Only **paid** orders count.')
+  await source.fill('é'.repeat(16_384) + '!')
+  await expect(dialog.getByRole('status')).toContainText('Change exceeds 32 KiB')
+  await expect(source).toHaveValue('Only **paid** orders count.')
+  await source.fill('<script>alert(1)</script>\n\n![pixel](https://tracking.invalid/image)\n\n[bad](javascript:alert)')
+  await expect(dialog.locator('section')).toContainText('<script>alert(1)</script>')
+  await expect(dialog.locator('section img, section a, section script')).toHaveCount(0)
+  if (process.env.GUIDE_SCREENSHOTS === '1' && (!process.env.GUIDE_SCREENSHOT || process.env.GUIDE_SCREENSHOT === 'dashboard-rich-text.png')) {
+    const intro = 'Only **paid** orders count. Today’s total can lag by 15 minutes.\n\n- Check the time range above the chart.\n- If orders are missing, [open the runbook](https://example.org/orders).'
+    await source.fill(intro)
+    await expect(dialog.locator('section strong')).toHaveText('paid')
+    await dialog.screenshot({ path: resolve(import.meta.dirname, '../public/help-screenshots/dashboard-rich-text.png') })
+  }
+  const markdown = 'Only **paid** orders count.\n\n[Runbook](https://example.org/orders)\n\n- [x] Reviewed\n\n' + 'Long instructions. '.repeat(130)
+  await source.fill(markdown)
+  await dialog.getByText('Rich text', { exact: true }).click()
+  await expect(dialog.locator('section strong')).toHaveText('paid')
+  await dialog.getByText('Apply', { exact: true }).click()
+  const article = page.getByRole('article')
+  await expect(article.locator('strong')).toHaveText('paid')
+  await button('Duplicate panel').click()
+  await article.last().getByRole('button', { name: 'Move panel earlier' }).click()
+  await expect(article.first().getByRole('heading')).toHaveText('Reading order counts (copy)')
+  await article.first().getByRole('button', { name: 'Remove panel' }).click()
+  await article.getByRole('button', { name: '6', exact: true }).click()
+  await button('Edit panel').click()
+  await dialog.getByLabel('Title', { exact: true }).fill('Discard this')
+  await dialog.getByText('Cancel', { exact: true }).click()
+  await button('Add panel').click()
+  await page.getByRole('dialog', { name: 'Add panel' }).getByRole('button', { name: /Rich Text/ }).click()
+  await dialog.getByText('Cancel', { exact: true }).click()
+  await button('Save').click()
+  await expect(button('Expand panel')).toBeVisible()
+  await page.reload()
+  const link = article.getByRole('link', { name: 'Runbook' })
+  await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  const region = article.getByRole('region')
+  expect(await region.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollWidth <= el.clientWidth)).toBe(true)
+  await region.focus()
+  await page.keyboard.press('Tab')
+  await expect(link).toBeFocused()
+  const color = () => link.evaluate(el => getComputedStyle(el).color)
+  const light = await color()
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect.poll(color).not.toBe(light)
+  await page.addStyleTag({ content: ":root[data-scheme='custom-e2e'] { --foreground: rgb(244, 241, 238); }" })
+  await page.evaluate(() => { document.documentElement.dataset.scheme = 'custom-e2e' })
+  await expect(link).toHaveCSS('color', 'rgb(244, 241, 238)')
+  await expect(button('View data')).toHaveCount(0)
+  await expect(button('Refresh')).toHaveCount(0)
+  await button('Expand panel').click()
+  await expect(page.getByRole('dialog').getByRole('checkbox')).toBeDisabled()
+  await page.keyboard.press('Escape')
+  const saved = await api.getDashboard({ id: dashboard.id }, auth)
+  const panel = { ...richTextPanel(), title: 'Reading order counts', text: markdown, width: 6 }
+  const definition: unknown = JSON.parse(saved.dashboard?.definitionJson ?? '')
+  expect(definition).toMatchObject({ version: 4, panels: [{ ...panel, id: expect.any(String) }] })
+  for (const text of [' \n ', 'é'.repeat(16_384) + '!']) {
+    await expect(api.saveDashboard({
+      id: dashboard.id, expectedRevision: saved.dashboard?.revision, name: dashboard.name,
+      definitionJson: JSON.stringify({ version: 4, panels: [{ ...panel, text }] }),
+    }, auth)).rejects.toThrow(/invalid_argument.*nonblank text/)
+  }
+  expect((await api.getDashboard({ id: dashboard.id }, auth)).dashboard).toEqual(saved.dashboard)
+
+  // A concurrent MCP edit must preserve the browser draft and remain inert on reload.
+  await button('Edit').click()
+  await button('Duplicate panel').click()
+  const grant = await accounts.issueApiToken({ name: 'Text editor', scopes: ['dashboards:write', 'dashboards:read'] }, auth)
+  const headers = { Authorization: `Bearer ${grant.token}`, Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25' }
+  const mcp = async (name: string, args: object): Promise<unknown> => {
+    const reply = await request.post('/mcp', {
+      headers, data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
+    })
+    return reply.json()
+  }
+  try {
+    panel.text = '<img src="https://tracking.invalid/pixel">\n\n![pixel](https://tracking.invalid/image)\n\n[bad](javascript:alert)\n\n{{ $json.secret }}'
+    const update = { id: dashboard.id, expected_revision: saved.dashboard?.revision, name: dashboard.name, definition: { version: 4, panels: [panel] } }
+    const result = { result: { structuredContent: { dashboard: { definition: update.definition } } } }
+    expect(await mcp('save_dashboard', update)).toMatchObject(result)
+    expect(await mcp('get_dashboard', { id: dashboard.id })).toMatchObject(result)
+    const error = /invalid_argument.*Rich Text panels have no data query/
+    await expect(api.previewPanel({ panelJson: JSON.stringify(panel) }, auth)).rejects.toThrow(error)
+    await expect(api.queryPanel({ dashboardId: dashboard.id, panelId: panel.id }, auth)).rejects.toThrow(error)
+    const mcpError = { result: { isError: true, content: [{ text: expect.stringContaining('Rich Text panels have no data query.') }] } }
+    expect(await mcp('preview_dashboard_panel', { panel })).toMatchObject(mcpError)
+    expect(await mcp('query_dashboard_panel', { dashboard_id: dashboard.id, panel_id: panel.id })).toMatchObject(mcpError)
+    const postgres = process.env.E2E_POSTGRES
+    if (!postgres) throw Error('Missing isolated smoke stack')
+    const jobs = execFileSync('docker', ['exec', postgres, 'psql', '-U', 'wormation', '-Atc',
+      `SELECT count(*) FROM dashboard_queries WHERE panel_id = '${panel.id}'`], { encoding: 'utf8' })
+    expect(jobs.trim()).toBe('0')
+    await button('Save').click()
+    await expect(page.getByRole('dialog', { name: 'Dashboard changed' })).toBeVisible()
+    await expect(page.locator('article')).toHaveCount(2)
+    await button('Reload latest').click()
+    await expect(article).toContainText('{{ $json.secret }}')
+    await expect(article.locator('img, a, script')).toHaveCount(0)
+    await button('Edit panel').click()
+    await expect(dialog.locator('section')).toContainText('{{ $json.secret }}')
+    await expect(dialog.locator('section a, img, script')).toHaveCount(0)
+    // Tiptap retains link marks for editing but strips disallowed destinations.
+    await expect(dialog.getByRole('link', { name: 'bad' })).toHaveAttribute('href', '')
+    await dialog.getByText('Cancel', { exact: true }).click()
+    await button('Cancel').click()
+    await button('Expand panel').click()
+    await expect(page.getByRole('dialog')).toContainText('{{ $json.secret }}')
+    await expect(page.getByRole('dialog').locator('img, a, script')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await button('Edit').click()
+    await button('Duplicate panel').click()
+    const latest = (await api.getDashboard({ id: dashboard.id }, auth)).dashboard
+    expect(await mcp('save_dashboard', { ...update, expected_revision: latest?.revision })).toMatchObject(result)
+    await button('Save').click()
+    await button('Save as copy').click()
+    await expect(page.getByRole('heading', { name: 'Order handbook (copy)' })).toBeVisible()
+    await expect(article).toHaveCount(2)
+    const copy = await api.getDashboard({ id: new URL(page.url()).pathname.split('/').at(-1) }, auth)
+    expect(JSON.parse(copy.dashboard?.definitionJson ?? '')).toMatchObject({
+      version: 4, panels: [panel.title, `${panel.title} (copy)`].map(title => ({
+        title, text: panel.text, id: expect.not.stringMatching(panel.id),
+      })),
+    })
+    expect(calls).toEqual([])
+  } finally {
+    await accounts.revokeApiToken({ id: grant.metadata?.id }, auth)
+  }
+})
+
 test('zoom order counts, export the interval and go back', async ({ page, baseURL, request }) => {
   const date = '2026-06-01T'
   const { tableId, id, auth } = await tableFixture(page, baseURL, 'Order history',
@@ -44,7 +210,8 @@ test('zoom order counts, export the interval and go back', async ({ page, baseUR
   table.query.columns = [id('Note')]
   panels.push(allOrders)
   const range = { kind: 'custom', start: `${date}09:00:00.123456Z`, end: `${date}13:00:00Z` }
-  const definitionJson = JSON.stringify({ version: 2, default_range: range, time_zone: 'UTC', panels })
+  const instructions = { ...richTextPanel(), text: 'Select a spike to inspect the orders.' }
+  const definitionJson = JSON.stringify({ version: 4, default_range: range, time_zone: 'UTC', panels: [...panels, instructions] })
   const { dashboard } = await api.saveDashboard({ name: 'Order activity', definitionJson }, auth)
   if (!dashboard) throw new Error('Dashboard missing')
   const accounts = createClient(AuthService, createTestTransport(baseURL ?? ''))
@@ -76,9 +243,19 @@ test('zoom order counts, export the interval and go back', async ({ page, baseUR
       await accounts.revokeApiToken({ id: grant.metadata?.id }, auth)
     }
   }
+  const queries: string[] = []
+  page.on('request', req => {
+    if (req.url().endsWith('DashboardService/QueryPanel')) {
+      const body = req.postDataBuffer()?.subarray(5) ?? new Uint8Array()
+      queries.push(fromBinary(QueryPanelRequestSchema, body).panelId)
+    }
+  })
   await page.goto(`/dashboards/${dashboard.id}`)
   const filtered = page.getByRole('article').filter({ hasText: stat.title })
   await expect(filtered.locator('dd')).toHaveText('4')
+  const allIds = panels.map(p => p.id).sort()
+  const filteredIds = panels.filter(p => p.query.time_column).map(p => p.id).sort()
+  expect(queries.splice(0).sort()).toEqual(allIds)
   const chart = page.getByRole('article').filter({ hasText: area.title })
   await expect(chart.locator('[role="img"] svg')).toBeVisible()
   await chart.getByText('Select time range').click()
@@ -97,6 +274,8 @@ test('zoom order counts, export the interval and go back', async ({ page, baseUR
   await expect(chart.getByText('Apply to dashboard')).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(filtered.locator('dd')).toHaveText('2')
+  await expect(page.getByText(instructions.text)).toBeVisible()
+  expect(queries.splice(0).sort()).toEqual(filteredIds)
   await expect(page.getByRole('article').filter({ hasText: allOrders.title }).locator('dd')).toHaveText('4')
   expect(new URL(page.url()).searchParams.get('start')).toBe(`${date}10:00:00Z`)
   expect(new URL(page.url()).searchParams.get('end')).toBe(`${date}12:00:00Z`)
@@ -125,6 +304,8 @@ test('zoom order counts, export the interval and go back', async ({ page, baseUR
   await page.keyboard.press('Escape')
   await page.goBack()
   await expect(filtered.locator('dd')).toHaveText('4')
+  await expect(page.getByText(instructions.text)).toBeVisible()
+  expect(queries.splice(0).sort()).toEqual(filteredIds)
   await expect(page.getByLabel('Range start')).toHaveAttribute('title', range.start)
   await chart.getByText('Select time range').click()
   const plot = chart.locator('[role="img"]')
@@ -144,6 +325,11 @@ test('zoom order counts, export the interval and go back', async ({ page, baseUR
   await expect(filtered.locator('dd')).toHaveText('4')
   await expect(page.getByLabel('Range start')).toHaveAttribute('title', range.start)
   expect(new URL(page.url()).searchParams.get('start')).toBe(range.start)
+  await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible()
+  await expect.poll(() => queries.slice().sort()).toEqual([...filteredIds, ...filteredIds, ...allIds].sort())
+  await expect(page.getByText(instructions.text)).toBeVisible()
 })
 
 test('all twelve panels render and export on a narrow screen', async ({ page, baseURL }, testInfo) => {
@@ -487,8 +673,9 @@ test.describe('database panel permissions', () => {
     const stat = panelStarter('stat')
     stat.source = { kind: 'database', credential_id: credential.id, schema: 'public', table: 'dashboard_orders' }
     const range = { kind: 'custom', start: '2026-06-01T10:00:00Z', end: '2026-06-01T12:00:00Z' }
+    const note = { ...richTextPanel(), text: 'Read this before using the chart.' }
     const { dashboard } = await api.saveDashboard({
-      name: 'Orders', definitionJson: JSON.stringify({ version: 2, default_range: range, panels: [stat] }),
+      name: 'Orders', definitionJson: JSON.stringify({ version: 4, default_range: range, panels: [stat, note] }),
     }, auth)
     if (!dashboard) throw Error('Missing dashboard')
     const saved = await api.queryPanel({ dashboardId: dashboard.id, panelId: stat.id }, auth)
@@ -531,6 +718,10 @@ test.describe('database panel permissions', () => {
       try {
         const read = await api.getDashboard({ id: dashboard.id }, options)
         expect(read.dashboard?.databasePanelsRedacted).toBe(role === 'viewer')
+        expect(JSON.parse(read.dashboard?.definitionJson ?? '')).toMatchObject({ panels: [expect.anything(), note] })
+        if (role === 'viewer') {
+          await expect(api.saveDashboard({ name: 'Unauthorized', definitionJson: JSON.stringify({ version: 4, panels: [note] }) }, options)).rejects.toThrow(/permission_denied/)
+        }
         const shared = await api.queryPanel({ dashboardId: dashboard.id, panelId: stat.id }, options)
         if (role === 'viewer') expect(shared.outcome?.errorKind).toBe('missing_permission')
         else expect(shared.outcome?.queryId).toBe(savedId)
@@ -571,6 +762,7 @@ test.describe('database panel permissions', () => {
     await team.switchTenant({ tenantId: user.tenantId }, auth)
     const foreign = await accounts.issueApiToken({ name: 'Other tenant', scopes: ['dashboards:read', 'runs:read'] }, auth)
     try {
+      await expect(api.getDashboard({ id: dashboard.id }, auth)).rejects.toThrow(/not_found/)
       await expect(api.getDashboardQueryResult({ queryId: savedId }, auth)).rejects.toThrow(/not_found/)
       expect(await mcp(foreign.token, savedId)).toMatchObject({ result: { isError: true } })
     } finally {

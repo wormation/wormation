@@ -22,10 +22,13 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 
 import { dashboardClient, errorMessage } from '@/api/client'
-import { chartTypes } from '@/components/dashboards/chartTypes'
+import { supportsDefinition } from '@/components/dashboards/chartTypes'
 import DashboardChart from '@/components/dashboards/DashboardChart.vue'
 import DashboardPanelEditor from '@/components/dashboards/DashboardPanelEditor.vue'
+import DashboardPanelPicker from '@/components/dashboards/DashboardPanelPicker.vue'
+import DashboardTextEditor from '@/components/dashboards/DashboardTextEditor.vue'
 import DashboardTable from '@/components/dashboards/DashboardTable.vue'
+import RichTextBody from '@/components/RichTextBody.vue'
 import SimpleSelect from '@/components/SimpleSelect.vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -38,9 +41,7 @@ import {
   COMMON_TIME_ZONES,
   errorSummary,
   HEIGHT_OPTIONS,
-  newPanel,
   panelBodyHeightPx,
-  panelStarter,
   rangeFromQuery,
   rangeToQuery,
   REFRESH_OPTIONS,
@@ -50,6 +51,7 @@ import {
   WIDTH_OPTIONS,
   widthSpanClass,
   type DashboardDefinition,
+  type DashboardPanel,
   type Panel,
   type PanelHeight,
   type PanelWidth,
@@ -110,12 +112,14 @@ interface PanelState {
 const panelStates = reactive<Record<string, PanelState>>({})
 const pendingEdits = new Set<string>()
 
-const editorOpen = ref(false)
-const editingPanel = ref<Panel>()
+const pickerOpen = ref(false)
+const editingPanel = ref<DashboardPanel>()
+const dataPanels = computed(() => definition.value.panels.filter(panel => panel.kind !== 'rich_text'))
+const hasData = computed(() => dataPanels.value.length > 0)
 const viewDataPanel = ref<Panel>()
 const viewDataState = computed(() => viewDataPanel.value && panelStates[viewDataPanel.value.id])
 const viewDataResult = computed(() => viewDataState.value?.result)
-const expandedPanel = ref<Panel>()
+const expandedPanel = ref<DashboardPanel>()
 const draggingId = ref<string>()
 const gridRef = ref<HTMLElement>()
 const resizing = ref<{
@@ -150,7 +154,7 @@ const loadError = ref('')
 
 function clearPanels() {
   pendingEdits.clear()
-  editorOpen.value = false
+  pickerOpen.value = false
   editingPanel.value = undefined
   for (const controller of requests.values()) controller.abort()
   requests.clear()
@@ -179,8 +183,8 @@ async function loadDashboard() {
     name.value = d.name
     description.value = d.description
     revision.value = d.revision
-    const parsed = JSON.parse(d.definitionJson) as DashboardDefinition
-    if (![1, 2, 3].includes(parsed.version) || parsed.panels.some((p) => !chartTypes.some((s) => s.kind === p.chart.kind))) {
+    const parsed: unknown = JSON.parse(d.definitionJson)
+    if (!supportsDefinition(parsed)) {
       throw new Error('Unsupported dashboard version or panel type. Update the Admin UI to open this dashboard.')
     }
     definition.value = parsed
@@ -188,7 +192,6 @@ async function loadDashboard() {
     activeRange.value = rangeFromQuery(route.query, definition.value.default_range)
     const refQuery = Number(route.query.refresh ?? 0)
     refreshSeconds.value = REFRESH_OPTIONS.some((o) => o.value === refQuery) ? refQuery : 0
-    restartAutoRefresh()
     editMode.value = route.query.edit === '1' && auth.editor
     void refreshAll()
   } catch (err) {
@@ -291,7 +294,7 @@ async function pollPanel(state: PanelState, queryId: string, signal: AbortSignal
 async function refreshAll(reason: 'load' | 'manual' | 'range' | 'saved' = 'load') {
   if (reason === 'saved') pendingEdits.clear()
   const replace = reason === 'range' || reason === 'saved'
-  const panels = definition.value.panels.filter((panel) => reason !== 'range' || panel.query.time_column)
+  const panels = dataPanels.value.filter((panel) => reason !== 'range' || panel.query.time_column)
   await Promise.all(panels.map((panel) => {
     const state = panelStates[panel.id]
     if (state && replace) state.page = 0
@@ -321,7 +324,6 @@ watch(() => route.query, (query) => {
   const seconds = Number(query.refresh ?? 0)
   if (seconds !== refreshSeconds.value && REFRESH_OPTIONS.some((o) => o.value === seconds)) {
     refreshSeconds.value = seconds
-    restartAutoRefresh()
   }
   setRange(rangeFromQuery(query, definition.value.default_range), false)
 })
@@ -351,15 +353,16 @@ function applyCustomRange() {
 function setRefresh(seconds: string | undefined) {
   refreshSeconds.value = Number(seconds) || 0
   syncUrl()
-  restartAutoRefresh()
 }
+
+watch([hasData, refreshSeconds], restartAutoRefresh)
 
 function restartAutoRefresh() {
   if (autoTimer) {
     clearInterval(autoTimer)
     autoTimer = undefined
   }
-  if (refreshSeconds.value > 0) {
+  if (hasData.value && refreshSeconds.value > 0) {
     autoTimer = setInterval(() => {
       if (document.hidden || loading.value || loadError.value) return
       void refreshAll()
@@ -367,28 +370,20 @@ function restartAutoRefresh() {
   }
 }
 
-function addPanel() {
-  editingPanel.value = newPanel()
-  editorOpen.value = true
-}
-
-function startWith(kind: Panel['chart']['kind']) {
+function openEditPanel(panel: DashboardPanel) {
+  pickerOpen.value = false
   editMode.value = true
-  editingPanel.value = panelStarter(kind)
-  editorOpen.value = true
+  editingPanel.value = panel
 }
 
-function openEditPanel(panel: Panel) {
-  editingPanel.value = clonePanel(panel)
-  editorOpen.value = true
-}
-
-function onPanelSaved(updated: Panel) {
+function onPanelSaved(updated: DashboardPanel) {
   // A saved query's result can have a different shape from the edited panel.
-  pendingEdits.add(updated.id)
-  requests.get(updated.id)?.abort()
-  requests.delete(updated.id)
-  delete panelStates[updated.id]
+  if (updated.kind !== 'rich_text') {
+    pendingEdits.add(updated.id)
+    requests.get(updated.id)?.abort()
+    requests.delete(updated.id)
+    delete panelStates[updated.id]
+  }
   const idx = definition.value.panels.findIndex((p) => p.id === updated.id)
   if (idx >= 0) {
     definition.value.panels[idx] = updated
@@ -398,11 +393,11 @@ function onPanelSaved(updated: Panel) {
   toast.info('Panel updated. Click Save to persist your dashboard.')
 }
 
-function duplicatePanel(panel: Panel) {
-  const copy = clonePanel(panel)
+function duplicatePanel(panel: DashboardPanel) {
+  const copy = panel.kind === 'rich_text' ? { ...panel } : clonePanel(panel)
   copy.id = crypto.randomUUID()
-  pendingEdits.add(copy.id)
-  copy.title = `${panel.title} (copy)`
+  if (copy.kind !== 'rich_text') pendingEdits.add(copy.id)
+  copy.title = `${Array.from(panel.title).slice(0, 113).join('')} (copy)`
   const idx = definition.value.panels.findIndex((p) => p.id === panel.id)
   definition.value.panels.splice(idx + 1, 0, copy)
 }
@@ -436,16 +431,16 @@ function onDrop(targetId: string) {
   draggingId.value = undefined
 }
 
-function setWidth(panel: Panel, width: PanelWidth) {
+function setWidth(panel: DashboardPanel, width: PanelWidth) {
   panel.width = width
 }
 
-function setHeight(panel: Panel, height: PanelHeight) {
+function setHeight(panel: DashboardPanel, height: PanelHeight) {
   panel.height = height
   delete panel.height_px
 }
 
-function startResize(event: PointerEvent, panel: Panel, axis: 'x' | 'y' | 'xy') {
+function startResize(event: PointerEvent, panel: DashboardPanel, axis: 'x' | 'y' | 'xy') {
   event.preventDefault()
   event.stopPropagation()
   const gridWidth = gridRef.value?.getBoundingClientRect().width || 1200
@@ -524,10 +519,12 @@ async function saveDashboard() {
 async function saveAsCopy() {
   saving.value = true
   try {
+    const copy = definitionForSave()
+    copy.panels = copy.panels.map(panel => ({ ...panel, id: crypto.randomUUID() }))
     const res = await dashboardClient.saveDashboard({
-      name: `${name.value} (copy)`,
+      name: `${Array.from(name.value).slice(0, 113).join('')} (copy)`,
       description: description.value,
-      definitionJson: JSON.stringify(definitionForSave()),
+      definitionJson: JSON.stringify(copy),
     })
     conflictOpen.value = false
     if (res.dashboard) {
@@ -628,79 +625,84 @@ onBeforeUnmount(() => {
           </div>
           <p class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
             <span v-if="description">{{ description }}</span>
-            <span class="inline-flex items-center gap-1">
+            <span
+              v-if="hasData"
+              class="inline-flex items-center gap-1"
+            >
               <Clock class="size-3" /> {{ displayTimeZone }}
             </span>
             <span class="tabular-nums">{{ definition.panels.length }} panel{{ definition.panels.length === 1 ? '' : 's' }}</span>
             <span
-              v-if="lastRefreshed"
+              v-if="hasData && lastRefreshed"
               class="tabular-nums"
             >Updated {{ lastRefreshed.toLocaleTimeString() }}</span>
           </p>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
-          <SimpleSelect
-            :model-value="activeRange.kind"
-            class="w-40!"
-            :options="[...TIME_RANGE_PRESETS, { value: 'custom', label: 'Custom range' }]"
-            aria-label="Time range"
-            @update:model-value="setPreset"
-          />
-          <template v-if="activeRange.kind === 'custom'">
-            <span class="text-xs text-muted-foreground">UTC</span>
-            <Input
-              type="datetime-local"
-              step="0.001"
-              :model-value="pickerValue(customStart)"
-              :title="customStart"
-              aria-label="Range start (UTC)"
-              class="h-8 w-64 text-xs"
-              @update:model-value="updateEndpoint('start', $event)"
+          <template v-if="hasData">
+            <SimpleSelect
+              :model-value="activeRange.kind"
+              class="w-40!"
+              :options="[...TIME_RANGE_PRESETS, { value: 'custom', label: 'Custom range' }]"
+              aria-label="Time range"
+              @update:model-value="setPreset"
             />
-            <Input
-              type="datetime-local"
-              step="0.001"
-              :model-value="pickerValue(customEnd)"
-              :title="customEnd"
-              aria-label="Range end (UTC)"
-              class="h-8 w-64 text-xs"
-              @update:model-value="updateEndpoint('end', $event)"
+            <template v-if="activeRange.kind === 'custom'">
+              <span class="text-xs text-muted-foreground">UTC</span>
+              <Input
+                type="datetime-local"
+                step="0.001"
+                :model-value="pickerValue(customStart)"
+                :title="customStart"
+                aria-label="Range start (UTC)"
+                class="h-8 w-64 text-xs"
+                @update:model-value="updateEndpoint('start', $event)"
+              />
+              <Input
+                type="datetime-local"
+                step="0.001"
+                :model-value="pickerValue(customEnd)"
+                :title="customEnd"
+                aria-label="Range end (UTC)"
+                class="h-8 w-64 text-xs"
+                @update:model-value="updateEndpoint('end', $event)"
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                @click="applyCustomRange"
+              >
+                Apply
+              </Button>
+            </template>
+            <Button
+              size="sm"
+              variant="ghost"
+              @click="setRange(definition.default_range)"
+            >
+              Reset range
+            </Button>
+            <SimpleSelect
+              :model-value="String(refreshSeconds)"
+              class="w-24!"
+              :options="REFRESH_OPTIONS.map((o) => ({ value: String(o.value), label: o.label }))"
+              aria-label="Auto-refresh"
+              @update:model-value="setRefresh"
             />
             <Button
               size="sm"
               variant="outline"
-              @click="applyCustomRange"
+              class="gap-1.5"
+              @click="refreshAll('manual')"
             >
-              Apply
+              <RefreshCw
+                class="size-3.5"
+                :class="anyLoading ? 'animate-spin' : ''"
+              />
+              Refresh
             </Button>
           </template>
-          <Button
-            size="sm"
-            variant="ghost"
-            @click="setRange(definition.default_range)"
-          >
-            Reset range
-          </Button>
-          <SimpleSelect
-            :model-value="String(refreshSeconds)"
-            class="w-24!"
-            :options="REFRESH_OPTIONS.map((o) => ({ value: String(o.value), label: o.label }))"
-            aria-label="Auto-refresh"
-            @update:model-value="setRefresh"
-          />
-          <Button
-            size="sm"
-            variant="outline"
-            class="gap-1.5"
-            @click="refreshAll('manual')"
-          >
-            <RefreshCw
-              class="size-3.5"
-              :class="anyLoading ? 'animate-spin' : ''"
-            />
-            Refresh
-          </Button>
           <template v-if="auth.editor && editMode">
             <Button
               size="sm"
@@ -714,7 +716,8 @@ onBeforeUnmount(() => {
               size="sm"
               variant="outline"
               class="gap-1.5"
-              @click="addPanel"
+              :disabled="definition.panels.length >= 24"
+              @click="pickerOpen = true"
             >
               <Plus class="size-3.5" /> Add panel
             </Button>
@@ -778,27 +781,13 @@ onBeforeUnmount(() => {
         Start building this dashboard
       </h2>
       <p class="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
-        {{ auth.editor ? 'Pick a chart type to add your first panel from an Internal Table or connected database.' : 'An editor can add panels to this dashboard.' }}
+        {{ auth.editor ? 'Start with text or choose a chart or table to show data.' : 'An editor can add panels to this dashboard.' }}
       </p>
-      <div
+      <DashboardPanelPicker
         v-if="auth.editor"
-        class="mx-auto mt-6 grid max-w-4xl grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
-      >
-        <button
-          v-for="starter in chartTypes"
-          :key="starter.kind"
-          type="button"
-          class="flex flex-col items-center gap-2 rounded-lg border bg-card p-4 text-center transition-colors hover:border-primary hover:bg-primary/5"
-          @click="startWith(starter.kind)"
-        >
-          <component
-            :is="starter.icon"
-            class="size-6 text-primary-text"
-          />
-          <span class="text-sm font-medium">{{ 'title' in starter ? starter.title : starter.label }}</span>
-          <span class="text-xs text-muted-foreground">{{ starter.description }}</span>
-        </button>
-      </div>
+        class="mx-auto mt-6 max-w-4xl"
+        @select="openEditPanel"
+      />
     </div>
 
     <div
@@ -809,7 +798,7 @@ onBeforeUnmount(() => {
       <article
         v-for="(panel, idx) in definition.panels"
         :key="panel.id"
-        class="relative flex flex-col rounded-xl border bg-card"
+        class="relative flex min-w-0 flex-col rounded-xl border bg-card"
         :class="[
           widthSpanClass(panel.width),
           editMode ? 'border-dashed ring-1 ring-border/40' : '',
@@ -890,6 +879,7 @@ onBeforeUnmount(() => {
                   class="size-7"
                   title="Duplicate panel"
                   aria-label="Duplicate panel"
+                  :disabled="definition.panels.length >= 24"
                   @click="duplicatePanel(panel)"
                 >
                   <Copy class="size-3.5" />
@@ -905,8 +895,9 @@ onBeforeUnmount(() => {
                   <Trash2 class="size-3.5" />
                 </Button>
               </template>
-              <template v-else-if="panelStates[panel.id]?.result">
+              <template v-else-if="panel.kind === 'rich_text' || panelStates[panel.id]?.result">
                 <Button
+                  v-if="panel.kind !== 'rich_text'"
                   size="icon"
                   variant="ghost"
                   class="size-7"
@@ -931,7 +922,7 @@ onBeforeUnmount(() => {
           </div>
 
           <p
-            v-if="editMode && panel.query.dimensions.some((d) => d.expression)"
+            v-if="editMode && panel.kind !== 'rich_text' && panel.query.dimensions.some((d) => d.expression)"
             class="truncate font-mono text-[11px] text-muted-foreground"
             :title="panel.query.dimensions.map((d) => d.expression).filter(Boolean).join('\n')"
           >
@@ -984,8 +975,16 @@ onBeforeUnmount(() => {
           class="relative w-full shrink-0 overflow-hidden p-2"
           :style="{ height: `${panelBodyHeightPx(panel)}px` }"
         >
+          <RichTextBody
+            v-if="panel.kind === 'rich_text'"
+            :text="panel.text"
+            :aria-label="panel.title"
+            role="region"
+            tabindex="0"
+            class="h-full overflow-auto px-1.5 py-1 text-sm leading-relaxed select-text"
+          />
           <div
-            v-if="editMode && !panelStates[panel.id]"
+            v-else-if="editMode && !panelStates[panel.id]"
             class="flex h-full items-center justify-center text-sm text-muted-foreground"
           >
             Save the dashboard to load this panel.
@@ -1086,12 +1085,28 @@ onBeforeUnmount(() => {
       </article>
     </div>
 
+    <Dialog v-model:open="pickerOpen">
+      <DialogContent class="max-h-[90dvh] overflow-auto sm:max-w-4xl">
+        <DialogHeader>
+          <DialogTitle>Add panel</DialogTitle>
+          <DialogDescription>Choose what to show on your dashboard.</DialogDescription>
+        </DialogHeader>
+        <DashboardPanelPicker @select="openEditPanel" />
+      </DialogContent>
+    </Dialog>
+    <DashboardTextEditor
+      v-if="editingPanel?.kind === 'rich_text'"
+      :panel="editingPanel"
+      @save="onPanelSaved"
+      @close="editingPanel = undefined"
+    />
     <DashboardPanelEditor
-      v-if="editingPanel"
-      v-model:open="editorOpen"
+      v-else-if="editingPanel"
+      open
       :panel="editingPanel"
       :range="activeRange"
       :dashboard-time-zone="definition.time_zone"
+      @update:open="!$event && (editingPanel = undefined)"
       @save="onPanelSaved"
     />
 
@@ -1107,8 +1122,14 @@ onBeforeUnmount(() => {
             {{ expandedPanel && panelStates[expandedPanel.id]?.loading ? 'Updating…' : expandedPanel?.description || 'Expanded view for detailed inspection.' }}
           </DialogDescription>
         </DialogHeader>
+        <RichTextBody
+          v-if="expandedPanel?.kind === 'rich_text'"
+          :text="expandedPanel.text"
+          tabindex="0"
+          class="min-h-0 flex-1 overflow-auto p-6 leading-relaxed select-text"
+        />
         <div
-          v-if="expandedPanel && panelStates[expandedPanel.id]?.result"
+          v-else-if="expandedPanel && panelStates[expandedPanel.id]?.result"
           class="min-h-0 flex-1 overflow-hidden p-4"
         >
           <DashboardTable

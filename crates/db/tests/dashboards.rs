@@ -1,9 +1,9 @@
 use chrono::{DateTime, Utc};
 use serde_json::json;
 use wormation_dashboards::{
-    BarMode, BucketSize, ChartConfig, DashboardDefinition, Dimension, DimensionKind,
-    DisplayOptions, Measure, MeasureOp, Panel, PanelHeight, PanelQuery, PanelSource, TimeRange,
-    parse_timezone, resolve_range,
+    BarMode, BucketSize, ChartConfig, DashboardDefinition, DashboardPanel, Dimension,
+    DimensionKind, DisplayOptions, Measure, MeasureOp, Panel, PanelHeight, PanelLayout, PanelQuery,
+    PanelSource, TimeRange, parse_timezone, resolve_range,
 };
 use wormation_db::{
     DEFAULT_TENANT_ID, PgPool, Uuid,
@@ -31,26 +31,31 @@ async fn dashboard_crud_concurrency_isolation_and_queue(pool: PgPool) {
         version: 1,
         default_range: TimeRange::Last7d,
         time_zone: Some("Europe/Berlin".into()),
-        panels: vec![Panel {
-            id: Uuid::new_v4(),
-            title: "DB Orders".into(),
-            description: String::new(),
-            width: 6,
-            height: PanelHeight::Medium,
-            height_px: None,
-            source: PanelSource::Database {
-                credential_id: cred,
-                schema: "public".into(),
-                table: "orders".into(),
-                time_zone: None,
-            },
-            chart: ChartConfig::Table { page_size: 25 },
-            query: PanelQuery {
-                columns: vec!["id".into()],
-                ..PanelQuery::default()
-            },
-            display: DisplayOptions::default(),
-        }],
+        panels: vec![
+            Panel {
+                layout: PanelLayout {
+                    id: Uuid::new_v4(),
+                    title: "DB Orders".into(),
+                    description: String::new(),
+                    width: 6,
+                    height: PanelHeight::Medium,
+                    height_px: None,
+                },
+                source: PanelSource::Database {
+                    credential_id: cred,
+                    schema: "public".into(),
+                    table: "orders".into(),
+                    time_zone: None,
+                },
+                chart: ChartConfig::Table { page_size: 25 },
+                query: PanelQuery {
+                    columns: vec!["id".into()],
+                    ..PanelQuery::default()
+                },
+                display: DisplayOptions::default(),
+            }
+            .into(),
+        ],
     };
 
     // Create + list + get
@@ -89,11 +94,14 @@ async fn dashboard_crud_concurrency_isolation_and_queue(pool: PgPool) {
 
     let mut v2 = def.clone();
     v2.version = 2;
-    v2.panels[0].chart = ChartConfig::Gauge {
+    let DashboardPanel::Data(panel) = &mut v2.panels[0] else {
+        panic!()
+    };
+    panel.chart = ChartConfig::Gauge {
         min: 0.0,
         max: 10.0,
     };
-    v2.panels[0].query = serde_json::from_value(json!({"measures":[{"op":"count_rows"}]})).unwrap();
+    panel.query = serde_json::from_value(json!({"measures":[{"op":"count_rows"}]})).unwrap();
     dashboards::update(&pool, tenant, None, created.id, 2, "Sales", "", &v2)
         .await
         .ok()
@@ -103,8 +111,11 @@ async fn dashboard_crud_concurrency_isolation_and_queue(pool: PgPool) {
 
     let mut v3 = v2.clone();
     v3.version = 3;
-    v3.panels[0].chart = ChartConfig::Pie { donut: false };
-    v3.panels[0].query = serde_json::from_value(json!({
+    let DashboardPanel::Data(panel) = &mut v3.panels[0] else {
+        panic!()
+    };
+    panel.chart = ChartConfig::Pie { donut: false };
+    panel.query = serde_json::from_value(json!({
         "dimensions":[{"kind":"expression","expression":"{{ $json.placed.formatDate(\"%H\") }}"}],
         "measures":[{"op":"count_rows"}]
     }))
@@ -118,13 +129,16 @@ async fn dashboard_crud_concurrency_isolation_and_queue(pool: PgPool) {
         .ok()
         .unwrap();
     assert_eq!(copy.definition.0.version, 3);
-    assert_eq!(copy.definition.0.panels[0].query, v3.panels[0].query);
+    assert_eq!(
+        copy.definition.0.panels[0].data().unwrap().query,
+        v3.panels[0].data().unwrap().query
+    );
     let downgrade = dashboards::update(&pool, tenant, None, created.id, 4, "Sales", "", &v2).await;
     assert!(matches!(downgrade, Err(SaveError::Invalid(_))));
 
     // Queue coalescing & per-credential concurrency limit of 2
     let req = QueryJobRequest {
-        panel: def.panels[0].clone(),
+        panel: def.panels[0].data().unwrap().clone(),
         range: None,
         effective_time_zone: "UTC".into(),
         page: 0,
@@ -134,7 +148,7 @@ async fn dashboard_crud_concurrency_isolation_and_queue(pool: PgPool) {
         Enqueue {
             tenant_id: tenant,
             dashboard_id: Some(created.id),
-            panel_id: def.panels[0].id,
+            panel_id: def.panels[0].layout().id,
             panel_revision: 2,
             credential_id: cred,
             credential_version: utc("2026-12-24T00:00:00Z"),
@@ -150,7 +164,7 @@ async fn dashboard_crud_concurrency_isolation_and_queue(pool: PgPool) {
         Enqueue {
             tenant_id: tenant,
             dashboard_id: Some(created.id),
-            panel_id: def.panels[0].id,
+            panel_id: def.panels[0].layout().id,
             panel_revision: 2,
             credential_id: cred,
             credential_version: utc("2026-12-24T00:00:00Z"),
@@ -170,7 +184,7 @@ async fn dashboard_crud_concurrency_isolation_and_queue(pool: PgPool) {
             Enqueue {
                 tenant_id: tenant,
                 dashboard_id: Some(created.id),
-                panel_id: def.panels[0].id,
+                panel_id: def.panels[0].layout().id,
                 panel_revision: 2,
                 credential_id: cred,
                 credential_version: utc("2026-12-24T00:00:00Z"),
@@ -203,13 +217,48 @@ async fn dashboard_crud_concurrency_isolation_and_queue(pool: PgPool) {
     );
 
     // Duplicate & delete
+    let mut v4 = v3.clone();
+    v4.version = 4;
+    v4.panels.push(
+        serde_json::from_value(json!({
+            "id": Uuid::new_v4(), "kind":"rich_text", "title":"Instructions",
+            "text":"Only **paid** orders.", "width":12, "height":"small"
+        }))
+        .unwrap(),
+    );
+    dashboards::update(&pool, tenant, None, created.id, 4, "Sales", "", &v4)
+        .await
+        .ok()
+        .unwrap();
+    let downgrade = dashboards::update(&pool, tenant, None, created.id, 5, "Sales", "", &v3).await;
+    assert!(matches!(downgrade, Err(SaveError::Invalid(_))));
+    assert_eq!(
+        dashboards::list(&pool, tenant, Some("Sales"))
+            .await
+            .unwrap()[0]
+            .panel_count,
+        2
+    );
+    assert!(
+        dashboards::get(&pool, Uuid::new_v4(), created.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
     let copy = dashboards::duplicate(&pool, tenant, None, created.id, None)
         .await
         .ok()
         .expect("duplicate");
     assert_ne!(copy.id, created.id);
-    assert_eq!(copy.definition.0.version, 3);
-    assert_eq!(copy.definition.0.panels[0].chart, v3.panels[0].chart);
+    let mut copied = copy.definition.0;
+    for (panel, original) in copied.panels.iter_mut().zip(&v4.panels) {
+        assert_ne!(panel.layout().id, original.layout().id);
+        match panel {
+            DashboardPanel::Data(data) => data.layout.id = original.layout().id,
+            DashboardPanel::RichText { layout, .. } => layout.id = original.layout().id,
+        }
+    }
+    assert_eq!(copied, v4);
     assert!(dashboards::delete(&pool, tenant, created.id).await.unwrap());
     assert!(dashboards::delete(&pool, tenant, copy.id).await.unwrap());
 }
@@ -355,12 +404,14 @@ async fn internal_table_dashboard_aggregation_exact_values_and_buckets(pool: PgP
 
     // 1. Bar chart: sum exact bigint beyond JS precision
     let bar = Panel {
-        id: Uuid::new_v4(),
-        title: "Revenue".into(),
-        description: String::new(),
-        width: 6,
-        height: PanelHeight::Medium,
-        height_px: None,
+        layout: PanelLayout {
+            id: Uuid::new_v4(),
+            title: "Revenue".into(),
+            description: String::new(),
+            width: 6,
+            height: PanelHeight::Medium,
+            height_px: None,
+        },
         source: PanelSource::InternalTable { table_id },
         chart: ChartConfig::Bar {
             horizontal: false,
@@ -412,12 +463,14 @@ async fn internal_table_dashboard_aggregation_exact_values_and_buckets(pool: PgP
     )
     .unwrap();
     let line = Panel {
-        id: Uuid::new_v4(),
-        title: "Daily orders".into(),
-        description: String::new(),
-        width: 6,
-        height: PanelHeight::Medium,
-        height_px: None,
+        layout: PanelLayout {
+            id: Uuid::new_v4(),
+            title: "Daily orders".into(),
+            description: String::new(),
+            width: 6,
+            height: PanelHeight::Medium,
+            height_px: None,
+        },
         source: PanelSource::InternalTable { table_id },
         chart: ChartConfig::Line {
             show_points: true,
@@ -503,12 +556,14 @@ async fn internal_table_dashboard_aggregation_exact_values_and_buckets(pool: PgP
 
     // 3. Pie chart: negative value notice
     let pie = Panel {
-        id: Uuid::new_v4(),
-        title: "Amount pie".into(),
-        description: String::new(),
-        width: 6,
-        height: PanelHeight::Medium,
-        height_px: None,
+        layout: PanelLayout {
+            id: Uuid::new_v4(),
+            title: "Amount pie".into(),
+            description: String::new(),
+            width: 6,
+            height: PanelHeight::Medium,
+            height_px: None,
+        },
         source: PanelSource::InternalTable { table_id },
         chart: ChartConfig::Pie { donut: true },
         query: PanelQuery {
@@ -670,12 +725,14 @@ async fn internal_table_dashboard_json_path_operators(pool: PgPool) {
 
     // 1. Table row mode with extracted JSON columns (dot/bracket, PG arrow, brace syntax).
     let table_panel = Panel {
-        id: Uuid::new_v4(),
-        title: "Event details".into(),
-        description: String::new(),
-        width: 12,
-        height: PanelHeight::Medium,
-        height_px: None,
+        layout: PanelLayout {
+            id: Uuid::new_v4(),
+            title: "Event details".into(),
+            description: String::new(),
+            width: 12,
+            height: PanelHeight::Medium,
+            height_px: None,
+        },
         source: PanelSource::InternalTable { table_id },
         chart: ChartConfig::Table { page_size: 25 },
         query: PanelQuery {
@@ -725,12 +782,14 @@ async fn internal_table_dashboard_json_path_operators(pool: PgPool) {
 
     // 2. Grouped bar chart by JSON tier, summing numeric JSON prices safely ("n/a" skipped as NULL).
     let bar_panel = Panel {
-        id: Uuid::new_v4(),
-        title: "Revenue by tier".into(),
-        description: String::new(),
-        width: 6,
-        height: PanelHeight::Medium,
-        height_px: None,
+        layout: PanelLayout {
+            id: Uuid::new_v4(),
+            title: "Revenue by tier".into(),
+            description: String::new(),
+            width: 6,
+            height: PanelHeight::Medium,
+            height_px: None,
+        },
         source: PanelSource::InternalTable { table_id },
         chart: ChartConfig::Bar {
             horizontal: false,

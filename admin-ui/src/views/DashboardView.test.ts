@@ -4,12 +4,12 @@ import { createPinia, setActivePinia } from 'pinia'
 import { describe, expect, it, vi } from 'vitest'
 
 import { UserSchema } from '@/gen/wormation/v1/auth_pb'
-import { dashboardClient } from '@/api/client'
+import { credentialClient, dashboardClient, tableClient } from '@/api/client'
 import {
   GetDashboardQueryResultResponseSchema, GetDashboardResponseSchema, PanelQueryStatus, QueryPanelResponseSchema,
   type GetDashboardQueryResultResponse, type QueryPanelResponse,
 } from '@/gen/wormation/v1/dashboard_pb'
-import { panelStarter } from '@/lib/dashboards'
+import { panelStarter, richTextPanel } from '@/lib/dashboards'
 import { router } from '@/router'
 import { useAuthStore } from '@/stores/auth'
 
@@ -49,6 +49,87 @@ vi.mock('@/api/client', () => ({
 import DashboardView from './DashboardView.vue'
 
 describe('DashboardView', () => {
+  it('keeps instructions readable when a chart fails and only refreshes the chart', async () => {
+    setActivePinia(createPinia())
+    useAuthStore().user = create(UserSchema, { role: 'viewer', tenantId: 't' })
+    await router.push('/dashboards/mixed?refresh=30')
+    const text = { ...richTextPanel(), text: '**Read me**\n\n- [x] Done\n\n{{ $json.secret }}\n\n[bad](javascript:alert)\n\n![alt](https://example.org/pixel)' }
+    const chart = panelStarter('bar')
+    chart.query.time_column = 'placed'
+    vi.mocked(dashboardClient.getDashboard).mockResolvedValueOnce(create(GetDashboardResponseSchema, {
+      dashboard: {
+        id: 'mixed', name: 'Orders', revision: 1,
+        definitionJson: JSON.stringify({ version: 4, default_range: { kind: 'last_7d' }, panels: [text, chart] }),
+      },
+    }))
+    const query = vi.mocked(dashboardClient.queryPanel)
+    query.mockResolvedValue(create(QueryPanelResponseSchema, { outcome: {
+      status: PanelQueryStatus.FAILED, errorKind: 'missing_permission', errorMessage: 'Access denied',
+    } }))
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const wrapper = mount(DashboardView, { props: { id: 'mixed' }, global: { plugins: [router] } })
+    try {
+      await flushPromises()
+      expect(wrapper.text()).toContain('Access denied')
+      await wrapper.findAll('button').find(b => b.text() === 'Refresh')?.trigger('click')
+      await flushPromises()
+      await vi.advanceTimersByTimeAsync(30_000)
+      await router.push('/dashboards/mixed?range=last_1h')
+      await flushPromises()
+      expect(query.mock.calls.map(([req]) => req.panelId)).toEqual(Array(4).fill(chart.id))
+      const body = wrapper.get('article')
+      expect(body.get('strong').text()).toBe('Read me')
+      expect(body.text()).toContain('{{ $json.secret }}')
+      expect(body.find('a, img, script, [aria-label="View data"]').exists()).toBe(false)
+      expect(body.get('input').attributes('disabled')).toBeDefined()
+      expect(body.find('[aria-label="Edit panel"]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+      query.mockReset()
+    }
+  })
+
+  it('starts with text without loading data sources, running previews or starting refresh', async () => {
+    setActivePinia(createPinia())
+    useAuthStore().user = create(UserSchema, { role: 'editor', tenantId: 't' })
+    await router.push('/dashboards/text?refresh=30')
+    vi.clearAllMocks()
+    const timer = vi.spyOn(window, 'setInterval')
+    const wrapper = mount(DashboardView, { props: { id: 'text' }, global: { plugins: [router] } })
+    try {
+      await flushPromises()
+      await wrapper.findAll('button').find(b => b.text().includes('Rich Text'))?.trigger('click')
+      await flushPromises()
+      expect(document.body.textContent).toContain('Edit Rich Text')
+      expect(tableClient.listTables).not.toHaveBeenCalled()
+      expect(credentialClient.listCredentials).not.toHaveBeenCalled()
+      expect(dashboardClient.previewPanel).not.toHaveBeenCalled()
+      expect(dashboardClient.queryPanel).not.toHaveBeenCalled()
+      expect(timer).not.toHaveBeenCalledWith(expect.any(Function), 30_000)
+    } finally {
+      timer.mockRestore()
+      wrapper.unmount()
+    }
+  })
+
+  it.each([[5, 'rich_text'], [4, 'unknown'], [3, 'rich_text']])('blocks editing unsupported version %s or kind %s', async (version, kind) => {
+    setActivePinia(createPinia())
+    useAuthStore().user = create(UserSchema, { role: 'editor', tenantId: 't' })
+    await router.push('/dashboards/newer?edit=1')
+    vi.mocked(dashboardClient.getDashboard).mockResolvedValueOnce(create(GetDashboardResponseSchema, {
+      dashboard: {
+        id: 'newer', name: 'Orders', revision: 1,
+        definitionJson: JSON.stringify({ version, default_range: { kind: 'last_7d' }, panels: [{ ...richTextPanel(), kind }] }),
+      },
+    }))
+    const wrapper = mount(DashboardView, { props: { id: 'newer' }, global: { plugins: [router] } })
+    await flushPromises()
+    expect(wrapper.get('[role=alert]').text()).toContain('Update the Admin UI')
+    expect(wrapper.find('button').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('retries the current interval after exhausting the database poll limit', async () => {
     setActivePinia(createPinia())
     useAuthStore().user = create(UserSchema, { role: 'operator', tenantId: 't' })

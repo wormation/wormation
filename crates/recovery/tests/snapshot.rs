@@ -442,12 +442,17 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         "columns": {"created_at": order.1},
         "label": "Hour"
     }]);
+    let instructions = serde_json::json!({
+        "kind": "rich_text", "id": Uuid::new_v4(), "title": "Notes", "description": "",
+        "width": 12, "height": "small", "height_px": 230, "text": "Only **paid** orders.\n"
+    });
     for (version, chart, dimensions) in [
         (1, "table", serde_json::json!([])),
         (2, "stat", serde_json::json!([])),
         (3, "pie", hour_of_day.clone()),
+        (4, "gauge", serde_json::json!([])),
     ] {
-        let definition = serde_json::json!({
+        let mut definition = serde_json::json!({
             "version": version,
             "panels": [{
                 "id": Uuid::new_v4(), "title": "Orders",
@@ -455,6 +460,12 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
                 "chart": {"kind":chart}, "query":{"dimensions":dimensions, "measures":[{"op":"count_rows"}]}
             }]
         });
+        if version == 4 {
+            definition["panels"]
+                .as_array_mut()
+                .unwrap()
+                .push(instructions.clone());
+        }
         sqlx::query("INSERT INTO dashboards(tenant_id,name,definition) VALUES ($1,$2,$3)")
             .bind(TENANT)
             .bind(chart)
@@ -614,7 +625,7 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
     let dashboards = wormation_db::dashboards::list(&pool, restored, None)
         .await
         .unwrap();
-    assert_eq!(dashboards.len(), 3);
+    assert_eq!(dashboards.len(), 4);
     for summary in dashboards {
         let dashboard = wormation_db::dashboards::get(&pool, restored, summary.id)
             .await
@@ -624,11 +635,15 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         assert_eq!(
             definition["version"],
             match summary.name.as_str() {
+                "gauge" => 4,
                 "pie" => 3,
                 "stat" => 2,
                 _ => 1,
             }
         );
+        if summary.name == "gauge" {
+            assert_eq!(definition["panels"][1], instructions);
+        }
         if summary.name == "pie" {
             assert_eq!(definition["panels"][0]["query"]["dimensions"], hour_of_day);
         }

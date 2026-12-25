@@ -15,7 +15,7 @@ export default {
       paragraphs: [
         'Use the toolbar time filter to narrow all time-filtered panels to a shared half-open interval. Presets include the last 15 minutes through 90 days, Today, This week, This month, This year, and a custom range.',
         'The custom range fields use UTC. Hover over a field to see its exact instant. The selected time range and auto-refresh interval stay in the URL so you can share links or use browser Back. Auto-refresh pauses automatically when the browser tab is hidden.',
-        'Panels with no time column are marked Not filtered by time.',
+        'Data panels with no time column are marked Not filtered by time. Rich Text stays visible across range changes and refreshes.',
       ],
     },
     {
@@ -32,10 +32,27 @@ export default {
       }],
     },
     {
-      title: 'Edit panels',
+      title: 'Add instructions and links with Rich Text',
+      steps: [
+        'Choose Rich Text on an empty dashboard, or choose Edit → Add panel → Rich Text.',
+        'Give the panel a title, then use the formatting toolbar or switch to Markdown. Check the preview as you write. For example, explain which orders count and link to the team runbook.',
+        'Choose Apply to see the text in your draft. Move it above the charts, adjust its size and click Save. Readers can expand the panel to read longer instructions.',
+      ],
+      paragraphs: [
+        'Everyone who can read the dashboard can read the text, even when they cannot see the data behind a chart. Leave out secrets.',
+        'Text needs no data source. Use up to 32 KiB of Markdown. Web and email links work; images, raw HTML and expressions stay inactive.',
+      ],
+      figures: [{
+        file: 'dashboard-rich-text.png', width: 896, height: 536,
+        alt: 'The Rich Text editor shows Markdown beside a preview of order instructions with a link to a runbook.',
+        caption: 'Check the title, formatting and links in the preview before choosing Apply.',
+      }],
+    },
+    {
+      title: 'Edit data panels',
       steps: [
         'Click Edit in the dashboard toolbar.',
-        'Choose Add panel or click the edit icon on an existing panel.',
+        'Choose Add panel and select a chart or table, or click the edit icon on an existing data panel.',
         'Pick a source: an Internal Table by name and folder, or a PostgreSQL, MySQL, MariaDB, or SQL Server credential (Editors with credentials:read). Always prefer a read-only database user.',
         'Choose Single value for one measure across all matching rows. Count rows starts at zero when nothing matches. An empty average shows No data.',
         'Choose Area for a filled time series or use Bar, Line, Pie or Table. Configure the fields, filters and time column. Switching between Line and Area keeps your settings.',
@@ -82,7 +99,7 @@ export default {
     {
       title: 'Exact data and permissions',
       paragraphs: [
-        'Click View data on any panel to inspect the exact values in an accessible table. Bigint, decimal, money, and duration values are returned as strings so precision is preserved.',
+        'Click View data on a chart or table to inspect the exact values in an accessible table. Bigint, decimal, money, and duration values are returned as strings so precision is preserved.',
         'Choose JSON for raw values, nulls and time information, or CSV for labeled columns and display units. Both downloads use the displayed sort order. Export current page downloads just that page. Check the row count and any limit notice before exporting.',
         'Viewers need dashboards:read (and tables:read for Internal Table panels). Database panels require the Operator role and runs:read. Creating or modifying database panels requires credentials:read.',
       ],

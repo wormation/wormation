@@ -249,7 +249,7 @@ pub async fn duplicate(
     let name: String = name.chars().take(120).collect();
     let mut def = source.definition.0;
     for panel in &mut def.panels {
-        panel.id = Uuid::new_v4();
+        panel.renew_id();
     }
     create(pool, tenant, actor, &name, &source.description, &def).await
 }

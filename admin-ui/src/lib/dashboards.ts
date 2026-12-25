@@ -27,16 +27,28 @@ export interface DashboardDefinition {
   version: number
   default_range: TimeRange
   time_zone?: string
-  panels: Panel[]
+  panels: DashboardPanel[]
 }
 
-export interface Panel {
+export type DashboardPanel = Panel | RichTextPanel
+
+interface PanelLayout {
   id: string
   title: string
   description: string
   width: PanelWidth
   height: PanelHeight
   height_px?: number
+}
+
+export interface RichTextPanel extends PanelLayout {
+  kind: 'rich_text'
+  text: string
+}
+
+/** Data panels keep the original wire format, with the type on chart.kind. */
+export interface Panel extends PanelLayout {
+  kind?: never
   source: PanelSource
   chart: ChartConfig
   query: PanelQuery
@@ -298,7 +310,7 @@ export const HEIGHT_OPTIONS: { value: PanelHeight; label: string; className: str
   { value: 'large', label: 'Large', className: 'h-96', px: 384 },
 ]
 
-export function panelBodyHeightPx(panel: Pick<Panel, 'height' | 'height_px'>): number {
+export function panelBodyHeightPx(panel: Pick<PanelLayout, 'height' | 'height_px'>): number {
   if (typeof panel.height_px === 'number' && Number.isFinite(panel.height_px)) {
     return Math.min(MAX_PANEL_HEIGHT_PX, Math.max(MIN_PANEL_HEIGHT_PX, Math.round(panel.height_px)))
   }
@@ -357,6 +369,13 @@ export function emptyDefinition(): DashboardDefinition {
 
 export function clonePanel(panel: Panel): Panel {
   return JSON.parse(JSON.stringify(panel)) as Panel
+}
+
+export function richTextPanel(): RichTextPanel {
+  return {
+    id: crypto.randomUUID(), kind: 'rich_text', title: 'Rich Text', description: '',
+    width: 12, height: 'small', text: '',
+  }
 }
 
 export function newPanel(tableId = ''): Panel {

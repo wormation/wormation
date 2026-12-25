@@ -3006,12 +3006,7 @@ impl Mcp {
             .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
         let can_db =
             principal.role >= wormation_auth::Role::Operator && principal.allows(Scope::RunsRead);
-        let has_db = record
-            .definition
-            .0
-            .panels
-            .iter()
-            .any(|p| p.source.is_database());
+        let has_db = record.definition.0.has_database_panels();
         wormation_app::dashboards::redact_for_viewer(&mut record, can_db);
         output(json!({
             "dashboard": record,
@@ -3020,7 +3015,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Create or update a dashboard definition. Requires dashboards:write (and credentials:read for database panels). Group by an expression with definition version 3, for example hour of day: {\"kind\":\"expression\",\"expression\":\"{{ $json.created_at.formatDate(\\\"%H\\\") }}\",\"columns\":{\"created_at\":\"COLUMN_ID\"},\"label\":\"Hour of day\"}. columns maps each $json name to an Internal Table column ID or a database column name. Combine conditions with && || !.",
+        description = "Create or update a dashboard definition. Requires dashboards:write (and credentials:read for database panels). For static Markdown use version 4, e.g. {\"version\":4,\"panels\":[{\"id\":\"a1ef8da7-7454-484d-b3ec-eabaef77370e\",\"kind\":\"rich_text\",\"title\":\"Orders\",\"width\":12,\"height\":\"small\",\"text\":\"Only **paid orders** count.\"}]}. Use unique panel UUIDs. Text is visible to all dashboard readers (nonblank, up to 32768 UTF-8 bytes); omit secrets and data fields. Group by an expression with definition version 3 or later, for example hour of day: {\"kind\":\"expression\",\"expression\":\"{{ $json.created_at.formatDate(\\\"%H\\\") }}\",\"columns\":{\"created_at\":\"COLUMN_ID\"},\"label\":\"Hour of day\"}. columns maps each $json name to an Internal Table column ID or a database column name. Combine conditions with && || !.",
         annotations(read_only_hint = false, open_world_hint = false)
     )]
     async fn save_dashboard(
@@ -3074,7 +3069,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Query one saved dashboard panel. Viewers can choose only the range, page and bypass_cache; they cannot modify the stored query.",
+        description = "Query one saved data panel. Read Rich Text directly with get_dashboard. Viewers can choose only the range, page and bypass_cache; they cannot modify the stored query.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn query_dashboard_panel(
@@ -3110,7 +3105,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Preview an unsaved dashboard panel definition. Requires dashboards:write (and credentials:read for database panels). Dimensions accept a column, a time_bucket or an expression, see save_dashboard. Use %u for day of week (1 is Monday) and %m for month of year.",
+        description = "Preview an unsaved data panel. Rich Text has no query. Requires dashboards:write (and credentials:read for database panels). Dimensions accept a column, a time_bucket or an expression, see save_dashboard. Use %u for day of week (1 is Monday) and %m for month of year.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn preview_dashboard_panel(
@@ -3123,7 +3118,7 @@ impl Mcp {
             .extensions
             .get::<wormation_auth::Principal>()
             .ok_or_else(|| ErrorData::invalid_request("authentication required", None))?;
-        let panel: wormation_dashboards::Panel = serde_json::from_value(input.panel)
+        let panel: wormation_dashboards::DashboardPanel = serde_json::from_value(input.panel)
             .map_err(|e| ErrorData::invalid_params(format!("invalid panel: {e}"), None))?;
         let range: Option<wormation_dashboards::TimeRange> = input
             .range

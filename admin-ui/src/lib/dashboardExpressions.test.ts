@@ -3,7 +3,7 @@ import { expect, test } from 'vitest'
 import {
   datePartExpression, definitionVersion, expressionColumns, mapExpressionColumns, refreshExpressionNames,
 } from './dashboardExpressions'
-import { emptyDefinition, formatExactValue, panelStarter, type Dimension } from './dashboards'
+import { emptyDefinition, formatExactValue, panelStarter, richTextPanel, type Dimension } from './dashboards'
 
 const columns = [{ id: 'a', name: 'Placed', kind: 'timestamp' }, { id: 'b', name: 'Order "total"', kind: 'int' }]
 
@@ -36,6 +36,8 @@ test('raises the definition version only for features that need it', () => {
   bar.query.dimensions = [{ column: '', kind: 'expression', expression: '{{ $json.a }}' }]
   expect(definitionVersion({ ...emptyDefinition(), panels: [bar] })).toBe(3)
   expect(definitionVersion({ ...emptyDefinition(), version: 3 })).toBe(3)
+  expect(definitionVersion({ ...emptyDefinition(), panels: [bar, richTextPanel()] })).toBe(4)
+  expect(definitionVersion({ ...emptyDefinition(), version: 4, panels: [bar] })).toBe(4)
 })
 
 test('names empty expression groups in tables', () => {

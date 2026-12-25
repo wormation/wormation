@@ -8,7 +8,6 @@ export const NOTE_MIN_HEIGHT = 88
 export const NOTE_MAX_HEIGHT = 1200
 export const NOTE_DEFAULT_WIDTH = 200
 export const NOTE_INITIAL_WIDTH = 260
-export const NOTE_MAX_BYTES = 32768
 
 export const NOTE_COLORS = [
   { name: 'amber', hex: '#FBBF24' }, { name: 'blue', hex: '#60A5FA' },

@@ -1,7 +1,7 @@
 use tonic::{Request, Response, Status};
 use wormation_app::dashboards::{self, DashboardAppError, PanelPermissions, PanelQueryOutcome};
 use wormation_auth::{Role, Scope};
-use wormation_dashboards::{DashboardDefinition, Panel, TimeRange};
+use wormation_dashboards::{DashboardDefinition, DashboardPanel, TimeRange};
 
 use super::{parse_id, pb};
 use crate::{AppState, auth};
@@ -126,12 +126,7 @@ impl pb::dashboard_service_server::DashboardService for DashboardApi {
             .await
             .map_err(map_err)?;
         let can_db = caller.role >= Role::Operator && caller.allows(Scope::RunsRead);
-        let has_db = record
-            .definition
-            .0
-            .panels
-            .iter()
-            .any(|p| p.source.is_database());
+        let has_db = record.definition.0.has_database_panels();
         let redacted = has_db && !can_db;
         dashboards::redact_for_viewer(&mut record, can_db);
         Ok(Response::new(pb::GetDashboardResponse {
@@ -258,7 +253,7 @@ impl pb::dashboard_service_server::DashboardService for DashboardApi {
     ) -> Result<Response<pb::PreviewPanelResponse>, Status> {
         let caller = auth::principal(&req)?;
         let input = req.get_ref();
-        let panel: Panel = serde_json::from_str(&input.panel_json)
+        let panel: DashboardPanel = serde_json::from_str(&input.panel_json)
             .map_err(|e| Status::invalid_argument(format!("invalid panel definition: {e}")))?;
         let range = parse_range(&input.range_json)?;
         let outcome = dashboards::preview_panel(

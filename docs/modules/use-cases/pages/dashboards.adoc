@@ -1,8 +1,20 @@
 = Dashboards
 
 Build dashboards from Internal Tables and connected databases without writing SQL.
-All twelve panel types can share a half-open `[start, end)` time filter in the dashboard URL.
+All twelve data panel types can share a half-open `[start, end)` time filter in the dashboard URL.
 Use Bar, Line, Area or Pie to explore a distribution or trend, and Table for rows or grouped summaries.
+
+== Explain a metric with Rich Text
+
+Choose *Rich Text* on an empty dashboard or select *Edit → Add panel → Rich Text*.
+Give the panel a title. Use the toolbar or switch to *Markdown* to add headings, lists, emphasis, code and links.
+Check the preview, choose *Apply*, move or resize the panel and *Save* the dashboard.
+Readers can expand long instructions. Anyone who can read the dashboard can see the text, even if they cannot read a nearby chart. Leave out secrets.
+
+Rich Text needs no table, credential or worker. It stays visible when data fails to load or the time range changes.
+Use nonblank Markdown up to 32,768 UTF-8 bytes. HTTP, HTTPS and mailto links are allowed.
+HTML and expressions stay literal, images display their alternative text and checkboxes are read-only.
+Each text panel counts toward the 24-panel limit and has no data export.
 
 == Choose a chart
 
@@ -149,6 +161,23 @@ The Management MCP server exposes:
 
 Existing OAuth connections do not automatically receive new tools.
 
+To add context with `save_dashboard`, use version 4 and include a panel like this in `definition.panels`:
+
+[source,json]
+----
+{
+  "id": "a1ef8da7-7454-484d-b3ec-eabaef77370e",
+  "kind": "rich_text",
+  "title": "How to read these numbers",
+  "width": 12,
+  "height": "small",
+  "text": "Only **paid orders** count. Today's total can lag by 15 minutes.\n\n[Open the runbook](https://example.org/orders)"
+}
+----
+
+Use a unique UUID for each panel. Omit `source`, `chart`, `query` and `display` on Rich Text.
+Read its Markdown directly from `get_dashboard`. Query and preview tools only accept data panels.
+
 For example, pass these arguments to `query_dashboard_panel`, substituting the saved IDs:
 
 [source,json]
@@ -183,9 +212,10 @@ To group by hour of day in `save_dashboard` or `preview_dashboard_panel`, use de
 == Upgrade and rollback
 
 Upgrade all workers and servers before enabling new dashboard writes through the Admin UI or MCP.
-Existing definitions stay at version 1 until the first save with `stat`, `area`, `gauge`, `funnel`, `tree`, `treemap`, `parallel` or `radar`.
-Use version 2 for those kinds in `save_dashboard` and preserve that version on later saves.
-Saving an expression uses version 3, which older servers and workers reject.
+Preserve the stored version on later saves, even if you remove a panel.
+Use at least version 2 for `stat`, `area`, `gauge`, `funnel`, `tree`, `treemap`, `parallel` or `radar`.
+Saving an expression requires at least version 3.
+Saving Rich Text requires version 4. Upgrade all servers before writing version 4 and reload older Admin UI clients.
 Replace expression groups and the negated filters before a rollback.
 Older results without bucket boundaries remain readable; refresh to enable selection.
 Before rolling back to older binaries, restore compatible version 1 definitions from a pre-upgrade backup.

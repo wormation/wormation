@@ -85,7 +85,10 @@ export function starterExpression(column?: NamedColumn): string {
 
 /** The lowest definition version that supports every panel, never below the current one. */
 export function definitionVersion({ version, panels }: DashboardDefinition): number {
-  if (panels.some((p) => p.query.dimensions.some((d) => d.kind === 'expression'))) return Math.max(3, version)
-  if (panels.some((p) => !['bar', 'line', 'pie', 'table'].includes(p.chart.kind))) return Math.max(2, version)
+  for (const panel of panels) {
+    if (panel.kind === 'rich_text') return Math.max(4, version)
+    if (panel.query.dimensions.some((d) => d.kind === 'expression')) version = Math.max(3, version)
+    if (!['bar', 'line', 'pie', 'table'].includes(panel.chart.kind)) version = Math.max(2, version)
+  }
   return version
 }

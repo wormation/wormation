@@ -1,8 +1,8 @@
 use chrono::Utc;
 use sha2::{Digest, Sha256};
 use wormation_dashboards::{
-    DashboardDefinition, Panel, PanelErrorKind, PanelSource, QueryResult, ResolvedRange, TimeRange,
-    parse_timezone, resolve_range, validate_panel,
+    DashboardDefinition, DashboardPanel, Panel, PanelErrorKind, PanelSource, QueryResult,
+    ResolvedRange, TimeRange, parse_timezone, resolve_range, validate_panel,
 };
 use wormation_db::{
     PgPool, Uuid,
@@ -80,7 +80,9 @@ pub fn redact_for_viewer(record: &mut Record, can_read_database: bool) {
         return;
     }
     for panel in &mut record.definition.0.panels {
-        if let PanelSource::Database { .. } = panel.source {
+        if let DashboardPanel::Data(panel) = panel
+            && panel.source.is_database()
+        {
             panel.source = PanelSource::Database {
                 credential_id: Uuid::nil(),
                 schema: String::new(),
@@ -104,7 +106,7 @@ pub async fn save(
     definition: &DashboardDefinition,
     can_read_credentials: bool,
 ) -> Result<Record, DashboardAppError> {
-    if definition.panels.iter().any(|p| p.source.is_database()) && !can_read_credentials {
+    if definition.has_database_panels() && !can_read_credentials {
         return Err(DashboardAppError::Permission(
             "credentials:read is required to create or change database panels".into(),
         ));
@@ -155,14 +157,7 @@ pub async fn duplicate(
     can_read_credentials: bool,
 ) -> Result<Record, DashboardAppError> {
     let source = get(pool, tenant, source_id).await?;
-    if source
-        .definition
-        .0
-        .panels
-        .iter()
-        .any(|p| p.source.is_database())
-        && !can_read_credentials
-    {
+    if source.definition.0.has_database_panels() && !can_read_credentials {
         return Err(DashboardAppError::Permission(
             "credentials:read is required to duplicate a dashboard with database panels".into(),
         ));
@@ -236,6 +231,12 @@ fn cache_key(
     hex::encode(hasher.finalize())
 }
 
+fn queryable(panel: &DashboardPanel) -> Result<&Panel, DashboardAppError> {
+    panel
+        .data()
+        .ok_or_else(|| DashboardAppError::Invalid("Rich Text panels have no data query.".into()))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn query_saved_panel(
     pool: &PgPool,
@@ -262,12 +263,12 @@ pub async fn query_saved_panel(
         .0
         .panels
         .iter()
-        .find(|p| p.id == panel_id)
-        .cloned()
+        .find(|p| p.layout().id == panel_id)
     else {
         return Err(DashboardAppError::NotFound("panel not found"));
     };
 
+    let panel = queryable(panel)?;
     let effective_range = range.unwrap_or(&record.definition.0.default_range);
     let (tz_name, resolved) = resolve_panel_range(
         pool,
@@ -283,7 +284,7 @@ pub async fn query_saved_panel(
         tenant,
         Some(dashboard_id),
         record.revision,
-        &panel,
+        panel,
         resolved.as_ref(),
         &tz_name,
         page,
@@ -298,12 +299,13 @@ pub async fn preview_panel(
     pool: &PgPool,
     tenant: Uuid,
     dashboard_tz: Option<&str>,
-    panel: &Panel,
+    panel: &DashboardPanel,
     range: Option<&TimeRange>,
     page: usize,
     bypass_cache: bool,
     perms: &PanelPermissions,
 ) -> Result<PanelQueryOutcome, DashboardAppError> {
+    let panel = queryable(panel)?;
     if panel.source.is_database() && !perms.database_preview {
         return Err(DashboardAppError::Permission(
             "dashboards:write and credentials:read are required to preview database panels".into(),
@@ -408,7 +410,7 @@ async fn execute_panel(
                 Enqueue {
                     tenant_id: tenant,
                     dashboard_id,
-                    panel_id: panel.id,
+                    panel_id: panel.layout.id,
                     panel_revision,
                     credential_id: *credential_id,
                     credential_version: meta.updated_at,

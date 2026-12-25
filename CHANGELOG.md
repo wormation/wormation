@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Dashboard editors can add **Rich Text** panels with instructions, metric
+  definitions and links. Text stays visible during refreshes and needs no
+  data source. Upgrade all servers before saving version 4 dashboards.
 - **Plugin catalog** under **Settings → Plugins** lists plugins that the Wormation team
   tested, with a quality level from Bronze to Platinum, the result of every
   quality check and screenshots. **Install** downloads the tested release,
