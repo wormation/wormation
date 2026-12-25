@@ -17,6 +17,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   the settings and credential keys, checks that all services run and keeps
   settings and data when you run it again. It installs v0.64.0 or later.
 - Each release includes a SHA-256 checksum for `compose.production.yml`.
+- The documentation has a reference page for all environment variables.
+  **Admin settings → Installation → Deployment environment** now lists all of
+  them too, including those for backups, network policy and plugin sources.
 
 ## [0.63.0] - 2026-12-25
 

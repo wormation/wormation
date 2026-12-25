@@ -14,7 +14,8 @@ enum Exposure {
 
 use Exposure::{Endpoint, HostPort, Plain, Secret};
 
-// Keep this catalog in sync with the runtime options. Every entry explicitly
+// Keep this catalog in sync with the runtime options and the docs page
+// setup/environment-variables.adoc (both are tested). Every entry explicitly
 // declares how its value may be exposed; never enumerate the process environment.
 const VARIABLES: &[(&str, &[(&str, Exposure)])] = &[
     (
@@ -37,10 +38,12 @@ const VARIABLES: &[(&str, &[(&str, Exposure)])] = &[
             ("WORMATION_KAFKA_PARTITION_STRATEGY", Plain),
             ("RUST_LOG", Plain),
             ("WORMATION_CODE_COMPONENT", Plain),
+            ("WORMATION_DISCORD_APPLICATION_ID", Plain),
             ("WORMATION_ENABLE_SHELL_NODE", Plain),
             ("WORMATION_ENABLE_VECTOR_STORE", Plain),
             ("WORMATION_PLUGIN_CACHE_CONFIG", Plain),
             ("WORMATION_PLUGIN_DIR", Plain),
+            ("WORMATION_PLUGIN_DISCOVERY", Plain),
             ("WORMATION_PLUGIN_HTTP_ALLOW", Plain),
             ("WORMATION_PLUGIN_MAX_MEMORY_MB", Plain),
             ("WORMATION_PLUGIN_MAX_OUTPUT_MB", Plain),
@@ -52,10 +55,17 @@ const VARIABLES: &[(&str, &[(&str, Exposure)])] = &[
         "Server",
         &[
             ("WORMATION_ALLOW_FIRST_ADMIN_SETUP", Plain),
+            ("WORMATION_BACKUP_DIR", Plain),
+            ("WORMATION_BACKUP_KEY_FILE", Plain),
             ("WORMATION_BOOTSTRAP_ADMIN_EMAIL", Plain),
             ("WORMATION_BOOTSTRAP_ADMIN_PASSWORD", Secret),
+            ("WORMATION_CALLBACK_APPS_FILE", Plain),
             ("WORMATION_CREDENTIALS_PUBLIC_KEY", Plain),
             ("WORMATION_DB_MAX_CONNECTIONS", Plain),
+            ("WORMATION_DISCORD_INTERACTION_PUBLIC_KEY", Plain),
+            ("WORMATION_EDITOR_TRACE_DETAIL", Plain),
+            ("WORMATION_GITHUB_BROWSE", Plain),
+            ("WORMATION_GITHUB_WEBHOOK_SECRETS_FILE", Plain),
             ("WORMATION_LISTEN", Plain),
             ("WORMATION_QUEUE_OUTBOX_POLL_MS", Plain),
             ("WORMATION_QUEUE_OUTBOX_BATCH_SIZE", Plain),
@@ -65,9 +75,15 @@ const VARIABLES: &[(&str, &[(&str, Exposure)])] = &[
             ("WORMATION_OIDC_GROUP_CLAIM", Plain),
             ("WORMATION_OIDC_GROUP_ROLES", Plain),
             ("WORMATION_OIDC_ISSUER", Endpoint),
+            ("WORMATION_OIDC_KEY_FILE", Plain),
             ("WORMATION_OIDC_LABEL", Plain),
+            ("WORMATION_OIDC_PRIVATE_ORIGINS", Plain),
             ("WORMATION_OIDC_SCOPES", Plain),
             ("WORMATION_OIDC_TENANT", Plain),
+            ("WORMATION_OIDC_TOKEN_ENDPOINT", Endpoint),
+            ("WORMATION_PLUGIN_DEV_BROWSE_ROOTS", Plain),
+            ("WORMATION_PLUGIN_DEV_LINKS", Plain),
+            ("WORMATION_PLUGIN_DEV_POLL_MS", Plain),
             ("WORMATION_PLUGIN_SIGNING_KEY", Plain), // Trusted Ed25519 public key.
             ("WORMATION_PUBLIC_BASE_URL", Endpoint),
             ("WORMATION_UPDATE_CHECK_URL", Endpoint),
@@ -75,6 +91,7 @@ const VARIABLES: &[(&str, &[(&str, Exposure)])] = &[
             ("WORMATION_UPDATE_CHECK_ENABLED", Plain),
             ("WORMATION_UPDATE_CHECK_INTERVAL_SECS", Plain),
             ("WORMATION_PUBLISH_ADMIN_ONLY", Plain),
+            ("WORMATION_STRAVA_APPS_FILE", Plain),
             ("WORMATION_TRUSTED_PROXIES", Plain),
             ("WORMATION_WEBHOOK_MAX_BODY_BYTES", Plain),
         ],
@@ -84,12 +101,19 @@ const VARIABLES: &[(&str, &[(&str, Exposure)])] = &[
         &[
             ("WORMATION_CREDENTIALS_PRIVATE_KEY", Secret),
             ("WORMATION_CREDENTIALS_PRIVATE_KEY_FILE", Plain),
+            ("WORMATION_ENABLE_ORACLE_PREVIEW", Plain),
             ("WORMATION_EVENT_FILE_ROOT", Plain),
+            ("WORMATION_EXTERNAL_SECRETS_FILE", Plain),
             ("WORMATION_GIT_CA_FILE", Plain),
             ("WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS", Plain),
             ("WORMATION_HTTP_DENY_PRIVATE_NETWORKS", Plain),
             ("WORMATION_MAX_NODE_OUTPUT_BYTES", Plain),
             ("WORMATION_MAX_RUN_ATTEMPTS", Plain),
+            ("WORMATION_NETWORK_POLICY", Plain),
+            ("WORMATION_PLUGIN_GIT_ORIGINS", Plain),
+            ("WORMATION_PLUGIN_ITEM_SPANS", Plain),
+            ("WORMATION_SECRET_MANAGER_PRIVATE_ORIGINS", Plain),
+            ("WORMATION_TRACE_ORIGINS", Plain),
             ("WORMATION_WORKER_CONCURRENCY", Plain),
             ("WORMATION_WORKER_PARALLEL_NODE_SLOTS", Plain),
             ("WORMATION_WORKER_EVENT_STREAMS", Plain),
@@ -137,6 +161,7 @@ const VARIABLES: &[(&str, &[(&str, Exposure)])] = &[
             ("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", Plain),
             ("OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", Plain),
             ("OTEL_RESOURCE_ATTRIBUTES", Secret),
+            ("OTEL_SDK_DISABLED", Plain),
             ("OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT", Plain),
             ("OTEL_SPAN_EVENT_COUNT_LIMIT", Plain),
             ("OTEL_SPAN_LINK_COUNT_LIMIT", Plain),
@@ -151,6 +176,7 @@ const VARIABLES: &[(&str, &[(&str, Exposure)])] = &[
             ("WORMATION_MCP_URL", Endpoint),
         ],
     ),
+    ("wormationctl", &[("WORMATION_URL", Endpoint)]),
     (
         "User management CLI",
         &[("WORMATION_USER_PASSWORD", Secret)],
@@ -165,7 +191,16 @@ const VARIABLES: &[(&str, &[(&str, Exposure)])] = &[
     ),
     (
         "Docker Compose",
-        &[("WORMATION_PLUGIN_HOST_DIRECTORY", Plain)],
+        &[
+            ("POSTGRES_DB", Plain),
+            ("POSTGRES_PASSWORD", Secret),
+            ("POSTGRES_USER", Plain),
+            ("WORMATION_HTTP_BIND", Plain),
+            ("WORMATION_HTTP_PORT", Plain),
+            ("WORMATION_OIDC_KEY_DIRECTORY", Plain),
+            ("WORMATION_PLUGIN_HOST_DIRECTORY", Plain),
+            ("WORMATION_POSTGRES_PORT", Plain),
+        ],
     ),
 ];
 
@@ -220,7 +255,88 @@ impl Exposure {
 
 #[cfg(test)]
 mod tests {
+    use std::{collections::BTreeSet, fs, path::Path};
+
     use super::*;
+
+    const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
+    fn is_name(text: &str) -> bool {
+        text.starts_with(|c: char| c.is_ascii_uppercase())
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+    }
+
+    fn catalog() -> BTreeSet<String> {
+        VARIABLES
+            .iter()
+            .flat_map(|(_, entries)| entries.iter().map(|(name, _)| (*name).to_owned()))
+            .collect()
+    }
+
+    /// Collects quoted `WORMATION_*` names, however the code reads them.
+    fn scan(path: &Path, names: &mut BTreeSet<String>) {
+        if path.is_dir() {
+            // Test modules use their own variables.
+            if path.file_name().is_some_and(|name| name == "tests") {
+                return;
+            }
+            for entry in fs::read_dir(path).unwrap() {
+                scan(&entry.unwrap().path(), names);
+            }
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            let source = fs::read_to_string(path).unwrap();
+            names.extend(
+                source
+                    .split('"')
+                    .filter(|text| text.starts_with("WORMATION_") && is_name(text))
+                    .map(str::to_owned),
+            );
+        }
+    }
+
+    #[test]
+    fn lists_every_variable_read_by_the_crates() {
+        const TEST_ONLY: &[&str] = &["WORMATION_PICKER_", "WORMATION_PILOT_", "WORMATION_TEST_"];
+        let mut names = BTreeSet::new();
+        for entry in fs::read_dir(Path::new(ROOT).join("crates")).unwrap() {
+            let source = entry.unwrap().path().join("src");
+            if source.is_dir() {
+                scan(&source, &mut names);
+            }
+        }
+        assert!(names.contains("WORMATION_TRUSTED_PROXIES"));
+        // Skip prefixes and the test components named *_WASM.
+        names.retain(|name| {
+            !name.ends_with('_')
+                && !name.ends_with("_WASM")
+                && !TEST_ONLY.iter().any(|prefix| name.starts_with(prefix))
+        });
+        // Set by the build script, not read at runtime.
+        names.remove("WORMATION_COMPILED_COMMIT");
+        let missing: Vec<_> = names.difference(&catalog()).cloned().collect();
+        assert!(missing.is_empty(), "add to VARIABLES: {missing:?}");
+    }
+
+    #[test]
+    fn documents_every_listed_variable() {
+        let page = Path::new(ROOT).join("docs/modules/setup/pages/environment-variables.adoc");
+        let page = fs::read_to_string(page).unwrap();
+        let documented: BTreeSet<_> = page
+            .split('`')
+            .filter(|text| is_name(text))
+            .map(str::to_owned)
+            .collect();
+        let catalog = catalog();
+        let missing: Vec<_> = catalog.difference(&documented).collect();
+        assert!(
+            missing.is_empty(),
+            "add to environment-variables.adoc: {missing:?}"
+        );
+        let unlisted: Vec<_> = documented.difference(&catalog).collect();
+        assert!(unlisted.is_empty(), "add to VARIABLES: {unlisted:?}");
+    }
 
     #[test]
     fn lists_known_settings_and_masks_secrets_before_serialization() {
