@@ -6,6 +6,38 @@ Clippy, protobuf, ESLint, icons and Vue types. CI also checks browser flows
 (`just test-e2e`), licenses and secrets. Keep `.github/workflows/ci.yml`
 and the local recipes in sync.
 
+== Test the coding agents
+
+OpenCode, Mistral Vibe, Antigravity CLI and Claude Code are supported MCP
+clients. `just test-db` checks that every tool and resource stays within the
+result limit. Before a release, also test the installed clients. You need
+`wasm-tools` and the clients on your `PATH`:
+
+[source,shell]
+----
+E2E_MCP_AGENTS=opencode,vibe,claude just test-e2e mcp-agents.spec.ts
+----
+
+These three run in temporary profiles against a scripted local model, so no
+tokens are spent. The test fails if a client cuts a result, hides an error or
+cannot find the authoring tools.
+
+The following checks are optional and not required for a release. They use real
+models from your signed-in accounts and can cost money:
+
+[source,shell]
+----
+E2E_MCP_AGENTS=agy just test-e2e mcp-agents.spec.ts
+E2E_MCP_AGENTS=opencode,vibe,claude,agy E2E_MCP_TASKS=5 just test-e2e mcp-agents.spec.ts
+----
+
+`E2E_MCP_TASKS` sets how often each client repeats each of the four authoring
+tasks. At least 80% must pass, and no run may claim success for a wrong draft.
+Select models with `E2E_MCP_MODEL_OPENCODE`, `E2E_MCP_MODEL_VIBE`,
+`E2E_MCP_MODEL_CLAUDE` and `E2E_MCP_MODEL_AGY`.
+Results are saved in `target/mcp-agents`. Update the versions in
+xref:ai:ai-agents.adoc[Use Wormation from AI agents] after a successful run.
+
 == Add a built-in node
 
 . Implement `Node` under `crates/nodes/src/builtin`. Describe the editor fields,

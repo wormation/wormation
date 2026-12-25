@@ -8,8 +8,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use wormation_app::{
     credential_inventory, database_catalog, environments, flow_directory, flow_health, flows,
-    internal_tables, mcp_workflows, node_updates, packages, plugin_upgrade, run_trace, runs,
-    search, trigger_samples, webhook_endpoints,
+    internal_tables, mcp_workflows, node_diagnostics, node_updates, packages, plugin_upgrade,
+    run_trace, runs, search, trigger_samples, webhook_endpoints,
 };
 use wormation_auth::Scope;
 use wormation_db::{
@@ -18,9 +18,8 @@ use wormation_db::{
 };
 use wormation_engine::FlowDefinition;
 
-use crate::{Mcp, app_error, tenant};
+use crate::{Mcp, app_error, budget, tenant};
 
-pub(crate) const RESPONSE_LIMIT: usize = 64 * 1024;
 type Tool = Result<CallToolResult, ErrorData>;
 
 #[derive(Deserialize, JsonSchema)]
@@ -29,6 +28,21 @@ struct TenantSearch {
     query: String,
     /// Omit to search all resource kinds that the token can read.
     kind: Option<search::Kind>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct IconSearch {
+    /// Part of an icon name, for example truck.
+    search: Option<String>,
+}
+
+fn icon_choices(input: IconSearch) -> Value {
+    let search = input.search.unwrap_or_default().trim().to_lowercase();
+    let mut choices = json!(resource_icons::choices());
+    if let Some(choices) = choices.as_array_mut() {
+        choices.retain(|id| id.as_str().is_some_and(|id| id.contains(&search)));
+    }
+    json!({ "icon_choices": choices })
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -111,20 +125,11 @@ fn table_error(error: table_store::Error) -> ErrorData {
 }
 
 fn table_row_output(row: wormation_app::internal_tables::Row) -> Tool {
-    let response = json!(&row);
-    if response.to_string().len() > RESPONSE_LIMIT {
-        return output(json!(row.data));
-    }
-    output(response)
+    output(json!(&row))
 }
 
+/// The dispatcher applies the response budget to every result (`budget`).
 fn output(value: Value) -> Tool {
-    if value.to_string().len() > RESPONSE_LIMIT {
-        return Err(ErrorData::invalid_params(
-            "response exceeds 64 KiB; request a smaller page",
-            None,
-        ));
-    }
     Ok(CallToolResult::structured(value))
 }
 
@@ -147,17 +152,6 @@ fn example_configs_match_builtin_nodes() {
     }
 }
 
-#[test]
-fn large_catalogue_has_a_continuation() {
-    let entries = (0..3).map(|_| json!({"name":"x".repeat(30000)}));
-    let page = node_page(entries, 0, 3)
-        .unwrap()
-        .structured_content
-        .unwrap();
-    assert_eq!(page["next_offset"], 2);
-    assert!(page.to_string().len() <= RESPONSE_LIMIT);
-}
-
 // Compound editor widgets have nested values that the form field name alone
 // cannot convey. Only supply examples for known built-in shapes.
 fn config_example(kind: &str) -> Option<Value> {
@@ -172,28 +166,6 @@ fn config_example(kind: &str) -> Option<Value> {
         "core.merge" => json!({"mode":"append","inputCount":3}),
         _ => return None,
     })
-}
-
-fn node_page(entries: impl Iterator<Item = Value>, offset: usize, total: usize) -> Tool {
-    let mut page = Vec::new();
-    // Reserve room for the envelope, including two maximum-width usize values.
-    let mut remaining = RESPONSE_LIMIT - 128;
-    for entry in entries {
-        let size = entry.to_string().len() + 1;
-        if size > remaining {
-            if page.is_empty() {
-                return Err(ErrorData::invalid_params(
-                    "node entry exceeds 64 KiB; narrow the search or skip this offset",
-                    None,
-                ));
-            }
-            break;
-        }
-        remaining -= size;
-        page.push(entry);
-    }
-    let end = offset + page.len();
-    output(json!({"node_types":page,"total":total,"next_offset":(end < total).then_some(end)}))
 }
 
 pub(crate) fn id(value: &str) -> Result<Uuid, ErrorData> {
@@ -258,8 +230,8 @@ async fn grpc_config(
     .await
     .map_err(|_| ErrorData::internal_error("could not read the service definition", None))?
     .map_err(|error| ErrorData::invalid_params(error, None))?;
-    // Leaves room for the message template and the envelope.
-    if selected.descriptor.len() > RESPONSE_LIMIT / 2 {
+    // An agent has to copy the whole schema into the node config.
+    if selected.descriptor.len() > 32 * 1024 {
         return Err(ErrorData::invalid_params(
             "this service definition is too large to pass through MCP; choose the method in the flow editor",
             None,
@@ -300,18 +272,18 @@ fn sample_output(
     input_offset: Option<usize>,
 ) -> Tool {
     let mut result = json!({"sample": sample, "webhook_path": webhook_path});
-    if input_offset.is_some() || result.to_string().len() > RESPONSE_LIMIT {
+    if input_offset.is_some() || !budget::fits(&result) {
         let value = result["sample"]["input"].take();
         if !value.is_null() {
             let input = value.to_string();
             let offset = input_offset.unwrap_or_default();
-            if !input.is_char_boundary(offset) {
+            if offset > input.len() || !input.is_char_boundary(offset) {
                 return Err(ErrorData::invalid_params(
                     "invalid sample input offset",
                     None,
                 ));
             }
-            let end = input.floor_char_boundary(offset.saturating_add(8 * 1024).min(input.len()));
+            let end = budget::chunk_end(&input, offset);
             result["input_chunk"] = json!(&input[offset..end]);
             result["next_input_offset"] = json!((end < input.len()).then_some(end));
         }
@@ -636,6 +608,8 @@ struct MoveTable {
 struct TableRowsQuery {
     table_id: String,
     query: Option<table_store::RowQuery>,
+    /// next_cursor of the previous page. Repeat the same query with it.
+    cursor: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1053,21 +1027,9 @@ struct DocumentPreview {
 
 impl DocumentPreview {
     async fn run(self) -> Tool {
-        let mut value = wormation_app::document_preview::preview(self.config, self.text)
+        let value = wormation_app::document_preview::preview(self.config, self.text)
             .await
             .map_err(|error| ErrorData::invalid_params(error, None))?;
-        // MCP's total response budget includes both panes and JSON escaping.
-        while value.to_string().len() > RESPONSE_LIMIT {
-            let pane = ["data", "output"]
-                .into_iter()
-                .max_by_key(|key| value[*key]["text"].as_str().map_or(0, str::len))
-                .unwrap();
-            let Some(text) = value[pane]["text"].as_str().filter(|s| !s.is_empty()) else {
-                break;
-            };
-            value[pane] =
-                json!({"text": &text[..text.floor_char_boundary(text.len()/2)], "truncated":true});
-        }
         output(value)
     }
 }
@@ -1140,7 +1102,7 @@ struct NodeSearch {
     query: Option<String>,
     /// Continue with next_offset from the previous response.
     offset: Option<usize>,
-    /// Maximum entries. By default return as many as fit in 64 KiB.
+    /// Maximum entries. A page holds as many as fit in 8 KiB.
     limit: Option<usize>,
 }
 
@@ -1318,7 +1280,7 @@ struct ListExecutions {
     filters: ExecutionFilters,
     /// Pass next_cursor from a previous page with the same filters and time window.
     cursor: Option<String>,
-    /// Defaults to 20, maximum 100. Request fewer rows if the read exceeds 64 KiB.
+    /// Defaults to 20, maximum 100.
     limit: Option<u32>,
 }
 
@@ -1818,7 +1780,7 @@ impl Mcp {
         if !artifact.is_char_boundary(offset) {
             return Err(ErrorData::invalid_params("invalid artifact offset", None));
         }
-        let end = artifact.floor_char_boundary(offset.saturating_add(8 * 1024).min(artifact.len()));
+        let end = budget::chunk_end(&artifact, offset);
         output(
             json!({ "chunk": &artifact[offset..end], "next_offset": (end < artifact.len()).then_some(end) }),
         )
@@ -2539,10 +2501,11 @@ impl Mcp {
         let config = config_example("core.set").expect("Edit Fields example");
         output(json!({
             "steps":[
+                "Results are at most 8 KiB. If a result has complete=false, follow its next_step until everything you need has arrived.",
                 "Search list_node_types with query. Follow next_offset until null. For new nodes use insertion_default entries and copy type exactly, including plugin versions.",
                 "Call describe_node_type with type and behavior_version. For existing nodes use the saved behaviorVersion (omit for legacy nodes). Read configSchema.fields: use name as the config key, not the label. Respect field visibility and option values. Use credential IDs, never secrets.",
                 "Describe again with config to resolve inputs and outputs. Nodes exchange lists of JSON objects. Use {{ $json.name }} for an incoming field where expressions are supported.",
-                "Validate a complete definition with nodes and edges. Node IDs must be unique. For branches use connect with exact from_port and to_port; omitted ports mean main. Check warnings for disconnected nodes.",
+                "Validate a complete definition with nodes and edges. Node IDs must be unique. For branches use connect with exact from_port and to_port; omitted ports mean main. Fix every warning: each names a disconnected node, a required field without a value or an unknown plugin field.",
                 "Use core.linkOut and core.linkIn to replace a long connection within one flow. Add and connect both ends in the same call, as in link_pair. Connect core.linkOut main only to core.linkIn main, and core.linkIn only from core.linkOut. Each needs at least one peer and can have several. To rewire, send disconnect and connect together.",
                 "create_flow starts with a manual trigger named start. Send operations, not a definition. after connects main to main. Creation saves an inactive draft.",
                 "For edits read all get_flow pages. Replace the example id and expected_draft_version with flow.id and flow.draft_version. set_config paths are arrays of keys or index strings. Use set_node_name for a node's label and set_node_id for the ID used by connections and expressions; later operations use the new ID. On conflict reload before retrying. Verify with get_flow. Publishing and running require separate approval."
@@ -2633,7 +2596,20 @@ impl Mcp {
                 _ => json!([]),
             },
         }));
-        node_page(entries, offset, total)
+        let entries = budget::page(entries.map(|mut entry| {
+            if let Some(fields) = entry.as_object_mut() {
+                let optional = ["development", "replacement", "trigger_input", "presets"];
+                fields.retain(|key, value| {
+                    !optional.contains(&key.as_str())
+                        || !(value.is_null() || *value == false || *value == json!([]))
+                });
+            }
+            entry
+        }));
+        let end = offset + entries.len();
+        output(
+            json!({"node_types":entries,"total":total,"next_offset":(end < total).then_some(end)}),
+        )
     }
 
     #[tool(
@@ -2686,12 +2662,16 @@ impl Mcp {
     }
 
     #[tool(
-        description = "List all Lucide and emoji IDs available for Internal Table icons.",
+        description = "List Lucide and emoji IDs for Internal Table icons. Search first, for example truck; the full list has several parts.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
-    async fn list_table_icon_choices(&self, Extension(parts): Extension<Parts>) -> Tool {
+    async fn list_table_icon_choices(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<IconSearch>,
+    ) -> Tool {
         tenant(&parts, Scope::TablesRead)?;
-        output(json!({"icon_choices": resource_icons::choices()}))
+        output(icon_choices(input))
     }
 
     #[tool(
@@ -2814,7 +2794,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Page internal table rows in append order, or by query.sort with up to three {column, direction} levels, direction ascending or descending. Empty cells sort last. JSON, tags, multi_select, color and link columns cannot be sorted. Use query.filters as an AND list or as nested groups with combinator (and/or) and children. Filter operands are literal. For tags and multi_select use contains_any, contains_all or contains_none with a nonempty string array. not_equal, not_contains, not_starts_with and not_ends_with also match empty cells. Continue with next_cursor and the same filters and sort; SQL empty values are omitted.",
+        description = "Page internal table rows in append order, or by query.sort with up to three {column, direction} levels, direction ascending or descending. Empty cells sort last. JSON, tags, multi_select, color and link columns cannot be sorted. Use query.filters as an AND list or as nested groups with combinator (and/or) and children. Filter operands are literal. For tags and multi_select use contains_any, contains_all or contains_none with a nonempty string array. not_equal, not_contains, not_starts_with and not_ends_with also match empty cells. Continue with cursor set to next_cursor and the same query; SQL empty values are omitted.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_internal_rows(
@@ -2823,15 +2803,23 @@ impl Mcp {
         Parameters(input): Parameters<TableRowsQuery>,
     ) -> Tool {
         let tenant = tenant(&parts, Scope::TablesRead)?;
-        let page = wormation_app::internal_tables::list(
-            &self.pool,
-            tenant,
-            id(&input.table_id)?,
-            &input.query.unwrap_or_default(),
-            RESPONSE_LIMIT - 512,
-            true,
-        )
-        .await
+        let table = id(&input.table_id)?;
+        let mut query = input.query.unwrap_or_default();
+        if input.cursor.is_some() {
+            query.cursor = input.cursor;
+        }
+        let read = async |query: &table_store::RowQuery, bytes| {
+            wormation_app::internal_tables::list(&self.pool, tenant, table, query, bytes, true)
+                .await
+        };
+        let page = match read(&query, budget::PAGE_BYTES).await {
+            // One large row fills a page of its own and is returned in parts.
+            Err(table_store::Error::Limit(_)) => {
+                query.limit = Some(1);
+                read(&query, table_store::PAGE_BYTES).await
+            }
+            page => page,
+        }
         .map_err(table_error)?;
         output(json!(page))
     }
@@ -3591,12 +3579,16 @@ impl Mcp {
     }
 
     #[tool(
-        description = "List all Lucide and emoji IDs available for flow icons.",
+        description = "List Lucide and emoji IDs for flow icons. Search first, for example truck; the full list has several parts.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
-    async fn list_flow_icon_choices(&self, Extension(parts): Extension<Parts>) -> Tool {
+    async fn list_flow_icon_choices(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<IconSearch>,
+    ) -> Tool {
         tenant(&parts, Scope::FlowsRead)?;
-        output(json!({"icon_choices": resource_icons::choices()}))
+        output(icon_choices(input))
     }
 
     #[tool(
@@ -3796,11 +3788,12 @@ impl Mcp {
         .await
         .map_err(app_error)?;
         let mut info = flow_info(&flow);
-        info["warnings"] = json!(
+        let mut warnings =
             wormation_app::internal_tables::diagnostics(&self.pool, tenant, &definition)
                 .await
-                .map_err(app_error)?
-        );
+                .map_err(app_error)?;
+        warnings.extend(node_diagnostics::config_warnings(&registry, &definition));
+        info["warnings"] = json!(warnings);
         output(info)
     }
 
@@ -3832,11 +3825,15 @@ impl Mcp {
         .await
         .map_err(app_error)?;
         let mut info = flow_info(&flow);
-        info["warnings"] = json!(
+        let mut warnings =
             wormation_app::internal_tables::diagnostics(&self.pool, tenant, &flow.definition.0)
                 .await
-                .map_err(app_error)?
-        );
+                .map_err(app_error)?;
+        warnings.extend(node_diagnostics::config_warnings(
+            &registry,
+            &flow.definition.0,
+        ));
+        info["warnings"] = json!(warnings);
         if !renames.is_empty() {
             info["renamed_nodes"] = json!(renames);
         }
@@ -4105,7 +4102,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Preview Format Parser data and optional document output without running a flow. Display JSON is capped at 64 KiB per pane.",
+        description = "Preview Format Parser data and optional document output without running a flow. Each pane shows up to 64 KiB of JSON.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn preview_document(
@@ -4118,7 +4115,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Validate a draft graph, including node types, ports, trigger configuration, and credential reference syntax, without saving it.",
+        description = "Validate a draft graph, including node types, ports, trigger configuration, and credential reference syntax, without saving it. Warnings name required fields without a value and unknown plugin fields; fix them before publishing.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn validate_flow(
@@ -4157,6 +4154,7 @@ impl Mcp {
                 .await
                 .map_err(app_error)?,
         );
+        warnings.extend(node_diagnostics::config_warnings(&registry, &definition));
         output(json!({"valid": true, "warnings": warnings}))
     }
 
@@ -5295,9 +5293,7 @@ impl Mcp {
             && (node.runtime_kind() == "wasm" || kind.starts_with("integration."))
         {
             let starter = crate::starter::build(node.as_ref(), config);
-            if output.to_string().len() + starter.to_string().len() + 16 < RESPONSE_LIMIT {
-                output["starter"] = starter;
-            }
+            output["starter"] = starter;
         }
         if version.unwrap_or(1) == 1
             && let Some(example) = config_example(kind)
@@ -5334,7 +5330,7 @@ mod document_tests {
     use super::*;
 
     #[tokio::test]
-    async fn preview_preserves_strings_and_bounds_combined_response() {
+    async fn preview_preserves_strings_and_bounds_each_pane() {
         let preview = |text: String| DocumentPreview {
             config: json!({"format":"yaml","targetFormat":"json"}),
             text,
@@ -5347,13 +5343,12 @@ mod document_tests {
             .unwrap();
         let item: Value = serde_json::from_str(result["output"]["text"].as_str().unwrap()).unwrap();
         assert_eq!(item["text"], r#"{"id":"007"}"#);
-        let large = preview(format!("name: {}", "é".repeat(30000)))
+        let large = preview(format!("name: {}", "é".repeat(40_000)))
             .run()
             .await
             .unwrap()
             .structured_content
             .unwrap();
         assert_eq!(large["data"]["truncated"], true);
-        assert!(large.to_string().len() <= RESPONSE_LIMIT);
     }
 }

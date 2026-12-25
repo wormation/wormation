@@ -45,12 +45,12 @@ async fn published_inventory_uses_both_read_scopes_and_omits_drafts(pool: PgPool
     let denied = limited
         .call_tool(tool("list_published_fleet", json!({})))
         .await
-        .unwrap_err();
+        .tool_error();
     assert!(denied.to_string().contains("runs:read"), "{denied}");
     let denied = limited
         .call_tool(tool("list_flow_health", json!({})))
         .await
-        .unwrap_err();
+        .tool_error();
     assert!(denied.to_string().contains("runs:read"), "{denied}");
     let health = reader
         .call_tool(tool(

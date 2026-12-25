@@ -16,12 +16,7 @@ mod component {
                 inputs: vec!["main".into()],
                 outputs: vec!["main".into()],
                 dynamic_outputs: true,
-                config_schema: json!({
-                    "fields": [
-                        {"name": "greeting", "label": "Greeting", "type": "string", "default": "Hello"},
-                        {"name": "port", "label": "Output port", "type": "string", "default": "main"}
-                    ]
-                }).to_string(),
+                config_schema: json!({ "fields": fields() }).to_string(),
             }]
         }
 
@@ -56,6 +51,28 @@ mod component {
                 items: Value::Array(items).to_string(),
             }]))
         }
+    }
+
+    fn fields() -> Vec<Value> {
+        #[allow(unused_mut)]
+        let mut fields = vec![
+            json!({"name": "greeting", "label": "Greeting", "type": "string", "default": "Hello"}),
+            json!({"name": "port", "label": "Output port", "type": "string", "default": "main"}),
+        ];
+        #[cfg(feature = "large-form")]
+        {
+            fields.extend((1..=180).map(|n| {
+                json!({"name": format!("option{n}"), "label": format!("Option {n}"), "type": "string",
+                    "description": "Optional setting of the Größe group. Leave it empty to use the default."})
+            }));
+            fields.extend([
+                json!({"name": "warehouse", "label": "Warehouse code", "type": "string", "required": true,
+                    "description": "Code of the warehouse that ships the order."}),
+                json!({"name": "priority", "label": "Priority", "type": "select", "required": true,
+                    "options": [{"value": "p1", "label": "Express"}, {"value": "p2", "label": "Standard"}]}),
+            ]);
+        }
+        fields
     }
 
     fn port(config: &Value) -> &str {

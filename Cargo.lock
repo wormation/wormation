@@ -9960,6 +9960,7 @@ name = "wormation-mcp"
 version = "0.65.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "axum",
  "chrono",
  "hex",

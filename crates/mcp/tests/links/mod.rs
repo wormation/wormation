@@ -30,7 +30,13 @@ async fn link_pairs_are_created_and_rewired_in_one_patch(pool: PgPool) {
         writer
             .call_tool(tool(name, args))
             .await
-            .map(|reply| reply.structured_content.unwrap())
+            .map_err(|error| error.to_string())
+            .and_then(|reply| {
+                reply
+                    .structured_content
+                    .clone()
+                    .ok_or_else(|| Ok::<_, ()>(reply).tool_error())
+            })
     };
 
     let guide = call("get_flow_authoring_guide", json!({})).await.unwrap();
@@ -87,7 +93,7 @@ async fn link_pairs_are_created_and_rewired_in_one_patch(pool: PgPool) {
     let refused = reader
         .call_tool(tool("patch_flow", patch(&current, rewire.clone())))
         .await;
-    assert!(refused.is_err());
+    assert!(refused.failed());
     let stale = call("patch_flow", patch(&draft["draft_version"], rewire.clone())).await;
     assert!(stale.is_err());
     for (operations, expected) in [
@@ -104,10 +110,10 @@ async fn link_pairs_are_created_and_rewired_in_one_patch(pool: PgPool) {
             "Link Out `toLog` can only connect to a Link In.",
         ),
     ] {
-        let error = call("patch_flow", patch(&current, operations))
+        let error = writer
+            .call_tool(tool("patch_flow", patch(&current, operations)))
             .await
-            .unwrap_err()
-            .to_string();
+            .tool_error();
         assert!(error.contains(expected), "{error}");
     }
     let (unchanged, version) = edges().await;

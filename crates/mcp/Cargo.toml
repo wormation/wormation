@@ -31,6 +31,7 @@ reqwest.workspace = true
 tokio = { workspace = true, features = ["io-std"] }
 
 [dev-dependencies]
+async-trait.workspace = true
 wormation-db = { workspace = true, features = ["claim-fixtures"] }
 rmcp = { workspace = true, features = ["transport-streamable-http-client-reqwest"] }
 wormation-worker.workspace = true

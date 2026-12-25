@@ -11,6 +11,8 @@ crate-type = ["cdylib"]
 
 [features]
 contract-fixture = []
+# A form near the size limit, for the MCP agent tests.
+large-form = []
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wormation-plugin-sdk = { workspace = true, features = ["guest"] }

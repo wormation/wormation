@@ -1,6 +1,7 @@
+use super::budget::{joined, parts};
 use super::{
     BuiltinOptions, PgPool, Registry, RunEvents, Scope, ServiceExt, StreamableHttpClientTransport,
-    StreamableHttpClientTransportConfig, api_tokens, json, tool, user,
+    StreamableHttpClientTransportConfig, ToolError, api_tokens, json, tool, user,
 };
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
@@ -85,7 +86,7 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
             client
                 .call_tool(save_folder("Denied"))
                 .await
-                .unwrap_err()
+                .tool_error()
                 .to_string()
                 .contains("tables:manage")
         );
@@ -132,7 +133,7 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         outsider
             .call_tool(delete())
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("folder is unavailable")
     );
@@ -143,7 +144,7 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         reader
             .call_tool(tool("edit_internal_table", request.clone()))
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("tables:manage")
     );
@@ -159,7 +160,7 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         manager
             .call_tool(delete())
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("move the tables and subfolders out")
     );
@@ -185,7 +186,7 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         manager
             .call_tool(unfile())
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("Unfiled")
     );
@@ -221,7 +222,7 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
             manager
                 .call_tool(request)
                 .await
-                .unwrap_err()
+                .tool_error()
                 .to_string()
                 .contains(message)
         );
@@ -235,7 +236,7 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         writer
             .call_tool(unfile())
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("tables:manage")
     );
@@ -251,7 +252,7 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         manager
             .call_tool(rename(2, "Requests"))
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("Unfiled")
     );
@@ -279,7 +280,7 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         reader
             .call_tool(tool("edit_internal_row", row.clone()))
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("tables:write")
     );
@@ -335,7 +336,7 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         reader
             .call_tool(tool("create_internal_table_view", view.clone()))
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("tables:write")
     );
@@ -359,7 +360,7 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         outsider
             .call_tool(tool("list_internal_table_views", list))
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("unavailable")
     );
@@ -368,7 +369,7 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         reader
             .call_tool(tool("delete_internal_table_view", delete.clone()))
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("tables:write")
     );
@@ -384,7 +385,7 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
     let unavailable = outsider
         .call_tool(tool("list_internal_rows", grouped))
         .await
-        .unwrap_err();
+        .tool_error();
     assert!(
         unavailable.to_string().contains("unavailable"),
         "{unavailable}"
@@ -392,7 +393,7 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
     let unavailable = outsider
         .call_tool(tool("get_internal_table", json!({"table_id":table})))
         .await
-        .unwrap_err();
+        .tool_error();
     assert!(
         unavailable.to_string().contains("unavailable"),
         "{unavailable}"
@@ -417,7 +418,7 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         reader
             .call_tool(tool("edit_internal_table", update.clone()))
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("tables:manage")
     );
@@ -450,13 +451,18 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
             .contains(&json!("clipboard-check"))
     );
     assert_eq!(list["tables"][0]["icon"], "clipboard-check");
-    let full = reader
-        .call_tool(tool("list_table_icon_choices", json!({})))
-        .await
-        .unwrap()
-        .structured_content
-        .unwrap();
-    let choices = full["icon_choices"].as_array().unwrap();
+    let full = parts(&reader, "list_table_icon_choices", json!({})).await;
+    let choices = joined(&full, "/icon_choices");
+    let found = parts(
+        &reader,
+        "list_table_icon_choices",
+        json!({"search":"warehouse"}),
+    )
+    .await;
+    assert_eq!(
+        found[0]["icon_choices"],
+        json!(["warehouse", "warehouse-waves"])
+    );
     assert!(choices.len() >= 2241);
     assert!(choices.contains(&json!("warehouse")));
     assert!(choices.contains(&json!("emoji:👩‍💻")));
@@ -472,7 +478,7 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
             reader
                 .call_tool(tool(tool_name, import.clone()))
                 .await
-                .unwrap_err()
+                .tool_error()
                 .to_string()
                 .contains("tables:write")
         );
@@ -513,7 +519,7 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
                 writer
                     .call_tool(tool("edit_internal_table", change.clone()))
                     .await
-                    .is_err()
+                    .failed()
             );
             let response = manager
                 .call_tool(tool("edit_internal_table", change))
@@ -579,7 +585,7 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
             writer
                 .call_tool(tool("edit_internal_table", combined.clone()))
                 .await
-                .unwrap_err()
+                .tool_error()
                 .to_string()
                 .contains("tables:manage")
         );

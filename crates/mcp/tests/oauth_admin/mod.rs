@@ -121,7 +121,7 @@ async fn admin_grant_obeys_live_policy(pool: PgPool) {
         client
             .call_tool(tool("list_dev_plugins", json!({})))
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("development plugin links disabled")
     );
@@ -156,7 +156,7 @@ async fn admin_grant_obeys_live_policy(pool: PgPool) {
             json!({"pin":pin,"installation":installation,"confirm":confirm}),
         )
     };
-    assert!(client.call_tool(remove(false)).await.is_err());
+    assert!(client.call_tool(remove(false)).await.failed());
     client.call_tool(remove(true)).await.unwrap();
 
     let flow = call("create_flow", json!({"name":"Disposable"})).await;
@@ -216,7 +216,7 @@ async fn admin_grant_obeys_live_policy(pool: PgPool) {
         client
             .call_tool(tool("list_dev_plugins", json!({})))
             .await
-            .is_err()
+            .failed()
     );
 
     sqlx::query("UPDATE memberships SET role='editor' WHERE tenant_id=$1 AND user_id=$2")
@@ -234,7 +234,7 @@ async fn admin_grant_obeys_live_policy(pool: PgPool) {
             client
                 .call_tool(tool(name, args))
                 .await
-                .unwrap_err()
+                .tool_error()
                 .to_string()
                 .contains("Tool unavailable")
         );

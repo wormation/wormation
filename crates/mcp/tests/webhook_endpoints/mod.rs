@@ -79,7 +79,7 @@ async fn webhook_list_reports_open_urls_with_read_scope(pool: PgPool) {
     let denied = limited
         .call_tool(tool("list_webhook_endpoints", json!({"protection":"open"})))
         .await
-        .unwrap_err();
+        .tool_error();
     assert!(denied.to_string().contains("flows:read"), "{denied}");
     server.abort();
 }

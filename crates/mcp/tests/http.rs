@@ -1,6 +1,6 @@
 use rmcp::{
     ServiceExt,
-    model::{CallToolRequestParams, ReadResourceRequestParams, ResourceContents},
+    model::{CallToolRequestParams, CallToolResult, ReadResourceRequestParams, ResourceContents},
     transport::{
         StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
     },
@@ -11,6 +11,7 @@ use wormation_auth::{Principal, Scope, api_tokens};
 use wormation_db::{PgPool, RunStatus, Uuid, queue};
 use wormation_nodes::{BuiltinOptions, Registry};
 
+mod budget;
 mod internal_tables;
 mod links;
 mod node_updates;
@@ -127,6 +128,26 @@ async fn wire_matrix(url: &str, replica: &str, token: &str, expected: &str) {
     }
 }
 
+/// Tool failures must reach the model as a result, not as a protocol error.
+trait ToolError {
+    fn tool_error(self) -> String;
+    fn failed(self) -> bool;
+}
+
+impl<E: std::fmt::Debug> ToolError for Result<CallToolResult, E> {
+    #[track_caller]
+    fn tool_error(self) -> String {
+        let result = self.expect("a tool failure is not a protocol error");
+        assert_eq!(result.is_error, Some(true), "{result:?}");
+        result.content[0].as_text().unwrap().text.clone()
+    }
+
+    #[track_caller]
+    fn failed(self) -> bool {
+        !self.tool_error().is_empty()
+    }
+}
+
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
 async fn credential_inventory_tools_keep_usage_scoped(pool: PgPool) {
@@ -183,7 +204,7 @@ async fn credential_inventory_tools_keep_usage_scoped(pool: PgPool) {
         let denied = client
             .call_tool(tool("discover_mcp_tools", json!({"id":credential})))
             .await
-            .unwrap_err();
+            .tool_error();
         assert!(
             denied.to_string().contains(if include_usage {
                 "MCP credential"
@@ -233,14 +254,14 @@ async fn credential_inventory_tools_keep_usage_scoped(pool: PgPool) {
                     json!({"credential_id":Uuid::new_v4()}),
                 ))
                 .await
-                .unwrap_err();
+                .tool_error();
             assert!(missing.to_string().contains("credential not found"));
         } else {
-            assert!(flows.unwrap_err().to_string().contains("flows:write"));
+            assert!(flows.tool_error().to_string().contains("flows:write"));
             let denied = client
                 .call_tool(tool("list_credentials", json!({"include_usage":true})))
                 .await
-                .unwrap_err();
+                .tool_error();
             assert!(denied.to_string().contains("flows:write"));
         }
         client.cancel().await.unwrap();
@@ -578,7 +599,7 @@ async fn oauth_management(pool: PgPool) {
         assert!(!advertised.tools.iter().any(|tool| tool.name == name));
         let denied = first.call_tool(tool(name, json!({
             "table_id":Uuid::nil(), "revision":1, "csv":"Code\n0012", "mapping":[Uuid::nil()]
-        }))).await.unwrap_err();
+        }))).await.tool_error();
         assert!(denied.to_string().contains("Tool unavailable"));
     }
     let info = first
@@ -612,7 +633,7 @@ async fn oauth_management(pool: PgPool) {
         first
             .call_tool(tool("get_flow_authoring_guide", json!({})))
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("Tool unavailable")
     );
@@ -633,7 +654,7 @@ async fn oauth_management(pool: PgPool) {
         first
             .call_tool(tool("activate_flow", json!({"id":id})))
             .await
-            .is_err()
+            .failed()
     );
     assert!(
         first
@@ -642,7 +663,7 @@ async fn oauth_management(pool: PgPool) {
                 json!({"id":id,"draft_version":created["draft_version"]})
             ))
             .await
-            .is_err()
+            .failed()
     );
     first.call_tool(patch()).await.unwrap();
     let guarded = |version: &Value, name: &str| {
@@ -657,7 +678,7 @@ async fn oauth_management(pool: PgPool) {
         first
             .call_tool(guarded(&created["draft_version"], "Stale"))
             .await
-            .is_err()
+            .failed()
     );
     let read = first
         .call_tool(tool("get_flow", json!({"id":id})))
@@ -672,7 +693,11 @@ async fn oauth_management(pool: PgPool) {
         first.call_tool(guarded(version, "First edit")),
         replica.call_tool(guarded(version, "Second edit"))
     );
-    assert_ne!(a.is_ok(), b.is_ok(), "only one edit can advance the draft");
+    let rejected = [a, b]
+        .into_iter()
+        .filter(|reply| reply.as_ref().unwrap().is_error == Some(true))
+        .count();
+    assert_eq!(rejected, 1, "only one edit can advance the draft");
     let history = wormation_db::versions::history(
         &pool,
         tenant,
@@ -724,7 +749,7 @@ async fn oauth_management(pool: PgPool) {
     let listed = replica.list_all_tools().await.unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].name, "get_flow");
-    assert!(replica.call_tool(patch()).await.is_err());
+    assert!(replica.call_tool(patch()).await.failed());
     second.call_tool(patch()).await.unwrap();
     sqlx::query("UPDATE memberships SET role='viewer' WHERE tenant_id=$1 AND user_id=$2")
         .bind(tenant)
@@ -732,7 +757,7 @@ async fn oauth_management(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    assert!(second.call_tool(patch()).await.is_err());
+    assert!(second.call_tool(patch()).await.failed());
     assert!(
         !second
             .list_all_tools()
@@ -880,7 +905,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     let reader_client = ().serve(transport(legacy)).await.unwrap();
     let range = json!({"from":"2024-02-29T23:50:00Z","to":"2024-03-01T00:10:00Z"});
     let stats = || tool("get_execution_statistics", range.clone());
-    assert!(reader_client.call_tool(stats()).await.is_err());
+    assert!(reader_client.call_tool(stats()).await.failed());
     let detail = writer_client
         .call_tool(stats())
         .await
@@ -914,7 +939,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         writer_client
             .call_tool(browse())
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("admin")
     );
@@ -941,7 +966,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
             json!({"instance_id":instance.to_string()}),
         )
     };
-    assert!(writer_client.call_tool(request_instance()).await.is_err());
+    assert!(writer_client.call_tool(request_instance()).await.failed());
     let instance_listing = admin_client
         .call_tool(request_instance())
         .await
@@ -1005,7 +1030,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
             json!({"expected_revision":search_revision}),
         )
     };
-    assert!(writer_client.call_tool(public_request()).await.is_err());
+    assert!(writer_client.call_tool(public_request()).await.failed());
     let public_listing = admin_client
         .call_tool(public_request())
         .await
@@ -1043,7 +1068,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     assert_eq!(public_read["source"]["kind"], "github");
     assert_eq!(public_read["source"]["public"], true);
     let lookup = || tool("open_github_plugin", json!({"repository":"org/example"}));
-    assert!(writer_client.call_tool(lookup()).await.is_err());
+    assert!(writer_client.call_tool(lookup()).await.failed());
     let listing = admin_client
         .call_tool(lookup())
         .await
@@ -1051,7 +1076,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         .structured_content
         .unwrap();
     let read = || tool("get_github_plugin_listing", listing.clone());
-    assert!(reader_client.call_tool(read()).await.is_err());
+    assert!(reader_client.call_tool(read()).await.failed());
     let pending = admin_client
         .call_tool(read())
         .await
@@ -1090,7 +1115,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         reader_client
             .call_tool(tool("update_retention", adopt.clone()))
             .await
-            .is_err()
+            .failed()
     );
     let changed = admin_client
         .call_tool(tool("update_retention", adopt.clone()))
@@ -1104,7 +1129,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         admin_client
             .call_tool(tool("update_retention", adopt))
             .await
-            .is_err()
+            .failed()
     );
     let draft = json!({"operation":"save","name":"support","description":"Handle support tickets",
         "instructions":"Look up the order.","aliases":["lookup"]});
@@ -1112,7 +1137,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         reader_client
             .call_tool(tool("agent_library", draft.clone()))
             .await
-            .is_err()
+            .failed()
     );
     let saved = writer_client
         .call_tool(tool("agent_library", draft))
@@ -1147,13 +1172,13 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     assert_eq!(history["skills"][1]["id"], published["id"]);
     assert!(writer_client.call_tool(tool("agent_library",json!({
         "operation":"publish","name":"support","id":saved["id"],"version":saved["version"]
-    }))).await.is_err());
+    }))).await.failed());
     let get = json!({"operation":"get","id":published["id"]});
     assert!(
         reader_client
             .call_tool(tool("agent_library", get.clone()))
             .await
-            .is_err()
+            .failed()
     );
     writer_client
         .call_tool(tool(
@@ -1185,7 +1210,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
                 })
             ))
             .await
-            .is_err()
+            .failed()
     );
     writer_client
         .call_tool(tool(
@@ -1214,7 +1239,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         reader_client
             .call_tool(tool("agent_library", folder.clone()))
             .await
-            .is_err()
+            .failed()
     );
     let folder = writer_client
         .call_tool(tool("agent_library", folder))
@@ -1252,7 +1277,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         writer_client
             .call_tool(tool("agent_library", delete.clone()))
             .await
-            .is_err()
+            .failed()
     );
     writer_client
         .call_tool(tool(
@@ -1268,7 +1293,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     let denied = writer_client
         .call_tool(tool("create_environment", json!({"name":"qa"})))
         .await
-        .unwrap_err();
+        .tool_error();
     assert!(denied.to_string().contains("admin"), "{denied}");
     admin_client
         .call_tool(tool("create_environment", json!({"name":"qa"})))
@@ -1307,7 +1332,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
             json!({"scope":{"live":false},"name":"flag","value_json":"true"}),
         ))
         .await
-        .unwrap_err();
+        .tool_error();
     assert!(denied.to_string().contains("admin"));
     let created = admin_client
         .call_tool(tool(
@@ -1355,7 +1380,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
             json!({"operation":{"action":"list"}}),
         ))
         .await
-        .unwrap_err();
+        .tool_error();
     assert!(denied.to_string().contains("flows:write"), "{denied}");
     let draft = writer_client.call_tool(tool("manage_package_draft", json!({
         "operation":{"action":"save", "package":"smoke/orders", "expected_revision":0, "manifest":{"title":"Orders"}}
@@ -1371,7 +1396,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     let denied = reader_client
         .call_tool(tool("list_library_drafts", json!({})))
         .await
-        .unwrap_err();
+        .tool_error();
     assert!(denied.to_string().contains("flows:write"), "{denied}");
     let catalog = reader_client
         .call_tool(tool("list_library_packages", json!({})))
@@ -1513,7 +1538,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         ("get_database_catalog", json!({"id": nonexistent})),
     ] {
         // The flow writer deliberately has no credential access.
-        let error = writer_client.call_tool(tool(name, args)).await.unwrap_err();
+        let error = writer_client.call_tool(tool(name, args)).await.tool_error();
         assert!(error.to_string().contains("credentials:read"), "{error}");
     }
     let discover = async |name, args| {
@@ -1539,7 +1564,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         writer_client
             .call_tool(tool("describe_node_type", json!({"type":"core.missing"})))
             .await
-            .is_err()
+            .failed()
     );
     let switch = discover(
         "describe_node_type",
@@ -1557,7 +1582,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     assert_eq!(check["outputs"], json!(["true", "false"]));
     assert!(writer_client.call_tool(tool("describe_node_type",json!({
         "type":"core.internal_table","behavior_version":2,"config":{"operation":"exists"}
-    }))).await.is_err());
+    }))).await.failed());
     let descriptor = discover(
         "describe_node_type",
         json!({"type":"core.loop","behavior_version":2}),
@@ -1642,14 +1667,18 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         "Welcome"
     );
     assert_eq!(edited["edges"][0]["to"], "greet");
-    let catalog = writer_client
-        .call_tool(tool("list_node_types", json!({})))
-        .await
-        .unwrap();
-    let catalog = serde_json::to_value(catalog).unwrap();
-    let node_types = catalog["structuredContent"]["node_types"]
-        .as_array()
-        .unwrap();
+    let mut node_types = Vec::new();
+    let mut offset = json!(0);
+    while !offset.is_null() {
+        let page = budget::parts(
+            &writer_client,
+            "list_node_types",
+            json!({ "offset": offset }),
+        )
+        .await;
+        node_types.extend(budget::joined(&page, "/node_types"));
+        offset = page.last().unwrap()["next_offset"].clone();
+    }
     assert!(node_types.iter().any(|entry| entry["type"] == "core.faker"));
     for kind in ["core.parseDocument", "core.writeDocument"] {
         assert!(node_types.iter().any(|entry| entry["type"] == kind));
@@ -1723,7 +1752,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     let reply = serde_json::to_value(reply).unwrap();
     let flow = reply["structuredContent"]["id"].as_str().expect("flow ID");
     let catalog = reader_client
-        .call_tool(tool("list_flow_icon_choices", json!({})))
+        .call_tool(tool("list_flow_icon_choices", json!({"search":"👩‍💻"})))
         .await
         .unwrap()
         .structured_content
@@ -1739,7 +1768,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         reader_client
             .call_tool(tool("update_flow_icon", icon.clone()))
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("flows:write")
     );
@@ -1791,7 +1820,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         reader_client
             .call_tool(tool("move_flows", json!({"ids":[flow]})))
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("flows:write")
     );
@@ -1806,7 +1835,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         reader_client
             .call_tool(tool("list_flows", json!({"filters":{"activity":"never"}})))
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("runs:read")
     );
@@ -1814,7 +1843,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         reader_client
             .call_tool(tool("list_flow_subflows", json!({"id":flow})))
             .await
-            .is_err()
+            .failed()
     );
     let result = reader_client
         .call_tool(tool("list_flow_folders", json!({})))
@@ -1827,7 +1856,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         reader_client
             .call_tool(tool("get_flow", json!({"id":flow})))
             .await
-            .is_err()
+            .failed()
     );
     let health = writer_client
         .call_tool(tool("get_event_trigger_health", json!({"id":flow})))
@@ -1875,13 +1904,13 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         reader_client
             .call_tool(tool("get_event_trigger_health", json!({"id":flow})))
             .await
-            .is_err()
+            .failed()
     );
     assert!(
         reader_client
             .call_tool(tool("create_flow", json!({"name":"Denied"})))
             .await
-            .is_err()
+            .failed()
     );
 
     let changes = wormation_db::flow_watch::listen(pool.clone());
@@ -1889,7 +1918,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     assert_eq!(subscribed.recv().await.unwrap(), None);
     assert!(writer_client.call_tool(tool("patch_flow", json!({"id":flow,"operations":[
         {"op":"rename","name":"Must roll back"}, {"op":"connect","from":"set","to":"start"}
-    ]}))).await.is_err());
+    ]}))).await.failed());
     let reply = writer_client
         .call_tool(tool("get_flow", json!({"id": flow})))
         .await
@@ -1912,7 +1941,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         reader_client
             .call_tool(rename("set", "prepare"))
             .await
-            .is_err()
+            .failed()
     );
     let renamed = writer_client
         .call_tool(rename("set", "prepare"))
@@ -1958,7 +1987,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
                 ]})
             ))
             .await
-            .is_err()
+            .failed()
     );
     let reply = writer_client
         .call_tool(tool("get_flow", json!({"id":flow})))
@@ -2003,7 +2032,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     let error = reader_client
         .call_tool(tool("cancel_run", json!({"id":run})))
         .await
-        .unwrap_err();
+        .tool_error();
     assert!(error.to_string().contains("runs:execute"));
     let (other_runner, _) = api_tokens::issue(
         &pool,
@@ -2029,25 +2058,25 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         other_client
             .call_tool(tool("list_run_logs", json!({"run_id":run})))
             .await
-            .is_err()
+            .failed()
     );
     assert!(
         reader_client
             .call_tool(tool("list_run_trace", json!({"id":run})))
             .await
-            .is_err()
+            .failed()
     );
     assert!(
         other_client
             .call_tool(tool("list_run_trace", json!({"id":run})))
             .await
-            .is_err()
+            .failed()
     );
     assert!(
         other_client
             .call_tool(tool("cancel_run", json!({"id":run})))
             .await
-            .is_err()
+            .failed()
     );
     let status = writer_client
         .call_tool(tool("cancel_run", json!({"id":run})))
@@ -2067,7 +2096,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         writer_client
             .call_tool(tool("retry_run", json!({"id":run, "from":"start"})))
             .await
-            .is_err()
+            .failed()
     );
 
     writer_client
@@ -2123,7 +2152,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
             }),
         ))
         .await
-        .unwrap_err();
+        .tool_error();
     assert!(edited.to_string().contains("pinned output differs"));
     // A pin equal to the recorded output does not stand in the way of reusing it.
     pinned["nodes"][start]["pinData"] = json!({"main": [{"checkpoint": 42}]});
@@ -2147,7 +2176,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     let denied = executor_client
         .call_tool(tool("run_flow", historical.clone()))
         .await
-        .unwrap_err();
+        .tool_error();
     assert!(denied.to_string().contains("runs:read"));
     let result = writer_client
         .call_tool(tool("run_flow", historical))
@@ -2178,7 +2207,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         other_client
             .call_tool(tool("continue_run", resume.clone()))
             .await
-            .is_err()
+            .failed()
     );
     assert_eq!(
         writer_client
@@ -2198,7 +2227,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         other_client
             .call_tool(tool("retry_run", json!({"id":failed.id, "from":"start"})))
             .await
-            .is_err()
+            .failed()
     );
     for (from, expected) in [
         ("start", vec![]),
@@ -2298,7 +2327,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
                 json!({"flow_id": dedup["id"], "node_id": "suppress"}),
             ))
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("flows:write")
     );
@@ -2309,7 +2338,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
                 json!({"flow_id": dedup["id"], "node_id": "start"}),
             ))
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("Remove Duplicates")
     );
@@ -2344,7 +2373,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     let denied = writer_client
         .call_tool(tool("retry_run", json!({"id":failed.id, "from":"start"})))
         .await
-        .unwrap_err();
+        .tool_error();
     assert!(denied.to_string().contains("runs:execute"));
     let denied = writer_client
         .call_tool(tool(
@@ -2352,7 +2381,7 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
             json!({"flow_id": dedup["id"], "node_id": "suppress"}),
         ))
         .await
-        .unwrap_err();
+        .tool_error();
     assert!(denied.to_string().contains("flows:write"));
     set_role("owner").execute(&pool).await.unwrap();
     assert!(
