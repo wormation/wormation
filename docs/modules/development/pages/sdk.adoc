@@ -187,6 +187,55 @@ Pass `--config config.json` for node settings and `--kind <kind>` if the compone
 The local test feeds items into `main` and runs without a worker, HTTP grants or credentials.
 If the guest suspends, the CLI prints `resumeAt` and exits.
 
+[#language-size-and-memory]
+=== Compare size and memory use
+
+JavaScript and Python plugins are much larger than Rust plugins because each
+component contains a complete language runtime. The Hello World examples
+implement the same node contract:
+
+[cols="1,1,3",options="header"]
+|===
+|Language |`plugin.wasm` |What the component contains
+
+|Rust
+|0.15 MiB
+|Your code and the library code it uses, compiled to WebAssembly.
+
+|JavaScript
+|11.5 MiB
+|Your code and the SpiderMonkey JavaScript engine.
+
+|Python
+|17.6 MiB
+|Your code, the CPython interpreter and parts of its standard library.
+|===
+
+These sizes are from version 2.0.0 of the examples and change with the build tools.
+
+* *Compiled code:* The host compiles the whole component to machine code,
+  including the runtime, and keeps the result in memory. Expect it to need more
+  memory than the size of the `.wasm` file.
+* *Mostly fixed cost:* The runtime makes up most of a small plugin. Adding a few
+  lines of JavaScript or Python barely changes its size.
+* *No sharing between plugins:* Two Python plugins load two copies of the
+  interpreter. Exporting several related nodes from one component avoids this.
+* *Memory per execution:* Each execution also needs working memory for its
+  runtime. The host releases it when the execution ends.
+
+The server and each worker keep their own compiled plugins. Both hold at least
+the 16 most recently used and raise this limit to fit the plugins they load
+together, up to 128. The server loads all enabled plugins of a tenant for the
+editor. A worker loads only the plugins that a run needs.
+
+*Admin settings → Plugins* shows the compiled size of each plugin that the server has
+loaded. *System overview* shows the total.
+
+Choose Rust for plugins that you use often or run on small machines. Choose
+JavaScript or Python when a library or your team's experience matters more. For
+JavaScript inside one flow, use the xref:nodes:code.adoc#code-node[Code node]
+instead of a separate plugin.
+
 [#plugin-execution]
 == How Wormation loads and runs a plugin
 

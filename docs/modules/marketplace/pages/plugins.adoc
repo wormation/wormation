@@ -658,6 +658,8 @@ JavaScript source is written per flow in the node config.
 |===
 
 A component is written in Rust, JavaScript, or Python; see xref:development:sdk.adoc#choose-a-language[choose a language].
+JavaScript and Python components include a language runtime and need more memory; see
+xref:development:sdk.adoc#language-size-and-memory[size and memory use].
 
 .How the editor and worker use an enabled plugin
 [mermaid]
