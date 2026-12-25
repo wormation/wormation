@@ -219,7 +219,7 @@ WORMATION_TRUSTED_PROXIES=172.18.0.0/16,192.0.2.10
 
 WARNING: Keep `WORMATION_HTTP_BIND=127.0.0.1`. Docker can replace the address of callers on a published port with its gateway address, which is inside the trusted range. Anyone who reaches that port directly could then forge the header and pass the allowlist. List only addresses that belong to your proxies.
 
-All server replicas need the same value. Set `RUST_LOG=info,wormation_server=debug` to log the address that the server used for a rejected call.
+All server replicas need the same value. Set `RUST_LOG=info,wormation_server=debug` xref:setup:environment-variables.adoc#docker-compose[in a Compose override] to log the address that the server used for a rejected call.
 
 Upgrade all servers before you use an allowlist. Before a downgrade, deactivate the flows that use one: older servers return an error for them, and publishing such a flow there drops the list.
 
@@ -272,9 +272,9 @@ worker waits for the server. Keep the server and workers on the same release tag
   volume. `down --volumes` deletes all data — only use it with a backup.
 * Security defaults: `WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS` defaults to `false` in Compose, so
   HTTP Request nodes cannot reach private networks; the Shell Execute node stays
-  disabled. See xref:setup:security.adoc[] and xref:setup:deployment.adoc[] for all settings.
+  disabled. See xref:setup:security.adoc[] and xref:setup:environment-variables.adoc[] for all settings.
 
 == Reference
 
-Image tags and visibility, every environment variable of the stack, the Helm chart,
-and scaling guidance: xref:setup:deployment.adoc[Deployment and scaling].
+* Every environment variable: xref:setup:environment-variables.adoc[].
+* Image tags and visibility, the Helm chart and scaling guidance: xref:setup:deployment.adoc[].

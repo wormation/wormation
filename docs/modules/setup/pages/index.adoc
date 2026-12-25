@@ -25,6 +25,7 @@ roll back.
 
 * xref:wormationctl.adoc[]
 * xref:deployment.adoc[]
+* xref:environment-variables.adoc[]
 * xref:health-checks.adoc[]
 * xref:queue-backends.adoc[]
 * xref:backup-restore.adoc[]

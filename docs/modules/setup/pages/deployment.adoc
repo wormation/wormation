@@ -69,43 +69,8 @@ artifacts together before tagging.
 
 == Process environment variables
 
-The variables below control the server and worker processes themselves. Each is also a
-command-line flag (`--help` lists them); the environment variable is the deployment form.
-
-[cols="2,1,3",options="header"]
-|===
-|Variable |Default |Read by / effect
-
-|`WORMATION_LISTEN`
-|`0.0.0.0:8080`
-|Server. Socket address the API, webhooks and `/mcp` listen on.
-
-|`WORMATION_DB_MAX_CONNECTIONS`
-|`10`
-|Server. Maximum connections in the API's PostgreSQL pool. Workers size their pool as
-`WORMATION_WORKER_CONCURRENCY + 3`, or `+ 2` if `WORMATION_WORKER_EVENT_STREAMS` is `0`,
-and do not read this variable.
-
-|`WORMATION_WORKER_ID`
-|(instance ID)
-|Worker. Identity shown in *Admin settings → Installation → Workers*. Defaults to the
-host's instance ID; set it explicitly when several workers share one host.
-
-|`WORMATION_WORKER_POLL_SECS`
-|`5`
-|Worker. Fallback polling interval in seconds when no `LISTEN/NOTIFY` wake-up arrives.
-Heartbeats are sent every 10 seconds independently of this setting.
-
-|`WORMATION_MAX_RUN_ATTEMPTS`
-|`5`
-|Worker. How often a run abandoned by a dead worker is reclaimed before it fails;
-see <<stale-run-recovery>>.
-
-|`WORMATION_SSH_COMMANDS_FILE`
-|Unset (SSH Command disabled)
-|Server and worker. Path to the operator-managed JSON file loaded at startup.
-See xref:nodes:nodes.adoc#configure-ssh-command[Configure SSH Command].
-|===
+See xref:setup:environment-variables.adoc[] for every variable of the server, workers, Admin UI
+and command-line tools, with defaults and how to set them in Docker Compose and Helm.
 
 [#upgrade-from-rustmation]
 == Upgrade from Rustmation
@@ -310,7 +275,7 @@ Reference for the Compose stack:
   and `WORMATION_MCP_ALLOWED_HOSTS`. The worker reads `WORMATION_CREDENTIALS_PRIVATE_KEY`,
   `WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS` (`false` by default in Compose),
   `WORMATION_WORKER_CONCURRENCY` (`4`) and `WORMATION_WORKER_PARALLEL_NODE_SLOTS` (`0`).
-  All variables are documented in `docker/.env.production.example`.
+  See xref:setup:environment-variables.adoc#docker-compose[Docker Compose variables] to pass others.
 * After the first login, clear the two bootstrap variables in the environment file and
   rerun `up`. To seal flow credentials, configure a matching key pair; see
   xref:setup:credentials.adoc#_configure_keys[Configure keys].

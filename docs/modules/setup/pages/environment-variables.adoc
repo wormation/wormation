@@ -1,0 +1,686 @@
+= Environment variables
+
+Look up the variables that configure the server, workers, Admin UI and command-line tools.
+To set values that workflows read, use *Environment variables* in the Admin UI instead.
+
+== Set a variable
+
+Restart the affected processes after a change. Give all server replicas the same values, and all workers too.
+`wormation-server all` runs both, so it reads the server and the worker variables.
+
+Many server and worker variables are also command-line flags, which take precedence. Run `wormation-server --help` or
+`wormation-worker --help` to list them.
+
+How a variable reaches a process depends on the installation:
+
+From source:: Binaries and `just` read `.env` in the repository root. Copy it from `.env.example`.
+
+Docker Compose:: `.env` only fills in the variables that the Compose file names. See <<docker-compose>>
+to pass others.
+
+Helm:: Use `server.env` for the server, `worker.env` for workers and `queue.env` for the queue settings of both.
+Put sensitive values into the Secrets named by `databaseSecret`, `server.secret`, `worker.secret` and `queue.secret`.
+
+To see the values on a running server, open *Admin settings → Installation → Deployment environment* as an
+installation administrator. The page masks secrets and shows only the environment of that server. Workers and other processes can have different values.
+
+IMPORTANT: Keep variables marked *secret* in a secret store or a restricted file. Give the worker's private key only to workers.
+
+[#core]
+== Database and processes
+
+[cols="3,2,1,4",options="header"]
+|===
+|Variable |Default |Read by |Effect
+
+|`DATABASE_URL`
+|(required)
+|Server, worker
+|*Secret.* PostgreSQL connection URL, for example `postgres://user:password@db:5432/wormation`.
+
+|`RUST_LOG`
+|`info,sqlx=warn`
+|Server, worker
+|Log filter, for example `info,wormation_server=debug`.
+
+|`WORMATION_LISTEN`
+|`0.0.0.0:8080`
+|Server
+|Socket address for the API, webhooks, `/mcp`, health checks and `/metrics`.
+
+|`WORMATION_DB_MAX_CONNECTIONS`
+|`10`
+|Server
+|Maximum PostgreSQL connections in the API's pool. Workers derive their pool size from their concurrency.
+
+|`WORMATION_WORKER_ID`
+|Random UUID at each start
+|Worker
+|Name shown in *Admin settings → Installation → Workers*. Must be unique for each worker.
+
+|`WORMATION_WORKER_CONCURRENCY`
+|`4`
+|Worker
+|Runs that the worker executes at the same time.
+
+|`WORMATION_WORKER_PARALLEL_NODE_SLOTS`
+|`0`
+|Worker
+|Extra nodes that the worker can execute in parallel within runs. See xref:setup:deployment.adoc#parallel-node-slots[Extra slots for independent nodes].
+
+|`WORMATION_WORKER_EVENT_STREAMS`
+|`50`
+|Worker
+|Connections held for event stream triggers. `0` disables them on this worker. See xref:setup:deployment.adoc#event-streams[Event stream connections].
+
+|`WORMATION_WORKER_POLL_SECS`
+|`5`
+|Worker
+|Seconds between polls for work when no notification arrives.
+
+|`WORMATION_WORKER_METRICS_LISTEN`
+|Unset (off)
+|Worker
+|Socket address for the worker's health checks and Prometheus metrics, for example `127.0.0.1:9091`. See xref:setup:health-checks.adoc[].
+
+|`WORMATION_MAX_RUN_ATTEMPTS`
+|`5`
+|Worker
+|Attempts before a run fails because its workers keep disappearing. See xref:setup:deployment.adoc#stale-run-recovery[Stale-run recovery].
+
+|`WORMATION_MAX_NODE_OUTPUT_BYTES`
+|`16777216` (16 MiB)
+|Worker
+|Largest output, as serialized JSON, that one node can produce.
+|===
+
+The database driver also reads the standard PostgreSQL variables. Values in `DATABASE_URL` take precedence.
+
+* Connection: `PGHOST`, `PGHOSTADDR`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `PGPASSFILE`
+* TLS: `PGSSLMODE`, `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY`
+* Session: `PGAPPNAME`, `PGOPTIONS`
+
+[#public-access]
+== Public access and webhooks
+
+[cols="3,2,1,4",options="header"]
+|===
+|Variable |Default |Read by |Effect
+
+|`WORMATION_PUBLIC_BASE_URL`
+|Unset
+|Server
+|External URL of the installation, for example `https://wormation.example.com`. Used for webhook URLs, OAuth and single sign-on callbacks, and MCP.
+
+|`WORMATION_TRUSTED_PROXIES`
+|Empty (trust none)
+|Server
+|Comma-separated IP addresses, CIDR ranges or start–end ranges of your reverse proxies, for example `172.18.0.0/16,192.0.2.10`.
+The server takes the caller's address from `X-Forwarded-For` only if the request comes from one of them.
+Webhook IP allowlists behind a proxy need it. An invalid value stops the server at startup.
+List only addresses of your own proxies: anyone else in the range can forge the header.
+See xref:setup:install-docker.adoc#trusted-proxies[Trust your reverse proxies].
+
+|`WORMATION_WEBHOOK_MAX_BODY_BYTES`
+|`10485760` (10 MiB)
+|Server
+|Largest accepted webhook body. Reverse proxies can enforce a lower limit.
+
+|`WORMATION_MCP_ALLOWED_HOSTS`
+|Empty (loopback only)
+|Server
+|Comma-separated external hosts accepted on `/mcp`. Include a nonstandard port, for example `wormation.example.com:8443`.
+See xref:ai:ai-agents.adoc[].
+
+|`WORMATION_GITHUB_WEBHOOK_SECRETS_FILE`
+|Unset
+|Server
+|JSON file that maps tenant IDs and webhook paths to GitHub signing keys. See xref:nodes:integrations.adoc#_github_issues_trigger[GitHub Issues Trigger].
+
+|`WORMATION_CALLBACK_APPS_FILE`
+|Unset
+|Server
+|JSON file with the callbacks of plugin triggers. See xref:nodes:triggers.adoc#plugin-callbacks[Callback triggers from plugins].
+
+|`WORMATION_STRAVA_APPS_FILE`
+|Unset
+|Server
+|JSON file with existing Strava callbacks. Use `WORMATION_CALLBACK_APPS_FILE` for new applications.
+
+|`WORMATION_DISCORD_APPLICATION_ID`
+|Unset
+|Server, worker
+|Discord application for approval buttons and interaction responses. See xref:nodes:integrations.adoc#discord-approvals[Discord approvals].
+
+|`WORMATION_DISCORD_INTERACTION_PUBLIC_KEY`
+|Unset
+|Server
+|Public key that verifies Discord interactions. Set it together with the application ID to enable the endpoint.
+|===
+
+[#accounts]
+== Accounts and single sign-on
+
+[cols="3,2,1,4",options="header"]
+|===
+|Variable |Default |Read by |Effect
+
+|`WORMATION_BOOTSTRAP_ADMIN_EMAIL`, `WORMATION_BOOTSTRAP_ADMIN_PASSWORD`
+|Unset
+|Server
+|The password is *secret*. Creates the first administrator when no user exists. Set both, and clear them after the first login.
+
+|`WORMATION_ALLOW_FIRST_ADMIN_SETUP`
+|`false`
+|Server
+|Offers a browser form to create the first administrator. Enable it only while access is private.
+See xref:setup:install-docker.adoc#_one_time_browser_setup[One-time browser setup].
+
+|`WORMATION_PUBLISH_ADMIN_ONLY`
+|`false`
+|Server
+|`true` lets only administrators publish flows. By default editors can publish too. See xref:development:versioning.adoc[].
+
+|`WORMATION_OIDC_KEY_FILE`
+|Unset
+|Server
+|File with the 32-byte hexadecimal key that protects the client secret saved in *Admin settings*.
+Do not reuse the worker's credential key. See xref:setup:deployment.adoc#_installation_single_sign_on[Installation single sign-on].
+
+|`WORMATION_OIDC_PRIVATE_ORIGINS`
+|Empty
+|Server
+|Comma-separated exact HTTPS origins of identity providers on private networks, for example `https://id.internal:8443`.
+|===
+
+The following server variables define a provider at deployment. A provider that you activate, or explicitly disable, in *Admin settings* overrides them.
+See xref:setup:team-access.adoc#_deployment_configuration[Deployment configuration].
+
+[cols="3,2,5",options="header"]
+|===
+|Variable |Default |Effect
+
+|`WORMATION_OIDC_ISSUER`
+|Unset (off)
+|Issuer URL of the provider.
+
+|`WORMATION_OIDC_CLIENT_ID`
+|Unset
+|Registered client ID.
+
+|`WORMATION_OIDC_CLIENT_SECRET`
+|Unset
+|*Secret.* Client secret of a confidential client.
+
+|`WORMATION_OIDC_TOKEN_ENDPOINT`
+|Unset
+|Pins the exact token endpoint.
+
+|`WORMATION_OIDC_TENANT`
+|`default`
+|Slug of the tenant that users join.
+
+|`WORMATION_OIDC_LABEL`
+|`Single sign-on`
+|Text of the login button.
+
+|`WORMATION_OIDC_SCOPES`
+|`profile email`
+|Space-separated extra scopes.
+
+|`WORMATION_OIDC_GROUP_CLAIM`
+|`groups`
+|Claim in the ID token that lists the user's groups.
+
+|`WORMATION_OIDC_GROUP_ROLES`
+|`{}`
+|JSON that maps groups to roles, for example `{"workflow-editors":"editor"}`.
+|===
+
+[#credentials]
+== Credentials and backups
+
+[cols="3,2,1,4",options="header"]
+|===
+|Variable |Default |Read by |Effect
+
+|`WORMATION_CREDENTIALS_PUBLIC_KEY`
+|Unset
+|Server
+|Encrypts saved credentials. Without it, the server cannot save credential secrets. See xref:setup:credentials.adoc#_configure_keys[Configure keys].
+
+|`WORMATION_CREDENTIALS_PRIVATE_KEY_FILE`
+|Unset
+|Worker
+|File with the matching private key. Set this or `WORMATION_CREDENTIALS_PRIVATE_KEY`, not both.
+
+|`WORMATION_CREDENTIALS_PRIVATE_KEY`
+|Unset
+|Worker
+|*Secret.* The private key itself, as 64 hexadecimal characters.
+
+|`WORMATION_EXTERNAL_SECRETS_FILE`
+|Unset
+|Worker
+|JSON file that maps tenant IDs and aliases to fields in an external secret manager. See xref:setup:credentials.adoc#_use_an_external_secret_manager[Use an external secret manager].
+
+|`WORMATION_SECRET_MANAGER_PRIVATE_ORIGINS`
+|Empty
+|Worker
+|Comma-separated exact HTTPS origins of OpenBao or Vault servers on private networks, for example `https://bao.internal:8200`.
+
+|`WORMATION_BACKUP_DIR`
+|Unset
+|Server
+|Directory for tenant backups. Tenant backup and deletion need it. See xref:setup:backup-restore.adoc[].
+
+|`WORMATION_BACKUP_KEY_FILE`
+|Unset
+|Server
+|File with the key that encrypts tenant backups. Keep a separate copy: a new key cannot open old backups.
+|===
+
+[#network-and-nodes]
+== Network access and optional nodes
+
+[cols="3,2,1,4",options="header"]
+|===
+|Variable |Default |Read by |Effect
+
+|`WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS`
+|`true`; `false` in Docker Compose
+|Worker
+|`false` stops HTTP Request nodes from reaching private and loopback addresses. See xref:setup:security.adoc#_http_request_and_private_networks[HTTP Request and private networks].
+
+|`WORMATION_HTTP_DENY_PRIVATE_NETWORKS`
+|`false`; `true` in the production Compose file
+|Worker
+|Older inverse setting. Used only if `WORMATION_HTTP_ALLOW_PRIVATE_NETWORKS` is unset.
+
+|`WORMATION_NETWORK_POLICY`
+|Empty (public targets)
+|Worker
+|JSON policy for the Network Diagnostics node. See xref:nodes:nodes.adoc#network-checks[Network Diagnostics].
+
+|`WORMATION_ENABLE_SHELL_NODE`
+|`false`
+|Server, worker
+|Enables Shell Execute, which runs commands on the worker host without a sandbox. See xref:nodes:advanced/shell.adoc[].
+
+|`WORMATION_SSH_COMMANDS_FILE`
+|Unset (off)
+|Server, worker
+|JSON file with the approved commands for SSH Command. See xref:nodes:nodes.adoc#configure-ssh-command[Configure SSH Command].
+
+|`WORMATION_ENABLE_VECTOR_STORE`
+|`false`
+|Server, worker
+|Enables the Vector Store node. See xref:nodes:ai/vector-store.adoc[].
+
+|`WORMATION_ENABLE_ORACLE_PREVIEW`
+|`false`
+|Worker
+|Enables Oracle Database connections for local testing. See xref:nodes:integrations.adoc#oracle[Oracle Database].
+
+|`WORMATION_EVENT_FILE_ROOT`
+|Unset
+|Worker
+|Root directory for file triggers. Each tenant reads only the subdirectory named after its UUID.
+
+|`WORMATION_GIT_CA_FILE`
+|Unset
+|Worker
+|PEM file with a private certificate authority for Git over HTTPS. See xref:development:versioning.adoc#_git_sync[Git sync].
+|===
+
+[#queue]
+== Queue
+
+Server and workers need the same queue settings. See xref:setup:queue-backends.adoc[] to choose and switch backends.
+
+[cols="3,2,4",options="header"]
+|===
+|Variable |Default |Effect
+
+|`WORMATION_QUEUE_BACKEND`
+|`postgres`
+|`postgres`, `redis` or `kafka`.
+
+|`WORMATION_EVENT_BUS`
+|`auto`
+|How replicas receive run status updates: `auto` (same as the queue), `postgres`, `redis` or `kafka`.
+
+|`WORMATION_EXECUTION_STORE`
+|`postgres`
+|Storage for execution data. Only `postgres` is supported.
+
+|`WORMATION_QUEUE_OUTBOX_POLL_MS`
+|`100`
+|Server only. Milliseconds between checks for runs to send to the broker, from 20 to 5000.
+
+|`WORMATION_QUEUE_OUTBOX_BATCH_SIZE`
+|`500`
+|Server only. Runs sent to the broker at once, from 10 to 5000.
+
+|`WORMATION_REDIS_URL`
+|Required for `redis`
+|*Secret.* `redis://` or `rediss://` URL of Redis or Valkey.
+
+|`WORMATION_REDIS_PREFIX`
+|`wormation`
+|Key prefix. Use a different one for each installation.
+
+|`WORMATION_REDIS_LEASE_SECS`
+|`30`
+|Seconds that a worker holds a run before it must renew, from 10 to 300.
+
+|`WORMATION_REDIS_EPHEMERAL_TTL_SECS`
+|`3600`
+|Accepted, but currently has no effect.
+
+|`WORMATION_KAFKA_BROKERS`
+|Required for `kafka`
+|Comma-separated `host:port` endpoints.
+
+|`WORMATION_KAFKA_TOPIC_PREFIX`
+|`wormation`
+|Topic prefix. Use a different one for each installation.
+
+|`WORMATION_KAFKA_PARTITIONS`
+|`16`
+|Partitions of each run topic, from 1 to 1024. Must match existing topics.
+
+|`WORMATION_KAFKA_PARTITION_STRATEGY`
+|`tenant`
+|`tenant` groups a tenant's runs. `run` spreads them for more parallelism.
+
+|`WORMATION_KAFKA_SECURITY_PROTOCOL`
+|`plaintext`
+|`plaintext`, `ssl`, `sasl_plaintext` or `sasl_ssl`.
+
+|`WORMATION_KAFKA_CA_FILE`
+|System certificates
+|PEM file with the certificate authority of the brokers.
+
+|`WORMATION_KAFKA_SASL_MECHANISM`
+|`plain`
+|`plain`, `scram-sha-256` or `scram-sha-512`.
+
+|`WORMATION_KAFKA_SASL_USERNAME`, `WORMATION_KAFKA_SASL_PASSWORD`
+|Unset
+|Required for the SASL protocols. The password is *secret*.
+|===
+
+[#plugins]
+== Plugins and Marketplace
+
+[cols="3,2,1,4",options="header"]
+|===
+|Variable |Default |Read by |Effect
+
+|`WORMATION_PLUGIN_DISCOVERY`
+|`true`
+|Server, worker
+|`false` turns off Marketplace discovery. See xref:marketplace:plugins.adoc#_marketplace_and_private_sources[Marketplace and private sources].
+
+|`WORMATION_GITHUB_BROWSE`
+|`true`
+|Server
+|`false` turns off only the built-in GitHub listing. Search stays available.
+
+|`WORMATION_PLUGIN_GIT_ORIGINS`
+|Empty
+|Worker
+|Comma-separated exact HTTPS origins of plugin sources on private networks.
+
+|`WORMATION_PLUGIN_SIGNING_KEY`
+|Unset
+|Server
+|Trusted Ed25519 public key in hexadecimal. If set, the server rejects unsigned plugin bundles.
+
+|`WORMATION_PLUGIN_DIR`
+|Unset
+|Server, worker
+|Directory with `.wasm` components that all tenants can use. Give both the same files.
+
+|`WORMATION_CODE_COMPONENT`
+|Unset; set in the release images
+|Server, worker
+|Path to the component that runs the xref:nodes:code.adoc[Code node].
+
+|`WORMATION_PLUGIN_HTTP_ALLOW`
+|Empty
+|Server, worker
+|Comma-separated `kind=host` entries that grant HTTP access, for example `acme.lookup=api.example.com`. ^1^
+
+|`WORMATION_PLUGIN_TIMEOUT_MS`
+|`30000`
+|Server, worker
+|Time limit in milliseconds, up to 120000. ^1^
+
+|`WORMATION_PLUGIN_MAX_MEMORY_MB`
+|`128`
+|Server, worker
+|Memory limit in MiB, up to 512. ^1^
+
+|`WORMATION_PLUGIN_MAX_OUTPUT_MB`
+|`32`
+|Server, worker
+|Output limit in MiB, up to 128. ^1^
+
+|`WORMATION_PLUGIN_CACHE_CONFIG`
+|Unset
+|Server, worker
+|Path to a Wasmtime disk cache configuration. ^1^
+
+|`WORMATION_PLUGIN_ITEM_SPANS`
+|`false`
+|Worker
+|`true` exports a trace span for each item that a plugin processes.
+|===
+
+^1^ Applies only to components in `WORMATION_PLUGIN_DIR` and the Code node, not to plugins installed by a tenant.
+See xref:marketplace:plugins.adoc#limits-and-capabilities[Limits and capabilities].
+
+To link plugin projects during development, set these variables on a server built with development links.
+See xref:development:local-links.adoc[].
+
+[cols="3,2,5",options="header"]
+|===
+|Variable |Default |Effect
+
+|`WORMATION_PLUGIN_DEV_LINKS`
+|`false`
+|`true` lets tenant administrators link projects on the server's disk.
+
+|`WORMATION_PLUGIN_DEV_BROWSE_ROOTS`
+|Unset
+|Absolute directories that they can browse, separated by `:` (macOS, Linux) or `;` (Windows).
+
+|`WORMATION_PLUGIN_DEV_POLL_MS`
+|`1500`
+|Milliseconds between checks for changes, at least 250.
+|===
+
+[#updates]
+== Update checks
+
+These variables apply to the server. See xref:setup:deployment.adoc#_automatic_update_checks[Automatic update checks].
+
+[cols="3,2,5",options="header"]
+|===
+|Variable |Default |Effect
+
+|`WORMATION_UPDATE_CHECK_ENABLED`
+|`true`
+|`false` stops the checks, for example without internet access.
+
+|`WORMATION_UPDATE_CHECK_INTERVAL_SECS`
+|`3600`
+|Seconds between checks, from 300 to 604800.
+
+|`WORMATION_UPDATE_CHECK_URL`
+|Changelog on GitHub
+|URL of a mirrored changelog. Set the release URL as well.
+
+|`WORMATION_UPDATE_RELEASES_URL`
+|Releases on GitHub
+|URL of a mirrored release list.
+|===
+
+[#tracing]
+== Tracing
+
+Server and workers read these variables. See xref:architecture:system/performance.adoc#_observability[Observability].
+
+[cols="3,2,4",options="header"]
+|===
+|Variable |Default |Effect
+
+|`OTEL_EXPORTER_OTLP_ENDPOINT`
+|Unset (off)
+|OTLP/gRPC endpoint, for example `http://localhost:4317`. Trace export starts only if this variable is set.
+
+|`OTEL_SDK_DISABLED`
+|`false`
+|`true` stops trace export even with an endpoint.
+
+|`OTEL_EXPORTER_OTLP_HEADERS`
+|Unset
+|*Secret.* Headers for the collector as `key=value` pairs, separated by commas.
+
+|`OTEL_EXPORTER_OTLP_TIMEOUT`
+|`10000`
+|Export timeout in milliseconds.
+
+|`OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG`
+|`parentbased_always_on`
+|Sampling. For about 10% of new traces, use `parentbased_traceidratio` and `0.1`.
+
+|`OTEL_RESOURCE_ATTRIBUTES`
+|Unset
+|Extra attributes for all traces, for example `deployment.environment.name=production`.
+
+|`OTEL_BSP_SCHEDULE_DELAY`, `OTEL_BSP_MAX_QUEUE_SIZE`, `OTEL_BSP_MAX_EXPORT_BATCH_SIZE`
+|`5000`, `2048`, `512`
+|Milliseconds between exports, spans kept in the queue and spans in one export.
+
+|`OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT`, `OTEL_SPAN_EVENT_COUNT_LIMIT`, `OTEL_SPAN_LINK_COUNT_LIMIT`
+|`128` each
+|Limits for each span.
+
+|`WORMATION_TRACE_ORIGINS`
+|Empty
+|Worker only. Comma-separated exact origins that receive the `traceparent` header on outgoing requests.
+
+|`WORMATION_EDITOR_TRACE_DETAIL`
+|`false`
+|Server only. Records detailed timing for editor runs and webhook tests. See xref:development:editor-tools.adoc[].
+|===
+
+These variants apply only to traces and take precedence: `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_HEADERS` and `OTEL_EXPORTER_OTLP_TRACES_TIMEOUT`.
+Setting only the traces endpoint does not start the export.
+
+`OTEL_EXPORTER_OTLP_INSECURE` and `OTEL_EXPORTER_OTLP_TRACES_INSECURE` choose plain HTTP for an endpoint without a scheme. Include `http://` or `https://` in the endpoint instead.
+
+Export always uses gRPC, so `OTEL_EXPORTER_OTLP_PROTOCOL` and `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` do not change the transport.
+Leave `OTEL_EXPORTER_OTLP_COMPRESSION` and `OTEL_EXPORTER_OTLP_TRACES_COMPRESSION` unset: the binaries do not include compression, and requesting it stops the process at startup.
+
+[#docker-compose]
+== Docker Compose
+
+These variables are read by Compose itself. The first four are for `compose.production.yml`.
+
+[cols="3,2,4",options="header"]
+|===
+|Variable |Default |Effect
+
+|`POSTGRES_PASSWORD`
+|(required)
+|*Secret.* URL-safe password of the bundled PostgreSQL.
+
+|`POSTGRES_USER`, `POSTGRES_DB`
+|`wormation`
+|Database role and name.
+
+|`WORMATION_HTTP_BIND`, `WORMATION_HTTP_PORT`
+|`127.0.0.1`, `8000`
+|Host address and port of the Admin UI.
+
+|`WORMATION_OIDC_KEY_DIRECTORY`
+|`../target/oidc`
+|Host directory that contains the single sign-on file `key`. Compose mounts it on the server and sets `WORMATION_OIDC_KEY_FILE`.
+
+|`WORMATION_PLUGIN_HOST_DIRECTORY`
+|`../target/plugins`
+|Development stack only. Host directory mounted as `WORMATION_PLUGIN_DIR`.
+
+|`WORMATION_POSTGRES_PORT`
+|`5432`
+|Development stack only. Host port of PostgreSQL. Change `DATABASE_URL` to match.
+|===
+
+`compose.production.yml` passes only some variables to the containers. To set another one, such as `RUST_LOG`, create `compose.override.yml` next to it:
+
+[source,text]
+----
+services:
+  server:
+    environment:
+      RUST_LOG: info,wormation_server=debug
+  worker:
+    environment:
+      WORMATION_MAX_RUN_ATTEMPTS: "3"
+----
+
+Then name both files in every Compose command:
+
+[source,shell]
+----
+docker compose --env-file .env -f compose.production.yml -f compose.override.yml up -d --wait
+----
+
+If a variable names a file or directory, mount that path into the container as well.
+
+[#clients]
+== Admin UI and command-line tools
+
+[cols="3,2,2,3",options="header"]
+|===
+|Variable |Default |Read by |Effect
+
+|`WORMATION_API_UPSTREAM`
+|`server:8080`
+|Admin UI container
+|`host:port` of the server to which nginx forwards requests.
+
+|`WORMATION_API`
+|`http://localhost:8080`
+|Admin UI development server
+|Server to which Vite forwards requests.
+
+|`VITE_API_BASE_URL`
+|Origin of the page
+|Admin UI build
+|API origin built into the Admin UI. Changing it needs a new build.
+
+|`WORMATION_URL`
+|Unset
+|`wormationctl`
+|Address of the installation. See xref:setup:wormationctl.adoc[].
+
+|`WORMATION_API_TOKEN`
+|Unset
+|`wormationctl`, MCP bridge
+|*Secret.* API token.
+
+|`WORMATION_MCP_URL`
+|(required)
+|MCP bridge
+|URL of the `/mcp` endpoint. Must use HTTPS, except on loopback. See xref:ai:ai-agents.adoc[].
+
+|`WORMATION_USER_PASSWORD`
+|Unset (prompt)
+|`wormation-server user create`
+|*Secret.* Password of the new user, for scripts.
+|===
