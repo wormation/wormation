@@ -30,6 +30,20 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "tags changed"):
                 r.promote(refs, candidate)
 
+    def test_promotion_waits_until_github_lists_the_new_release(self):
+        refs = {"v2.0.0": "new"}
+        listed = {"v2.0.0": dict(id=2, draft=False, prerelease=False)}
+        with (patch.object(r, "remote", return_value=refs), patch.object(r.time, "sleep"),
+              patch.object(r, "releases", side_effect=[{}, {}, listed]),
+              patch.object(r, "latest", side_effect=["v1.0.0", "v2.0.0"]), patch.object(r, "run") as call):
+            r.promote(refs, "v2.0.0", published=True)
+            call.assert_called_once_with("gh", "api", "-X", "PATCH", f"{r.API}/2", "-f", "make_latest=true")
+        with (patch.object(r, "remote", return_value=refs), patch.object(r.time, "sleep"),
+              patch.object(r, "releases", return_value={}), patch.object(r, "run") as call):
+            with self.assertRaisesRegex(RuntimeError, "not listed"):
+                r.promote(refs, "v2.0.0", published=True)
+            call.assert_not_called()
+
     def test_checksum_covers_the_published_compose_bytes(self):
         uploaded = {}
 

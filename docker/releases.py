@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "wormation/wormation")
 API = f"repos/{REPO}/releases"
@@ -246,10 +247,18 @@ def publish(row, body, compose, manifests=None, proofs=None):
     print("Created", tag)
 
 
-def promote(refs, candidate, installer=False):
+def promote(refs, candidate, installer=False, published=False):
     if refs != remote():
         raise RuntimeError("Remote tags changed; rerun inventory before promotion")
     release = releases().get(candidate)
+    # GitHub can list a release several seconds after creating it.
+    for _ in range(12 if published else 0):
+        if release:
+            break
+        time.sleep(5)
+        release = releases().get(candidate)
+    if published and not release:
+        raise RuntimeError(f"{candidate} was published but is not listed; rerun this job to promote it")
     if not release or release["draft"] or release["prerelease"] or latest() == candidate:
         return
     # The installer follows Latest, so both files must be ready for download.
@@ -315,7 +324,8 @@ def main():
             publish(*item)
         if args.tag in blocked:
             raise SystemExit(f"Review blocked release {args.tag}")
-        promote(refs, candidate, any(r["installer"] for r in rows if r["tag"] == candidate))
+        promote(refs, candidate, any(r["installer"] for r in rows if r["tag"] == candidate),
+                published=args.tag == candidate)
 
 
 if __name__ == "__main__":
