@@ -67,7 +67,8 @@ Installation administrators can open *Admin settings* → *System overview* from
 Admin UI account menu. The page refreshes
 every 15 seconds while visible and can also be refreshed manually. CPU usage
 (100% is one logical core), resident memory, and connection pool usage describe
-the server replica that handled the request. PostgreSQL statistics describe the
+the server replica that handled the request. *Loaded plugins* shows how many compiled
+plugins this replica holds, the current limit and their total compiled size. PostgreSQL statistics describe the
 shared database and include its size, open connections, transaction totals, and
 shared buffer hit rate. Transaction totals and buffer counters are cumulative
 since PostgreSQL last reset the database statistics.

@@ -888,6 +888,7 @@ async fn serve_with_registry(
             state.credential_key.as_deref(),
             checker,
             state.events.clone(),
+            state.plugins.clone(),
         )))
         .add_service(api::TeamServiceServer::new(api::TeamApi(state.clone())))
         .add_service(tables)

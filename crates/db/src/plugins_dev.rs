@@ -27,9 +27,19 @@ pub struct Link {
     pub revision: Uuid,
     /// Reviewed canonical policy of a protocol 0.3 link; `None` for 0.2.
     pub approved_policy: Option<Value>,
+    /// Validated glyph trees by icon name.
+    pub icons: Value,
 }
 
 impl Link {
+    /// Package icon: a built-in icon name or `plugin:<name>`; empty if unset.
+    pub fn icon(&self) -> &str {
+        self.manifest
+            .get("icon")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    }
+
     pub fn protocol(&self) -> Option<&str> {
         self.manifest.get("protocol").and_then(Value::as_str)
     }
@@ -62,7 +72,7 @@ pub async fn enabled(pool: &PgPool) -> Result<bool> {
 
 pub async fn list(pool: &PgPool, tenant: Uuid) -> Result<Vec<Link>> {
     Ok(sqlx::query_as("SELECT installation,package,root,path,component_path,extra_hosts,approved_hosts,digest,manifest,kinds,
-        last_built_at,last_checked_at,last_error,failed_digest,revision,approved_policy FROM plugin_dev_links WHERE tenant_id=$1 ORDER BY package")
+        last_built_at,last_checked_at,last_error,failed_digest,revision,approved_policy,icons FROM plugin_dev_links WHERE tenant_id=$1 ORDER BY package")
         .bind(tenant).fetch_all(pool).await?)
 }
 

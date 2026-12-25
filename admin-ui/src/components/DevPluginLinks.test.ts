@@ -10,6 +10,8 @@ import {
 import { NodeTypeSchema } from '@/gen/wormation/v1/flow_pb'
 import { useFlowStore } from '@/stores/flows'
 import DevPluginLinks from './DevPluginLinks.vue'
+import NodeIcon from '@/components/NodeIcon.vue'
+import PluginSize from '@/components/PluginSize.vue'
 
 vi.mock('vue-router', () => ({ useRoute: () => ({ hash: '' }) }))
 vi.mock('@/api/client', () => ({
@@ -149,4 +151,42 @@ it('offers protected bindings only for links with protected actions', async () =
   await flushPromises()
   expect(pluginClient.listProtectedBindings).toHaveBeenCalledWith({ installation: 'forge-installation' })
   wrapper.unmount()
+})
+
+it('shows built-in, packaged and fallback icons', async () => {
+  vi.mocked(pluginClient.listDevPlugins).mockResolvedValue(create(ListDevPluginsResponseSchema, {
+    links: [
+      { package: 'forgejo', icon: 'brand:forgejo' },
+      { package: 'vash', customIcon: { viewBox: '0 0 64 64', children: [{ tag: 'path', attrs: { d: 'M1 2h3' } }] } },
+      { package: 'google' },
+    ],
+  }))
+  const wrapper = mount(DevPluginLinks, { props: { manage: false } })
+  await flushPromises()
+  const icons = wrapper.findAllComponents(NodeIcon)
+  expect(icons.map(icon => icon.props('name'))).toEqual(['brand:forgejo', 'package', 'package'])
+  expect(icons.every(icon => icon.find('svg').exists())).toBe(true)
+  expect(icons[1]!.get('svg').attributes('viewBox')).toBe('0 0 64 64')
+  expect(icons[1]!.get('path').attributes('d')).toBe('M1 2h3')
+  wrapper.unmount()
+})
+
+it('shows the compiled size only when the server reports it and the plugin has nodes', async () => {
+  const links = [
+    { package: 'loaded', kinds: ['devlink.loaded.run'], compiledSizeBytes: 12n * 1024n * 1024n },
+    { package: 'waiting', kinds: ['devlink.waiting.run'], compileStatus: 'compiling' },
+    { package: 'provider' },
+  ]
+  for (const [reportsCompiledSize, expected] of [
+    [true, ['Compiled size: 12 MiB', 'Not loaded', undefined]], [false, [undefined, undefined, undefined]],
+  ] as const) {
+    vi.mocked(pluginClient.listDevPlugins).mockResolvedValue(create(ListDevPluginsResponseSchema, { links, reportsCompiledSize }))
+    const wrapper = mount(DevPluginLinks, { props: { manage: false } })
+    await flushPromises()
+    expect(wrapper.findAll('article').map(row => {
+      const size = row.findComponent(PluginSize)
+      return size.exists() ? size.text() : undefined
+    })).toEqual(expected)
+    wrapper.unmount()
+  }
 })

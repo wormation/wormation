@@ -23,6 +23,7 @@ fn server(pool: &PgPool) -> SystemApi {
         None,
         None,
         wormation_app::events::RunEvents::start(pool.clone()),
+        Default::default(),
     )
 }
 

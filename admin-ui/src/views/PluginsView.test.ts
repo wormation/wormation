@@ -361,3 +361,39 @@ it('shows the package icon of each installed version', async () => {
   expect(icons[2].classList).toContain('lucide-package')
   view.unmount()
 })
+
+it('updates the compiled size once a plugin is loaded', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.mocked(flowClient.listNodeTypes).mockResolvedValue(create(ListNodeTypesResponseSchema))
+  const list = (compiledSizeBytes?: bigint, reportsCompiledSize = true) => create(ListPluginsResponseSchema, {
+    reportsCompiledSize,
+    plugins: [
+      { package: 'shop', version: '1.0.0', installation: 'a', enabled: true, compiledSizeBytes },
+      { package: 'accounts', version: '1.0.0', installation: 'b', enabled: true, credentialProvider: true },
+    ],
+  })
+  const mocked = vi.mocked(pluginClient.listPlugins)
+  const options = { global: { plugins: [createPinia()], stubs: { PluginMarketplace: true } } }
+  mocked.mockReset().mockResolvedValueOnce(list()).mockResolvedValue(list(3n * 1024n * 1024n))
+  let view = mount(PluginsView, options)
+  try {
+    await flushPromises()
+    expect(view.text().match(/Not loaded/g)).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(view.text()).toContain('Compiled size: 3 MiB')
+    expect(view.text()).not.toContain('Not loaded')
+    await vi.advanceTimersByTimeAsync(9000)
+    expect(mocked).toHaveBeenCalledTimes(2)
+    view.unmount()
+
+    mocked.mockReset().mockResolvedValue(list(undefined, false))
+    view = mount(PluginsView, options)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(9000)
+    expect(view.text()).not.toMatch(/Not loaded|Compiled size/)
+    expect(mocked).toHaveBeenCalledTimes(1)
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})

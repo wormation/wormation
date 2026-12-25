@@ -237,6 +237,15 @@ message GetSystemStatusResponse {
   DatabasePoolStatus pool = 3;
   SystemConfigurationStatus configuration = 4;
   QueueBackendStatus queue = 5;
+  PluginCacheStatus plugins = 6;
+}
+
+// Compiled plugins in the server process handling the request, for all tenants.
+message PluginCacheStatus {
+  uint32 loaded = 1;
+  uint32 limit = 2;
+  // Address space of the compiled code, not resident memory.
+  uint64 compiled_size_bytes = 3;
 }
 
 message QueueBackendStatus {

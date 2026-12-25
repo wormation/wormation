@@ -238,6 +238,7 @@ mod tests {
             None,
             None,
             wormation_app::events::RunEvents::start(pool),
+            Default::default(),
         );
         let mut user = Principal {
             user_id: Some(Uuid::new_v4()),

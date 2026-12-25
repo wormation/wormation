@@ -22,6 +22,7 @@ pub struct SystemApi {
     pool: PgPool,
     credential_key_id: Option<String>,
     process: watch::Receiver<Option<ProcessUsage>>,
+    plugins: wormation_plugin_host::tenant::Catalog,
 }
 
 impl SystemApi {
@@ -78,8 +79,10 @@ impl SystemApi {
         credential_key: Option<&wormation_credentials::SealKey>,
         checker: Option<crate::updates::Checker>,
         events: wormation_app::events::RunEvents,
+        plugins: wormation_plugin_host::tenant::Catalog,
     ) -> Self {
         Self {
+            plugins,
             events,
             checker,
             pool,
@@ -561,7 +564,16 @@ impl SystemService for SystemApi {
                 outbox_pending: backend.pending,
                 workers_mismatched_backend: backend.mismatched,
             });
+        let plugins = self
+            .plugins
+            .cache_usage()
+            .map(|usage| pb::PluginCacheStatus {
+                loaded: usage.loaded as u32,
+                limit: usage.limit as u32,
+                compiled_size_bytes: usage.compiled_bytes,
+            });
         Ok(Response::new(pb::GetSystemStatusResponse {
+            plugins,
             queue,
             server,
             database,

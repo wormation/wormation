@@ -13,6 +13,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   panels, share the interval and navigate back.
 - Download panel data as JSON or CSV in the displayed order, with the current
   page and result limits shown before export.
+- **Linked directories** shows the icon of each plugin.
+- The plugin list shows the compiled size of each loaded plugin. **System
+  overview** shows the number of loaded plugins, the limit and the total size.
 - The node palette shows a plugin with several nodes as one row that expands to
   its nodes, with shorter names inside.
 - **Node list density** under **Appearance** offers compact, single-line rows

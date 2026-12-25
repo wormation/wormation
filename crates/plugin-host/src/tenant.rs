@@ -1081,6 +1081,14 @@ pub enum CompileState {
     Failed { message: String },
 }
 
+/// Compiled plugins held by this process, across all tenants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CacheUsage {
+    pub loaded: usize,
+    pub limit: usize,
+    pub compiled_bytes: u64,
+}
+
 pub enum RunRegistry {
     Ready(Registry),
     Compiling {
@@ -1395,6 +1403,25 @@ impl Catalog {
             };
         }
         CompileState::Idle
+    }
+
+    /// Size of a loaded component. Does not compile it or mark it as used.
+    pub fn compiled_size(&self, digest: &[u8]) -> Option<u64> {
+        let cache = self.cache.lock().ok()?;
+        cache
+            .compiled
+            .iter()
+            .find(|(existing, _)| existing.as_slice() == digest)
+            .map(|(_, compiled)| compiled.size)
+    }
+
+    pub fn cache_usage(&self) -> Option<CacheUsage> {
+        let cache = self.cache.lock().ok()?;
+        Some(CacheUsage {
+            loaded: cache.compiled.len(),
+            limit: cache.capacity(),
+            compiled_bytes: cache.compiled.iter().map(|(_, c)| c.size).sum(),
+        })
     }
 
     pub fn is_compiling(&self) -> bool {
@@ -2143,6 +2170,7 @@ mod async_compile_tests {
             eprintln!("skipping fixture test: {} not found", path.display());
             return;
         };
+        let raw_len = raw.len() as u64;
         let bytes: Arc<[u8]> = raw.into();
         let digest: Fingerprint = Sha256::digest(&bytes).into();
         let catalog = Catalog::default();
@@ -2183,6 +2211,28 @@ mod async_compile_tests {
         assert!(!compiled.descriptors.is_empty());
         assert!(!catalog.is_compiling());
         assert_eq!(catalog.compile_state(digest), CompileState::Ready);
+
+        // Reading sizes must not compile anything or change the eviction order.
+        {
+            let mut cache = catalog.cache.lock().unwrap();
+            cache.compiled.push_back(([7; 32], compiled.clone()));
+        }
+        let size = catalog.compiled_size(&digest).unwrap();
+        assert!(size > raw_len, "{size} bytes for {raw_len} bytes of WASM");
+        assert_eq!(catalog.compiled_size(&[8; 32]), None);
+        assert!(!catalog.is_compiling());
+        assert_eq!(
+            catalog.cache_usage(),
+            Some(CacheUsage {
+                loaded: 2,
+                limit: CACHE_ENTRIES,
+                compiled_bytes: 2 * size
+            })
+        );
+        assert_eq!(
+            catalog.cache.lock().unwrap().compiled.front().unwrap().0,
+            digest
+        );
 
         let warm_t0 = Instant::now();
         assert!(catalog.cached(digest).unwrap().is_some());

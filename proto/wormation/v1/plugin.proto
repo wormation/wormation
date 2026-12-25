@@ -203,6 +203,8 @@ message ListDevPluginsResponse {
   reserved 1;
   reserved "roots";
   repeated DevPlugin links = 2;
+  // Set by servers that report compiled_size_bytes.
+  bool reports_compiled_size = 3;
 }
 message DevPlugin {
   string package = 1;
@@ -227,6 +229,13 @@ message DevPlugin {
   string installation = 15;
   // Node types, starting with `devlink.`.
   repeated string kinds = 16;
+  // Package icon: a built-in icon name, or empty when unset or custom_icon is set.
+  string icon = 17;
+  // The package's own icon when the manifest's icon is "plugin:<name>".
+  IconGlyph custom_icon = 18;
+  // Compiled code in the address space of the answering server, not resident
+  // memory. Absent while the plugin is not loaded there.
+  optional uint64 compiled_size_bytes = 19;
 }
 
 message PluginVersion {
@@ -262,6 +271,9 @@ message PluginVersion {
   repeated PluginOperation operations = 23;
   // Validated declarations and field labels by qualified kind.
   string lookups_json = 24;
+  // Compiled code in the address space of the answering server, not resident
+  // memory. Absent while the plugin is not loaded there.
+  optional uint64 compiled_size_bytes = 25;
 }
 
 message PluginOperation {
@@ -495,6 +507,8 @@ message ListPluginsRequest {}
 
 message ListPluginsResponse {
   repeated PluginVersion plugins = 1;
+  // Set by servers that report compiled_size_bytes.
+  bool reports_compiled_size = 2;
 }
 
 message UploadPluginRequest {

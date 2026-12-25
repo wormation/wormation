@@ -74,6 +74,7 @@ mod tests {
             None,
             None,
             wormation_app::events::RunEvents::start(pool),
+            Default::default(),
         );
         let admin = Principal {
             user_id: Some(wormation_db::Uuid::new_v4()),

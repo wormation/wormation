@@ -233,6 +233,8 @@ impl Runtime {
         let component = Component::from_binary(&self.engine, bytes)
             .map_err(anyhow::Error::from)
             .context("compile component")?;
+        let image = component.image_range();
+        let size = image.end.addr().saturating_sub(image.start.addr()) as u64;
         let instance = PreparedPlugin::new(linker, &component)?;
         let mut store = self.metadata_store()?;
         let guest = instance.instantiate(&mut store)?;
@@ -282,6 +284,7 @@ impl Runtime {
             "component declares duplicate node kinds"
         );
         Ok(Compiled {
+            size,
             policies,
             instance,
             descriptors,
@@ -341,6 +344,8 @@ impl Runtime {
 }
 
 struct Compiled {
+    /// Address space of the machine code and its data, not resident memory.
+    size: u64,
     policies: BTreeMap<String, extended::Policy>,
     instance: PreparedPlugin,
     descriptors: Vec<NodeDescriptor>,

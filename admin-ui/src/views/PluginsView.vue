@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Boxes, ChevronRight, Globe, KeyRound, PackageOpen, RefreshCw, ShieldCheck, SlidersHorizontal, Trash2, Upload } from '@lucide/vue'
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { usePluginUpdates } from '@/composables/usePluginUpdates'
 import { useRoute, useRouter } from 'vue-router'
@@ -8,6 +8,7 @@ import { toast } from 'vue-sonner'
 
 import { errorMessage, pluginClient } from '@/api/client'
 import NodeIcon from '@/components/NodeIcon.vue'
+import PluginSize from '@/components/PluginSize.vue'
 import PluginStatus from '@/components/PluginStatus.vue'
 import PluginProgress from '@/components/PluginProgress.vue'
 import { Button } from '@/components/ui/button'
@@ -140,14 +141,41 @@ const installed = computed(() => plugins.value.map(plugin => {
   return { plugin, nodes, update: evidence(plugin) }
 }))
 
+const reportsSize = ref(false)
 let listGeneration = 0
+let sizeTimer: number | undefined
+onUnmounted(() => {
+  listGeneration++
+  window.clearTimeout(sizeTimer)
+})
+// Loading the node catalog compiles enabled plugins in the background. Stop
+// after five minutes, because a plugin that fails to compile never gets a size.
+function pollSizes(generation: number, attempts = 100) {
+  window.clearTimeout(sizeTimer)
+  if (!attempts || !reportsSize.value || !plugins.value.some(plugin =>
+    plugin.enabled && !plugin.credentialProvider && plugin.compiledSizeBytes === undefined)) return
+  sizeTimer = window.setTimeout(async () => {
+    try {
+      const response = await pluginClient.listPlugins({})
+      if (generation !== listGeneration) return
+      const sizes = new Map(response.plugins.map(plugin => [plugin.installation, plugin.compiledSizeBytes]))
+      for (const plugin of plugins.value) plugin.compiledSizeBytes = sizes.get(plugin.installation)
+    } catch {
+      // Keep the list and try again.
+    }
+    if (generation === listGeneration) pollSizes(generation, attempts - 1)
+  }, 3000)
+}
 async function load() {
   const generation = ++listGeneration
+  window.clearTimeout(sizeTimer)
   if (tenant.value === null) return
   try {
     const response = await pluginClient.listPlugins({})
     if (generation !== listGeneration) return
     plugins.value = response.plugins
+    reportsSize.value = response.reportsCompiledSize
+    pollSizes(generation)
     if (plugins.value.some(plugin => plugin.enabled)) {
       // The installed IDs remain useful even if the editor catalog is unavailable.
       void flowStore.loadNodeTypes().catch(() => undefined)
@@ -519,6 +547,10 @@ async function reloadPlugins(removed: boolean) {
             v-if="plugin.origin?.signed"
             class="inline-flex items-center gap-1.5"
           ><ShieldCheck class="size-4" />Verified signature</span>
+          <PluginSize
+            v-if="reportsSize"
+            :bytes="plugin.compiledSizeBytes"
+          />
         </div>
         <ProtectedBindings
           v-if="auth.administrator && plugin.operations.some(op => op.operation.startsWith('protected-'))"

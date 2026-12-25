@@ -7,6 +7,7 @@ import { RouterLink } from 'vue-router'
 import { errorMessage, systemClient } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import type { GetSystemStatusResponse } from '@/gen/wormation/v1/system_pb'
+import { formatBytes } from '@/lib/bytes'
 
 const refreshIntervalMs = 15_000
 const controller = new AbortController()
@@ -17,7 +18,6 @@ const error = ref('')
 let timer: number | undefined
 
 const number = new Intl.NumberFormat()
-const decimal = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 })
 const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 })
 
 const configuration = computed(() => snapshot.value?.configuration)
@@ -31,17 +31,6 @@ const configurationReady = computed(() => {
 
 function formatPercent(value: number | undefined): string {
   return value === undefined ? 'Unavailable' : percent.format(value / 100)
-}
-
-function formatBytes(bytes: bigint): string {
-  let value = Number(bytes)
-  let unit = 'B'
-  for (const largerUnit of ['KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB']) {
-    if (value < 1024) break
-    value /= 1024
-    unit = largerUnit
-  }
-  return `${decimal.format(value)} ${unit}`
 }
 
 const databaseMetrics = computed(() => {
@@ -347,6 +336,20 @@ onUnmounted(() => {
           >
             Server process metrics are unavailable.
           </p>
+          <dl
+            v-if="snapshot.plugins"
+            class="border-t p-4"
+          >
+            <dt class="text-sm text-muted-foreground">
+              Loaded plugins
+            </dt>
+            <dd class="mt-1 font-medium tabular-nums">
+              {{ number.format(snapshot.plugins.loaded) }} loaded · limit {{ number.format(snapshot.plugins.limit) }} · {{ formatBytes(snapshot.plugins.compiledSizeBytes) }} compiled code
+            </dd>
+            <dd class="mt-1 text-xs text-muted-foreground">
+              Plugins of all tenants on this replica. The limit rises to fit the plugins that are loaded together, up to 128. Compiled code can take less physical memory.
+            </dd>
+          </dl>
         </section>
 
         <section

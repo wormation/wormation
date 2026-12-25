@@ -203,6 +203,7 @@ fn to_pb(version: plugins::Version) -> pb::PluginVersion {
         installation: version.installation.to_string(),
         operations: operations(version.operation_requests, &version.operation_grants),
         lookups_json: version.lookups.to_string(),
+        compiled_size_bytes: None,
         provider_pin: version.provider_pin.unwrap_or_default(),
         credential_usage: None,
         node_count: None,
@@ -756,7 +757,11 @@ impl PluginService for PluginApi {
                     .as_ref()
                     .map(|_| l.revision.to_string())
                     .unwrap_or_default();
+                let (icon, custom_icon) = package_icon(l.icon(), &l.icons);
                 pb::DevPlugin {
+                    compiled_size_bytes: self.0.plugins.compiled_size(&l.digest),
+                    icon,
+                    custom_icon,
                     package: l.package,
                     path: l.path,
                     component_path: l.component_path,
@@ -776,7 +781,10 @@ impl PluginService for PluginApi {
                 }
             })
             .collect();
-        Ok(Response::new(pb::ListDevPluginsResponse { links }))
+        Ok(Response::new(pb::ListDevPluginsResponse {
+            links,
+            reports_compiled_size: true,
+        }))
     }
 
     async fn browse_dev_plugin_directories(
@@ -1729,6 +1737,7 @@ impl PluginService for PluginApi {
             }
         }
         Ok(Response::new(pb::ListPluginsResponse {
+            reports_compiled_size: true,
             plugins: plugins
                 .into_iter()
                 .map(|version| {
@@ -1740,6 +1749,7 @@ impl PluginService for PluginApi {
                         && (version.requests_credential || !version.credential_recipes.is_empty()))
                     .then(|| usage.remove(&version.installation).unwrap_or_default());
                     pb::PluginVersion {
+                        compiled_size_bytes: self.0.plugins.compiled_size(&version.digest),
                         credential_usage,
                         node_count: totals.map(|(nodes, _)| nodes as u64),
                         flow_count: totals.map(|(_, flows)| flows as u64),

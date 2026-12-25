@@ -43,3 +43,16 @@ it('explains which worker credential checks need attention', async () => {
   expect(view.text()).not.toContain('All online workers report a credential key')
   view.unmount()
 })
+
+it('shows the plugin cache only when the server reports it', async () => {
+  const pinia = createPinia()
+  useAuthStore(pinia).user = create(UserSchema, { tenantId: 'tenant', superAdmin: true })
+  for (const plugins of [undefined, { loaded: 17, limit: 17, compiledSizeBytes: 140n * 1024n * 1024n }]) {
+    vi.mocked(systemClient.getSystemStatus).mockResolvedValue(create(GetSystemStatusResponseSchema, { plugins }))
+    const view = mount(SystemView, { global: { plugins: [pinia], stubs: { RouterLink: true, UpdateStatus: true } } })
+    await flushPromises()
+    expect(view.text().includes('17 loaded · limit 17 · 140 MiB compiled code')).toBe(!!plugins)
+    expect(view.text().includes('Loaded plugins')).toBe(!!plugins)
+    view.unmount()
+  }
+})

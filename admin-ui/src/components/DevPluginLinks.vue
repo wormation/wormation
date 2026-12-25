@@ -9,6 +9,8 @@ import { Input } from '@/components/ui/input'
 import type { DevPlugin } from '@/gen/wormation/v1/plugin_pb'
 import { useFlowStore } from '@/stores/flows'
 import DirectoryPicker from './DirectoryPicker.vue'
+import NodeIcon from './NodeIcon.vue'
+import PluginSize from './PluginSize.vue'
 import ProtectedBindings from './ProtectedBindings.vue'
 import { ServerDirectoryProvider } from './ServerDirectoryProvider'
 
@@ -21,6 +23,7 @@ watch([section, () => props.manage, () => route.hash], ([element, manage, hash])
 }, { flush: 'post' })
 const emit = defineEmits<{ present: [boolean] }>()
 const links = ref<DevPlugin[]>([])
+const reportsSize = ref(false)
 const path = ref('')
 const picker = ref<InstanceType<typeof DirectoryPicker>>()
 const browsing = ref(false)
@@ -69,6 +72,7 @@ async function refresh() {
     const data = await pluginClient.listDevPlugins({}, { signal: controller.signal })
     if (current !== generation) return
     links.value = data.links
+    reportsSize.value = data.reportsCompiledSize
     emit('present', !!data.links.length)
     statusError.value = ''
   } catch (e) {
@@ -271,6 +275,13 @@ async function link() {
       class="space-y-2 border-t pt-3"
     >
       <div class="flex flex-wrap items-center gap-2">
+        <div class="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+          <NodeIcon
+            :name="item.icon || 'package'"
+            :glyph="item.customIcon"
+            class="size-4"
+          />
+        </div>
         <strong>{{ item.package }}</strong>
         <span class="rounded bg-muted px-2 text-xs">Dev</span>
         <span
@@ -285,7 +296,13 @@ async function link() {
           :title="`Active build ${item.digest}`"
           :aria-label="`Active build ${item.digest.slice(0, 12)}`"
         >{{ item.digest.slice(0, 12) }}</code>
-        <span class="mr-auto text-muted-foreground">{{ new Date(item.lastBuiltAt).toLocaleString() }}</span>
+        <span class="text-muted-foreground">{{ new Date(item.lastBuiltAt).toLocaleString() }}</span>
+        <PluginSize
+          v-if="reportsSize && item.kinds.length"
+          :bytes="item.compiledSizeBytes"
+          class="text-muted-foreground"
+        />
+        <span class="mr-auto" />
         <template v-if="manage">
           <Button
             size="sm"
