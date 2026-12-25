@@ -108,7 +108,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
-      start_period: 30s
+      start_period: 300s # the first start applies all migrations
     volumes:
       - ${WORMATION_OIDC_KEY_DIRECTORY:-../target/oidc}:/run/wormation-oidc:ro
       - ${WORMATION_PLUGIN_HOST_DIRECTORY:-../target/plugins}:/plugins:ro

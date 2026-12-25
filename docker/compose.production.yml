@@ -63,7 +63,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
-      start_period: 30s
+      start_period: 300s # the first start applies all migrations
 
   worker:
     image: ghcr.io/wormation/wormation-worker:v0.64.0

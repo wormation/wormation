@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Fixed
+
+- A first start on a slow computer no longer fails after about 90 seconds while
+  the server still sets up the database. Compose and the quick start command
+  now allow five minutes.
+- The Docker install guide creates credential keys without a mounted folder.
+  The previous command failed on Linux with "Permission denied".
+
 ## [0.64.0] - 2026-12-25
 
 ### Added
