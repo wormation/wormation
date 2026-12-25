@@ -318,7 +318,7 @@ test('validate previews and upgrade an existing dashboard on the first gauge sav
           name: 'preview_dashboard_panel', arguments: { panel: invalid },
         } },
       })
-      expect(await response.json()).toMatchObject({ error: { code: -32602 } })
+      expect(await response.json()).toMatchObject({ result: { isError: true } })
     }
   } finally {
     await accounts.revokeApiToken({ id: grant.metadata?.id }, auth)
@@ -441,7 +441,7 @@ test('choose a table by folder, group orders by hour of day and exclude a channe
         headers: { ...headers, Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25' },
         data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'preview_dashboard_panel', arguments: { panel: hostile } } },
       })
-      expect(await response.json(), body).toMatchObject({ error: { code: -32602 } })
+      expect(await response.json(), body).toMatchObject({ result: { isError: true } })
     }
   } finally {
     await accounts.revokeApiToken({ id: grant.metadata?.id }, auth)
@@ -572,7 +572,7 @@ test.describe('database panel permissions', () => {
     const foreign = await accounts.issueApiToken({ name: 'Other tenant', scopes: ['dashboards:read', 'runs:read'] }, auth)
     try {
       await expect(api.getDashboardQueryResult({ queryId: savedId }, auth)).rejects.toThrow(/not_found/)
-      expect(await mcp(foreign.token, savedId)).toMatchObject({ error: { code: -32602 } })
+      expect(await mcp(foreign.token, savedId)).toMatchObject({ result: { isError: true } })
     } finally {
       await accounts.revokeApiToken({ id: foreign.metadata?.id }, auth)
     }

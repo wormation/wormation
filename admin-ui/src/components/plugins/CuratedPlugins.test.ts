@@ -7,7 +7,7 @@ import { ListNodeTypesResponseSchema } from '@/gen/wormation/v1/flow_pb'
 import {
   FetchPluginResponseSchema, GetCuratedImageResponseSchema, GetPluginFetchResponseSchema, InstallPluginResponseSchema,
   ListCuratedPluginsResponseSchema, ListPluginsResponseSchema, ListPluginSourcesResponseSchema, PluginQuality,
-  PluginVersionSchema, QualityCheckStatus, type PluginVersion,
+  PluginVersionSchema, QualityCheckStatus, SearchPluginsResponseSchema, type PluginVersion,
 } from '@/gen/wormation/v1/plugin_pb'
 import PluginsView from '@/views/PluginsView.vue'
 
@@ -18,7 +18,8 @@ vi.mock('@/api/client', () => ({
   pluginClient: {
     listPlugins: vi.fn(), listPluginSources: vi.fn(), listCuratedPlugins: vi.fn(), getCuratedImage: vi.fn(),
     fetchPlugin: vi.fn(), getPluginFetch: vi.fn(), installPlugin: vi.fn(), setPluginActivation: vi.fn(),
-    listPluginCredentials: vi.fn(async () => ({ candidates: [] })), browseGithub: vi.fn(async () => ({ results: { repositories: [] } })),
+    listPluginCredentials: vi.fn(async () => ({ candidates: [] })), searchPlugins: vi.fn(),
+    browseGithub: vi.fn(async () => ({ results: { repositories: [] } })),
   },
 }))
 
@@ -64,7 +65,7 @@ beforeEach(() => {
   vi.mocked(pluginClient.listCuratedPlugins).mockImplementation(() => Promise.resolve(catalog()))
   vi.mocked(pluginClient.getCuratedImage).mockResolvedValue(create(GetCuratedImageResponseSchema, { data: new Uint8Array([1]) }))
 })
-async function open(tab = 'Curated') {
+async function open(tab = 'Plugin catalog') {
   const view = mount(PluginsView, { global: { plugins: [createPinia()] }, attachTo: document.body })
   await flushPromises()
   await view.get(`button[aria-label="${tab}"]`).trigger('click')
@@ -78,14 +79,14 @@ const button = (name: string) => Array.from(document.querySelectorAll<HTMLButton
 it('shows quality, filters locally and loads only thumbnails in the list', async () => {
   const view = await open()
   try {
-    const cards = () => view.findAll('[aria-label="Curated plugins"] > li')
+    const cards = () => view.findAll('[aria-label="Tested plugins"] > li')
     expect(cards().map(card => card.get('h3').text())).toEqual(['Accounts', 'Notes'])
     expect(cards()[1]?.text()).toContain('Quality: Silver')
     expect(vi.mocked(pluginClient.getCuratedImage).mock.calls.map(([request]) => request.sha256)).toEqual(['t1'])
-    await view.get('input[aria-label="Find a curated plugin"]').setValue('WRITE notes')
+    await view.get('input[aria-label="Find a tested plugin"]').setValue('WRITE notes')
     expect(cards()).toHaveLength(1)
-    await view.get('input[aria-label="Find a curated plugin"]').setValue('missing')
-    expect(view.text()).toContain('No curated plugin matches')
+    await view.get('input[aria-label="Find a tested plugin"]').setValue('missing')
+    expect(view.text()).toContain('No tested plugin matches')
     expect(pluginClient.listCuratedPlugins).toHaveBeenCalledTimes(1)
   } finally {
     view.unmount()
@@ -242,6 +243,36 @@ it('marks the tested release in the version list', async () => {
     expect(row('v1.2.0')).toContain('Tested')
     expect(row('v1.2.0')).toContain('Silver')
     expect(row('v1.3.0')).not.toContain('Tested')
+  } finally {
+    view.unmount()
+  }
+})
+
+it('offers the community marketplace after the tested plugins and continues a search there', async () => {
+  vi.mocked(pluginClient.searchPlugins).mockResolvedValue(create(SearchPluginsResponseSchema, {}))
+  const view = await open()
+  try {
+    const sections = view.get('[aria-label="Plugin sections"]').findAll('button').map(item => item.attributes('aria-label'))
+    expect(sections).toEqual(['Installed', 'Plugin catalog'])
+    expect(view.text()).toContain('Browse community marketplace')
+    await view.get('input[aria-label="Find a tested plugin"]').setValue('weather')
+    await view.findAll('button').find(item => item.text().includes('for “weather”'))?.trigger('click')
+    await flushPromises()
+    expect(pluginClient.searchPlugins).toHaveBeenCalledWith({ query: 'weather', page: 0 }, expect.anything())
+    expect(view.get('button[aria-label^="More plugin sections"]').text()).toBe('Community marketplace')
+  } finally {
+    view.unmount()
+  }
+})
+
+it('keeps the community marketplace in view when the catalog is disabled', async () => {
+  vi.mocked(pluginClient.listPluginSources).mockResolvedValue(create(ListPluginSourcesResponseSchema, {
+    discoveryEnabled: true, githubListEnabled: true,
+  }))
+  const view = await open('Community marketplace')
+  try {
+    expect(view.text()).toContain('Anyone can publish here')
+    expect(view.text()).not.toContain('Plugin catalog')
   } finally {
     view.unmount()
   }

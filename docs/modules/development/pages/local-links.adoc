@@ -45,7 +45,7 @@ just dev
 ----
 
 . Build the project with `sh build.sh` in its checkout.
-. Open *Admin settings → Plugins → Development → Linked directories*.
+. Open *Admin settings → Plugins → More → Development → Linked directories*.
 Choose *Add plugin directory*, paste the absolute project directory on the server and choose *Save directory*.
 If validation fails, correct the path or build in the open dialog and try again.
 Repeat for other checkouts, even on different drives. No parent directory list or restart is needed.

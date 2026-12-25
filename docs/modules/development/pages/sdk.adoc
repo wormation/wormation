@@ -2,7 +2,7 @@
 
 
 For a complete worked example, start with xref:tutorials:plugin-tutorial.adoc[Build your first WASM plugin].
-In the Admin UI, open *Admin settings → Plugins → Development* for starter repositories,
+In the Admin UI, open *Admin settings → Plugins → More → Development* for starter repositories,
 copyable build and release commands, and public and private distribution instructions.
 This reference covers the component interface, language templates, and installation options.
 

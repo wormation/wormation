@@ -451,13 +451,14 @@ including queued runs. A running invocation may finish. Upgrades and reinstalls
 keep the same network access. Check for overlapping entries before revoking
 access. Earlier plugin-specific rules are imported disabled for review.
 
-== Curated plugins
+[#_curated_plugins]
+== Plugin catalog
 
-*Admin settings → Plugins → Curated* lists plugins that the Wormation team tested. Each entry
+*Admin settings → Plugins → Plugin catalog* lists plugins that the Wormation team tested. Each entry
 names one release, the test date and the Wormation version used. Community plugins follow the
 same rules as plugins from the Wormation organization.
 
-. Open *Curated* and choose *Install* on a plugin. Select the card first to see screenshots,
+. Open *Plugin catalog* and choose *Install* on a plugin. Select the card first to see screenshots,
 quality checks and the repository.
 . Wait while Wormation downloads and checks the release. Missing credential providers are
 installed first.
@@ -468,6 +469,11 @@ The release is installed disabled and has no access until you approve it. Wormat
 file with the SHA-256 of the tested release. If they differ, installation stops and nothing is
 installed. If the package was previously installed from another source, Wormation asks before it
 continues. Existing flows keep their current version until you upgrade them.
+
+For plugins outside the catalog, choose *More → Community marketplace*. If a catalog search finds
+nothing, you can continue it there with one click. Configure GitHub access and your
+own Git hosts there under *Instances*. *More* also contains *Private sources* and *Development*. If the catalog is turned off, *Community marketplace* takes
+its place next to *Installed*.
 
 === Quality levels
 
@@ -521,7 +527,7 @@ https://github.com/wormation/plugin-jira/releases/tag/v0.1.0[Jira Cloud 0.1.0 re
 link to the read-only example for the Marketplace build. Import it as a
 draft and bind your own connection before testing.
 
-In *Admin settings → Plugins → Marketplace*, select GitHub (the default) or a configured instance.
+In *Admin settings → Plugins → More → Community marketplace*, select GitHub (the default) or a configured instance.
 The selected source automatically loads its available plugins: repositories that carry the
 self-applied `wormation-plugin` topic. One repository is the marketplace entry for one package;
 opening *Versions* reads its release tags. Listing never clones, downloads or enumerates releases.
@@ -568,7 +574,7 @@ The worker looks up tags in batches and resolves missing tags individually.
 rechecks the repository, release, tag and asset before downloading.
 Named instances and authenticated release listings bypass this cache.
 
-In *Marketplace instances*, choose *Configure GitHub search*. Select a *GitHub API*
+In *More → Community marketplace → Instances*, choose *Configure GitHub search*. Select a *GitHub API*
 credential or use *+* to create one for `https://api.github.com`. Prefer a
 fine-grained token with only public repository read access and no write permissions.
 Choose *Save search credential*. Built-in search stays public only. A worker
@@ -582,7 +588,7 @@ rolling minute. Other clients can consume the same GitHub account or IP quota.
 Remaining searches and local reset time come from GitHub when available;
 secondary limits can still require a longer wait.
 
-In *Marketplace instances*, choose *Configure GitHub releases* to authenticate public release and download
+In *More → Community marketplace → Instances*, choose *Configure GitHub releases* to authenticate public release and download
 requests separately. Select a saved GitHub API credential (you can reuse the search
 credential) and choose *Save release credential*. Leave search anonymous to keep
 local browsing. Existing search settings stay unchanged on upgrade. Changing this
@@ -614,7 +620,7 @@ GitHub listing (anonymous and authenticated) while preserving Search; named
 instances remain available. `WORMATION_PLUGIN_DISCOVERY=false` disables forge
 discovery, including cached browsing and named listing.
 
-In *Marketplace instances → Add instance*, enter a unique name, provider and HTTPS installation root,
+In *More → Community marketplace → Instances → Add instance*, enter a unique name, provider and HTTPS installation root,
 such as `https://git.example.org/tools` (omit the API suffix). Repeat for each Forgejo or GitLab installation.
 Anonymous searches show public projects. For private projects, select a *Forgejo API* or *GitLab API* credential.
 For private GitHub.com repositories, add a named *GitHub.com* instance using a *GitHub API* credential
@@ -639,7 +645,7 @@ Use direct downloads: custom instances do not follow redirects to external objec
 Repository IDs are local to an instance. A package version cannot be overwritten by a different host.
 
 Alternatively, commit `dist/plugin.wormation-plugin` as a regular file before tagging `v1.2.0`.
-In *Private sources → Add Git source* enter `Acme`, `https://git.example.org/acme/format.git`
+In *More → Private sources → Add Git source* enter `Acme`, `https://git.example.org/acme/format.git`
 and `format`. Select an optional read-only HTTP Basic credential bound to
 `https://git.example.org` (use a read token as password). Create or edit it inline with *+* or the pencil, test access, save and refresh versions.
 This path uses HTTPS Git, even on GitHub. It never falls back to release assets or builds source.

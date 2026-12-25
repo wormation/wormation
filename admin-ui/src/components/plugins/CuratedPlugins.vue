@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CircleCheck, Download, ExternalLink, RefreshCw, Search, Sparkles } from '@lucide/vue'
+import { CircleCheck, Download, ExternalLink, RefreshCw, Search, Sparkles, Store } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -20,7 +20,7 @@ const emit = defineEmits<{
   installed: [plugins: PluginVersion[]]
   versions: [plugin: CuratedPlugin]
   manage: [plugin: PluginVersion]
-  marketplace: []
+  marketplace: [query: string]
 }>()
 const { list, loading, error, images, byPackage, load } = props.curated
 const query = ref('')
@@ -50,6 +50,8 @@ const rows = computed(() => {
     .sort((a, b) => a.name.localeCompare(b.name))
     .map(plugin => ({ plugin, state: installState(plugin, props.installed) }))
 })
+/** A search without a tested match can continue in the marketplace. */
+const unmatched = computed(() => rows.value.length ? '' : query.value.trim())
 const age = computed(() => {
   const minutes = Math.floor((list.value?.ageSeconds ?? 0) / 60)
   return minutes < 1 ? 'just now' : minutes < 60 ? `${minutes} min ago` : `${Math.floor(minutes / 60)} h ago`
@@ -124,7 +126,7 @@ defineExpose({ install })
           <Input
             v-model="query"
             type="search"
-            aria-label="Find a curated plugin"
+            aria-label="Find a tested plugin"
             placeholder="Find a plugin by name or service"
             class="pl-9"
             maxlength="100"
@@ -179,9 +181,9 @@ defineExpose({ install })
       <Button
         v-if="!list"
         size="sm"
-        @click="emit('marketplace')"
+        @click="emit('marketplace', '')"
       >
-        Open Marketplace
+        Open community marketplace
       </Button>
     </div>
 
@@ -190,7 +192,7 @@ defineExpose({ install })
       role="status"
       class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
     >
-      <span class="sr-only">Loading curated plugins…</span>
+      <span class="sr-only">Loading plugins…</span>
       <div
         v-for="n in 6"
         :key="n"
@@ -201,7 +203,7 @@ defineExpose({ install })
     <ul
       v-if="rows.length"
       class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
-      aria-label="Curated plugins"
+      aria-label="Tested plugins"
     >
       <li
         v-for="{ plugin, state } in rows"
@@ -292,13 +294,39 @@ defineExpose({ install })
       v-else-if="list"
       class="rounded-2xl border border-dashed px-5 py-10 text-center text-sm"
     >
-      <p>{{ list.plugins.length ? 'No curated plugin matches these filters.' : 'The curated list is empty.' }}</p>
+      <p>{{ list.plugins.length ? 'No tested plugin matches these filters.' : 'The catalog is empty.' }}</p>
       <Button
+        v-if="list.plugins.length"
         class="mt-3"
         variant="outline"
-        @click="list.plugins.length ? clear() : emit('marketplace')"
+        @click="clear"
       >
-        {{ list.plugins.length ? 'Clear filters' : 'Open Marketplace' }}
+        Clear filters
+      </Button>
+    </div>
+    <div
+      v-if="list"
+      class="flex flex-wrap items-center gap-3 rounded-2xl border bg-muted/30 p-4 text-sm"
+    >
+      <Store
+        class="size-5 shrink-0 text-muted-foreground"
+        aria-hidden="true"
+      />
+      <div class="min-w-0 flex-1 basis-64">
+        <p class="font-medium">
+          Can't find what you need?
+        </p>
+        <p class="text-muted-foreground">
+          Anyone can publish in the community marketplace. Most of its plugins are not tested by us, so check the
+          publisher before you install one.
+        </p>
+      </div>
+      <Button
+        variant="outline"
+        class="h-auto min-h-9 max-w-full whitespace-normal [overflow-wrap:anywhere]"
+        @click="emit('marketplace', unmatched)"
+      >
+        {{ unmatched ? `Search the community marketplace for “${unmatched}”` : 'Browse community marketplace' }}
       </Button>
     </div>
     <div

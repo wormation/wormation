@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
-- **Curated** under **Settings → Plugins** lists plugins that the Wormation team
+- **Plugin catalog** under **Settings → Plugins** lists plugins that the Wormation team
   tested, with a quality level from Bronze to Platinum, the result of every
   quality check and screenshots. **Install** downloads the tested release,
   adds missing credential providers and then asks which access to approve. If
@@ -18,7 +18,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   review of its newest stable release.
 - **Select all requested** in the approval dialog selects everything a plugin
   requests. Nothing is approved until you confirm.
-- Agents with admin access can read the curated list with `list_curated_plugins`.
+- Agents with admin access can read the plugin catalog with `list_curated_plugins`.
 - `validate_flow`, `create_flow` and `patch_flow` warn about required fields
   without a value and about unknown field names of plugin nodes. Drafts can
   still be saved.
@@ -28,6 +28,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - The plugin pages have a new layout. **Installed** shows the quality level of
   tested releases, has a search and keeps nodes and access details folded.
+  The marketplace is now **Community marketplace** and moved to **More**, with
+  **Private sources** and **Development**. Marketplace instances are now under
+  **Community marketplace → Instances**.
 - Administrators can edit saved connection destinations, including OpenAI-compatible
   Base URLs, without replacing flow references. Changing the destination requires
   re-entering the secrets. Older clients must reload with a current editor to

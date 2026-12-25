@@ -33,7 +33,7 @@ export default {
       steps: [
         'Choose GitHub API, GitLab API or Forgejo API. Enter https://api.github.com for GitHub.com, https://gitlab.com for GitLab.com, or your HTTPS installation URL for GitLab or Forgejo. Include any deployment subpath but omit /api/v4 or /api/v1.',
         'Enter an access token and test the connection. Testing reads the current user. Grant access to the repositories you need. Use a separate read-only credential for discovery when a workflow also needs write access.',
-        'Select the saved credential in the matching node or in Admin settings → Plugins → Marketplace instances. You can also create with + or edit with the pencil in either place. Changing a shared token affects all its users.',
+        'Select the saved credential in the matching node or in Admin settings → Plugins → More → Community marketplace → Instances. You can also create with + or edit with the pencil in either place. Changing a shared token affects all its users.',
       ],
     },
     {

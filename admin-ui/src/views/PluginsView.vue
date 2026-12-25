@@ -410,7 +410,7 @@ async function reloadPlugins(removed: boolean) {
       v-if="tab === 'Curated' && catalog && !catalog.curatedEnabled"
       class="text-sm text-muted-foreground"
     >
-      Curated plugins are disabled by the operator.
+      The plugin catalog is disabled by the operator.
     </p>
     <CuratedPlugins
       v-if="catalog?.curatedEnabled"
@@ -421,7 +421,7 @@ async function reloadPlugins(removed: boolean) {
       @installed="installedCurated"
       @versions="curatedVersions"
       @manage="open($event)"
-      @marketplace="tab = 'Marketplace'"
+      @marketplace="marketplace?.find($event)"
     />
     <div
       v-if="tab === 'Installed' && !loading && !plugins.length && !hasLinks && !error"
@@ -432,20 +432,20 @@ async function reloadPlugins(removed: boolean) {
         No plugins installed
       </h2>
       <p class="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
-        Start with a plugin that the Wormation team has tested, or find more in the Marketplace.
+        Start with a plugin that the Wormation team has tested, or browse the community marketplace.
       </p>
       <div class="mt-4 flex flex-wrap justify-center gap-2">
         <Button
           v-if="catalog?.curatedEnabled"
           @click="tab = 'Curated'"
         >
-          <Sparkles /> Browse curated plugins
+          <Sparkles /> Browse tested plugins
         </Button>
         <Button
           :variant="catalog?.curatedEnabled ? 'outline' : 'default'"
           @click="tab = 'Marketplace'"
         >
-          Browse marketplace
+          Browse community marketplace
         </Button>
       </div>
     </div>

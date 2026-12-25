@@ -22,7 +22,11 @@ test('gRPC-Web carries the server retry delay without a GitHub request', async (
   sql(`UPDATE github_topic_cache SET pages=jsonb_build_array(jsonb_build_object(
     'repos','[[31,"org/example","fixture plugin"]]'::jsonb,'validated',floor(extract(epoch FROM now()))::bigint,
     'more',false,'partial',false))`)
-  await page.getByText('Marketplace', { exact: true }).click()
+  const openMarketplace = async () => {
+    await page.getByRole('button', { name: /^More plugin sections/ }).click()
+    await page.getByRole('menuitemradio', { name: 'Community marketplace' }).click()
+  }
+  await openMarketplace()
   const button = page.getByRole('button', { name: 'Search GitHub' })
   await expect(page.getByText('org/example', { exact: true })).toBeVisible()
   expect((await plugins.browseGithub({}, caller)).results?.repositories[0]?.installed).toBe(false)
@@ -46,7 +50,7 @@ test('gRPC-Web carries the server retry delay without a GitHub request', async (
   sql(`UPDATE github_anonymous_budget SET state=jsonb_build_object('until',
     floor(extract(epoch FROM clock_timestamp())*1000)::bigint+90000)`)
   try {
-    await page.getByText('Marketplace instances', { exact: true }).click()
+    await page.getByRole('button', { name: 'Instances', exact: true }).click()
     await page.getByRole('button', { name: 'Configure GitHub search' }).click()
     await page.getByRole('button', { name: 'Create credential' }).click()
     const dialog = page.getByRole('dialog')
@@ -73,11 +77,11 @@ test('gRPC-Web carries the server retry delay without a GitHub request', async (
     expect(both.githubRevision).toBe(binding.githubRevision)
     sql(`UPDATE github_search_budgets SET core=jsonb_build_object('remaining',8,
       'reset',floor(extract(epoch FROM clock_timestamp())*1000)::bigint+180000)`)
-    await page.getByText('Marketplace', { exact: true }).click()
+    await page.getByRole('button', { name: 'Browse', exact: true }).click()
     await page.getByLabel('GitHub repository', { exact: true }).fill('org/example')
     await page.getByRole('button', { name: 'Open repository' }).click()
     await expect(page.getByText(/^Remaining requests reserved for Preview/)).toBeVisible({ timeout: 15000 })
-    await page.getByText('Marketplace instances', { exact: true }).click()
+    await page.getByRole('button', { name: 'Instances', exact: true }).click()
     await page.getByRole('button', { name: 'Configure GitHub releases' }).click()
     await page.locator('#github-releases').click()
     await page.getByRole('option', { name: 'Anonymous' }).click()
@@ -102,9 +106,10 @@ test('gRPC-Web carries the server retry delay without a GitHub request', async (
       instanceId, revision: 1n, operation: { case: 'search', value: 'public' },
     } } }, caller)
     await page.reload()
-    await page.getByText('Marketplace instances', { exact: true }).click()
+    await openMarketplace()
+    await page.getByRole('button', { name: 'Instances', exact: true }).click()
     await expect(page.getByText(/Authenticated · public only/)).toBeVisible()
-    await page.getByText('Marketplace', { exact: true }).click()
+    await page.getByRole('button', { name: 'Browse', exact: true }).click()
     await page.getByPlaceholder('Search plugins').fill('public')
     await button.click()
     await expect(page.getByText(/Retry the limited search in 1[5-8]\ds/)).toBeVisible({ timeout: 15000 })
@@ -113,7 +118,7 @@ test('gRPC-Web carries the server retry delay without a GitHub request', async (
       expect(prior.retrySeconds).toBeGreaterThan(150)
     }
     await plugins.removeMarketplaceInstance({ id: instanceId, revision: 1n }, caller)
-    await page.getByText('Marketplace instances', { exact: true }).click()
+    await page.getByRole('button', { name: 'Instances', exact: true }).click()
     await page.getByRole('button', { name: 'Configure GitHub search' }).click()
     await page.locator('#github-search').click()
     await page.getByRole('option', { name: 'Anonymous' }).click()
@@ -121,7 +126,7 @@ test('gRPC-Web carries the server retry delay without a GitHub request', async (
     await expect(page.getByText(/Anonymous \(up to/)).toBeVisible()
     await expect(plugins.getPluginFetch({ id: job.id }, caller)).rejects.toMatchObject({ code: Code.FailedPrecondition })
     await expect(plugins.fetchPlugin({ target }, caller)).rejects.toMatchObject({ code: Code.FailedPrecondition })
-    await page.getByText('Marketplace', { exact: true }).click()
+    await page.getByRole('button', { name: 'Browse', exact: true }).click()
     await page.getByPlaceholder('Search plugins').fill('public')
     await button.click()
     await expect(page.getByText(/Retry the limited search in \d+s/)).toBeVisible()

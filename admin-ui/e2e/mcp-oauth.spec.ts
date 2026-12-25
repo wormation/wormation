@@ -100,7 +100,7 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   await page.getByRole('button', { name: 'Save restrictions' }).click()
   await page.getByRole('button', { name: 'Remove access' }).click()
   await expect(page.getByText('Tool access updated')).toBeVisible()
-  expect(await (await call('patch_flow', patch)).json()).toMatchObject({ error: { message: expect.stringContaining('Tool unavailable') } })
+  expect(await (await call('patch_flow', patch)).json()).toMatchObject({ result: { isError: true, content: [{ text: expect.stringContaining('Tool unavailable') }] } })
   const renew = (refresh: string, extra: Record<string, string> = {}) => request.post('/oauth/token', {
     form: { grant_type: 'refresh_token', client_id: client.client_id, refresh_token: refresh, ...extra },
   })
@@ -111,7 +111,7 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   const rotated = tokens(await response.json())
   expect((await call('get_flow', { id: flow.id })).status()).toBe(401)
   headers.Authorization = `Bearer ${rotated.access}`
-  expect(await (await call('patch_flow', patch)).json()).toMatchObject({ error: { message: expect.stringContaining('Tool unavailable') } })
+  expect(await (await call('patch_flow', patch)).json()).toMatchObject({ result: { isError: true, content: [{ text: expect.stringContaining('Tool unavailable') }] } })
   expect((await call('get_flow', { id: flow.id })).status()).toBe(200)
   await page.getByRole('button', { name: 'Revoke', exact: true }).click()
   await page.getByRole('alertdialog').getByRole('button', { name: 'Revoke' }).click()
@@ -164,7 +164,7 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   await page.setViewportSize({ width: 1280, height: 900 })
   await choose('Admin')
   const all = await selected()
-  expect(all).toHaveLength(138)
+  expect(all).toHaveLength(139)
   expect(all).toEqual(expect.arrayContaining(['try_mcp_tool', 'check_mcp_bindings', 'decide_agent_tool',
     'begin_grpc_reflection', 'get_grpc_reflection', 'list_native_references', 'purge_archived_flows', 'review_plugin_credentials',
     'list_dashboards', 'get_dashboard', 'query_dashboard_panel', 'get_dashboard_query_result',
@@ -202,7 +202,7 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   }
   expect(await exchange()).toEqual(allScopes.filter(s => !['admin', 'flows:purge'].includes(s)).sort())
   const inspection = headers.Authorization
-  expect(await (await call('create_environment', { name: 'blocked' })).json()).toMatchObject({ error: { message: expect.stringContaining('Tool unavailable') } })
+  expect(await (await call('create_environment', { name: 'blocked' })).json()).toMatchObject({ result: { isError: true, content: [{ text: expect.stringContaining('Tool unavailable') }] } })
   for (const [name, scope] of Object.entries({ create_environment: 'admin', purge_archived_flows: 'flows:purge' })) {
     const challenge = await request.post('/mcp', {
       headers: { ...headers, 'Mcp-Method': 'tools/call', 'Mcp-Name': name },
@@ -229,7 +229,7 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   expect(await (await call('list_workflow_endpoints', {})).json()).toHaveProperty('result.structuredContent.endpoints')
   // Fresh consent for the same client must leave its earlier grant unchanged.
   headers.Authorization = inspection
-  expect(await (await call('list_workflow_endpoints', {})).json()).toMatchObject({ error: { message: expect.stringContaining('Tool unavailable') } })
+  expect(await (await call('list_workflow_endpoints', {})).json()).toMatchObject({ result: { isError: true, content: [{ text: expect.stringContaining('Tool unavailable') }] } })
   expect(await (await call('get_management_context', {})).json()).toMatchObject({ result: { structuredContent: { tools: expect.arrayContaining(inspect) } } })
   await page.goto(`/oauth/authorize?${query}`)
   expect(await selected()).toEqual(all)

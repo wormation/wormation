@@ -426,7 +426,7 @@ Server and workers need the same queue settings. See xref:setup:queue-backends.a
 |`WORMATION_PLUGIN_CURATED`
 |`true`
 |Server, worker
-|`false` hides the curated plugins and stops requests to `wormation.com`. See xref:marketplace:plugins.adoc#_curated_plugins[Curated plugins].
+|`false` hides the plugin catalog and stops requests to `wormation.com`. See xref:marketplace:plugins.adoc#_curated_plugins[Plugin catalog].
 
 |`WORMATION_GITHUB_BROWSE`
 |`true`

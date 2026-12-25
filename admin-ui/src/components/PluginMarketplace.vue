@@ -11,6 +11,7 @@ import NodeIcon from '@/components/NodeIcon.vue'
 import { forgeProviders } from '@/lib/forgeCredentials'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import MarketplaceRow from '@/components/plugins/MarketplaceRow.vue'
 import PluginQualityBadge from '@/components/plugins/PluginQualityBadge.vue'
 import PluginTabs from '@/components/plugins/PluginTabs.vue'
@@ -47,7 +48,8 @@ const tab = defineModel<string>({ required: true })
 const props = defineProps<{ installed: PluginVersion[]; curated?: Map<string, CuratedPlugin> }>()
 const emit = defineEmits<{ installed: [plugin: PluginVersion | undefined]; catalog: [data: ListPluginSourcesResponse | null]; githubUpdate: [instance: string, update: GithubUpdate]; installCurated: [plugin: CuratedPlugin] }>()
 const confirm = useConfirm()
-const curatedEnabled = ref(false)
+// Assume the default until the settings arrive, so the tabs do not change place.
+const curatedEnabled = ref(true)
 const instances = ref<MarketplaceInstance[]>([])
 const available = computed(() => instances.value.filter(i => i.enabled))
 const instanceId = ref('')
@@ -535,7 +537,16 @@ async function updates(origin: PluginOrigin) {
   suppressList = false
   return versions(target, 0, true)
 }
-defineExpose({ updates })
+/** Continue a catalog search here. */
+async function find(text: string) {
+  if (busy.value) return
+  tab.value = 'Marketplace'
+  await nextTick()
+  if (signal.aborted || !discovery.value || !text) return
+  query.value = text
+  return search(0)
+}
+defineExpose({ updates, find })
 function edit(item?: PluginSource) {
   reset()
   form.value = create(PluginSourceSchema, item ? { ...item } : {})
@@ -589,6 +600,29 @@ function install(previewId: string) {
       :disabled="busy"
     />
     <slot />
+    <ToggleGroup
+      v-if="tab === 'Marketplace' || tab === 'Marketplace instances'"
+      type="single"
+      variant="outline"
+      size="sm"
+      aria-label="Community marketplace"
+      :disabled="busy"
+      :model-value="tab"
+      @update:model-value="value => value && (tab = value as string)"
+    >
+      <ToggleGroupItem
+        value="Marketplace"
+        class="px-3"
+      >
+        Browse
+      </ToggleGroupItem>
+      <ToggleGroupItem
+        value="Marketplace instances"
+        class="px-3"
+      >
+        Instances
+      </ToggleGroupItem>
+    </ToggleGroup>
     <label
       v-if="tab === 'Marketplace' && discovery"
       class="block"
@@ -651,7 +685,7 @@ function install(previewId: string) {
             {{ blocked?.key === 'list' ? 'Retry loading plugins' : 'Retry the limited search' }} in {{ remaining }}s.
           </p>
           <p class="rounded-lg border bg-muted/40 p-3 text-muted-foreground">
-            Authors apply the wormation-plugin topic themselves. Review each publisher and release before
+            Anyone can publish here. The Wormation team has tested only releases that show a quality level. Review each publisher and release before
             installing.
           </p>
           <div
