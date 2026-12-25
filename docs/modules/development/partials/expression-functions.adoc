@@ -6,6 +6,7 @@
 |Text |`upper(text)` → text |Convert to uppercase. |`+upper(" Hello ")+`
 |Text |`lower(text)` → text |Convert to lowercase. |`+lower(" Hello ")+`
 |Text |`trim(text)` → text |Remove leading and trailing whitespace. |`+trim(" Hello ")+`
+|Text |`slug(text, language?)` → text |Join lowercase words with hyphens. Keep Unicode by default or use de (including regional tags like de-AT) for German umlauts and sharp S. |`+slug("Grüße aus Köln", "de")+`
 |Text |`split(text, separator)` → array |Split a string into an array. |`+split("a,b", ",")+`
 |Text |`replace(text, from, to)` → text |Replace all literal occurrences. |`+replace("hello", "h", "H")+`
 |Text |`contains(text, part)` → boolean |Check for a substring. |`+contains("hello", "he")+`

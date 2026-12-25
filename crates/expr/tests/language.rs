@@ -4,6 +4,92 @@ use serde_json::{Value, json};
 use wormation_expr::{ExprError, Scope, evaluate, referenced_nodes, render};
 
 #[test]
+fn slug_preserves_words_and_expands_german_letters_only_on_request() {
+    for (title, language, default, german) in [
+        (
+            "  Grüße aus Köln!  ",
+            "de",
+            "grüße-aus-köln",
+            "gruesse-aus-koeln",
+        ),
+        (
+            "Äpfel, Öl & Übermut",
+            "de-DE",
+            "äpfel-öl-übermut",
+            "aepfel-oel-uebermut",
+        ),
+        ("GROẞE STRAẞE", "DE-at", "große-straße", "grosse-strasse"),
+        (
+            "MüllerStraße 42",
+            "de-CH",
+            "müller-straße-42",
+            "mueller-strasse-42",
+        ),
+        (
+            "Café / 東京 — München",
+            "DE",
+            "café-東京-münchen",
+            "café-東京-muenchen",
+        ),
+        ("ÖL fooÄpfel", "de", "öl-foo-äpfel", "oel-foo-aepfel"),
+        (
+            "a\u{308}o\u{308}u\u{308} A\u{308}O\u{308}U\u{308}",
+            "de",
+            "a-o-u-a-o-u",
+            "aeoeue-aeoeue",
+        ),
+        ("Mu\u{308}ller", "de", "mu-ller", "mueller"),
+        ("--- 🎉 ---", "de", "", ""),
+        ("", "de", "", ""),
+    ] {
+        let item = json!({ "title": title, "language": language });
+        let scope =
+            Scope::bare("fixture", &Value::Null).item(&item, std::slice::from_ref(&item), 0);
+        for expression in ["slug($json.title)", "$json.title.slug()"] {
+            assert_eq!(evaluate(expression, &scope).unwrap(), default, "{title}");
+        }
+        for expression in [
+            "slug($json.title, $json.language)",
+            "$json.title.slug($json.language)",
+        ] {
+            assert_eq!(evaluate(expression, &scope).unwrap(), german, "{title}");
+        }
+    }
+}
+
+#[test]
+fn slug_rejects_bad_arguments_and_respects_budgets() {
+    let item = json!({"large": "aB".repeat(400_000), "spaces": " ".repeat(500_000)});
+    let scope = Scope::bare("fixture", &Value::Null).item(&item, std::slice::from_ref(&item), 0);
+    for expression in ["slug()", "slug('X', 'de', '-')", "slug(null)", "slug(42)"] {
+        assert!(evaluate(expression, &scope).is_err(), "{expression}");
+    }
+    for language in [
+        "null",
+        "42",
+        "''",
+        "'fr'",
+        "'deutsch'",
+        "'de-'",
+        "'de-DE-x'",
+        "'de-12'",
+        "'de_AT'",
+        "'de-ä'",
+    ] {
+        let error = evaluate(&format!("slug('X', {language})"), &scope).unwrap_err();
+        assert!(error.to_string().contains("de-AT"), "{error}");
+    }
+    assert_eq!(
+        evaluate("slug($json.large)", &scope),
+        Err(ExprError::Limit("value size"))
+    );
+    assert_eq!(
+        evaluate("mapBy(range(1, 25), slug($json.spaces, 'de'))", &scope),
+        Err(ExprError::Limit("evaluation size"))
+    );
+}
+
+#[test]
 fn evaluates_literals_operators_and_library() {
     let item = json!({"price": 7, "name": "  Ada  ", "which": "price"});
     let scope = Scope::bare("fixture", &Value::Null).item(&item, std::slice::from_ref(&item), 0);

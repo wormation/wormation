@@ -15,6 +15,8 @@ mod functions;
 pub use functions::call as call_function;
 mod parser;
 mod random;
+mod slug;
+pub use slug::{SlugLanguage, slug};
 
 pub use chrono_tz::Tz;
 pub use condition::{

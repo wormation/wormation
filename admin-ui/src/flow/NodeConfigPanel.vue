@@ -163,6 +163,13 @@ const batchPreview = computed(() => {
 })
 
 function set(name: string, v: unknown) {
+  if (props.nodeType?.type === 'core.transformText' && props.nodeType.behaviorVersion === 2
+    && ((name === 'language' && v === '') || (name === 'operation' && v !== 'slug'))) {
+    const next = { ...props.config, [name]: v }
+    delete next.language
+    emit('update:config', next)
+    return
+  }
   if (plugin.value && v !== value(name) && all.value.some(f => f.dependsOn === name || f.confirmationFor === name)) {
     const next = changeChoice(all.value, props.config, name, v)
     for (const field of all.value) {

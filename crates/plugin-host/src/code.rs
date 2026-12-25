@@ -147,6 +147,15 @@ mod tests {
         }
         let node = registry.lookup("core.code", Some(2)).unwrap();
         let node = node.as_ref();
+        let slugs = run(
+            node,
+            "each",
+            "return {slug:expr('slug',$json.title,'de')};",
+            json!([{"title":"Grüße aus Köln"}]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(slugs[0]["slug"], "gruesse-aus-koeln");
         for (raw, id) in [
             (json!("1484"), 1484),
             (json!("1484.00"), 1484),

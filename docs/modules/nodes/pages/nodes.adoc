@@ -205,7 +205,7 @@ The result replaces a single top-level field (`result` by default); other fields
 Wrong input types and undefined calculations such as division by zero are item errors.
 New results are limited to 16 MiB per execution.
 
-* *Transform Text* trims by default. Normalize whitespace, change case, reverse or truncate Unicode characters, replace literals or convert words to camel, Pascal, snake or slug form. Slugs retain Unicode letters and digits.
+* *Transform Text* trims by default. Normalize whitespace, change case, reverse or truncate Unicode characters, replace literals or convert words to camel, Pascal, snake or slug form. Slugs retain Unicode letters and digits by default. In v2, choose *Slugify* → *Language* → *German* to turn `Müller & Söhne` into `mueller-soehne`. See xref:development:expressions.adoc#slugs[slug rules and examples].
 * *Regex* uses Rust regular expressions. Extract the first match (default, null if absent), all matches (an array), test for a match or replace all matches. Use a capture name or number to extract a subgroup. For example, `SKU-(?<id>[0-9]+)` with capture `id` extracts `42` from `SKU-42`. Replacement supports `$id`, `$1` and `$$` for a literal dollar sign.
 * *Math* uses double-precision JSON numbers. Choose arithmetic, powers, square root, rounding, absolute value or percentages. The second field overrides the constant (default zero). Percentage of input computes `a × b / 100`; percentage change computes `(b - a) / a × 100`.
 

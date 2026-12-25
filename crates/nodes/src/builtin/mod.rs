@@ -105,6 +105,9 @@ pub fn register(registry: &mut Registry, options: &BuiltinOptions) {
     ] {
         registry.register(Arc::new(node));
     }
+    registry
+        .register_version(2, Arc::new(data_ops::DataOp::TextV2))
+        .expect("Transform Text v2");
     registry.register(Arc::new(transform::Sort));
     registry.register(Arc::new(transform::Limit));
     registry.register(Arc::new(transform::Deduplicate));

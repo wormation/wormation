@@ -2075,6 +2075,11 @@ async function upgradeBehavior(pluginType?: string, samples: unknown[] = []) {
     delete config.includeItems
     preview = 'Keep the name and connections. Log v3 removes Include item contents and stops writing item payloads to worker debug logs. Set a message to see matches in Debug → Logs.'
   }
+  if (data.type === 'core.transformText' && version === 2) {
+    config = setParameterExpression(data.config, 'language')
+    delete config.language
+    preview = 'Slugify keeps Unicode letters. Choose German under Language to turn Müller into mueller.'
+  }
   if (version === 2 && (data.type === 'trigger.webhook' || data.type === 'trigger.kafka')) {
     const field = data.type === 'trigger.webhook' ? 'body' : 'payload'
     preview = `Each element of a JSON array in ${field} becomes an item. Downstream actions may run multiple times. An empty array sends no items.`

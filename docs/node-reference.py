@@ -23,6 +23,7 @@ availability = {
     'integration.sshCommand': 'Requires an approved operation in `WORMATION_SSH_COMMANDS_FILE`.',
 }
 details = {
+    'core.transformText': 'In v2, choose *Slugify* → *Language* → *German* (`"language": "de"`) for `Grüße` → `gruesse`. Leave `language` out to keep Unicode as in v1. See xref:development:expressions.adoc#slugs[slug rules and examples].',
     'core.loop': 'Behavior v2 adds Pagination and Condition. Use one seed and a sequential body. See xref:development:subflows.adoc#controlled-loops[control bindings and checkpoints].',
     'integration.grpc': 'See xref:nodes:integrations.adoc#grpc-request[definitions, messages, limits and errors].',
     'integration.mcpTool': 'See xref:nodes:integrations.adoc#mcp-tool-call[result shapes, limits and repeated calls].',

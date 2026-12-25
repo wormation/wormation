@@ -10,7 +10,7 @@ Outputs:: `main`
 
 Trims or normalizes whitespace; changes case, replaces literals, reverses or truncates text; creates names in camel, Pascal, snake, or slug form.
 
-
+In v2, choose *Slugify* → *Language* → *German* (`"language": "de"`) for `Grüße` → `gruesse`. Leave `language` out to keep Unicode as in v1. See xref:development:expressions.adoc#slugs[slug rules and examples].
 
 == Options
 
@@ -19,6 +19,7 @@ Trims or normalizes whitespace; changes case, replaces literals, reverses or tru
 |Field |Key |Control |Editor default or choices
 |Operation |`operation` |select |`"trim"`; `"trim"`, `"clean"`, `"upper"`, `"lower"`, `"title"`, `"slug"`, `"snake"`, `"camel"`, `"pascal"`, `"reverse"`, `"truncate"`, `"replace"`
 |Input field |`inputField` |string |`"text"`
+|Language |`language` |select |—; `""`, `"de"`
 |Maximum characters |`length` |number |`80`
 |Find |`pattern` |string |—
 |Replacement |`replacement` |string |—

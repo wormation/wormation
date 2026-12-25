@@ -18,6 +18,7 @@ fn gated_kinds() -> impl Iterator<Item = &'static str> {
         "core.http",
         "core.log",
         "core.mapFields",
+        "core.transformText",
         wormation_engine::internal_table::KIND,
         wormation_engine::LOOP_KIND,
         link::OUT_KIND,

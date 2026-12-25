@@ -66,6 +66,19 @@ describe('Date format completion', () => {
 })
 
 describe('Expression function completion', () => {
+  it('replaces the full regional language tag when completing a slug', () => {
+    const slug = create(ExpressionFunctionSchema, {
+      name: 'slug', methodSignature: 'slug(language?)',
+      parameters: [{ label: 'text' }, { label: 'language?', choices: ['de', 'de-AT', 'de-CH'] }],
+    })
+    for (const doc of ['{{ slug($json.title, "de|-CH") }}', "{{ $json.title.slug('DE-a|t') }}"]) {
+      const state = EditorState.create({ doc: doc.replace('|', '') })
+      const result = expressionCompletion(new CompletionContext(state, doc.indexOf('|'), true), [slug], [], [])
+      expect(result?.options.find(o => o.label === 'de-AT')?.apply).toBe('"de-AT"')
+      expect(state.sliceDoc(result?.from, result?.to)).toMatch(/^["']de-(at|ch)["']$/iu)
+    }
+  })
+
   it('offers date methods on clocks and timestamp fields with or without a sample', () => {
     const names = ['toDateString', 'toTimeString', 'toDateTimeString']
     const dates = names.map(name => create(ExpressionFunctionSchema, {

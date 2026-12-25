@@ -216,14 +216,14 @@ export function expressionCompletion(
       }
     }
   }
-  if (call?.parameter?.choices.length && /^["']?\w*$/u.test(call.argument)) {
+  if (call?.parameter?.choices.length && /^["']?[\w-]*$/u.test(call.argument)) {
     const typed = call.argument.replace(/^["']/u, '')
     const after = context.state.sliceDoc(context.pos)
     // The caret may be before the opening quote or already inside the unit.
-    const tail = after.match(call.argument ? /^\w*["']?/u : /^(?:["']\w*["']?|\w*)/u)?.[0] ?? ''
+    const tail = after.match(call.argument ? /^[\w-]*["']?/u : /^(?:["'][\w-]*["']?|[\w-]*)/u)?.[0] ?? ''
     return {
       from: context.pos - call.argument.length, to: context.pos + tail.length, filter: false,
-      options: call.parameter.choices.filter((label) => label.startsWith(typed))
+      options: call.parameter.choices.filter((label) => label.toLowerCase().startsWith(typed.toLowerCase()))
         .map((label) => ({ label, type: 'constant', apply: JSON.stringify(label) })),
     }
   }

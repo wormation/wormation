@@ -68,6 +68,7 @@ catalog! {
         upper(1) => "upper(text)", "Convert to uppercase.";
         lower(1) => "lower(text)", "Convert to lowercase.";
         trim(1) => "trim(text)", "Remove leading and trailing whitespace.";
+        slug(1, 2) => "slug(text, language?)", "Join lowercase words with hyphens. Keep Unicode by default or use de (including regional tags like de-AT) for German umlauts and sharp S.";
         split(2) => "split(text, separator)", "Split a string into an array.";
         replace(3) => "replace(text, from, to)", "Replace all literal occurrences.";
         contains(2) => "contains(text, part)", "Check for a substring.";
@@ -493,6 +494,17 @@ pub fn call_in_zone(
     }
     let first = args.first().unwrap_or(&Value::Null);
     let out = match name {
+        "slug" => {
+            let input = text(first)?;
+            value_size(first)?;
+            let language = match args.get(1) {
+                None => crate::SlugLanguage::Unicode,
+                Some(tag) => tag.as_str().and_then(crate::SlugLanguage::from_tag).ok_or_else(|| {
+                    invalid("slug language must be de or de followed by a two-letter region, e.g. de-AT")
+                })?,
+            };
+            crate::slug(input, language).into()
+        }
         "endsWith" => text(first)?.ends_with(text(&args[1])?).into(),
         "clamp" => {
             let (low, high) = (number(&args[1])?, number(&args[2])?);

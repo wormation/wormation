@@ -312,6 +312,16 @@ export default {
       ],
     },
     {
+      title: 'Create a slug from a title',
+      id: 'slugs',
+      steps: [
+        'Use {{ slug($json.title) }} to join lowercase words with hyphens. “Grüße aus Köln” becomes “grüße-aus-köln”.',
+        'For “gruesse-aus-koeln”, enter {{ $json.title.slug("de") }}. German also accepts regional tags such as “de-AT” and “de-CH”. Other letters, such as é, stay intact.',
+        'In Transform Text v2, choose Slugify and set Language to German. Older nodes keep Unicode. Choose Preview upgrade to v2 and then Upgrade draft to see the language choice.',
+        'Include a separate ID if you need unique values. Both Müller and Mueller become mueller in German.',
+      ],
+    },
+    {
       title: 'Create codes, tokens and page offsets',
       id: 'random-values',
       steps: [

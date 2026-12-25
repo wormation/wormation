@@ -153,6 +153,32 @@ Use `+` to concatenate strings. `&&`, `||`, `??`, and the conditional operator e
 Functions can also be called as methods: `upper($json.name)` and `$json.name.upper()` are equivalent.
 Expressions have limits on length, evaluation work, and intermediate values. The language has no scripts or custom functions.
 
+[[slugs]]
+== Create a slug
+
+`slug` lowercases Unicode letters and keeps numbers. It joins words with a
+single hyphen at punctuation, spaces and lowercase-to-uppercase transitions.
+For example, `slug("MüllerStraße 42")` returns `müller-straße-42`.
+Text without letters or numbers produces an empty string.
+
+[source,expression]
+----
+{{ slug("Grüße aus Köln", "de") }}
+{{ $json.title.slug("de-AT") }}
+{{ slug($json.title, $json.language) }}
+----
+
+The first example returns `gruesse-aus-koeln`. German expands `ä`, `ö`, `ü`
+and `ß` to `ae`, `oe`, `ue` and `ss`, including uppercase forms and vowels
+followed by a combining diaeresis. Other letters, such as `é`, stay Unicode.
+`Müller` and `Mueller` both produce `mueller`, so add a separate ID when
+you need unique values.
+
+Use `de` or `de-` plus two ASCII letters, such as `de-CH`, in either case.
+Omit the language to keep Unicode. Empty, null or unsupported language values
+raise an error. For a node with a fixed language, see
+xref:nodes:data/transform-text.adoc[Transform Text].
+
 [[random-values]]
 == Random values, ranges and hashes
 

@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use regex::{Regex, RegexBuilder};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use wormation_expr::{SlugLanguage, slug};
 
 use super::{descriptor, parsers::serialized_size, transform::field};
 use crate::{
@@ -13,6 +14,7 @@ const MAX_MATCHES: usize = 1_000;
 
 pub enum DataOp {
     Text,
+    TextV2,
     Math,
     Regex,
 }
@@ -68,6 +70,7 @@ struct Config {
 }
 
 struct Plan {
+    slug_language: SlugLanguage,
     input: String,
     output: String,
     operation: String,
@@ -87,7 +90,7 @@ fn default_field(name: &str, label: &str, value: &str) -> Value {
 impl DataOp {
     fn options(&self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Self::Text => TEXT,
+            Self::Text | Self::TextV2 => TEXT,
             Self::Math => MATH,
             Self::Regex => REGEX,
         }
@@ -98,6 +101,20 @@ impl DataOp {
             "value"
         } else {
             "text"
+        }
+    }
+
+    fn slug_language(&self, value: &Value) -> Result<SlugLanguage, String> {
+        // v1 ignored unknown fields, including any pre-existing language key.
+        if !matches!(self, Self::TextV2) {
+            return Ok(SlugLanguage::Unicode);
+        }
+        match value.get("language") {
+            None => Ok(SlugLanguage::Unicode),
+            // Descriptor clients may send the default option instead of omitting it.
+            Some(tag) if tag == "" => Ok(SlugLanguage::Unicode),
+            Some(tag) if tag == "de" => Ok(SlugLanguage::German),
+            _ => Err("choose German (de) or omit language to keep Unicode".into()),
         }
     }
 
@@ -135,7 +152,7 @@ impl DataOp {
                     "provide a pattern; pattern and replacement must each fit in 4096 bytes".into(),
                 );
             }
-            let pattern = if matches!(self, Self::Text) {
+            let pattern = if matches!(self, Self::Text | Self::TextV2) {
                 regex::escape(&config.pattern)
             } else {
                 config.pattern.clone()
@@ -161,6 +178,7 @@ impl DataOp {
             None
         };
         Ok(Plan {
+            slug_language: self.slug_language(value)?,
             input,
             output,
             operation,
@@ -221,6 +239,7 @@ impl Plan {
             "clean" => text.split_whitespace().collect::<Vec<_>>().join(" "),
             "upper" => text.to_uppercase(),
             "lower" => text.to_lowercase(),
+            "slug" => slug(text, self.slug_language),
             "reverse" => text.chars().rev().collect(),
             "truncate" => text
                 .chars()
@@ -294,7 +313,6 @@ fn words(text: &str, op: &str) -> String {
         if start || (lower && c.is_uppercase()) {
             if !out.is_empty() {
                 match op {
-                    "slug" => out.push('-'),
                     "snake" => out.push('_'),
                     "title" => out.push(' '),
                     _ => {}
@@ -328,7 +346,21 @@ impl Node for DataOp {
         ];
         let only = |f, ops: &[&str]| schema::show_if(f, "operation", ops);
         let (kind, name, description, icon) = match self {
-            Self::Text => {
+            Self::Text | Self::TextV2 => {
+                if matches!(self, Self::TextV2) {
+                    fields.push(only(
+                        json!({
+                            "name": "language", "label": "Language", "type": "select",
+                            "runtimeExpression": false,
+                            "placeholder": "Default (keep Unicode)",
+                            "options": [
+                                {"value": "", "label": "Default (keep Unicode)"},
+                                {"value": "de", "label": "German"}
+                            ]
+                        }),
+                        &["slug"],
+                    ));
+                }
                 fields.push(only(
                     schema::with(
                         schema::field("length", "Maximum characters", "number"),
@@ -403,6 +435,14 @@ impl Node for DataOp {
         self.plan(value).map(|_| ())
     }
 
+    fn check_config_with_bindings(
+        &self,
+        config: &Value,
+        _: &serde_json::Map<String, Value>,
+    ) -> Result<(), String> {
+        self.slug_language(config).map(|_| ())
+    }
+
     async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
         let plan = self.plan(ctx.config).map_err(NodeError::Config)?;
         let mut output = Vec::new();
@@ -439,6 +479,91 @@ mod tests {
         BuiltinOptions, Registry,
         builtin::test_support::{ctx, port},
     };
+
+    #[test]
+    fn legacy_slug_boundaries_and_unicode() {
+        let plan = DataOp::Text
+            .plan(&json!({"operation":"slug","language":"de"}))
+            .unwrap();
+        for (text, expected) in [
+            ("  Grüße aus Köln!  ", "grüße-aus-köln"),
+            ("MüllerStraße 42", "müller-straße-42"),
+            ("GROẞE STRAẞE", "große-straße"),
+            ("Mu\u{308}ller", "mu-ller"),
+            ("Café / 東京 — München", "café-東京-münchen"),
+            ("--- 🎉 ---", ""),
+        ] {
+            assert_eq!(
+                plan.apply(&DataOp::Text, &json!({"text": text})).unwrap(),
+                expected
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn slug_language_is_opt_in_for_transform_text_v2() {
+        let registry = Registry::with_builtins(&BuiltinOptions::default());
+        let kind = "core.transformText";
+        assert_eq!(registry.latest(kind), Some(2));
+        let cfg = json!({"operation":"slug","language":"de"});
+        let rows = vec![
+            json!({"text":"Mu\u{308}llerStraße 42"}),
+            json!({"text":"ÖL"}),
+        ];
+        for version in [None, Some(1), Some(2)] {
+            let node = registry.lookup(kind, version).unwrap();
+            let schema = node.descriptor().config_schema;
+            let language = schema["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["name"] == "language");
+            if version == Some(2) {
+                assert_eq!(language.unwrap()["showIf"], json!({"operation":["slug"]}));
+            } else {
+                assert!(language.is_none());
+            }
+            let default = port(
+                node.execute(ctx(&json!({"operation":"slug"}), rows.clone()))
+                    .await
+                    .unwrap(),
+                MAIN,
+            );
+            assert_eq!(default[0]["result"], "mu-ller-straße-42");
+            assert_eq!(default[1]["result"], "öl");
+            let out = port(node.execute(ctx(&cfg, rows.clone())).await.unwrap(), MAIN);
+            if version == Some(2) {
+                assert_eq!(out[0]["result"], "mueller-strasse-42");
+                assert_eq!(out[1]["result"], "oel");
+            } else {
+                assert_eq!(out, default);
+            }
+        }
+        for invalid in [json!("fr"), json!(42), Value::Null] {
+            let config = json!({"operation":"slug","language":invalid});
+            assert!(DataOp::TextV2.check_config(&config).is_err());
+            assert!(
+                DataOp::TextV2
+                    .check_config_with_bindings(&config, &serde_json::Map::new())
+                    .is_err()
+            );
+        }
+        let empty = DataOp::TextV2
+            .plan(&json!({"operation":"slug","language":""}))
+            .unwrap();
+        assert_eq!(
+            empty.apply(&DataOp::TextV2, &json!({"text":"ÖL"})).unwrap(),
+            "öl"
+        );
+        let plan = DataOp::TextV2.plan(&cfg).unwrap();
+        assert!(
+            plan.apply(
+                &DataOp::TextV2,
+                &json!({"text":"a".repeat(1024 * 1024 + 1)})
+            )
+            .is_err()
+        );
+    }
 
     #[tokio::test]
     async fn shop_smoke_flow() {

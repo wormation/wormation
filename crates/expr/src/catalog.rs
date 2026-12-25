@@ -34,6 +34,7 @@ impl Function {
                         ("toUnix" | "fromUnix", "unit") => &["seconds", "milliseconds"],
                         ("hash", "algorithm") => &["sha256", "sha384", "sha512", "md5"],
                         ("hash", "encoding") => &["hex", "base64", "base64url"],
+                        ("slug", "language") => &["de", "de-DE", "de-AT", "de-CH"],
                         ("uuid", "version") => &["v4", "v7"],
                         ("randomString", "characters") => {
                             &["alphanumeric", "letters", "digits", "hex"]
@@ -87,6 +88,7 @@ impl Function {
             "endsWith" => "\"report.csv\", \".csv\"",
             "clamp" => "15, 0, 10",
             "split" => "\"a,b\", \",\"",
+            "slug" => "\"Grüße aus Köln\", \"de\"",
             "replace" => "\"hello\", \"h\", \"H\"",
             "contains" | "startsWith" => "\"hello\", \"he\"",
             "slice" => "\"hello\", 1, 3",

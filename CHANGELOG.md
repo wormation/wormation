@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- `{{ slug($json.title, "de") }}` and **Transform Text** v2 → **Slugify** →
+  **German** turn `Grüße aus Köln` into `gruesse-aus-koeln`. Omit the language
+  to keep Unicode. Existing nodes keep their behavior. Upgrade servers and
+  workers together and rebuild the Code component to use `slug` in `expr()`.
+
 ## [0.63.0] - 2026-12-25
 
 ### Added
