@@ -227,16 +227,17 @@ Upgrade all servers before you use an allowlist. Before a downgrade, deactivate 
 == Seal flow credentials
 
 Without a key pair, the server cannot seal credential fields.
-Generate one with the worker image and put the values into `.env`:
+Generate one with the worker image. This command adds both values to `.env`, which then holds the only copy of the private key:
 
 [source,shell]
 ----
-install -d -m 700 keys
-PUBLIC=$(docker run --rm -v "$PWD/keys:/keys" "ghcr.io/wormation/wormation-worker:${TAG}" \
-  credentials keygen --private-key-file /keys/credentials.key)
-echo "WORMATION_CREDENTIALS_PUBLIC_KEY=${PUBLIC}" >> .env
-echo "WORMATION_CREDENTIALS_PRIVATE_KEY=$(cat keys/credentials.key)" >> .env
+docker run --rm --log-driver none --entrypoint sh "ghcr.io/wormation/wormation-worker:${TAG}" -ec '
+  public=$(wormation-worker credentials keygen --private-key-file /tmp/key)
+  echo "WORMATION_CREDENTIALS_PUBLIC_KEY=$public"
+  echo "WORMATION_CREDENTIALS_PRIVATE_KEY=$(cat /tmp/key)"' >> .env
 ----
+
+Run it only once. A new key cannot open existing credentials. Then repeat the `up` command from step 3.
 
 The server reads only the public key; the worker reads the private key.
 Back up the private key separately from the database — see
