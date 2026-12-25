@@ -433,3 +433,59 @@ async fn parallel_core_reservations(pool: PgPool) {
     );
     assert_eq!(calls.load(SeqCst), 60);
 }
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn curated_download_matches_the_tested_bundle(pool: PgPool) {
+    const TESTED: &str = "tested bundle";
+    let sha = |bytes: &str| hex::encode(Sha256::digest(bytes.as_bytes()));
+    // 0: tested, 1: replaced with a digest, 2: replaced without one, 3: archived.
+    let state = Arc::new(AtomicUsize::new(0));
+    let upstream = state.clone();
+    let assets = Arc::new(AtomicUsize::new(0));
+    let downloads = assets.clone();
+    let (base, _) = mock(move |_, req| {
+        let path = req.split_whitespace().nth(1).unwrap();
+        let mode = upstream.load(SeqCst);
+        let bundle = if matches!(mode, 1 | 2) { "other  bundle" } else { TESTED };
+        let data = if path.ends_with("/releases/assets/7") {
+            downloads.fetch_add(1, SeqCst);
+            return ("200 OK", "", bundle.into());
+        } else if path.ends_with("/releases/tags/v1.2.0") {
+            let digest = (mode != 2)
+                .then(|| format!("sha256:{}", hex::encode(Sha256::digest(bundle.as_bytes()))));
+            json!({"id":42,"draft":false,"published_at":"today","prerelease":false,"tag_name":"v1.2.0",
+                "assets":[{"id":7,"name":"demo-1.2.0.wormation-plugin","size":bundle.len(),
+                    "digest":digest,"state":"uploaded"}]})
+        } else if path.contains("/git/ref/tags/v1.2.0") {
+            json!({"object":{"type":"commit","sha":"a".repeat(40)}})
+        } else {
+            assert_eq!(path, "/repos/org/demo", "no search and no release listing");
+            json!({"id":12,"full_name":"org/demo","topics":[TOPIC],"archived":mode==3,
+                "fork":false,"private":false,"visibility":"public"})
+        };
+        ("200 OK", "", data.to_string())
+    })
+    .await;
+    let mut job = Github::new(&pool, true);
+    job.mock = Some(base);
+    let get = |package: &'static str, id| {
+        let expected = sha(TESTED);
+        let job = &job;
+        async move { download_tested("org/demo", id, package, "v1.2.0", &expected, job).await }
+    };
+    let (selected, bytes) = get("demo", 12).await.unwrap();
+    assert_eq!(bytes, TESTED.as_bytes());
+    assert_eq!((selected.asset_id, selected.commit), (7, "a".repeat(40)));
+    assert!(get("other", 12).await.is_err());
+    assert!(get("demo", 13).await.is_err());
+    assert_eq!(assets.load(SeqCst), 1);
+    state.store(1, SeqCst);
+    assert!(get("demo", 12).await.unwrap_err().is::<Untested>());
+    assert_eq!(assets.load(SeqCst), 1, "a known mismatch is not downloaded");
+    state.store(2, SeqCst);
+    assert!(get("demo", 12).await.unwrap_err().is::<Untested>());
+    state.store(3, SeqCst);
+    let archived = get("demo", 12).await.unwrap_err();
+    assert!(!archived.is::<Untested>());
+}

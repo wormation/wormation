@@ -42,6 +42,7 @@ const VARIABLES: &[(&str, &[(&str, Exposure)])] = &[
             ("WORMATION_ENABLE_SHELL_NODE", Plain),
             ("WORMATION_ENABLE_VECTOR_STORE", Plain),
             ("WORMATION_PLUGIN_CACHE_CONFIG", Plain),
+            ("WORMATION_PLUGIN_CURATED", Plain),
             ("WORMATION_PLUGIN_DIR", Plain),
             ("WORMATION_PLUGIN_DISCOVERY", Plain),
             ("WORMATION_PLUGIN_HTTP_ALLOW", Plain),

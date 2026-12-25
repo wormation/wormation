@@ -1094,6 +1094,16 @@ struct ExampleId {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct CuratedPlugins {
+    /// Literal terms matched against name, package, summary and category.
+    query: Option<String>,
+    /// Zero-based page of 20 plugins.
+    page: Option<usize>,
+    /// Exact package. Adds quality checks and screenshot captions.
+    package: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct BrowseGithub {
     query: Option<String>,
     /// Zero-based local page.
@@ -1982,6 +1992,70 @@ impl Mcp {
             "revision": l.approved_policy.as_ref().map(|_| l.revision),
             "last_error": l.last_error,
         })).collect::<Vec<_>>()}))
+    }
+
+    #[tool(
+        description = "List plugin releases tested by the Wormation team with quality level (bronze to platinum), tested release and required credential providers. Pass package for its quality checks. Admin only. Does not install anything.",
+        annotations(read_only_hint = true, open_world_hint = true)
+    )]
+    async fn list_curated_plugins(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<CuratedPlugins>,
+    ) -> Tool {
+        tenant(&parts, Scope::Admin)?;
+        let current = wormation_app::marketplace::curated::list(&self.pool, false)
+            .await
+            .map_err(|_| ErrorData::invalid_params("curated plugin list unavailable", None))?;
+        let catalog = current.catalog;
+        if let Some(package) = input.package {
+            let plugin = catalog
+                .plugins
+                .into_iter()
+                .find(|p| p.package == package)
+                .ok_or_else(|| ErrorData::invalid_params("plugin is not curated", None))?;
+            let titles: std::collections::HashMap<_, _> =
+                catalog.rules.iter().map(|r| (&r.id, r)).collect();
+            return output(json!({
+                "package":plugin.package,"name":plugin.name,"summary":plugin.summary,
+                "category":plugin.category,"kind":plugin.kind,"repository":plugin.repository,
+                "requires":plugin.requires,"quality":plugin.level,"tested":plugin.tested,
+                "checks":plugin.checks.iter().map(|c| {
+                    let rule = titles.get(&c.rule);
+                    json!({"title":rule.map(|r|&r.title),"level":rule.map(|r|r.level),
+                        "status":c.status,"note":c.note})
+                }).collect::<Vec<_>>(),
+                "screenshots":plugin.screenshots.iter().map(|s| {
+                    json!({"caption":s.caption,"alt":s.alt,"release":s.release})
+                }).collect::<Vec<_>>(),
+            }));
+        }
+        let words: Vec<_> = input
+            .query
+            .unwrap_or_default()
+            .to_lowercase()
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        let found: Vec<_> = catalog
+            .plugins
+            .iter()
+            .filter(|p| {
+                let text =
+                    format!("{} {} {} {}", p.name, p.package, p.summary, p.category).to_lowercase();
+                words.iter().all(|w| text.contains(w))
+            })
+            .collect();
+        let start = input.page.unwrap_or_default().saturating_mul(20);
+        output(json!({
+            "age_seconds":current.age_seconds,"total":found.len(),
+            "more":found.len() > start.saturating_add(20),
+            "plugins":found.iter().skip(start).take(20).map(|p| json!({
+                "package":p.package,"name":p.name,"summary":p.summary,"category":p.category,
+                "kind":p.kind,"repository":p.repository,"requires":p.requires,
+                "quality":p.level,"tag":p.tested.tag,"tested_date":p.tested.date,
+            })).collect::<Vec<_>>(),
+        }))
     }
 
     #[tool(

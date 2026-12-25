@@ -10,6 +10,7 @@ use std::{net::IpAddr, time::Duration};
 use wormation_db::{PgPool, marketplace::github};
 
 pub mod browse;
+pub mod curated;
 pub mod discovery;
 pub mod forge;
 #[cfg(test)]
@@ -105,6 +106,14 @@ pub enum Task {
         credential: Option<wormation_db::Uuid>,
     },
     Preview(Release),
+    /// A release from the curated catalog, pinned to the tested bundle.
+    Curated {
+        repository: String,
+        id: u64,
+        package: String,
+        tag: String,
+        sha256: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -591,6 +600,62 @@ pub async fn download(selected: &Release, auth: GithubAuth<'_>) -> Result<Vec<u8
         &current == selected,
         "Release or tag changed; refresh versions"
     );
+    asset(selected, &mut budget, auth).await
+}
+
+/// The published bundle is not the one the Wormation team tested.
+#[derive(Debug)]
+pub struct Untested;
+impl std::fmt::Display for Untested {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("This release no longer matches the tested file. Installation was stopped.")
+    }
+}
+impl std::error::Error for Untested {}
+
+/// Resolve and download exactly the release named by the curated catalog.
+pub async fn download_tested(
+    repo: &str,
+    id: u64,
+    package: &str,
+    tag: &str,
+    sha256: &str,
+    auth: GithubAuth<'_>,
+) -> Result<(Release, Vec<u8>)> {
+    ensure!(
+        id > 0 && auth.preview && version(tag).is_some(),
+        "Invalid preview"
+    );
+    let mut budget = BUDGET;
+    verify_repo(repo, id, &mut budget, auth).await?;
+    let (data, _) = metadata(
+        &format!("repos/{repo}/releases/tags/{tag}"),
+        &mut budget,
+        auth,
+    )
+    .await?;
+    let mut selected = release(repo, id, &data).context("Release removed or invalid")?;
+    ensure!(
+        selected.package == package && selected.tag == tag,
+        "Release removed or invalid"
+    );
+    if selected
+        .digest
+        .as_ref()
+        .is_some_and(|d| *d != format!("sha256:{sha256}"))
+    {
+        bail!(Untested);
+    }
+    selected.commit = resolve(repo, tag, &mut budget, auth).await?;
+    let bytes = asset(&selected, &mut budget, auth).await?;
+    if hex::encode(Sha256::digest(&bytes)) != sha256 {
+        bail!(Untested);
+    }
+    Ok((selected, bytes))
+}
+
+async fn asset(selected: &Release, budget: &mut usize, auth: GithubAuth<'_>) -> Result<Vec<u8>> {
+    let repo = &selected.repository;
     let mut response = request(
         Url::parse(&format!(
             "{API}/repos/{repo}/releases/assets/{}",
@@ -615,7 +680,7 @@ pub async fn download(selected: &Release, auth: GithubAuth<'_>) -> Result<Vec<u8
         // A new request intentionally has no API headers or Core reservation.
         response = auth.get(url).await?.send().await?;
     }
-    let bytes = limited(response, selected.size, &mut budget).await?;
+    let bytes = limited(response, selected.size, budget).await?;
     verify_asset(selected, &bytes)?;
     Ok(bytes)
 }

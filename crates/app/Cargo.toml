@@ -35,6 +35,7 @@ tracing.workspace = true
 semver.workspace = true
 regex.workspace = true
 sha2.workspace = true
+image.workspace = true
 hex.workspace = true
 
 [dev-dependencies]

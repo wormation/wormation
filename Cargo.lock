@@ -9660,6 +9660,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "hex",
+ "image",
  "jsonschema",
  "prometheus",
  "regex",

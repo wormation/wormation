@@ -909,6 +909,40 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     let admin_client = ().serve(transport(admin)).await.unwrap();
     sqlx::query("UPDATE github_topic_cache SET pages=jsonb_build_array(jsonb_build_object('repos', '[[123,\"org/example\",\"demo\"]]'::jsonb,
         'validated',floor(extract(epoch FROM now()))::bigint,'more',false,'partial',false))").execute(&pool).await.unwrap();
+    sqlx::query("UPDATE curated_plugin_cache SET generation=1,validated_at=now(),catalog=$1")
+        .bind(json!({"schema":1,
+            "rules":[{"id":"tested-release","level":"bronze","title":"Passed the release test"}],
+            "plugins":[{"package":"demo","name":"Demo","summary":"Create records","category":"other",
+                "kind":"plugin","repository":"org/example","repositoryId":123,"level":"gold",
+                "tested":{"tag":"v1.2.0","bundleSha256":"a".repeat(64),"wormation":"0.65.0","date":"2026-12-25"},
+                "checks":[{"rule":"tested-release","status":"done"}]}]}))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let curated = |args| tool("list_curated_plugins", args);
+    assert!(
+        writer_client
+            .call_tool(curated(json!({})))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("admin")
+    );
+    let list = admin_client
+        .call_tool(curated(json!({"query":"demo RECORDS"})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(list["plugins"][0]["quality"], "gold");
+    assert_eq!(list["plugins"][0]["tag"], "v1.2.0");
+    let entry = admin_client
+        .call_tool(curated(json!({"package":"demo"})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(entry["checks"][0]["title"], "Passed the release test");
     let browse = || tool("browse_github_plugins", json!({"query":"demo"}));
     assert!(
         writer_client

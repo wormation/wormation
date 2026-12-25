@@ -11,8 +11,9 @@ import NodeIcon from '@/components/NodeIcon.vue'
 import { forgeProviders } from '@/lib/forgeCredentials'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import SegmentedControl from '@/components/SegmentedControl.vue'
-import PluginStatus from '@/components/PluginStatus.vue'
+import MarketplaceRow from '@/components/plugins/MarketplaceRow.vue'
+import PluginQualityBadge from '@/components/plugins/PluginQualityBadge.vue'
+import PluginTabs from '@/components/plugins/PluginTabs.vue'
 import PluginProgress from '@/components/PluginProgress.vue'
 import PluginDevelopment from '@/components/PluginDevelopment.vue'
 import MarketplaceInstances from '@/components/MarketplaceInstances.vue'
@@ -35,6 +36,7 @@ import {
   PluginSelectionSchema,
   type GetPluginFetchResponse,
   type PluginVersion,
+  type CuratedPlugin,
   type PluginOrigin,
   type PluginSource,
   type PluginRepository,
@@ -42,10 +44,10 @@ import {
 } from '@/gen/wormation/v1/plugin_pb'
 
 const tab = defineModel<string>({ required: true })
-const props = defineProps<{ installed: PluginVersion[] }>()
-const emit = defineEmits<{ installed: [plugin: PluginVersion | undefined]; catalog: [data: ListPluginSourcesResponse | null]; githubUpdate: [instance: string, update: GithubUpdate] }>()
+const props = defineProps<{ installed: PluginVersion[]; curated?: Map<string, CuratedPlugin> }>()
+const emit = defineEmits<{ installed: [plugin: PluginVersion | undefined]; catalog: [data: ListPluginSourcesResponse | null]; githubUpdate: [instance: string, update: GithubUpdate]; installCurated: [plugin: CuratedPlugin] }>()
 const confirm = useConfirm()
-const tabs = ['Installed', 'Marketplace', 'Marketplace instances', 'Private sources', 'Development'].map((value) => ({ value, label: value }))
+const curatedEnabled = ref(false)
 const instances = ref<MarketplaceInstance[]>([])
 const available = computed(() => instances.value.filter(i => i.enabled))
 const instanceId = ref('')
@@ -273,6 +275,7 @@ async function load() {
   releaseCredential.value = data.githubReleaseCredentialId
   releaseRevision.value = data.githubReleaseRevision
   browseEnabled.value = data.githubListEnabled || (data.githubBrowseEnabled && !data.githubCredentialId)
+  curatedEnabled.value = data.curatedEnabled
   sources.value = data.sources
   instances.value = data.instances
   if (previousInstance && !selected.value) {
@@ -488,6 +491,26 @@ function versions(target: Remote, index = 0, refresh = false) {
     page.value = index
   })
 }
+// The review shows permissions before anything is installed.
+async function installLatest(repo: PluginRepository) {
+  const tested = curatedFor(repo)
+  if (tested) {
+    emit('installCurated', tested)
+    return
+  }
+  const target = repositoryTarget(repo, selected.value)
+  await versions(target)
+  const job = listing.value
+  if (!job || remote.value !== target) return
+  const index = job.data.releases.findIndex(release => !release.prerelease)
+  if (index >= 0) await inspect(job.id, index)
+}
+// Repository IDs of the curated list belong to github.com.
+function curatedFor(repo: PluginRepository) {
+  return selected.value ? undefined : props.curated?.get(String(repo.id))
+}
+const testedRelease = computed(() => remote.value?.case === 'github'
+  ? props.curated?.get(String(remote.value.value.id)) : undefined)
 async function updates(origin: PluginOrigin) {
   if (busy.value) return
   suppressList = true
@@ -558,17 +581,13 @@ function install(previewId: string) {
 }
 </script>
 <template>
-  <div class="space-y-4 text-sm">
-    <fieldset
+  <div class="flex flex-col gap-4 text-sm">
+    <PluginTabs
+      v-model="tab"
+      :installed="installed.length"
+      :curated="curatedEnabled"
       :disabled="busy"
-      class="min-w-0 space-y-4"
-    >
-      <SegmentedControl
-        v-model="tab"
-        class="max-sm:grid max-sm:w-full max-sm:grid-cols-2 max-sm:gap-1"
-        :options="tabs"
-      />
-    </fieldset>
+    />
     <slot />
     <label
       v-if="tab === 'Marketplace' && discovery"
@@ -590,7 +609,7 @@ function install(previewId: string) {
     </label>
     <fieldset
       :disabled="busy"
-      class="min-w-0 space-y-4"
+      class="min-w-0 space-y-4 empty:hidden"
     >
       <MarketplaceInstances
         v-if="tab === 'Marketplace instances'"
@@ -631,7 +650,7 @@ function install(previewId: string) {
           <p v-if="remaining">
             {{ blocked?.key === 'list' ? 'Retry loading plugins' : 'Retry the limited search' }} in {{ remaining }}s.
           </p>
-          <p>
+          <p class="rounded-lg border bg-muted/40 p-3 text-muted-foreground">
             Authors apply the wormation-plugin topic themselves. Review each publisher and release before
             installing.
           </p>
@@ -709,30 +728,15 @@ function install(previewId: string) {
               <p v-if="!listPageRows.length && !listLoading">
                 {{ listError ? 'Could not load plugins from this marketplace.' : filter.trim() ? 'No matches in loaded plugins. Use Search to check the rest of this marketplace.' : 'No plugins found in this marketplace with the wormation-plugin topic.' }}
               </p>
-              <div
+              <MarketplaceRow
                 v-for="repo in listPageRows"
                 :key="`${repo.id}:${repo.name}`"
-                class="flex flex-wrap items-center justify-between gap-3 border-b pb-4"
-              >
-                <div class="min-w-0 flex-1 basis-64 space-y-1">
-                  <MarketplaceRepository
-                    :name="repo.name"
-                    :instance="selected"
-                    link
-                  >
-                    <PluginStatus :state="repo.installed ? 'Installed' : 'Not installed'" />
-                  </MarketplaceRepository>
-                  <p class="max-w-prose text-muted-foreground [overflow-wrap:anywhere]">
-                    {{ repo.description }}
-                  </p>
-                </div>
-                <Button
-                  variant="outline"
-                  @click="versions(repositoryTarget(repo, selected))"
-                >
-                  Versions <ChevronRight />
-                </Button>
-              </div>
+                :repo="repo"
+                :instance="selected"
+                :curated="curatedFor(repo)"
+                @install="installLatest(repo)"
+                @versions="versions(repositoryTarget(repo, selected))"
+              />
               <div class="flex flex-wrap gap-2">
                 <Button
                   v-if="listPage"
@@ -813,30 +817,15 @@ function install(previewId: string) {
             <p v-if="!results.repositories.length">
               No matching repositories.
             </p>
-            <div
+            <MarketplaceRow
               v-for="repo in results.repositories"
               :key="repo.name"
-              class="flex flex-wrap items-center justify-between gap-3 border-b pb-4"
-            >
-              <div class="min-w-0 flex-1 basis-64 space-y-1">
-                <MarketplaceRepository
-                  :name="repo.name"
-                  :instance="selected"
-                  link
-                >
-                  <PluginStatus :state="repo.installed ? 'Installed' : 'Not installed'" />
-                </MarketplaceRepository>
-                <p class="max-w-prose text-muted-foreground [overflow-wrap:anywhere]">
-                  {{ repo.description }}
-                </p>
-              </div>
-              <Button
-                variant="outline"
-                @click="versions(repositoryTarget(repo, selected))"
-              >
-                Versions <ChevronRight />
-              </Button>
-            </div>
+              :repo="repo"
+              :instance="selected"
+              :curated="curatedFor(repo)"
+              @install="installLatest(repo)"
+              @versions="versions(repositoryTarget(repo, selected))"
+            />
             <Button
               v-if="searchPage"
               variant="outline"
@@ -1025,7 +1014,7 @@ function install(previewId: string) {
           <div
             v-for="(r, i) in listing.data.releases"
             :key="r.tag"
-            class="flex items-center justify-between border-b pb-2"
+            class="flex items-center justify-between gap-2 border-b pb-2"
           >
             <span>{{ r.package }} {{ r.tag }}
               {{
@@ -1034,7 +1023,14 @@ function install(previewId: string) {
                   : page === 0 && i === listing.data.releases.findIndex((v) => !v.prerelease)
                     ? '· Recommended'
                     : ''
-              }}</span>
+              }}
+              <template v-if="testedRelease?.tag === r.tag">
+                <span class="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary-text">Tested</span>
+                <PluginQualityBadge
+                  :level="testedRelease.quality"
+                  class="ml-1"
+                />
+              </template></span>
             <Button
               variant="outline"
               :disabled="!!coreRemaining && !coreBlock?.reserve && (remote.case === 'github' || (remote.case === 'marketplace' && selected?.provider === 'github'))"

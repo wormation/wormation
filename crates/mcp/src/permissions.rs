@@ -152,7 +152,8 @@ reviewed_tools! {
         | "preview_dashboard_panel" => ("Dashboards", vec![DashboardsWrite]),
         "browse_dev_plugin_directories" | "reload_dev_plugin" | "list_dev_plugins" =>
             ("Development plugins", vec![Admin]),
-        "browse_github_plugins"
+        "list_curated_plugins"
+        | "browse_github_plugins"
         | "browse_instance_plugins"
         | "browse_public_github_plugins"
         | "get_marketplace_plugin_listing"

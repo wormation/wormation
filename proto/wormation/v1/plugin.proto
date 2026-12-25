@@ -26,6 +26,9 @@ service PluginService {
   rpc BrowseGithub(BrowseGithubRequest) returns (BrowseGithubResponse);
   rpc SetGithubReleases(SetGithubReleasesRequest) returns (SetGithubReleasesResponse);
   rpc SetGithubSearch(SetGithubSearchRequest) returns (SetGithubSearchResponse);
+  // Releases tested by the Wormation team.
+  rpc ListCuratedPlugins(ListCuratedPluginsRequest) returns (ListCuratedPluginsResponse);
+  rpc GetCuratedImage(GetCuratedImageRequest) returns (GetCuratedImageResponse);
   rpc ListPluginSources(ListPluginSourcesRequest) returns (ListPluginSourcesResponse);
   rpc SavePluginSource(SavePluginSourceRequest) returns (SavePluginSourceResponse);
   rpc RemovePluginSource(RemovePluginSourceRequest) returns (RemovePluginSourceResponse);
@@ -431,11 +434,85 @@ message ListPluginSourcesResponse {
   repeated GithubUpdate github_updates = 8;
   bool github_browse_enabled = 9;
   bool github_list_enabled = 10;
+  bool curated_enabled = 11;
 }
 message SavePluginSourceRequest { PluginSource source = 1; }
 message SavePluginSourceResponse { string id = 1; }
 message RemovePluginSourceRequest { string id = 1; }
 message RemovePluginSourceResponse {}
+// Every level includes the rules of the levels below it.
+enum PluginQuality {
+  PLUGIN_QUALITY_UNSPECIFIED = 0;
+  PLUGIN_QUALITY_BRONZE = 1;
+  PLUGIN_QUALITY_SILVER = 2;
+  PLUGIN_QUALITY_GOLD = 3;
+  PLUGIN_QUALITY_PLATINUM = 4;
+}
+enum QualityCheckStatus {
+  QUALITY_CHECK_STATUS_UNSPECIFIED = 0;
+  QUALITY_CHECK_STATUS_DONE = 1;
+  QUALITY_CHECK_STATUS_TODO = 2;
+  QUALITY_CHECK_STATUS_EXEMPT = 3;
+}
+message QualityRule {
+  string id = 1;
+  PluginQuality level = 2;
+  string title = 3;
+}
+message QualityCheck {
+  string rule = 1;
+  QualityCheckStatus status = 2;
+  string note = 3;
+}
+message CuratedScreenshot {
+  string sha256 = 1;
+  string thumbnail_sha256 = 2;
+  uint32 width = 3;
+  uint32 height = 4;
+  string alt = 5;
+  string caption = 6;
+  string release = 7;
+}
+message CuratedPlugin {
+  string package = 1;
+  string name = 2;
+  string summary = 3;
+  string category = 4;
+  string icon = 5;
+  bool credential_provider = 6;
+  string repository = 7;
+  uint64 repository_id = 8;
+  // Credential provider packages to install first.
+  repeated string requires = 9;
+  PluginQuality quality = 10;
+  string tag = 11;
+  string bundle_sha256 = 12;
+  string tested_wormation = 13;
+  string tested_date = 14;
+  repeated QualityCheck checks = 15;
+  repeated CuratedScreenshot screenshots = 16;
+}
+message ListCuratedPluginsRequest { bool refresh = 1; }
+message ListCuratedPluginsResponse {
+  repeated CuratedPlugin plugins = 1;
+  repeated QualityRule rules = 2;
+  int64 generation = 3;
+  uint32 age_seconds = 4;
+  // Set while a failed refresh is backing off.
+  optional uint32 retry_seconds = 5;
+}
+message GetCuratedImageRequest {
+  string package = 1;
+  string sha256 = 2;
+}
+message GetCuratedImageResponse {
+  // Always image/webp.
+  bytes data = 1;
+}
+message CuratedSelection {
+  string package = 1;
+  int64 generation = 2;
+}
 message PluginSelection { string listing_id = 1; uint32 index = 2; }
 message FetchPluginRequest {
   oneof target {
@@ -449,6 +526,8 @@ message FetchPluginRequest {
     string open_github_repository = 11;
     MarketplaceBrowse marketplace_browse = 13;
     PublicGithubBrowse public_github_browse = 14;
+    // Starts a preview of the tested release directly.
+    CuratedSelection curated = 15;
   }
   bool prerelease = 5;
   uint32 page = 6;

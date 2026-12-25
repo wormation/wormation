@@ -263,6 +263,63 @@ fn caller<T>(req: &Request<T>) -> Result<(Uuid, Uuid), Status> {
 fn missing() -> Status {
     Status::not_found("Source or preview missing, changed or expired. Refresh versions.")
 }
+fn curated(p: marketplace::curated::Plugin) -> pb::CuratedPlugin {
+    use marketplace::curated::{Kind, Status as Check};
+    pb::CuratedPlugin {
+        package: p.package,
+        name: p.name,
+        summary: p.summary,
+        category: p.category,
+        icon: p.icon,
+        credential_provider: p.kind == Kind::CredentialProvider,
+        repository: p.repository,
+        repository_id: p.repository_id,
+        requires: p.requires,
+        quality: quality(p.level) as i32,
+        tag: p.tested.tag,
+        bundle_sha256: p.tested.bundle_sha256,
+        tested_wormation: p.tested.wormation,
+        tested_date: p.tested.date.to_string(),
+        checks: p
+            .checks
+            .into_iter()
+            .map(|c| pb::QualityCheck {
+                rule: c.rule,
+                status: match c.status {
+                    Check::Done => pb::QualityCheckStatus::Done,
+                    Check::Todo => pb::QualityCheckStatus::Todo,
+                    Check::Exempt => pb::QualityCheckStatus::Exempt,
+                } as i32,
+                note: c.note,
+            })
+            .collect(),
+        screenshots: p
+            .screenshots
+            .into_iter()
+            .map(|s| pb::CuratedScreenshot {
+                sha256: s.sha256,
+                thumbnail_sha256: s.thumbnail_sha256,
+                width: s.width,
+                height: s.height,
+                alt: s.alt,
+                caption: s.caption,
+                release: s.release,
+            })
+            .collect(),
+    }
+}
+fn quality(level: marketplace::curated::Level) -> pb::PluginQuality {
+    use marketplace::curated::Level;
+    match level {
+        Level::Bronze => pb::PluginQuality::Bronze,
+        Level::Silver => pb::PluginQuality::Silver,
+        Level::Gold => pb::PluginQuality::Gold,
+        Level::Platinum => pb::PluginQuality::Platinum,
+    }
+}
+fn curated_disabled() -> Status {
+    Status::failed_precondition("Curated plugins are disabled by the operator")
+}
 fn refresh_search() -> Status {
     Status::failed_precondition(
         "GitHub search settings changed or the credential is invalid. Refresh Marketplace or upgrade your client.",
@@ -1089,6 +1146,53 @@ impl PluginService for PluginApi {
         ))
     }
 
+    async fn list_curated_plugins(
+        &self,
+        req: Request<pb::ListCuratedPluginsRequest>,
+    ) -> Result<Response<pb::ListCuratedPluginsResponse>, Status> {
+        caller(&req)?;
+        if !marketplace::curated::enabled() {
+            return Err(curated_disabled());
+        }
+        let current = marketplace::curated::list(&self.0.pool, req.get_ref().refresh)
+            .await
+            .map_err(|_| Status::unavailable("Curated list unavailable. Try again later."))?;
+        Ok(Response::new(pb::ListCuratedPluginsResponse {
+            generation: current.generation,
+            age_seconds: current.age_seconds,
+            retry_seconds: current.retry_seconds,
+            rules: current
+                .catalog
+                .rules
+                .into_iter()
+                .map(|r| pb::QualityRule {
+                    id: r.id,
+                    level: quality(r.level) as i32,
+                    title: r.title,
+                })
+                .collect(),
+            plugins: current.catalog.plugins.into_iter().map(curated).collect(),
+        }))
+    }
+
+    async fn get_curated_image(
+        &self,
+        req: Request<pb::GetCuratedImageRequest>,
+    ) -> Result<Response<pb::GetCuratedImageResponse>, Status> {
+        caller(&req)?;
+        if !marketplace::curated::enabled() {
+            return Err(curated_disabled());
+        }
+        let input = req.into_inner();
+        let data = marketplace::curated::image(&self.0.pool, &input.package, &input.sha256)
+            .await
+            .map_err(|_| Status::unavailable("Screenshot unavailable"))?
+            .ok_or_else(|| Status::not_found("Screenshot is not part of the curated list"))?;
+        Ok(Response::new(pb::GetCuratedImageResponse {
+            data: data.to_vec(),
+        }))
+    }
+
     async fn list_plugin_sources(
         &self,
         req: Request<pb::ListPluginSourcesRequest>,
@@ -1117,6 +1221,7 @@ impl PluginService for PluginApi {
             github_updates,
             github_browse_enabled: marketplace::browse::enabled() && credential.is_none(),
             github_list_enabled: marketplace::browse::enabled(),
+            curated_enabled: marketplace::curated::enabled(),
             github_revision,
             github_credential_id: credential.map(|id| id.to_string()).unwrap_or_default(),
             instances: jobs::instances(&self.0.pool, tenant)
@@ -1368,6 +1473,39 @@ impl PluginService for PluginApi {
                         allow_cached: input.allow_cached_versions,
                         prerelease,
                         page,
+                    },
+                )
+            }
+            Target::Curated(selection) => {
+                if !marketplace::curated::enabled() {
+                    return Err(curated_disabled());
+                }
+                let plugin = marketplace::curated::select(
+                    &self.0.pool,
+                    &selection.package,
+                    selection.generation,
+                )
+                .await
+                .map_err(|_| Status::unavailable("Curated list unavailable. Try again later."))?
+                .ok_or_else(|| {
+                    Status::failed_precondition(
+                        "The curated list has changed. Refresh it and try again.",
+                    )
+                })?;
+                release_revision = Some(
+                    jobs::github::releases(&self.0.pool, tenant)
+                        .await
+                        .map_err(db_err)?
+                        .1,
+                );
+                (
+                    None,
+                    Task::Curated {
+                        repository: plugin.repository,
+                        id: plugin.repository_id,
+                        package: plugin.package,
+                        tag: plugin.tested.tag,
+                        sha256: plugin.tested.bundle_sha256,
                     },
                 )
             }

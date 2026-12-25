@@ -312,6 +312,8 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.PluginService/SetGithubSearch"
         | "/wormation.v1.PluginService/SaveMarketplaceInstance"
         | "/wormation.v1.PluginService/RemoveMarketplaceInstance"
+        | "/wormation.v1.PluginService/ListCuratedPlugins"
+        | "/wormation.v1.PluginService/GetCuratedImage"
         | "/wormation.v1.PluginService/ListPluginSources"
         | "/wormation.v1.PluginService/SavePluginSource"
         | "/wormation.v1.PluginService/RemovePluginSource"
@@ -1058,6 +1060,8 @@ mod tests {
             "/wormation.v1.PluginService/SetGithubSearch",
             "/wormation.v1.PluginService/SaveMarketplaceInstance",
             "/wormation.v1.PluginService/RemoveMarketplaceInstance",
+            "/wormation.v1.PluginService/ListCuratedPlugins",
+            "/wormation.v1.PluginService/GetCuratedImage",
             "/wormation.v1.PluginService/ListPluginSources",
             "/wormation.v1.PluginService/SavePluginSource",
             "/wormation.v1.PluginService/RemovePluginSource",

@@ -30,6 +30,12 @@ function compare(a: Version, b: Version): number {
   return left.length - right.length
 }
 
+/** Whether `version` is a later SemVer release than `other`. */
+export function isNewer(version: string, other: string) {
+  const [a, b] = [parse(version), parse(other)]
+  return !!a && !!b && compare(a, b) > 0
+}
+
 export function upgradeTargets(source: PluginVersion, installed: PluginVersion[]) {
   const current = parse(source.version)
   if (!current) return []

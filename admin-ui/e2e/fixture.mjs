@@ -21,7 +21,41 @@ const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
 
 const items = Array.from({ length: 25 }, (_, index) => `fixture-row-${index + 1}`)
 
+// Curated plugins: two still WebP images, one of them listed but missing.
+const shots = [
+  'UklGRioAAABXRUJQVlA4TB0AAAAv38FKAAfQxbr0qv8BAUnS//9hRP8z/vOf//xfCgA=',
+  'UklGRioAAABXRUJQVlA4TB0AAAAv38FKAAdQwRqVtv8BAUnS//9hRP8z/vOf//xfCgA=',
+].map(data => Buffer.from(data, 'base64'))
+const sha256 = data => createHash('sha256').update(data).digest('hex')
+const curated = {
+  schema: 1,
+  rules: [
+    { id: 'tested', level: 'bronze', title: 'Passed the release test' },
+    { id: 'ci', level: 'silver', title: 'Runs automated tests' },
+    { id: 'pickers', level: 'gold', title: 'Offers pickers' },
+  ],
+  plugins: [
+    { package: 'orders', name: 'Orders', summary: 'Create and update orders', category: 'commerce', level: 'silver', id: 9001 },
+    { package: 'notes', name: 'Notes', summary: 'Write notes', category: 'content', level: 'bronze', id: 9002 },
+  ].map(({ id, ...plugin }) => ({
+    ...plugin, kind: 'plugin', repository: `example/${plugin.package}`, repositoryId: id,
+    tested: { tag: 'v1.2.0', bundleSha256: '0'.repeat(64), wormation: '0.65.0', date: '2026-12-25' },
+    checks: [
+      { rule: 'tested', status: 'done' }, { rule: 'ci', status: plugin.level === 'silver' ? 'done' : 'todo' },
+      { rule: 'pickers', status: 'todo', note: 'Enter the ID by hand' },
+    ],
+    screenshots: plugin.package === 'orders' ? [...shots.map((data, i) => ({
+      sha256: sha256(data), thumbnailSha256: sha256(data), width: 480, height: 300, alt: `Orders node ${i + 1}`, release: 'v1.2.0',
+    })), { sha256: 'f'.repeat(64), thumbnailSha256: 'f'.repeat(64), width: 480, height: 300, alt: 'Missing', release: 'v1.1.0' }] : [],
+  })),
+}
+
 createServer(async (request, response) => {
+  if (request.url === '/curated/v1/catalog.json') return response.end(JSON.stringify(curated))
+  if (request.url.startsWith('/curated/images/orders/')) {
+    const image = shots.find(data => request.url.endsWith(`/${sha256(data)}.webp`))
+    return image ? response.end(image) : response.writeHead(404).end()
+  }
   if (request.url === '/mcp/count') return response.end(String(mcpCalls))
   if (request.url.startsWith('/api/bookmarks/')) {
     return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ path: request.url }))

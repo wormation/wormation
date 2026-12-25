@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Boxes, ChevronRight, Globe, KeyRound, PackageOpen, RefreshCw, ShieldCheck, SlidersHorizontal, Trash2, Upload } from '@lucide/vue'
+import { CheckCheck, PackageOpen, Sparkles, Upload } from '@lucide/vue'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { usePluginUpdates } from '@/composables/usePluginUpdates'
@@ -7,17 +7,17 @@ import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 
 import { errorMessage, pluginClient } from '@/api/client'
-import NodeIcon from '@/components/NodeIcon.vue'
-import PluginSize from '@/components/PluginSize.vue'
-import PluginStatus from '@/components/PluginStatus.vue'
 import PluginProgress from '@/components/PluginProgress.vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import PluginRemoval from '@/components/PluginRemoval.vue'
-import ProtectedBindings from '@/components/ProtectedBindings.vue'
 import PluginUpgradeAssistant from '@/components/PluginUpgradeAssistant.vue'
 import NativeReferences from '@/components/NativeReferences.vue'
-import type { PluginCredentialCandidate, PluginCredentialRequest, PluginVersion } from '@/gen/wormation/v1/plugin_pb'
+import { create } from '@bufbuild/protobuf'
+import { useCuratedPlugins } from '@/composables/useCuratedPlugins'
+import CuratedPlugins from '@/components/plugins/CuratedPlugins.vue'
+import InstalledPlugins from '@/components/plugins/InstalledPlugins.vue'
+import { PluginOriginSchema, type CuratedPlugin, type ListPluginSourcesResponse, type PluginCredentialCandidate, type PluginCredentialRequest, type PluginVersion } from '@/gen/wormation/v1/plugin_pb'
 import { lookupReviews } from '@/lib/lookupReviews'
 import { useFlowStore } from '@/stores/flows'
 import PluginMarketplace from '@/components/PluginMarketplace.vue'
@@ -35,6 +35,19 @@ const tab = ref('Installed')
 const auth = useAuthStore()
 const tenant = computed(() => auth.tenantContextStale || auth.switchingTenant ? null : auth.user?.tenantId)
 const { catalog, evidence, remember } = usePluginUpdates(plugins, tab)
+const curated = useCuratedPlugins()
+// A provider and its plugin are approved one after the other.
+const activations = ref<PluginVersion[]>([])
+const curatedView = ref<InstanceType<typeof CuratedPlugins>>()
+function configure(data: ListPluginSourcesResponse | null) {
+  catalog.value = data
+  if (data?.curatedEnabled && !curated.list.value) void curated.load()
+}
+function curatedVersions(plugin: CuratedPlugin) {
+  void marketplace.value?.updates(create(PluginOriginSchema, {
+    repository: plugin.repository, repositoryId: plugin.repositoryId,
+  }))
+}
 const route = useRoute()
 const router = useRouter()
 const linkedHash = '#linked-directories'
@@ -129,13 +142,16 @@ function addHost() {
 }
 const error = ref('')
 
-const installed = computed(() => plugins.value.map(plugin => {
+/** The node name without its package, version and digest. */
+function shortKind(plugin: PluginVersion, kind: string) {
   const prefix = `tenantpkg.${plugin.package}.`
   const suffix = `@${plugin.version}:${plugin.digest}`
+  return kind.startsWith(prefix) && kind.endsWith(suffix) ? kind.slice(prefix.length, -suffix.length) : kind
+}
+const installed = computed(() => plugins.value.map(plugin => {
   const nodes = plugin.kinds.map(kind => ({
     kind,
-    id: kind.startsWith(prefix) && kind.endsWith(suffix)
-      ? kind.slice(prefix.length, -suffix.length) : kind,
+    id: shortKind(plugin, kind),
     descriptor: plugin.enabled ? flowStore.typeMap.get(kind) : undefined,
   }))
   return { plugin, nodes, update: evidence(plugin) }
@@ -190,6 +206,8 @@ async function load() {
 watch(tenant, () => {
   upgrading.value = removing.value = undefined
   catalog.value = undefined
+  curated.reset()
+  activations.value = []
   plugins.value = []
   loading.value = true
   void load()
@@ -229,6 +247,33 @@ async function upload() {
     promptActivation(plugin)
   })
   uploadProgress.value = undefined
+}
+
+async function installedCurated(installed: PluginVersion[]) {
+  flowStore.descriptors = []
+  await load()
+  activations.value = installed
+  nextActivation()
+}
+function nextActivation() {
+  const plugin = activations.value.shift()
+  if (plugin) promptActivation(plugins.value.find(p => p.installation === plugin.installation) ?? plugin)
+}
+watch(editOpen, isOpen => {
+  if (!isOpen) nextActivation()
+})
+const selectable = computed(() => {
+  const plugin = editing.value
+  return !!plugin && (plugin.requestedHosts.length + plugin.operations.length + plugin.credentialRequests.length > 0 || plugin.requestsCredential)
+})
+/** Selects what the version requests. Shared accounts always need an explicit choice. */
+function selectRequested() {
+  const plugin = editing.value
+  if (!plugin) return
+  hosts.value = [...new Set([...hosts.value, ...plugin.requestedHosts])]
+  approvedOperations.value = plugin.operations.map((_, index) => index)
+  approvedTypes.value = plugin.credentialRequests.filter(destinationsApproved).map(request => request.id)
+  credential.value = plugin.requestsCredential
 }
 
 function promptActivation(plugin: PluginVersion | undefined) {
@@ -275,7 +320,9 @@ async function activate(enabled: boolean) {
     })
     editOpen.value = false
     if (plugin.credentialProvider) toast.success('Provider approvals saved.')
-    else if (enabled) toast.success(`${plugin.package} enabled. Existing nodes stay pinned. Choose Upgrade assistant on the previous version or review upgrades in the flow editor.`)
+    else if (enabled) toast.success(plugins.value.some(item => item.package === plugin.package && item.version !== plugin.version)
+      ? `${plugin.package} enabled. Existing nodes stay pinned. Choose Upgrade assistant on the previous version or review upgrades in the flow editor.`
+      : `${plugin.package} enabled. Its nodes are now in the flow editor.`)
   })
 }
 
@@ -299,14 +346,14 @@ async function reloadPlugins(removed: boolean) {
 </script>
 
 <template>
-  <section class="space-y-4 p-5">
+  <section class="mx-auto w-full max-w-7xl space-y-5 p-5">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div>
         <h1 class="text-2xl font-semibold">
           Plugins
         </h1>
         <p class="text-sm text-muted-foreground">
-          Install versioned WASM nodes for this tenant.
+          Connect more services. Plugins add nodes to this tenant's editor.
         </p>
       </div>
       <input
@@ -322,6 +369,7 @@ async function reloadPlugins(removed: boolean) {
           :key="tenant"
         />
         <Button
+          variant="outline"
           :disabled="busy"
           @click="fileInput?.click()"
         >
@@ -346,7 +394,9 @@ async function reloadPlugins(removed: boolean) {
       ref="marketplace"
       v-model="tab"
       :installed="plugins"
-      @catalog="catalog = $event"
+      :curated="curated.byRepository.value"
+      @install-curated="curatedView?.install($event)"
+      @catalog="configure"
       @github-update="remember"
       @installed="promptActivation($event); flowStore.descriptors = []; load()"
     >
@@ -356,280 +406,61 @@ async function reloadPlugins(removed: boolean) {
         @present="hasLinks = $event"
       />
     </PluginMarketplace>
+    <p
+      v-if="tab === 'Curated' && catalog && !catalog.curatedEnabled"
+      class="text-sm text-muted-foreground"
+    >
+      Curated plugins are disabled by the operator.
+    </p>
+    <CuratedPlugins
+      v-if="catalog?.curatedEnabled"
+      ref="curatedView"
+      :curated="curated"
+      :installed="plugins"
+      :visible="tab === 'Curated'"
+      @installed="installedCurated"
+      @versions="curatedVersions"
+      @manage="open($event)"
+      @marketplace="tab = 'Marketplace'"
+    />
     <div
       v-if="tab === 'Installed' && !loading && !plugins.length && !hasLinks && !error"
-      class="rounded-xl border border-dashed px-5 py-10 text-center"
+      class="rounded-2xl border border-dashed bg-linear-to-br from-primary/10 to-transparent px-5 py-14 text-center"
     >
       <PackageOpen class="mx-auto mb-3 size-8 text-muted-foreground" />
-      <h2 class="font-semibold">
+      <h2 class="text-lg font-semibold">
         No plugins installed
       </h2>
-      <p class="mt-1 text-sm text-muted-foreground">
-        Browse the marketplace or upload a package to add nodes to this tenant.
+      <p class="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
+        Start with a plugin that the Wormation team has tested, or find more in the Marketplace.
       </p>
-      <Button
-        class="mt-4"
-        variant="outline"
-        @click="tab = 'Marketplace'"
-      >
-        Browse marketplace
-      </Button>
+      <div class="mt-4 flex flex-wrap justify-center gap-2">
+        <Button
+          v-if="catalog?.curatedEnabled"
+          @click="tab = 'Curated'"
+        >
+          <Sparkles /> Browse curated plugins
+        </Button>
+        <Button
+          :variant="catalog?.curatedEnabled ? 'outline' : 'default'"
+          @click="tab = 'Marketplace'"
+        >
+          Browse marketplace
+        </Button>
+      </div>
     </div>
-    <ul
+    <InstalledPlugins
       v-if="tab === 'Installed' && plugins.length"
-      class="divide-y overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm"
-    >
-      <li
-        v-for="{ plugin, nodes, update } in installed"
-        :key="`${plugin.package}@${plugin.version}`"
-        class="min-w-0 p-4 sm:p-5"
-      >
-        <div class="flex flex-wrap items-center justify-between gap-4">
-          <div class="flex min-w-0 flex-1 basis-72 items-start gap-3">
-            <div class="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
-              <NodeIcon
-                :name="plugin.icon || 'package'"
-                :glyph="plugin.customIcon"
-                class="size-5"
-              />
-            </div>
-            <div class="min-w-0 space-y-1">
-              <div class="flex flex-wrap items-center gap-2">
-                <h2 class="font-semibold [overflow-wrap:anywhere]">
-                  {{ plugin.package }}
-                </h2>
-                <span class="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">v{{ plugin.version }}</span>
-                <span
-                  v-if="update.reasons"
-                  class="min-w-0 text-xs [overflow-wrap:anywhere]"
-                ><strong class="rounded border px-1.5 py-0.5">Outdated</strong> · {{ update.reasons }}</span>
-                <span
-                  v-if="plugin.credentialProvider"
-                  class="text-xs font-medium text-primary-text"
-                >Credential provider</span>
-                <PluginStatus
-                  v-else
-                  :state="plugin.enabled ? 'Enabled' : 'Disabled'"
-                />
-                <span
-                  v-if="plugin.nodeCount !== undefined && plugin.flowCount !== undefined"
-                  class="text-xs text-muted-foreground"
-                  title="Current drafts and published flows. A node in both counts once."
-                >
-                  {{ plugin.nodeCount === 0n ? 'No linked nodes' : `${plugin.nodeCount} ${plugin.nodeCount === 1n ? 'node' : 'nodes'} in ${plugin.flowCount} ${plugin.flowCount === 1n ? 'flow' : 'flows'}` }}
-                </span>
-              </div>
-              <p
-                v-if="update.warning"
-                class="text-xs text-muted-foreground [overflow-wrap:anywhere]"
-              >
-                {{ update.warning }} · Use Check for updates to refresh.
-              </p>
-              <p class="text-sm text-muted-foreground [overflow-wrap:anywhere]">
-                <span v-if="plugin.origin?.instanceName">{{ plugin.origin.instanceName }} · </span>
-                {{ plugin.origin?.repository || 'Uploaded package' }}
-              </p>
-            </div>
-          </div>
-          <div class="flex flex-wrap items-center gap-1.5">
-            <Button
-              v-if="update.reasons && !plugin.credentialProvider"
-              size="sm"
-              variant="outline"
-              :disabled="busy"
-              :aria-label="`Upgrade assistant for ${plugin.package} ${plugin.version}`"
-              @click="upgrading = plugin"
-            >
-              Upgrade assistant
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              :disabled="busy"
-              @click="open(plugin)"
-            >
-              <SlidersHorizontal /> {{ plugin.credentialProvider ? 'Manage credential types' : 'Manage capabilities' }}
-            </Button>
-            <Button
-              v-if="plugin.origin"
-              size="icon-sm"
-              variant="ghost"
-              title="Check for updates"
-              :aria-label="`Check for updates for ${plugin.package} ${plugin.version}`"
-              :disabled="busy"
-              @click="marketplace?.updates(plugin.origin)"
-            >
-              <RefreshCw />
-            </Button>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              title="Check removal"
-              :aria-label="`Remove ${plugin.package} ${plugin.version}`"
-              class="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-              :disabled="busy"
-              @click="remove(plugin)"
-            >
-              <Trash2 />
-            </Button>
-          </div>
-        </div>
-        <p
-          v-if="plugin.providerPin"
-          class="mt-2 break-all text-xs sm:ml-[3.25rem]"
-        >
-          <template v-if="plugin.credentialProvider">
-            {{ plugin.approvedTypes.length }} of {{ plugin.credentialRequests.length }} types approved.
-            <RouterLink
-              v-if="plugin.approvedTypes.length"
-              class="underline"
-              to="/credentials"
-            >Manage credentials</RouterLink>
-            <br>
-          </template>
-          <template v-else>
-            Requires credential provider
-          </template>
-          <code>{{ plugin.providerPin }}</code>
-        </p>
-        <div
-          v-if="!plugin.credentialProvider"
-          class="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-2 text-xs sm:ml-[3.25rem]"
-        >
-          <span class="inline-flex items-center gap-1.5 font-medium text-muted-foreground">
-            <Boxes class="size-4" />{{ nodes.length === 1 ? 'Node' : `Nodes (${nodes.length})` }}
-          </span>
-          <ul
-            class="min-w-0 flex-1 basis-52 space-y-2"
-            aria-label="Exported nodes"
-          >
-            <li
-              v-for="node in nodes"
-              :key="node.kind"
-              class="[overflow-wrap:anywhere]"
-            >
-              <div class="flex flex-wrap items-center gap-2">
-                <span
-                  v-if="node.descriptor?.category"
-                  class="text-muted-foreground"
-                >Palette → {{ node.descriptor.category }} →</span>
-                <span
-                  v-if="node.descriptor"
-                  class="text-sm font-medium"
-                >{{ node.descriptor.displayName }}</span>
-                <code class="select-all rounded bg-muted px-1.5 py-0.5">{{ node.id }}</code>
-              </div>
-              <p
-                v-if="node.descriptor?.description"
-                class="mt-1 text-muted-foreground"
-              >
-                {{ node.descriptor.description }}
-              </p>
-            </li>
-          </ul>
-        </div>
-        <p
-          v-if="!plugin.enabled && !plugin.credentialProvider"
-          class="mt-2 text-xs text-muted-foreground sm:ml-[3.25rem]"
-        >
-          Hidden from the node palette. Choose <strong>Manage capabilities → Enable</strong> to add this version.
-        </p>
-        <div
-          v-if="!plugin.credentialProvider"
-          class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-muted-foreground sm:ml-[3.25rem]"
-        >
-          <span class="inline-flex items-center gap-1.5"><Globe class="size-4" />{{ plugin.hostsFromCredentials && !plugin.approvedHosts.length ? 'Hosts from credentials' : plugin.tenantHosts ? `Approved hosts: ${plugin.approvedHosts.length}` : plugin.requestedHosts.length ? `Approved hosts: ${plugin.approvedHosts.length}/${plugin.requestedHosts.length}` : 'No network access' }}</span>
-          <span
-            v-if="plugin.requestsCredential"
-            class="inline-flex items-center gap-1.5"
-          ><KeyRound class="size-4" />{{ plugin.allowCredential ? 'Credential approved' : 'Credential not approved' }}</span>
-          <span
-            v-if="plugin.origin?.signed"
-            class="inline-flex items-center gap-1.5"
-          ><ShieldCheck class="size-4" />Verified signature</span>
-          <PluginSize
-            v-if="reportsSize"
-            :bytes="plugin.compiledSizeBytes"
-          />
-        </div>
-        <ProtectedBindings
-          v-if="auth.administrator && plugin.operations.some(op => op.operation.startsWith('protected-'))"
-          :key="plugin.installation"
-          :plugin="plugin"
-        />
-        <div
-          v-if="plugin.credentialUsage"
-          class="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-2 text-xs sm:ml-[3.25rem]"
-        >
-          <span class="inline-flex items-center gap-1.5 font-medium text-muted-foreground">
-            <KeyRound class="size-4" /> Credentials
-          </span>
-          <div class="min-w-0 flex-1 basis-52 space-y-1.5">
-            <p class="text-muted-foreground">
-              {{ plugin.credentialUsage.used.toString() }} used in saved flows
-              <template v-if="!plugin.requestsCredential">
-                · {{ plugin.credentialUsage.available.toString() }} available
-              </template>
-            </p>
-            <ul
-              v-if="plugin.credentialUsage.accounts.length"
-              class="flex flex-wrap gap-1.5"
-              aria-label="Plugin credentials"
-            >
-              <li
-                v-for="account in plugin.credentialUsage.accounts"
-                :key="account.id"
-                class="min-w-0"
-              >
-                <a
-                  class="inline-flex flex-wrap items-baseline gap-x-1.5 rounded-md border px-2 py-1 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-                  :href="`/credentials?credential=${encodeURIComponent(account.id)}`"
-                >
-                  <span class="font-medium [overflow-wrap:anywhere]">{{ account.name }}</span>
-                  <span class="text-muted-foreground">{{ account.flowCount === 1n ? '1 flow' : `${account.flowCount} flows` }}</span>
-                  <span v-if="account.shared">Shared</span>
-                  <span
-                    v-if="plugin.requestsCredential ? !plugin.enabled || !plugin.allowCredential : !account.available"
-                    class="text-destructive"
-                  >Unavailable</span>
-                </a>
-              </li>
-            </ul>
-          </div>
-        </div>
-        <details class="group mt-3 text-xs sm:ml-[3.25rem]">
-          <summary class="flex w-fit cursor-pointer list-none items-center gap-1 rounded font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-            <ChevronRight class="size-3.5 group-open:rotate-90" /> Package details
-          </summary>
-          <dl class="mt-2 grid min-w-0 gap-x-4 gap-y-2 rounded-lg bg-muted/50 p-3 [overflow-wrap:anywhere] sm:grid-cols-[auto_minmax(0,1fr)] [&_dt]:font-medium [&_dt]:text-muted-foreground">
-            <dt>Full node IDs</dt>
-            <dd>
-              <code
-                v-for="kind in plugin.kinds"
-                :key="kind"
-                class="block select-all"
-              >{{ kind }}</code>
-            </dd>
-            <dt>Component SHA-256</dt><dd class="select-all font-mono">
-              {{ plugin.digest }}
-            </dd>
-            <template v-if="plugin.origin">
-              <template v-if="plugin.origin.instanceName">
-                <dt>Marketplace</dt><dd>{{ plugin.origin.instanceName }} · {{ plugin.origin.transport }} · {{ plugin.origin.baseUrl }}</dd>
-              </template>
-              <dt>Source tag</dt><dd>{{ plugin.origin.tag }}</dd>
-              <dt>Signature</dt><dd>{{ plugin.origin.signed ? 'Verified' : 'Unsigned' }}</dd>
-              <dt>Commit</dt><dd class="select-all font-mono">
-                {{ plugin.origin.commit }}
-              </dd>
-              <dt>Bundle SHA-256</dt><dd class="select-all font-mono">
-                {{ plugin.origin.bundleDigest }}
-              </dd>
-            </template>
-          </dl>
-        </details>
-      </li>
-    </ul>
+      :rows="installed"
+      :curated="curated.byRepository.value"
+      :busy="busy"
+      :reports-size="reportsSize"
+      @open="open"
+      @remove="remove"
+      @upgrade="upgrading = $event"
+      @updates="marketplace?.updates($event)"
+      @install="curatedView?.install($event)"
+    />
     <PluginUpgradeAssistant
       v-if="upgrading"
       :source="upgrading"
@@ -672,6 +503,19 @@ async function reloadPlugins(removed: boolean) {
           <DialogDescription v-else>
             Approve only the capabilities this version needs.
           </DialogDescription>
+          <div
+            v-if="selectable"
+            class="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 p-3 text-sm"
+          >
+            <span class="min-w-0 flex-1 basis-52">Check the access below. You can select everything this version requests and remove what you do not need.</span>
+            <Button
+              size="sm"
+              variant="outline"
+              @click="selectRequested"
+            >
+              <CheckCheck /> Select all requested
+            </Button>
+          </div>
           <fieldset
             v-if="editing.requestedHosts.length || editing.tenantHosts"
             class="min-w-0 space-y-2"
@@ -742,7 +586,7 @@ async function reloadPlugins(removed: boolean) {
                 type="checkbox"
                 :value="index"
               >
-              <span class="break-all">{{ op.operation }} · {{ op.kind }}</span>
+              <span class="break-all">{{ op.operation }} · {{ shortKind(editing, op.kind) }}</span>
               <span v-if="op.operation === 'binary-upload-form-data'">Send one named file in a form</span>
               <span v-else-if="op.operation === 'binary-upload-raw'">Send the file as the entire request body</span>
               <span v-else-if="op.operation === 'callback-trigger'">Start published flows from an administrator-configured callback</span>

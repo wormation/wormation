@@ -451,6 +451,63 @@ including queued runs. A running invocation may finish. Upgrades and reinstalls
 keep the same network access. Check for overlapping entries before revoking
 access. Earlier plugin-specific rules are imported disabled for review.
 
+== Curated plugins
+
+*Admin settings → Plugins → Curated* lists plugins that the Wormation team tested. Each entry
+names one release, the test date and the Wormation version used. Community plugins follow the
+same rules as plugins from the Wormation organization.
+
+. Open *Curated* and choose *Install* on a plugin. Select the card first to see screenshots,
+quality checks and the repository.
+. Wait while Wormation downloads and checks the release. Missing credential providers are
+installed first.
+. Review the requested destinations, operations and credentials. *Select all requested* selects
+them together. Choose *Enable*, or *Not now* to keep the plugin disabled.
+
+The release is installed disabled and has no access until you approve it. Wormation compares the
+file with the SHA-256 of the tested release. If they differ, installation stops and nothing is
+installed. If the package was previously installed from another source, Wormation asks before it
+continues. Existing flows keep their current version until you upgrade them.
+
+=== Quality levels
+
+[cols="1,3"]
+|===
+|Level |Meaning
+
+|Bronze
+|Works and requests only the access it needs.
+
+|Silver
+|Reliable in production, with automated tests, clear errors and safe upgrades.
+
+|Gold
+|Easy to use, with pickers, field help, an example flow and screenshots.
+
+|Platinum
+|Every offered operation was verified against the real service or a disposable instance.
+|===
+
+Each level includes the rules below it. The details of a plugin show every rule as passed, open
+or not applicable. A level applies to the tested release only: *Installed* shows it for the exact
+tested file, and other versions appear as *This version is not rated*. A level describes
+quality. It does not replace your review of the requested access.
+
+=== Updates and outages
+
+The list and its screenshots come from
+https://github.com/wormation/plugin-catalog[wormation/plugin-catalog] and are published on
+`wormation.com`. The server loads them, so browsers send no request there. Servers send no
+credentials, tenant or instance data. Allow outgoing HTTPS from the servers to `wormation.com`.
+
+All servers share one copy in PostgreSQL. It is refreshed after six hours when someone opens the
+plugin page and stays usable for up to 48 hours during an outage. *Refresh list* checks for
+changes now. Removing a plugin from the list does not change installed plugins.
+
+Set `WORMATION_PLUGIN_CURATED=false` to hide the list and stop its requests.
+`WORMATION_PLUGIN_DISCOVERY=false` turns it off too. Administrators using MCP can call
+`list_curated_plugins`.
+
 == Marketplace and private sources
 
 Check *Source* under each repository in search results and *Versions* to distinguish identical paths on different instances.

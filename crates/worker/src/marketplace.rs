@@ -51,7 +51,8 @@ pub async fn run(
                 let limit = err.downcast_ref::<marketplace::discovery::Limit>().unwrap();
                 let core = claim.request.get("Github").is_some()
                     || claim.request.get("Releases").is_some()
-                    || claim.request.get("Preview").is_some();
+                    || claim.request.get("Preview").is_some()
+                    || claim.request.get("Curated").is_some();
                 (
                     Some(
                         json!({"retry_at":chrono::Utc::now().timestamp()+i64::from(limit.seconds),"quota":limit.quota,"reason":if core{"core"}else{"search"}}),
@@ -72,6 +73,8 @@ pub async fn run(
                     message
                 } else if let Some(message) = forge_error(&err) {
                     message.into()
+                } else if let Some(untested) = err.downcast_ref::<marketplace::Untested>() {
+                    untested.to_string()
                 } else if err.to_string() == "fetch timeout" {
                     "Fetch exceeded 60 seconds. Check repository size and retry.".into()
                 } else if err.to_string() == "validation timeout" {
@@ -235,7 +238,10 @@ async fn fetch(
         credential_id.map(|id| public_github(id, current))
     } else if c.source_id.is_none()
         && c.instance_id.is_none()
-        && matches!(task, Task::Github { .. } | Task::Preview(_))
+        && matches!(
+            task,
+            Task::Github { .. } | Task::Preview(_) | Task::Curated { .. }
+        )
     {
         let (credential_id, revision) = jobs::github::releases(pool, c.tenant_id).await?;
         ensure!(
@@ -324,7 +330,10 @@ async fn fetch(
     let is_github = instance.as_ref().is_some_and(|s| s.provider == "github")
         || (c.instance_id.is_none()
             && c.source_id.is_none()
-            && matches!(task, Task::Github { .. } | Task::Preview(_)));
+            && matches!(
+                task,
+                Task::Github { .. } | Task::Preview(_) | Task::Curated { .. }
+            ));
     let mut summary = None;
     let mut quota = None;
     let mut listing: Listing = match task {
@@ -439,6 +448,30 @@ async fn fetch(
                 .list("", false, 0)
                 .await?;
             return Ok(Fetched::Metadata(json!({"tested":true})));
+        }
+        Task::Curated {
+            ref repository,
+            id,
+            ref package,
+            ref tag,
+            ref sha256,
+        } => {
+            ensure!(is_github && marketplace::curated::enabled(), "selection");
+            let auth = match &forge {
+                Some(f) => f.github(pool, c.tenant_id, true)?,
+                None => marketplace::Github::new(pool, true),
+            };
+            let (release, bytes) =
+                marketplace::download_tested(repository, id, package, tag, sha256, &auth)
+                    .await
+                    .map_err(|e| {
+                        if e.is::<marketplace::Untested>() {
+                            e
+                        } else {
+                            e.context("selection")
+                        }
+                    })?;
+            return Ok(Fetched::Bundle(Box::new(release), bytes, auth.quota()));
         }
         Task::Preview(ref release) => {
             let bytes = if is_github {

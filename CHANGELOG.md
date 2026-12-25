@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- **Curated** under **Settings → Plugins** lists plugins that the Wormation team
+  tested, with a quality level from Bronze to Platinum, the result of every
+  quality check and screenshots. **Install** downloads the tested release,
+  adds missing credential providers and then asks which access to approve. If
+  the file differs from the tested one, installation stops. Upgrade all servers
+  and workers before using it. Set `WORMATION_PLUGIN_CURATED=false` to turn it off.
+- Install a Marketplace plugin directly from the list. Wormation opens the
+  review of its newest stable release.
+- **Select all requested** in the approval dialog selects everything a plugin
+  requests. Nothing is approved until you confirm.
+- Agents with admin access can read the curated list with `list_curated_plugins`.
+
+### Changed
+
+- The plugin pages have a new layout. **Installed** shows the quality level of
+  tested releases, has a search and keeps nodes and access details folded.
+
 ## [0.65.0] - 2026-12-25
 
 ### Added

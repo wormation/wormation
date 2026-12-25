@@ -4,6 +4,7 @@ use crate::{PgPool, Result, Uuid, team};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 
+pub mod curated;
 pub mod github;
 pub mod topics;
 

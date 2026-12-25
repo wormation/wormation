@@ -48,6 +48,7 @@ export default defineConfig({
         `WORMATION_LISTEN=${new URL(api).host}`,
         `WORMATION_UPDATE_CHECK_URL=${fixture}/CHANGELOG.md`,
         `WORMATION_UPDATE_RELEASES_URL=${fixture}/releases`,
+        `WORMATION_TEST_CURATED_URL=${fixture}/curated/`,
         `WORMATION_PUBLIC_BASE_URL=${process.env.E2E_MCP_OAUTH ? app : api}`,
         ...(process.env.E2E_FIRST_ADMIN ? ['WORMATION_ALLOW_FIRST_ADMIN_SETUP=true'] : [
           'WORMATION_BOOTSTRAP_ADMIN_EMAIL=smoke@example.test',

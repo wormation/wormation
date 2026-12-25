@@ -56,7 +56,8 @@ impl ServerHandler for Mcp {
             let admin = tenant(parts, Scope::Admin).is_ok();
             let read = tenant(parts, Scope::FlowsRead).is_ok();
             tools.retain(|t| match t.name.as_ref() {
-                "browse_github_plugins"
+                "list_curated_plugins"
+                | "browse_github_plugins"
                 | "browse_instance_plugins"
                 | "browse_public_github_plugins"
                 | "get_marketplace_plugin_listing"
