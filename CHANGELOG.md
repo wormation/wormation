@@ -23,6 +23,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Grouped database tables respect the selected page size. Dashboard queries
   preserve fractional seconds and bind time filters in the correct order on
   MySQL and MariaDB.
+- More than 16 enabled plugins no longer push each other out of memory. This
+  recompiled them endlessly, repeated "Loaded" messages in the Admin UI and
+  could keep a run with more than 16 plugins waiting.
 
 ### Security
 

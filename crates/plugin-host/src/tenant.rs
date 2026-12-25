@@ -18,7 +18,10 @@ use super::{Compiled, ComponentNode, Limits, Runtime, icon, valid_identifier};
 
 const PREFIX: &str = "tenantpkg.";
 const MAX_UPLOAD_BYTES: usize = 24 * 1024 * 1024;
+/// Compiled plugins kept by default. A larger catalog raises the limit, up to
+/// `MAX_CACHE_ENTRIES`, so that loading it cannot evict its own components.
 const CACHE_ENTRIES: usize = 16;
+const MAX_CACHE_ENTRIES: usize = 128;
 const FAILED_COOLDOWN: Duration = Duration::from_secs(30);
 const COMPILE_MSG_WAITING: &str = "Waiting for the worker’s compiler.";
 const COMPILE_MSG_COMPILING: &str =
@@ -1113,11 +1116,8 @@ impl CompileGuard {
                 match &result {
                     Ok((_, compiled)) => {
                         cache.failed.retain(|(d, _, _)| *d != self.digest);
-                        cache.compiled.retain(|(d, _)| *d != self.digest);
-                        if cache.compiled.len() >= CACHE_ENTRIES {
-                            cache.compiled.pop_front();
-                        }
-                        cache.compiled.push_back((self.digest, compiled.clone()));
+                        let capacity = cache.capacity();
+                        store(&mut cache.compiled, capacity, self.digest, compiled.clone());
                     }
                     Err(message) => {
                         cache.failed.retain(|(d, _, _)| *d != self.digest);
@@ -1178,6 +1178,14 @@ struct Cache {
     compiled: VecDeque<(Fingerprint, Arc<Compiled>)>,
     compiling: HashMap<Fingerprint, CompileSlot>,
     failed: VecDeque<(Fingerprint, String, Instant)>,
+    /// Components of the largest catalog loaded so far.
+    reserved: usize,
+}
+
+impl Cache {
+    fn capacity(&self) -> usize {
+        self.reserved.clamp(CACHE_ENTRIES, MAX_CACHE_ENTRIES)
+    }
 }
 
 impl Catalog {
@@ -1547,16 +1555,43 @@ impl Catalog {
         }
     }
 
+    /// Enabled versions with a component for the requested kinds. Reserves
+    /// cache room for all of them before the caller compiles any.
     async fn load_versions(
+        &self,
         pool: &PgPool,
         tenant: Uuid,
         only: Option<&HashSet<&str>>,
     ) -> Result<Vec<plugins::Version>> {
-        if only.is_some_and(|kinds| kinds.iter().all(|kind| !kind.starts_with("devlink."))) {
-            Ok(plugins::list(pool, tenant).await?)
-        } else {
-            Ok(wormation_db::plugins_dev::runtime_versions(pool, tenant).await?)
-        }
+        let mut versions =
+            if only.is_some_and(|kinds| kinds.iter().all(|kind| !kind.starts_with("devlink."))) {
+                plugins::list(pool, tenant).await?
+            } else {
+                wormation_db::plugins_dev::runtime_versions(pool, tenant).await?
+            };
+        versions.retain(|version| {
+            // Linked providers have no component to load.
+            version.enabled
+                && !version.kinds.is_empty()
+                && only.is_none_or(|only| {
+                    version
+                        .kinds
+                        .iter()
+                        .any(|kind| only.contains(kind.as_str()))
+                })
+        });
+        let digests: HashSet<_> = versions.iter().map(|version| &version.digest).collect();
+        self.reserve(digests.len())?;
+        Ok(versions)
+    }
+
+    fn reserve(&self, components: usize) -> Result<()> {
+        let mut cache = self
+            .cache
+            .lock()
+            .map_err(|_| anyhow::anyhow!("plugin cache poisoned"))?;
+        cache.reserved = cache.reserved.max(components);
+        Ok(())
     }
 
     async fn fetch_component(
@@ -1714,19 +1749,7 @@ impl Catalog {
         if only.is_some_and(|kinds| !kinds.iter().any(|kind| needs_catalog(kind))) {
             return Ok(registry);
         }
-        for version in Self::load_versions(pool, tenant, only).await? {
-            // Linked providers have no component to load.
-            if !version.enabled
-                || version.kinds.is_empty()
-                || only.is_some_and(|only| {
-                    !version
-                        .kinds
-                        .iter()
-                        .any(|kind| only.contains(kind.as_str()))
-                })
-            {
-                continue;
-            }
+        for version in self.load_versions(pool, tenant, only).await? {
             let digest: Fingerprint = version
                 .digest
                 .as_slice()
@@ -1761,19 +1784,7 @@ impl Catalog {
         if only.is_some_and(|kinds| !kinds.iter().any(|kind| needs_catalog(kind))) {
             return Ok(registry);
         }
-        for version in Self::load_versions(pool, tenant, only).await? {
-            // Linked providers have no component to load.
-            if !version.enabled
-                || version.kinds.is_empty()
-                || only.is_some_and(|only| {
-                    !version
-                        .kinds
-                        .iter()
-                        .any(|kind| only.contains(kind.as_str()))
-                })
-            {
-                continue;
-            }
+        for version in self.load_versions(pool, tenant, only).await? {
             let digest: Fingerprint = version
                 .digest
                 .as_slice()
@@ -1820,19 +1831,7 @@ impl Catalog {
         let mut pending_kinds = BTreeSet::new();
         let mut pending_packages = BTreeSet::new();
         let mut pending_message = String::new();
-        for version in Self::load_versions(pool, tenant, only).await? {
-            // Linked providers have no component to load.
-            if !version.enabled
-                || version.kinds.is_empty()
-                || only.is_some_and(|only| {
-                    !version
-                        .kinds
-                        .iter()
-                        .any(|kind| only.contains(kind.as_str()))
-                })
-            {
-                continue;
-            }
+        for version in self.load_versions(pool, tenant, only).await? {
             let digest: Fingerprint = version
                 .digest
                 .as_slice()
@@ -2008,6 +2007,20 @@ fn bind_credential(
     })
 }
 
+/// Adds the most recently used entry and evicts the least recently used ones.
+fn store<T>(
+    entries: &mut VecDeque<(Fingerprint, T)>,
+    capacity: usize,
+    digest: Fingerprint,
+    value: T,
+) {
+    entries.retain(|(existing, _)| *existing != digest);
+    while entries.len() >= capacity {
+        entries.pop_front();
+    }
+    entries.push_back((digest, value));
+}
+
 fn touch(cache: &mut Cache, digest: Fingerprint) -> Option<Loaded> {
     let runtime = cache.runtime.as_ref()?.clone();
     let index = cache
@@ -2023,6 +2036,33 @@ fn touch(cache: &mut Cache, digest: Fingerprint) -> Option<Loaded> {
 #[cfg(test)]
 mod async_compile_tests {
     use super::*;
+
+    #[test]
+    fn cache_keeps_every_component_of_a_catalog_above_the_default_limit() {
+        let fill = |catalog: &Catalog, count: usize| {
+            let capacity = catalog.cache.lock().unwrap().capacity();
+            let mut entries = VecDeque::new();
+            for index in 0..count {
+                store(&mut entries, capacity, [index as u8; 32], index);
+            }
+            entries
+        };
+        let catalog = Catalog::default();
+        assert_eq!(fill(&catalog, CACHE_ENTRIES + 1).len(), CACHE_ENTRIES);
+
+        catalog.reserve(CACHE_ENTRIES + 1).unwrap();
+        // A smaller run must not shrink the room for the whole catalog.
+        catalog.reserve(1).unwrap();
+        let entries = fill(&catalog, CACHE_ENTRIES + 1);
+        assert_eq!(entries.len(), CACHE_ENTRIES + 1);
+        assert_eq!(entries.front(), Some(&([0; 32], 0)));
+
+        catalog.reserve(MAX_CACHE_ENTRIES + 1).unwrap();
+        assert_eq!(
+            fill(&catalog, MAX_CACHE_ENTRIES + 1).len(),
+            MAX_CACHE_ENTRIES
+        );
+    }
 
     #[tokio::test]
     async fn invalid_component_records_failed_state_without_wedging_catalog() {

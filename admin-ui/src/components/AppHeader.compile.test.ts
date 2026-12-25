@@ -72,6 +72,24 @@ it('waits for compiling dev builds before reloading node types and toasting', as
     expect(loadNodeTypes).toHaveBeenCalledTimes(1)
     expect(loadNodeTypes).toHaveBeenCalledWith(true)
     expect(successToast).toHaveBeenCalledWith('Loaded hello (sha abcdef)')
+
+    // The server drops the same build from memory and loads it again.
+    for (const [revision, compiling] of [['abcdef123:100:compiling', true], ['abcdef123:100', false]] as const) {
+      serverInfo.mockResolvedValueOnce(create(GetServerInfoResponseSchema, {
+        pluginDevLinksEnabled: true, builds: { hello: revision }, compiling,
+      }))
+      await vi.advanceTimersByTimeAsync(400)
+      await flushPromises()
+    }
+    expect(loadNodeTypes).toHaveBeenCalledTimes(2)
+    expect(successToast).toHaveBeenCalledTimes(1)
+
+    serverInfo.mockResolvedValueOnce(create(GetServerInfoResponseSchema, {
+      pluginDevLinksEnabled: true, builds: { hello: 'fedcba987:200' }, compiling: false,
+    }))
+    await vi.advanceTimersByTimeAsync(400)
+    await flushPromises()
+    expect(successToast).toHaveBeenLastCalledWith('Rebuilt hello (sha fedcba)')
   } finally {
     header.unmount()
     disposePinia(pinia)

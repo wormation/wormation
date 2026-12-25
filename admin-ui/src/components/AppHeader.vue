@@ -38,6 +38,8 @@ watch(() => auth.user, (user, _, cleanup) => {
   let timer: number | undefined
   let previous: Record<string, string> | undefined
   let previousCompiling = false
+  // Builds seen ready. The server may drop and reload them without a change.
+  const loadedBuilds = new Map<string, string>()
   let keepPolling = false
   function parseBuild(revision: string) {
     const [sha = '', epoch = '', state = 'ready'] = revision.split(':')
@@ -72,7 +74,7 @@ watch(() => auth.user, (user, _, cleanup) => {
           if (next.state === 'ready') {
             shouldReload = true
             const verb = prev && prev.sha === next.sha && prev.state !== 'ready' ? 'Loaded' : 'Rebuilt'
-            readyToasts.push(`${verb} ${id} (sha ${next.sha.slice(0, 6)})`)
+            if (loadedBuilds.get(id) !== next.key) readyToasts.push(`${verb} ${id} (sha ${next.sha.slice(0, 6)})`)
           } else if (next.state === 'pending' && prev?.key !== next.key) {
             shouldReload = true
           }
@@ -81,6 +83,10 @@ watch(() => auth.user, (user, _, cleanup) => {
           await flows.loadNodeTypes(true)
           for (const message of readyToasts) toast.success(message)
         }
+      }
+      for (const [id, revision] of Object.entries(builds)) {
+        const build = parseBuild(revision)
+        if (build.state === 'ready') loadedBuilds.set(id, build.key)
       }
       previous = builds
       previousCompiling = compiling
