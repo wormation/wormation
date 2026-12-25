@@ -30,6 +30,7 @@ pub struct Job {
     model_list_purpose: Option<String>,
     pub database_catalog_request: Option<Json<DatabaseCatalogRequest>>,
     pub credential_version: Option<DateTime<Utc>>,
+    pub edit_snapshot: bool,
     pub draft_meta: Option<Json<DraftTestMeta>>,
     pub mcp_call: Option<serde_json::Value>,
 }
@@ -181,19 +182,68 @@ pub async fn draft_test(
     draft_meta: &DraftTestMeta,
     sealed_payload: &SealedFields,
 ) -> Result<()> {
-    sqlx::query(
+    let saved = match credential_id {
+        Some(credential) => Some((
+            credential,
+            sqlx::query_scalar("SELECT updated_at FROM credentials WHERE tenant_id=$1 AND id=$2")
+                .bind(tenant)
+                .bind(credential)
+                .fetch_one(pool)
+                .await?,
+        )),
+        None => None,
+    };
+    if !draft_at(pool, tenant, saved, id, draft_meta, sealed_payload, false).await? {
+        return Err(crate::DbError::InvalidCredentialReference);
+    }
+    Ok(())
+}
+
+pub async fn draft_at(
+    pool: &PgPool,
+    tenant: Uuid,
+    saved: Option<(Uuid, DateTime<Utc>)>,
+    id: Uuid,
+    draft_meta: &DraftTestMeta,
+    sealed_payload: &SealedFields,
+    snapshot: bool,
+) -> Result<bool> {
+    let (credential_id, revision) = saved.unzip();
+    let result = sqlx::query(
         "INSERT INTO credential_jobs
-             (tenant_id, credential_id, id, kind, status, draft_meta, sealed_payload, expires_at)
-         VALUES ($1, $2, $3, 'draft_test', 'queued', $4, $5, now() + interval '2 minutes')",
+             (tenant_id, credential_id, id, kind, status, draft_meta, sealed_payload, expires_at,credential_version,edit_snapshot)
+         SELECT $1, $2, $3, 'draft_test', CASE WHEN $6::timestamptz IS NULL THEN 'queued' ELSE 'edit_queued' END,
+                 $4, $5, now() + interval '2 minutes',$6,$7
+         WHERE $6 IS NULL OR EXISTS (SELECT FROM credentials
+              WHERE tenant_id=$1 AND id=$2 AND updated_at=$6 AND NOT protected_only FOR SHARE)",
     )
     .bind(tenant)
     .bind(credential_id)
     .bind(id)
     .bind(Json(draft_meta))
     .bind(Json(sealed_payload))
+    .bind(revision)
+    .bind(snapshot)
     .execute(pool)
     .await?;
-    Ok(())
+    Ok(result.rows_affected() == 1)
+}
+
+pub async fn draft_pin_allowed(
+    pool: &PgPool,
+    address: Address,
+    revision: DateTime<Utc>,
+    discovery: Uuid,
+    fingerprint: &str,
+    target: &PublicMeta,
+) -> Result<bool> {
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT FROM credential_jobs WHERE tenant_id=$1
+        AND credential_id=$2 AND credential_version=$3 AND id=$4 AND edit_snapshot
+        AND kind='draft_test' AND status='failed' AND expires_at>now()
+        AND sftp_host_key_fingerprint=$5 AND discovered_target=jsonb_build_array($6::text,$7::text))")
+        .bind(address.tenant).bind(address.credential).bind(revision).bind(discovery)
+        .bind(fingerprint).bind(target.get("host")).bind(target.get("port"))
+        .fetch_one(pool).await?)
 }
 
 /// Pin the key from this credential's test and queue the retry in one statement.
@@ -216,6 +266,7 @@ pub async fn approve_sftp_host_key(
                     SELECT 1 FROM credential_jobs j
                      WHERE j.tenant_id = $1 AND j.credential_id = $2 AND j.id = $3
                        AND j.kind IN ('test', 'draft_test') AND j.status = 'failed' AND j.expires_at > now()
+                       AND NOT j.edit_snapshot AND j.credential_version=c.updated_at
                        AND j.sftp_host_key_fingerprint = $4
                 )
               RETURNING c.tenant_id, c.id
@@ -250,8 +301,8 @@ async fn queue(
     purpose: Option<ModelPurpose>,
 ) -> Result<()> {
     sqlx::query(
-        "INSERT INTO credential_jobs (tenant_id, credential_id, id, kind, status, model_list_embeddings,model_list_purpose)
-          VALUES ($1, $2, $3, $4, 'queued', $5,$6)",
+        "INSERT INTO credential_jobs (tenant_id, credential_id, id, kind, status, model_list_embeddings,model_list_purpose,credential_version)
+          VALUES ($1, $2, $3, $4, 'queued', $5,$6,(SELECT updated_at FROM credentials WHERE tenant_id=$1 AND id=$2))",
     )
     .bind(address.tenant)
     .bind(address.credential)
@@ -271,17 +322,19 @@ async fn queue(
 pub async fn begin_oauth(
     pool: &PgPool,
     address: Address,
+    revision: DateTime<Utc>,
     id: Uuid,
     digest: &[u8],
     redirect_uri: &str,
     payload: &SealedFields,
-) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO credential_jobs (tenant_id, credential_id, id, kind, status, state_hash, redirect_uri, sealed_payload)
-         VALUES ($1, $2, $3, 'oauth_exchange', 'awaiting_callback', $4, $5, $6)",
+) -> Result<bool> {
+    let result = sqlx::query(
+        "INSERT INTO credential_jobs (tenant_id, credential_id, id, kind, status, state_hash, redirect_uri, sealed_payload, credential_version)
+         SELECT tenant_id, id, $3, 'oauth_exchange', 'awaiting_callback', $4, $5, $6, updated_at
+         FROM credentials WHERE tenant_id=$1 AND id=$2 AND updated_at=$7 AND NOT protected_only FOR SHARE",
     ).bind(address.tenant).bind(address.credential).bind(id).bind(digest).bind(redirect_uri)
-    .bind(Json(payload)).execute(pool).await?;
-    Ok(())
+    .bind(Json(payload)).bind(revision).execute(pool).await?;
+    Ok(result.rows_affected() == 1)
 }
 
 /// Caller possesses the original unguessable OAuth state. Its hash is the
@@ -310,7 +363,9 @@ pub async fn callback(
                 error = CASE WHEN $4 = 'failed' THEN 'authorization was declined' END,
                 finished_at = CASE WHEN $4 = 'failed' THEN now() END
          WHERE tenant_id = $1 AND id = $2 AND state_hash = $3
-           AND status = 'awaiting_callback' AND expires_at > now()",
+           AND status = 'awaiting_callback' AND expires_at > now()
+           AND EXISTS (SELECT FROM credentials c WHERE c.tenant_id=$1 AND c.id=credential_jobs.credential_id
+                       AND c.updated_at=credential_jobs.credential_version AND NOT c.protected_only)",
     ).bind(address.tenant).bind(address.credential).bind(digest).bind(status).bind(code.map(Json))
     .execute(pool).await?;
     Ok(done.rows_affected() != 0)
@@ -320,12 +375,13 @@ pub async fn status(pool: &PgPool, tenant: Uuid, id: Uuid) -> Result<Option<Stat
     Ok(sqlx::query_as(
         "SELECT CASE
                      WHEN status = 'awaiting_callback' AND expires_at <= now() THEN 'failed'
-                     WHEN kind = 'draft_test' AND status = 'queued' AND expires_at <= now() THEN 'failed'
+                     WHEN kind = 'draft_test' AND status IN ('queued','edit_queued') AND expires_at <= now() THEN 'failed'
+                     WHEN status='edit_queued' THEN 'queued'
                      ELSE status
                  END AS status,
                  CASE
                      WHEN status = 'awaiting_callback' AND expires_at <= now() THEN 'authorization expired'
-                     WHEN kind = 'draft_test' AND status = 'queued' AND expires_at <= now() THEN 'connection test expired'
+                     WHEN kind = 'draft_test' AND status IN ('queued','edit_queued') AND expires_at <= now() THEN 'connection test expired'
                      ELSE error
                  END AS error,
                   models, sftp_host_key_fingerprint
@@ -340,16 +396,16 @@ pub async fn claim(pool: &PgPool) -> Result<Option<Job>> {
          WHERE status = 'running' AND started_at < now() - interval '90 seconds' AND (attempts >= 3 OR kind='mcp_try')",
     ).execute(pool).await?;
     Ok(sqlx::query_as(
-        "UPDATE credential_jobs SET status = 'running', attempts = attempts + 1, started_at = now()
+        "UPDATE credential_jobs SET status = 'running', attempts = CASE WHEN status='edit_queued' THEN 3 ELSE attempts + 1 END, started_at = now()
          WHERE id = (
              SELECT id FROM credential_jobs
-              WHERE (status = 'queued' OR (status = 'running' AND started_at < now() - interval '90 seconds' AND attempts < 3))
+              WHERE (status IN ('queued','edit_queued') OR (status = 'running' AND started_at < now() - interval '90 seconds' AND attempts < 3))
                 AND (kind NOT IN ('database_catalog','mcp_tools','mcp_try','draft_test','plugin_choices') OR expires_at > now())
                 AND (kind NOT IN ('plugin_choices','mcp_try') OR attempts=0)
              ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1
          )
           RETURNING id, tenant_id, credential_id, kind, attempts, redirect_uri, sealed_payload,
-                     model_list_embeddings, model_list_purpose, database_catalog_request, credential_version, draft_meta, mcp_call",
+                     model_list_embeddings, model_list_purpose, database_catalog_request, credential_version, edit_snapshot, draft_meta, mcp_call",
     ).fetch_optional(pool).await?)
 }
 
@@ -399,7 +455,8 @@ pub async fn finish_sftp_host_key_discovery(
     sqlx::query(
         "UPDATE credential_jobs
             SET status = 'failed', error = 'SFTP server host key is untrusted; verify its fingerprint',
-                sftp_host_key_fingerprint = $4, sealed_payload = '{}', draft_meta = NULL,
+                 discovered_target=CASE WHEN edit_snapshot THEN jsonb_build_array(draft_meta->'public_meta'->>'host',draft_meta->'public_meta'->>'port') END,
+                 sftp_host_key_fingerprint = $4, sealed_payload = '{}', draft_meta = NULL,
                 finished_at = now(), expires_at = now() + interval '10 minutes'
           WHERE tenant_id = $1 AND id = $2 AND attempts = $3 AND status = 'running' AND kind IN ('test', 'draft_test')",
     )

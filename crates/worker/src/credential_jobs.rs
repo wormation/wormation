@@ -81,12 +81,53 @@ async fn execute(
                 .await
                 .map_err(|_| "Could not record check".into());
         }
+        let saved = job.credential_id.zip(job.credential_version);
+        if let Some(address) = job.credential() {
+            let current = wormation_db::credentials::get(resolver.pool, address)
+                .await
+                .map_err(|_| "Could not check credential")?
+                .ok_or("Credential unavailable")?;
+            if Some(current.updated_at) != job.credential_version || current.protected_only {
+                return Err("Credential changed; reload before testing".into());
+            }
+            if draft.kind.starts_with("plugin:")
+                && !wormation_db::plugin_links::management_allowed(
+                    resolver.pool,
+                    address.tenant,
+                    address.credential,
+                    &draft.kind,
+                )
+                .await
+                .map_err(|_| "Could not check plugin link")?
+            {
+                return Err("Plugin credential unavailable".into());
+            }
+            if job.edit_snapshot && draft.kind.starts_with("plugin:") {
+                let mut db = resolver
+                    .pool
+                    .acquire()
+                    .await
+                    .map_err(|_| "Could not check plugin grants")?;
+                if wormation_db::plugin_links::incompatible_edit(
+                    &mut db,
+                    address,
+                    &draft.kind,
+                    &draft.public_meta,
+                )
+                .await
+                .map_err(|_| "Could not check plugin grants")?
+                .is_some()
+                {
+                    return Err("Plugin grants changed; review the linked credentials".into());
+                }
+            }
+        }
         let sealed = key
             .open_fields(job.payload(), &job.sealed_payload.0)
             .map_err(|err| err.to_string())?;
         let credential = resolver
             .resolve_draft(
-                job.credential_id,
+                if job.edit_snapshot { None } else { saved },
                 draft.0.kind.clone(),
                 draft.0.public_meta.clone(),
                 sealed,
@@ -95,6 +136,15 @@ async fn execute(
             )
             .await
             .map_err(|err| err.to_string())?;
+        if let Some(address) = job.credential()
+            && wormation_db::credentials::get(resolver.pool, address)
+                .await
+                .map_err(|_| "Could not check credential")?
+                .map(|m| m.updated_at)
+                != job.credential_version
+        {
+            return Err("Credential changed; reload before testing".into());
+        }
         return run_connection_test(resolver, job, network, http, &credential).await;
     }
 
@@ -112,16 +162,18 @@ async fn execute(
         let payload = key
             .open_fields(job.payload(), &job.sealed_payload.0)
             .map_err(|err| err.to_string())?;
+        if payload.get("credentialVersion") != Some(version.to_rfc3339().as_str()) {
+            return Err("Credential changed during consent; reconnect".into());
+        }
         let plugin_request = if credential.kind.starts_with("plugin:") {
-            if payload.get("credentialVersion") != Some(version.to_rfc3339().as_str())
-                || !wormation_db::plugin_links::management_allowed(
-                    resolver.pool,
-                    address.tenant,
-                    address.credential,
-                    &credential.kind,
-                )
-                .await
-                .map_err(|_| "could not check plugin credential")?
+            if !wormation_db::plugin_links::management_allowed(
+                resolver.pool,
+                address.tenant,
+                address.credential,
+                &credential.kind,
+            )
+            .await
+            .map_err(|_| "could not check plugin credential")?
             {
                 return Err("credential or approval changed during consent".into());
             }
@@ -1334,6 +1386,51 @@ mod tests {
         let reloaded = credentials::get(&pool, saved_addr).await.unwrap().unwrap();
         assert!(!reloaded.public_meta.0.contains_key("testPath"));
 
+        // A queued test cannot pick up keys or a host from a later revision.
+        for snapshot in [false, true] {
+            let revision = credentials::get(&pool, saved_addr)
+                .await
+                .unwrap()
+                .unwrap()
+                .updated_at;
+            credential_jobs::draft_at(
+                &pool,
+                tenant,
+                Some((saved_addr.credential, revision)),
+                Uuid::new_v4(),
+                edit_job.draft_meta.as_ref().unwrap(),
+                &Default::default(),
+                snapshot,
+            )
+            .await
+            .unwrap();
+            let stale = credential_jobs::claim(&pool).await.unwrap().unwrap();
+            credentials::update(
+                &pool,
+                saved_addr,
+                "",
+                &public.id(),
+                &public
+                    .seal_fields(
+                        saved_addr,
+                        &SecretFields::from_strings([("token".into(), "rotated".into())].into()),
+                    )
+                    .unwrap(),
+                &[("origin".into(), "https://other.invalid".into())].into(),
+                None,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            let error = execute(&key, &resolver, &stale, &network, &http)
+                .await
+                .unwrap_err();
+            assert!(error.contains("Credential changed"));
+            credential_jobs::finish(&pool, &stale, Some(&error))
+                .await
+                .unwrap();
+        }
+
         // 4. AI provider (openAiApi) draft test passes with valid key and fails cleanly with bad key.
         for (api_key, should_pass) in [("ai-secret-key", true), ("wrong-ai-key", false)] {
             let ai_id = Uuid::new_v4();
@@ -1752,6 +1849,7 @@ mod tests {
         credential_jobs::begin_oauth(
             &pool,
             address,
+            version,
             job.credential,
             &state,
             "https://host.example/callback",

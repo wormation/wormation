@@ -17,6 +17,8 @@ pub struct Metadata {
     pub public_meta: Json<PublicMeta>,
     pub key_id: String,
     pub has_sealed_fields: bool,
+    pub sealed_names: Vec<String>,
+    pub protected_only: bool,
     pub has_oauth_access_token: bool,
     pub has_oauth_refresh_token: bool,
     pub oauth_authorized_at: Option<DateTime<Utc>>,
@@ -39,6 +41,7 @@ macro_rules! meta_columns {
         "id, name, type AS kind, public_meta, key_id, created_at, updated_at,
          external_fields, managed_fields, oauth_app_id, oauth_authorized_at,
          sealed_fields <> '{}'::jsonb AS has_sealed_fields,
+         ARRAY(SELECT jsonb_object_keys(sealed_fields)) AS sealed_names, protected_only,
          sealed_fields ? 'accessToken' AS has_oauth_access_token,
          sealed_fields ? 'refreshToken' AS has_oauth_refresh_token"
     };
@@ -315,7 +318,34 @@ pub async fn update_sources(
     address: Address,
     changes: Changes<'_>,
 ) -> Result<Option<Metadata>> {
+    update_at(pool, address, changes, None, false, None).await
+}
+
+pub async fn update_at(
+    pool: &PgPool,
+    address: Address,
+    changes: Changes<'_>,
+    expected: Option<DateTime<Utc>>,
+    reset_oauth: bool,
+    moving_plugin: Option<&str>,
+) -> Result<Option<Metadata>> {
     let mut tx = pool.begin().await?;
+    if let Some(selected) = moving_plugin {
+        // Link confirmation takes a shared lock on this row. Recheck all
+        // grants with the row locked so a concurrent link cannot be missed.
+        let Some(Json(mut merged)) = sqlx::query_scalar::<_,Json<PublicMeta>>(
+            "SELECT public_meta FROM credentials WHERE tenant_id=$1 AND id=$2 AND updated_at=$3 FOR UPDATE"
+        ).bind(address.tenant).bind(address.credential).bind(expected).fetch_optional(&mut *tx).await? else {
+            return Ok(None);
+        };
+        merged.extend(changes.public.clone());
+        if crate::plugin_links::incompatible_edit(&mut tx, address, selected, &merged)
+            .await?
+            .is_some()
+        {
+            return Ok(None);
+        }
+    }
     let managed = crate::secret_managers::bind(&mut tx, address.tenant, changes.managed).await?;
     // Recheck anonymous MQTT edits atomically in case a password was added
     // after the API validated the transport change.
@@ -325,10 +355,10 @@ pub async fn update_sources(
                   OR $5::jsonb <> '{}' OR $8::jsonb <> '{}' OR $9::jsonb <> '{}')
                   THEN '{}'::jsonb ELSE mcp_automatic END,
               key_id = CASE WHEN sealed_fields = '{}'::jsonb THEN $4 ELSE key_id END,
-              oauth_authorized_at = CASE WHEN plugin_contract->'definition'->'auth'->>'kind'='oauth2_authorization_code'
+              oauth_authorized_at = CASE WHEN $12 OR plugin_contract->'definition'->'auth'->>'kind'='oauth2_authorization_code'
                   AND ($5::jsonb <> '{}' OR $8::jsonb <> '{}' OR $9::jsonb <> '{}' OR public_meta || $6::jsonb <> public_meta)
                   THEN NULL ELSE oauth_authorized_at END,
-              sealed_fields = ((CASE WHEN plugin_contract->'definition'->'auth'->>'kind'='oauth2_authorization_code'
+              sealed_fields = ((CASE WHEN $12 OR plugin_contract->'definition'->'auth'->>'kind'='oauth2_authorization_code'
                   AND ($5::jsonb <> '{}' OR $8::jsonb <> '{}' OR $9::jsonb <> '{}' OR public_meta || $6::jsonb <> public_meta)
                   THEN sealed_fields - 'accessToken' - 'expiresAt' - 'refreshToken' - 'grantedScope'
                   WHEN $5::jsonb ? 'clientSecret' OR $8::jsonb ? 'clientSecret' OR $9::jsonb ? 'clientSecret'
@@ -340,6 +370,7 @@ pub async fn update_sources(
                inbound_verifier = CASE WHEN $10 THEN NULL ELSE coalesce($7, inbound_verifier) END,
                updated_at = clock_timestamp()
           WHERE tenant_id = $1 AND id = $2
+            AND ($11::timestamptz IS NULL OR updated_at=$11)
             AND NOT protected_only
             AND (key_id = $4 OR $5 = '{}'::jsonb OR sealed_fields = '{}'::jsonb)
             AND (type <> 'mqtt' OR NOT ($6::jsonb ? 'tls') OR $5::jsonb ? 'password'
@@ -356,10 +387,19 @@ pub async fn update_sources(
     .bind(Json(changes.public))
     .bind(changes.inbound_verifier)
     .bind(Json(changes.references)).bind(Json(managed))
-    .bind(changes.clear_inbound_verifier);
+    .bind(changes.clear_inbound_verifier)
+    .bind(expected)
+    .bind(reset_oauth);
     let Some(version) = changes.public.get(MQTT_PROTOCOL_VERSION) else {
         let row = update.fetch_optional(&mut *tx).await?;
         if row.is_some() {
+            if reset_oauth {
+                sqlx::query("UPDATE credential_jobs SET status='failed', state_hash=NULL, sealed_payload='{}',
+                    error='Credential changed; reconnect', finished_at=now()
+                    WHERE tenant_id=$1 AND credential_id=$2 AND kind='oauth_exchange'
+                      AND status IN ('awaiting_callback','queued','running')")
+                    .bind(address.tenant).bind(address.credential).execute(&mut *tx).await?;
+            }
             if changes.clear_webhook_verifier {
                 sqlx::query(
                     "DELETE FROM webhook_verifiers WHERE tenant_id = $1 AND credential_id = $2",

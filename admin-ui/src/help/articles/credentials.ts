@@ -5,6 +5,12 @@ export default {
   sections: [
     { title: 'Edit a connection from a node', paragraphs: ['Administrators can open the same editor with the pencil beside a connection. Confirm the destination before entering secrets. Changing a plugin Service URL requires re-entering the secret. Review linked accounts before saving. Cancel returns to the original selection.'] },
     { title: 'Test a private plugin connection', paragraphs: ['If the worker reports a restricted IP range, ask an installation administrator to check the tenant’s allowlist under Admin settings → Network access.'] },
+    { title: 'Change a saved connection', paragraphs: [
+      'Choose Edit and review Flow usage. Saving affects all references, including published flows. To move only some flows, create a separate credential.',
+      'For an OpenAI-compatible API, edit Base URL, including its path. Clear it to restore https://api.openai.com/v1/. Re-enter the API key for the new endpoint. Changing only the name, model or rates keeps the key.',
+      'Changes to the destination or transport require all saved secrets again. Stored in Wormation replaces external references on save. To keep a secret manager or deployment alias, create a separate credential. Anonymous connections need no key.',
+      'Test connection sends a real request. Cancel discards unsaved edits. For SSH and SFTP verify the new fingerprint independently. For OAuth, save and reconnect before testing. Service presets and shared apps control some fields.',
+    ] },
     { title: 'Change a Discord Webhook destination', paragraphs: [
       'Edit the Discord plugin’s Webhook credential and replace its encrypted URL with the one copied from the new channel’s Integrations → Webhooks settings. Save to switch every flow using this credential on its next run.',
     ] },
@@ -16,7 +22,7 @@ export default {
     {
       title: 'Test an HTTP Request credential',
       steps: [
-        'Set Allowed origin to the scheme, host and optional port, for example https://api.example.com. Create a new credential to change a saved origin.',
+        'Set Allowed origin to the scheme, host and optional port, for example https://api.example.com. After changing it, check the URLs in HTTP Request nodes. They must match the new origin.',
         'In Test URL or path, enter https://api.example.com/me or /me. Choose a GET endpoint that requires authentication. Omit query strings and fragments. Only the path is saved.',
         'Select Test connection. For OAuth 2 Authorization Code, authorize the account first.',
       ],
@@ -40,7 +46,7 @@ export default {
         'FTP / FTPS uses Explicit TLS by default (port 21). Choose Implicit TLS for older servers that encrypt from the start (port 990). None sends the password and files unencrypted.',
         'LDAP uses LDAPS by default (port 636). Choose StartTLS for servers that switch to encryption on port 389. None sends the password and results unencrypted.',
         'To change TLS mode on a saved MQTT, PostgreSQL, Oracle Database or Microsoft SQL Server credential, choose Stored in Wormation and re-enter the password before testing or saving. Anonymous MQTT connections need no password. To keep an external or managed password source, create a new credential.',
-        'For a plain MQTT listener on port 1883, choose Disable TLS (unencrypted) only on a trusted network. Select Test connection, then Save credential. Every linked flow uses the new mode on its next connection. The saved host and explicit port stay fixed.',
+        'For a plain MQTT listener on port 1883, choose Disable TLS (unencrypted) only on a trusted network. Check the host and port. Select Test connection, then Save credential. Every linked flow uses the new mode on its next connection.',
       ],
     },
     {

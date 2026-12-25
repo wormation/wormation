@@ -300,15 +300,15 @@ impl Resolver<'_> {
 
     pub async fn resolve_draft(
         &self,
-        credential_id: Option<Uuid>,
+        saved: Option<(Uuid, chrono::DateTime<chrono::Utc>)>,
         kind: String,
         public_override: wormation_credentials::PublicMeta,
         sealed_override: SecretFields,
         external_override: wormation_credentials::ExternalFields,
         managed_override: wormation_db::secret_managers::Bindings,
     ) -> Result<Resolved, ResolveError> {
-        let mut credential = match credential_id {
-            Some(id) => {
+        let mut credential = match saved {
+            Some((id, revision)) => {
                 let address = Address {
                     tenant: self.tenant,
                     credential: id,
@@ -317,6 +317,9 @@ impl Resolver<'_> {
                     .await
                     .map_err(|_| ResolveError::Load)?
                     .ok_or(ResolveError::NotFound)?;
+                if encrypted.metadata.updated_at != revision {
+                    return Err(ResolveError::Invalid);
+                }
                 let compatible = if encrypted.metadata.kind.starts_with("plugin:") {
                     wormation_db::plugin_links::management_allowed(
                         self.pool,
@@ -342,7 +345,11 @@ impl Resolver<'_> {
                         .open_fields(address, &encrypted.sealed_fields.0)
                         .map_err(|_| ResolveError::Invalid)?;
                 }
-                if sealed_override.get("clientSecret").is_some()
+                if (kind.starts_with("plugin:")
+                    && (sealed_override.keys().next().is_some()
+                        || !external_override.is_empty()
+                        || !managed_override.is_empty()))
+                    || sealed_override.get("clientSecret").is_some()
                     || external_override.contains_key("clientSecret")
                     || managed_override.contains_key("clientSecret")
                 {

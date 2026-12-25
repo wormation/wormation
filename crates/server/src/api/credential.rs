@@ -1,5 +1,8 @@
+mod edits;
 mod managers;
+use edits::{Edit, configured_secrets};
 use std::{collections::BTreeMap, time::Duration};
+use wormation_credentials::edit;
 use wormation_db::secret_managers;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -131,54 +134,6 @@ impl<'a> Kind<'a> {
                 .map(|f| f.name.as_str())
                 .collect(),
         }
-    }
-
-    fn check_edit(
-        &self,
-        incoming: &mut credentials::PublicMeta,
-        current: &credentials::Metadata,
-        secrets: &SecretFields,
-        sources: &wormation_credentials::ExternalFields,
-    ) -> Result<(), Status> {
-        let saved = &current.public_meta.0;
-        // MQTT permits anonymous connections. Never reuse a saved password or
-        // secret reference when switching the transport, even for a draft test.
-        let mqtt_tls = if self.id == "mqtt" {
-            fn mode(value: &str) -> &str {
-                if value.is_empty() {
-                    "verify-full"
-                } else {
-                    value
-                }
-            }
-            incoming
-                .remove("tls")
-                .filter(|tls| mode(tls) != mode(saved.get("tls").map_or("", String::as_str)))
-        } else {
-            None
-        };
-        let reentered = self
-            .required_secrets()
-            .iter()
-            .all(|f| secrets.get(f).is_some());
-        check_fixed_fields(self.id, incoming, saved, secrets, reentered)?;
-        if let Some(tls) = mqtt_tls {
-            let anonymous = !current.has_sealed_fields
-                && current.external_fields.0.is_empty()
-                && current.managed_fields.0.is_empty()
-                && sources.is_empty()
-                && incoming
-                    .get("username")
-                    .or_else(|| saved.get("username"))
-                    .is_none_or(String::is_empty);
-            if !anonymous && secrets.get("password").is_none() {
-                return Err(Status::invalid_argument(
-                    "re-enter the password in Wormation to change MQTT TLS mode",
-                ));
-            }
-            incoming.insert("tls".into(), tls);
-        }
-        Ok(())
     }
 
     fn split_with_sources(
@@ -685,6 +640,8 @@ impl CredentialService for CredentialApi {
                     .map(|field| pb::CredentialField {
                         name: field.name.into(),
                         label: field.label.into(),
+                        edit_policy: edit::builtin(kind.id, field.name).wire().0.into(),
+                        lock_reason: edit::builtin(kind.id, field.name).wire().1.into(),
                         secret: field.secret,
                         required: field.required,
                         ..Default::default()
@@ -735,6 +692,7 @@ impl CredentialService for CredentialApi {
                             let url = d.service_url.clone().unwrap_or_default();
                             pb::CredentialField {
                                 name: wormation_credentials::plugin::ORIGIN_FIELD.into(),
+                                edit_policy: edit::Policy::Destination.wire().0.into(),
                                 label: url.label.unwrap_or_else(|| "Service URL".into()),
                                 secret: false,
                                 required: true,
@@ -748,6 +706,11 @@ impl CredentialService for CredentialApi {
                             pb::CredentialField {
                                 name: f.name.clone(),
                                 label: f.label.clone(),
+                                edit_policy: edit::plugin(&d.auth, &f.name, f.secret)
+                                    .wire()
+                                    .0
+                                    .into(),
+                                lock_reason: String::new(),
                                 secret: f.secret,
                                 required: f.required,
                                 options: f
@@ -1052,6 +1015,7 @@ impl CredentialService for CredentialApi {
         req: Request<pb::UpdateCredentialRequest>,
     ) -> Result<Response<pb::UpdateCredentialResponse>, Status> {
         let principal = auth::principal(&req)?.clone();
+        managers::admin(&principal)?;
         let address = Address {
             tenant: principal.tenant_id,
             credential: parse_id(&req.get_ref().id)?,
@@ -1101,7 +1065,12 @@ impl CredentialService for CredentialApi {
             .map_err(invalid_field)?;
         validate_preset_secret(&current.public_meta.0, &secrets)?;
         if let Some(expected) = req.replace_secrets_at {
-            if !req.name.is_empty() || !public_meta.is_empty() || !sources.is_empty() {
+            if !req.name.is_empty()
+                || !public_meta.is_empty()
+                || !sources.is_empty()
+                || req.expected_updated_at.is_some()
+                || req.draft_host_key.is_some()
+            {
                 return Err(Status::invalid_argument(
                     "only secret fields can be supplied when replacing secrets",
                 ));
@@ -1152,21 +1121,35 @@ impl CredentialService for CredentialApi {
                 credential: Some(saved_credential(pool, address, updated, &key_id).await?),
             }));
         }
+        managers::validate_bindings(pool, address.tenant, &managed).await?;
         let verifier = inbound_verifier(&kind, &secrets, &public_meta).await?;
         let inbound_field = descriptor::by_id(kind.id).and_then(|kind| kind.inbound_secret());
         let managed_inbound = inbound_field.is_some_and(|field| managed.contains_key(field));
         let local_inbound = inbound_field.is_some_and(|field| secrets.get(field).is_some());
         let clear_webhook_verifier = managed_inbound || local_inbound;
-        kind.check_edit(&mut public_meta, &current, &secrets, &sources)?;
-        // An SFTP test may have pinned a key since we read the credential.
-        public_meta.remove("fingerprint");
+        self.check_key(&current)?;
+        let checked = kind
+            .check_edit(
+                pool,
+                address,
+                Edit {
+                    public: &mut public_meta,
+                    current: &current,
+                    secrets: &secrets,
+                    sources: &sources,
+                    expected: req.expected_updated_at.as_deref(),
+                    approval: req.draft_host_key,
+                    testing: false,
+                },
+            )
+            .await?;
         let sealed_fields = key
             .seal_fields(address, &secrets)
             .map_err(|_| Status::internal("credential encryption failed"))?;
         if !sealed_fields.is_empty() && current.has_sealed_fields && current.key_id != key_id {
             return Err(Status::failed_precondition(DIFFERENT_CREDENTIAL_KEY));
         }
-        let updated = credentials::update_sources(
+        let updated = credentials::update_at(
             pool,
             address,
             credentials::Changes {
@@ -1180,11 +1163,16 @@ impl CredentialService for CredentialApi {
                 references: &references,
                 managed: &managed,
             },
+            Some(current.updated_at),
+            checked.reset_oauth,
+            (checked.snapshot && matches!(kind.schema, Schema::Plugin(_))).then_some(kind.id),
         )
         .await
         .map_err(db_err)?
         .ok_or_else(|| {
-            Status::failed_precondition("credential was deleted or requires key rotation")
+            Status::failed_precondition(
+                "Credential changed or is unavailable; reload Credentials and try again",
+            )
         })?;
         if clear_webhook_verifier {
             webhook_verifiers::cancel_pending(pool, address.tenant, address.credential)
@@ -1306,6 +1294,7 @@ impl CredentialService for CredentialApi {
         req: Request<pb::TestDraftCredentialRequest>,
     ) -> Result<Response<pb::TestDraftCredentialResponse>, Status> {
         let principal = auth::principal(&req)?.clone();
+        managers::admin(&principal)?;
         let tenant = principal.tenant_id;
         let input = req.into_inner();
         let kind = Kind::lookup(&self.state.pool, tenant, &input.r#type).await?;
@@ -1343,7 +1332,9 @@ impl CredentialService for CredentialApi {
                 Some(existing)
             }
             None => {
-                if kind.id == oauth::AUTHORIZATION_CODE {
+                if kind.id == oauth::AUTHORIZATION_CODE
+                    || matches!(&kind.schema, Schema::Plugin(grant) if grant.recipe.definition.requires_consent())
+                {
                     return Err(Status::failed_precondition(
                         "authorize this credential before testing its connection",
                     ));
@@ -1353,6 +1344,7 @@ impl CredentialService for CredentialApi {
         };
         let key = self.key()?;
         let managed = managers::bindings(&principal, input.managed_fields)?;
+        managers::validate_bindings(pool, tenant, &managed).await?;
         let references: wormation_credentials::ExternalFields =
             input.external_fields.into_iter().collect();
         let sources = managers::validation_sources(&references, &managed)?;
@@ -1366,19 +1358,35 @@ impl CredentialService for CredentialApi {
                 current.as_ref().is_some_and(|c| c.oauth_app_id.is_some()),
             )
             .map_err(invalid_field)?;
-        let mut credential_id = current.as_ref().map(|existing| existing.id);
+        let saved = current
+            .as_ref()
+            .map(|existing| (existing.id, existing.updated_at));
+        let mut snapshot = false;
         if let Some(existing) = current {
-            kind.check_edit(&mut public_meta, &existing, &secrets, &sources)?;
-            if kind.id == "mqtt" && public_meta.contains_key("tls") {
-                // Snapshot the destination so an anonymous draft cannot pick
-                // up a password added between enqueue and execution.
-                let mut snapshot = existing.public_meta.0;
-                snapshot.extend(public_meta);
-                public_meta = snapshot;
-                credential_id = None;
-            }
-            public_meta.remove("fingerprint");
+            let address = Address {
+                tenant,
+                credential: existing.id,
+            };
+            snapshot = kind
+                .check_edit(
+                    pool,
+                    address,
+                    Edit {
+                        public: &mut public_meta,
+                        current: &existing,
+                        secrets: &secrets,
+                        sources: &sources,
+                        expected: input.expected_updated_at.as_deref(),
+                        approval: input.draft_host_key,
+                        testing: true,
+                    },
+                )
+                .await?
+                .snapshot;
         } else {
+            if input.expected_updated_at.is_some() || input.draft_host_key.is_some() {
+                return Err(Status::invalid_argument("Expected a saved credential"));
+            }
             apply_preset_id(&mut public_meta, kind.id, input.preset_id.as_deref())?;
         }
         let id = Uuid::new_v4();
@@ -1398,9 +1406,14 @@ impl CredentialService for CredentialApi {
             managed_fields: managed,
             probe: None,
         };
-        credential_jobs::draft_test(pool, tenant, credential_id, id, &draft_meta, &payload)
+        if !credential_jobs::draft_at(pool, tenant, saved, id, &draft_meta, &payload, snapshot)
             .await
-            .map_err(db_err)?;
+            .map_err(db_err)?
+        {
+            return Err(Status::failed_precondition(
+                "Credential changed; reload Credentials and try again",
+            ));
+        }
         Ok(Response::new(pb::TestDraftCredentialResponse {
             job_id: id.to_string(),
         }))
@@ -1560,9 +1573,7 @@ impl CredentialService for CredentialApi {
         }
         let id = Uuid::new_v4();
         let mut fields = BTreeMap::from([("verifier".into(), verifier)]);
-        if consent.is_some() {
-            fields.insert("credentialVersion".into(), metadata.updated_at.to_rfc3339());
-        }
+        fields.insert("credentialVersion".into(), metadata.updated_at.to_rfc3339());
         let fields = SecretFields::from_strings(fields);
         let payload = key
             .seal_fields(
@@ -1573,9 +1584,22 @@ impl CredentialService for CredentialApi {
                 &fields,
             )
             .map_err(|_| Status::internal("credential encryption failed"))?;
-        credential_jobs::begin_oauth(pool, address, id, &digest, redirect.as_str(), &payload)
-            .await
-            .map_err(db_err)?;
+        if !credential_jobs::begin_oauth(
+            pool,
+            address,
+            metadata.updated_at,
+            id,
+            &digest,
+            redirect.as_str(),
+            &payload,
+        )
+        .await
+        .map_err(db_err)?
+        {
+            return Err(Status::failed_precondition(
+                "Credential changed; reload Credentials and reconnect",
+            ));
+        }
         Ok(Response::new(pb::BeginOAuthResponse {
             authorization_url: provider.into(),
             job_id: id.to_string(),
@@ -2255,59 +2279,6 @@ fn invalid_field(err: Error) -> Status {
     Status::invalid_argument(err.to_string())
 }
 
-/// Destination fields cannot change silently: that would send a stored secret
-/// somewhere else. A plugin credential may change its Service URL when all of
-/// its secrets are entered again in the same request (`secrets_reentered`).
-fn check_fixed_fields(
-    kind: &str,
-    incoming: &credentials::PublicMeta,
-    current: &credentials::PublicMeta,
-    secrets: &SecretFields,
-    secrets_reentered: bool,
-) -> Result<(), Status> {
-    for field in [
-        "origin",
-        "baseUrl",
-        "authorizationUrl",
-        "tokenUrl",
-        presets::TOKEN_AUTH_METHOD_FIELD,
-        "clientId",
-        "scope",
-        "host",
-        "port",
-        "database",
-        "serviceName",
-        "tls",
-        "bucket",
-        "fingerprint",
-    ] {
-        if let Some(new) = incoming.get(field)
-            && new != current.get(field).map_or("", String::as_str)
-        {
-            if matches!(kind, "postgres" | "mssql" | "oracle") && field == "tls" {
-                if secrets.get("password").is_none() {
-                    return Err(Status::invalid_argument(
-                        "re-enter the password to change the TLS mode",
-                    ));
-                }
-                continue;
-            }
-            if kind.starts_with("plugin:") && field == "origin" {
-                if !secrets_reentered {
-                    return Err(Status::invalid_argument(
-                        "re-enter the secrets to change the Service URL",
-                    ));
-                }
-                continue;
-            }
-            return Err(Status::invalid_argument(
-                "create a new credential to change its destination",
-            ));
-        }
-    }
-    Ok(())
-}
-
 fn validate_preset_secret(
     meta: &std::collections::BTreeMap<String, String>,
     secrets: &SecretFields,
@@ -2446,6 +2417,13 @@ fn to_pb(
         row.has_oauth_refresh_token,
     );
     pb::Credential {
+        edit_lock_reason: if row.protected_only {
+            "This credential is managed by a protected operation. Review its binding in Plugins."
+                .into()
+        } else {
+            String::new()
+        },
+        configured_secrets: configured_secrets(&row),
         linked_plugin_types: Vec::new(),
         id: row.id.to_string(),
         name: row.name,
@@ -2562,18 +2540,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn database_tls_change_requires_fresh_password_and_keeps_destination_fixed() {
-        let current = BTreeMap::new();
-        let none = SecretFields::default();
-        let secrets =
-            SecretFields::from_strings(BTreeMap::from([("password".into(), "replacement".into())]));
-        for kind in ["postgres", "mssql", "oracle"] {
-            let mut fields = BTreeMap::from([("tls".into(), "require".into())]);
-            assert!(check_fixed_fields(kind, &fields, &current, &none, false).is_err());
-            assert!(check_fixed_fields(kind, &fields, &current, &secrets, false).is_ok());
-            assert!(check_fixed_fields("mysql", &fields, &current, &secrets, false).is_err());
-            fields.insert("host".into(), "other.example".into());
-            assert!(check_fixed_fields(kind, &fields, &current, &secrets, false).is_err());
+    fn database_target_and_tls_edits_require_reentry() {
+        for kind in ["postgres", "mssql", "oracle", "mysql"] {
+            for name in ["tls", "host", "port"] {
+                assert_eq!(edit::builtin(kind, name), edit::Policy::Destination);
+            }
         }
     }
 
@@ -2797,6 +2768,298 @@ mod tests {
 
     #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
     #[ignore = "needs Postgres (just test-db)"]
+    async fn edits_require_new_authentication_for_the_loaded_target(pool: PgPool) {
+        let (api, principal, key) = draft_api(&pool).await;
+        fn req<T>(body: T, p: &auth::Principal) -> Request<T> {
+            let mut r = Request::new(body);
+            r.extensions_mut().insert(p.clone());
+            r
+        }
+        let fields = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<HashMap<_, _>>()
+        };
+        for (kind, initial, target, required) in [
+            (
+                "openAiApi",
+                vec![("apiKey", "old"), ("model", "fixture")],
+                ("baseUrl", "https://other.invalid/v1"),
+                vec!["apiKey"],
+            ),
+            (
+                "mcpServer",
+                vec![("baseUrl", "https://one.invalid")],
+                ("baseUrl", "https://two.invalid"),
+                vec![],
+            ),
+            (
+                "ollama",
+                vec![("baseUrl", "https://one.invalid"), ("apiKey", "old")],
+                ("baseUrl", "https://two.invalid"),
+                vec!["apiKey"],
+            ),
+            (
+                "s3",
+                vec![
+                    ("baseUrl", "https://s3.invalid"),
+                    ("region", "x"),
+                    ("bucket", "data"),
+                    ("accessKeyId", "one"),
+                    ("secretAccessKey", "two"),
+                    ("sessionToken", "three"),
+                ],
+                ("bucket", "archive"),
+                vec!["accessKeyId", "secretAccessKey", "sessionToken"],
+            ),
+            (
+                "postgres",
+                vec![
+                    ("host", "db"),
+                    ("database", "sales"),
+                    ("username", "reader"),
+                    ("password", "old"),
+                ],
+                ("database", "orders"),
+                vec!["password"],
+            ),
+            (
+                "httpBearer",
+                vec![("origin", "https://one.invalid")],
+                ("origin", "https://two.invalid"),
+                vec!["token"],
+            ),
+        ] {
+            let external = if kind == "httpBearer" {
+                fields(&[("token", "fixture")])
+            } else {
+                HashMap::new()
+            };
+            let saved = api
+                .create_credential(req(
+                    pb::CreateCredentialRequest {
+                        name: kind.into(),
+                        r#type: kind.into(),
+                        fields: fields(&initial),
+                        external_fields: external.clone(),
+                        ..Default::default()
+                    },
+                    &principal,
+                ))
+                .await
+                .unwrap()
+                .into_inner()
+                .credential
+                .unwrap();
+            let address = Address {
+                tenant: principal.tenant_id,
+                credential: parse_id(&saved.id).unwrap(),
+            };
+            let update = |values, revision| {
+                req(
+                    pb::UpdateCredentialRequest {
+                        id: saved.id.clone(),
+                        expected_updated_at: revision,
+                        fields: values,
+                        ..Default::default()
+                    },
+                    &principal,
+                )
+            };
+            let draft = |values| {
+                req(
+                    pb::TestDraftCredentialRequest {
+                        credential_id: Some(saved.id.clone()),
+                        r#type: kind.into(),
+                        expected_updated_at: Some(saved.updated_at.clone()),
+                        fields: values,
+                        ..Default::default()
+                    },
+                    &principal,
+                )
+            };
+            let mut values = fields(&[target]);
+            if kind == "openAiApi" {
+                let replacement = fields(&[("apiKey", "replacement-only")]);
+                let mut legacy = draft(replacement.clone());
+                legacy.get_mut().expected_updated_at = None;
+                let error = api.test_draft_credential(legacy).await.unwrap_err();
+                assert!(error.message().contains("Upgrade"));
+                assert!(!error.message().contains("replacement-only"));
+                assert!(
+                    api.update_credential(update(replacement, None))
+                        .await
+                        .is_err()
+                );
+                for url in [
+                    "https://user@other.invalid",
+                    "https://other.invalid/?q=x",
+                    "https://other.invalid/#x",
+                    "file:///tmp",
+                ] {
+                    let invalid = fields(&[("apiKey", "secret-sentinel"), ("baseUrl", url)]);
+                    let error = api
+                        .test_draft_credential(draft(invalid.clone()))
+                        .await
+                        .unwrap_err();
+                    assert!(!error.message().contains("secret-sentinel"));
+                    assert!(
+                        api.update_credential(update(invalid, Some(saved.updated_at.clone())))
+                            .await
+                            .is_err()
+                    );
+                }
+            }
+            for name in &required {
+                assert!(saved.configured_secrets.iter().any(|key| key == name));
+                let mut missing = update(values.clone(), Some(saved.updated_at.clone()));
+                missing.get_mut().external_fields = external.clone();
+                assert!(api.update_credential(missing).await.is_err());
+                assert!(
+                    api.test_draft_credential(draft(values.clone()))
+                        .await
+                        .is_err()
+                );
+                values.insert(name.to_string(), "fresh".to_string());
+            }
+            assert!(
+                api.update_credential(update(values.clone(), None))
+                    .await
+                    .is_err()
+            );
+            assert!(credential_jobs::claim(&pool).await.unwrap().is_none());
+            api.test_draft_credential(draft(values.clone()))
+                .await
+                .unwrap();
+            let job = credential_jobs::claim(&pool).await.unwrap().unwrap();
+            assert!(job.edit_snapshot);
+            let before = credentials::get(&pool, address).await.unwrap().unwrap();
+            assert_eq!(job.credential_version, Some(before.updated_at));
+            let payload = key
+                .open_fields(job.payload(), &job.sealed_payload.0)
+                .unwrap();
+            for name in required {
+                assert_eq!(payload.get(name), Some("fresh"));
+            }
+            let snapshot = &job.draft_meta.as_ref().unwrap().public_meta;
+            assert_eq!(snapshot[target.0], target.1);
+            assert_ne!(before.public_meta.get(target.0), snapshot.get(target.0));
+            if kind == "openAiApi" {
+                assert_eq!(snapshot["model"], "fixture");
+            }
+            let saved_edit = api
+                .update_credential(update(values.clone(), Some(saved.updated_at.clone())))
+                .await
+                .unwrap()
+                .into_inner()
+                .credential
+                .unwrap();
+            assert_eq!(saved_edit.id, saved.id);
+            assert_eq!(saved_edit.public_meta[target.0], target.1);
+            assert!(saved_edit.external_fields.is_empty());
+            assert!(
+                api.test_draft_credential(draft(values.clone()))
+                    .await
+                    .is_err()
+            );
+            assert!(
+                api.update_credential(update(values, Some(saved.updated_at.clone())))
+                    .await
+                    .is_err()
+            );
+            assert!(credential_jobs::claim(&pool).await.unwrap().is_none());
+        }
+    }
+
+    #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+    #[ignore = "needs Postgres (just test-db)"]
+    async fn moved_ssh_approval_is_only_for_the_exact_draft(pool: PgPool) {
+        let (api, principal, _) = draft_api(&pool).await;
+        fn req<T>(body: T, p: &auth::Principal) -> Request<T> {
+            let mut r = Request::new(body);
+            r.extensions_mut().insert(p.clone());
+            r
+        }
+        let saved = api
+            .create_credential(req(
+                pb::CreateCredentialRequest {
+                    name: "Files".into(),
+                    r#type: "sftp".into(),
+                    fields: HashMap::from([
+                        ("host".into(), "first.invalid".into()),
+                        ("username".into(), "reader".into()),
+                        ("password".into(), "original".into()),
+                        ("fingerprint".into(), "SHA256:first".into()),
+                    ]),
+                    ..Default::default()
+                },
+                &principal,
+            ))
+            .await
+            .unwrap()
+            .into_inner()
+            .credential
+            .unwrap();
+        let fields = HashMap::from([
+            ("host".into(), "second.invalid".into()),
+            ("password".into(), "replacement".into()),
+        ]);
+        let draft = pb::TestDraftCredentialRequest {
+            credential_id: Some(saved.id.clone()),
+            r#type: saved.r#type.clone(),
+            fields: fields.clone(),
+            expected_updated_at: Some(saved.updated_at.clone()),
+            ..Default::default()
+        };
+        let job_id = api
+            .test_draft_credential(req(draft, &principal))
+            .await
+            .unwrap()
+            .into_inner()
+            .job_id;
+        let job = credential_jobs::claim(&pool).await.unwrap().unwrap();
+        assert!(
+            !job.draft_meta
+                .as_ref()
+                .unwrap()
+                .public_meta
+                .contains_key("fingerprint")
+        );
+        credential_jobs::finish_sftp_host_key_discovery(&pool, &job, "SHA256:second")
+            .await
+            .unwrap();
+        let mut update = pb::UpdateCredentialRequest {
+            id: saved.id,
+            fields,
+            expected_updated_at: Some(saved.updated_at),
+            ..Default::default()
+        };
+        assert!(
+            api.update_credential(req(update.clone(), &principal))
+                .await
+                .is_err()
+        );
+        update.draft_host_key = Some(pb::SftpHostKeyApproval {
+            job_id,
+            fingerprint: "SHA256:second".into(),
+        });
+        let mut other = update.clone();
+        other.fields.insert("port".into(), "2222".into());
+        assert!(api.update_credential(req(other, &principal)).await.is_err());
+        let result = api
+            .update_credential(req(update, &principal))
+            .await
+            .unwrap()
+            .into_inner()
+            .credential
+            .unwrap();
+        assert_eq!(result.public_meta["fingerprint"], "SHA256:second");
+        assert_eq!(result.public_meta["host"], "second.invalid");
+    }
+
+    #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+    #[ignore = "needs Postgres (just test-db)"]
     async fn mqtt_tls_edits_never_reuse_passwords(pool: PgPool) {
         let (api, principal, _) = draft_api(&pool).await;
         fn req<T>(body: T, p: &auth::Principal) -> Request<T> {
@@ -2822,10 +3085,12 @@ mod tests {
             .into_inner()
             .credential
             .unwrap();
+        let revision = std::cell::RefCell::new(saved.updated_at.clone());
         let update = |fields: &[(&str, &str)]| {
             req(
                 pb::UpdateCredentialRequest {
                     id: saved.id.clone(),
+                    expected_updated_at: Some(revision.borrow().clone()),
                     fields: fields.iter().map(|&(k, v)| (k.into(), v.into())).collect(),
                     ..Default::default()
                 },
@@ -2837,6 +3102,7 @@ mod tests {
                 pb::TestDraftCredentialRequest {
                     credential_id: Some(saved.id.clone()),
                     r#type: "mqtt".into(),
+                    expected_updated_at: Some(revision.borrow().clone()),
                     fields: HashMap::from([("tls".into(), tls.into())]),
                     ..Default::default()
                 },
@@ -2846,19 +3112,25 @@ mod tests {
 
         api.test_draft_credential(draft("disable")).await.unwrap();
         let job = credential_jobs::claim(&pool).await.unwrap().unwrap();
-        assert_eq!(job.credential_id, None);
+        assert!(job.edit_snapshot);
+        assert_eq!(job.credential_id, Some(parse_id(&saved.id).unwrap()));
         let meta = job.draft_meta.unwrap().0.public_meta;
         assert_eq!(meta["tls"], "disable");
         assert_eq!(meta["host"], "broker.example");
-        api.update_credential(update(&[("tls", "disable")]))
-            .await
-            .unwrap();
-        api.update_credential(update(&[("username", "reader"), ("password", "original")]))
-            .await
-            .unwrap();
-        api.update_credential(update(&[("tls", "disable")]))
-            .await
-            .unwrap();
+        for fields in [
+            vec![("tls", "disable")],
+            vec![("username", "reader"), ("password", "original")],
+            vec![("tls", "disable")],
+        ] {
+            let result = api
+                .update_credential(update(&fields))
+                .await
+                .unwrap()
+                .into_inner()
+                .credential
+                .unwrap();
+            revision.replace(result.updated_at);
+        }
         assert_eq!(
             api.test_draft_credential(draft("verify-full"))
                 .await
@@ -2872,14 +3144,10 @@ mod tests {
             vec![("tls", "require"), ("password", "fresh")],
             vec![
                 ("tls", "verify-full"),
-                ("password", "fresh"),
+                ("password", "********"),
                 ("host", "other.example"),
             ],
-            vec![
-                ("tls", "verify-full"),
-                ("password", "fresh"),
-                ("port", "8883"),
-            ],
+            vec![("tls", "verify-full"), ("password", ""), ("port", "8883")],
         ] {
             assert_eq!(
                 api.update_credential(update(&fields))
@@ -2899,6 +3167,7 @@ mod tests {
         assert_eq!(updated.id, saved.id);
         assert_eq!(updated.public_meta["tls"], "verify-full");
         assert_eq!(updated.public_meta["port"], "1883");
+        revision.replace(updated.updated_at);
         assert_eq!(
             api.test_draft_credential(draft("disable"))
                 .await
@@ -3960,6 +4229,7 @@ mod tests {
         let id = "plugin:shop";
         let recipe = serde_json::from_value(serde_json::json!({
             "definition":{"id":"token","label":"Shop token",
+                "service_url":{"path":true},
                 "fields":[{"name":"token","label":"Token","secret":true}],"test_path":"/rest/V1/store/storeViews",
                 "auth":{"kind":"bearer","token":"token"}},
             "bindings":[{"type":"token","kinds":["shop.api"]}]
@@ -4032,7 +4302,7 @@ mod tests {
             "https://c.example",
             "http://a.example",
             "https://a.example:8443",
-            "https://a.example/rest",
+            "https://a.example/rest/../invalid",
         ] {
             let error = api.create_credential(create(bad)).await.unwrap_err();
             assert_eq!(error.code(), tonic::Code::InvalidArgument, "{bad}");
@@ -4055,6 +4325,7 @@ mod tests {
                 pb::UpdateCredentialRequest {
                     id: saved.id.clone(),
                     name: "Shop".into(),
+                    expected_updated_at: Some(saved.updated_at.clone()),
                     fields: fields
                         .iter()
                         .map(|(k, v)| ((*k).into(), (*v).into()))
@@ -4096,6 +4367,84 @@ mod tests {
             moved.public_meta.get("origin").map(String::as_str),
             Some("https://a.example")
         );
+        // A linked consumer accepts a base path but only on the current host.
+        let target = "plugin:shop-next";
+        let recipe = plugins::list(&pool, tenant).await.unwrap()[0].credential_recipes[id].clone();
+        plugins::upload(
+            &pool,
+            tenant,
+            plugins::Upload {
+                package: "shop",
+                version: "1.1.0",
+                digest: &[3; 32],
+                kinds: &["shop.next".into()],
+                hosts: &[],
+                tenant_hosts: true,
+                hosts_from_credentials: false,
+                credential: false,
+                component: b"next",
+                icon: "",
+                icons: serde_json::json!({}),
+                recipes: [(target.into(), recipe)].into(),
+            },
+        )
+        .await
+        .unwrap();
+        let consumer = plugins::activate(
+            &pool,
+            tenant,
+            plugins::Activation {
+                package: "shop",
+                version: "1.1.0",
+                enabled: true,
+                hosts: &hosts[..1],
+                credential: false,
+                approved_types: &[target.into()],
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO plugin_credential_links (tenant_id,credential_id,installation,recipe)
+            VALUES ($1,$2,$3,$4)",
+        )
+        .bind(tenant)
+        .bind(parse_id(&saved.id).unwrap())
+        .bind(consumer.installation)
+        .bind(target)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let mut denied = update(&[("origin", "https://b.example"), ("token", "fresh")]);
+        denied.get_mut().expected_updated_at = Some(moved.updated_at.clone());
+        let error = api.update_credential(denied).await.unwrap_err();
+        assert!(error.message().contains("shop@1.1.0"));
+        let mut revision = moved.updated_at;
+        for path in ["/store", ""] {
+            let url = format!("https://a.example{path}");
+            let mut change = update(&[("origin", &url)]);
+            change.get_mut().expected_updated_at = Some(revision);
+            assert!(
+                api.update_credential(req(change.get_ref().clone(), &p))
+                    .await
+                    .is_err()
+            );
+            change
+                .get_mut()
+                .fields
+                .insert("token".into(), "new-secret".into());
+            let changed = api
+                .update_credential(change)
+                .await
+                .unwrap()
+                .into_inner()
+                .credential
+                .unwrap();
+            assert_eq!(changed.public_meta["service_path"], path);
+            assert_eq!(changed.linked_plugin_types.len(), 2);
+            revision = changed.updated_at;
+        }
         api.test_credential(req(
             pb::TestCredentialRequest {
                 id: saved.id.clone(),
@@ -4362,6 +4711,7 @@ mod tests {
                     managed_fields: Default::default(),
                     credential_id: None,
                     preset_id: None,
+                    ..Default::default()
                 },
                 tenant_id,
             ))
@@ -4379,6 +4729,7 @@ mod tests {
                     managed_fields: Default::default(),
                     credential_id: None,
                     preset_id: None,
+                    ..Default::default()
                 },
                 tenant_id,
             ))
@@ -4400,6 +4751,7 @@ mod tests {
                     managed_fields: Default::default(),
                     credential_id: None,
                     preset_id: None,
+                    ..Default::default()
                 },
                 tenant_id,
             ))
@@ -4461,6 +4813,7 @@ mod tests {
                     managed_fields: Default::default(),
                     credential_id: Some(address.credential.to_string()),
                     preset_id: None,
+                    ..Default::default()
                 },
                 tenant_id,
             ))
@@ -4477,6 +4830,7 @@ mod tests {
                     managed_fields: Default::default(),
                     credential_id: Some(address.credential.to_string()),
                     preset_id: None,
+                    ..Default::default()
                 },
                 Uuid::new_v4(),
             ))
@@ -4493,6 +4847,7 @@ mod tests {
                     managed_fields: Default::default(),
                     credential_id: Some(address.credential.to_string()),
                     preset_id: None,
+                    ..Default::default()
                 },
                 tenant_id,
             ))
@@ -4775,6 +5130,45 @@ mod tests {
             .credential
             .unwrap();
         let rid = parse_id(&cred.managed_fields["token"].id).unwrap();
+        let change = HashMap::from([("origin".into(), "https://new.example.test".into())]);
+        for bindings in [
+            HashMap::new(),
+            cred.managed_fields.clone(),
+            HashMap::from([(
+                "token".into(),
+                pb::ManagedSecret {
+                    id: Uuid::new_v4().to_string(),
+                    ..Default::default()
+                },
+            )]),
+        ] {
+            let draft = pb::TestDraftCredentialRequest {
+                credential_id: Some(cred.id.clone()),
+                r#type: cred.r#type.clone(),
+                fields: change.clone(),
+                expected_updated_at: Some(cred.updated_at.clone()),
+                managed_fields: bindings.clone(),
+                ..Default::default()
+            };
+            assert!(
+                api.test_draft_credential(req(draft, &principal))
+                    .await
+                    .is_err()
+            );
+            let update = pb::UpdateCredentialRequest {
+                id: cred.id.clone(),
+                fields: change.clone(),
+                expected_updated_at: Some(cred.updated_at.clone()),
+                managed_fields: bindings,
+                ..Default::default()
+            };
+            assert!(
+                api.update_credential(req(update, &principal))
+                    .await
+                    .is_err()
+            );
+        }
+        assert!(credential_jobs::claim(&pool).await.unwrap().is_none());
         assert_eq!(
             cred.secret_storage,
             pb::CredentialSecretStorage::External as i32
@@ -4984,10 +5378,23 @@ mod tests {
             .get("secret"),
             Some("sentinel-login")
         );
+        let revision = credentials::get(
+            &pool,
+            Address {
+                tenant: tenant_id,
+                credential: parse_id(&cred.id).unwrap(),
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .updated_at
+        .to_rfc3339();
         let updated = api
             .update_credential(req(
                 pb::UpdateCredentialRequest {
                     id: cred.id,
+                    expected_updated_at: Some(revision),
                     external_fields: HashMap::from([("token".into(), "file-token".into())]),
                     ..Default::default()
                 },
@@ -5367,6 +5774,7 @@ mod tests {
         credential_jobs::begin_oauth(
             &pool,
             cred_addr,
+            meta.updated_at,
             job_id,
             &Sha256::digest(b"state-1"),
             "https://wormation.example.test/oauth/callback",
@@ -5431,6 +5839,88 @@ mod tests {
         assert!(brief.has_oauth_access_token);
         assert!(brief.has_oauth_refresh_token);
         assert_eq!(brief.preset_id.as_deref(), Some("google-calendar"));
+
+        let pending = Sha256::digest(b"pending-consent");
+        credential_jobs::begin_oauth(
+            &pool,
+            cred_addr,
+            credentials::get(&pool, cred_addr)
+                .await
+                .unwrap()
+                .unwrap()
+                .updated_at,
+            Uuid::new_v4(),
+            &pending,
+            "https://wormation.example.test/oauth/callback",
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            credential_jobs::callback_address(&pool, &pending)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        let fields = HashMap::from([
+            ("clientId".into(), "new-client".into()),
+            ("clientSecret".into(), "new-secret".into()),
+        ]);
+        let draft = pb::TestDraftCredentialRequest {
+            credential_id: Some(created.id.clone()),
+            r#type: created.r#type.clone(),
+            fields: fields.clone(),
+            expected_updated_at: Some(current.updated_at.clone()),
+            ..Default::default()
+        };
+        assert_eq!(
+            api.test_draft_credential(req(draft, &principal))
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::FailedPrecondition
+        );
+        let mut update = pb::UpdateCredentialRequest {
+            id: created.id.clone(),
+            fields,
+            expected_updated_at: Some(current.updated_at.clone()),
+            ..Default::default()
+        };
+        update
+            .fields
+            .insert("tokenUrl".into(), "https://other.invalid/token".into());
+        assert!(
+            api.update_credential(req(update.clone(), &principal))
+                .await
+                .is_err()
+        );
+        update.fields.remove("tokenUrl");
+        let changed = api
+            .update_credential(req(update, &principal))
+            .await
+            .unwrap()
+            .into_inner()
+            .credential
+            .unwrap();
+        assert_eq!(
+            changed.oauth_status,
+            pb::CredentialOAuthStatus::NotAuthorized as i32
+        );
+        assert!(changed.oauth_authorized_at.is_none());
+        assert!(
+            credential_jobs::callback_address(&pool, &pending)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let encrypted = credentials::sealed(&pool, cred_addr)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            !encrypted.metadata.has_oauth_access_token
+                && !encrypted.metadata.has_oauth_refresh_token
+        );
 
         // 5. replace_secrets resets oauth_status to NotAuthorized and clears oauth_authorized_at.
         let meta = credentials::get(&pool, cred_addr).await.unwrap().unwrap();

@@ -1,0 +1,255 @@
+//! Host-owned policy for saved credentials. A public field can still determine
+//! where a worker sends a secret. Unclassified fields stay locked.
+use crate::{Error, PublicMeta, descriptor, plugin::Auth, presets};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Policy {
+    Public,
+    Destination,
+    Secret,
+    Locked(&'static str),
+}
+
+impl Policy {
+    pub fn wire(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Public => ("public", ""),
+            Self::Destination => ("destination", ""),
+            Self::Secret => ("secret", ""),
+            Self::Locked(reason) => ("locked", reason),
+        }
+    }
+}
+
+const UNKNOWN: Policy = Policy::Locked("Create a separate credential for this setting.");
+
+pub fn builtin(kind: &str, name: &str) -> Policy {
+    let Some(field) =
+        descriptor::by_id(kind).and_then(|d| d.fields.iter().find(|f| f.name == name))
+    else {
+        return UNKNOWN;
+    };
+    if field.secret {
+        return Policy::Secret;
+    }
+    match (kind, name) {
+        ("forgejoActor" | "forgejoJob", _) => Policy::Locked(
+            "This approval is bound to the original target. Create a separate credential.",
+        ),
+        (_, "fingerprint") => Policy::Locked("Use Test connection to verify the server key."),
+        ("webhookHeader", "header") => Policy::Public,
+        (
+            _,
+            "model"
+            | "inputPricePerMillion"
+            | "outputPricePerMillion"
+            | "username"
+            | "testPath"
+            | "protocolVersion"
+            | "bindDn"
+            | "baseDn",
+        ) => Policy::Public,
+        (
+            _,
+            "origin" | "baseUrl" | "authorizationUrl" | "tokenUrl" | "tokenAuthMethod" | "clientId"
+            | "scope" | "host" | "port" | "database" | "serviceName" | "tls" | "bucket" | "region"
+            | "virtualHost" | "header" | "parameter",
+        ) => Policy::Destination,
+        _ => UNKNOWN,
+    }
+}
+
+pub fn plugin(auth: &Auth, name: &str, secret: bool) -> Policy {
+    if secret {
+        return Policy::Secret;
+    }
+    if matches!(name, "origin" | "service_path") {
+        return Policy::Destination;
+    }
+    match auth {
+        Auth::OAuth2AuthorizationCode { client_id, .. }
+        | Auth::OAuth2ClientCredentials { client_id, .. }
+            if name == client_id =>
+        {
+            Policy::Destination
+        }
+        Auth::OAuth2AuthorizationCode { .. }
+        | Auth::OAuth2ClientCredentials { .. }
+        | Auth::Approval { .. }
+        | Auth::Webhook { .. }
+        | Auth::SecretPath { .. }
+        | Auth::Bearer { .. }
+        | Auth::Basic { .. }
+        | Auth::Header { .. } => Policy::Public,
+    }
+}
+
+pub fn fixed(saved: &PublicMeta, name: &str) -> bool {
+    saved
+        .get(presets::PRESET_ID_FIELD)
+        .and_then(|id| presets::by_id(id))
+        .is_some_and(|p| p.fixed_fields.iter().any(|(key, _)| *key == name))
+}
+
+pub fn ai_base(kind: &str, value: &str) -> Result<url::Url, Error> {
+    let default = match kind {
+        "openAiApi" => "https://api.openai.com/v1/",
+        "anthropicApi" => "https://api.anthropic.com/v1/",
+        "ollama" => "http://127.0.0.1:11434/v1/",
+        _ => return Err(Error::UnknownField),
+    };
+    let invalid = || Error::InvalidAiBase;
+    let mut url =
+        url::Url::parse(if value.is_empty() { default } else { value }).map_err(|_| invalid())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(invalid());
+    }
+    if kind == "ollama" && url.path() == "/" {
+        url.set_path("/v1/");
+    }
+    if !url.path().ends_with('/') {
+        url.path_segments_mut().map_err(|_| invalid())?.push("");
+    }
+    Ok(url)
+}
+
+pub fn changed(kind: &str, name: &str, old: &str, new: &str) -> Result<bool, Error> {
+    if name == "baseUrl" && matches!(kind, "openAiApi" | "anthropicApi" | "ollama") {
+        return Ok(ai_base(kind, old).ok() != Some(ai_base(kind, new)?));
+    }
+    let default = match (kind, name) {
+        ("smtp", "tls") => "starttls",
+        ("ftp", "tls") => "explicit",
+        ("ldap", "tls") => "ldaps",
+        (_, "tls") => "verify-full",
+        (_, "tokenAuthMethod") => "post",
+        _ => "",
+    };
+    let old = if old.is_empty() { default } else { old };
+    let new = if new.is_empty() { default } else { new };
+    Ok(old != new)
+}
+
+pub fn fresh(value: Option<&str>) -> bool {
+    value.is_some_and(|v| {
+        !v.trim().is_empty() && !v.trim().chars().all(|c| matches!(c, '*' | '•' | '●'))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_complete_catalog() {
+        for kind in descriptor::TYPES {
+            for f in kind.fields {
+                let policy = builtin(kind.id, f.name);
+                assert_ne!(policy, UNKNOWN, "{}.{}", kind.id, f.name);
+                assert_eq!(policy == Policy::Secret, f.secret);
+            }
+        }
+        for preset in presets::PRESETS {
+            let saved = [(presets::PRESET_ID_FIELD.into(), preset.id.into())].into();
+            for (name, _) in preset.fixed_fields {
+                assert!(fixed(&saved, name));
+                assert_ne!(builtin(preset.credential_type, name), UNKNOWN);
+            }
+        }
+        assert_eq!(builtin("openAiApi", "futureTarget"), UNKNOWN);
+    }
+
+    #[test]
+    fn classify_plugin_strategies() {
+        for auth in [
+            Auth::Approval {
+                value: "secret".into(),
+                path: "/".into(),
+            },
+            Auth::SecretPath {
+                token: "secret".into(),
+                prefix: "".into(),
+                path: "/".into(),
+            },
+            Auth::Webhook {
+                url: "secret".into(),
+                paths: vec![],
+                query: None,
+            },
+            Auth::Bearer {
+                token: "secret".into(),
+            },
+            Auth::Header {
+                name: "key".into(),
+                value: "secret".into(),
+                prefix: None,
+            },
+            Auth::Basic {
+                username: "user".into(),
+                password: "secret".into(),
+            },
+            Auth::OAuth2ClientCredentials {
+                client_id: "client".into(),
+                client_secret: "secret".into(),
+                token_url: "".into(),
+                scope: None,
+            },
+            Auth::OAuth2AuthorizationCode {
+                client_id: "client".into(),
+                client_secret: "secret".into(),
+                token_url: "".into(),
+                authorization_url: "".into(),
+                scope: "".into(),
+                routes: vec![],
+                offline: false,
+            },
+        ] {
+            assert_eq!(plugin(&auth, "secret", true), Policy::Secret);
+            assert_eq!(plugin(&auth, "origin", false), Policy::Destination);
+            assert_eq!(plugin(&auth, "service_path", false), Policy::Destination);
+            assert_eq!(
+                plugin(&auth, "client", false),
+                if matches!(
+                    auth,
+                    Auth::OAuth2ClientCredentials { .. } | Auth::OAuth2AuthorizationCode { .. }
+                ) {
+                    Policy::Destination
+                } else {
+                    Policy::Public
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn compare_effective_ai_urls() {
+        for (old, new, different) in [
+            ("", "https://api.openai.com/v1", false),
+            ("https://A.example/v1", "https://a.example:443/v1/", false),
+            ("https://a.example/v1", "https://a.example/v2", true),
+            ("https://a.example/v1", "", true),
+        ] {
+            assert_eq!(
+                changed("openAiApi", "baseUrl", old, new).unwrap(),
+                different
+            );
+        }
+        for bad in [
+            "https://a/?key=x",
+            "https://user@a",
+            "https://a/#x",
+            "ftp://a",
+        ] {
+            assert!(ai_base("openAiApi", bad).is_err());
+        }
+        for mask in [None, Some(" "), Some("********"), Some("••••")] {
+            assert!(!fresh(mask));
+        }
+    }
+}

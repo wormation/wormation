@@ -176,6 +176,97 @@ pub async fn management_allowed(
     check_access(pool, tenant, id, recipe, true).await
 }
 
+/// Check each installation separately. A provider and several consumers may
+/// expose the same recipe ID with different grants. Include non-revoked links
+/// even if the new URL would cause them to disappear from the active view.
+pub async fn incompatible_edit(
+    db: &mut PgConnection,
+    address: wormation_credentials::Address,
+    selected: &str,
+    public: &wormation_credentials::PublicMeta,
+) -> Result<Option<String>> {
+    use wormation_credentials::plugin::Destinations;
+    #[derive(sqlx::FromRow)]
+    struct Link {
+        label: String,
+        recipe: String,
+        original: Option<Json<Contract>>,
+        installed: Option<Json<Contract>>,
+        definition: Option<Json<Definition>>,
+        hosts: Vec<String>,
+        from_credentials: bool,
+        approved: bool,
+    }
+    let links = sqlx::query_as::<_, Link>(
+        "WITH affected AS (
+            SELECT tenant_id, installation, recipe FROM plugin_credential_links
+             WHERE tenant_id=$1 AND credential_id=$2 AND revoked_at IS NULL
+            UNION SELECT tenant_id, installation, recipe FROM active_plugin_credentials
+             WHERE tenant_id=$1 AND id=$2
+            UNION SELECT tenant_id, provider_installation, type FROM credentials
+             WHERE tenant_id=$1 AND id=$2 AND provider_installation::text=plugin_contract->>'installation'
+        )
+        SELECT p.package || '@' || p.version AS label, a.recipe, c.plugin_contract AS original,
+               plugin_contract(p,a.recipe) || jsonb_build_object('provider_pin',p.provider_pin) AS installed,
+               p.credential_recipes->a.recipe->'definition' AS definition,
+               p.approved_hosts AS hosts, p.hosts_from_credentials AS from_credentials,
+               a.recipe=ANY(p.approved_types) AS approved
+          FROM affected a JOIN plugin_versions p USING(tenant_id,installation)
+          JOIN credentials c ON c.tenant_id=a.tenant_id AND c.id=$2
+        UNION ALL
+        SELECT d.package || '@dev', a.recipe, NULL, NULL, d.credential_recipes->a.recipe->'definition',
+               d.approved_hosts, d.hosts_from_credentials, a.recipe=ANY(d.approved_types)
+          FROM affected a JOIN enabled_dev_plugins d USING(tenant_id,installation)"
+    ).bind(address.tenant).bind(address.credential).fetch_all(db).await?;
+    let mut found = false;
+    for link in links {
+        found |= link.recipe == selected;
+        let Some(Json(definition)) = link.definition else {
+            return Ok(Some(link.label));
+        };
+        if let (Some(original), Some(installed)) = (&link.original, &link.installed)
+            && (original.signer != installed.signer
+                || original.provider_pin != installed.provider_pin
+                || fingerprint(
+                    &original.definition,
+                    original.tenant_hosts,
+                    original.hosts_from_credentials,
+                ) != fingerprint(
+                    &definition,
+                    installed.tenant_hosts,
+                    installed.hosts_from_credentials,
+                ))
+        {
+            return Ok(Some(link.label));
+        }
+        let destinations = Destinations {
+            hosts: &link.hosts,
+            from_credentials: link.from_credentials,
+        };
+        if !link.approved || !definition.granted(destinations) {
+            return Ok(Some(link.label));
+        }
+        if definition.credential_origin() {
+            let mut url = public.get("origin").cloned().unwrap_or_default();
+            if let Some(path) = public.get("service_path") {
+                url.push_str(path);
+            }
+            if definition
+                .split(
+                    [("origin".into(), url)].into(),
+                    false,
+                    &Default::default(),
+                    destinations,
+                )
+                .is_err()
+            {
+                return Ok(Some(link.label));
+            }
+        }
+    }
+    Ok((!found).then(|| selected.to_owned()))
+}
+
 async fn check_access(
     pool: &PgPool,
     tenant: Uuid,
