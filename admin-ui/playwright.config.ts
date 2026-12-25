@@ -2,8 +2,10 @@ import { generateKeyPairSync } from 'node:crypto'
 
 import { defineConfig, devices } from '@playwright/test'
 
-const api = 'http://127.0.0.1:18380'
-const app = 'http://127.0.0.1:18381'
+// The agent checks are long and need no fixture. Own ports let other specs run meanwhile.
+const agents = Boolean(process.env.E2E_MCP_AGENTS)
+const api = `http://127.0.0.1:${agents ? 18390 : 18380}`
+const app = `http://127.0.0.1:${agents ? 18391 : 18381}`
 const fixture = 'http://127.0.0.1:18382'
 const keys = generateKeyPairSync('x25519')
 const credentialPrivateKey = keys.privateKey
@@ -107,10 +109,10 @@ export default defineConfig({
       env: { WORMATION_API: api },
       url: app,
     },
-    {
+    ...(agents ? [] : [{
       command: 'node e2e/fixture.mjs',
       env: { E2E_FIXTURE_PORT: new URL(fixture).port },
       url: `${fixture}/items`,
-    },
+    }]),
   ],
 })

@@ -355,7 +355,6 @@ pub fn example(id: &str) -> Result<Value, rmcp::ErrorData> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::RESPONSE_LIMIT;
 
     #[tokio::test]
     async fn bundled_graphs_validate_without_running() {
@@ -374,25 +373,61 @@ mod tests {
             wormation_app::flows::validate(&registry, graph)
                 .unwrap_or_else(|e| panic!("{}: {e}", item.id));
             wormation_triggers::registrations(graph).unwrap();
+            let warnings = wormation_app::node_diagnostics::config_warnings(&registry, graph);
+            assert!(warnings.is_empty(), "{}: {warnings:?}", item.id);
             for binding in registry.credential_references(graph).unwrap() {
                 assert!(binding.id.is_nil());
             }
             let text = example(item.id).unwrap().to_string();
-            assert!(text.len() < RESPONSE_LIMIT);
             assert!(!text.contains("127.0.0.1") && !text.contains("rustmation:credential"));
         }
-        assert!(examples("", None).to_string().len() < RESPONSE_LIMIT);
     }
 
     #[test]
-    fn bundled_sections_exist_and_fit() {
+    fn smoke_flows_have_no_missing_field_warnings() {
+        let mut registry = wormation_nodes::Registry::with_builtins(&Default::default());
+        let pool = tokio::runtime::Runtime::new().unwrap().block_on(async {
+            sqlx::postgres::PgPoolOptions::new()
+                .connect_lazy("postgres://localhost/unused")
+                .unwrap()
+        });
+        wormation_integrations::register(
+            &mut registry,
+            pool,
+            Default::default(),
+            &Default::default(),
+        );
+        let folder = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/node-smoke-tests"
+        );
+        let mut checked = 0;
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|kind| kind != "json") {
+                continue;
+            }
+            let file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            for flow in file["flows"].as_array().unwrap() {
+                let graph = serde_json::from_value(flow["definition"].clone()).unwrap();
+                checked += 1;
+                let warnings = wormation_app::node_diagnostics::config_warnings(&registry, &graph);
+                found.extend(
+                    warnings
+                        .iter()
+                        .map(|warning| format!("{}: {warning}", path.display())),
+                );
+            }
+        }
+        assert!(checked > 30, "{checked}");
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+
+    #[test]
+    fn bundled_sections_exist() {
         for doc in DOCS.iter() {
             assert!(!doc.text.ends_with("\n\n"), "missing section: {}", doc.slug);
-            assert!(
-                search("", Some(doc.slug)).to_string().len() < RESPONSE_LIMIT,
-                "{}",
-                doc.slug
-            );
         }
     }
 }

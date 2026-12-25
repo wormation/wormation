@@ -111,10 +111,10 @@ async fn log_v3_preview_and_retained_messages_have_separate_permissions(pool: Pg
             ))
             .await;
         if scope == Scope::FlowsRead {
-            assert!(logs.is_err());
+            assert!(logs.failed());
             assert_eq!(preview.unwrap().structured_content.unwrap(), json!(summary));
         } else {
-            assert!(preview.is_err());
+            assert!(preview.failed());
             let retained = logs.unwrap().structured_content.unwrap();
             let entry = &retained["entries"][0];
             assert_eq!(entry["name"], "Needs review");

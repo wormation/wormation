@@ -174,7 +174,7 @@ create a draft version, require publication, or carry over to a duplicate or
 export.
 
 Use gRPC `ListFlowIconChoices` and `UpdateFlowIcon`, or MCP
-`list_flow_icon_choices` and `update_flow_icon`, to discover and set supported
+`list_flow_icon_choices` (narrow it with `search`) and `update_flow_icon`, to discover and set supported
 IDs. Catalog reads require `flows:read`; setting or clearing the icon requires
 `flows:write`.
 

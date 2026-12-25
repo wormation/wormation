@@ -85,14 +85,14 @@ async fn sample_tools_share_catalog_and_authorize_the_selection_by_token(pool: P
     let denied = other
         .call_tool(tool("get_trigger_sample", json!({"sample_id":sample_id})))
         .await
-        .unwrap_err();
+        .tool_error();
     assert!(denied.to_string().contains("trigger sample not found"));
     let read_only = connect("sample reader", vec![Scope::FlowsRead]).await;
     assert!(
         read_only
             .call_tool(tool("prepare_trigger_sample", args))
             .await
-            .unwrap_err()
+            .tool_error()
             .to_string()
             .contains("flows:write")
     );
@@ -136,7 +136,7 @@ async fn sample_tools_share_catalog_and_authorize_the_selection_by_token(pool: P
         client
             .call_tool(tool("get_trigger_sample", json!({"sample_id":sample_id})))
             .await
-            .is_err()
+            .failed()
     );
     let large_input = json!({"message":"é".repeat(36_000)});
     let mut page = client.call_tool(tool("prepare_trigger_sample", json!({

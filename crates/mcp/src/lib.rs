@@ -22,6 +22,7 @@ use wormation_auth::{Principal, Scope, api_tokens};
 use wormation_db::{PgPool, Uuid};
 use wormation_nodes::Registry;
 
+mod budget;
 mod catalogue;
 mod library;
 mod permissions;

@@ -19,11 +19,22 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - **Select all requested** in the approval dialog selects everything a plugin
   requests. Nothing is approved until you confirm.
 - Agents with admin access can read the curated list with `list_curated_plugins`.
+- `validate_flow`, `create_flow` and `patch_flow` warn about required fields
+  without a value and about unknown field names of plugin nodes. Drafts can
+  still be saved.
+- The MCP tools `list_flow_icon_choices` and `list_table_icon_choices` accept `search`.
 
 ### Changed
 
 - The plugin pages have a new layout. **Installed** shows the quality level of
   tested releases, has a search and keeps nodes and access details folded.
+- MCP results and resources are limited to 8 KiB so that OpenCode, Mistral Vibe,
+  Antigravity CLI and Claude Code pass them to the model uncut. Longer results
+  start with `complete: false` and explain how to read the rest. Clients that
+  read only the first page receive less data than before.
+- MCP tools return errors as tool results with `isError: true`, so every client
+  shows them to the agent. Clients that match on JSON-RPC error codes need to
+  check `isError` instead. Unknown tools still return a JSON-RPC error.
 
 ## [0.65.0] - 2026-12-25
 

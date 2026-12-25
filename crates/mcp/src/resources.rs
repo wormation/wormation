@@ -161,18 +161,8 @@ fn segment(raw: &str) -> Result<String, ErrorData> {
 
 const PAGE: usize = 20;
 fn page(uri: &str, key: &str, mut rows: Vec<Value>, offset: usize) -> Value {
-    let mut size = uri.len() + 128;
-    let count = rows
-        .iter()
-        .take(PAGE)
-        .take_while(|row| {
-            size += row.to_string().len() + 1;
-            size <= crate::tools::RESPONSE_LIMIT
-        })
-        .count()
-        .max(1);
-    let next = (rows.len() > count).then(|| format!("{uri}?offset={}", offset + count));
-    rows.truncate(count);
+    let next = (rows.len() > PAGE).then(|| format!("{uri}?offset={}", offset + PAGE));
+    rows.truncate(PAGE);
     json!({(key):rows,"next_uri":next})
 }
 

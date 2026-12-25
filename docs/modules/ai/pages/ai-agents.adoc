@@ -53,8 +53,21 @@ The examples request `flows:read` for *Inspect flows*. This is also the
 default if a client omits the scope. For *Edit drafts*, add `flows:write`.
 For other profiles, see <<_manage_agent_permissions,Manage agent permissions>>.
 If the client requests more than your role allows, sign-in fails.
-OpenCode 2.6.1 has been tested against Wormation. The other setups follow
-the linked client documentation; OAuth behavior can vary by version.
+OAuth behavior can vary by client version.
+
+These clients received every tested tool result and error message in full
+with their default settings and an API token:
+
+[cols="2,1,1",options="header"]
+|===
+|Client |Version |Tested
+|OpenCode |2.6.7 |2026-12-25
+|Mistral Vibe |3.2.9 |2026-12-25
+|Antigravity CLI (`agy`) |1.6.4 |2026-12-25
+|Claude Code |2.1.358 |2026-12-25
+|===
+
+The other setups follow the linked client documentation.
 
 === Claude Code (CLI)
 
@@ -271,6 +284,25 @@ To reset across-run Remove Duplicates state for one node, call the
 generation in test and live runs,
 the same operation as **Clear data** in the node editor.
 
+[#_read_long_results]
+=== Read long results
+
+Some clients cut or drop long tool results. Wormation therefore limits each
+result to 8 KiB of JSON, or 14,000 characters when formatted. A longer result
+starts with `"complete": false` and a `next_step` that says how to read the rest:
+
+* With `next_cursor`, call the same tool with the same arguments and add
+  `cursor`. Copy the value unchanged. `continues_at` names the position in the
+  result.
+* With `next_offset`, pass it as `offset`.
+* A tool that changes data is never repeated to read more. Its shortened result
+  names the tool that reads the saved state.
+
+Long resources end with the URI of the next part.
+
+If a call fails, the result has `isError: true` and says what to correct, such
+as an invalid argument, a missing scope or a changed draft.
+
 === Build or edit a graph
 
 . Call `get_flow_authoring_guide` for example arguments. Search
@@ -286,7 +318,8 @@ the same operation as **Clear data** in the node editor.
   returns `input1`, `input2` and `input3`. Use those IDs as `to_port`.
   Switch outputs depend on the rules and fallback setting.
 . Send the complete `definition` with `nodes` and `edges` to `validate_flow`.
-  Review warnings. Send ordered `operations` to `create_flow` or `patch_flow`.
+  Review `warnings`: they name required fields without a value and, for plugin
+  nodes, unknown field names. Send ordered `operations` to `create_flow` or `patch_flow`.
   Creation starts with a manual trigger whose ID is `start`.
 . For edits, read all `get_flow` pages. Pass `flow.draft_version` as
   `expected_draft_version`. If it changed, reload and review before retrying.
@@ -472,6 +505,7 @@ to manual API tokens.
 |*Edit drafts* is disabled |Request both `flows:read` and `flows:write`. Check your role and sign in again. Consent cannot add a scope the client omitted.
 |A tool is missing |Check the selected tenant, scopes and tools in *MCP connections*. Reauthorize for new tools and refresh discovery.
 |A previously working call is denied |Check expiry, revocation, role changes and tenant policy. Use `get_management_context` if permitted.
+|The agent misses fields or list entries |Ask it to continue until the result no longer contains `"complete": false`. See <<_read_long_results>>.
 |A draft changed during editing |Read the latest revision and compare changes before submitting a new patch.
 |===
 

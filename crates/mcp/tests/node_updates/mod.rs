@@ -77,7 +77,7 @@ async fn node_updates_need_flow_read_scope_and_omit_configuration(pool: PgPool) 
         .await
         .call_tool(tool("list_node_updates", json!({})))
         .await
-        .unwrap_err();
+        .tool_error();
     assert!(denied.to_string().contains("flows:read"), "{denied}");
     server.abort();
 }
