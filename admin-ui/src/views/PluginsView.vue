@@ -18,7 +18,9 @@ import ProtectedBindings from '@/components/ProtectedBindings.vue'
 import PluginUpgradeAssistant from '@/components/PluginUpgradeAssistant.vue'
 import NativeReferences from '@/components/NativeReferences.vue'
 import type { PluginCredentialCandidate, PluginCredentialRequest, PluginVersion } from '@/gen/wormation/v1/plugin_pb'
-import { lookupReviews } from '@/lib/lookupReviews'
+import PluginPermissions from '@/components/PluginPermissions.vue'
+import { operationKey } from '@/lib/lookupReviews'
+import { shortKind } from '@/lib/pluginPermissions'
 import { useFlowStore } from '@/stores/flows'
 import PluginMarketplace from '@/components/PluginMarketplace.vue'
 import DevPluginLinks from '@/components/DevPluginLinks.vue'
@@ -52,13 +54,12 @@ const fileInput = ref<HTMLInputElement>()
 const busy = ref(false)
 const uploadProgress = ref<{ name: string; stage: 'Read file' | 'Upload' }>()
 const editing = ref<PluginVersion>()
-const reviews = computed(() => lookupReviews(editing.value?.lookupsJson))
 const justInstalled = ref(false)
 const editOpen = ref(false)
 const hosts = ref<string[]>([])
 const credential = ref(false)
 const approvedTypes = ref<string[]>([])
-const approvedOperations = ref<number[]>([])
+const approvedOperations = ref(new Set<string>())
 const candidates = ref<PluginCredentialCandidate[]>([])
 const selectedIds = ref<string[]>([])
 const installation = ref('')
@@ -68,6 +69,7 @@ const cursor = ref('')
 const loadingLinks = ref(false)
 const linkError = ref('')
 let review = 0
+const activationNotice = 'plugin-activation'
 const changes = computed(() => candidates.value.flatMap(candidate => {
   const grant = selectedIds.value.includes(candidate.id)
   return grant === candidate.linked ? [] : [{
@@ -92,7 +94,11 @@ async function loadLinks(plugin: PluginVersion) {
       package: plugin.package, version: plugin.version, after: cursor.value,
     })
     if (review !== current) return
-    if (installation.value && installation.value !== page.installation) throw new Error('Installation changed. Reopen capabilities.')
+    const expected = plugin.installation || installation.value
+    if (expected && expected !== page.installation) {
+      discardStaleReview()
+      return
+    }
     installation.value = page.installation
     signer.value = page.signer
     cursor.value = page.next
@@ -130,12 +136,9 @@ function addHost() {
 const error = ref('')
 
 const installed = computed(() => plugins.value.map(plugin => {
-  const prefix = `tenantpkg.${plugin.package}.`
-  const suffix = `@${plugin.version}:${plugin.digest}`
   const nodes = plugin.kinds.map(kind => ({
     kind,
-    id: kind.startsWith(prefix) && kind.endsWith(suffix)
-      ? kind.slice(prefix.length, -suffix.length) : kind,
+    id: shortKind(plugin, kind),
     descriptor: plugin.enabled ? flowStore.typeMap.get(kind) : undefined,
   }))
   return { plugin, nodes, update: evidence(plugin) }
@@ -188,6 +191,9 @@ async function load() {
 }
 
 watch(tenant, () => {
+  review++
+  editOpen.value = false
+  editing.value = undefined
   upgrading.value = removing.value = undefined
   catalog.value = undefined
   plugins.value = []
@@ -195,7 +201,7 @@ watch(tenant, () => {
   void load()
 }, { immediate: true, flush: 'sync' })
 
-async function perform(action: () => Promise<unknown>) {
+async function perform(action: () => Promise<unknown>, activationReview?: number) {
   busy.value = true
   error.value = ''
   try {
@@ -203,6 +209,13 @@ async function perform(action: () => Promise<unknown>) {
     flowStore.descriptors = []
     await load()
   } catch (failure) {
+    if (activationReview !== undefined) {
+      if (activationReview !== review) return
+      if (/installation changed|plugin not installed/i.test(errorMessage(failure))) {
+        discardStaleReview()
+        return
+      }
+    }
     error.value = errorMessage(failure)
   } finally {
     busy.value = false
@@ -237,6 +250,7 @@ function promptActivation(plugin: PluginVersion | undefined) {
 }
 
 function open(plugin: PluginVersion, afterInstall = false) {
+  toast.dismiss(activationNotice)
   review++
   candidates.value = []
   selectedIds.value = []
@@ -249,20 +263,31 @@ function open(plugin: PluginVersion, afterInstall = false) {
   newHost.value = ''
   credential.value = plugin.allowCredential
   approvedTypes.value = [...plugin.approvedTypes]
-  approvedOperations.value = plugin.operations.flatMap((op, index) => op.approved ? [index] : [])
+  approvedOperations.value = new Set(plugin.operations.filter(op => op.approved).map(operationKey))
+  error.value = ''
   editOpen.value = true
+}
+
+function discardStaleReview() {
+  review++
+  editOpen.value = false
+  editing.value = undefined
+  approvedOperations.value.clear()
+  error.value = 'Installation changed. Reopen Manage capabilities to review the installed version.'
+  void load()
 }
 
 async function activate(enabled: boolean) {
   const plugin = editing.value
-  if (!plugin) return
+  if (!plugin || busy.value) return
+  const current = review
   await perform(async () => {
     await pluginClient.setPluginActivation({
       package: plugin.package, version: plugin.version, enabled: enabled && !plugin.credentialProvider,
       ...(plugin.operations.length ? {
         installation: plugin.installation,
-        operations: enabled ? plugin.operations.map((op, index) => ({
-          kind: op.kind, operation: op.operation, approved: approvedOperations.value.includes(index),
+        operations: enabled ? plugin.operations.map(op => ({
+          kind: op.kind, operation: op.operation, approved: approvedOperations.value.has(operationKey(op)),
         })) : [],
       } : {}),
       ...(changes.value.length && enabled ? {
@@ -273,10 +298,11 @@ async function activate(enabled: boolean) {
         .filter(request => approvedTypes.value.includes(request.id) && destinationsApproved(request))
         .map(request => request.id) : [],
     })
+    if (current !== review) return
     editOpen.value = false
     if (plugin.credentialProvider) toast.success('Provider approvals saved.')
-    else if (enabled) toast.success(`${plugin.package} enabled. Existing nodes stay pinned. Choose Upgrade assistant on the previous version or review upgrades in the flow editor.`)
-  })
+    else if (enabled) toast.success(`${plugin.package} enabled. Existing nodes stay pinned. Choose Upgrade assistant on the previous version or review upgrades in the flow editor.`, { id: activationNotice })
+  }, current)
 }
 
 function remove(plugin: PluginVersion, unused = false) {
@@ -654,7 +680,7 @@ async function reloadPlugins(removed: boolean) {
     <Dialog v-model:open="editOpen">
       <DialogContent
         v-if="editing"
-        class="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
+        class="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-clip p-0 sm:max-w-2xl"
       >
         <DialogHeader class="shrink-0 border-b py-4 pr-12 pl-4 text-left sm:pl-6">
           <DialogTitle class="line-clamp-2 [overflow-wrap:anywhere]">
@@ -724,44 +750,6 @@ async function reloadPlugins(removed: boolean) {
               </Button>
             </form>
           </fieldset>
-          <fieldset
-            v-if="editing.operations.length"
-            class="space-y-2 text-sm"
-          >
-            <legend class="font-semibold">
-              Node permissions
-            </legend>
-            <p>Uncheck a permission to revoke it. Lookups are optional. Approve only read-only routes whose data flow editors may see.</p>
-            <label
-              v-for="(op, index) in editing.operations"
-              :key="`${op.kind}:${op.operation}`"
-              class="flex items-start gap-2"
-            >
-              <input
-                v-model="approvedOperations"
-                type="checkbox"
-                :value="index"
-              >
-              <span class="break-all">{{ op.operation }} · {{ op.kind }}</span>
-              <span v-if="op.operation === 'binary-upload-form-data'">Send one named file in a form</span>
-              <span v-else-if="op.operation === 'binary-upload-raw'">Send the file as the entire request body</span>
-              <span v-else-if="op.operation === 'callback-trigger'">Start published flows from an administrator-configured callback</span>
-              <span v-else-if="op.operation === 'protected-input'">Send a bound secret to an approved target</span>
-              <span v-else-if="op.operation === 'protected-forgejo-v2'">Allow scoped Forgejo actions on upgraded workers</span>
-              <span v-else-if="op.operation === 'protected-read'">Read approved public fields without returning secret data</span>
-              <span v-else-if="op.operation === 'protected-forgejo-sign'">Sign approved federation requests as a dedicated Forgejo actor</span>
-              <span v-else-if="op.operation === 'protected-capture'">Seal a newly issued token into an empty destination</span>
-              <span v-else-if="op.operation === 'protected-consume'">Use a sealed credential for the approved verification or runner operation</span>
-              <span
-                v-else-if="op.operation.startsWith('choices:')"
-                class="min-w-0 break-all"
-              >{{ reviews.get(`${op.kind}:${op.operation}`) ?? 'Lookup details unavailable. Leave unchecked.' }}</span>
-              <span v-else-if="op.operation.startsWith('lookup:repositories:')">Search Forgejo repositories · GET /api/v1/repos/search → data[].full_name</span>
-              <span v-else-if="op.operation.startsWith('lookup:branches:')">Read Forgejo branches · GET /api/v1/repos/{owner}/{repo}/branches → name</span>
-              <span v-else-if="op.operation.startsWith('lookup:labels:') || op.operation.startsWith('lookup:labelIds:')">Read Forgejo labels · GET /api/v1/repos/{owner}/{repo}/labels → {{ op.operation.startsWith('lookup:labels:') ? 'name' : 'name and ID' }}</span>
-              <span v-else-if="op.operation.startsWith('lookup:projects:')">Read projects · GET /api/projects → values[].name and ID</span>
-            </label>
-          </fieldset>
           <label
             v-if="editing.requestsCredential"
             class="flex items-center gap-2 text-sm"
@@ -782,32 +770,42 @@ async function reloadPlugins(removed: boolean) {
             <p class="text-muted-foreground">
               {{ editing.hostsFromCredentials ? 'Each credential can use any public HTTPS service URL.' : 'Approve the destination host before selecting a type.' }}
             </p>
-            <label
+            <div
               v-for="request in editing.credentialRequests"
               :key="request.id"
-              class="flex cursor-pointer items-start gap-3 rounded-md border p-3 hover:bg-muted/50 has-checked:border-primary/50 has-checked:bg-primary/5 has-disabled:cursor-default"
+              class="rounded-md border p-3 hover:bg-muted/50 has-checked:border-primary/50 has-checked:bg-primary/5"
             >
-              <input
-                v-model="approvedTypes"
-                class="mt-0.5"
-                type="checkbox"
-                :value="request.id"
-                :disabled="!destinationsApproved(request)"
+              <label class="flex cursor-pointer items-start gap-3 has-disabled:cursor-default">
+                <input
+                  v-model="approvedTypes"
+                  class="mt-0.5"
+                  type="checkbox"
+                  :value="request.id"
+                  :disabled="!destinationsApproved(request)"
+                >
+                <span class="grid min-w-0 gap-1 text-xs leading-relaxed text-muted-foreground">
+                  <strong class="text-sm font-medium text-foreground">{{ request.label }}</strong>
+                  <span>{{ request.strategy }}</span>
+                  <span
+                    v-if="request.tokenHost && !hosts.includes(request.tokenHost)"
+                    class="font-medium text-foreground"
+                  >Approve {{ request.tokenHost }} above to allow OAuth token requests.</span>
+                  <span v-if="request.origin">Destination: {{ request.origin }}</span>
+                  <span v-else-if="!editing.hostsFromCredentials">Service URL per account on an approved host</span>
+                  <span>Fields: {{ request.fields.join(', ') }}</span>
+                  <span>{{ request.testPath ? `Test: GET ${request.testPath}` : 'No connection test' }}</span>
+                </span>
+              </label>
+              <details
+                v-if="request.bindings.length"
+                class="mt-1 pl-7 text-xs leading-relaxed text-muted-foreground"
               >
-              <span class="grid min-w-0 gap-1 text-xs leading-relaxed text-muted-foreground">
-                <strong class="text-sm font-medium text-foreground">{{ request.label }}</strong>
-                <span>{{ request.strategy }}</span>
-                <span
-                  v-if="request.tokenHost && !hosts.includes(request.tokenHost)"
-                  class="font-medium text-foreground"
-                >Approve {{ request.tokenHost }} above to allow OAuth token requests.</span>
-                <span v-if="request.origin">Destination: {{ request.origin }}</span>
-                <span v-else-if="!editing.hostsFromCredentials">Service URL per account on an approved host</span>
-                <span>Fields: {{ request.fields.join(', ') }}</span>
-                <span v-if="request.bindings.length">Nodes: {{ request.bindings.join('; ') }}</span>
-                <span>{{ request.testPath ? `Test: GET ${request.testPath}` : 'No connection test' }}</span>
-              </span>
-            </label>
+                <summary class="cursor-pointer">
+                  Node bindings
+                </summary>
+                {{ request.bindings.join('; ') }}
+              </details>
+            </div>
             <section
               v-if="candidates.length"
               class="space-y-2"
@@ -878,6 +876,13 @@ async function reloadPlugins(removed: boolean) {
               {{ linkError ? 'Retry' : 'Load more credentials' }}
             </Button>
           </fieldset>
+          <PluginPermissions
+            v-if="editing.operations.length"
+            :key="review"
+            v-model="approvedOperations"
+            :plugin="editing"
+            :disabled="busy"
+          />
         </div>
         <div class="shrink-0 border-t bg-muted/30 px-4 py-3 sm:px-6">
           <p

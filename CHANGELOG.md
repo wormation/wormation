@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- Plugin administrators can select all node permissions or only field lookups
+  for one installed version. Identical lookups share a row with per-node controls.
 - Administrators can edit saved connection destinations, including OpenAI-compatible
   Base URLs, without replacing flow references. Changing the destination requires
   re-entering the secrets. Older clients must reload with a current editor to

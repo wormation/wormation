@@ -31,6 +31,12 @@ export default {
       'In the flow, select the connection, choose the approved target and confirm it. Changing the target clears confirmation. Only public receipt fields reach the next node.',
       'For an uncertain result, refresh after the run ends. Check the service and revoke any unwanted credential. Choose Reconcile to retire the binding. Approve a fresh destination before another issuance.',
     ] },
+    { title: 'Choose permissions for one plugin version', steps: [
+      'After installation or under Installed → Manage capabilities, check the version and the types of access requested. Review hosts, credential types and saved accounts separately.',
+      'Choose Accept all node permissions to select all available operations, including any file transfers, callbacks and protected operations. Accept all lookups selects only optional field searches. Leave lookups off to enter values manually.',
+      'Check the request and what editors can see. Select a shared lookup once or expand its node count to choose individual nodes. Undo restores the selection before the last bulk action until you make another edit.',
+      'Choose Enable or Save capabilities to apply the selection. Not now leaves a newly installed version disabled. Existing versions keep their permissions.',
+    ] },
     { title: 'Upgrade a plugin across flows', steps: [
       'On Installed, choose Upgrade assistant on the outdated version. Expand Nodes to see draft and published uses, including disabled nodes. Archived flows and package releases are read-only.',
       'Install and enable the replacement alongside the old version. Verify its origin, digest and grants. Choose up to 25 drafts on the current page or select individual nodes (100 per draft).',

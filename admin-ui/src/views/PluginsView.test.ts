@@ -10,7 +10,7 @@ import PluginsView from './PluginsView.vue'
 vi.mock('@/api/client', () => ({
   flowClient: { listNodeTypes: vi.fn() },
   errorMessage: String,
-  pluginClient: { listPlugins: vi.fn(), setPluginActivation: vi.fn(), listPluginCredentials: vi.fn(async () => ({ candidates: [] })), listPluginRemovalCredentials: vi.fn(), inspectPluginRemoval: vi.fn(), deletePlugin: vi.fn() },
+  pluginClient: { listPlugins: vi.fn(), setPluginActivation: vi.fn(), listPluginCredentials: vi.fn(async () => ({ candidates: [], installation: 'instance' })), listPluginRemovalCredentials: vi.fn(), inspectPluginRemoval: vi.fn(), deletePlugin: vi.fn() },
 }))
 
 it('checks pending work and requires confirmation for an unused version with history', async () => {
@@ -176,9 +176,12 @@ it('offers activation for the installed version without automatically granting p
     await flushPromises()
     expect(document.body.textContent).toContain('Enable demo 2.0.0?')
     expect(document.body.textContent).toContain('binary-download · files.read')
-    expect(document.body.textContent).toContain('Look up <b>File</b> (id) · GET /files/{group} · sends Folder (group), live="yes", q=search text · reads /rows · shows /title or /name, /locale · stores /id')
+    expect(document.body.textContent).toContain('Look up <b>File</b> (id)')
+    expect(document.body.textContent).toContain('GET /files/{group} · sends Folder (group), live="yes", q=search text · reads /rows · shows /title or /name, /locale · stores /id')
     expect(document.querySelector('[role=dialog] b')).toBeNull()
-    document.querySelector<HTMLInputElement>('[role="dialog"] input[value="0"]')?.click()
+    click('Accept all node permissions')
+    await flushPromises()
+    expect(document.body.textContent).toContain('3 of 3 selected')
     click('Not now')
     await flushPromises()
     expect(pluginClient.setPluginActivation).not.toHaveBeenCalled()
@@ -195,6 +198,64 @@ it('offers activation for the installed version without automatically granting p
         { kind: 'files.read', operation: 'choices:id', approved: false },
       ],
     })
+  } finally {
+    view.unmount()
+  }
+})
+
+it('submits individual grants once and discards a stale installation without retrying', async () => {
+  const plugin = create(PluginVersionSchema, {
+    package: 'files', version: '2.0.0', installation: 'old', requestedHosts: ['example.org'],
+    requestsCredential: true, credentialRequests: [{ id: 'api', label: 'API' }],
+    operations: [
+      { kind: 'files.upload', operation: 'binary-upload' },
+      { kind: 'files.upload', operation: 'binary-upload-raw' },
+      { kind: 'files.download', operation: 'binary-download' },
+    ],
+  })
+  const replacement = create(PluginVersionSchema, { ...plugin, installation: 'new' })
+  vi.mocked(pluginClient.listPlugins)
+    .mockResolvedValueOnce(create(ListPluginsResponseSchema, { plugins: [plugin] }))
+    .mockResolvedValue(create(ListPluginsResponseSchema, { plugins: [replacement] }))
+  vi.mocked(pluginClient.listPluginCredentials)
+    .mockResolvedValueOnce(create(ListPluginCredentialsResponseSchema, {
+      installation: 'old', candidates: [{ id: 'saved', targetType: 'api', origin: 'https://example.org' }],
+    }))
+    .mockResolvedValueOnce(create(ListPluginCredentialsResponseSchema, { installation: 'new' }))
+  const activate = vi.mocked(pluginClient.setPluginActivation).mockClear()
+    .mockRejectedValueOnce(new Error('installation changed; reload capabilities'))
+  const view = mount(PluginsView, {
+    attachTo: document.body,
+    global: { plugins: [createPinia()], stubs: { PluginMarketplace: true } },
+  })
+  try {
+    await flushPromises()
+    const marketplace = view.getComponent({ name: 'PluginMarketplace' })
+    marketplace.vm.$emit('installed', plugin)
+    await flushPromises()
+    const click = async (label: string) => {
+      const button = Array.from(document.querySelectorAll<HTMLButtonElement>('[role=dialog] button'))
+        .find(b => b.textContent.trim() === label)
+      if (!button) throw new Error(`Missing ${label}`)
+      button.click()
+      await flushPromises()
+    }
+    await click('Accept all node permissions')
+    expect(activate).not.toHaveBeenCalled()
+    expect(document.body.textContent).not.toContain('I trust this unsigned version')
+    await click('Enable')
+    expect(activate).toHaveBeenCalledTimes(1)
+    expect(activate).toHaveBeenCalledWith({
+      package: 'files', version: '2.0.0', installation: 'old', enabled: true,
+      allowCredential: false, approvedTypes: [], hosts: [],
+      operations: plugin.operations.map(({ kind, operation }) => ({ kind, operation, approved: true })),
+    })
+    expect(document.querySelector('[role=dialog]')).toBeNull()
+    expect(view.text()).toContain('Installation changed')
+    marketplace.vm.$emit('installed', replacement)
+    await flushPromises()
+    expect(document.body.textContent).toContain('0 of 3 selected')
+    expect(activate).toHaveBeenCalledTimes(1)
   } finally {
     view.unmount()
   }

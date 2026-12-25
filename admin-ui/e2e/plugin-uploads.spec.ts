@@ -27,11 +27,12 @@ test('review and revoke upload formats independently for the installed kind', as
   await page.getByLabel('Email', { exact: true }).fill(login.email)
   await page.getByLabel('Password', { exact: true }).fill(login.password)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  const manage = page.getByRole('button', { name: 'Manage capabilities' })
+  const manage = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Remove scoped 1.0.0' }) })
+    .getByRole('button', { name: 'Manage capabilities' })
   await manage.click()
   const dialog = page.getByRole('dialog')
   const formats = ['binary-upload', 'binary-upload-form-data', 'binary-upload-raw']
-  const checkbox = (name: string) => dialog.getByRole('checkbox', { name: `${name} · tenantpkg.scoped.test.upload` })
+  const checkbox = (name: string) => dialog.getByRole('checkbox', { name: `${name} · test.upload`, exact: true })
   for (const name of formats) {
     await expect(checkbox(name)).not.toBeChecked()
     await checkbox(name).check()

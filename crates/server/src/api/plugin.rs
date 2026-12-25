@@ -196,13 +196,38 @@ fn operations(
     result
 }
 
+// The UI can group declarations only when the installed kinds share one
+// required connection type. Keep presentation strings out of that comparison.
+fn lookup_review(mut lookups: Value, recipes: &plugins::Recipes) -> String {
+    if let Some(kinds) = lookups.as_object_mut() {
+        for data in kinds.values_mut() {
+            let Some(kind) = data["kind"].as_str() else {
+                continue;
+            };
+            let mut bindings = recipes.iter().flat_map(|(id, recipe)| {
+                recipe
+                    .bindings
+                    .iter()
+                    .filter(|b| b.kinds.iter().any(|k| k == kind))
+                    .map(move |b| (id, b.required))
+            });
+            if let Some((id, true)) = bindings.next()
+                && bindings.next().is_none()
+            {
+                data["connectionType"] = Value::String(id.clone());
+            }
+        }
+    }
+    lookups.to_string()
+}
+
 fn to_pb(version: plugins::Version) -> pb::PluginVersion {
     let (icon, custom_icon) = package_icon(&version.icon, &version.icons);
     pb::PluginVersion {
         credential_provider: version.kinds.is_empty(),
         installation: version.installation.to_string(),
         operations: operations(version.operation_requests, &version.operation_grants),
-        lookups_json: version.lookups.to_string(),
+        lookups_json: lookup_review(version.lookups, &version.credential_recipes),
         compiled_size_bytes: None,
         provider_pin: version.provider_pin.unwrap_or_default(),
         credential_usage: None,
@@ -2093,6 +2118,33 @@ impl PluginService for PluginApi {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    #[test]
+    fn lookup_review_requires_one_unambiguous_binding() {
+        let recipe = |kinds: &[&str], required: bool| {
+            json!({
+                "definition": {"id":"api", "label":"API", "fields":[],
+                    "auth":{"kind":"bearer", "token":"key"}},
+                "bindings":[{"type":"api", "kinds":kinds, "required":required}]
+            })
+        };
+        let recipes = serde_json::from_value(json!({
+            "first":recipe(&["files","shared"], true),
+            "second":recipe(&["shared"], true),
+            "third":recipe(&["optional"], false)
+        }))
+        .unwrap();
+        let mut lookups = json!({
+            "a":{"kind":"files","routes":{}}, "b":{"kind":"shared"},
+            "c":{"kind":"optional"}, "d":{"kind":"other"}
+        });
+        let review = super::lookup_review(lookups.clone(), &recipes);
+        lookups["a"]["connectionType"] = json!("first");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&review).unwrap(),
+            lookups
+        );
+    }
 
     #[test]
     fn origin_preserves_forge_prerelease_for_plain_version_tags() {
