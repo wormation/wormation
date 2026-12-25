@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- The node palette shows a plugin with several nodes as one row that expands to
+  its nodes, with shorter names inside.
+- **Node list density** under **Appearance** offers compact, single-line rows
+  in the node palette and quick-add popup.
+
 ## [0.64.1] - 2026-12-25
 
 ### Fixed

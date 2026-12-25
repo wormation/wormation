@@ -137,6 +137,17 @@ export function isPlugin(type?: NodeType) {
   return type?.type.startsWith('tenantpkg.') || type?.type.startsWith('devlink.')
 }
 
+/** `version` is absent for development links. */
+export type PluginRef = { source: 'tenantpkg' | 'devlink'; package: string; version?: string }
+
+/** Reads the package from `tenantpkg.<package>.<kind>@<version>:<digest>` or `devlink.<package>.<kind>`. */
+export function pluginRef(type: string): PluginRef | undefined {
+  // Package IDs cannot contain dots; kinds can.
+  const match = /^(tenantpkg|devlink)\.([^.@]+)(?:[^@]*@([^:]+))?/.exec(type)
+  if (!match) return undefined
+  return { source: match[1] as PluginRef['source'], package: match[2]!, version: match[3] }
+}
+
 /** The host lets plugins declare callback triggers only. */
 export function isCallbackTrigger(type?: NodeType) {
   return !!type?.trigger && !!isPlugin(type)

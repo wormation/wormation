@@ -22,9 +22,11 @@ import { Input } from '@/components/ui/input'
 import type { NodeType } from '@/gen/wormation/v1/flow_pb'
 
 import NodeTypeItem from './NodeTypeItem.vue'
+import PaletteNodeList from './PaletteNodeList.vue'
 import PanelResizeHandle from './PanelResizeHandle.vue'
 import { categoryStyle } from './nodeCategories'
 import { type MatchRange, canProvide, groupByCategory, searchNodeTypes } from './nodeSearch'
+import { type PaletteSection, paletteSections } from './pluginGroups'
 import { recentNodeTypes } from './recentNodes'
 import { DRAG_TYPE } from './schema'
 
@@ -42,6 +44,8 @@ const panelWidth = computed(() => Number.isFinite(width.value)
 const panelId = useId()
 // Sections start collapsed; only the ones a user opened are remembered.
 const openSections = useStorage<string[]>('rustmation.palette.openSections', [])
+// Plugin groups that a user opened, as `<category>/<package>`.
+const openPackages = useStorage<string[]>('rustmation.palette.openPackages', [])
 // Kept apart from openSections, which cannot tell a closed section from an untouched one.
 const recentOpen = useStorage('rustmation.palette.recentOpen', true)
 const search = ref('')
@@ -52,8 +56,8 @@ const railOpen = ref<string>()
 
 const query = computed(() => search.value.trim())
 const typeMap = computed(() => new Map(props.types.map((t) => [t.type, t])))
-const groups = computed(() => {
-  const all = groupByCategory(searchNodeTypes(props.types, ''))
+const groups = computed<PaletteSection[]>(() => {
+  const all = paletteSections(groupByCategory(searchNodeTypes(props.types, '')), props.types)
   if (props.hasTrigger) return all
   // Without a trigger the flow cannot run: offer triggers first.
   return [...all.filter((g) => g.category === 'Triggers'), ...all.filter((g) => g.category !== 'Triggers')]
@@ -68,10 +72,18 @@ const visible = computed<Entry[]>(() => {
   if (query.value) return results.value.map((m) => ({ type: m.type, ranges: m.ranges, key: `r:${m.type.type}` }))
   return [
     ...(recentOpen.value ? recent.value.map((type) => ({ type, key: `recent:${type.type}` })) : []),
-    ...groups.value.flatMap((g) => isOpen(g.category) ? g.items.map((m) => ({ type: m.type, key: `${g.category}:${m.type.type}` })) : []),
+    ...groups.value.flatMap((g) => isOpen(g.category) ? g.rows.flatMap((row) => {
+      if (row.kind === 'node') return [row.match]
+      return isPackageOpen(g.category, row.id) ? row.items.map(({ match }) => match) : []
+    }).map(({ type }) => ({ type, key: `${g.category}:${type.type}` })) : []),
   ]
 })
 const indexOf = (key: string) => visible.value.findIndex((e) => e.key === key)
+/** The highlighted node type if the highlight is in this category. */
+function activeIn(category: string) {
+  const entry = visible.value[active.value]
+  return entry?.key === `${category}:${entry?.type.type}` ? entry.type.type : undefined
+}
 
 watch(query, (q) => { active.value = q ? 0 : -1 })
 
@@ -83,11 +95,22 @@ function setOpen(category: string, open: boolean) {
   openSections.value = open
     ? [...openSections.value.filter((c) => c !== category), category]
     : openSections.value.filter((c) => c !== category)
+  // The rows below shift, so the old index would point at another node.
+  active.value = -1
+}
+
+function isPackageOpen(category: string, id: string) {
+  return openPackages.value.includes(`${category}/${id}`)
+}
+
+function setPackageOpen(category: string, id: string, open: boolean) {
+  const others = openPackages.value.filter((key) => key !== `${category}/${id}`)
+  openPackages.value = open ? [...others, `${category}/${id}`] : others
+  active.value = -1
 }
 
 function setRecentOpen(open: boolean) {
   recentOpen.value = open
-  // The rows below shift, so the old index would point at another node.
   active.value = -1
 }
 
@@ -217,17 +240,14 @@ defineExpose({ focusSearch, toggle })
             <h4 class="section-title px-1.5 pb-1">
               {{ group.category }}
             </h4>
-            <button
-              v-for="m in group.items"
-              :key="m.type.type"
-              type="button"
-              class="palette-item"
-              draggable="true"
-              @dragstart="dragStart($event, m.type)"
-              @click="add(m.type.type)"
-            >
-              <NodeTypeItem :type="m.type" />
-            </button>
+            <PaletteNodeList
+              :category="group.category"
+              :rows="group.rows"
+              :is-open="id => isPackageOpen(group.category, id)"
+              @add="add"
+              @drag-node="dragStart"
+              @toggle="(id, open) => setPackageOpen(group.category, id, open)"
+            />
           </PopoverContent>
         </PopoverPortal>
       </PopoverRoot>
@@ -410,39 +430,18 @@ defineExpose({ focusSearch, toggle })
                 <component :is="categoryStyle(group.category).icon" />
               </span>
               <span class="section-label">{{ group.category }}</span>
-              <span class="count">{{ group.items.length }}</span>
+              <span class="count">{{ group.count }}</span>
             </CollapsibleTrigger>
             <CollapsibleContent class="grid grid-cols-1 gap-0.5 pt-1 pl-3">
-              <TooltipRoot
-                v-for="m in group.items"
-                :key="m.type.type"
-              >
-                <TooltipTrigger as-child>
-                  <button
-                    type="button"
-                    class="palette-item"
-                    draggable="true"
-                    :data-active="indexOf(`${group.category}:${m.type.type}`) === active"
-                    @dragstart="dragStart($event, m.type)"
-                    @click="add(m.type.type)"
-                  >
-                    <NodeTypeItem
-                      :type="m.type"
-                      :active="indexOf(`${group.category}:${m.type.type}`) === active"
-                    />
-                  </button>
-                </TooltipTrigger>
-                <TooltipPortal>
-                  <TooltipContent
-                    side="right"
-                    :side-offset="8"
-                    class="node-tooltip"
-                  >
-                    <p>{{ m.type.description || m.type.displayName }}</p>
-                    <code>{{ m.type.type }}</code>
-                  </TooltipContent>
-                </TooltipPortal>
-              </TooltipRoot>
+              <PaletteNodeList
+                :category="group.category"
+                :rows="group.rows"
+                :active="activeIn(group.category)"
+                :is-open="id => isPackageOpen(group.category, id)"
+                @add="add"
+                @drag-node="dragStart"
+                @toggle="(id, open) => setPackageOpen(group.category, id, open)"
+              />
             </CollapsibleContent>
           </CollapsibleRoot>
         </template>
@@ -544,25 +543,6 @@ defineExpose({ focusSearch, toggle })
   font-size: 0.7rem;
   font-variant-numeric: tabular-nums;
 }
-.palette-item {
-  display: block;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: grab;
-}
-.palette-item:hover :deep(.node-type-item) {
-  border-color: var(--border);
-  background: var(--card);
-}
-.palette-item:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
-}
 .hint {
   margin: 0;
   padding: 0.5rem 0.6rem;
@@ -606,6 +586,26 @@ defineExpose({ focusSearch, toggle })
 }
 .rail-category {
   color: var(--cat);
+}
+/* Global: the rows of a category are in PaletteNodeList. */
+:global(.palette-item) {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: grab;
+}
+:global(.palette-item:hover .node-type-item) {
+  border-color: var(--border);
+  background: var(--card);
+}
+:global(.palette-item:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
 }
 :global(.node-tooltip) {
   z-index: 50;

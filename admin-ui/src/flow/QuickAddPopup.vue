@@ -149,6 +149,7 @@ function onKey(event: KeyboardEvent) {
               tabindex="-1"
               :disabled="busy"
               class="rounded-lg text-left"
+              :title="row.type.description || undefined"
               :aria-selected="row.index === active"
               :data-active="row.index === active"
               @pointerenter="active = row.index"

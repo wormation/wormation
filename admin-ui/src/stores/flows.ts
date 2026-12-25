@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 
 import { flowClient } from '@/api/client'
+import { pluginRef } from '@/flow/schema'
 import type { Flow, NodeType } from '@/gen/wormation/v1/flow_pb'
 
 export const useFlowStore = defineStore('flows', () => {
@@ -33,11 +34,9 @@ export const useFlowStore = defineStore('flows', () => {
   const compilingPackages = ref<Set<string>>(new Set())
   function isPluginCompiling(type?: string) {
     if (!type) return false
-    if (type.startsWith('devlink.')) {
-      const pkg = type.slice('devlink.'.length).split('.')[0]
-      return !!pkg && compilingPackages.value.has(pkg)
-    }
-    return type.startsWith('tenantpkg.') && pluginsCompiling.value
+    const plugin = pluginRef(type)
+    if (plugin?.source === 'devlink') return compilingPackages.value.has(plugin.package)
+    return !!plugin && pluginsCompiling.value
   }
   async function loadNodeTypes(force = false) {
     if (force || nodeTypes.value.length === 0) {

@@ -43,15 +43,18 @@ export const useAppearanceStore = defineStore('appearance', () => {
     return {
       ...resolveAppearance(active, defaults.value, prefersDark.value, lightSchemes.value, darkSchemes.value),
       radius: active.radius ?? defaults.value.radius,
+      // A platform preview has no density, so the saved choice stays.
+      nodeDensity: (personalPreview.value ?? preferences.value).nodeDensity ?? 'comfortable',
     }
   })
   const logoSrc = computed(() => (preview.value?.mode ?? resolved.value.mode) === 'dark' ? darkLogoSrc.value : lightLogoSrc.value)
 
-  watch([customSchemes, preview, resolved], ([schemes, draft, { mode, scheme, radius }]) => {
+  watch([customSchemes, preview, resolved], ([schemes, draft, { mode, scheme, radius, nodeDensity }]) => {
     syncCustomSchemesStyleSheet(buildCustomSchemesCss(schemes, draft))
     const root = document.documentElement
     root.classList.toggle('dark', (draft?.mode ?? mode) === 'dark')
     root.dataset.scheme = draft ? 'custom-preview' : scheme.id
+    root.dataset.nodeDensity = nodeDensity
     root.style.setProperty('--radius', radiusRem(radius))
     const color = getComputedStyle(root).getPropertyValue('--theme-color').trim()
     if (color) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color)
@@ -77,7 +80,8 @@ export const useAppearanceStore = defineStore('appearance', () => {
   function setPreferences(next: Preferences) {
     preferences.value = next
     try {
-      if (next.mode === 'system' && !next.lightScheme && !next.darkScheme && next.radius === undefined) {
+      if (next.mode === 'system' && !next.lightScheme && !next.darkScheme && next.radius === undefined
+        && (next.nodeDensity ?? 'comfortable') === 'comfortable') {
         window.localStorage.removeItem(appearanceStorageKey)
       } else {
         window.localStorage.setItem(appearanceStorageKey, JSON.stringify(next))

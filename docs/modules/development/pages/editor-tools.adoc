@@ -65,6 +65,16 @@ Drag the palette's right edge to resize it (double-click the edge to reset the w
 Collapse the palette to a strip of category icons with its toggle button or Ctrl+B / Cmd+B,
 then click a category icon to pick a node from it.
 
+A plugin with two or more nodes in a category appears there as one row with its node count.
+Click *Forgejo*, for example, to list *Issues*, *Wiki* and its other nodes. Hover a node to see
+its full name with the plugin version. Plugin rows start collapsed, and the editor remembers
+which ones you opened, even after a plugin update. A plugin with a single node in the category
+is listed directly.
+
+To see more nodes at once, open *Appearance* in the account menu and set *Node list density* to
+*Compact*. The palette and the quick-add popup then show one line per node, with the description
+as a tooltip. The setting applies to this browser.
+
 Each node type has its own icon, and the icon's color shows its category, both in the
 palette and on the canvas: for example orange for triggers, violet for AI and pink for
 integrations. Nodes for a specific product, such as PostgreSQL, Redis or Gmail, show that

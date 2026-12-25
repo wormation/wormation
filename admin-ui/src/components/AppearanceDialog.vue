@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onScopeDispose, ref, useId, watch, watchEffect } from 'vue'
 
-import { modePreference, type Preferences } from '@/appearance/preferences'
+import { modePreference, nodeDensity, type Preferences } from '@/appearance/preferences'
 import CornerRadiusSelect from '@/components/CornerRadiusSelect.vue'
 import SchemeSelect from '@/components/SchemeSelect.vue'
 import SimpleSelect from '@/components/SimpleSelect.vue'
@@ -13,10 +13,15 @@ const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ closeAutoFocus: [event: Event] }>()
 const appearance = useAppearanceStore()
 const modeId = useId()
+const densityId = useId()
 const modeOptions = [
   { value: 'system', label: 'System' },
   { value: 'light', label: 'Light' },
   { value: 'dark', label: 'Dark' },
+]
+const densityOptions = [
+  { value: 'comfortable', label: 'Comfortable' },
+  { value: 'compact', label: 'Compact' },
 ]
 
 const draft = ref<Preferences>({ mode: 'system' })
@@ -97,6 +102,21 @@ function save() {
           label="Corner radius"
           :platform-default="appearance.defaults.radius"
         />
+        <div class="grid gap-1.5">
+          <label
+            :for="densityId"
+            class="text-sm font-medium"
+          >Node list density</label>
+          <SimpleSelect
+            :id="densityId"
+            :model-value="draft.nodeDensity ?? 'comfortable'"
+            :options="densityOptions"
+            @update:model-value="draft.nodeDensity = nodeDensity($event)"
+          />
+          <p class="text-xs text-muted-foreground">
+            Compact shows more nodes at once in the flow editor and moves descriptions to tooltips.
+          </p>
+        </div>
         <p
           class="text-sm text-muted-foreground"
           role="status"

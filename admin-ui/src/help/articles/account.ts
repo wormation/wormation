@@ -18,7 +18,8 @@ export default {
       title: 'Change your theme or sign out',
       paragraphs: [
         'Choose Appearance in the account menu. Set Mode to Light, Dark or System. Selecting a light or dark scheme previews it in this tab without changing your chosen mode.',
-        'Choose Corner radius to preview square or rounded corners. Choose Platform default for any setting you want to follow the installation. Reset to defaults selects System mode and follows the installation for both schemes and corners.',
+        'Choose Corner radius to preview square or rounded corners. Choose Platform default for any setting you want to follow the installation. Reset to defaults selects System mode and follows the installation for both schemes and corners. It also sets Node list density to Comfortable.',
+        'Set Node list density to Compact to see more nodes at once in the flow editor. The node palette and quick-add popup then use one line per node. Point to a node to read its description.',
         'Select Save changes to keep your choices in this browser. Cancel or close the dialog to discard the preview. Choose Log out from the account menu to end the current session.',
       ],
     },
