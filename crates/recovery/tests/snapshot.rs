@@ -435,6 +435,23 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         .unwrap();
     let customer = linked_table(&pool, "Customer", None).await;
     let order = linked_table(&pool, "Order", Some(customer)).await;
+    for (version, chart) in [(1, "table"), (2, "stat")] {
+        let definition = serde_json::json!({
+            "version": version,
+            "panels": [{
+                "id": Uuid::new_v4(), "title": "Orders",
+                "source": {"kind":"internal_table", "table_id":order.0},
+                "chart": {"kind":chart}, "query":{"measures":[{"op":"count_rows"}]}
+            }]
+        });
+        sqlx::query("INSERT INTO dashboards(tenant_id,name,definition) VALUES ($1,$2,$3)")
+            .bind(TENANT)
+            .bind(chart)
+            .bind(definition)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
     let mut orders = Vec::new();
     for region in ["Europe", "Americas", "Unfiled"] {
         use wormation_db::internal_tables::{move_table, save_folder};
@@ -583,6 +600,26 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         .unwrap();
     tx.commit().await.unwrap();
     assert_ne!(TENANT, restored);
+    let dashboards = wormation_db::dashboards::list(&pool, restored, None)
+        .await
+        .unwrap();
+    assert_eq!(dashboards.len(), 2);
+    for summary in dashboards {
+        let dashboard = wormation_db::dashboards::get(&pool, restored, summary.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let definition = serde_json::to_value(&dashboard.definition.0).unwrap();
+        assert_eq!(
+            definition["version"],
+            if summary.name == "stat" { 2 } else { 1 }
+        );
+        assert_eq!(definition["panels"][0]["chart"]["kind"], summary.name);
+        assert_eq!(
+            definition["panels"][0]["source"]["table_id"],
+            order.0.to_string()
+        );
+    }
     let mut read = pool.begin().await.unwrap();
     let schema = wormation_db::internal_tables::row_schema(&mut read, restored, order.0, false)
         .await

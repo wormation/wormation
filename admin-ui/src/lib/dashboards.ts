@@ -49,7 +49,10 @@ export type PanelSource =
 
 export type ChartConfig =
   | { kind: 'bar'; horizontal: boolean; mode: BarMode }
-  | { kind: 'line'; show_points: boolean; connect_gaps: boolean }
+  | { kind: 'line' | 'area'; show_points: boolean; connect_gaps: boolean }
+  | { kind: 'stat' }
+  | { kind: 'gauge'; min: number; max: number }
+  | { kind: 'tree' | 'treemap' | 'funnel' | 'parallel' | 'radar' }
   | { kind: 'pie'; donut: boolean }
   | { kind: 'table'; page_size: number }
 
@@ -235,6 +238,7 @@ export interface OptionMeta {
 }
 
 export interface QueryResult {
+  bucket_bounds?: { start: string; end: string }[]
   columns: ResultColumn[]
   rows: unknown[][]
   series?: SeriesMeta[]
@@ -375,6 +379,37 @@ export function newPanel(tableId = ''): Panel {
   }
 }
 
+export function statValue(panel: Panel, result: QueryResult): string {
+  const raw = result.rows[0]?.[0]
+  if (raw == null) return 'No data'
+  const { decimals, unit } = panel.display
+  let value = String(raw)
+  // Round the decimal string for display without passing through binary floats.
+  if (decimals != null && Number.isInteger(decimals) && decimals >= 0 && decimals <= 10 && /^-?\d+(\.\d+)?$/.test(value)) {
+    const [whole, fraction = ''] = value.replace(/^-/, '').split('.')
+    const scaled = BigInt(whole + fraction.padEnd(decimals, '0').slice(0, decimals))
+      + (Number(fraction[decimals]) >= 5 ? 1n : 0n)
+    const digits = scaled.toString().padStart(decimals + 1, '0')
+    value = (value.startsWith('-') && scaled !== 0n ? '-' : '')
+      + (decimals ? `${digits.slice(0, -decimals)}.${digits.slice(-decimals)}` : digits)
+  }
+  return formatExactValue(value, result.columns[0], unit, undefined, result)
+}
+
+export function selectableBuckets(result: QueryResult) {
+  const bounds = result.bucket_bounds
+  if (!Array.isArray(bounds) || !bounds.length || bounds.length !== result.rows.length
+    || result.not_filtered_by_time || !result.resolved_range
+    || bounds[0]?.start !== result.resolved_range.start
+    || bounds.at(-1)?.end !== result.resolved_range.end) return []
+  for (const [i, b] of bounds.entries()) {
+    if (!b || typeof b.start !== 'string' || typeof b.end !== 'string'
+      || !(Date.parse(b.start) < Date.parse(b.end))
+      || (i > 0 && b.start !== bounds[i - 1]?.end)) return []
+  }
+  return bounds
+}
+
 export function formatExactValue(
   raw: unknown,
   col?: ResultColumn,
@@ -383,6 +418,7 @@ export function formatExactValue(
   result?: QueryResult,
 ): string {
   if (raw === null || raw === undefined) return '—'
+  if (typeof raw === 'object') return JSON.stringify(raw)
   if (col?.source_column && result?.link_labels?.[col.source_column]) {
     const label = result.link_labels[col.source_column]?.[String(raw)]
     if (label) return label
@@ -551,7 +587,7 @@ export function isAdditiveSumResult(panel: Panel, result: QueryResult): string |
 function escapeCsvCell(value: unknown): string {
   let text = value === null || value === undefined ? '' : String(value)
   // Neutralize spreadsheet formula prefixes on exported text cells.
-  if (/^[=+\-@\t\r]/.test(text) && !/^-?\d+(\.\d+)?$/.test(text)) {
+  if (/^(?:\s*[=+\-@]|[\t\r\n])/.test(text) && !/^-?\d+(\.\d+)?$/.test(text)) {
     text = `'${text}`
   }
   if (/[",\n\r]/.test(text)) return `"${text.replaceAll('"', '""')}"`
@@ -562,35 +598,68 @@ export function buildCsv(panel: Panel, result: QueryResult): string {
   const header = result.columns.map((c) => escapeCsvCell(c.label)).join(',')
   const lines = result.rows.map((row) =>
     result.columns
-      .map((col, idx) => escapeCsvCell(formatExactValue(row[idx], col, panel.display.unit, panel.display.decimals, result)))
+      .map((col, idx) => {
+        const value = row[idx]
+        if (value == null) return ''
+        if (typeof value === 'object') return escapeCsvCell(JSON.stringify(value))
+        return escapeCsvCell(formatExactValue(value, col, panel.display.unit, panel.display.decimals, result))
+      })
       .join(','),
   )
   return [header, ...lines].join('\r\n')
 }
 
-export function downloadCsv(panel: Panel, result: QueryResult) {
-  const csv = buildCsv(panel, result)
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+export function buildJson(result: QueryResult, page: number): string {
+  const range = result.resolved_range
+  return JSON.stringify({
+    columns: result.columns.map(({ key, label, kind }) => ({ key, label, kind })),
+    rows: result.rows,
+    time_zone: result.time_zone,
+    resolved_range: range ? { start: range.start, end: range.end } : null,
+    page,
+    has_more: result.has_more,
+    truncated: result.truncated,
+    bucket_bounds: result.bucket_bounds?.map(({ start, end }) => ({ start, end })),
+  }, null, 2)
+}
+
+export function downloadData(panel: Panel, result: QueryResult, page: number, format: 'json' | 'csv') {
+  const blob = format === 'json'
+    ? new Blob([buildJson(result, page)], { type: 'application/json;charset=utf-8' })
+    : new Blob([buildCsv(panel, result)], { type: 'text/csv;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   const safeName = (panel.title || 'dashboard-data').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
   link.href = url
-  link.download = `${safeName || 'dashboard-data'}.csv`
+  link.download = `${safeName || 'dashboard-data'}.${format}`
   document.body.appendChild(link)
   link.click()
   link.remove()
   URL.revokeObjectURL(url)
 }
 
-export function panelStarter(kind: 'bar' | 'line' | 'pie' | 'table'): Panel {
+export function panelStarter(kind: ChartConfig['kind']): Panel {
   const base = newPanel()
   if (kind === 'bar') {
     base.title = 'Breakdown by category'
     base.chart = { kind: 'bar', horizontal: false, mode: 'grouped' }
-  } else if (kind === 'line') {
+  } else if (kind === 'stat' || kind === 'gauge') {
+    base.title = kind === 'stat' ? 'Single value' : 'Gauge'
+    base.width = kind === 'stat' ? 3 : 4
+    base.height = 'small'
+    base.chart = kind === 'stat' ? { kind } : { kind, min: 0, max: 100 }
+  } else if (kind === 'tree' || kind === 'treemap' || kind === 'funnel' || kind === 'parallel' || kind === 'radar') {
+    base.title = kind.charAt(0).toUpperCase() + kind.slice(1)
+    base.chart = { kind }
+    base.query.dimensions = [{ column: '', kind: 'category' }]
+    if (kind === 'parallel' || kind === 'radar') {
+      base.query.measures.push({ op: 'sum', column: '' })
+      if (kind === 'radar') base.query.measures.push({ op: 'avg', column: '' })
+    }
+  } else if (kind === 'line' || kind === 'area') {
     base.title = 'Trend over time'
     base.width = 12
-    base.chart = { kind: 'line', show_points: true, connect_gaps: false }
+    base.chart = { kind, show_points: true, connect_gaps: false }
     base.query.dimensions = [{ column: '', kind: 'time_bucket' }]
   } else if (kind === 'pie') {
     base.title = 'Share by category'

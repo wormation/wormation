@@ -1,8 +1,50 @@
 = Dashboards
 
 Build dashboards from Internal Tables and connected databases without writing SQL.
-Panels display **Bar**, **Line**, **Pie**, or **Table** visualizations and share a
-single half-open `[start, end)` time filter in the dashboard URL.
+All twelve panel types can share a half-open `[start, end)` time filter in the dashboard URL.
+Use Bar, Line, Area or Pie to explore a distribution or trend, and Table for rows or grouped summaries.
+
+== Choose a chart
+
+[cols="1,2,3",options="header"]
+|===
+|Panel |Fields |Example
+|Single value (`stat`) |One measure |Total sales across all matching orders.
+|Gauge (`gauge`) |One measure and a scale |Show a percentage with `min: 0` and `max: 100` (the defaults). Only the needle stops at the limits.
+|Funnel (`funnel`) |One category and a nonnegative measure |Rank stages by the number of orders in each stage, largest first.
+|Tree (`tree`) |One to three category levels and one measure |Group by country, region and city. Each leaf shows the result for that path.
+|Treemap (`treemap`) |One to three category levels and one nonnegative measure |Compare sales by region and store using nested rectangles. Zero has no area.
+|Parallel (`parallel`) |One category and two to five measures |Trace each store across axes for order count, revenue and average order value.
+|Radar (`radar`) |One category and three to five measures |Compare stores as polygons on separately scaled axes.
+|===
+
+Use numeric measures with values for each group on Parallel and Radar.
+Radar shows up to ten groups. Funnel, Tree, Treemap and Parallel show up to fifty.
+The first measure determines which groups are included, largest first. Ties use category order.
+The panel reports truncation. View data and downloads keep one row per returned group, with a column for each level and measure.
+When a chart cannot plot a value, you can still inspect the returned rows.
+
+== Inspect and export an interval
+
+. Add a *Single value* panel with *Count rows* and a time column.
+It counts all matching rows, including those beyond a table's current page.
+An empty count is zero. A null result such as an average over no rows displays *No data*.
+. Add an *Area* chart with the same time column and hourly buckets.
+Area fills each series to zero. Switch between Line and Area to keep the same measures, split and gap settings.
+. In view mode, choose *Select time range* on a Line, Area or time-based Bar chart.
+Drag over the spike or select the first and last buckets using the keyboard.
+Check the offsets for repeated local hours and choose *Apply to dashboard*.
+Selecting 10:00 and 11:00 includes orders up to, but excluding, 12:00.
+Time-filtered tables return to their first page. Unfiltered panels keep their values.
+. The custom date fields show UTC. Share the URL, use Back and Forward to revisit a selection or choose *Reset range* for the saved default.
+Auto-refresh keeps custom bounds fixed. Moving a chart's slider changes only that chart's viewport.
+. Open *View data* or expand a table. Sort the rows, check the row count and any truncation notice, then choose *JSON* or *CSV*.
+*Export current page* downloads only the loaded page. Charts export their computed rows, including any *Other* category.
+
+JSON stores ordered `columns` and `rows`, preserving nulls and exact numeric strings.
+It includes the resolved range, time zone, zero-based page, `has_more`, `truncated` and available UTC `bucket_bounds`.
+CSV includes headers and formatted units. Nulls become empty cells, structured values become JSON text and formula-like text receives a protective apostrophe.
+Both downloads stay in the browser and use the current authorized result.
 
 == Sources
 
@@ -32,7 +74,7 @@ Dashboards are read-only and never accept raw SQL. All identifiers are validated
 | Concurrent requests per open dashboard | 4
 |===
 
-When additive measures (`count_rows`, `sum`) exceed the category or series limit, remaining items are combined into **Other**. Non-additive measures report `Showing N of M`. Pie charts reject negative values with an explanation instead of rendering a misleading chart.
+Internal Table Bar, Pie and split series can combine smaller items into **Other** for additive measures (`count_rows`, `sum`). Non-additive measures report `Showing N of M`. Pie charts explain when negative values prevent plotting.
 
 Exact `bigint`, `decimal`, `money`, and `duration` values are returned as strings so labels, tooltips, and **View data** never lose precision.
 
@@ -61,3 +103,28 @@ The Management MCP server exposes:
 * `save_dashboard`, `delete_dashboard`, `preview_dashboard_panel` (`dashboards:write`)
 
 Existing OAuth connections do not automatically receive new tools.
+
+For example, pass these arguments to `query_dashboard_panel`, substituting the saved IDs:
+
+[source,json]
+----
+{
+  "dashboard_id": "11111111-1111-4111-8111-111111111111",
+  "panel_id": "22222222-2222-4222-8222-222222222222",
+  "range": {"kind":"custom","start":"2026-06-01T10:00:00Z","end":"2026-06-01T12:00:00Z"},
+  "page": 0
+}
+----
+
+For a pending result, pass `query_id` to `get_dashboard_query_result`.
+Polling a database preview also requires `dashboards:write` and `credentials:read`, in addition to `dashboards:read` and `runs:read`.
+Use the first selected `bucket_bounds` start and the last selected end for the next query.
+Export the returned columns and rows locally. Use `preview_dashboard_panel` to check a `stat` or `area` panel before saving.
+
+== Upgrade and rollback
+
+Upgrade all workers and servers before enabling new dashboard writes through the Admin UI or MCP.
+Existing definitions stay at version 1 until the first save with `stat`, `area`, `gauge`, `funnel`, `tree`, `treemap`, `parallel` or `radar`.
+Use version 2 for those kinds in `save_dashboard` and preserve that version on later saves.
+Older results without bucket boundaries remain readable; refresh to enable selection.
+Before rolling back to older binaries, restore compatible version 1 definitions from a pre-upgrade backup.

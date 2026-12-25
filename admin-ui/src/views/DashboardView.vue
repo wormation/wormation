@@ -3,16 +3,13 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  BarChart3,
   Clock,
   Copy,
   GripVertical,
   HelpCircle,
-  LineChart,
   Loader2,
   Maximize2,
   Pencil,
-  PieChart,
   Plus,
   RefreshCw,
   Save,
@@ -25,6 +22,7 @@ import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 
 import { dashboardClient, errorMessage } from '@/api/client'
+import { chartTypes } from '@/components/dashboards/chartTypes'
 import DashboardChart from '@/components/dashboards/DashboardChart.vue'
 import DashboardPanelEditor from '@/components/dashboards/DashboardPanelEditor.vue'
 import DashboardTable from '@/components/dashboards/DashboardTable.vue'
@@ -67,13 +65,6 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 
-const STARTERS = [
-  { kind: 'bar', title: 'Bar chart', description: 'Compare categories or time buckets', icon: BarChart3 },
-  { kind: 'line', title: 'Time series', description: 'Track metrics across time', icon: LineChart },
-  { kind: 'pie', title: 'Pie / donut', description: 'Show share of a single total', icon: PieChart },
-  { kind: 'table', title: 'Data table', description: 'Display rows or grouped summaries', icon: Table2 },
-] as const
-
 const loading = ref(true)
 const name = ref('')
 const description = ref('')
@@ -93,6 +84,19 @@ const lastRefreshed = ref<Date>()
 const activeRange = ref<TimeRange>({ kind: 'last_7d' })
 const customStart = ref('')
 const customEnd = ref('')
+// Native date pickers have millisecond precision. Keep the original URL strings
+// until a user edits that endpoint, including sub-millisecond bucket boundaries.
+function pickerValue(instant: string) {
+  const date = new Date(instant)
+  return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, -1) : ''
+}
+
+function updateEndpoint(endpoint: 'start' | 'end', value: string | number) {
+  const date = new Date(`${value}Z`)
+  const iso = Number.isFinite(date.getTime()) ? date.toISOString() : ''
+  if (endpoint === 'start') customStart.value = iso
+  else customEnd.value = iso
+}
 const refreshSeconds = ref<number>(0)
 
 interface PanelState {
@@ -103,11 +107,13 @@ interface PanelState {
   page: number
 }
 const panelStates = reactive<Record<string, PanelState>>({})
+const pendingEdits = new Set<string>()
 
 const editorOpen = ref(false)
 const editingPanel = ref<Panel>()
 const viewDataPanel = ref<Panel>()
-const viewDataResult = ref<QueryResult>()
+const viewDataState = computed(() => viewDataPanel.value && panelStates[viewDataPanel.value.id])
+const viewDataResult = computed(() => viewDataState.value?.result)
 const expandedPanel = ref<Panel>()
 const draggingId = ref<string>()
 const gridRef = ref<HTMLElement>()
@@ -135,6 +141,21 @@ const timeZoneOptions = [
 
 let autoTimer: ReturnType<typeof setInterval> | undefined
 const MAX_IN_FLIGHT = 4
+const requests = new Map<string, AbortController>()
+const waiting: (() => void)[] = []
+let available = MAX_IN_FLIGHT
+let loadId = 0
+const loadError = ref('')
+
+function clearPanels() {
+  pendingEdits.clear()
+  editorOpen.value = false
+  editingPanel.value = undefined
+  for (const controller of requests.values()) controller.abort()
+  requests.clear()
+  for (const id of Object.keys(panelStates)) delete panelStates[id]
+  viewDataPanel.value = expandedPanel.value = undefined
+}
 
 function snapshot() {
   savedSnapshot.value = JSON.stringify({
@@ -145,49 +166,67 @@ function snapshot() {
 }
 
 async function loadDashboard() {
+  const id = ++loadId
+  clearPanels()
+  loadError.value = ''
   loading.value = true
   try {
     const res = await dashboardClient.getDashboard({ id: props.id })
+    if (id !== loadId) return
     const d = res.dashboard
     if (!d) throw new Error('Dashboard not found')
     name.value = d.name
     description.value = d.description
     revision.value = d.revision
-    definition.value = JSON.parse(d.definitionJson) as DashboardDefinition
+    const parsed = JSON.parse(d.definitionJson) as DashboardDefinition
+    if (![1, 2].includes(parsed.version) || parsed.panels.some((p) => !chartTypes.some((s) => s.kind === p.chart.kind))) {
+      throw new Error('Unsupported dashboard version or panel type. Update the Admin UI to open this dashboard.')
+    }
+    definition.value = parsed
     snapshot()
     activeRange.value = rangeFromQuery(route.query, definition.value.default_range)
     const refQuery = Number(route.query.refresh ?? 0)
-    if (REFRESH_OPTIONS.some((o) => o.value === refQuery)) refreshSeconds.value = refQuery
-    if (activeRange.value.kind === 'custom') {
-      customStart.value = activeRange.value.start.slice(0, 16)
-      customEnd.value = activeRange.value.end.slice(0, 16)
-    }
-    if (route.query.edit === '1' && auth.editor) editMode.value = true
-    await refreshAll(false)
+    refreshSeconds.value = REFRESH_OPTIONS.some((o) => o.value === refQuery) ? refQuery : 0
+    restartAutoRefresh()
+    editMode.value = route.query.edit === '1' && auth.editor
+    void refreshAll()
   } catch (err) {
-    toast.error(errorMessage(err))
+    if (id === loadId) loadError.value = errorMessage(err)
   } finally {
-    loading.value = false
+    if (id === loadId) loading.value = false
   }
 }
 
-function syncUrl() {
+function syncUrl(push = false) {
   const query = {
     ...route.query,
     ...rangeToQuery(activeRange.value),
     refresh: refreshSeconds.value > 0 ? String(refreshSeconds.value) : undefined,
     edit: editMode.value ? '1' : undefined,
   }
-  void router.replace({ query })
+  if (push) void router.push({ query })
+  else void router.replace({ query })
 }
 
-async function runPanel(panel: Panel, bypassCache: boolean) {
-  const state = panelStates[panel.id] ?? (panelStates[panel.id] = { loading: false, page: 0 })
-  if (state.loading) return
+async function runPanel(panel: Panel, bypassCache: boolean, replace = false) {
+  if (pendingEdits.has(panel.id)) return
+  const previous = requests.get(panel.id)
+  if (previous && !replace) return
+  previous?.abort()
+  const controller = new AbortController()
+  const { signal } = controller
+  requests.set(panel.id, controller)
+  panelStates[panel.id] ??= { loading: false, page: 0 }
+  const state = panelStates[panel.id]
+  if (!state) return
   state.loading = true
   state.errorKind = undefined
   state.errorMessage = undefined
+  // Share slots across manual refresh, polling, page changes and range navigation.
+  if (available) available--
+  else await new Promise<void>((resolve) => waiting.push(resolve))
   try {
+    if (signal.aborted) return
     const res = await dashboardClient.queryPanel({
       dashboardId: props.id,
       panelId: panel.id,
@@ -195,7 +234,8 @@ async function runPanel(panel: Panel, bypassCache: boolean) {
       rangeJson: JSON.stringify(activeRange.value),
       page: state.page,
       bypassCache,
-    })
+    }, { signal })
+    if (signal.aborted) return
     const outcome = res.outcome
     if (!outcome) {
       state.errorKind = 'unavailable'
@@ -205,25 +245,33 @@ async function runPanel(panel: Panel, bypassCache: boolean) {
     if (outcome.status === PanelQueryStatus.READY) {
       state.result = JSON.parse(outcome.resultJson) as QueryResult
     } else if (outcome.status === PanelQueryStatus.PENDING && outcome.queryId) {
-      await pollPanel(panel.id, outcome.queryId)
+      await pollPanel(state, outcome.queryId, signal)
     } else {
       state.errorKind = outcome.errorKind
       state.errorMessage = outcome.errorMessage || 'Panel query failed.'
     }
   } catch (err) {
+    if (signal.aborted) return
     state.errorKind = 'unavailable'
     state.errorMessage = errorMessage(err)
   } finally {
-    state.loading = false
+    if (!signal.aborted) {
+      requests.delete(panel.id)
+      if (state.errorMessage) state.result = undefined
+      state.loading = false
+    }
+    const next = waiting.shift()
+    if (next) next()
+    else available++
   }
 }
 
-async function pollPanel(panelId: string, queryId: string) {
-  const state = panelStates[panelId]
-  if (!state) return
+async function pollPanel(state: PanelState, queryId: string, signal: AbortSignal) {
   for (let i = 0; i < 40; i++) {
     await new Promise((r) => setTimeout(r, 500))
-    const res = await dashboardClient.getDashboardQueryResult({ queryId })
+    if (signal.aborted) return
+    const res = await dashboardClient.getDashboardQueryResult({ queryId }, { signal })
+    if (signal.aborted) return
     const outcome = res.outcome
     if (outcome?.status === PanelQueryStatus.READY) {
       state.result = JSON.parse(outcome.resultJson) as QueryResult
@@ -239,43 +287,64 @@ async function pollPanel(panelId: string, queryId: string) {
   state.errorMessage = 'Query took too long; please retry.'
 }
 
-async function refreshAll(bypassCache: boolean) {
-  const queue = [...definition.value.panels]
-  const workers = Array.from({ length: Math.min(MAX_IN_FLIGHT, queue.length) }, async () => {
-    while (queue.length) {
-      const next = queue.shift()
-      if (next) await runPanel(next, bypassCache)
-    }
-  })
-  await Promise.all(workers)
-  lastRefreshed.value = new Date()
+async function refreshAll(reason: 'load' | 'manual' | 'range' | 'saved' = 'load') {
+  if (reason === 'saved') pendingEdits.clear()
+  const replace = reason === 'range' || reason === 'saved'
+  const panels = definition.value.panels.filter((panel) => reason !== 'range' || panel.query.time_column)
+  await Promise.all(panels.map((panel) => {
+    const state = panelStates[panel.id]
+    if (state && replace) state.page = 0
+    return runPanel(panel, reason === 'manual', replace)
+  }))
+  if (!anyLoading.value) lastRefreshed.value = new Date()
 }
+
+watch(activeRange, (range) => {
+  if (range.kind === 'custom') {
+    customStart.value = range.start
+    customEnd.value = range.end
+  }
+})
+
+function setRange(range: TimeRange, navigate = true) {
+  const current = activeRange.value
+  if (current.kind === range.kind && (current.kind !== 'custom'
+    || (range.kind === 'custom' && current.start === range.start && current.end === range.end))) return
+  activeRange.value = range
+  if (navigate) syncUrl(true)
+  void refreshAll('range')
+}
+
+watch(() => route.query, (query) => {
+  if (loading.value || loadError.value || route.params.id !== props.id) return
+  const seconds = Number(query.refresh ?? 0)
+  if (seconds !== refreshSeconds.value && REFRESH_OPTIONS.some((o) => o.value === seconds)) {
+    refreshSeconds.value = seconds
+    restartAutoRefresh()
+  }
+  setRange(rangeFromQuery(query, definition.value.default_range), false)
+})
 
 function setPreset(preset: string | undefined) {
   if (!preset) return
   if (preset === 'custom') {
     const now = new Date()
     const weekAgo = new Date(now.getTime() - 7 * 86_400_000)
-    customStart.value = weekAgo.toISOString().slice(0, 16)
-    customEnd.value = now.toISOString().slice(0, 16)
-    activeRange.value = { kind: 'custom', start: weekAgo.toISOString(), end: now.toISOString() }
+    setRange({ kind: 'custom', start: weekAgo.toISOString(), end: now.toISOString() })
   } else {
-    activeRange.value = { kind: preset as Exclude<TimeRange['kind'], 'custom'> }
+    const choice = TIME_RANGE_PRESETS.find((p) => p.value === preset)
+    if (choice) setRange({ kind: choice.value })
   }
-  syncUrl()
-  void refreshAll(false)
 }
 
 function applyCustomRange() {
   const start = new Date(customStart.value)
   const end = new Date(customEnd.value)
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start >= end) {
+  if (!(start < end)) {
     toast.error('Start must be before end.')
     return
   }
-  activeRange.value = { kind: 'custom', start: start.toISOString(), end: end.toISOString() }
-  syncUrl()
-  void refreshAll(false)
+  setRange({ kind: 'custom', start: customStart.value, end: customEnd.value })
 }
 
 function setRefresh(seconds: string | undefined) {
@@ -291,8 +360,8 @@ function restartAutoRefresh() {
   }
   if (refreshSeconds.value > 0) {
     autoTimer = setInterval(() => {
-      if (document.hidden) return
-      void refreshAll(false)
+      if (document.hidden || loading.value || loadError.value) return
+      void refreshAll()
     }, refreshSeconds.value * 1000)
   }
 }
@@ -302,7 +371,7 @@ function addPanel() {
   editorOpen.value = true
 }
 
-function startWith(kind: 'bar' | 'line' | 'pie' | 'table') {
+function startWith(kind: Panel['chart']['kind']) {
   editMode.value = true
   editingPanel.value = panelStarter(kind)
   editorOpen.value = true
@@ -314,6 +383,11 @@ function openEditPanel(panel: Panel) {
 }
 
 function onPanelSaved(updated: Panel) {
+  // A saved query's result can have a different shape from the edited panel.
+  pendingEdits.add(updated.id)
+  requests.get(updated.id)?.abort()
+  requests.delete(updated.id)
+  delete panelStates[updated.id]
   const idx = definition.value.panels.findIndex((p) => p.id === updated.id)
   if (idx >= 0) {
     definition.value.panels[idx] = updated
@@ -326,12 +400,16 @@ function onPanelSaved(updated: Panel) {
 function duplicatePanel(panel: Panel) {
   const copy = clonePanel(panel)
   copy.id = crypto.randomUUID()
+  pendingEdits.add(copy.id)
   copy.title = `${panel.title} (copy)`
   const idx = definition.value.panels.findIndex((p) => p.id === panel.id)
   definition.value.panels.splice(idx + 1, 0, copy)
 }
 
 function removePanel(id: string) {
+  requests.get(id)?.abort()
+  requests.delete(id)
+  delete panelStates[id]
   definition.value.panels = definition.value.panels.filter((p) => p.id !== id)
 }
 
@@ -405,23 +483,31 @@ function stopResize() {
   window.removeEventListener('pointerup', stopResize)
 }
 
+function definitionForSave() {
+  const def = definition.value
+  const needsV2 = def.panels.some((p) => !['bar', 'line', 'pie', 'table'].includes(p.chart.kind))
+  return { ...def, version: needsV2 ? 2 : def.version }
+}
+
 async function saveDashboard() {
   saving.value = true
   try {
+    const saved = definitionForSave()
     const res = await dashboardClient.saveDashboard({
       id: props.id,
       expectedRevision: revision.value,
       name: name.value,
       description: description.value,
-      definitionJson: JSON.stringify(definition.value),
+      definitionJson: JSON.stringify(saved),
     })
     if (res.dashboard) {
       revision.value = res.dashboard.revision
+      definition.value.version = saved.version
       snapshot()
       editMode.value = false
       syncUrl()
       toast.success('Dashboard saved')
-      await refreshAll(false)
+      await refreshAll('saved')
     }
   } catch (err) {
     const message = errorMessage(err)
@@ -441,7 +527,7 @@ async function saveAsCopy() {
     const res = await dashboardClient.saveDashboard({
       name: `${name.value} (copy)`,
       description: description.value,
-      definitionJson: JSON.stringify(definition.value),
+      definitionJson: JSON.stringify(definitionForSave()),
     })
     conflictOpen.value = false
     if (res.dashboard) {
@@ -468,20 +554,20 @@ function cancelEdit() {
   }
   editMode.value = false
   syncUrl()
+  void refreshAll('saved')
 }
 
 function openViewData(panel: Panel) {
   const state = panelStates[panel.id]
   if (!state?.result) return
   viewDataPanel.value = panel
-  viewDataResult.value = state.result
 }
 
 function changeTablePage(panel: Panel, page: number) {
   const state = panelStates[panel.id]
   if (!state) return
   state.page = page
-  void runPanel(panel, false)
+  void runPanel(panel, false, true)
 }
 
 function handleBeforeUnload(e: BeforeUnloadEvent) {
@@ -499,7 +585,6 @@ onBeforeRouteLeave(() => {
 onMounted(() => {
   window.addEventListener('beforeunload', handleBeforeUnload)
   void loadDashboard()
-  restartAutoRefresh()
 })
 
 watch(() => props.id, () => {
@@ -507,6 +592,8 @@ watch(() => props.id, () => {
 })
 
 onBeforeUnmount(() => {
+  loadId++
+  clearPanels()
   window.removeEventListener('beforeunload', handleBeforeUnload)
   stopResize()
   if (autoTimer) clearInterval(autoTimer)
@@ -515,7 +602,10 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="flex flex-col gap-4 p-4 md:p-6">
-    <header class="flex flex-col gap-3 border-b pb-3">
+    <header
+      v-if="!loadError"
+      class="flex flex-col gap-3 border-b pb-3"
+    >
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="min-w-0">
           <div class="flex items-center gap-2">
@@ -552,21 +642,30 @@ onBeforeUnmount(() => {
         <div class="flex flex-wrap items-center gap-2">
           <SimpleSelect
             :model-value="activeRange.kind"
-            class="w-40"
+            class="w-40!"
             :options="[...TIME_RANGE_PRESETS, { value: 'custom', label: 'Custom range' }]"
             aria-label="Time range"
             @update:model-value="setPreset"
           />
           <template v-if="activeRange.kind === 'custom'">
+            <span class="text-xs text-muted-foreground">UTC</span>
             <Input
-              v-model="customStart"
               type="datetime-local"
-              class="h-8 w-44 text-xs"
+              step="0.001"
+              :model-value="pickerValue(customStart)"
+              :title="customStart"
+              aria-label="Range start (UTC)"
+              class="h-8 w-64 text-xs"
+              @update:model-value="updateEndpoint('start', $event)"
             />
             <Input
-              v-model="customEnd"
               type="datetime-local"
-              class="h-8 w-44 text-xs"
+              step="0.001"
+              :model-value="pickerValue(customEnd)"
+              :title="customEnd"
+              aria-label="Range end (UTC)"
+              class="h-8 w-64 text-xs"
+              @update:model-value="updateEndpoint('end', $event)"
             />
             <Button
               size="sm"
@@ -576,9 +675,16 @@ onBeforeUnmount(() => {
               Apply
             </Button>
           </template>
+          <Button
+            size="sm"
+            variant="ghost"
+            @click="setRange(definition.default_range)"
+          >
+            Reset range
+          </Button>
           <SimpleSelect
             :model-value="String(refreshSeconds)"
-            class="w-24"
+            class="w-24!"
             :options="REFRESH_OPTIONS.map((o) => ({ value: String(o.value), label: o.label }))"
             aria-label="Auto-refresh"
             @update:model-value="setRefresh"
@@ -587,7 +693,7 @@ onBeforeUnmount(() => {
             size="sm"
             variant="outline"
             class="gap-1.5"
-            @click="refreshAll(true)"
+            @click="refreshAll('manual')"
           >
             <RefreshCw
               class="size-3.5"
@@ -658,6 +764,12 @@ onBeforeUnmount(() => {
       <Loader2 class="size-4 animate-spin" /> Loading dashboard…
     </div>
 
+    <p
+      v-else-if="loadError"
+      role="alert"
+    >
+      {{ loadError }}
+    </p>
     <div
       v-else-if="!definition.panels.length"
       class="rounded-xl border border-dashed bg-muted/15 px-6 py-12 text-center"
@@ -670,10 +782,10 @@ onBeforeUnmount(() => {
       </p>
       <div
         v-if="auth.editor"
-        class="mx-auto mt-6 grid max-w-2xl grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+        class="mx-auto mt-6 grid max-w-4xl grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
       >
         <button
-          v-for="starter in STARTERS"
+          v-for="starter in chartTypes"
           :key="starter.kind"
           type="button"
           class="flex flex-col items-center gap-2 rounded-lg border bg-card p-4 text-center transition-colors hover:border-primary hover:bg-primary/5"
@@ -683,7 +795,7 @@ onBeforeUnmount(() => {
             :is="starter.icon"
             class="size-6 text-primary-text"
           />
-          <span class="text-sm font-medium">{{ starter.title }}</span>
+          <span class="text-sm font-medium">{{ 'title' in starter ? starter.title : starter.label }}</span>
           <span class="text-xs text-muted-foreground">{{ starter.description }}</span>
         </button>
       </div>
@@ -739,7 +851,7 @@ onBeforeUnmount(() => {
                 v-if="panelStates[panel.id]?.loading && panelStates[panel.id]?.result"
                 class="inline-flex items-center gap-1 text-[10px] text-muted-foreground"
               >
-                <Loader2 class="size-3 animate-spin" />
+                <Loader2 class="size-3 animate-spin" /> Updating
               </span>
               <template v-if="editMode">
                 <Button
@@ -865,7 +977,13 @@ onBeforeUnmount(() => {
           :style="{ height: `${panelBodyHeightPx(panel)}px` }"
         >
           <div
-            v-if="panelStates[panel.id]?.errorMessage && !panelStates[panel.id]?.loading"
+            v-if="editMode && !panelStates[panel.id]"
+            class="flex h-full items-center justify-center text-sm text-muted-foreground"
+          >
+            Save the dashboard to load this panel.
+          </div>
+          <div
+            v-else-if="panelStates[panel.id]?.errorMessage && !panelStates[panel.id]?.loading"
             class="flex h-full flex-col items-center justify-center gap-2 px-6 text-center"
           >
             <AlertTriangle class="size-5 text-destructive" />
@@ -901,12 +1019,15 @@ onBeforeUnmount(() => {
             :panel="panel"
             :result="panelStates[panel.id]!.result!"
             :page="panelStates[panel.id]?.page ?? 0"
+            :busy="panelStates[panel.id]?.loading"
             @update:page="changeTablePage(panel, $event)"
           />
           <DashboardChart
             v-else
             :panel="panel"
             :result="panelStates[panel.id]!.result!"
+            :allow-zoom="!editMode && !panelStates[panel.id]?.loading"
+            @zoom="setRange"
           />
         </div>
 
@@ -975,7 +1096,7 @@ onBeforeUnmount(() => {
         <DialogHeader class="shrink-0 border-b px-6 py-4 pr-12">
           <DialogTitle>{{ expandedPanel?.title }}</DialogTitle>
           <DialogDescription>
-            {{ expandedPanel?.description || 'Expanded view for detailed inspection.' }}
+            {{ expandedPanel && panelStates[expandedPanel.id]?.loading ? 'Updating…' : expandedPanel?.description || 'Expanded view for detailed inspection.' }}
           </DialogDescription>
         </DialogHeader>
         <div
@@ -987,17 +1108,28 @@ onBeforeUnmount(() => {
             :panel="expandedPanel"
             :result="panelStates[expandedPanel.id]!.result!"
             show-export
+            :page="panelStates[expandedPanel.id]?.page"
+            :busy="panelStates[expandedPanel.id]?.loading"
+            @update:page="changeTablePage(expandedPanel, $event)"
           />
           <DashboardChart
             v-else
             :panel="expandedPanel"
             :result="panelStates[expandedPanel.id]!.result!"
+            :allow-zoom="!editMode && !panelStates[expandedPanel.id]?.loading"
+            @zoom="setRange($event); expandedPanel = undefined"
           />
         </div>
+        <p
+          v-else-if="expandedPanel"
+          class="p-4"
+        >
+          {{ panelStates[expandedPanel.id]?.errorMessage }}
+        </p>
       </DialogContent>
     </Dialog>
 
-    <!-- View data exact table + CSV export -->
+    <!-- View data and export the current result -->
     <Dialog
       :open="!!viewDataPanel"
       @update:open="!$event && (viewDataPanel = undefined)"
@@ -1006,7 +1138,7 @@ onBeforeUnmount(() => {
         <DialogHeader>
           <DialogTitle>{{ viewDataPanel?.title }}</DialogTitle>
           <DialogDescription>
-            Exact values displayed in this panel.
+            {{ viewDataState?.loading ? 'Updating…' : 'Exact values displayed in this panel.' }}
           </DialogDescription>
         </DialogHeader>
         <div
@@ -1017,8 +1149,14 @@ onBeforeUnmount(() => {
             :panel="viewDataPanel"
             :result="viewDataResult"
             show-export
+            :page="viewDataState?.page"
+            :busy="viewDataState?.loading"
+            @update:page="changeTablePage(viewDataPanel, $event)"
           />
         </div>
+        <p v-else-if="viewDataState?.errorMessage">
+          {{ viewDataState.errorMessage }}
+        </p>
       </DialogContent>
     </Dialog>
 

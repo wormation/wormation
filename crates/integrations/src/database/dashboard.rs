@@ -74,6 +74,22 @@ impl SqlBuilder {
         self.bind(Value::String(value.into()))
     }
 
+    fn bind_time(&mut self, value: String) -> String {
+        let marker = self.bind_str(value);
+        match self.db {
+            Database::Postgres => format!("{marker}::timestamptz"),
+            _ => marker,
+        }
+    }
+
+    // MySQL binds anonymous markers in statement order. The SELECT expressions
+    // were compiled after WHERE so move their parameters to the front.
+    fn order_params(&mut self, where_count: usize) {
+        if matches!(self.db, Database::Mysql | Database::Mariadb) {
+            self.params.rotate_left(where_count);
+        }
+    }
+
     fn quote_table(&self, schema: &str, table: &str) -> Result<String, DashboardQueryError> {
         let tbl = self
             .db
@@ -341,8 +357,8 @@ impl SqlBuilder {
                     format_db_utc(self.db, b.end),
                 )
             };
-            let s = self.bind_str(start_val);
-            let e = self.bind_str(end_val);
+            let s = self.bind_time(start_val);
+            let e = self.bind_time(end_val);
             let idx = b.index;
             expr.push_str(&format!(
                 " WHEN {col_ident} >= {s} AND {col_ident} < {e} THEN {idx}"
@@ -356,8 +372,8 @@ impl SqlBuilder {
 fn format_db_utc(db: Database, dt: DateTime<Utc>) -> String {
     match db {
         Database::Postgres => dt.to_rfc3339(),
-        Database::Mssql => dt.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
-        _ => dt.format("%Y-%m-%d %H:%M:%S").to_string(),
+        Database::Mssql => dt.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string(),
+        _ => dt.format("%Y-%m-%d %H:%M:%S%.6f").to_string(),
     }
 }
 
@@ -496,15 +512,19 @@ async fn execute_rows(
                 .collect())
         }
         DbConnection::Mysql(my) => {
-            let _ = sqlx::query("SET TRANSACTION READ ONLY")
-                .execute(&mut *my)
-                .await;
             if !is_mariadb {
-                let _ = sqlx::query("SET SESSION max_execution_time = 15000")
+                sqlx::query("SET SESSION max_execution_time = 15000")
                     .execute(&mut *my)
-                    .await;
+                    .await
+                    .map_err(|_| {
+                        DashboardQueryError::new(
+                            PanelErrorKind::Unavailable,
+                            "could not set the dashboard query timeout",
+                        )
+                    })?;
             }
-            sqlx::query("START TRANSACTION READ ONLY")
+            // MySQL rejects START TRANSACTION in the prepared statement protocol.
+            sqlx::raw_sql("START TRANSACTION READ ONLY")
                 .execute(&mut *my)
                 .await
                 .map_err(|e| {
@@ -524,7 +544,7 @@ async fn execute_rows(
                 q = bind_mysql(q, p);
             }
             let res = q.fetch_all(&mut *my).await;
-            let _ = sqlx::query("ROLLBACK").execute(&mut *my).await;
+            let _ = sqlx::raw_sql("ROLLBACK").execute(&mut *my).await;
             let rows = res.map_err(|e| {
                 let s = e.to_string();
                 let k = classify_db_error(&s);
@@ -580,7 +600,8 @@ async fn execute_rows(
                 let k = classify_db_error(&e);
                 DashboardQueryError::new(k, safe_error_message(&e, k))
             })?;
-            // Preserve positional column order from `_c0`, `_c1`, ... aliases.
+            // Generated aliases sort in projection order (columns, or dimensions
+            // including the split key, then measures).
             Ok(output
                 .rows
                 .into_iter()
@@ -689,8 +710,8 @@ pub async fn run_dashboard_query(
             let quoted_tc = builder.quote_col(tc)?;
             // Use server-computed DST offset segments for local-to-UTC awareness in SQL docs.
             let _segments = offset_segments(r.start, r.end, tz);
-            let s = builder.bind_str(format_db_utc(db, r.start));
-            let e = builder.bind_str(format_db_utc(db, r.end));
+            let s = builder.bind_time(format_db_utc(db, r.start));
+            let e = builder.bind_time(format_db_utc(db, r.end));
             where_parts.push(format!("{quoted_tc} >= {s} AND {quoted_tc} < {e}"));
         }
         if let Some(group) = &panel.query.filters {
@@ -702,6 +723,8 @@ pub async fn run_dashboard_query(
             format!(" WHERE {}", where_parts.join(" AND "))
         };
 
+        let where_count = builder.params.len();
+        let mut bucket_bounds = Vec::new();
         let is_row_table =
             matches!(panel.chart, ChartConfig::Table { .. }) && panel.query.measures.is_empty();
 
@@ -817,6 +840,7 @@ pub async fn run_dashboard_query(
                     )
                 }
             };
+            builder.order_params(where_count);
             let mut raw = execute_rows(&mut conn, db, &sql, &builder.params, is_mariadb).await?;
             let more = raw.len() > page_size;
             raw.truncate(page_size);
@@ -844,6 +868,7 @@ pub async fn run_dashboard_query(
                 (None, Vec::new())
             };
 
+            bucket_bounds = wormation_dashboards::bucket_bounds(panel, range, &buckets);
             let mut select_parts = Vec::new();
             let mut group_parts = Vec::new();
             let mut cols = Vec::new();
@@ -858,7 +883,10 @@ pub async fn run_dashboard_query(
                 if d.kind == DimensionKind::TimeBucket {
                     let case_expr = builder.bucket_case(&qc, &buckets, false, false);
                     select_parts.push(format!("{} AS d{i:02}", builder.text_cast(&case_expr)));
-                    group_parts.push(case_expr);
+                    group_parts.push(match db {
+                        Database::Mssql => case_expr,
+                        _ => (i + 1).to_string(),
+                    });
                     cols.push(ResultColumn {
                         key: format!("d{i}"),
                         label: d.column.clone(),
@@ -910,7 +938,11 @@ pub async fn run_dashboard_query(
                 .filter(|s| !s.is_empty());
             if let Some(sc) = split_col {
                 let qsc = builder.quote_col(sc)?;
-                select_parts.push(format!("{} AS s00", builder.text_cast(&qsc)));
+                select_parts.push(format!(
+                    "{} AS d{:02}",
+                    builder.text_cast(&qsc),
+                    panel.query.dimensions.len()
+                ));
                 group_parts.push(qsc);
             }
 
@@ -945,6 +977,7 @@ pub async fn run_dashboard_query(
                 "SELECT {} FROM {full_table}{where_clause}{group_sql}",
                 select_parts.join(", ")
             );
+            builder.order_params(where_count);
             let raw = execute_rows(&mut conn, db, &sql, &builder.params, is_mariadb).await?;
 
             let dim_count = panel.query.dimensions.len();
@@ -953,6 +986,7 @@ pub async fn run_dashboard_query(
             let mut series = Vec::new();
             let mut notice = None;
             let mut truncated = false;
+            let mut group_total = None;
 
             if split_col.is_some() && dim_count == 1 && meas_count == 1 {
                 let mut totals: HashMap<String, f64> = HashMap::new();
@@ -969,7 +1003,7 @@ pub async fn run_dashboard_query(
                     parsed.push((d_key, s_key, val));
                 }
                 let mut keys: Vec<_> = totals.into_iter().collect();
-                keys.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+                keys.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
                 if keys.len() > MAX_SERIES {
                     notice = Some(format!("Showing {MAX_SERIES} of {} series.", keys.len()));
                     truncated = true;
@@ -1065,7 +1099,14 @@ pub async fn run_dashboard_query(
                     }
                 } else {
                     rows_out = raw;
-                    if meas_count > 0 {
+                    if let Some(limit) = panel.chart.group_limit() {
+                        group_total = Some(rows_out.len());
+                        notice = wormation_dashboards::rank_groups(&mut rows_out, dim_count, limit);
+                        truncated = notice.is_some();
+                    } else if matches!(panel.chart, ChartConfig::Table { .. }) {
+                        // Keep tied groups on the same page across requests.
+                        wormation_dashboards::rank_groups(&mut rows_out, dim_count, usize::MAX);
+                    } else if meas_count > 0 {
                         rows_out.sort_by(|a, b| {
                             parse_sort_decimal(&b[dim_count])
                                 .partial_cmp(&parse_sort_decimal(&a[dim_count]))
@@ -1102,20 +1143,28 @@ pub async fn run_dashboard_query(
                     });
                 }
             }
-            let total = rows_out.len() as i64;
+            let total = group_total.unwrap_or(rows_out.len()) as i64;
+            let mut has_more = false;
+            if let ChartConfig::Table { page_size } = panel.chart {
+                let size = page_size.clamp(1, MAX_TABLE_PAGE_SIZE);
+                let start = page.saturating_mul(size);
+                has_more = start.saturating_add(size) < rows_out.len();
+                rows_out = rows_out.into_iter().skip(start).take(size).collect();
+            }
             (
                 cols,
                 rows_out,
                 series,
                 resolved_bucket,
                 total,
-                false,
+                has_more,
                 truncated,
                 notice,
             )
         };
 
         let result = QueryResult {
+            bucket_bounds,
             columns: result_cols,
             rows: rows_out,
             series,

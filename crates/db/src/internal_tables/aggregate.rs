@@ -1008,6 +1008,7 @@ async fn run_row_table(
         columns: result_cols,
         rows: rows_out,
         series: Vec::new(),
+        bucket_bounds: Vec::new(),
         resolved_range: None,
         bucket: None,
         time_zone: String::new(),
@@ -1234,6 +1235,7 @@ async fn run_aggregate(
             scol,
             &m_tuple,
             resolved_bucket,
+            range,
             &buckets,
             raw_rows,
             option_meta,
@@ -1359,7 +1361,7 @@ async fn run_aggregate(
     }
 
     // Apply sorting for non-time-bucket charts.
-    if !has_time_bucket && !rows_out.is_empty() {
+    if panel.chart.group_limit().is_none() && !has_time_bucket && !rows_out.is_empty() {
         if let Some(sort) = panel.query.sort.first() {
             let col_idx = result_cols
                 .iter()
@@ -1378,6 +1380,8 @@ async fn run_aggregate(
                 };
                 if desc { ord.reverse() } else { ord }
             });
+        } else if matches!(panel.chart, ChartConfig::Table { .. }) {
+            wormation_dashboards::rank_groups(&mut rows_out, dim_count, usize::MAX);
         } else if meas_count > 0 {
             // Default: largest first by first measure.
             rows_out.sort_by(|a, b| {
@@ -1393,6 +1397,10 @@ async fn run_aggregate(
     let total_rows = rows_out.len() as i64;
     let mut has_more = false;
 
+    if let Some(limit) = panel.chart.group_limit() {
+        notice = wormation_dashboards::rank_groups(&mut rows_out, dim_count, limit);
+        truncated = notice.is_some();
+    }
     match &panel.chart {
         ChartConfig::Pie { .. } => {
             if rows_out
@@ -1476,6 +1484,7 @@ async fn run_aggregate(
         columns: result_cols,
         rows: rows_out,
         series,
+        bucket_bounds: wormation_dashboards::bucket_bounds(panel, range, &buckets),
         resolved_range: None,
         bucket: resolved_bucket,
         time_zone: String::new(),
@@ -1501,6 +1510,7 @@ async fn pivot_split_result(
     split_col: &Column,
     measure: &(usize, &Measure, String, String, Option<String>),
     resolved_bucket: Option<BucketSize>,
+    range: Option<&ResolvedRange>,
     buckets: &[TimeBucket],
     raw_rows: Vec<sqlx::postgres::PgRow>,
     option_meta: BTreeMap<String, Vec<OptionMeta>>,
@@ -1528,7 +1538,7 @@ async fn pivot_split_result(
     }
 
     let mut ordered_series: Vec<(String, f64)> = series_totals.into_iter().collect();
-    ordered_series.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    ordered_series.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let total_series = ordered_series.len();
     let mut notices = Vec::new();
     let mut truncated = false;
@@ -1695,6 +1705,7 @@ async fn pivot_split_result(
         columns,
         rows: rows_out,
         series,
+        bucket_bounds: wormation_dashboards::bucket_bounds(panel, range, buckets),
         resolved_range: None,
         bucket: resolved_bucket,
         time_zone: String::new(),

@@ -66,9 +66,12 @@ pub async fn list(
 }
 
 pub async fn get(pool: &PgPool, tenant: Uuid, id: Uuid) -> Result<Record, DashboardAppError> {
-    dashboards::get(pool, tenant, id)
+    let record = dashboards::get(pool, tenant, id)
         .await?
-        .ok_or(DashboardAppError::NotFound("dashboard not found"))
+        .ok_or(DashboardAppError::NotFound("dashboard not found"))?;
+    wormation_dashboards::validate_dashboard(&record.definition.0)
+        .map_err(|e| DashboardAppError::Invalid(e.to_string()))?;
+    Ok(record)
 }
 
 /// Redact database query/connection details for callers without Operator/runs:read access.
@@ -174,7 +177,7 @@ pub async fn delete(pool: &PgPool, tenant: Uuid, id: Uuid) -> Result<bool, Dashb
 pub struct PanelPermissions {
     pub tables_read: bool,
     pub database_read: bool,
-    pub credentials_read: bool,
+    pub database_preview: bool,
 }
 
 async fn tenant_timezone(pool: &PgPool, tenant: Uuid) -> String {
@@ -301,9 +304,9 @@ pub async fn preview_panel(
     bypass_cache: bool,
     perms: &PanelPermissions,
 ) -> Result<PanelQueryOutcome, DashboardAppError> {
-    if panel.source.is_database() && !perms.credentials_read {
+    if panel.source.is_database() && !perms.database_preview {
         return Err(DashboardAppError::Permission(
-            "credentials:read is required to preview database panels".into(),
+            "dashboards:write and credentials:read are required to preview database panels".into(),
         ));
     }
     validate_panel(panel).map_err(|e| DashboardAppError::Invalid(e.to_string()))?;
@@ -441,6 +444,14 @@ pub async fn get_query_result(
     let Some(job) = dashboard_queries::get(pool, tenant, query_id).await? else {
         return Err(DashboardAppError::NotFound("dashboard query not found"));
     };
+    // A preview has no saved dashboard. Its result requires the same authoring
+    // rights as the original request, even if the worker has already finished.
+    if job.dashboard_id.is_none() && !perms.database_preview {
+        return Ok(PanelQueryOutcome::Failed {
+            kind: PanelErrorKind::MissingPermission,
+            message: "Database previews require dashboards:write and credentials:read.".into(),
+        });
+    }
     Ok(outcome_from_job(job))
 }
 

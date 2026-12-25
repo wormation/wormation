@@ -576,6 +576,203 @@ async fn live_postgres_writes_coerce_domains_and_enums() {
 }
 
 #[tokio::test]
+async fn live_dashboard_stat_area_and_zoom_including_mssql() {
+    use wormation_dashboards::{ChartConfig, Panel, TimeRange, parse_timezone, resolve_range};
+
+    for (db, engine, timestamp) in [
+        (Database::Postgres, "POSTGRES", "TIMESTAMPTZ"),
+        (Database::Mysql, "MYSQL", "DATETIME(6)"),
+        (Database::Mariadb, "MARIADB", "DATETIME(6)"),
+        (Database::Mssql, "MSSQL", "DATETIME2"),
+    ] {
+        let Ok(port) = std::env::var(format!("WORMATION_TEST_DATABASE_{engine}_PORT")) else {
+            continue;
+        };
+        let fixture = TestCredential { db, port };
+        let table = format!("orders_{}", Uuid::new_v4().simple());
+        let payload = match db {
+            Database::Mssql => "NVARCHAR(MAX)",
+            Database::Postgres => "JSONB",
+            _ => "JSON",
+        };
+        fixture
+            .sql(
+                "execute",
+                &format!("CREATE TABLE {table} (placed {timestamp}, amount DECIMAL(25,3), customer VARCHAR(20), channel VARCHAR(20), payload {payload})"),
+            )
+            .await;
+        fixture
+            .sql(
+                "execute",
+                &format!(
+                    r#"INSERT INTO {table} VALUES
+            ('2026-06-01 09:59:00', NULL, 'b', 'web', '{{}}'),
+            ('2026-06-01 10:00:00', 9007199254740993.125, 'a', 'web', '{{"items":2}}'),
+            ('2026-06-01 11:59:00', -1.125, 'a', 'store', '{{"items":3}}'),
+            ('2026-06-01 12:00:00', 0, 'c', 'store', '{{}}')"#
+                ),
+            )
+            .await;
+        let mut panel: Panel = serde_json::from_value(json!({
+            "id": Uuid::new_v4(), "title": "Orders",
+            "source": {"kind":"database", "credential_id":Uuid::new_v4(), "schema":"", "table":table},
+            "chart":{"kind":"area"},
+            "query":{"dimensions":[{"kind":"time_bucket","column":"placed"}],
+                     "time_column":"placed","bucket":"hour","measures":[{"op":"count_rows"}]}
+        })).unwrap();
+        let range = resolve_range(
+            &TimeRange::Custom {
+                start: "2026-06-01T10:00:00Z".parse().unwrap(),
+                end: "2026-06-01T12:00:00Z".parse().unwrap(),
+            },
+            parse_timezone(Some("UTC")).unwrap(),
+            chrono::Utc::now(),
+            false,
+        )
+        .unwrap();
+        let credential = fixture.resolved();
+        let query = async |p: &Panel| {
+            wormation_dashboards::validate_panel(p).unwrap();
+            dashboard::run_dashboard_query(&credential, p, Some(&range), "UTC", 0)
+                .await
+                .unwrap_or_else(|e| panic!("{engine}: {e}"))
+        };
+        let area = query(&panel).await;
+        assert_eq!(area.bucket_bounds.len(), 2, "{engine}");
+        assert_eq!(area.rows[0][1], json!("1"), "{engine}");
+        assert_eq!(area.rows[1][1], json!("1"), "{engine}");
+        let mut page = panel.clone();
+        page.chart = ChartConfig::Table { page_size: 1 };
+        page.query = serde_json::from_value(json!({
+            "columns":["channel"], "sort":[{"field":"placed","direction":"asc"}],
+            "time_column":"placed"
+        }))
+        .unwrap();
+        let first = query(&page).await;
+        assert_eq!(first.rows, vec![vec![json!("web")]], "{engine}");
+        assert!(first.has_more);
+        let second = dashboard::run_dashboard_query(&credential, &page, Some(&range), "UTC", 1)
+            .await
+            .unwrap();
+        assert_eq!(second.rows, vec![vec![json!("store")]], "{engine}");
+        assert!(!second.has_more);
+        page.query = serde_json::from_value(json!({
+            "dimensions":[{"column":"channel","kind":"category"}],
+            "measures":[{"op":"count_rows"}], "time_column":"placed"
+        }))
+        .unwrap();
+        let grouped = query(&page).await;
+        assert_eq!(
+            grouped.rows,
+            vec![vec![json!("store"), json!("1")]],
+            "{engine}"
+        );
+        assert!(grouped.has_more);
+        assert_eq!(grouped.total_rows, 2);
+        let second = dashboard::run_dashboard_query(&credential, &page, Some(&range), "UTC", 1)
+            .await
+            .unwrap();
+        assert_eq!(
+            second.rows,
+            vec![vec![json!("web"), json!("1")]],
+            "{engine}"
+        );
+        assert!(!second.has_more);
+        panel.chart = ChartConfig::Line {
+            show_points: true,
+            connect_gaps: false,
+        };
+        assert_eq!(area.rows, query(&panel).await.rows);
+        panel.query.split_by = Some("channel".into());
+        let split = query(&panel).await;
+        panel.chart = ChartConfig::Area {
+            show_points: false,
+            connect_gaps: true,
+        };
+        assert_eq!(split.rows, query(&panel).await.rows);
+        assert_eq!(split.bucket_bounds, area.bucket_bounds);
+        assert_eq!(split.rows[0][1..], [json!("0"), json!("1")], "{engine}");
+        assert_eq!(split.rows[1][1..], [json!("1"), json!("0")], "{engine}");
+        panel.query.split_by = None;
+        panel.chart = ChartConfig::Stat;
+        panel.query.dimensions.clear();
+        assert_eq!(query(&panel).await.rows, vec![vec![json!("2")]], "{engine}");
+        let text = match db {
+            Database::Mysql | Database::Mariadb => "CHAR",
+            _ => "VARCHAR(64)",
+        };
+        let sql = format!(
+            "SELECT CAST(COUNT(DISTINCT customer) AS {text}) AS customers,
+                    CAST(SUM(amount) AS {text}) AS total FROM {table}
+             WHERE placed >= '2026-06-01 10:00:00' AND placed < '2026-06-01 12:00:00'"
+        );
+        let direct = fixture.sql("query", &sql).await;
+        let expected = &direct["main"][0];
+        for (measure, column) in [
+            (
+                json!({"op":"count_distinct","column":"customer"}),
+                "customers",
+            ),
+            (json!({"op":"sum","column":"amount"}), "total"),
+        ] {
+            panel.query.measures = vec![serde_json::from_value(measure).unwrap()];
+            let result = query(&panel).await;
+            assert_eq!(result.rows[0][0], expected[column], "{engine}");
+            panel.chart = ChartConfig::Gauge {
+                min: 0.0,
+                max: 100.0,
+            };
+            assert_eq!(query(&panel).await.rows, result.rows);
+            panel.chart = ChartConfig::Stat;
+        }
+        panel.query.measures = vec![
+            serde_json::from_value(json!({
+                "op":"sum","column":"payload","json_path":"items"
+            }))
+            .unwrap(),
+        ];
+        let items = query(&panel).await;
+        assert!(
+            matches!(items.rows[0][0].as_str(), Some("5" | "5.0000000000")),
+            "{engine}: {:?}",
+            items.rows
+        );
+        for (kind, dimensions, measures) in [
+            ("funnel", 1, 1),
+            ("tree", 2, 1),
+            ("treemap", 2, 1),
+            ("parallel", 1, 2),
+            ("radar", 1, 3),
+        ] {
+            panel.chart = serde_json::from_value(json!({"kind":kind})).unwrap();
+            panel.query.dimensions = ["channel", "customer"][..dimensions]
+                .iter()
+                .map(|column| {
+                    serde_json::from_value(json!({"kind":"category","column":column})).unwrap()
+                })
+                .collect();
+            panel.query.measures = [
+                json!({"op":"count_rows"}),
+                json!({"op":"sum","column":"amount"}),
+                json!({"op":"count_distinct","column":"customer"}),
+            ][..measures]
+                .iter()
+                .map(|m| serde_json::from_value(m.clone()).unwrap())
+                .collect();
+            let grouped = query(&panel).await;
+            assert_eq!(grouped.rows.len(), 2, "{engine} {kind}");
+            assert!(
+                grouped
+                    .rows
+                    .iter()
+                    .all(|row| row.len() == dimensions + measures && row[dimensions] == "1")
+            );
+        }
+        fixture.sql("execute", &format!("DROP TABLE {table}")).await;
+    }
+}
+
+#[tokio::test]
 async fn live_mysql_database_nodes() {
     live(Database::Mysql, "WORMATION_TEST_DATABASE_MYSQL_PORT").await;
 }

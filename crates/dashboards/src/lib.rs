@@ -17,7 +17,7 @@ pub use time::{
     offset_segments, parse_timezone, resolve_range, round_down_10s,
 };
 
-pub const DEFINITION_VERSION: u32 = 1;
+pub const DEFINITION_VERSION: u32 = 2;
 pub const MAX_DASHBOARDS_PER_TENANT: i64 = 100;
 pub const MAX_PANELS_PER_DASHBOARD: usize = 24;
 pub const MAX_SERIES: usize = 10;
@@ -63,7 +63,7 @@ pub struct DashboardDefinition {
 impl Default for DashboardDefinition {
     fn default() -> Self {
         Self {
-            version: DEFINITION_VERSION,
+            version: 1,
             default_range: TimeRange::Last7d,
             time_zone: None,
             panels: Vec::new(),
@@ -132,9 +132,27 @@ impl PanelSource {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChartConfig {
+    Stat,
+    Gauge {
+        #[serde(default)]
+        min: f64,
+        #[serde(default = "default_gauge_max")]
+        max: f64,
+    },
+    Funnel,
+    Tree,
+    Treemap,
+    Parallel,
+    Radar,
+    Area {
+        #[serde(default = "default_true")]
+        show_points: bool,
+        #[serde(default)]
+        connect_gaps: bool,
+    },
     Bar {
         #[serde(default)]
         horizontal: bool,
@@ -198,7 +216,7 @@ pub struct PanelQuery {
     /// Grouping dimensions (category column or time bucket).
     #[serde(default)]
     pub dimensions: Vec<Dimension>,
-    /// Optional second column splitting a single measure into series (Bar/Line).
+    /// Optional second column splitting a single measure into series (Bar/Line/Area).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split_by: Option<String>,
     /// Measures to compute (Count rows, Count distinct, Sum, Average, Min, Max).
@@ -410,9 +428,49 @@ pub enum SortDirection {
     Desc,
 }
 
+/// Effective UTC interval of one displayed time bucket.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BucketBounds {
+    pub start: chrono::DateTime<chrono::Utc>,
+    pub end: chrono::DateTime<chrono::Utc>,
+}
+
+/// Use the same ordered buckets as the aggregate, including empty buckets.
+/// Calendar buckets can extend beyond either end of the filtered interval.
+pub fn bucket_bounds(
+    panel: &Panel,
+    range: Option<&ResolvedRange>,
+    buckets: &[TimeBucket],
+) -> Vec<BucketBounds> {
+    let Some(range) = range else {
+        return Vec::new();
+    };
+    if panel
+        .query
+        .time_column
+        .as_deref()
+        .is_none_or(|s| s.trim().is_empty())
+        || !matches!(
+            panel.chart,
+            ChartConfig::Line { .. } | ChartConfig::Area { .. } | ChartConfig::Bar { .. }
+        )
+    {
+        return Vec::new();
+    }
+    buckets
+        .iter()
+        .map(|b| BucketBounds {
+            start: b.start.max(range.start),
+            end: b.end.min(range.end),
+        })
+        .collect()
+}
+
 /// Validated query result returned by both Internal Tables and Database runners.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct QueryResult {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bucket_bounds: Vec<BucketBounds>,
     pub columns: Vec<ResultColumn>,
     pub rows: Vec<Vec<Value>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -492,8 +550,82 @@ pub enum PanelErrorKind {
     Unavailable,
 }
 
+fn default_gauge_max() -> f64 {
+    100.0
+}
+
+impl ChartConfig {
+    /// These charts display individual groups, never an artificial "Other" path.
+    pub fn group_limit(&self) -> Option<usize> {
+        match self {
+            Self::Radar => Some(MAX_SERIES),
+            Self::Funnel | Self::Tree | Self::Treemap | Self::Parallel => Some(MAX_CATEGORIES),
+            _ => None,
+        }
+    }
+}
+
+// Distinguish exact SQL decimals that round to the same floating-point value.
+fn decimal_magnitude(value: &Value) -> Option<(usize, &str, &str)> {
+    let text = value.as_str()?.trim_start_matches(['-', '+']);
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+    if !whole
+        .bytes()
+        .chain(fraction.bytes())
+        .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let whole = whole.trim_start_matches('0');
+    Some((whole.len(), whole, fraction.trim_end_matches('0')))
+}
+
+/// Rank by the first measure, breaking ties by the raw category path so a
+/// refresh cannot swap equally ranked groups at the cutoff. Keep exact cells.
+pub fn rank_groups(rows: &mut Vec<Vec<Value>>, depth: usize, limit: usize) -> Option<String> {
+    let score = |row: &[Value]| {
+        row[depth]
+            .as_f64()
+            .or_else(|| row[depth].as_str()?.parse::<f64>().ok())
+            .filter(|n| !n.is_nan())
+            .unwrap_or(f64::NEG_INFINITY)
+    };
+    let compare = |a: &Vec<Value>, b: &Vec<Value>| {
+        let left = score(b);
+        left.total_cmp(&score(a))
+            .then_with(|| {
+                let order = decimal_magnitude(&b[depth]).cmp(&decimal_magnitude(&a[depth]));
+                if left.is_sign_negative() {
+                    order.reverse()
+                } else {
+                    order
+                }
+            })
+            .then_with(|| {
+                a[..depth]
+                    .iter()
+                    .zip(&b[..depth])
+                    .map(|(x, y)| match (x, y) {
+                        (Value::String(x), Value::String(y)) => x.cmp(y),
+                        (Value::String(_), _) => std::cmp::Ordering::Less,
+                        (_, Value::String(_)) => std::cmp::Ordering::Greater,
+                        _ => x.to_string().cmp(&y.to_string()),
+                    })
+                    .find(|c| !c.is_eq())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+    };
+    let total = rows.len();
+    if total > limit {
+        rows.select_nth_unstable_by(limit, compare);
+        rows.truncate(limit);
+    }
+    rows.sort_unstable_by(compare);
+    (total > limit).then(|| format!("Showing {limit} of {total} groups."))
+}
+
 pub fn validate_dashboard(def: &DashboardDefinition) -> Result<()> {
-    if def.version != DEFINITION_VERSION {
+    if !(1..=DEFINITION_VERSION).contains(&def.version) {
         return Err(Error::Invalid(format!(
             "unsupported dashboard definition version {}",
             def.version
@@ -518,6 +650,19 @@ pub fn validate_dashboard(def: &DashboardDefinition) -> Result<()> {
     }
     let mut ids = BTreeSet::new();
     for panel in &def.panels {
+        if def.version < 2
+            && !matches!(
+                panel.chart,
+                ChartConfig::Bar { .. }
+                    | ChartConfig::Line { .. }
+                    | ChartConfig::Pie { .. }
+                    | ChartConfig::Table { .. }
+            )
+        {
+            return Err(Error::Invalid(
+                "this panel type requires dashboard version 2".into(),
+            ));
+        }
         if !ids.insert(panel.id) {
             return Err(Error::Invalid(format!("duplicate panel id {}", panel.id)));
         }
@@ -650,14 +795,83 @@ pub fn validate_panel(panel: &Panel) -> Result<()> {
                 return Err(Error::Invalid("bar charts require 1 to 5 measures".into()));
             }
         }
-        ChartConfig::Line { .. } => {
+        ChartConfig::Stat | ChartConfig::Gauge { .. } => {
+            if let ChartConfig::Gauge { min, max } = panel.chart
+                && (!min.is_finite() || !max.is_finite() || min >= max || !(max - min).is_finite())
+            {
+                return Err(Error::Invalid(
+                    "gauge minimum must be below its maximum with a finite range".into(),
+                ));
+            }
+            if q.measures.len() != 1
+                || !q.dimensions.is_empty()
+                || q.split_by.is_some()
+                || !q.columns.is_empty()
+                || !q.json_columns.is_empty()
+                || !q.sort.is_empty()
+            {
+                return Err(Error::Invalid("single values and gauges require one measure without grouping, split, row columns or sorting".into()));
+            }
+        }
+        ChartConfig::Funnel
+        | ChartConfig::Tree
+        | ChartConfig::Treemap
+        | ChartConfig::Parallel
+        | ChartConfig::Radar => {
+            let hierarchy = matches!(panel.chart, ChartConfig::Tree | ChartConfig::Treemap);
+            if !q.sort.is_empty() {
+                return Err(Error::Invalid(
+                    "this chart ranks groups by the first measure; remove custom sorting".into(),
+                ));
+            }
+            if !(1..=if hierarchy { 3 } else { 1 }).contains(&q.dimensions.len())
+                || q.dimensions
+                    .iter()
+                    .any(|d| d.kind != DimensionKind::Category || d.column.trim().is_empty())
+                || q.split_by.is_some()
+                || !q.columns.is_empty()
+                || !q.json_columns.is_empty()
+            {
+                return Err(Error::Invalid(
+                    if hierarchy {
+                        "select one to three category levels without a split or row columns"
+                    } else {
+                        "select one category without a split or row columns"
+                    }
+                    .into(),
+                ));
+            }
+            match panel.chart {
+                ChartConfig::Parallel if q.measures.len() < 2 => {
+                    return Err(Error::Invalid(
+                        "parallel charts require 2 to 5 measures".into(),
+                    ));
+                }
+                ChartConfig::Radar if q.measures.len() < 3 => {
+                    return Err(Error::Invalid(
+                        "radar charts require 3 to 5 measures".into(),
+                    ));
+                }
+                ChartConfig::Funnel | ChartConfig::Tree | ChartConfig::Treemap
+                    if q.measures.len() != 1 =>
+                {
+                    return Err(Error::Invalid(
+                        "funnel, tree and treemap charts require one measure".into(),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        ChartConfig::Line { .. } | ChartConfig::Area { .. } => {
             if q.dimensions.len() != 1 || q.dimensions[0].kind != DimensionKind::TimeBucket {
                 return Err(Error::Invalid(
-                    "line charts require one time bucket dimension".into(),
+                    "line and area charts require one time bucket dimension".into(),
                 ));
             }
             if q.measures.is_empty() {
-                return Err(Error::Invalid("line charts require 1 to 5 measures".into()));
+                return Err(Error::Invalid(
+                    "line and area charts require 1 to 5 measures".into(),
+                ));
             }
         }
         ChartConfig::Pie { .. } => {
@@ -838,9 +1052,156 @@ mod tests {
     }
 
     #[test]
+    fn new_panels_require_v2_and_valid_shapes() {
+        let count = Measure {
+            op: MeasureOp::CountRows,
+            column: None,
+            json_path: None,
+            label: None,
+        };
+        let mut stat = sample_panel(ChartConfig::Stat, vec![], vec![count.clone()]);
+        let mut area = sample_panel(
+            ChartConfig::Area {
+                show_points: true,
+                connect_gaps: false,
+            },
+            vec![],
+            vec![count.clone()],
+        );
+        assert!(validate_panel(&area).is_err());
+        area.query.dimensions.push(Dimension {
+            column: "time".into(),
+            kind: DimensionKind::TimeBucket,
+            json_path: None,
+        });
+        let mut def = DashboardDefinition {
+            panels: vec![stat.clone(), area],
+            ..Default::default()
+        };
+        assert!(validate_dashboard(&def).is_err());
+        def.version = 2;
+        validate_dashboard(&def).unwrap();
+        let encoded = serde_json::to_value(&def).unwrap();
+        assert_eq!(encoded["panels"][0]["chart"]["kind"], "stat");
+        assert_eq!(
+            serde_json::from_value::<DashboardDefinition>(encoded).unwrap(),
+            def
+        );
+        stat.query.measures.push(count);
+        assert!(validate_panel(&stat).is_err());
+        stat.query.measures.pop();
+        stat.query.columns.push("id".into());
+        assert!(validate_panel(&stat).is_err());
+    }
+
+    #[test]
+    fn ranked_groups_keep_paths_stable_across_the_limit() {
+        let mut rows = vec![
+            vec![
+                serde_json::json!("UK"),
+                serde_json::json!("B"),
+                serde_json::json!("1"),
+            ],
+            vec![
+                serde_json::json!("UK"),
+                serde_json::json!("A"),
+                serde_json::json!("1"),
+            ],
+            vec![
+                serde_json::json!("DE"),
+                serde_json::json!("C"),
+                serde_json::json!("10"),
+            ],
+        ];
+        assert_eq!(
+            rank_groups(&mut rows, 2, 2).as_deref(),
+            Some("Showing 2 of 3 groups.")
+        );
+        assert_eq!(
+            serde_json::json!(rows),
+            serde_json::json!([["DE", "C", "10"], ["UK", "A", "1"]])
+        );
+    }
+
+    #[test]
+    fn ranked_groups_compare_large_decimal_strings_before_category_names() {
+        let mut rows = vec![
+            vec![Value::from("a"), Value::from("9007199254740992.01")],
+            vec![Value::from("b"), Value::from("9007199254740992.02")],
+            vec![Value::from("c"), Value::from("-9007199254740992.02")],
+            vec![Value::from("d"), Value::from("-9007199254740992.01")],
+        ];
+        assert!(rank_groups(&mut rows, 1, 4).is_none());
+        assert_eq!(
+            rows.iter()
+                .map(|r| r[0].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["b", "a", "d", "c"]
+        );
+    }
+
+    #[test]
+    fn grouped_charts_validate_their_axes_and_gauge_scale() {
+        let count = Measure {
+            op: MeasureOp::CountRows,
+            column: None,
+            label: None,
+            json_path: None,
+        };
+        let category = Dimension {
+            column: "status".into(),
+            kind: DimensionKind::Category,
+            json_path: None,
+        };
+        for (kind, levels, measures) in [
+            ("gauge", 0, 1),
+            ("funnel", 1, 1),
+            ("tree", 3, 1),
+            ("treemap", 2, 1),
+            ("parallel", 1, 2),
+            ("radar", 1, 3),
+        ] {
+            let chart = serde_json::from_value(serde_json::json!({"kind":kind})).unwrap();
+            let mut panel = sample_panel(
+                chart,
+                vec![category.clone(); levels],
+                vec![count.clone(); measures],
+            );
+            let mut def = DashboardDefinition {
+                panels: vec![panel.clone()],
+                ..Default::default()
+            };
+            assert!(validate_dashboard(&def).is_err());
+            def.version = 2;
+            validate_dashboard(&def).unwrap();
+            assert_eq!(
+                serde_json::from_str::<DashboardDefinition>(&serde_json::to_string(&def).unwrap())
+                    .unwrap(),
+                def
+            );
+            panel.query.measures.pop();
+            assert!(validate_panel(&panel).is_err());
+            panel.query.measures.push(count.clone());
+            panel.query.dimensions.push(Dimension {
+                kind: DimensionKind::TimeBucket,
+                ..category.clone()
+            });
+            assert!(validate_panel(&panel).is_err());
+        }
+        let gauge = sample_panel(
+            ChartConfig::Gauge { min: 1.0, max: 1.0 },
+            vec![],
+            vec![count],
+        );
+        assert!(validate_panel(&gauge).is_err());
+        assert_eq!(ChartConfig::Radar.group_limit(), Some(10));
+        assert_eq!(ChartConfig::Treemap.group_limit(), Some(50));
+    }
+
+    #[test]
     fn rejects_unknown_definition_version() {
         let def = DashboardDefinition {
-            version: 2,
+            version: 3,
             ..DashboardDefinition::default()
         };
         assert!(validate_dashboard(&def).is_err());

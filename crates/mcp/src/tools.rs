@@ -74,6 +74,18 @@ struct DashboardQueryIdInput {
     query_id: String,
 }
 
+fn dashboard_permissions(
+    principal: &wormation_auth::Principal,
+) -> wormation_app::dashboards::PanelPermissions {
+    wormation_app::dashboards::PanelPermissions {
+        tables_read: principal.allows(Scope::TablesRead),
+        database_read: principal.role >= wormation_auth::Role::Operator
+            && principal.allows(Scope::RunsRead),
+        database_preview: principal.allows(Scope::DashboardsWrite)
+            && principal.allows(Scope::CredentialsRead),
+    }
+}
+
 fn dashboard_outcome_output(outcome: wormation_app::dashboards::PanelQueryOutcome) -> Tool {
     match outcome {
         wormation_app::dashboards::PanelQueryOutcome::Ready(result) => {
@@ -3018,12 +3030,7 @@ impl Mcp {
             .map(serde_json::from_value)
             .transpose()
             .map_err(|e| ErrorData::invalid_params(format!("invalid range: {e}"), None))?;
-        let perms = wormation_app::dashboards::PanelPermissions {
-            tables_read: principal.allows(Scope::TablesRead),
-            database_read: principal.role >= wormation_auth::Role::Operator
-                && principal.allows(Scope::RunsRead),
-            credentials_read: principal.allows(Scope::CredentialsRead),
-        };
+        let perms = dashboard_permissions(principal);
         let outcome = wormation_app::dashboards::query_saved_panel(
             &self.pool,
             tenant,
@@ -3061,12 +3068,7 @@ impl Mcp {
             .map(serde_json::from_value)
             .transpose()
             .map_err(|e| ErrorData::invalid_params(format!("invalid range: {e}"), None))?;
-        let perms = wormation_app::dashboards::PanelPermissions {
-            tables_read: principal.allows(Scope::TablesRead),
-            database_read: principal.role >= wormation_auth::Role::Operator
-                && principal.allows(Scope::RunsRead),
-            credentials_read: principal.allows(Scope::CredentialsRead),
-        };
+        let perms = dashboard_permissions(principal);
         let outcome = wormation_app::dashboards::preview_panel(
             &self.pool,
             tenant,
@@ -3096,12 +3098,7 @@ impl Mcp {
             .extensions
             .get::<wormation_auth::Principal>()
             .ok_or_else(|| ErrorData::invalid_request("authentication required", None))?;
-        let perms = wormation_app::dashboards::PanelPermissions {
-            tables_read: principal.allows(Scope::TablesRead),
-            database_read: principal.role >= wormation_auth::Role::Operator
-                && principal.allows(Scope::RunsRead),
-            credentials_read: principal.allows(Scope::CredentialsRead),
-        };
+        let perms = dashboard_permissions(principal);
         let outcome = wormation_app::dashboards::get_query_result(
             &self.pool,
             tenant,

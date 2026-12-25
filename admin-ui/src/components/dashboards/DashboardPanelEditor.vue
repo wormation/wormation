@@ -4,7 +4,6 @@ import {
   AlignStartVertical,
   ArrowDown,
   ArrowUp,
-  BarChart3,
   Braces,
   Check,
   Circle,
@@ -13,10 +12,8 @@ import {
   GripVertical,
   Layers,
   LayoutGrid,
-  LineChart,
   Loader2,
   Pencil,
-  PieChart,
   Plus,
   RefreshCw,
   Table2,
@@ -25,6 +22,7 @@ import {
 import { computed, ref, watch } from 'vue'
 
 import { credentialClient, dashboardClient, errorMessage, tableClient } from '@/api/client'
+import { chartTypes } from '@/components/dashboards/chartTypes'
 import DashboardChart from '@/components/dashboards/DashboardChart.vue'
 import DashboardTable from '@/components/dashboards/DashboardTable.vue'
 import FilterBuilder from '@/components/FilterBuilder.vue'
@@ -36,6 +34,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { PanelQueryStatus } from '@/gen/wormation/v1/dashboard_pb'
+import { useConfirm } from '@/composables/useConfirm'
 import { InternalColumnKind } from '@/gen/wormation/v1/table_pb'
 import {
   applyRowTableItems,
@@ -81,13 +80,6 @@ const emit = defineEmits<{
   save: [panel: Panel]
 }>()
 
-const CHART_TYPES = [
-  { kind: 'bar', label: 'Bar', icon: BarChart3 },
-  { kind: 'line', label: 'Line', icon: LineChart },
-  { kind: 'pie', label: 'Pie', icon: PieChart },
-  { kind: 'table', label: 'Table', icon: Table2 },
-] as const
-
 interface SchemaColumn {
   id: string
   name: string
@@ -96,7 +88,14 @@ interface SchemaColumn {
 }
 
 const auth = useAuthStore()
+const confirm = useConfirm()
 const draft = ref<Panel>(clonePanel(props.panel))
+const timeSeries = computed(() => draft.value.chart.kind === 'line' || draft.value.chart.kind === 'area')
+const scalar = computed(() => ['stat', 'gauge'].includes(draft.value.chart.kind))
+const hierarchy = computed(() => ['tree', 'treemap'].includes(draft.value.chart.kind))
+const comparison = computed(() => ['parallel', 'radar'].includes(draft.value.chart.kind))
+const minMeasures = computed(() => draft.value.chart.kind === 'radar' ? 3 : draft.value.chart.kind === 'parallel' ? 2 : 1)
+const multipleMeasures = computed(() => timeSeries.value || comparison.value || ['bar', 'table'].includes(draft.value.chart.kind))
 const tables = ref<{ id: string; name: string }[]>([])
 const columns = ref<SchemaColumn[]>([])
 const dbCredentials = ref<{ id: string; name: string; kind: string }[]>([])
@@ -165,7 +164,7 @@ const dimensionColumns = computed<Option[]>(() =>
 const displayDimensions = computed<Dimension[]>(() =>
   draft.value.query.dimensions.length
     ? draft.value.query.dimensions
-    : [{ column: '', kind: draft.value.chart.kind === 'line' ? 'time_bucket' : 'category' }],
+    : [{ column: '', kind: timeSeries.value ? 'time_bucket' : 'category' }],
 )
 const numericColumns = computed<Option[]>(() =>
   columns.value
@@ -508,37 +507,73 @@ function setSourceKind(kind: 'internal_table' | 'database') {
   }
   draft.value.query = {
     columns: [],
-    dimensions: [],
+    dimensions: scalar.value || draft.value.chart.kind === 'table'
+      ? []
+      : [{ column: '', kind: timeSeries.value ? 'time_bucket' : 'category' }],
     measures: [{ op: 'count_rows' }],
     bucket: 'auto',
     sort: [],
   }
+  while (draft.value.query.measures.length < minMeasures.value) addMeasure()
   filterModel.value = toUiFilters(undefined)
 }
 
-function setChartKind(kind: 'bar' | 'line' | 'pie' | 'table') {
-  if (kind === 'bar') draft.value.chart = { kind: 'bar', horizontal: false, mode: 'grouped' }
-  else if (kind === 'line') draft.value.chart = { kind: 'line', show_points: true, connect_gaps: false }
-  else if (kind === 'pie') draft.value.chart = { kind: 'pie', donut: true }
-  else draft.value.chart = { kind: 'table', page_size: 25 }
-
-  if (kind === 'line') {
-    const firstTemporal = temporalColumns.value[0]?.value ?? ''
-    draft.value.query.dimensions = [{ column: firstTemporal, kind: 'time_bucket' }]
-  } else if (kind === 'pie') {
-    draft.value.query.split_by = undefined
-    if (draft.value.query.measures.length > 1) draft.value.query.measures = [draft.value.query.measures[0]!]
-    const firstCat = groupableColumns.value[0]?.value ?? ''
-    draft.value.query.dimensions = [{ column: firstCat, kind: 'category' }]
-  } else if (kind === 'bar' && draft.value.query.dimensions.length === 0) {
-    const firstCat = groupableColumns.value[0]?.value ?? ''
-    draft.value.query.dimensions = [{ column: firstCat, kind: 'category' }]
+async function setChartKind(kind: Panel['chart']['kind']) {
+  const { query, chart } = draft.value
+  if (chart.kind === kind) return
+  if (kind === 'stat' || kind === 'gauge') {
+    const losesSettings = query.dimensions.length || query.columns.length || query.json_columns?.length
+      || query.split_by || query.sort.length || query.measures.length > 1
+    if (losesSettings && !await confirm({
+      title: kind === 'stat' ? 'Switch to single value?' : 'Switch to gauge?',
+      message: 'Keep the first measure, filters and time column. Remove other measures, grouping, split, row columns and sorting.',
+      confirmLabel: 'Switch',
+    })) return
+    draft.value.query = {
+      ...query, columns: [], json_columns: [], dimensions: [], split_by: undefined, sort: [],
+      measures: [query.measures[0] ?? { op: 'count_rows' }],
+    }
+    draft.value.chart = kind === 'stat' ? { kind } : { kind, min: 0, max: 100 }
+    return
   }
+  if (kind === 'line' || kind === 'area') {
+    if (chart.kind === 'line' || chart.kind === 'area') {
+      draft.value.chart = { ...chart, kind }
+      return
+    }
+    draft.value.chart = { kind, show_points: true, connect_gaps: false }
+    const column = query.time_column || temporalColumns.value[0]?.value || ''
+    query.dimensions = [{ column, kind: 'time_bucket' }]
+    query.columns = []
+    delete query.json_columns
+    query.sort = []
+    if (!query.measures.length) addMeasure()
+    return
+  }
+  if (kind === 'table') {
+    draft.value.chart = { kind, page_size: 25 }
+    query.split_by = undefined
+    return
+  }
+  if (kind === 'bar') {
+    draft.value.chart = { kind, horizontal: false, mode: 'grouped' }
+    query.dimensions = query.dimensions.slice(0, 1)
+  } else {
+    draft.value.chart = kind === 'pie' ? { kind, donut: true } : { kind }
+    query.split_by = undefined
+    query.columns = []
+    delete query.json_columns
+    query.sort = []
+    query.dimensions = query.dimensions.filter((d) => d.kind === 'category').slice(0, hierarchy.value ? 3 : 1)
+    if (!multipleMeasures.value) query.measures = query.measures.slice(0, 1)
+  }
+  if (!query.dimensions.length) query.dimensions = [{ column: groupableColumns.value[0]?.value ?? '', kind: 'category' }]
+  while (query.measures.length < minMeasures.value) addMeasure()
 }
 
 function updateDimension(idx: number, patch: Partial<Dimension>) {
   const next = [...draft.value.query.dimensions]
-  const current = next[idx] ?? { column: '', kind: 'category' as const }
+  const current = next[idx] ?? { column: '', kind: timeSeries.value ? 'time_bucket' : 'category' }
   const updated: Dimension = { ...current, ...patch }
   if (patch.column !== undefined && !isJsonColumn(patch.column) && patch.json_path === undefined) {
     delete updated.json_path
@@ -778,16 +813,21 @@ function operandNeedsInput(op?: string): boolean {
 
 function schedulePreview() {
   if (!props.open) return
+  previewAbort?.abort()
+  previewResult.value = undefined
+  previewError.value = ''
+  previewLoading.value = true
   clearTimeout(previewTimer)
   previewTimer = setTimeout(() => { void runPreview() }, 320)
 }
 
 async function runPreview() {
+  clearTimeout(previewTimer)
   previewAbort?.abort()
   previewAbort = new AbortController()
   const signal = previewAbort.signal
 
-  draft.value.query.filters = fromUiFilters(filterModel.value)
+  previewLoading.value = false
   if (draft.value.source.kind === 'internal_table' && !draft.value.source.table_id) {
     previewResult.value = undefined
     previewError.value = 'Select a table to preview.'
@@ -804,11 +844,15 @@ async function runPreview() {
   try {
     const res = await dashboardClient.previewPanel({
       dashboardTimeZone: props.dashboardTimeZone ?? '',
-      panelJson: JSON.stringify(draft.value),
+      panelJson: JSON.stringify({
+        ...draft.value,
+        query: { ...draft.value.query, filters: fromUiFilters(filterModel.value) },
+      }),
       rangeJson: JSON.stringify(props.range),
       page: 0,
       bypassCache: false,
     }, { signal })
+    if (signal.aborted) return
     const outcome = res.outcome
     if (!outcome) {
       previewError.value = 'No preview response received.'
@@ -836,7 +880,9 @@ async function pollPreview(queryId: string, signal: AbortSignal) {
   for (let i = 0; i < 30; i++) {
     if (signal.aborted) return
     await new Promise((r) => setTimeout(r, 500))
+    if (signal.aborted) return
     const res = await dashboardClient.getDashboardQueryResult({ queryId }, { signal })
+    if (signal.aborted) return
     const outcome = res.outcome
     if (outcome?.status === PanelQueryStatus.READY) {
       previewResult.value = JSON.parse(outcome.resultJson) as QueryResult
@@ -857,13 +903,15 @@ function submit() {
   emit('update:open', false)
 }
 
-watch(() => props.open, async (open) => {
-  if (!open) {
+watch(() => props.open, async (open, _, onCleanup) => {
+  if (!open) return
+  let closed = false
+  onCleanup(() => {
+    closed = true
     previewAbort?.abort()
     catalogAbort?.abort()
     clearTimeout(previewTimer)
-    return
-  }
+  })
   draft.value = clonePanel(props.panel)
   filterModel.value = toUiFilters(draft.value.query.filters)
   previewResult.value = undefined
@@ -871,12 +919,13 @@ watch(() => props.open, async (open) => {
   dbSchemas.value = []
   dbTables.value = []
   await loadSources()
+  if (closed) return
   if (draft.value.source.kind === 'internal_table') {
     await loadTableSchema(draft.value.source.table_id)
   } else if (draft.value.source.credential_id) {
     await browseDbSchemas(draft.value.source.credential_id)
   }
-  schedulePreview()
+  if (!closed) schedulePreview()
 }, { immediate: true })
 
 watch(
@@ -888,7 +937,7 @@ watch(
   },
 )
 
-watch([draft, filterModel], () => schedulePreview(), { deep: true })
+watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], schedulePreview, { deep: true })
 </script>
 
 <template>
@@ -1041,9 +1090,9 @@ watch([draft, filterModel], () => schedulePreview(), { deep: true })
             <h3 class="text-sm font-medium">
               Chart type
             </h3>
-            <div class="grid grid-cols-4 gap-2">
+            <div class="grid grid-cols-3 gap-2">
               <button
-                v-for="item in CHART_TYPES"
+                v-for="item in chartTypes"
                 :key="item.kind"
                 type="button"
                 class="flex flex-col items-center justify-center gap-1.5 rounded-md border px-2 py-2.5 text-xs font-medium transition-colors"
@@ -1062,7 +1111,26 @@ watch([draft, filterModel], () => schedulePreview(), { deep: true })
             </div>
 
             <div
-              v-if="draft.chart.kind === 'bar'"
+              v-if="draft.chart.kind === 'gauge'"
+              class="grid grid-cols-2 gap-2"
+            >
+              <Label>Minimum
+                <Input
+                  v-model.number="draft.chart.min"
+                  type="number"
+                  step="any"
+                />
+              </Label>
+              <Label>Maximum
+                <Input
+                  v-model.number="draft.chart.max"
+                  type="number"
+                  step="any"
+                />
+              </Label>
+            </div>
+            <div
+              v-else-if="draft.chart.kind === 'bar'"
               class="flex flex-wrap items-center gap-2 text-xs"
             >
               <div class="inline-flex overflow-hidden rounded-md border">
@@ -1104,7 +1172,7 @@ watch([draft, filterModel], () => schedulePreview(), { deep: true })
             </div>
 
             <div
-              v-else-if="draft.chart.kind === 'line'"
+              v-else-if="draft.chart.kind === 'line' || draft.chart.kind === 'area'"
               class="flex flex-wrap gap-4 text-xs"
             >
               <label class="flex items-center gap-1.5">
@@ -1144,7 +1212,7 @@ watch([draft, filterModel], () => schedulePreview(), { deep: true })
             </div>
 
             <div
-              v-else
+              v-else-if="draft.chart.kind === 'table'"
               class="flex flex-wrap items-center gap-2 text-xs"
             >
               <Label>Rows per page</Label>
@@ -1188,11 +1256,14 @@ watch([draft, filterModel], () => schedulePreview(), { deep: true })
             </div>
 
             <template v-if="draft.chart.kind !== 'table' || draft.query.measures.length > 0">
-              <div class="space-y-2">
+              <div
+                v-if="!scalar"
+                class="space-y-2"
+              >
                 <div class="flex items-center justify-between">
-                  <Label>{{ draft.chart.kind === 'table' ? 'Group by columns' : 'Dimension' }}</Label>
+                  <Label>{{ hierarchy ? 'Levels (parent to child)' : draft.chart.kind === 'table' ? 'Group by columns' : 'Dimension' }}</Label>
                   <Button
-                    v-if="draft.chart.kind === 'table' && draft.query.dimensions.length < 3"
+                    v-if="(draft.chart.kind === 'table' || hierarchy) && draft.query.dimensions.length < 3"
                     size="sm"
                     variant="outline"
                     class="h-7 gap-1 px-2 text-xs"
@@ -1211,7 +1282,7 @@ watch([draft, filterModel], () => schedulePreview(), { deep: true })
                       v-if="allColumnOptions.length"
                       :model-value="dim.column"
                       class="min-w-0 flex-1"
-                      :options="draft.chart.kind === 'line' || dim.kind === 'time_bucket' ? temporalColumns : dimensionColumns"
+                      :options="timeSeries || dim.kind === 'time_bucket' ? temporalColumns : dimensionColumns"
                       placeholder="Select column"
                       @update:model-value="updateDimension(di, { column: $event ?? '' })"
                     />
@@ -1230,7 +1301,7 @@ watch([draft, filterModel], () => schedulePreview(), { deep: true })
                       @update:model-value="updateDimension(di, { kind: $event as 'category' | 'time_bucket' })"
                     />
                     <Button
-                      v-if="draft.chart.kind === 'table' && draft.query.dimensions.length > 0"
+                      v-if="(draft.chart.kind === 'table' && draft.query.dimensions.length > 0) || (hierarchy && draft.query.dimensions.length > 1)"
                       size="icon"
                       variant="ghost"
                       class="size-7 shrink-0"
@@ -1272,7 +1343,7 @@ watch([draft, filterModel], () => schedulePreview(), { deep: true })
                   </div>
                 </div>
                 <div
-                  v-if="draft.chart.kind === 'line' || draft.query.dimensions.some((d) => d.kind === 'time_bucket')"
+                  v-if="timeSeries || draft.query.dimensions.some((d) => d.kind === 'time_bucket')"
                   class="flex items-center gap-2"
                 >
                   <Label class="text-xs">Bucket</Label>
@@ -1285,7 +1356,7 @@ watch([draft, filterModel], () => schedulePreview(), { deep: true })
               </div>
 
               <div
-                v-if="(draft.chart.kind === 'bar' || draft.chart.kind === 'line') && draft.query.measures.length === 1"
+                v-if="(draft.chart.kind === 'bar' || timeSeries) && draft.query.measures.length === 1"
                 class="space-y-1"
               >
                 <Label>Split into series</Label>
@@ -1304,9 +1375,9 @@ watch([draft, filterModel], () => schedulePreview(), { deep: true })
 
               <div class="space-y-2">
                 <div class="flex items-center justify-between">
-                  <Label>Measures</Label>
+                  <Label>Measures{{ comparison ? ` (${minMeasures}–5)` : '' }}</Label>
                   <Button
-                    v-if="draft.chart.kind !== 'pie' && draft.query.measures.length < 5"
+                    v-if="multipleMeasures && draft.query.measures.length < 5"
                     size="sm"
                     variant="outline"
                     class="h-7 gap-1 px-2 text-xs"
@@ -1345,7 +1416,7 @@ watch([draft, filterModel], () => schedulePreview(), { deep: true })
                       />
                     </template>
                     <Button
-                      v-if="draft.query.measures.length > 1 || draft.chart.kind === 'table'"
+                      v-if="draft.query.measures.length > minMeasures || draft.chart.kind === 'table'"
                       size="icon"
                       variant="ghost"
                       class="size-7 shrink-0"
@@ -1702,7 +1773,10 @@ watch([draft, filterModel], () => schedulePreview(), { deep: true })
               </div>
             </div>
 
-            <div class="grid grid-cols-2 gap-2 pt-1">
+            <div
+              v-if="!scalar && !hierarchy && !comparison && draft.chart.kind !== 'funnel'"
+              class="grid grid-cols-2 gap-2 pt-1"
+            >
               <div class="space-y-1">
                 <Label class="text-xs">Sort by</Label>
                 <SimpleSelect
@@ -1802,11 +1876,17 @@ watch([draft, filterModel], () => schedulePreview(), { deep: true })
               />
             </div>
             <div class="grid grid-cols-2 gap-2">
-              <div class="space-y-1">
+              <div
+                v-if="timeSeries || draft.chart.kind === 'bar'"
+                class="space-y-1"
+              >
                 <Label>X-axis label</Label>
                 <Input v-model="draft.display.x_axis_label" />
               </div>
-              <div class="space-y-1">
+              <div
+                v-if="timeSeries || draft.chart.kind === 'bar'"
+                class="space-y-1"
+              >
                 <Label>Y-axis label</Label>
                 <Input v-model="draft.display.y_axis_label" />
               </div>
@@ -1856,7 +1936,10 @@ watch([draft, filterModel], () => schedulePreview(), { deep: true })
                 @update:model-value="setCustomHeightPx($event)"
               />
             </div>
-            <label class="flex items-center gap-2 text-xs">
+            <label
+              v-if="timeSeries || comparison || draft.chart.kind === 'bar' || draft.chart.kind === 'pie'"
+              class="flex items-center gap-2 text-xs"
+            >
               <input
                 v-model="draft.display.show_legend"
                 type="checkbox"
@@ -1928,6 +2011,7 @@ watch([draft, filterModel], () => schedulePreview(), { deep: true })
               :panel="draft"
               :result="previewResult"
               show-export
+              :busy="previewLoading"
             />
             <DashboardChart
               v-else

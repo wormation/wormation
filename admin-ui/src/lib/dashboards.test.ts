@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { hierarchyRows, plotWarning } from '@/components/dashboards/groupedCharts'
 
 import {
   applyRowTableItems,
   buildCsv,
+  buildJson,
   classifyDbColumnKind,
   clonePanel,
   discoverJsonPaths,
@@ -13,6 +15,8 @@ import {
   newPanel,
   panelBodyHeightPx,
   panelStarter,
+  selectableBuckets,
+  statValue,
   snapPanelHeightPx,
   snapPanelWidth,
   type PanelQuery,
@@ -20,6 +24,79 @@ import {
 } from './dashboards'
 
 describe('dashboards helpers', () => {
+  const result: QueryResult = {
+    columns: [{ key: 'm0', kind: 'decimal', label: 'Total', role: 'measure', source_column: 'private' }],
+    rows: [['-9007199254740993.125']], query_id: 'private',
+    time_zone: 'UTC', not_filtered_by_time: true, total_rows: 1, has_more: false, truncated: false,
+    executed_at: '2026-12-24T00:00:00Z',
+  }
+
+  it('keeps exact tree leaves and distinct paths, including empty categories', () => {
+    const groups: QueryResult = {
+      ...result,
+      columns: [
+        { key: 'd0', label: 'Country', role: 'dimension', kind: 'text' },
+        { key: 'd1', label: 'Channel', role: 'dimension', kind: 'text' },
+        ...result.columns,
+      ],
+      rows: [['IT', null, '9007199254740993.99'], ['IT', '(empty)', '2'], ['ES', null, '3']],
+    }
+    const roots = hierarchyRows(groups, 'EUR')
+    expect(roots).toHaveLength(2)
+    expect(roots[0]?.children).toHaveLength(2)
+    expect(roots[0]?.children?.[0]?.exact).toBe('9007199254740993.99 EUR')
+    expect(roots[0]?.value).toBeUndefined()
+    expect(roots[1]?.children?.[0]?.exact).toBe('3 EUR')
+  })
+
+  it('explains unavailable numeric plots without changing exported rows', () => {
+    const funnel = panelStarter('funnel')
+    expect(plotWarning(funnel, { ...result, rows: [['stage', '-1']] })).toContain('nonnegative')
+    expect(plotWarning(funnel, { ...result, rows: [['stage', '0']] })).toContain('zero')
+    expect(plotWarning(panelStarter('gauge'), { ...result, rows: [[null]] })).toBe('No data')
+    expect(plotWarning(panelStarter('radar'), { ...result, rows: [['A', '-1', '0', '2']] })).toBeUndefined()
+  })
+
+  it('rounds single values only for display and distinguishes null from zero', () => {
+    const stat = panelStarter('stat')
+    stat.display.decimals = 2
+    stat.display.unit = 'EUR'
+    expect(statValue(stat, result)).toBe('-9007199254740993.13 EUR')
+    expect(statValue(stat, { ...result, rows: [[null]] })).toBe('No data')
+    expect(statValue(stat, { ...result, rows: [['0']] })).toBe('0.00 EUR')
+    expect(buildCsv(stat, result)).toContain('-9007199254740993.125 EUR')
+    expect(buildJson(result, 0)).toContain('"-9007199254740993.125"')
+  })
+
+  it('exports only result data and preserves duplicate labels, nulls and structured cells', () => {
+    const sample: QueryResult = {
+      ...result, truncated: true, has_more: true,
+      columns: ['a', 'b'].map((key) => ({ key, label: '=Total', kind: 'json', role: 'column' })),
+      rows: [[null, { city: 'Köln' }], ['x\ny', '@formula']],
+    }
+    const json = buildJson(sample, 2)
+    expect(json).not.toContain('private')
+    expect(JSON.parse(json)).toMatchObject({ rows: sample.rows, page: 2, truncated: true, has_more: true, columns: sample.columns.map(({ key, label, kind }) => ({ key, label, kind })) })
+    expect(buildCsv(newPanel(), sample)).toBe(`'=Total,'=Total\r\n,"{""city"":""Köln""}"\r\n"x\ny",'@formula`)
+    expect(buildCsv(newPanel(), { ...sample, rows: [] })).toBe(`'=Total,'=Total`)
+    expect(buildJson(result, 0)).not.toContain('private')
+  })
+
+  it('requires continuous server bounds even with repeated local hours', () => {
+    const start = '2026-10-25T00:00:00.123456Z'
+    const mid = '2026-10-25T01:00:00Z'
+    const end = '2026-10-25T02:00:00Z'
+    const bounds = [{ start, end: mid }, { start: mid, end }]
+    const filtered: QueryResult = {
+      ...result, rows: [['02:00'], ['02:00']], time_zone: 'Europe/Berlin', not_filtered_by_time: false,
+      resolved_range: { start, end, time_zone: 'Europe/Berlin', start_date: '2026-10-25', end_date_exclusive: '2026-10-26' },
+      bucket_bounds: bounds,
+    }
+    expect(selectableBuckets(filtered)).toEqual(bounds)
+    expect(selectableBuckets({ ...filtered, bucket_bounds: undefined })).toEqual([])
+    expect(selectableBuckets({ ...filtered, bucket_bounds: [{ start, end }, { start: mid, end }] })).toEqual([])
+    expect(selectableBuckets({ ...filtered, not_filtered_by_time: true })).toEqual([])
+  })
   it('formats compact axis labels without touching small values', () => {
     expect(formatCompactAxis(42)).toBe('42')
     expect(formatCompactAxis(12500)).toBe('12.5K')

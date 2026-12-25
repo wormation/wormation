@@ -8,10 +8,26 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Dashboards support Single value, Area, Gauge, Funnel, Tree, Treemap,
+  Parallel and Radar panels. Select chart buckets to zoom all time-filtered
+  panels, share the interval and navigate back.
+- Download panel data as JSON or CSV in the displayed order, with the current
+  page and result limits shown before export.
 - The node palette shows a plugin with several nodes as one row that expands to
   its nodes, with shorter names inside.
 - **Node list density** under **Appearance** offers compact, single-line rows
   in the node palette and quick-add popup.
+
+### Fixed
+
+- Grouped database tables respect the selected page size. Dashboard queries
+  preserve fractional seconds and bind time filters in the correct order on
+  MySQL and MariaDB.
+
+### Security
+
+- Polling an unsaved database panel preview now rechecks dashboard editing
+  and credential access, including for cached results.
 
 ## [0.64.1] - 2026-12-25
 

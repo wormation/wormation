@@ -4,7 +4,7 @@ import { computed, ref } from 'vue'
 
 import { Button } from '@/components/ui/button'
 import {
-  downloadCsv,
+  downloadData,
   formatExactValue,
   NUMERIC_KINDS,
   resolveCategoryColor,
@@ -18,6 +18,7 @@ const props = defineProps<{
   result: QueryResult
   page?: number
   showExport?: boolean
+  busy?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -33,6 +34,29 @@ function isNumericCol(col: ResultColumn): boolean {
   return col.role === 'measure' || NUMERIC_KINDS.has(col.kind)
 }
 
+// Exact SQL decimals may share a Number representation. Compare those strings
+// at the same scale before using their order for display and export.
+function compareValues(a: unknown, b: unknown, numeric: boolean) {
+  const left = String(a)
+  const right = String(b)
+  if (numeric) {
+    const x = Number(left)
+    const y = Number(right)
+    if (x < y) return -1
+    if (x > y) return 1
+    if (x === y) {
+      if (left === right || !/^-?\d+(\.\d+)?$/.test(left) || !/^-?\d+(\.\d+)?$/.test(right)) return 0
+      const [aWhole, aFraction = ''] = left.split('.')
+      const [bWhole, bFraction = ''] = right.split('.')
+      const scale = Math.max(aFraction.length, bFraction.length)
+      const first = BigInt(aWhole + aFraction.padEnd(scale, '0'))
+      const second = BigInt(bWhole + bFraction.padEnd(scale, '0'))
+      return first < second ? -1 : first > second ? 1 : 0
+    }
+  }
+  return left.localeCompare(right)
+}
+
 function toggleSort(index: number) {
   if (sortCol.value === index) {
     if (sortDir.value === 'desc') sortDir.value = 'asc'
@@ -46,43 +70,61 @@ function toggleSort(index: number) {
   }
 }
 
-const displayedRows = computed(() => {
-  const rows = props.result.rows
+const rowOrder = computed(() => {
+  const rows = props.result.rows.map((_, i) => i)
   if (sortCol.value === null) return rows
   const idx = sortCol.value
   const col = props.result.columns[idx]
   const numeric = col ? isNumericCol(col) : false
   const dir = sortDir.value === 'asc' ? 1 : -1
-  return [...rows].sort((a, b) => {
-    const va = a[idx]
-    const vb = b[idx]
-    if (va === null || va === undefined) return 1
-    if (vb === null || vb === undefined) return -1
-    if (numeric) {
-      const na = Number(va)
-      const nb = Number(vb)
-      if (Number.isFinite(na) && Number.isFinite(nb)) return (na - nb) * dir
-    }
-    return String(va).localeCompare(String(vb)) * dir
+  return rows.sort((a, b) => {
+    const va = props.result.rows[a]?.[idx]
+    const vb = props.result.rows[b]?.[idx]
+    if (va == null) return vb == null ? 0 : 1
+    if (vb == null) return -1
+    return compareValues(va, vb, numeric) * dir
   })
 })
+
+const displayedRows = computed(() => rowOrder.value.map((i) => props.result.rows[i] ?? []))
+const paginated = computed(() => props.result.has_more || currentPage() > 0)
+
+function download(format: 'csv' | 'json') {
+  if (props.busy) return
+  const bounds = props.result.bucket_bounds
+  downloadData(props.panel, {
+    ...props.result,
+    rows: displayedRows.value,
+    bucket_bounds: bounds && rowOrder.value.flatMap((i) => bounds[i] ?? []),
+  }, currentPage(), format)
+}
 </script>
 
 <template>
   <div class="flex h-full flex-col">
     <div
       v-if="showExport"
-      class="flex items-center justify-between border-b bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground"
+      class="flex flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground"
     >
-      <span class="tabular-nums">{{ result.total_rows.toLocaleString() }} row{{ result.total_rows === 1 ? '' : 's' }}</span>
+      <span class="mr-auto tabular-nums">
+        {{ paginated ? `Export current page (${currentPage() + 1})` : 'Export data' }}
+        · {{ displayedRows.length }} row{{ displayedRows.length === 1 ? '' : 's' }}
+      </span>
       <Button
+        v-for="format in (['json', 'csv'] as const)"
+        :key="format"
+        :disabled="busy"
         size="sm"
         variant="outline"
         class="h-7 gap-1.5 px-2 text-xs"
-        @click="downloadCsv(panel, result)"
+        @click="download(format)"
       >
-        <Download class="size-3.5" /> Export CSV
+        <Download class="size-3.5" /> {{ format.toUpperCase() }}
       </Button>
+      <span
+        v-if="result.notice || result.truncated"
+        class="w-full"
+      >{{ result.notice || 'Only the displayed results will be exported.' }}</span>
     </div>
     <div class="min-h-0 flex-1 overflow-auto">
       <table class="w-full border-collapse text-sm">
@@ -150,7 +192,7 @@ const displayedRows = computed(() => {
       </table>
     </div>
     <div
-      v-if="result.has_more || currentPage() > 0"
+      v-if="paginated"
       class="flex items-center justify-between border-t px-3 py-1.5 text-xs text-muted-foreground"
     >
       <span class="tabular-nums">Page {{ currentPage() + 1 }} · {{ result.total_rows.toLocaleString() }} total</span>
@@ -159,7 +201,7 @@ const displayedRows = computed(() => {
           size="sm"
           variant="outline"
           class="h-7 px-2"
-          :disabled="currentPage() <= 0"
+          :disabled="busy || currentPage() <= 0"
           @click="emit('update:page', currentPage() - 1)"
         >
           Previous
@@ -168,7 +210,7 @@ const displayedRows = computed(() => {
           size="sm"
           variant="outline"
           class="h-7 px-2"
-          :disabled="!result.has_more"
+          :disabled="busy || !result.has_more"
           @click="emit('update:page', currentPage() + 1)"
         >
           Next

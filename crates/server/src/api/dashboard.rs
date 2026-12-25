@@ -23,7 +23,8 @@ fn panel_perms(caller: &auth::Principal) -> PanelPermissions {
     PanelPermissions {
         tables_read: caller.allows(Scope::TablesRead),
         database_read: caller.role >= Role::Operator && caller.allows(Scope::RunsRead),
-        credentials_read: caller.allows(Scope::CredentialsRead),
+        database_preview: caller.allows(Scope::DashboardsWrite)
+            && caller.allows(Scope::CredentialsRead),
     }
 }
 

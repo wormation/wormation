@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { BarChart, LineChart, PieChart } from 'echarts/charts'
-import { DataZoomComponent, GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
+import { BarChart, FunnelChart, GaugeChart, LineChart, ParallelChart, PieChart, RadarChart, TreeChart, TreemapChart } from 'echarts/charts'
+import { DataZoomComponent, GridComponent, LegendComponent, ParallelComponent, RadarComponent, TooltipComponent } from 'echarts/components'
 import * as echarts from 'echarts/core'
 import { SVGRenderer } from 'echarts/renderers'
-import { AlertTriangle } from '@lucide/vue'
+import { AlertTriangle, ScanLine } from '@lucide/vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
+import { Button } from '@/components/ui/button'
 import {
   chartThemeTokens,
   formatCompactAxis,
@@ -13,33 +14,113 @@ import {
   isAdditiveSumResult,
   resolveCategoryColor,
   resolveCategoryLabel,
+  selectableBuckets,
+  statValue,
   type Panel,
   type QueryResult,
+  type TimeRange,
 } from '@/lib/dashboards'
 
-echarts.use([BarChart, LineChart, PieChart, GridComponent, LegendComponent, TooltipComponent, DataZoomComponent, SVGRenderer])
+import { groupedChartOption, plotWarning } from './groupedCharts'
+
+echarts.use([
+  BarChart, LineChart, PieChart, GaugeChart, FunnelChart, TreeChart, TreemapChart,
+  ParallelChart, ParallelComponent, RadarChart, RadarComponent,
+  GridComponent, LegendComponent, TooltipComponent, DataZoomComponent, SVGRenderer,
+])
 
 const props = defineProps<{
   panel: Panel
   result: QueryResult
+  allowZoom?: boolean
 }>()
+const emit = defineEmits<{ zoom: [range: TimeRange] }>()
+const bounds = computed(() => props.allowZoom ? selectableBuckets(props.result) : [])
+const selecting = ref(false)
+const first = ref(0)
+const last = ref(0)
+const anchor = ref<number>()
+const horizontal = computed(() => props.panel.chart.kind === 'bar' && props.panel.chart.horizontal)
+const selectionStyle = ref<Record<string, string>>()
+const plotHeight = computed(() => {
+  const { panel, result } = props
+  if (panel.chart.kind === 'tree' || panel.chart.kind === 'funnel') {
+    return `${Math.max(112, result.rows.length * 22 + 32)}px`
+  }
+  return undefined
+})
+
+function updateHighlight() {
+  if (!chart || !selecting.value) return
+  const axis = horizontal.value ? { yAxisIndex: 0 } : { xAxisIndex: 0 }
+  const a = chart.convertToPixel(axis, first.value)
+  const b = chart.convertToPixel(axis, last.value)
+  const step = bounds.value.length > 1
+    ? Math.abs(chart.convertToPixel(axis, 1) - chart.convertToPixel(axis, 0))
+    : 16
+  const start = `${Math.min(a, b) - step / 2}px`
+  const length = `${Math.abs(a - b) + step}px`
+  selectionStyle.value = horizontal.value
+    ? { top: start, height: length, left: '0', right: '0' }
+    : { left: start, width: length, top: '0', bottom: '0' }
+}
+watch([first, last, selecting], updateHighlight, { flush: 'post' })
+const labels = computed(() => {
+  const format = new Intl.DateTimeFormat('en-GB', {
+    timeZone: props.result.time_zone, day: '2-digit', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'shortOffset',
+  })
+  return bounds.value.map(({ start, end }) => ({ start: format.format(Date.parse(start)), end: format.format(Date.parse(end)) }))
+})
+
+function applyZoom() {
+  const start = bounds.value[first.value]?.start
+  const end = bounds.value[last.value]?.end
+  if (!start || !end || first.value > last.value) return
+  selecting.value = false
+  emit('zoom', { kind: 'custom', start, end })
+}
+
+function selectBucket(event: PointerEvent) {
+  if (!chart || !container.value || !selecting.value) return
+  if (event.type === 'pointermove' && anchor.value === undefined) return
+  const rect = container.value.getBoundingClientRect()
+  if (event.type === 'pointerdown' && !chart.containPixel({ gridIndex: 0 }, [event.clientX - rect.left, event.clientY - rect.top])) return
+  const pixel = horizontal.value ? event.clientY - rect.top : event.clientX - rect.left
+  const index = chart.convertFromPixel(horizontal.value ? { yAxisIndex: 0 } : { xAxisIndex: 0 }, pixel)
+  if (!Number.isInteger(index) || !bounds.value[index]) return
+  if (event.type === 'pointerdown') {
+    container.value.setPointerCapture(event.pointerId)
+    anchor.value = index
+  }
+  first.value = Math.min(anchor.value ?? index, index)
+  last.value = Math.max(anchor.value ?? index, index)
+}
+
+watch(bounds, () => {
+  selecting.value = false
+  anchor.value = undefined
+  first.value = last.value = 0
+})
 
 const container = ref<HTMLDivElement>()
 let chart: echarts.ECharts | undefined
 let resizeObserver: ResizeObserver | undefined
 let themeObserver: MutationObserver | undefined
 
-const isNegativePie = computed(() =>
+const warning = computed(() =>
   props.panel.chart.kind === 'pie'
   && props.result.rows.some((r) => {
     const val = Number(r[1])
     return Number.isFinite(val) && val < 0
-  }),
+  }) ? 'Negative values cannot be shown as a pie' : plotWarning(props.panel, props.result),
 )
 
 function buildOption(): echarts.EChartsCoreOption {
   const theme = chartThemeTokens()
   const { panel, result } = props
+  const grouped = groupedChartOption(panel, result, theme)
+  if (grouped) return grouped
   const dimCol = result.columns[0]
   const seriesCols = result.columns.slice(1)
   const categories = result.rows.map((r) => resolveCategoryLabel(r[0], dimCol, result))
@@ -118,8 +199,9 @@ function buildOption(): echarts.EChartsCoreOption {
   const isBar = panel.chart.kind === 'bar'
   const isHorizontal = panel.chart.kind === 'bar' && panel.chart.horizontal
   const isStacked = panel.chart.kind === 'bar' && panel.chart.mode === 'stacked'
-  const showPoints = panel.chart.kind === 'line' ? panel.chart.show_points : false
-  const connectGaps = panel.chart.kind === 'line' ? panel.chart.connect_gaps : false
+  const showPoints = 'show_points' in panel.chart && panel.chart.show_points
+  const connectGaps = 'connect_gaps' in panel.chart && panel.chart.connect_gaps
+  const isArea = panel.chart.kind === 'area'
   const useZoom = !isHorizontal && categories.length > 48
 
   const series = seriesCols.map((col, si) => {
@@ -152,10 +234,10 @@ function buildOption(): echarts.EChartsCoreOption {
             },
           }
         : {
-            smooth: 0.2,
+            smooth: isArea ? false : 0.2,
             symbolSize: showPoints ? 6 : 0,
             lineStyle: { width: 2.2 },
-            areaStyle: seriesCols.length <= 2
+            areaStyle: isArea ? { origin: 0, opacity: 0.26 } : seriesCols.length <= 2
               ? {
                   color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
                     { offset: 0, color: withAlpha(seriesColor, 0.24) },
@@ -267,19 +349,30 @@ function escapeHtml(text: string): string {
 }
 
 function render() {
-  if (!container.value || isNegativePie.value) return
+  if (!container.value || warning.value) return
   if (!chart) {
     chart = echarts.init(container.value, undefined, { renderer: 'svg' })
+    chart.on('datazoom', updateHighlight)
   }
   chart.setOption(buildOption(), { notMerge: true })
 }
 
-onMounted(() => {
+watch(container, (el) => {
+  resizeObserver?.disconnect()
+  chart?.dispose()
+  chart = undefined
+  if (!el) return
   render()
-  if (container.value && typeof ResizeObserver !== 'undefined') {
-    resizeObserver = new ResizeObserver(() => chart?.resize())
-    resizeObserver.observe(container.value)
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => {
+      chart?.resize()
+      updateHighlight()
+    })
+    resizeObserver.observe(el)
   }
+}, { flush: 'post' })
+
+onMounted(() => {
   if (typeof MutationObserver !== 'undefined') {
     themeObserver = new MutationObserver(() => render())
     themeObserver.observe(document.documentElement, {
@@ -300,23 +393,123 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <dl
+    v-if="panel.chart.kind === 'stat'"
+    class="flex h-full flex-col items-center justify-center gap-2 overflow-auto px-3 text-center"
+  >
+    <dt class="text-sm text-muted-foreground">
+      {{ result.columns[0]?.label }}
+    </dt>
+    <dd class="max-w-full text-4xl font-semibold break-all tabular-nums">
+      {{ statValue(panel, result) }}
+    </dd>
+  </dl>
   <div
-    v-if="isNegativePie"
+    v-else-if="warning"
     class="flex h-full flex-col items-center justify-center gap-2 px-6 text-center"
   >
     <AlertTriangle class="size-5 text-warning" />
     <p class="text-sm font-medium">
-      Negative values cannot be shown as a pie
+      {{ warning }}
     </p>
-    <p class="max-w-xs text-xs text-muted-foreground">
+    <p
+      v-if="warning !== 'No data'"
+      class="max-w-xs text-xs text-muted-foreground"
+    >
       Switch this panel to a Bar chart or Table, or open View data to inspect exact values.
     </p>
   </div>
   <div
     v-else
-    ref="container"
-    class="h-full w-full"
-    role="img"
-    :aria-label="`${panel.title} chart. Use View data for the exact table.`"
-  />
+    class="flex h-full flex-col overflow-auto"
+  >
+    <div
+      class="relative min-h-28 w-full flex-1 overflow-hidden"
+      :style="{ minHeight: plotHeight }"
+    >
+      <div
+        ref="container"
+        class="h-full w-full"
+        :class="{ 'touch-none cursor-crosshair select-none': selecting }"
+        role="img"
+        :aria-label="`${panel.title} chart. Use View data for the exact table.`"
+        @pointerdown="selectBucket"
+        @pointermove="selectBucket"
+        @lostpointercapture="anchor = undefined"
+      />
+      <div
+        v-if="selecting && selectionStyle"
+        aria-hidden="true"
+        class="pointer-events-none absolute border-primary bg-primary/10"
+        :class="horizontal ? 'border-y' : 'border-x'"
+        :style="selectionStyle"
+      />
+    </div>
+    <div
+      v-if="bounds.length"
+      class="flex flex-wrap items-center justify-end gap-1 text-xs"
+      @keydown.esc.stop="selecting = false"
+    >
+      <Button
+        v-if="!selecting"
+        size="sm"
+        variant="ghost"
+        class="h-7 text-xs"
+        @click="selecting = true"
+      >
+        <ScanLine class="size-3.5" /> Select time range
+      </Button>
+      <template v-else>
+        <span class="w-full text-muted-foreground">Drag across the chart or choose buckets · {{ result.time_zone }}</span>
+        <select
+          v-model.number="first"
+          aria-label="First bucket"
+          class="min-w-0 flex-1 rounded border bg-background p-1"
+          @change="last = Math.max(first, last)"
+        >
+          <option
+            v-for="(label, i) in labels"
+            :key="i"
+            :value="i"
+          >
+            {{ label.start }}
+          </option>
+        </select>
+        <span>to</span>
+        <select
+          v-model.number="last"
+          aria-label="Last bucket (exclusive end)"
+          class="min-w-0 flex-1 rounded border bg-background p-1"
+        >
+          <option
+            v-for="(label, i) in labels"
+            :key="i"
+            :value="i"
+            :disabled="i < first"
+          >
+            {{ label.end }}
+          </option>
+        </select>
+        <p
+          class="w-full tabular-nums"
+          aria-live="polite"
+        >
+          {{ labels[first]?.start }} – {{ labels[last]?.end }}
+        </p>
+        <Button
+          size="sm"
+          variant="ghost"
+          @click="selecting = false"
+        >
+          Cancel
+        </Button>
+        <Button
+          size="sm"
+          @click="applyZoom"
+        >
+          Apply to dashboard
+        </Button>
+      </template>
+    </div>
+  </div>
 </template>

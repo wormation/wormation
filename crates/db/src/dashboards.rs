@@ -191,18 +191,23 @@ pub async fn update(
     })?;
 
     let mut tx = pool.begin().await?;
-    let existing: Option<i32> = sqlx::query_scalar(
-        "SELECT revision FROM dashboards WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+    let existing: Option<(i32, i64)> = sqlx::query_as(
+        "SELECT revision, (definition->>'version')::bigint FROM dashboards WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
     )
     .bind(tenant)
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some(current) = existing else {
+    let Some((current, version)) = existing else {
         return Err(SaveError::NotFound);
     };
     if current != expected_revision {
         return Err(SaveError::Conflict);
+    }
+    if version > i64::from(definition.version) {
+        return Err(SaveError::Invalid(
+            "cannot downgrade dashboard version".into(),
+        ));
     }
     let record: Record = sqlx::query_as(
         "UPDATE dashboards
