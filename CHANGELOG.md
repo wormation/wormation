@@ -16,8 +16,6 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   and workers before using it. Set `WORMATION_PLUGIN_CURATED=false` to turn it off.
 - Install a Marketplace plugin directly from the list. Wormation opens the
   review of its newest stable release.
-- **Select all requested** in the approval dialog selects everything a plugin
-  requests. Nothing is approved until you confirm.
 - Agents with admin access can read the plugin catalog with `list_curated_plugins`.
 - `validate_flow`, `create_flow` and `patch_flow` warn about required fields
   without a value and about unknown field names of plugin nodes. Drafts can
@@ -31,6 +29,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   The marketplace is now **Community marketplace** and moved to **More**, with
   **Private sources** and **Development**. Marketplace instances are now under
   **Community marketplace → Instances**.
+- Plugin administrators can select all node permissions or only field lookups
+  for one installed version. Identical lookups share a row with per-node controls.
 - Administrators can edit saved connection destinations, including OpenAI-compatible
   Base URLs, without replacing flow references. Changing the destination requires
   re-entering the secrets. Older clients must reload with a current editor to

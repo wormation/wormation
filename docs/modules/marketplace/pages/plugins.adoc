@@ -462,8 +462,9 @@ same rules as plugins from the Wormation organization.
 quality checks and the repository.
 . Wait while Wormation downloads and checks the release. Missing credential providers are
 installed first.
-. Review the requested destinations, operations and credentials. *Select all requested* selects
-them together. Choose *Enable*, or *Not now* to keep the plugin disabled.
+. Review the requested destinations, operations and credentials. Select hosts and
+credential types individually. *Accept all node permissions* selects the operations together.
+Choose *Enable*, or *Not now* to keep the plugin disabled.
 
 The release is installed disabled and has no access until you approve it. Wormation compares the
 file with the SHA-256 of the tested release. If they differ, installation stops and nothing is
@@ -653,8 +654,24 @@ Changing credentials or removing a registration invalidates pending previews but
 
 Choose *Preview* on the exact tag. Compare signature, component and bundle hashes,
 exports and permissions. Confirm any source change and choose *Install version* within 15 minutes.
-After installation, review optional permissions and choose *Enable* to add the nodes to the palette.
-Choose *Not now* to leave the version disabled until you enable it in *Manage capabilities*. *Check for updates*
+After installation, review access for this version. You can reopen this dialog
+under *Installed → Manage capabilities*.
+
+* *Accept all node permissions* selects every available node operation,
+  including any uploads, downloads, callbacks and protected operations.
+  Review the counts and any excluded permissions. Hosts, credential types,
+  account links, trust confirmations and protected bindings remain separate.
+* *Accept all lookups* selects only field searches. Check the request and
+  the data editors can see. Leave lookups off to enter values manually.
+* Identical lookups using the same connection type share a row. Select the
+  row to allow the lookup on every listed node, or expand the node count to
+  make exceptions. *Undo* restores the selection before a bulk action until
+  the next permission edit.
+
+Choose *Enable* or *Save capabilities* to apply the selection. *Not now*
+leaves a new version disabled. Earlier versions keep their own grants.
+
+*Check for updates*
 uses only the recorded source. If you installed a prerelease, *Include prereleases*
 is selected automatically, even for a tag like `v0.1.0` marked as a prerelease by the source.
 Replace the node in a draft, reconnect, test and publish.

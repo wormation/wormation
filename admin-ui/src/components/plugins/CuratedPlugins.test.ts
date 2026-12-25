@@ -151,7 +151,7 @@ it('installs a provider and the plugin with one click and asks for access before
     expect(dialog()?.textContent).toContain('Enable notes 1.2.0?')
     const host = () => document.querySelector<HTMLInputElement>('[role=dialog] input[type=checkbox]')
     expect(host()?.checked).toBe(false)
-    button('Select all requested')?.click()
+    host()?.click()
     await flushPromises()
     expect(host()?.checked).toBe(true)
     button('Enable')?.click()
