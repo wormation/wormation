@@ -180,13 +180,16 @@ export function tableFilterOptions(kind: Kind) {
       { value: String(Op.EQUAL), label: 'Equals' },
     )
   } else {
-    options.push({ value: String(Op.EQUAL), label: kind === Kind.DATE ? 'On' : 'Equals' })
+    options.push({ value: String(Op.EQUAL), label: kind === Kind.DATE ? 'On' : 'Equals' }, { value: String(Op.NOT_EQUAL), label: kind === Kind.DATE ? 'Not on' : 'Not equals' })
   }
   if (isText(kind)) {
     options.push(
       { value: String(Op.CONTAINS), label: 'Contains' },
+      { value: String(Op.NOT_CONTAINS), label: 'Not contains' },
       { value: String(Op.STARTS_WITH), label: 'Starts with' },
+      { value: String(Op.NOT_STARTS_WITH), label: 'Not starts with' },
       { value: String(Op.ENDS_WITH), label: 'Ends with' },
+      { value: String(Op.NOT_ENDS_WITH), label: 'Not ends with' },
     )
   }
   if (ordered.has(kind)) {
@@ -200,7 +203,8 @@ export function tableFilterOptions(kind: Kind) {
 }
 
 export function filterTakesValue(operator: number) {
-  return [Op.EQUAL, Op.CONTAINS, Op.LESS, Op.GREATER, Op.RANGE, Op.STARTS_WITH, Op.ENDS_WITH, Op.CONTAINS_ANY, Op.CONTAINS_ALL, Op.CONTAINS_NONE].includes(operator)
+  return [Op.EQUAL, Op.CONTAINS, Op.LESS, Op.GREATER, Op.RANGE, Op.STARTS_WITH, Op.ENDS_WITH, Op.CONTAINS_ANY, Op.CONTAINS_ALL, Op.CONTAINS_NONE,
+    Op.NOT_EQUAL, Op.NOT_CONTAINS, Op.NOT_STARTS_WITH, Op.NOT_ENDS_WITH].includes(operator)
 }
 
 export function controlValue(encoded: string | undefined, kind: Kind): string {

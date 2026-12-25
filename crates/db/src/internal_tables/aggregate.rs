@@ -10,8 +10,9 @@ use wormation_dashboards::{
     MAX_RESULT_BYTES, MAX_RESULT_POINTS, MAX_SERIES, MAX_TABLE_PAGE_SIZE, Measure, MeasureOp,
     OptionMeta, Panel, PanelErrorKind, PanelSource, QueryResult, ResolvedRange, ResultColumn,
     ResultColumnRole, RowTableColumnRef, SeriesMeta, TimeBucket, build_buckets,
-    check_result_budget, json_path_label, parse_json_path, parse_timezone, row_table_order,
-    to_pg_text_array,
+    check_result_budget,
+    expression::{self, ColumnType, Compiled, Compiler, Dialect, Part, SourceColumn},
+    json_path_label, parse_json_path, parse_timezone, row_table_order, to_pg_text_array,
 };
 use wormation_engine::internal_table::Filters as EngFilters;
 
@@ -133,6 +134,84 @@ fn is_temporal(kind: Kind) -> bool {
 
 fn is_groupable(kind: Kind) -> bool {
     !matches!(kind, Kind::Json | Kind::MultiSelect | Kind::Tags)
+}
+
+/// One grouping of an aggregate query. Expressions have no single source column.
+struct Dim<'a> {
+    kind: DimensionKind,
+    column: Option<&'a Column>,
+    path: Option<Vec<String>>,
+    label: String,
+    expression: Option<Compiled>,
+}
+
+impl Dim<'_> {
+    fn result_column(&self, key: String) -> ResultColumn {
+        let bucket = self.kind == DimensionKind::TimeBucket;
+        ResultColumn {
+            key,
+            label: self.label.clone(),
+            kind: match (self.column, &self.expression) {
+                _ if bucket => "time_bucket",
+                (_, Some(expression)) => expression.kind.as_str(),
+                (Some(column), _) if self.path.is_none() => kind_name(column.kind),
+                _ => "text",
+            }
+            .into(),
+            role: if bucket {
+                ResultColumnRole::TimeBucket
+            } else {
+                ResultColumnRole::Dimension
+            },
+            source_column: self.column.map(|c| c.id.to_string()),
+            currency: self.column.and_then(column_currency),
+            decimals: None,
+        }
+    }
+}
+
+fn count_or_null(op: MeasureOp) -> Value {
+    if matches!(op, MeasureOp::CountRows | MeasureOp::CountDistinct) {
+        Value::String("0".into())
+    } else {
+        Value::Null
+    }
+}
+
+fn expression_column(column: &Column) -> SourceColumn {
+    let ident = column_sql(column.id);
+    let (sql, kind) = match column.kind {
+        Kind::Json => (ident, ColumnType::Json),
+        Kind::Boolean => (ident, ColumnType::Bool),
+        Kind::Timestamp => (ident, ColumnType::Instant),
+        Kind::Datetime => (ident, ColumnType::Local),
+        Kind::Date => (ident, ColumnType::Date),
+        kind if !is_groupable(kind) => (ident, ColumnType::Unsupported),
+        kind if is_numeric(kind) => (ident, ColumnType::Number),
+        _ => (ident, ColumnType::Text),
+    };
+    SourceColumn {
+        sql,
+        kind,
+        name: column.name.clone(),
+    }
+}
+
+fn compile_dimension(
+    dim: &wormation_dashboards::Dimension,
+    schema: &Schema,
+    tz: chrono_tz::Tz,
+) -> Result<Compiled, DashboardError> {
+    let invalid = |e: wormation_dashboards::Error| {
+        DashboardError::new(PanelErrorKind::InvalidQuery, e.to_string())
+    };
+    for column in expression::used_columns(dim, false).map_err(invalid)? {
+        resolve_col(schema, &column)?;
+    }
+    let resolve = |id: &str| resolve_col(schema, id).ok().map(expression_column);
+    Compiler::new(Dialect::Postgres, tz, false, &resolve)
+        .compile(dim)
+        .map_err(invalid)
 }
 
 fn parse_col_id(raw: &str) -> Result<Uuid, DashboardError> {
@@ -283,6 +362,11 @@ enum SqlExpr {
         path: Vec<String>,
         suffix: String,
     },
+    /// A compiled grouping expression.
+    Parts {
+        parts: Vec<Part>,
+        suffix: String,
+    },
 }
 
 impl SqlExpr {
@@ -317,6 +401,17 @@ impl SqlExpr {
                     ))
                     .push_bind(path.clone())
                     .push(format!("::text[])::numeric END){suffix}"));
+            }
+            Self::Parts { parts, suffix } => {
+                for part in parts {
+                    match part {
+                        Part::Sql(sql) => query.push(sql),
+                        Part::Bind(text) => query.push_bind(text.clone()),
+                        Part::BindArray(path) => query.push_bind(path.clone()),
+                        Part::Wall(_) => unreachable!("Postgres converts time zones itself"),
+                    };
+                }
+                query.push(suffix);
             }
         }
     }
@@ -1036,18 +1131,30 @@ async fn run_aggregate(
     filters: Option<&EngFilters<rows::CheckedFilter>>,
     page: usize,
 ) -> Result<QueryResult, DashboardError> {
-    type DimSpec<'a> = (
-        DimensionKind,
-        &'a Column,
-        Option<Vec<String>>,
-        Option<String>,
-    );
-    let mut dim_cols: Vec<DimSpec<'_>> = Vec::with_capacity(panel.query.dimensions.len());
+    let mut dim_cols: Vec<Dim<'_>> = Vec::with_capacity(panel.query.dimensions.len());
     let mut has_time_bucket = false;
     let mut bucket_col: Option<&Column> = None;
 
     for dim in &panel.query.dimensions {
+        if dim.kind == DimensionKind::Expression {
+            let compiled = compile_dimension(dim, schema, tz)?;
+            dim_cols.push(Dim {
+                kind: dim.kind,
+                column: None,
+                path: None,
+                label: compiled.label.clone(),
+                expression: Some(compiled),
+            });
+            continue;
+        }
         let col = resolve_col(schema, &dim.column)?;
+        let plain = |path, label| Dim {
+            kind: dim.kind,
+            column: Some(col),
+            path,
+            label,
+            expression: None,
+        };
         let json_path = dim
             .json_path
             .as_deref()
@@ -1071,7 +1178,7 @@ async fn run_aggregate(
             }
             has_time_bucket = true;
             bucket_col = Some(col);
-            dim_cols.push((dim.kind, col, None, None));
+            dim_cols.push(plain(None, col.name.clone()));
         } else if let Some(p) = json_path {
             if col.kind != Kind::Json {
                 return Err(DashboardError::new(
@@ -1082,7 +1189,7 @@ async fn run_aggregate(
             let segs = parse_json_path(p)
                 .map_err(|e| DashboardError::new(PanelErrorKind::InvalidQuery, e.to_string()))?;
             let label = json_path_label(&col.name, &segs);
-            dim_cols.push((dim.kind, col, Some(to_pg_text_array(&segs)), Some(label)));
+            dim_cols.push(plain(Some(to_pg_text_array(&segs)), label));
         } else if !is_groupable(col.kind) {
             return Err(DashboardError::new(
                 PanelErrorKind::InvalidQuery,
@@ -1092,7 +1199,7 @@ async fn run_aggregate(
                 ),
             ));
         } else {
-            dim_cols.push((dim.kind, col, None, None));
+            dim_cols.push(plain(None, col.name.clone()));
         }
     }
 
@@ -1138,14 +1245,23 @@ async fn run_aggregate(
     let mut option_meta = BTreeMap::new();
     let mut link_cols = Vec::new();
 
-    for (idx, (dkind, col, json_arr, _)) in dim_cols.iter().enumerate() {
+    for (idx, dim) in dim_cols.iter().enumerate() {
+        let Some(col) = dim.column else {
+            let parts = dim.expression.iter().flat_map(|e| e.parts.clone());
+            select_exprs.push(SqlExpr::Parts {
+                parts: parts.collect(),
+                suffix: format!(" AS d{idx}"),
+            });
+            group_exprs.push(SqlExpr::Static((idx + 1).to_string()));
+            continue;
+        };
         if let Some(meta) = option_meta_for(col) {
             option_meta.insert(col.id.to_string(), meta);
         }
-        if *dkind == DimensionKind::TimeBucket {
+        if dim.kind == DimensionKind::TimeBucket {
             select_exprs.push(SqlExpr::Static(format!("_b.idx::text AS d{idx}")));
             group_exprs.push(SqlExpr::Static("_b.idx".to_owned()));
-        } else if let Some(path) = json_arr {
+        } else if let Some(path) = &dim.path {
             let ident = column_sql(col.id);
             select_exprs.push(SqlExpr::JsonExtract {
                 prefix: String::new(),
@@ -1161,7 +1277,7 @@ async fn run_aggregate(
             select_exprs.push(SqlExpr::Static(format!("{ident}::text AS d{idx}")));
             group_exprs.push(SqlExpr::Static(ident));
             if col.kind == Kind::Link {
-                link_cols.push((idx, *col));
+                link_cols.push((idx, col));
             }
         }
     }
@@ -1179,7 +1295,9 @@ async fn run_aggregate(
         let mut aliased = expr.clone();
         match &mut aliased {
             SqlExpr::Static(s) => s.push_str(&format!(" AS m{idx}")),
-            SqlExpr::JsonExtract { suffix, .. } | SqlExpr::JsonNumeric { suffix, .. } => {
+            SqlExpr::JsonExtract { suffix, .. }
+            | SqlExpr::JsonNumeric { suffix, .. }
+            | SqlExpr::Parts { suffix, .. } => {
                 suffix.push_str(&format!(" AS m{idx}"));
             }
         }
@@ -1222,8 +1340,6 @@ async fn run_aggregate(
 
     // If split_by is active, pivot series into columns (limit MAX_SERIES = 10).
     if let Some(scol) = split_col {
-        let dim_pairs: Vec<(DimensionKind, &Column)> =
-            dim_cols.iter().map(|(k, c, _, _)| (*k, *c)).collect();
         let m0 = &measure_specs[0];
         let m_tuple = (m0.0, m0.1, String::new(), m0.3.clone(), m0.4.clone());
         return pivot_split_result(
@@ -1231,7 +1347,7 @@ async fn run_aggregate(
             tenant,
             schema,
             panel,
-            &dim_pairs,
+            &dim_cols[0],
             scol,
             &m_tuple,
             resolved_bucket,
@@ -1246,26 +1362,8 @@ async fn run_aggregate(
 
     // Build column definitions.
     let mut result_cols = Vec::new();
-    for (idx, (dkind, col, json_arr, jlabel)) in dim_cols.iter().enumerate() {
-        result_cols.push(ResultColumn {
-            key: format!("d{idx}"),
-            label: jlabel.clone().unwrap_or_else(|| col.name.clone()),
-            kind: if *dkind == DimensionKind::TimeBucket {
-                "time_bucket".into()
-            } else if json_arr.is_some() {
-                "text".into()
-            } else {
-                kind_name(col.kind).into()
-            },
-            role: if *dkind == DimensionKind::TimeBucket {
-                ResultColumnRole::TimeBucket
-            } else {
-                ResultColumnRole::Dimension
-            },
-            source_column: Some(col.id.to_string()),
-            currency: column_currency(col),
-            decimals: None,
-        });
+    for (idx, dim) in dim_cols.iter().enumerate() {
+        result_cols.push(dim.result_column(format!("d{idx}")));
     }
     for (idx, m, _, kind, src_col, auto_label) in &measure_specs {
         let src_column = src_col
@@ -1323,13 +1421,7 @@ async fn run_aggregate(
                 row.extend(vals);
             } else {
                 for (_, m, _, _, _, _) in &measure_specs {
-                    row.push(
-                        if matches!(m.op, MeasureOp::CountRows | MeasureOp::CountDistinct) {
-                            Value::String("0".into())
-                        } else {
-                            Value::Null
-                        },
-                    );
+                    row.push(count_or_null(m.op));
                 }
             }
             rows_out.push(row);
@@ -1337,19 +1429,21 @@ async fn run_aggregate(
     } else {
         for r in raw_rows {
             let mut row = Vec::with_capacity(dim_count + meas_count);
-            for (i, (dkind, col, json_arr, _)) in dim_cols.iter().enumerate() {
+            for (i, dim) in dim_cols.iter().enumerate() {
                 let text: Option<String> = r.try_get(i).ok().flatten();
-                if *dkind == DimensionKind::TimeBucket {
+                if dim.kind == DimensionKind::TimeBucket {
                     let label = text
                         .and_then(|s| s.parse::<usize>().ok())
                         .and_then(|idx| buckets.get(idx))
                         .map(|b| Value::String(b.label.clone()))
                         .unwrap_or(Value::Null);
                     row.push(label);
-                } else if json_arr.is_some() {
-                    row.push(text.map(Value::String).unwrap_or(Value::Null));
-                } else {
+                } else if let Some(expression) = &dim.expression {
+                    row.push(expression.value(text));
+                } else if let Some(col) = dim.column.filter(|_| dim.path.is_none()) {
                     row.push(value_from_text(text, col.kind, is_exact_numeric(col.kind)));
+                } else {
+                    row.push(text.map(Value::String).unwrap_or(Value::Null));
                 }
             }
             for m_i in 0..meas_count {
@@ -1358,6 +1452,21 @@ async fn run_aggregate(
             }
             rows_out.push(row);
         }
+    }
+
+    // List every hour, weekday or month. Ranked charts and Pie show the largest groups.
+    let cycle = match (&panel.chart, dim_cols.as_slice()) {
+        (ChartConfig::Bar { .. } | ChartConfig::Table { .. }, [dim]) => {
+            dim.expression.as_ref().and_then(|e| e.cycle)
+        }
+        _ => None,
+    };
+    if let Some(cycle) = cycle {
+        let defaults: Vec<_> = measure_specs
+            .iter()
+            .map(|(_, m, ..)| count_or_null(m.op))
+            .collect();
+        expression::complete_cycle(&mut rows_out, cycle, &defaults);
     }
 
     // Apply sorting for non-time-bucket charts.
@@ -1370,16 +1479,23 @@ async fn run_aggregate(
                 })
                 .unwrap_or(dim_count);
             let desc = sort.direction == wormation_dashboards::SortDirection::Desc;
-            rows_out.sort_by(|a, b| {
-                let ord = if col_idx >= dim_count {
-                    parse_sort_decimal(&a[col_idx])
-                        .partial_cmp(&parse_sort_decimal(&b[col_idx]))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                } else {
-                    a[col_idx].to_string().cmp(&b[col_idx].to_string())
-                };
-                if desc { ord.reverse() } else { ord }
-            });
+            if let Some(expression) = dim_cols.get(col_idx).and_then(|d| d.expression.as_ref()) {
+                let numeric = expression.kind == expression::ResultKind::Number;
+                expression::sort_rows(&mut rows_out, col_idx, sort.direction, numeric);
+            } else {
+                rows_out.sort_by(|a, b| {
+                    let ord = if col_idx >= dim_count {
+                        parse_sort_decimal(&a[col_idx])
+                            .partial_cmp(&parse_sort_decimal(&b[col_idx]))
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    } else {
+                        a[col_idx].to_string().cmp(&b[col_idx].to_string())
+                    };
+                    if desc { ord.reverse() } else { ord }
+                });
+            }
+        } else if cycle.is_some() {
+            // Already in calendar order.
         } else if matches!(panel.chart, ChartConfig::Table { .. }) {
             wormation_dashboards::rank_groups(&mut rows_out, dim_count, usize::MAX);
         } else if meas_count > 0 {
@@ -1506,7 +1622,7 @@ async fn pivot_split_result(
     tenant: Uuid,
     schema: &Schema,
     panel: &Panel,
-    dim_cols: &[(DimensionKind, &Column)],
+    dim: &Dim<'_>,
     split_col: &Column,
     measure: &(usize, &Measure, String, String, Option<String>),
     resolved_bucket: Option<BucketSize>,
@@ -1516,8 +1632,7 @@ async fn pivot_split_result(
     option_meta: BTreeMap<String, Vec<OptionMeta>>,
     link_cols: Vec<(usize, &Column)>,
 ) -> Result<QueryResult, DashboardError> {
-    let (dim_kind, dim_col) = dim_cols[0];
-    let is_bucket = dim_kind == DimensionKind::TimeBucket;
+    let is_bucket = dim.kind == DimensionKind::TimeBucket;
     let is_additive = measure.1.op.is_additive();
 
     let mut series_totals: HashMap<String, f64> = HashMap::new();
@@ -1528,7 +1643,12 @@ async fn pivot_split_result(
         let d_raw: Option<String> = r.try_get(0).ok().flatten();
         let s_raw: Option<String> = r.try_get(1).ok().flatten();
         let m_raw: Option<String> = r.try_get(2).ok().flatten();
-        let Some(d_key) = d_raw else { continue };
+        // Typed expression groups travel as JSON, which keeps `(empty)` apart from text.
+        let d_key = match (&dim.expression, d_raw) {
+            (Some(expression), raw) => expression.value(raw).to_string(),
+            (None, Some(raw)) => raw,
+            (None, None) => continue,
+        };
         let s_key = s_raw.unwrap_or_else(|| "(empty)".into());
         let val = m_raw.map(Value::String).unwrap_or(Value::Null);
         let mag = parse_sort_decimal(&val);
@@ -1596,7 +1716,13 @@ async fn pivot_split_result(
             list.truncate(MAX_CATEGORIES);
         }
         list.into_iter()
-            .map(|(k, _)| (k.clone(), Value::String(k)))
+            .map(|(k, _)| {
+                let value = match &dim.expression {
+                    Some(_) => serde_json::from_str(&k).unwrap_or(Value::Null),
+                    None => Value::String(k.clone()),
+                };
+                (k, value)
+            })
             .collect()
     };
 
@@ -1606,14 +1732,7 @@ async fn pivot_split_result(
         .map(|(i, (k, _))| (k.clone(), i))
         .collect();
 
-    let default_val = if matches!(
-        measure.1.op,
-        MeasureOp::CountRows | MeasureOp::CountDistinct
-    ) {
-        Value::String("0".into())
-    } else {
-        Value::Null
-    };
+    let default_val = count_or_null(measure.1.op);
     let mut rows_out: Vec<Vec<Value>> = dim_keys
         .iter()
         .map(|(_, label)| {
@@ -1645,6 +1764,18 @@ async fn pivot_split_result(
         }
     }
 
+    if let Some(expression) = &dim.expression {
+        let defaults = vec![default_val; final_series.len()];
+        if let Some(cycle) = expression.cycle {
+            expression::complete_cycle(&mut rows_out, cycle, &defaults);
+        }
+        let numeric = expression.kind == expression::ResultKind::Number;
+        // Series have no columns to sort by, so only the group itself applies.
+        if let Some(sort) = panel.query.sort.first().filter(|s| s.field == "d0") {
+            expression::sort_rows(&mut rows_out, 0, sort.direction, numeric);
+        }
+    }
+
     let split_labels: HashMap<String, String> = option_meta
         .get(&split_col.id.to_string())
         .map(|opts| {
@@ -1654,24 +1785,7 @@ async fn pivot_split_result(
         })
         .unwrap_or_default();
 
-    let mut columns = vec![ResultColumn {
-        key: "d0".into(),
-        label: dim_col.name.clone(),
-        kind: if is_bucket {
-            "time_bucket"
-        } else {
-            kind_name(dim_col.kind)
-        }
-        .into(),
-        role: if is_bucket {
-            ResultColumnRole::TimeBucket
-        } else {
-            ResultColumnRole::Dimension
-        },
-        source_column: Some(dim_col.id.to_string()),
-        currency: column_currency(dim_col),
-        decimals: None,
-    }];
+    let mut columns = vec![dim.result_column("d0".into())];
     let mut series = Vec::with_capacity(final_series.len());
     for (idx, key) in final_series.iter().enumerate() {
         let col_key = format!("s{idx}");

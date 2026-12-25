@@ -428,81 +428,62 @@ pub fn build_buckets(
 
 /// Build constant-offset UTC intervals covering `[start, end)` so SQL dialects
 /// without timezone tables (MySQL, SQL Server) convert instants to local time accurately.
-pub fn offset_segments(start: DateTime<Utc>, end: DateTime<Utc>, tz: Tz) -> Vec<OffsetSegment> {
-    if start >= end {
-        return Vec::new();
-    }
+/// Fails if the offset changes more than `limit` times.
+pub fn offset_segments(
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    tz: Tz,
+    limit: usize,
+) -> Result<Vec<OffsetSegment>> {
+    let offset = |at: DateTime<Utc>| at.with_timezone(&tz).offset().fix().local_minus_utc();
     let mut segments = Vec::new();
-    let mut seg_start = start;
-    let mut current_offset = start.with_timezone(&tz).offset().fix().local_minus_utc();
-
-    // Sample hourly, and binary-search exact transition moments when the offset changes.
-    let step = Duration::hours(1);
-    let mut probe = start + step;
-    while probe < end {
-        let off = probe.with_timezone(&tz).offset().fix().local_minus_utc();
-        if off != current_offset {
-            let mut lo = probe - step;
-            let mut hi = probe;
-            while (hi - lo) > Duration::seconds(1) {
-                let mid = lo + (hi - lo) / 2;
-                let mid_off = mid.with_timezone(&tz).offset().fix().local_minus_utc();
-                if mid_off == current_offset {
-                    lo = mid;
-                } else {
-                    hi = mid;
-                }
-            }
-            let transition = hi;
-            if transition > seg_start {
-                segments.push(OffsetSegment {
-                    start: seg_start,
-                    end: transition,
-                    offset_seconds: current_offset,
-                });
-            }
-            seg_start = transition;
-            current_offset = off;
-        }
-        probe += step;
-    }
-    // Check final edge in case a transition fell in the last partial hour.
-    let end_probe = end - Duration::seconds(1);
-    if end_probe > seg_start {
-        let end_off = end_probe
-            .with_timezone(&tz)
-            .offset()
-            .fix()
-            .local_minus_utc();
-        if end_off != current_offset {
-            let mut lo = (probe - step).max(seg_start);
-            let mut hi = end_probe;
-            while (hi - lo) > Duration::seconds(1) {
-                let mid = lo + (hi - lo) / 2;
-                let mid_off = mid.with_timezone(&tz).offset().fix().local_minus_utc();
-                if mid_off == current_offset {
-                    lo = mid;
-                } else {
-                    hi = mid;
-                }
-            }
-            if hi > seg_start {
-                segments.push(OffsetSegment {
-                    start: seg_start,
-                    end: hi,
-                    offset_seconds: current_offset,
-                });
-                seg_start = hi;
-                current_offset = end_off;
-            }
-        }
-    }
-    segments.push(OffsetSegment {
-        start: seg_start,
+    let mut segment = OffsetSegment {
+        start,
         end,
-        offset_seconds: current_offset,
-    });
-    segments
+        offset_seconds: offset(start),
+    };
+    let mut probe = start;
+    while probe < end {
+        // Zones never change their offset twice within a day.
+        let next = (probe + Duration::days(1)).min(end);
+        let after = offset(next);
+        if after != segment.offset_seconds {
+            let (mut lo, mut hi) = (probe, next);
+            while hi - lo > Duration::seconds(1) {
+                let mid = lo + (hi - lo) / 2;
+                if offset(mid) == segment.offset_seconds {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            // Transitions fall on whole seconds.
+            let change = Utc
+                .timestamp_opt(hi.timestamp(), 0)
+                .single()
+                .unwrap_or(hi)
+                .max(segment.start);
+            if change < end {
+                if segments.len() == limit {
+                    return Err(Error::Limit(format!(
+                        "the data spans more than {limit} clock changes; add a time filter"
+                    )));
+                }
+                segments.push(OffsetSegment {
+                    end: change,
+                    ..segment
+                });
+                segment = OffsetSegment {
+                    start: change,
+                    end,
+                    offset_seconds: after,
+                };
+            }
+        }
+        probe = next;
+    }
+    segments.push(segment);
+    Ok(segments)
 }
 
 #[cfg(test)]
@@ -536,7 +517,7 @@ mod tests {
         assert_eq!(buckets[1].label, "2026-03-29 01:00");
         assert_eq!(buckets[2].label, "2026-03-29 03:00");
 
-        let segs = offset_segments(spring_range.start, spring_range.end, berlin);
+        let segs = offset_segments(spring_range.start, spring_range.end, berlin, 200).unwrap();
         assert_eq!(segs.len(), 2);
         assert_eq!(segs[0].offset_seconds, 3600);
         assert_eq!(segs[1].offset_seconds, 7200);
@@ -559,7 +540,7 @@ mod tests {
         assert_eq!(buckets[3].label, "2026-10-25 02:00");
         assert_ne!(buckets[2].start, buckets[3].start);
 
-        let segs = offset_segments(fall_range.start, fall_range.end, berlin);
+        let segs = offset_segments(fall_range.start, fall_range.end, berlin, 200).unwrap();
         assert_eq!(segs.len(), 2);
         assert_eq!(segs[0].offset_seconds, 7200);
         assert_eq!(segs[1].offset_seconds, 3600);

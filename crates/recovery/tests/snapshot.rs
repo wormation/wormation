@@ -435,13 +435,24 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         .unwrap();
     let customer = linked_table(&pool, "Customer", None).await;
     let order = linked_table(&pool, "Order", Some(customer)).await;
-    for (version, chart) in [(1, "table"), (2, "stat")] {
+    let hour_of_day = serde_json::json!([{
+        "column": "",
+        "kind": "expression",
+        "expression": "{{ $json.created_at.formatDate(\"%H\") }}",
+        "columns": {"created_at": order.1},
+        "label": "Hour"
+    }]);
+    for (version, chart, dimensions) in [
+        (1, "table", serde_json::json!([])),
+        (2, "stat", serde_json::json!([])),
+        (3, "pie", hour_of_day.clone()),
+    ] {
         let definition = serde_json::json!({
             "version": version,
             "panels": [{
                 "id": Uuid::new_v4(), "title": "Orders",
                 "source": {"kind":"internal_table", "table_id":order.0},
-                "chart": {"kind":chart}, "query":{"measures":[{"op":"count_rows"}]}
+                "chart": {"kind":chart}, "query":{"dimensions":dimensions, "measures":[{"op":"count_rows"}]}
             }]
         });
         sqlx::query("INSERT INTO dashboards(tenant_id,name,definition) VALUES ($1,$2,$3)")
@@ -603,7 +614,7 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
     let dashboards = wormation_db::dashboards::list(&pool, restored, None)
         .await
         .unwrap();
-    assert_eq!(dashboards.len(), 2);
+    assert_eq!(dashboards.len(), 3);
     for summary in dashboards {
         let dashboard = wormation_db::dashboards::get(&pool, restored, summary.id)
             .await
@@ -612,8 +623,15 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         let definition = serde_json::to_value(&dashboard.definition.0).unwrap();
         assert_eq!(
             definition["version"],
-            if summary.name == "stat" { 2 } else { 1 }
+            match summary.name.as_str() {
+                "pie" => 3,
+                "stat" => 2,
+                _ => 1,
+            }
         );
+        if summary.name == "pie" {
+            assert_eq!(definition["panels"][0]["query"]["dimensions"], hour_of_day);
+        }
         assert_eq!(definition["panels"][0]["chart"]["kind"], summary.name);
         assert_eq!(
             definition["panels"][0]["source"]["table_id"],

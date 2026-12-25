@@ -273,9 +273,25 @@ pub enum Operator {
     ContainsAny,
     ContainsAll,
     ContainsNone,
+    NotEqual,
+    NotContains,
+    NotStartsWith,
+    NotEndsWith,
 }
 
 impl Operator {
+    /// The condition that a negated operator reverses. Negated conditions also
+    /// match rows without a value.
+    pub fn negates(self) -> Option<Self> {
+        Some(match self {
+            Self::NotEqual => Self::Equal,
+            Self::NotContains => Self::Contains,
+            Self::NotStartsWith => Self::StartsWith,
+            Self::NotEndsWith => Self::EndsWith,
+            _ => return None,
+        })
+    }
+
     pub fn takes_value(self) -> bool {
         !matches!(
             self,

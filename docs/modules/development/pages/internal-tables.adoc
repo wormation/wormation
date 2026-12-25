@@ -411,6 +411,12 @@ require at least one. Use *Add group* to combine those rules. For example, put
 `Status starts with "open"` and `Status ends with "review"`. A column can appear
 in more than one condition. Without filters, every row is eligible.
 
+*Not equals* (`not_equal`), *Not contains* (`not_contains`), *Not starts with*
+(`not_starts_with`) and *Not ends with* (`not_ends_with`) match every row the
+positive condition does not, including rows with an unset cell. Combine them with
+*Is not empty* to skip those rows. They cannot use an index. Upgrade servers and
+workers before saving these conditions in workflows.
+
 *Starts with* and *Ends with* work with Short text and Long text. Matching ignores
 case, treats characters such as `%`, `_`, and `\` literally, and requires a
 nonempty value. Use *Is empty* to match a SQL NULL. A missing expression value

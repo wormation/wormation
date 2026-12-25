@@ -14,6 +14,10 @@ mod eval;
 mod functions;
 pub use functions::call as call_function;
 mod parser;
+/// The syntax tree, for callers that translate expressions instead of evaluating them.
+pub mod syntax {
+    pub use crate::parser::{Expr, Op, parse};
+}
 mod random;
 mod slug;
 pub use slug::{SlugLanguage, slug};

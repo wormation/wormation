@@ -36,10 +36,37 @@ export default {
       steps: [
         'Click Edit in the dashboard toolbar.',
         'Choose Add panel or click the edit icon on an existing panel.',
-        'Pick a source: an Internal Table, or a PostgreSQL, MySQL, MariaDB, or SQL Server credential (Editors with credentials:read). Always prefer a read-only database user.',
+        'Pick a source: an Internal Table by name and folder, or a PostgreSQL, MySQL, MariaDB, or SQL Server credential (Editors with credentials:read). Always prefer a read-only database user.',
         'Choose Single value for one measure across all matching rows. Count rows starts at zero when nothing matches. An empty average shows No data.',
         'Choose Area for a filled time series or use Bar, Line, Pie or Table. Configure the fields, filters and time column. Switching between Line and Area keeps your settings.',
         'Arrange panels with drag-and-drop or the arrow buttons, pick width (3, 4, 6, 8, or 12 columns) and height, then click Save.',
+      ],
+    },
+    {
+      title: 'Group by hour, weekday or your own rule',
+      id: 'group-by-expression',
+      steps: [
+        'Add a Bar, Pie or another grouped chart and choose a date or time column under Dimension.',
+        'Choose Hour of day to combine all days into 24 hours, Day of week (1 is Monday) or Month of year. Hour on the timeline keeps every hour of every day apart.',
+        'For your own groups choose Expression. $json holds the source row, for example {{ $json.total >= 100 ? "Large" : "Small" }} or {{ floor($json.total / 50) * 50 }}. The live preview shows the result.',
+        'Enter a group name for axes, tables and downloads.',
+      ],
+      figures: [{
+        file: 'dashboard-expression.png', width: 465, height: 466,
+        alt: 'A bar chart grouped by the Hour of day expression with the group name Hour.',
+        caption: 'Shortcuts fill in the expression. Edit it to build your own groups.',
+      }],
+      paragraphs: [
+        'Bar charts and grouped tables show all 24 hours, 7 weekdays or 12 months, with zero for counts. Rows without a value appear as (empty).',
+        'Expressions use the dashboard time zone. When clocks go back, both 02:00 hours count as 02. Combine conditions with &&, || and !. Line and Area always use a time bucket.',
+      ],
+    },
+    {
+      title: 'Filter panel data',
+      id: 'panel-filters',
+      paragraphs: [
+        'Add conditions under Filters and combine them with All (AND) or Any (OR). Text columns offer contains, starts with, ends with and their opposites.',
+        'Not equals, Not contains, Not starts with and Not ends with include rows without a value. Add an is not empty condition to leave those out. Panels saved with the earlier database filter show it as not equals, skip empty.',
       ],
     },
     {

@@ -16,10 +16,11 @@ import { activeCall, activeExpression, dateFormatRange, expressionCompletion, ex
 import { expressionCatalog } from './expressionCatalog'
 import { emptyTemplate, nowTemplate, type FormatMode, type TemporalTarget } from './dateExpressions'
 import ExpressionHelp from './ExpressionHelp.vue'
+import { GROUP_FUNCTIONS, isGroupDateFormat } from '@/lib/dashboardExpressions'
 import { Button } from '@/components/ui/button'
 
 type Range = { from: number; to: number }
-const props = defineProps<{ label: string; inputId?: string; control?: AriaAttributes; expanded?: boolean; compact?: boolean; raw?: boolean; transform?: boolean; range?: Range; initialSelection?: Range; target?: TemporalTarget; startNow?: boolean; column?: boolean }>()
+const props = defineProps<{ label: string; inputId?: string; control?: AriaAttributes; expanded?: boolean; compact?: boolean; raw?: boolean; transform?: boolean; range?: Range; initialSelection?: Range; target?: TemporalTarget; startNow?: boolean; column?: boolean; grouping?: boolean }>()
 const model = defineModel<string>({ required: true })
 const emit = defineEmits<{ focus: []; catalogError: [message: string]; selection: [range: Range] }>()
 const input = inject(expressionInputPage)
@@ -55,8 +56,9 @@ function load() {
   failed.value = false
   emit('catalogError', '')
   void expressionCatalog().then((value) => {
-    functions.value = value.functions
-    formats.value = value.dateFormats ?? []
+    // Dashboard groups run as SQL, which supports fewer functions.
+    functions.value = props.grouping ? value.functions.filter(f => GROUP_FUNCTIONS.has(f.name)) : value.functions
+    formats.value = (value.dateFormats ?? []).filter(f => !props.grouping || isGroupDateFormat(f.code))
     if (editor) updateHint(editor)
   }).catch((error: unknown) => {
     failed.value = true
@@ -285,7 +287,7 @@ onBeforeUnmount(() => {
       >{{ hint }}</code>
       <slot name="actions" />
       <Button
-        v-if="!help"
+        v-if="!help && (!grouping || formatMode)"
         type="button"
         size="sm"
         variant="ghost"
@@ -412,6 +414,7 @@ onBeforeUnmount(() => {
       :format-mode="formatMode"
       :target="target"
       :symbol="symbol"
+      :grouping="grouping"
       @insert="insertExample"
       @format="insertFormat"
       @close="dismiss"

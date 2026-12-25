@@ -26,7 +26,7 @@ const problem = computed(() => {
   const { value, upper } = props.operand
   if (value === undefined || (value === null && props.spec.kind !== Kind.JSON)) return 'Enter a value.'
   if (isCollection(props.spec.kind) && !(typeof value === 'string' && value.includes('{{'))) return collectionIssue(props.spec, value, true)
-  if (value === '' && (props.operator === Op.STARTS_WITH || props.operator === Op.ENDS_WITH)) return 'Enter a nonempty prefix or suffix.'
+  if (value === '' && props.operator !== undefined && [Op.STARTS_WITH, Op.ENDS_WITH, Op.NOT_STARTS_WITH, Op.NOT_ENDS_WITH].includes(props.operator)) return 'Enter a nonempty prefix or suffix.'
   if (props.operator === Op.RANGE && (upper === undefined || upper === null)) return 'Enter the upper bound.'
   return ''
 })

@@ -71,6 +71,10 @@ async fn scoped_internal_table_tools_use_the_same_catalog_as_the_service(pool: P
         "contains_any",
         "contains_all",
         "contains_none",
+        "not_equal",
+        "not_contains",
+        "not_starts_with",
+        "not_ends_with",
     ] {
         assert!(input_schema.contains(property), "{input_schema}");
     }

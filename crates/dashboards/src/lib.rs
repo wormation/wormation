@@ -1,3 +1,6 @@
+pub use chrono_tz::Tz;
+
+pub mod expression;
 pub mod json_path;
 pub mod time;
 
@@ -17,7 +20,7 @@ pub use time::{
     offset_segments, parse_timezone, resolve_range, round_down_10s,
 };
 
-pub const DEFINITION_VERSION: u32 = 2;
+pub const DEFINITION_VERSION: u32 = 3;
 pub const MAX_DASHBOARDS_PER_TENANT: i64 = 100;
 pub const MAX_PANELS_PER_DASHBOARD: usize = 24;
 pub const MAX_SERIES: usize = 10;
@@ -291,13 +294,26 @@ pub fn row_table_order(
     merged
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Dimension {
+    /// Source column ID (Internal Tables) or name (databases). Empty for expressions.
+    #[serde(default)]
     pub column: String,
     #[serde(default)]
     pub kind: DimensionKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub json_path: Option<String>,
+    /// For kind `expression`: one template such as `{{ $json.created_at.formatDate("%H") }}`,
+    /// which groups by hour of day. Use `%u` for the day of the week (Monday is 1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expression: Option<String>,
+    /// Maps each `$json` name in the expression to its column ID (Internal Tables)
+    /// or column name (databases, where unmapped names refer to themselves).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub columns: BTreeMap<String, String>,
+    /// Optional name of an expression group in axes, tables and exports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -306,6 +322,8 @@ pub enum DimensionKind {
     #[default]
     Category,
     TimeBucket,
+    /// Requires definition version 3.
+    Expression,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -663,6 +681,17 @@ pub fn validate_dashboard(def: &DashboardDefinition) -> Result<()> {
                 "this panel type requires dashboard version 2".into(),
             ));
         }
+        if def.version < 3
+            && panel
+                .query
+                .dimensions
+                .iter()
+                .any(|d| d.kind == DimensionKind::Expression)
+        {
+            return Err(Error::Invalid(
+                "grouping by expression requires dashboard version 3".into(),
+            ));
+        }
         if !ids.insert(panel.id) {
             return Err(Error::Invalid(format!("duplicate panel id {}", panel.id)));
         }
@@ -744,6 +773,8 @@ pub fn validate_panel(panel: &Panel) -> Result<()> {
             .map_err(|e| Error::Invalid(format!("JSON column {}: {e}", idx + 1)))?;
     }
     for (idx, dim) in q.dimensions.iter().enumerate() {
+        expression::check_dimension(dim, panel.source.is_database())
+            .map_err(|e| Error::Invalid(format!("group {}: {e}", idx + 1)))?;
         if let Some(path) = dim.json_path.as_deref().filter(|s| !s.trim().is_empty()) {
             parse_json_path(path)
                 .map_err(|e| Error::Invalid(format!("dimension {}: {e}", idx + 1)))?;
@@ -825,9 +856,11 @@ pub fn validate_panel(panel: &Panel) -> Result<()> {
                 ));
             }
             if !(1..=if hierarchy { 3 } else { 1 }).contains(&q.dimensions.len())
-                || q.dimensions
-                    .iter()
-                    .any(|d| d.kind != DimensionKind::Category || d.column.trim().is_empty())
+                || q.dimensions.iter().any(|d| match d.kind {
+                    DimensionKind::Category => d.column.trim().is_empty(),
+                    DimensionKind::TimeBucket => true,
+                    DimensionKind::Expression => false,
+                })
                 || q.split_by.is_some()
                 || !q.columns.is_empty()
                 || !q.json_columns.is_empty()
@@ -875,7 +908,7 @@ pub fn validate_panel(panel: &Panel) -> Result<()> {
             }
         }
         ChartConfig::Pie { .. } => {
-            if q.dimensions.len() != 1 || q.dimensions[0].kind != DimensionKind::Category {
+            if q.dimensions.len() != 1 || q.dimensions[0].kind == DimensionKind::TimeBucket {
                 return Err(Error::Invalid(
                     "pie charts require one category dimension".into(),
                 ));
@@ -1020,6 +1053,66 @@ mod tests {
     }
 
     #[test]
+    fn expressions_need_version_three_and_mapped_columns() {
+        let id = Uuid::new_v4().to_string();
+        let dimension: Dimension = serde_json::from_value(serde_json::json!({
+            "kind": "expression",
+            "expression": "{{ $json.created_at.formatDate(\"%H\") }}",
+            "columns": {"created_at": id},
+        }))
+        .unwrap();
+        let count = Measure {
+            op: MeasureOp::CountRows,
+            column: None,
+            json_path: None,
+            label: None,
+        };
+        let bar = ChartConfig::Bar {
+            horizontal: false,
+            mode: BarMode::Grouped,
+        };
+        let mut def = DashboardDefinition {
+            version: 3,
+            default_range: TimeRange::Last7d,
+            time_zone: None,
+            panels: vec![sample_panel(
+                bar,
+                vec![dimension.clone()],
+                vec![count.clone()],
+            )],
+        };
+        validate_dashboard(&def).unwrap();
+        let saved = serde_json::to_value(&def).unwrap();
+        assert_eq!(
+            serde_json::from_value::<DashboardDefinition>(saved).unwrap(),
+            def
+        );
+        for version in [1, 2] {
+            def.version = version;
+            let error = validate_dashboard(&def).unwrap_err().to_string();
+            assert!(error.contains("version 3"), "{error}");
+        }
+        let mut unmapped = dimension.clone();
+        unmapped.columns.clear();
+        let panel = sample_panel(
+            ChartConfig::Pie { donut: true },
+            vec![unmapped],
+            vec![count.clone()],
+        );
+        assert!(
+            validate_panel(&panel)
+                .unwrap_err()
+                .to_string()
+                .contains("map")
+        );
+        let line = ChartConfig::Line {
+            show_points: true,
+            connect_gaps: false,
+        };
+        assert!(validate_panel(&sample_panel(line, vec![dimension], vec![count])).is_err());
+    }
+
+    #[test]
     fn row_table_order_interleaves_json_columns() {
         let jc = |pos| JsonColumnSpec {
             column: "data".into(),
@@ -1073,6 +1166,7 @@ mod tests {
             column: "time".into(),
             kind: DimensionKind::TimeBucket,
             json_path: None,
+            ..Default::default()
         });
         let mut def = DashboardDefinition {
             panels: vec![stat.clone(), area],
@@ -1152,6 +1246,7 @@ mod tests {
             column: "status".into(),
             kind: DimensionKind::Category,
             json_path: None,
+            ..Default::default()
         };
         for (kind, levels, measures) in [
             ("gauge", 0, 1),
@@ -1201,7 +1296,7 @@ mod tests {
     #[test]
     fn rejects_unknown_definition_version() {
         let def = DashboardDefinition {
-            version: 3,
+            version: DEFINITION_VERSION + 1,
             ..DashboardDefinition::default()
         };
         assert!(validate_dashboard(&def).is_err());
@@ -1218,6 +1313,7 @@ mod tests {
                 column: Uuid::new_v4().to_string(),
                 kind: DimensionKind::Category,
                 json_path: None,
+                ..Default::default()
             }],
             vec![Measure {
                 op: MeasureOp::CountRows,
@@ -1237,6 +1333,7 @@ mod tests {
                 column: Uuid::new_v4().to_string(),
                 kind: DimensionKind::Category,
                 json_path: None,
+                ..Default::default()
             }],
             vec![Measure {
                 op: MeasureOp::CountRows,
@@ -1253,6 +1350,7 @@ mod tests {
                 column: Uuid::new_v4().to_string(),
                 kind: DimensionKind::Category,
                 json_path: None,
+                ..Default::default()
             }],
             vec![
                 Measure {

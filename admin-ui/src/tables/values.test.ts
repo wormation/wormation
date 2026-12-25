@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { create } from '@bufbuild/protobuf'
 import { InternalColumnSpecSchema } from '@/gen/wormation/v1/table_pb'
-import { collectionEntries, collectionIssue, contactAction, durationLabel, encodeValue, Kind, Op, tableFilterOptions } from './values'
+import { collectionEntries, collectionIssue, contactAction, durationLabel, encodeValue, filterTakesValue, Kind, Op, tableFilterOptions } from './values'
 
 test('collection operands and previews preserve arrays and distinguish membership from empty cells', () => {
   const spec = create(InternalColumnSpecSchema, { kind: Kind.TAGS })
@@ -19,6 +19,15 @@ test('collection operands and previews preserve arrays and distinguish membershi
       Op.EMPTY, Op.NOT_EMPTY, Op.CONTAINS_ANY, Op.CONTAINS_ALL, Op.CONTAINS_NONE,
     ])
   }
+})
+
+test('text columns offer negated filters', () => {
+  const labels = tableFilterOptions(Kind.TEXT).map(option => option.label)
+  for (const label of ['Not equals', 'Not contains', 'Not starts with', 'Not ends with']) expect(labels).toContain(label)
+  const numeric = tableFilterOptions(Kind.INT).map(option => Number(option.value))
+  expect(numeric).toContain(Op.NOT_EQUAL)
+  expect(numeric).not.toContain(Op.NOT_CONTAINS)
+  for (const op of [Op.NOT_EQUAL, Op.NOT_CONTAINS, Op.NOT_STARTS_WITH, Op.NOT_ENDS_WITH]) expect(filterTakesValue(op)).toBe(true)
 })
 
 test('exact quantities remain strings and elapsed hours never wrap', () => {

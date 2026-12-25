@@ -20,7 +20,7 @@ export type PanelHeight = 'small' | 'medium' | 'large'
 export type PanelWidth = 3 | 4 | 6 | 8 | 12
 export type BarMode = 'grouped' | 'stacked'
 export type MeasureOp = 'count_rows' | 'count_distinct' | 'sum' | 'avg' | 'min' | 'max'
-export type DimensionKind = 'category' | 'time_bucket'
+export type DimensionKind = 'category' | 'time_bucket' | 'expression'
 export type SortDirection = 'asc' | 'desc'
 
 export interface DashboardDefinition {
@@ -178,9 +178,14 @@ export function discoverJsonPaths(
 }
 
 export interface Dimension {
+  /** Empty for expressions. */
   column: string
   kind: DimensionKind
   json_path?: string
+  expression?: string
+  /** Column ID (database: column name) for each `$json` name in the expression. */
+  columns?: Record<string, string>
+  label?: string
 }
 
 export interface Measure {
@@ -417,6 +422,10 @@ export function formatExactValue(
   decimals?: number,
   result?: QueryResult,
 ): string {
+  if (col?.role === 'dimension' && !col.source_column) {
+    // Expression groups have no unit. Rows without a value form their own group.
+    return raw === null || raw === undefined ? '(empty)' : String(raw)
+  }
   if (raw === null || raw === undefined) return '—'
   if (typeof raw === 'object') return JSON.stringify(raw)
   if (col?.source_column && result?.link_labels?.[col.source_column]) {

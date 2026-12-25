@@ -57,6 +57,7 @@ import {
   type TimeRange,
   type TimeRangePreset,
 } from '@/lib/dashboards'
+import { definitionVersion } from '@/lib/dashboardExpressions'
 import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ id: string }>()
@@ -179,7 +180,7 @@ async function loadDashboard() {
     description.value = d.description
     revision.value = d.revision
     const parsed = JSON.parse(d.definitionJson) as DashboardDefinition
-    if (![1, 2].includes(parsed.version) || parsed.panels.some((p) => !chartTypes.some((s) => s.kind === p.chart.kind))) {
+    if (![1, 2, 3].includes(parsed.version) || parsed.panels.some((p) => !chartTypes.some((s) => s.kind === p.chart.kind))) {
       throw new Error('Unsupported dashboard version or panel type. Update the Admin UI to open this dashboard.')
     }
     definition.value = parsed
@@ -485,8 +486,7 @@ function stopResize() {
 
 function definitionForSave() {
   const def = definition.value
-  const needsV2 = def.panels.some((p) => !['bar', 'line', 'pie', 'table'].includes(p.chart.kind))
-  return { ...def, version: needsV2 ? 2 : def.version }
+  return { ...def, version: definitionVersion(def) }
 }
 
 async function saveDashboard() {
@@ -929,6 +929,14 @@ onBeforeUnmount(() => {
               </template>
             </div>
           </div>
+
+          <p
+            v-if="editMode && panel.query.dimensions.some((d) => d.expression)"
+            class="truncate font-mono text-[11px] text-muted-foreground"
+            :title="panel.query.dimensions.map((d) => d.expression).filter(Boolean).join('\n')"
+          >
+            Grouped by {{ panel.query.dimensions.map((d) => d.expression).filter(Boolean).join(', ') }}
+          </p>
 
           <div
             v-if="editMode"

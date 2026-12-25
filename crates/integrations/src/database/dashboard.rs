@@ -8,9 +8,12 @@ use wormation_credentials::Resolved;
 use wormation_dashboards::{
     BucketSize, ChartConfig, DATABASE_QUERY_TIMEOUT_SECS, DimensionKind, FilterClause,
     FilterCondition, FilterGroup, MAX_CATEGORIES, MAX_PIE_SLICES, MAX_RESULT_BYTES,
-    MAX_RESULT_POINTS, MAX_SERIES, MAX_TABLE_PAGE_SIZE, Measure, MeasureOp, Panel, PanelErrorKind,
-    PanelSource, QueryResult, ResolvedRange, ResultColumn, ResultColumnRole, RowTableColumnRef,
-    SeriesMeta, TimeBucket, build_buckets, check_result_budget,
+    MAX_RESULT_POINTS, MAX_SERIES, MAX_TABLE_PAGE_SIZE, Measure, MeasureOp, OffsetSegment, Panel,
+    PanelErrorKind, PanelSource, QueryResult, ResolvedRange, ResultColumn, ResultColumnRole,
+    RowTableColumnRef, SeriesMeta, TimeBucket, build_buckets, check_result_budget,
+    expression::{
+        self, ColumnType, Compiled, Compiler, Dialect, Part, ResultKind, SourceColumn, Wall,
+    },
     json_path::{
         display_label as json_path_label, parse_json_path, to_pg_text_array, to_sql_json_path,
     },
@@ -18,6 +21,8 @@ use wormation_dashboards::{
 };
 
 use super::{Database, DbConnection, Response, Statement, oracle};
+
+const MAX_OFFSET_CHANGES: usize = 200;
 
 #[derive(Debug)]
 pub struct DashboardQueryError {
@@ -74,12 +79,54 @@ impl SqlBuilder {
         self.bind(Value::String(value.into()))
     }
 
-    fn bind_time(&mut self, value: String) -> String {
+    fn bind_time(&mut self, value: String, kind: ColumnType) -> String {
         let marker = self.bind_str(value);
-        match self.db {
-            Database::Postgres => format!("{marker}::timestamptz"),
+        match (self.db, kind) {
+            (Database::Postgres, ColumnType::Local) => format!("{marker}::timestamp"),
+            (Database::Postgres, ColumnType::Date) => format!("{marker}::date"),
+            (Database::Postgres, _) => format!("{marker}::timestamptz"),
+            (Database::Mssql, ColumnType::Local) => format!("CAST({marker} AS datetime2)"),
+            (Database::Mssql, ColumnType::Date) => format!("CAST({marker} AS date)"),
             _ => marker,
         }
+    }
+
+    /// Shift an instant into a zone using its offset changes, latest first.
+    fn wall_expr(&mut self, wall: &Wall, segments: &[OffsetSegment]) -> String {
+        let mut offset = String::from("CASE");
+        for segment in segments.iter().skip(1).rev() {
+            let start = self.bind_time(format_db_utc(self.db, segment.start), ColumnType::Instant);
+            offset.push_str(&format!(
+                " WHEN {} >= {start} THEN {}",
+                wall.sql, segment.offset_seconds
+            ));
+        }
+        let first = segments.first().map_or(0, |s| s.offset_seconds);
+        if segments.len() > 1 {
+            offset.push_str(&format!(" ELSE {first} END"));
+        } else {
+            offset = first.to_string();
+        }
+        match self.db {
+            Database::Mssql => format!(
+                "DATEADD(SECOND, {offset}, CAST(SWITCHOFFSET({}, '+00:00') AS datetime2))",
+                wall.sql
+            ),
+            _ => format!("DATE_ADD({}, INTERVAL {offset} SECOND)", wall.sql),
+        }
+    }
+
+    fn render(&mut self, compiled: &Compiled) -> String {
+        let mut sql = String::new();
+        for part in &compiled.parts {
+            match part {
+                Part::Sql(part) => sql.push_str(part),
+                Part::Bind(text) => sql.push_str(&self.bind_str(text.as_str())),
+                Part::BindArray(path) => sql.push_str(&self.bind_text_array(path.clone())),
+                Part::Wall(index) => sql.push_str(&wall_alias(*index)),
+            }
+        }
+        sql
     }
 
     // MySQL binds anonymous markers in statement order. The SELECT expressions
@@ -129,6 +176,21 @@ impl SqlBuilder {
     }
 
     fn compile_condition(&mut self, cond: &FilterCondition) -> Result<String, DashboardQueryError> {
+        // Unlike the earlier `ne`, negated operators include rows without a value.
+        let negates = match cond.operator.as_str() {
+            "not_equal" => Some("equal"),
+            "not_contains" => Some("contains"),
+            "not_starts_with" => Some("starts_with"),
+            "not_ends_with" => Some("ends_with"),
+            _ => None,
+        };
+        if let Some(operator) = negates {
+            let condition = self.compile_condition(&FilterCondition {
+                operator: operator.into(),
+                ..cond.clone()
+            })?;
+            return Ok(format!("(CASE WHEN {condition} THEN 0 ELSE 1 END = 1)"));
+        }
         let col = self.quote_col(&cond.column)?;
         match cond.operator.as_str() {
             "empty" | "isNull" => Ok(format!("{col} IS NULL")),
@@ -335,18 +397,12 @@ impl SqlBuilder {
 
     /// Compile a server-computed CASE expression that maps a column value to its
     /// exact bucket index without relying on database timezone tables.
-    fn bucket_case(
-        &mut self,
-        col_ident: &str,
-        buckets: &[TimeBucket],
-        is_date: bool,
-        is_naive_local: bool,
-    ) -> String {
+    fn bucket_case(&mut self, col_ident: &str, buckets: &[TimeBucket], kind: ColumnType) -> String {
         let mut expr = String::from("CASE");
         for b in buckets {
-            let (start_val, end_val) = if is_date {
+            let (start_val, end_val) = if kind == ColumnType::Date {
                 (b.start_date.clone(), b.end_date_exclusive.clone())
-            } else if is_naive_local {
+            } else if kind == ColumnType::Local {
                 (
                     b.local_start.replace('T', " "),
                     b.local_end.replace('T', " "),
@@ -357,8 +413,8 @@ impl SqlBuilder {
                     format_db_utc(self.db, b.end),
                 )
             };
-            let s = self.bind_time(start_val);
-            let e = self.bind_time(end_val);
+            let s = self.bind_time(start_val, kind);
+            let e = self.bind_time(end_val, kind);
             let idx = b.index;
             expr.push_str(&format!(
                 " WHEN {col_ident} >= {s} AND {col_ident} < {e} THEN {idx}"
@@ -366,6 +422,151 @@ impl SqlBuilder {
         }
         expr.push_str(" END");
         expr
+    }
+}
+
+fn wall_alias(index: usize) -> String {
+    format!("wormation_w{index:02}")
+}
+
+/// Whether a value has an offset decides how it is compared and grouped.
+fn column_type(db: Database, native: &str) -> ColumnType {
+    match native.to_ascii_lowercase().as_str() {
+        "bool" | "boolean" => ColumnType::Bool,
+        "bit" if matches!(db, Database::Mssql) => ColumnType::Bool,
+        "json" | "jsonb" => ColumnType::Json,
+        "timestamptz" | "datetimeoffset" => ColumnType::Instant,
+        "timestamp" => match db {
+            Database::Postgres => ColumnType::Local,
+            // A row version without any relation to time.
+            Database::Mssql => ColumnType::Unsupported,
+            _ => ColumnType::Instant,
+        },
+        "datetime" | "datetime2" | "smalldatetime" => ColumnType::Local,
+        "date" => ColumnType::Date,
+        "int2" | "int4" | "int8" | "float4" | "float8" | "numeric" | "decimal" | "tinyint"
+        | "smallint" | "mediumint" | "int" | "bigint" | "float" | "double" | "real" | "year"
+        | "smallmoney" => ColumnType::Number,
+        "money" if matches!(db, Database::Mssql) => ColumnType::Number,
+        "text" | "varchar" | "bpchar" | "name" | "citext" | "uuid" | "inet" | "char" | "nchar"
+        | "nvarchar" | "ntext" | "tinytext" | "mediumtext" | "longtext" | "enum" | "set"
+        | "uniqueidentifier" => ColumnType::Text,
+        _ => ColumnType::Unsupported,
+    }
+}
+
+struct Columns {
+    db: Database,
+    types: HashMap<String, ColumnType>,
+}
+
+impl Columns {
+    async fn load(
+        conn: &mut DbConnection,
+        db: Database,
+        schema: &str,
+        table: &str,
+        quoted: &str,
+        is_mariadb: bool,
+    ) -> Result<Self, DashboardQueryError> {
+        let (sql, params) = match db {
+            Database::Postgres => (
+                "SELECT a.attname::text, CASE COALESCE(b.typtype, t.typtype) WHEN 'e' THEN 'enum'
+                        ELSE COALESCE(b.typname, t.typname)::text END
+                 FROM pg_catalog.pg_attribute a
+                 JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+                 LEFT JOIN pg_catalog.pg_type b ON b.oid = t.typbasetype
+                 WHERE a.attrelid = to_regclass($1) AND a.attnum > 0 AND NOT a.attisdropped",
+                vec![quoted],
+            ),
+            Database::Mssql => (
+                "SELECT c.name AS c0, TYPE_NAME(c.system_type_id) AS c1
+                 FROM sys.columns c WHERE c.object_id = OBJECT_ID(@P1)",
+                vec![quoted],
+            ),
+            _ => (
+                "SELECT COLUMN_NAME, CASE COLUMN_TYPE WHEN 'tinyint(1)' THEN 'boolean' ELSE DATA_TYPE END
+                 FROM INFORMATION_SCHEMA.COLUMNS
+                 WHERE TABLE_SCHEMA = COALESCE(NULLIF(?, ''), DATABASE()) AND TABLE_NAME = ?",
+                vec![schema.trim(), table],
+            ),
+        };
+        let params: Vec<_> = params
+            .into_iter()
+            .map(|p| SqlParam::Json(p.into()))
+            .collect();
+        let types = fetch_rows(conn, db, sql, &params, is_mariadb)
+            .await?
+            .into_iter()
+            .filter_map(|row| {
+                let name = row.first()?.as_str()?;
+                let native = row.get(1)?.as_str().unwrap_or_default();
+                Some((name.to_owned(), column_type(db, native)))
+            })
+            .collect();
+        Ok(Self { db, types })
+    }
+
+    fn get(&self, name: &str) -> Option<ColumnType> {
+        self.types.get(name).copied().or_else(|| {
+            // Only PostgreSQL distinguishes the case of quoted names.
+            (!matches!(self.db, Database::Postgres))
+                .then(|| {
+                    self.types
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                })
+                .flatten()
+                .map(|(_, kind)| *kind)
+        })
+    }
+}
+
+/// First and last instant of a column among the filtered rows.
+async fn instant_bounds(
+    conn: &mut DbConnection,
+    db: Database,
+    column: &str,
+    source: &str,
+    params: &[SqlParam],
+    is_mariadb: bool,
+) -> Result<Option<(DateTime<Utc>, DateTime<Utc>)>, DashboardQueryError> {
+    let text = |agg: &str| match db {
+        Database::Mssql => format!(
+            "CONVERT(NVARCHAR(19), CAST(SWITCHOFFSET({agg}({column}), '+00:00') AS datetime2), 126)"
+        ),
+        _ => format!("DATE_FORMAT({agg}({column}), '%Y-%m-%dT%H:%i:%s')"),
+    };
+    let sql = format!(
+        "SELECT {} AS c0, {} AS c1 FROM {source}",
+        text("MIN"),
+        text("MAX")
+    );
+    let rows = fetch_rows(conn, db, &sql, params, is_mariadb).await?;
+    let at = |index: usize| {
+        let text = rows.first()?.get(index)?.as_str()?;
+        chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S")
+            .ok()
+            .map(|t| t.and_utc())
+    };
+    Ok(at(0)
+        .zip(at(1))
+        .map(|(first, last)| (first, last + chrono::Duration::seconds(1))))
+}
+
+fn invalid_query(error: wormation_dashboards::Error) -> DashboardQueryError {
+    let kind = match error {
+        wormation_dashboards::Error::Limit(_) => PanelErrorKind::LimitExceeded,
+        _ => PanelErrorKind::InvalidQuery,
+    };
+    DashboardQueryError::new(kind, error.to_string())
+}
+
+fn count_or_null(op: MeasureOp) -> Value {
+    if matches!(op, MeasureOp::CountRows | MeasureOp::CountDistinct) {
+        Value::String("0".into())
+    } else {
+        Value::Null
     }
 }
 
@@ -460,56 +661,20 @@ fn bind_mysql<'q>(
     }
 }
 
-async fn execute_rows(
-    conn: &mut DbConnection,
-    db: Database,
-    sql: &str,
-    params: &[SqlParam],
-    is_mariadb: bool,
-) -> Result<Vec<Vec<Value>>, DashboardQueryError> {
+fn db_failure(error: impl std::fmt::Display) -> DashboardQueryError {
+    let message = error.to_string();
+    let kind = classify_db_error(&message);
+    DashboardQueryError::new(kind, safe_error_message(&message, kind))
+}
+
+/// Start the read-only transaction and set the time limit for the dashboard query.
+async fn begin(conn: &mut DbConnection, is_mariadb: bool) -> Result<(), DashboardQueryError> {
     match conn {
         DbConnection::Postgres(pg) => {
-            sqlx::query("BEGIN READ ONLY")
+            sqlx::raw_sql("BEGIN READ ONLY; SET LOCAL statement_timeout = '15s'")
                 .execute(&mut *pg)
                 .await
-                .map_err(|e| {
-                    let k = classify_db_error(&e.to_string());
-                    DashboardQueryError::new(k, safe_error_message(&e.to_string(), k))
-                })?;
-            sqlx::query("SET LOCAL statement_timeout = '15s'")
-                .execute(&mut *pg)
-                .await
-                .map_err(|e| {
-                    DashboardQueryError::new(
-                        PanelErrorKind::Unavailable,
-                        safe_error_message(&e.to_string(), PanelErrorKind::Unavailable),
-                    )
-                })?;
-            let mut q = sqlx::query(AssertSqlSafe(sql.to_owned()));
-            for p in params {
-                q = bind_pg(q, p);
-            }
-            let res = q.fetch_all(&mut *pg).await;
-            let _ = sqlx::query("ROLLBACK").execute(&mut *pg).await;
-            let rows = res.map_err(|e| {
-                let s = e.to_string();
-                let k = classify_db_error(&s);
-                DashboardQueryError::new(k, safe_error_message(&s, k))
-            })?;
-            Ok(rows
-                .into_iter()
-                .map(|r| {
-                    (0..r.columns().len())
-                        .map(|i| {
-                            r.try_get::<Option<String>, _>(i)
-                                .ok()
-                                .flatten()
-                                .map(Value::String)
-                                .unwrap_or(Value::Null)
-                        })
-                        .collect()
-                })
-                .collect())
+                .map_err(db_failure)?;
         }
         DbConnection::Mysql(my) => {
             if !is_mariadb {
@@ -527,11 +692,75 @@ async fn execute_rows(
             sqlx::raw_sql("START TRANSACTION READ ONLY")
                 .execute(&mut *my)
                 .await
-                .map_err(|e| {
-                    let s = e.to_string();
-                    let k = classify_db_error(&s);
-                    DashboardQueryError::new(k, safe_error_message(&s, k))
-                })?;
+                .map_err(db_failure)?;
+        }
+        DbConnection::Mssql(ms) => {
+            Box::pin(ms.set_lock_timeout(DATABASE_QUERY_TIMEOUT_SECS * 1000))
+                .await
+                .map_err(db_failure)?;
+            Box::pin(ms.begin()).await.map_err(db_failure)?;
+        }
+        DbConnection::Oracle(_) => {}
+    }
+    Ok(())
+}
+
+/// Run the final query and always roll back, so no write can ever commit. A query
+/// that fails earlier drops the connection, which ends the transaction too.
+async fn execute_rows(
+    conn: &mut DbConnection,
+    db: Database,
+    sql: &str,
+    params: &[SqlParam],
+    is_mariadb: bool,
+) -> Result<Vec<Vec<Value>>, DashboardQueryError> {
+    let rows = fetch_rows(conn, db, sql, params, is_mariadb).await;
+    match conn {
+        DbConnection::Postgres(pg) => {
+            let _ = sqlx::query("ROLLBACK").execute(&mut *pg).await;
+        }
+        DbConnection::Mysql(my) => {
+            let _ = sqlx::raw_sql("ROLLBACK").execute(&mut *my).await;
+        }
+        DbConnection::Mssql(ms) => {
+            let _ = Box::pin(ms.rollback()).await;
+        }
+        DbConnection::Oracle(_) => {}
+    }
+    rows
+}
+
+async fn fetch_rows(
+    conn: &mut DbConnection,
+    db: Database,
+    sql: &str,
+    params: &[SqlParam],
+    is_mariadb: bool,
+) -> Result<Vec<Vec<Value>>, DashboardQueryError> {
+    match conn {
+        DbConnection::Postgres(pg) => {
+            let mut q = sqlx::query(AssertSqlSafe(sql.to_owned()));
+            for p in params {
+                q = bind_pg(q, p);
+            }
+            let res = q.fetch_all(&mut *pg).await;
+            let rows = res.map_err(db_failure)?;
+            Ok(rows
+                .into_iter()
+                .map(|r| {
+                    (0..r.columns().len())
+                        .map(|i| {
+                            r.try_get::<Option<String>, _>(i)
+                                .ok()
+                                .flatten()
+                                .map(Value::String)
+                                .unwrap_or(Value::Null)
+                        })
+                        .collect()
+                })
+                .collect())
+        }
+        DbConnection::Mysql(my) => {
             let final_sql = if is_mariadb {
                 format!(
                     "SET STATEMENT max_statement_time = {DATABASE_QUERY_TIMEOUT_SECS} FOR {sql}"
@@ -544,12 +773,7 @@ async fn execute_rows(
                 q = bind_mysql(q, p);
             }
             let res = q.fetch_all(&mut *my).await;
-            let _ = sqlx::raw_sql("ROLLBACK").execute(&mut *my).await;
-            let rows = res.map_err(|e| {
-                let s = e.to_string();
-                let k = classify_db_error(&s);
-                DashboardQueryError::new(k, safe_error_message(&s, k))
-            })?;
+            let rows = res.map_err(db_failure)?;
             Ok(rows
                 .into_iter()
                 .map(|r| {
@@ -566,16 +790,6 @@ async fn execute_rows(
                 .collect())
         }
         DbConnection::Mssql(ms) => {
-            Box::pin(ms.set_lock_timeout(DATABASE_QUERY_TIMEOUT_SECS * 1000))
-                .await
-                .map_err(|e| {
-                    let k = classify_db_error(&e);
-                    DashboardQueryError::new(k, safe_error_message(&e, k))
-                })?;
-            Box::pin(ms.begin()).await.map_err(|e| {
-                let k = classify_db_error(&e);
-                DashboardQueryError::new(k, safe_error_message(&e, k))
-            })?;
             let mssql_params: Vec<Value> = params
                 .iter()
                 .map(|p| match p {
@@ -594,12 +808,7 @@ async fn execute_rows(
             };
             let mut output = super::Output::default();
             let res = Box::pin(ms.invoke(&stmt, &mut output, Response::Normal)).await;
-            // Always roll back on SQL Server so no write can ever commit.
-            let _ = Box::pin(ms.rollback()).await;
-            res.map_err(|e| {
-                let k = classify_db_error(&e);
-                DashboardQueryError::new(k, safe_error_message(&e, k))
-            })?;
+            res.map_err(db_failure)?;
             // Generated aliases sort in projection order (columns, or dimensions
             // including the split key, then measures).
             Ok(output
@@ -704,14 +913,43 @@ pub async fn run_dashboard_query(
             .map(str::trim)
             .filter(|s| !s.is_empty());
         let not_filtered_by_time = time_col.is_none() || range.is_none();
+        let has_expression = panel
+            .query
+            .dimensions
+            .iter()
+            .any(|d| d.kind == DimensionKind::Expression);
+        let has_bucket = panel
+            .query
+            .dimensions
+            .iter()
+            .any(|d| d.kind == DimensionKind::TimeBucket);
+
+        begin(&mut conn, is_mariadb).await?;
+        let columns = if has_expression || has_bucket || !not_filtered_by_time {
+            Columns::load(&mut conn, db, schema, table, &full_table, is_mariadb).await?
+        } else {
+            Columns {
+                db,
+                types: HashMap::new(),
+            }
+        };
+        // An unknown column fails in the query itself.
+        let time_type = |name: &str| columns.get(name).unwrap_or(ColumnType::Instant);
 
         let mut where_parts = Vec::new();
         if let (Some(tc), Some(r)) = (time_col, range) {
             let quoted_tc = builder.quote_col(tc)?;
-            // Use server-computed DST offset segments for local-to-UTC awareness in SQL docs.
-            let _segments = offset_segments(r.start, r.end, tz);
-            let s = builder.bind_time(format_db_utc(db, r.start));
-            let e = builder.bind_time(format_db_utc(db, r.end));
+            let kind = time_type(tc);
+            let bound = |at: DateTime<Utc>, date: chrono::NaiveDate| match kind {
+                ColumnType::Date => date.to_string(),
+                ColumnType::Local => at
+                    .with_timezone(&tz)
+                    .format("%Y-%m-%d %H:%M:%S%.6f")
+                    .to_string(),
+                _ => format_db_utc(db, at),
+            };
+            let s = builder.bind_time(bound(r.start, r.start_date), kind);
+            let e = builder.bind_time(bound(r.end, r.end_date_exclusive), kind);
             where_parts.push(format!("{quoted_tc} >= {s} AND {quoted_tc} < {e}"));
         }
         if let Some(group) = &panel.query.filters {
@@ -847,11 +1085,6 @@ pub async fn run_dashboard_query(
             let total = (offset + raw.len()) as i64;
             (cols, raw, Vec::new(), None, total, more, false, None)
         } else {
-            let has_bucket = panel
-                .query
-                .dimensions
-                .iter()
-                .any(|d| d.kind == DimensionKind::TimeBucket);
             let (resolved_bucket, buckets): (Option<BucketSize>, Vec<TimeBucket>) = if has_bucket {
                 let Some(r) = range else {
                     return Err(DashboardQueryError::new(
@@ -859,8 +1092,11 @@ pub async fn run_dashboard_query(
                         "time bucket charts require a time range",
                     ));
                 };
+                let is_date = panel.query.dimensions.iter().any(|d| {
+                    d.kind == DimensionKind::TimeBucket && time_type(&d.column) == ColumnType::Date
+                });
                 let (size, list) =
-                    build_buckets(r, tz, panel.query.bucket, false).map_err(|e| {
+                    build_buckets(r, tz, panel.query.bucket, is_date).map_err(|e| {
                         DashboardQueryError::new(PanelErrorKind::LimitExceeded, e.to_string())
                     })?;
                 (Some(size), list)
@@ -869,11 +1105,109 @@ pub async fn run_dashboard_query(
             };
 
             bucket_bounds = wormation_dashboards::bucket_bounds(panel, range, &buckets);
+
+            // Expressions are computed in an inner query and grouped by their alias,
+            // because repeated parameters in GROUP BY fail on some databases.
+            let dialect = match db {
+                Database::Postgres => Dialect::Postgres,
+                Database::Mysql => Dialect::Mysql,
+                Database::Mariadb => Dialect::Mariadb,
+                _ => Dialect::Mssql,
+            };
+            let mut source_columns: Vec<String> = Vec::new();
+            for d in &panel.query.dimensions {
+                if d.kind != DimensionKind::Expression {
+                    continue;
+                }
+                for name in expression::used_columns(d, true).map_err(invalid_query)? {
+                    if columns.types.is_empty() {
+                        return Err(DashboardQueryError::new(
+                            PanelErrorKind::MissingSource,
+                            "database table is unavailable",
+                        ));
+                    }
+                    if columns.get(&name).is_none() {
+                        return Err(DashboardQueryError::new(
+                            PanelErrorKind::MissingColumn,
+                            format!("column `{name}` is unavailable"),
+                        ));
+                    }
+                    source_columns.push(builder.quote_col(&name)?);
+                }
+            }
+            let resolve = |name: &str| {
+                Some(SourceColumn {
+                    sql: db.quote(name).ok()?,
+                    kind: columns.get(name)?,
+                    name: name.to_owned(),
+                })
+            };
+            let mut compiler = Compiler::new(dialect, tz, true, &resolve);
+            let mut expressions = Vec::with_capacity(panel.query.dimensions.len());
+            for d in &panel.query.dimensions {
+                expressions.push(if d.kind == DimensionKind::Expression {
+                    Some(compiler.compile(d).map_err(invalid_query)?)
+                } else {
+                    None
+                });
+            }
+            let mut walls = Vec::with_capacity(compiler.walls.len());
+            for wall in compiler.walls {
+                let bounds = match range {
+                    Some(r) if time_col == Some(wall.name.as_str()) => Some((r.start, r.end)),
+                    _ => {
+                        let source = format!("{full_table}{where_clause}");
+                        instant_bounds(
+                            &mut conn,
+                            db,
+                            &wall.sql,
+                            &source,
+                            &builder.params,
+                            is_mariadb,
+                        )
+                        .await?
+                    }
+                };
+                let segments = match bounds {
+                    Some((start, end)) => {
+                        offset_segments(start, end, wall.zone, MAX_OFFSET_CHANGES)
+                            .map_err(invalid_query)?
+                    }
+                    None => Vec::new(),
+                };
+                walls.push((wall, segments));
+            }
+
+            // MySQL binds in statement order, so compile the outer query first.
+            let mut measures = Vec::new();
+            if has_expression {
+                for m in &panel.query.measures {
+                    measures.push(builder.measure_expr(m)?);
+                }
+            }
+            // In dimension order, like their parameters.
+            let mut inner_parts = vec![String::new(); panel.query.dimensions.len()];
             let mut select_parts = Vec::new();
             let mut group_parts = Vec::new();
             let mut cols = Vec::new();
 
             for (i, d) in panel.query.dimensions.iter().enumerate() {
+                if let Some(compiled) = &expressions[i] {
+                    let alias = format!("wormation_d{i:02}");
+                    inner_parts[i] = format!("{} AS {alias}", builder.render(compiled));
+                    select_parts.push(format!("{alias} AS d{i:02}"));
+                    group_parts.push(alias);
+                    cols.push(ResultColumn {
+                        key: format!("d{i}"),
+                        label: compiled.label.clone(),
+                        kind: compiled.kind.as_str().into(),
+                        role: ResultColumnRole::Dimension,
+                        source_column: None,
+                        currency: None,
+                        decimals: None,
+                    });
+                    continue;
+                }
                 let qc = builder.quote_col(&d.column)?;
                 let json_path = d
                     .json_path
@@ -881,7 +1215,7 @@ pub async fn run_dashboard_query(
                     .map(str::trim)
                     .filter(|s| !s.is_empty());
                 if d.kind == DimensionKind::TimeBucket {
-                    let case_expr = builder.bucket_case(&qc, &buckets, false, false);
+                    let case_expr = builder.bucket_case(&qc, &buckets, time_type(&d.column));
                     select_parts.push(format!("{} AS d{i:02}", builder.text_cast(&case_expr)));
                     group_parts.push(match db {
                         Database::Mssql => case_expr,
@@ -930,6 +1264,22 @@ pub async fn run_dashboard_query(
                 }
             }
 
+            if has_expression {
+                // Other groupings move into the inner query as well.
+                for (i, d) in panel.query.dimensions.iter().enumerate() {
+                    if expressions[i].is_some() {
+                        continue;
+                    }
+                    let alias = format!("wormation_d{i:02}");
+                    let suffix = format!(" AS d{i:02}");
+                    let sql = select_parts[i].strip_suffix(&suffix).unwrap_or_default();
+                    inner_parts[i] = format!("{sql} AS {alias}");
+                    select_parts[i] = format!("{alias}{suffix}");
+                    group_parts[i] = alias;
+                    source_columns.push(builder.quote_col(&d.column)?);
+                }
+            }
+
             let split_col = panel
                 .query
                 .split_by
@@ -945,9 +1295,15 @@ pub async fn run_dashboard_query(
                 ));
                 group_parts.push(qsc);
             }
+            if !has_expression {
+                for m in &panel.query.measures {
+                    measures.push(builder.measure_expr(m)?);
+                }
+            }
 
-            for (i, m) in panel.query.measures.iter().enumerate() {
-                let (expr, auto_label) = builder.measure_expr(m)?;
+            for (i, (m, (expr, auto_label))) in
+                panel.query.measures.iter().zip(measures).enumerate()
+            {
                 select_parts.push(format!("{expr} AS m{i:02}"));
                 if split_col.is_none() {
                     cols.push(ResultColumn {
@@ -973,12 +1329,64 @@ pub async fn run_dashboard_query(
             } else {
                 format!(" GROUP BY {}", group_parts.join(", "))
             };
+            let mut source = format!("{full_table}{where_clause}");
+            if has_expression {
+                let mut outer: Vec<String> = Vec::new();
+                for name in panel
+                    .query
+                    .measures
+                    .iter()
+                    .filter_map(|m| m.column.as_deref())
+                    .filter(|c| !c.is_empty())
+                    .chain(split_col)
+                {
+                    outer.push(builder.quote_col(name)?);
+                }
+                // Names differing only in case are one column outside PostgreSQL.
+                let unique = |names: &mut Vec<String>| {
+                    let mut seen = std::collections::HashSet::new();
+                    names.retain(|n| {
+                        seen.insert(match db {
+                            Database::Postgres => n.clone(),
+                            _ => n.to_lowercase(),
+                        })
+                    });
+                };
+                if !walls.is_empty() {
+                    source_columns.extend(outer.iter().cloned());
+                    unique(&mut source_columns);
+                    for (index, (wall, segments)) in walls.iter().enumerate() {
+                        source_columns.push(format!(
+                            "{} AS {}",
+                            builder.wall_expr(wall, segments),
+                            wall_alias(index)
+                        ));
+                    }
+                    source = format!(
+                        "(SELECT {} FROM {source}) wormation_local",
+                        source_columns.join(", ")
+                    );
+                }
+                unique(&mut outer);
+                outer.append(&mut inner_parts);
+                source = format!(
+                    "(SELECT {} FROM {source}) wormation_groups",
+                    outer.join(", ")
+                );
+            }
             let sql = format!(
-                "SELECT {} FROM {full_table}{where_clause}{group_sql}",
+                "SELECT {} FROM {source}{group_sql}",
                 select_parts.join(", ")
             );
             builder.order_params(where_count);
-            let raw = execute_rows(&mut conn, db, &sql, &builder.params, is_mariadb).await?;
+            let mut raw = execute_rows(&mut conn, db, &sql, &builder.params, is_mariadb).await?;
+            for row in &mut raw {
+                for (cell, compiled) in row.iter_mut().zip(&expressions) {
+                    if let Some(compiled) = compiled {
+                        *cell = compiled.value(cell.as_str().map(str::to_owned));
+                    }
+                }
+            }
 
             let dim_count = panel.query.dimensions.len();
             let meas_count = panel.query.measures.len();
@@ -992,7 +1400,11 @@ pub async fn run_dashboard_query(
                 let mut totals: HashMap<String, f64> = HashMap::new();
                 let mut parsed: Vec<(String, String, Value)> = Vec::new();
                 for r in raw {
-                    let d_key = r.first().and_then(Value::as_str).unwrap_or("").to_owned();
+                    // Typed expression groups travel as JSON, which keeps `(empty)` apart from text.
+                    let d_key = match (&expressions[0], r.first()) {
+                        (Some(_), Some(value)) => value.to_string(),
+                        (_, value) => value.and_then(Value::as_str).unwrap_or("").to_owned(),
+                    };
                     let s_key = r
                         .get(1)
                         .and_then(Value::as_str)
@@ -1027,14 +1439,7 @@ pub async fn run_dashboard_query(
                     });
                 }
                 let mut by_dim: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-                let empty_val = if matches!(
-                    panel.query.measures[0].op,
-                    MeasureOp::CountRows | MeasureOp::CountDistinct
-                ) {
-                    Value::String("0".into())
-                } else {
-                    Value::Null
-                };
+                let empty_val = count_or_null(panel.query.measures[0].op);
                 if has_bucket {
                     for b in &buckets {
                         by_dim.insert(
@@ -1060,9 +1465,26 @@ pub async fn run_dashboard_query(
                     }
                 } else {
                     for (dk, vals) in by_dim {
-                        let mut row = vec![Value::String(dk)];
+                        let mut row = vec![match &expressions[0] {
+                            Some(_) => serde_json::from_str(&dk).unwrap_or(Value::Null),
+                            None => Value::String(dk),
+                        }];
                         row.extend(vals);
                         rows_out.push(row);
+                    }
+                    if let Some(compiled) = &expressions[0] {
+                        if let Some(cycle) = compiled.cycle {
+                            let defaults = vec![empty_val; series_keys.len()];
+                            expression::complete_cycle(&mut rows_out, cycle, &defaults);
+                        }
+                        let numeric = compiled.kind == ResultKind::Number;
+                        let sort = panel.query.sort.first().filter(|s| s.field == "d0");
+                        if let Some(sort) = sort {
+                            expression::sort_rows(&mut rows_out, 0, sort.direction, numeric);
+                        } else if compiled.cycle.is_none() {
+                            let order = wormation_dashboards::SortDirection::Asc;
+                            expression::sort_rows(&mut rows_out, 0, order, numeric);
+                        }
                     }
                 }
             } else {
@@ -1083,26 +1505,49 @@ pub async fn run_dashboard_query(
                             row.extend(vals);
                         } else {
                             for m in &panel.query.measures {
-                                row.push(
-                                    if matches!(
-                                        m.op,
-                                        MeasureOp::CountRows | MeasureOp::CountDistinct
-                                    ) {
-                                        Value::String("0".into())
-                                    } else {
-                                        Value::Null
-                                    },
-                                );
+                                row.push(count_or_null(m.op));
                             }
                         }
                         rows_out.push(row);
                     }
                 } else {
                     rows_out = raw;
+                    // List every hour, weekday or month. Ranked charts and Pie show
+                    // the largest groups.
+                    let cycle = match (&panel.chart, expressions.as_slice()) {
+                        (ChartConfig::Bar { .. } | ChartConfig::Table { .. }, [Some(compiled)]) => {
+                            compiled.cycle
+                        }
+                        _ => None,
+                    };
+                    if let Some(cycle) = cycle {
+                        let defaults: Vec<_> = panel
+                            .query
+                            .measures
+                            .iter()
+                            .map(|m| count_or_null(m.op))
+                            .collect();
+                        expression::complete_cycle(&mut rows_out, cycle, &defaults);
+                    }
+                    let sort = panel
+                        .query
+                        .sort
+                        .first()
+                        .filter(|_| has_expression)
+                        .and_then(|s| {
+                            Some((cols.iter().position(|c| c.key == s.field)?, s.direction))
+                        });
                     if let Some(limit) = panel.chart.group_limit() {
                         group_total = Some(rows_out.len());
                         notice = wormation_dashboards::rank_groups(&mut rows_out, dim_count, limit);
                         truncated = notice.is_some();
+                    } else if let Some((column, direction)) = sort {
+                        let numeric = expressions.get(column).is_none_or(|e| {
+                            e.as_ref().is_some_and(|e| e.kind == ResultKind::Number)
+                        });
+                        expression::sort_rows(&mut rows_out, column, direction, numeric);
+                    } else if cycle.is_some() {
+                        // Already in calendar order.
                     } else if matches!(panel.chart, ChartConfig::Table { .. }) {
                         // Keep tied groups on the same page across requests.
                         wormation_dashboards::rank_groups(&mut rows_out, dim_count, usize::MAX);

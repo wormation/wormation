@@ -62,6 +62,7 @@ export default {
       steps: [
         'Choose Filters above the grid. Add conditions, then choose All (AND) or Any (OR). Use Add group to combine the two, such as Priority greater than 2 AND (Status starts with open OR Status ends with review).',
         'Choose Apply filters to update the grid from the first page, or Cancel to keep your current results. For a simple filter on one column, use Filter in the column header.',
+        'Not equals, Not contains, Not starts with and Not ends with also show rows with an empty cell. Add Is not empty to hide them.',
         'Select Save as view, name the view, and select Save view. It keeps the current filters and sort. Reopen it from the table’s view selector, or choose All rows to clear both.',
       ],
       figures: [{

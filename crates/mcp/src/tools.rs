@@ -2814,7 +2814,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Page internal table rows in append order, or by query.sort with up to three {column, direction} levels, direction ascending or descending. Empty cells sort last. JSON, tags, multi_select, color and link columns cannot be sorted. Use query.filters as an AND list or as nested groups with combinator (and/or) and children. Filter operands are literal. For tags and multi_select use contains_any, contains_all or contains_none with a nonempty string array. Continue with next_cursor and the same filters and sort; SQL empty values are omitted.",
+        description = "Page internal table rows in append order, or by query.sort with up to three {column, direction} levels, direction ascending or descending. Empty cells sort last. JSON, tags, multi_select, color and link columns cannot be sorted. Use query.filters as an AND list or as nested groups with combinator (and/or) and children. Filter operands are literal. For tags and multi_select use contains_any, contains_all or contains_none with a nonempty string array. not_equal, not_contains, not_starts_with and not_ends_with also match empty cells. Continue with next_cursor and the same filters and sort; SQL empty values are omitted.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_internal_rows(
@@ -2958,7 +2958,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Create or update a dashboard definition. Requires dashboards:write (and credentials:read for database panels).",
+        description = "Create or update a dashboard definition. Requires dashboards:write (and credentials:read for database panels). Group by an expression with definition version 3, for example hour of day: {\"kind\":\"expression\",\"expression\":\"{{ $json.created_at.formatDate(\\\"%H\\\") }}\",\"columns\":{\"created_at\":\"COLUMN_ID\"},\"label\":\"Hour of day\"}. columns maps each $json name to an Internal Table column ID or a database column name. Combine conditions with && || !.",
         annotations(read_only_hint = false, open_world_hint = false)
     )]
     async fn save_dashboard(
@@ -3048,7 +3048,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Preview an unsaved dashboard panel definition. Requires dashboards:write (and credentials:read for database panels).",
+        description = "Preview an unsaved dashboard panel definition. Requires dashboards:write (and credentials:read for database panels). Dimensions accept a column, a time_bucket or an expression, see save_dashboard. Use %u for day of week (1 is Monday) and %m for month of year.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn preview_dashboard_panel(

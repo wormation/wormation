@@ -11,6 +11,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Dashboards support Single value, Area, Gauge, Funnel, Tree, Treemap,
   Parallel and Radar panels. Select chart buckets to zoom all time-filtered
   panels, share the interval and navigate back.
+- Dashboard panels group by expressions, for example hour of day, day of week or
+  `{{ $json.total >= 100 ? "Large" : "Small" }}`. Shortcuts cover the common date
+  groups. Upgrade all servers and workers first; older versions reject
+  dashboards that use expressions.
+- Dashboards show the folder of each Internal Table and search by path. Switching
+  the table of a configured panel asks before clearing its settings.
+- Filters for Internal Tables, table nodes and dashboards offer **Not equals**,
+  **Not contains**, **Not starts with** and **Not ends with**. They include empty
+  values. Upgrade servers and workers before using them.
 - Download panel data as JSON or CSV in the displayed order, with the current
   page and result limits shown before export.
 - **Linked directories** shows the icon of each plugin.
@@ -23,6 +32,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Dashboard time filters and buckets read database columns without a UTC offset
+  in the source time zone. They previously appeared in the wrong hour outside
+  UTC. Minute and hour buckets on date-only database columns now show an error.
 - Grouped database tables respect the selected page size. Dashboard queries
   preserve fractional seconds and bind time filters in the correct order on
   MySQL and MariaDB.

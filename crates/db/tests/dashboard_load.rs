@@ -88,6 +88,48 @@ async fn dashboard_load(pool: PgPool) {
         false,
     )
     .unwrap();
+    // Grouping by a column and by an expression over the same rows.
+    let grouped: Vec<(&str, Vec<Panel>)> = [
+        ("column", json!({"kind":"time_bucket","column":column})),
+        (
+            "expression",
+            json!({"kind":"expression","expression":"{{ $json.placed.formatDate(\"%H\") }}",
+                   "columns":{"placed":column}}),
+        ),
+    ]
+    .into_iter()
+    .map(|(name, dimension)| {
+        let panels = (0..24)
+            .map(|_| {
+                serde_json::from_value(json!({
+                    "id":Uuid::new_v4(), "title":"Orders",
+                    "source":{"kind":"internal_table","table_id":table.id},
+                    "chart":{"kind":"bar"},
+                    "query":{"dimensions":[dimension],"time_column":column,"bucket":"hour",
+                             "measures":[{"op":"count_rows"}]}
+                }))
+                .unwrap()
+            })
+            .collect();
+        (name, panels)
+    })
+    .collect();
+    for pass in 0..4 {
+        for (name, panels) in &grouped {
+            let start = Instant::now();
+            let results = stream::iter(panels)
+                .map(|p| query_dashboard_panel(&pool, tenant, p, Some(&range), "UTC", 0))
+                .buffer_unordered(4)
+                .collect::<Vec<_>>()
+                .await;
+            for result in results {
+                let result = result.unwrap();
+                assert_eq!(result.rows.len(), 24);
+                assert!(result.rows.iter().all(|r| r[1] == "3600"));
+            }
+            eprintln!("bar by {name}, pass {pass}: {:?}", start.elapsed());
+        }
+    }
     for pass in 0..4 {
         let start = Instant::now();
         let results = stream::iter(&panels)

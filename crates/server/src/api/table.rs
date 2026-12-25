@@ -355,6 +355,10 @@ fn filter(input: pb::InternalRowFilter) -> Result<store::Filter, Status> {
         Ok(ContainsAny) => store::FilterOperator::ContainsAny,
         Ok(ContainsAll) => store::FilterOperator::ContainsAll,
         Ok(ContainsNone) => store::FilterOperator::ContainsNone,
+        Ok(NotEqual) => store::FilterOperator::NotEqual,
+        Ok(NotContains) => store::FilterOperator::NotContains,
+        Ok(NotStartsWith) => store::FilterOperator::NotStartsWith,
+        Ok(NotEndsWith) => store::FilterOperator::NotEndsWith,
         _ => return Err(Status::invalid_argument("select a filter operator")),
     };
     Ok(store::Filter {
@@ -420,6 +424,10 @@ fn filter_pb(filter: store::Filter) -> pb::InternalRowFilter {
         ContainsAny => pb::InternalFilterOperator::ContainsAny,
         ContainsAll => pb::InternalFilterOperator::ContainsAll,
         ContainsNone => pb::InternalFilterOperator::ContainsNone,
+        NotEqual => pb::InternalFilterOperator::NotEqual,
+        NotContains => pb::InternalFilterOperator::NotContains,
+        NotStartsWith => pb::InternalFilterOperator::NotStartsWith,
+        NotEndsWith => pb::InternalFilterOperator::NotEndsWith,
     };
     pb::InternalRowFilter {
         column_id: filter.column.to_string(),

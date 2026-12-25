@@ -10,10 +10,10 @@ import { Button } from '@/components/ui/button'
 
 const props = defineProps<{
   functions: readonly ExpressionFunction[]; symbol: string; formats: readonly DateFormat[]
-  initialTab: 'All' | 'Date & time' | 'Format codes'; target?: TemporalTarget; formatMode?: FormatMode
+  initialTab: 'All' | 'Date & time' | 'Format codes'; target?: TemporalTarget; formatMode?: FormatMode; grouping?: boolean
 }>()
 const emit = defineEmits<{ insert: [source: string]; format: [format: DateFormat]; close: [] }>()
-const tabs = ['All', 'Date & time', 'Format codes'] as const
+const tabs = props.grouping ? ['All', 'Format codes'] as const : ['All', 'Date & time', 'Format codes'] as const
 const tab = ref(props.initialTab)
 const timezone = useEditorTimezone()
 const zone = ref('flow')
@@ -43,7 +43,7 @@ const local = [
   ['Operators', 'Comparison and logic', '1 < 2 && 2 != 3', 'Compare with == != < <= > >= and combine with && || !.'],
 ] as const
 const entries = computed(() => [
-  ...local.map(([group, title, example, description]) => ({ group, title, example, description, result: '' })),
+  ...local.filter(([group, title]) => !props.grouping || title === '$json' || (group === 'Operators' && !title.includes('%'))).map(([group, title, example, description]) => ({ group, title, example, description, result: '' })),
   ...props.functions.filter((f) => !['plus', 'minus'].includes(f.name)).map((f) => ({
     group: `Functions · ${f.group}`, title: f.signature + (f.resultType ? ` → ${f.resultType}` : ''),
     example: f.example, result: f.exampleResult,

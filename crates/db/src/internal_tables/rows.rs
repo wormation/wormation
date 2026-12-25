@@ -65,10 +65,12 @@ fn filter_column<'a>(filter: &Filter, schema: &'a Schema) -> Result<&'a Column> 
     let column = schema.column(filter.column)?;
     let available = match filter.operator {
         Empty | NotEmpty => true,
-        Equal => !column.kind.is_collection(),
+        Equal | NotEqual => !column.kind.is_collection(),
         ContainsAny | ContainsAll | ContainsNone => column.kind.is_collection(),
         IsTrue | IsFalse => column.kind == Kind::Boolean,
-        Contains | StartsWith | EndsWith => column.kind.is_text(),
+        Contains | StartsWith | EndsWith | NotContains | NotStartsWith | NotEndsWith => {
+            column.kind.is_text()
+        }
         Less | Greater | Range => column.kind.ordered(),
     };
     if !available {
@@ -117,7 +119,11 @@ pub(super) fn check_filter(filter: &Filter, schema: &Schema) -> Result<CheckedFi
     } else {
         String::new()
     };
-    if matches!(filter.operator, StartsWith | EndsWith) && filter_value.is_empty() {
+    if matches!(
+        filter.operator,
+        StartsWith | EndsWith | NotStartsWith | NotEndsWith
+    ) && filter_value.is_empty()
+    {
         return Err(Error::Invalid(format!(
             "{}: enter a nonempty prefix or suffix",
             column.name
@@ -495,23 +501,38 @@ fn apply_group(
 }
 
 fn apply_filter(query: &mut QueryBuilder<Postgres>, column: &Column, filter: &CheckedFilter) {
+    if let Some(operator) = filter.operator.negates() {
+        query.push("(");
+        apply_operator(query, column, filter, operator);
+        query.push(") IS NOT TRUE");
+    } else {
+        apply_operator(query, column, filter, filter.operator);
+    }
+}
+
+fn apply_operator(
+    query: &mut QueryBuilder<Postgres>,
+    column: &Column,
+    filter: &CheckedFilter,
+    operator: FilterOperator,
+) {
     use FilterOperator::*;
     let name = column_sql(column.id);
-    match filter.operator {
+    match operator {
         ContainsAny | ContainsAll | ContainsNone => {
-            if filter.operator == ContainsNone {
+            if operator == ContainsNone {
                 query.push("NOT (");
             }
             query
                 .push(name)
-                .push(if filter.operator == ContainsAll {
+                .push(if operator == ContainsAll {
                     " @> "
                 } else {
                     " && "
                 })
                 .push_bind(&filter.members)
                 .push("::text[]");
-            if filter.operator == ContainsNone {
+            if operator == ContainsNone {
                 query.push(")");
             }
         }
@@ -535,9 +556,12 @@ fn apply_filter(query: &mut QueryBuilder<Postgres>, column: &Column, filter: &Ch
                 .push_bind(&filter.value)
                 .push(")))");
         }
+        NotEqual | NotContains | NotStartsWith | NotEndsWith => {
+            unreachable!("replaced by the condition they negate")
+        }
         Equal => column.equality(query, &filter.value, false),
         Empty | NotEmpty | IsTrue | IsFalse => {
-            query.push(name).push(match filter.operator {
+            query.push(name).push(match operator {
                 Empty => " IS NULL",
                 NotEmpty => " IS NOT NULL",
                 IsTrue => " IS TRUE",
@@ -545,14 +569,14 @@ fn apply_filter(query: &mut QueryBuilder<Postgres>, column: &Column, filter: &Ch
             });
         }
         Less | Greater | Range => {
-            let operator = match filter.operator {
+            let symbol = match operator {
                 Less => " < ",
                 Greater => " > ",
                 _ => " BETWEEN ",
             };
-            query.push(format!("{name}{operator}"));
+            query.push(format!("{name}{symbol}"));
             bind_cast(query, &filter.value, column.kind);
-            if filter.operator == Range {
+            if operator == Range {
                 query.push(" AND ");
                 bind_cast(query, &filter.upper, column.kind);
             }

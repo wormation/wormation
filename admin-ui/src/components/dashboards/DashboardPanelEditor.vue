@@ -19,7 +19,7 @@ import {
   Table2,
   Trash2,
 } from '@lucide/vue'
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, provide, ref, watch } from 'vue'
 
 import { credentialClient, dashboardClient, errorMessage, tableClient } from '@/api/client'
 import { chartTypes } from '@/components/dashboards/chartTypes'
@@ -66,7 +66,15 @@ import {
   type SortDirection,
   type TimeRange,
 } from '@/lib/dashboards'
+import { expressionInputPage } from '@/flow/dataMapping'
+import {
+  DATE_PARTS, datePartExpression, expressionColumns, mapExpressionColumns, refreshExpressionNames, starterExpression,
+} from '@/lib/dashboardExpressions'
 import { useAuthStore } from '@/stores/auth'
+import TablePicker from '@/tables/TablePicker.vue'
+import { tableChoices, type TableChoice } from '@/tables/tableChoices'
+
+const ExpressionEditor = defineAsyncComponent(() => import('@/flow/fields/ExpressionEditor.vue'))
 
 const props = defineProps<{
   open: boolean
@@ -96,7 +104,9 @@ const hierarchy = computed(() => ['tree', 'treemap'].includes(draft.value.chart.
 const comparison = computed(() => ['parallel', 'radar'].includes(draft.value.chart.kind))
 const minMeasures = computed(() => draft.value.chart.kind === 'radar' ? 3 : draft.value.chart.kind === 'parallel' ? 2 : 1)
 const multipleMeasures = computed(() => timeSeries.value || comparison.value || ['bar', 'table'].includes(draft.value.chart.kind))
-const tables = ref<{ id: string; name: string }[]>([])
+const tables = ref<TableChoice[]>()
+const tablesError = ref('')
+const schemaError = ref('')
 const columns = ref<SchemaColumn[]>([])
 const dbCredentials = ref<{ id: string; name: string; kind: string }[]>([])
 const dbSchemas = ref<string[]>([])
@@ -125,9 +135,13 @@ let catalogAbort: AbortController | undefined
 
 const isDatabase = computed(() => draft.value.source.kind === 'database')
 
-const tableOptions = computed<Option[]>(() =>
-  tables.value.map((t) => ({ value: t.id, label: t.name })),
-)
+const tableOptions = computed<TableChoice[]>(() => {
+  const id = draft.value.source.kind === 'internal_table' ? draft.value.source.table_id : ''
+  const options = tables.value ?? []
+  return !tables.value || !id || options.some((t) => t.value === id)
+    ? options
+    : [...options, { value: id, label: 'Unavailable table' }]
+})
 const credentialOptions = computed<Option[]>(() =>
   dbCredentials.value.map((c) => ({ value: c.id, label: `${c.name} (${c.kind})` })),
 )
@@ -195,6 +209,10 @@ const sortFieldOptions = computed<Option[]>(() => {
     }
   } else {
     for (const d of draft.value.query.dimensions) {
+      if (d.kind === 'expression') {
+        opts.push({ value: `d${draft.value.query.dimensions.indexOf(d)}`, label: d.label || 'Expression' })
+        continue
+      }
       if (!d.column) continue
       const label = columns.value.find((c) => c.id === d.column)?.name ?? d.column
       opts.push({ value: d.column, label })
@@ -209,21 +227,33 @@ const sortFieldOptions = computed<Option[]>(() => {
 const columnKind = (id?: string) => columns.value.find((c) => c.id === id)?.kind ?? ''
 const isJsonColumn = (id?: string) => columnKind(id) === 'json'
 
+const textOperators: Option[] = [
+  { value: 'contains', label: 'contains' },
+  { value: 'not_contains', label: 'not contains' },
+  { value: 'starts_with', label: 'starts with' },
+  { value: 'not_starts_with', label: 'not starts with' },
+  { value: 'ends_with', label: 'ends with' },
+  { value: 'not_ends_with', label: 'not ends with' },
+]
+
 const filterOperators = (field: string): Option[] => {
   const kind = columnKind(field)
   if (isDatabase.value) {
-    return [
+    const ops: Option[] = [
       { value: 'equal', label: 'equals' },
-      { value: 'ne', label: 'not equal' },
-      { value: 'contains', label: 'contains' },
-      { value: 'starts_with', label: 'starts with' },
-      { value: 'ends_with', label: 'ends with' },
+      { value: 'not_equal', label: 'not equals' },
+      ...textOperators,
       { value: 'less', label: 'less than' },
       { value: 'greater', label: 'greater than' },
       { value: 'range', label: 'between' },
       { value: 'empty', label: 'is empty' },
       { value: 'not_empty', label: 'is not empty' },
     ]
+    // Panels saved before `not_equal` keep skipping empty values.
+    if (JSON.stringify(props.panel.query.filters ?? {}).includes('"operator":"ne"')) {
+      ops.push({ value: 'ne', label: 'not equals, skip empty' })
+    }
+    return ops
   }
   const ops: Option[] = [
     { value: 'empty', label: 'is empty' },
@@ -238,13 +268,9 @@ const filterOperators = (field: string): Option[] => {
       { value: 'contains_none', label: 'contains none' },
     )
   } else {
-    ops.push({ value: 'equal', label: 'equals' })
+    ops.push({ value: 'equal', label: 'equals' }, { value: 'not_equal', label: 'not equals' })
     if (kind === 'text' || kind === 'varchar') {
-      ops.push(
-        { value: 'contains', label: 'contains' },
-        { value: 'starts_with', label: 'starts with' },
-        { value: 'ends_with', label: 'ends with' },
-      )
+      ops.push(...textOperators)
     }
     if (NUMERIC_KINDS.has(kind) || TEMPORAL_KINDS.has(kind) || kind === 'time') {
       ops.push(
@@ -387,16 +413,18 @@ async function fetchCatalog(
   }
 }
 
-async function loadSources() {
+async function loadTables() {
+  tablesError.value = ''
   try {
-    const res = await tableClient.listTables({})
-    tables.value = res.tables.map((t) => ({ id: t.id, name: t.name }))
-    if (draft.value.source.kind === 'internal_table' && !draft.value.source.table_id && tables.value[0]) {
-      draft.value.source = { kind: 'internal_table', table_id: tables.value[0].id }
-    }
-  } catch {
-    tables.value = []
+    tables.value = tableChoices(await tableClient.listTables({ includeFolders: true }))
+  } catch (err) {
+    tables.value = undefined
+    tablesError.value = errorMessage(err)
   }
+}
+
+async function loadSources() {
+  await loadTables()
   if (auth.editor) {
     try {
       const res = await credentialClient.listCredentials({})
@@ -421,6 +449,7 @@ async function loadJsonSamples(tableId: string) {
   }
   try {
     const res = await tableClient.listRows({ tableId, limit: 5 })
+    if (draft.value.source.kind !== 'internal_table' || draft.value.source.table_id !== tableId) return
     const byCol: Record<string, unknown[]> = {}
     for (const col of jCols) {
       byCol[col.id] = res.rows
@@ -433,26 +462,32 @@ async function loadJsonSamples(tableId: string) {
   }
 }
 
+let schemaRequest = 0
+
 async function loadTableSchema(tableId: string) {
-  if (!tableId) {
-    columns.value = []
-    jsonSamples.value = {}
-    return
-  }
-  loadingSchema.value = true
+  // A slow response must not replace the columns of a table selected later.
+  const request = ++schemaRequest
+  columns.value = []
+  jsonSamples.value = {}
+  schemaError.value = ''
+  loadingSchema.value = !!tableId
+  if (!tableId) return
   try {
     const res = await tableClient.getTable({ tableId })
+    if (request !== schemaRequest) return
     columns.value = (res.schema?.columns ?? []).map((c) => ({
       id: c.id,
       name: c.spec?.name || c.key,
       kind: (c.spec ? InternalColumnKind[c.spec.kind] : 'VARCHAR')?.toLowerCase() ?? 'varchar',
     }))
+    const { dimensions } = draft.value.query
+    const refreshed = dimensions.map((d) => refreshExpressionNames(d, columns.value))
+    if (refreshed.some((d, i) => d !== dimensions[i])) draft.value.query.dimensions = refreshed
     void loadJsonSamples(tableId)
-  } catch {
-    columns.value = []
-    jsonSamples.value = {}
+  } catch (err) {
+    if (request === schemaRequest) schemaError.value = errorMessage(err)
   } finally {
-    loadingSchema.value = false
+    if (request === schemaRequest) loadingSchema.value = false
   }
 }
 
@@ -488,23 +523,16 @@ async function browseDbColumns(credentialId: string, schema: string, table: stri
   }))
 }
 
-function setSourceKind(kind: 'internal_table' | 'database') {
-  if (kind === draft.value.source.kind) return
-  catalogAbort?.abort()
-  catalogError.value = ''
-  columns.value = []
-  if (kind === 'internal_table') {
-    draft.value.source = { kind: 'internal_table', table_id: tables.value[0]?.id ?? '' }
-  } else {
-    const firstCred = dbCredentials.value[0]?.id ?? ''
-    draft.value.source = {
-      kind: 'database',
-      credential_id: firstCred,
-      schema: '',
-      table: '',
-    }
-    if (firstCred) void browseDbSchemas(firstCred)
-  }
+const hasDataSettings = computed(() => {
+  const { query } = draft.value
+  return !!(query.columns.length || query.json_columns?.length || query.split_by || query.sort.length || query.time_column
+    || filterModel.value.children.length
+    || query.dimensions.some((d) => d.column || d.expression)
+    || query.measures.some((m) => m.column))
+})
+
+/** Column IDs belong to one table, so another table starts without them. */
+function resetQuery() {
   draft.value.query = {
     columns: [],
     dimensions: scalar.value || draft.value.chart.kind === 'table'
@@ -516,6 +544,39 @@ function setSourceKind(kind: 'internal_table' | 'database') {
   }
   while (draft.value.query.measures.length < minMeasures.value) addMeasure()
   filterModel.value = toUiFilters(undefined)
+}
+
+async function selectTable(tableId: string | undefined) {
+  const { source } = draft.value
+  if (!tableId || source.kind !== 'internal_table' || source.table_id === tableId) return
+  if (hasDataSettings.value && !await confirm({
+    title: 'Switch table?',
+    message: 'Clear columns, measures, grouping, filters, sorting and the time column. Keep the title, chart type and display settings.',
+    confirmLabel: 'Switch table',
+  })) return
+  if (draft.value.source !== source) return
+  if (hasDataSettings.value) resetQuery()
+  draft.value.source = { kind: 'internal_table', table_id: tableId }
+}
+
+function setSourceKind(kind: 'internal_table' | 'database') {
+  if (kind === draft.value.source.kind) return
+  catalogAbort?.abort()
+  catalogError.value = ''
+  columns.value = []
+  if (kind === 'internal_table') {
+    draft.value.source = { kind: 'internal_table', table_id: '' }
+  } else {
+    const firstCred = dbCredentials.value[0]?.id ?? ''
+    draft.value.source = {
+      kind: 'database',
+      credential_id: firstCred,
+      schema: '',
+      table: '',
+    }
+    if (firstCred) void browseDbSchemas(firstCred)
+  }
+  resetQuery()
 }
 
 async function setChartKind(kind: Panel['chart']['kind']) {
@@ -564,7 +625,7 @@ async function setChartKind(kind: Panel['chart']['kind']) {
     query.columns = []
     delete query.json_columns
     query.sort = []
-    query.dimensions = query.dimensions.filter((d) => d.kind === 'category').slice(0, hierarchy.value ? 3 : 1)
+    query.dimensions = query.dimensions.filter((d) => d.kind !== 'time_bucket').slice(0, hierarchy.value ? 3 : 1)
     if (!multipleMeasures.value) query.measures = query.measures.slice(0, 1)
   }
   if (!query.dimensions.length) query.dimensions = [{ column: groupableColumns.value[0]?.value ?? '', kind: 'category' }]
@@ -582,6 +643,85 @@ function updateDimension(idx: number, patch: Partial<Dimension>) {
   next[idx] = updated
   draft.value.query.dimensions = next
 }
+
+const dimensionKinds = computed<Option[]>(() => [
+  { value: 'category', label: 'Column' },
+  ...['bar', 'table'].includes(draft.value.chart.kind) ? [{ value: 'time_bucket', label: 'Time bucket' }] : [],
+  { value: 'expression', label: 'Expression' },
+])
+
+/** The one column a grouping uses, if there is exactly one. */
+function dimensionColumn(dim: Dimension): SchemaColumn | undefined {
+  if (dim.kind !== 'expression') return columns.value.find((c) => c.id === dim.column)
+  const names = expressionColumns(dim.expression ?? '')
+  const id = dim.columns?.[names[0] ?? '']
+  return names.length === 1 ? columns.value.find((c) => c.id === id) : undefined
+}
+
+function setDimension(idx: number, dimension: Dimension) {
+  const next = [...draft.value.query.dimensions]
+  next[idx] = dimension
+  draft.value.query.dimensions = next
+}
+
+function setExpression(idx: number, expression: string) {
+  const current = draft.value.query.dimensions[idx]
+  if (current?.kind === 'expression' && current.expression === expression) return
+  const next: Dimension = {
+    column: '', kind: 'expression', expression,
+    columns: mapExpressionColumns(expression, columns.value, current?.columns),
+  }
+  if (current?.label) next.label = current.label
+  setDimension(idx, next)
+}
+
+function setDimensionKind(idx: number, dim: Dimension, kind: Dimension['kind']) {
+  if (kind === dim.kind) return
+  const column = dimensionColumn(dim)
+  if (kind === 'expression') setExpression(idx, starterExpression(column))
+  else if (dim.kind === 'expression') {
+    const fits = column && (kind === 'category' ? !NON_GROUPABLE_KINDS.has(column.kind) : TEMPORAL_KINDS.has(column.kind))
+    setDimension(idx, { column: fits ? column.id : '', kind })
+  } else updateDimension(idx, { kind })
+}
+
+const datePartOptions = (dim: Dimension) => {
+  const column = dimensionColumn(dim)
+  if (!column || !TEMPORAL_KINDS.has(column.kind)) return []
+  return [
+    ...['bar', 'table'].includes(draft.value.chart.kind) && column.kind !== 'date'
+      ? [{ value: 'timeline', label: 'Hour on the timeline', active: dim.kind === 'time_bucket' && draft.value.query.bucket === 'hour' }] : [],
+    ...DATE_PARTS.filter((p) => p.value !== 'hour' || column.kind !== 'date')
+      .map((p) => ({ ...p, active: dim.expression === datePartExpression(column.name, p.code) })),
+  ]
+}
+
+function chooseDatePart(idx: number, dim: Dimension, value: string) {
+  const column = dimensionColumn(dim)
+  if (!column) return
+  const part = DATE_PARTS.find((p) => p.value === value)
+  if (part) {
+    setExpression(idx, datePartExpression(column.name, part.code))
+    return
+  }
+  setDimension(idx, { column: column.id, kind: 'time_bucket' })
+  draft.value.query.bucket = 'hour'
+  // Time buckets divide the selected range, so they need its column.
+  draft.value.query.time_column ||= column.id
+}
+
+function expressionIssue(dim: Dimension): string {
+  if (!columns.value.length) return ''
+  const missing = expressionColumns(dim.expression ?? '')
+    .filter((name) => !columns.value.some((c) => c.id === (dim.columns?.[name] ?? '')))
+  return missing.length ? `This source has no column ${missing.map((n) => `“${n}”`).join(', ')}.` : ''
+}
+
+// Offers the columns of this source for `$json` in the expression editor.
+provide(expressionInputPage, computed(() => ({
+  nodeId: '', sourceNodeId: '', sourcePort: '', offset: 0, label: 'Source row',
+  items: [Object.fromEntries(columns.value.map((c) => [c.name, null]))],
+})))
 
 function addMeasure() {
   if (draft.value.query.measures.length >= 5) return
@@ -989,11 +1129,34 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
               class="space-y-1.5"
             >
               <Label>Table</Label>
-              <SimpleSelect
-                v-model="draft.source.table_id"
+              <TablePicker
+                :model-value="draft.source.table_id || undefined"
+                label="Table"
                 :options="tableOptions"
-                placeholder="Select a table"
+                :disabled="!tables"
+                :placeholder="tables ? 'Select a table' : tablesError ? 'Tables unavailable' : 'Loading tables…'"
+                @update:model-value="void selectTable($event)"
               />
+              <div
+                v-if="tablesError || schemaError"
+                role="alert"
+                class="flex items-center gap-2 text-xs text-destructive"
+              >
+                <span class="min-w-0 flex-1 break-words">{{ tablesError ? `Could not load tables: ${tablesError}` : `Could not load columns: ${schemaError}` }}</span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  @click="void (tablesError ? loadTables() : loadTableSchema(draft.source.table_id))"
+                >
+                  Retry
+                </Button>
+              </div>
+              <p
+                v-else-if="tables && !tables.length"
+                class="text-xs text-muted-foreground"
+              >
+                No Internal Tables yet.
+              </p>
             </div>
 
             <div
@@ -1278,8 +1441,17 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
                   class="space-y-1.5"
                 >
                   <div class="flex flex-wrap items-center gap-2">
+                    <Input
+                      v-if="dim.kind === 'expression'"
+                      :model-value="dim.label ?? ''"
+                      aria-label="Group name"
+                      placeholder="Group name (optional)"
+                      maxlength="120"
+                      class="min-w-0 flex-1"
+                      @update:model-value="updateDimension(di, { label: String($event) || undefined })"
+                    />
                     <SimpleSelect
-                      v-if="allColumnOptions.length"
+                      v-else-if="allColumnOptions.length"
                       :model-value="dim.column"
                       class="min-w-0 flex-1"
                       :options="timeSeries || dim.kind === 'time_bucket' ? temporalColumns : dimensionColumns"
@@ -1294,11 +1466,12 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
                       @update:model-value="updateDimension(di, { column: String($event) })"
                     />
                     <SimpleSelect
-                      v-if="draft.chart.kind === 'bar' || draft.chart.kind === 'table'"
+                      v-if="!timeSeries"
                       :model-value="dim.kind"
+                      aria-label="Group by"
                       class="w-36 shrink-0"
-                      :options="[{ value: 'category', label: 'Category' }, { value: 'time_bucket', label: 'Time bucket' }]"
-                      @update:model-value="updateDimension(di, { kind: $event as 'category' | 'time_bucket' })"
+                      :options="dimensionKinds"
+                      @update:model-value="setDimensionKind(di, dim, $event as Dimension['kind'])"
                     />
                     <Button
                       v-if="(draft.chart.kind === 'table' && draft.query.dimensions.length > 0) || (hierarchy && draft.query.dimensions.length > 1)"
@@ -1312,7 +1485,41 @@ watch([draft, filterModel, () => props.range, () => props.dashboardTimeZone], sc
                     </Button>
                   </div>
                   <div
-                    v-if="dim.kind !== 'time_bucket' && (isJsonColumn(dim.column) || dim.json_path)"
+                    v-if="!timeSeries && datePartOptions(dim).length"
+                    class="flex flex-wrap gap-1"
+                    role="group"
+                    aria-label="Group dates by"
+                  >
+                    <Button
+                      v-for="part in datePartOptions(dim)"
+                      :key="part.value"
+                      type="button"
+                      size="sm"
+                      class="h-7 px-2 text-xs"
+                      :variant="part.active ? 'secondary' : 'outline'"
+                      :aria-pressed="part.active"
+                      @click="chooseDatePart(di, dim, part.value)"
+                    >
+                      {{ part.label }}
+                    </Button>
+                  </div>
+                  <template v-if="dim.kind === 'expression'">
+                    <ExpressionEditor
+                      :model-value="dim.expression ?? ''"
+                      label="Group expression"
+                      grouping
+                      @update:model-value="setExpression(di, $event)"
+                    />
+                    <p
+                      v-if="expressionIssue(dim)"
+                      role="status"
+                      class="text-xs text-destructive"
+                    >
+                      {{ expressionIssue(dim) }}
+                    </p>
+                  </template>
+                  <div
+                    v-if="dim.kind === 'category' && (isJsonColumn(dim.column) || dim.json_path)"
                     class="space-y-1.5 pl-1"
                   >
                     <div class="flex items-center gap-2">

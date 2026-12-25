@@ -6,6 +6,8 @@ use wormation_nodes::{NodeContext, PortItems, RunInfo, execute_with_parameters};
 
 use super::*;
 
+#[path = "../../../dashboards/tests/support/group_parity.rs"]
+mod group_parity;
 mod mssql_live;
 mod oracle_live;
 
@@ -767,6 +769,403 @@ async fn live_dashboard_stat_area_and_zoom_including_mssql() {
                     .iter()
                     .all(|row| row.len() == dimensions + measures && row[dimensions] == "1")
             );
+        }
+        fixture.sql("execute", &format!("DROP TABLE {table}")).await;
+    }
+}
+
+/// Databases with a port in the environment, their column types for an instant
+/// and for a local time, and the environment name.
+fn dashboard_databases() -> Vec<(TestCredential, &'static str, &'static str, &'static str)> {
+    [
+        (Database::Postgres, "POSTGRES", "TIMESTAMPTZ", "TIMESTAMP"),
+        (Database::Mysql, "MYSQL", "TIMESTAMP NULL", "DATETIME(6)"),
+        (
+            Database::Mariadb,
+            "MARIADB",
+            "TIMESTAMP NULL",
+            "DATETIME(6)",
+        ),
+        (Database::Mssql, "MSSQL", "DATETIMEOFFSET", "DATETIME2"),
+    ]
+    .into_iter()
+    .filter_map(|(db, engine, instant, local)| {
+        let port = std::env::var(format!("WORMATION_TEST_DATABASE_{engine}_PORT")).ok()?;
+        Some((TestCredential { db, port }, engine, instant, local))
+    })
+    .collect()
+}
+
+fn dashboard_range(start: &str, end: &str, tz: &str) -> wormation_dashboards::ResolvedRange {
+    wormation_dashboards::resolve_range(
+        &wormation_dashboards::TimeRange::Custom {
+            start: start.parse().unwrap(),
+            end: end.parse().unwrap(),
+        },
+        wormation_dashboards::parse_timezone(Some(tz)).unwrap(),
+        chrono::Utc::now(),
+        false,
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn live_dashboard_columns_without_an_offset_use_the_source_time_zone_including_mssql() {
+    for (fixture, engine, instant, local) in dashboard_databases() {
+        let table = format!("zones_{}", Uuid::new_v4().simple());
+        fixture
+            .sql(
+                "execute",
+                &format!("CREATE TABLE {table} (happened {instant}, placed {local}, day DATE)"),
+            )
+            .await;
+        let utc = if matches!(fixture.db, Database::Mssql | Database::Postgres) {
+            "+00:00"
+        } else {
+            ""
+        };
+        // The same moments, once as instants and once as Berlin local time.
+        let rows = [
+            ("2026-06-01 06:59:59", "2026-06-01 08:59:59"),
+            ("2026-06-01 07:30:00", "2026-06-01 09:30:00"),
+            ("2026-06-01 08:15:00", "2026-06-01 10:15:00"),
+            ("2026-06-01 09:00:00", "2026-06-01 11:00:00"),
+        ]
+        .map(|(a, b)| format!("('{a}{utc}', '{b}', '2026-06-01')"))
+        .join(", ");
+        fixture
+            .sql("execute", &format!("INSERT INTO {table} VALUES {rows}"))
+            .await;
+        let credential = fixture.resolved();
+        let range = dashboard_range(
+            "2026-06-01T07:00:00Z",
+            "2026-06-01T09:00:00Z",
+            "Europe/Berlin",
+        );
+        for column in ["happened", "placed"] {
+            let panel: wormation_dashboards::Panel = serde_json::from_value(json!({
+                "id": Uuid::new_v4(), "title": "Zones",
+                "source": {"kind":"database", "credential_id":Uuid::new_v4(), "schema":"", "table":table},
+                "chart":{"kind":"line"},
+                "query":{"dimensions":[{"kind":"time_bucket","column":column}],
+                         "time_column":column,"bucket":"hour","measures":[{"op":"count_rows"}]}
+            }))
+            .unwrap();
+            let result = dashboard::run_dashboard_query(
+                &credential,
+                &panel,
+                Some(&range),
+                "Europe/Berlin",
+                0,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{engine} {column}: {e}"));
+            assert_eq!(
+                result.rows,
+                vec![
+                    vec![json!("2026-06-01 09:00"), json!("1")],
+                    vec![json!("2026-06-01 10:00"), json!("1")],
+                ],
+                "{engine} {column}"
+            );
+        }
+        // A date belongs to every range that touches it.
+        let panel: wormation_dashboards::Panel = serde_json::from_value(json!({
+            "id": Uuid::new_v4(), "title": "Days",
+            "source": {"kind":"database", "credential_id":Uuid::new_v4(), "schema":"", "table":table},
+            "chart":{"kind":"line"},
+            "query":{"dimensions":[{"kind":"time_bucket","column":"day"}],
+                     "time_column":"day","bucket":"day","measures":[{"op":"count_rows"}]}
+        }))
+        .unwrap();
+        let result =
+            dashboard::run_dashboard_query(&credential, &panel, Some(&range), "Europe/Berlin", 0)
+                .await
+                .unwrap_or_else(|e| panic!("{engine} day: {e}"));
+        assert_eq!(
+            result.rows,
+            vec![vec![json!("2026-06-01"), json!("4")]],
+            "{engine} day"
+        );
+        fixture.sql("execute", &format!("DROP TABLE {table}")).await;
+    }
+}
+
+fn expression_panel(table: &str, chart: Value, expression: &str) -> wormation_dashboards::Panel {
+    serde_json::from_value(json!({
+        "id": Uuid::new_v4(), "title": "Groups",
+        "source": {"kind":"database", "credential_id":Uuid::new_v4(), "schema":"", "table":table},
+        "chart": chart,
+        "query":{"dimensions":[{"kind":"expression","expression":expression}],
+                 "measures":[{"op":"count_rows"}]}
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn live_dashboard_expressions_match_the_evaluator_including_mssql() {
+    use group_parity::{GROUP_EXPRESSIONS, actual_groups, expected_groups, group_rows};
+    for (fixture, engine, instant, local) in dashboard_databases() {
+        let table = format!("groups_{}", Uuid::new_v4().simple());
+        let (text, json_type, flag, utc) = match fixture.db {
+            Database::Mssql => ("NVARCHAR(100)", "NVARCHAR(MAX)", "BIT", "+00:00"),
+            Database::Postgres => ("TEXT", "JSONB", "BOOLEAN", "+00:00"),
+            _ => ("VARCHAR(100) CHARACTER SET utf8mb4", "JSON", "BOOLEAN", ""),
+        };
+        fixture
+            .sql(
+                "execute",
+                &format!("CREATE TABLE {table} (name {text}, total DECIMAL(12,2), qty INT, paid {flag}, created {instant}, placed {local}, day DATE, payload {json_type})"),
+            )
+            .await;
+        for row in group_rows() {
+            let quoted = |value: &Value| match value {
+                Value::Null => "NULL".to_owned(),
+                Value::Bool(b) if matches!(fixture.db, Database::Mssql) => u8::from(*b).to_string(),
+                Value::String(s) => {
+                    let mut s = s.replace('\'', "''");
+                    if matches!(fixture.db, Database::Mysql | Database::Mariadb) {
+                        s = s.replace('\\', "\\\\");
+                    }
+                    let prefix = if matches!(fixture.db, Database::Mssql) {
+                        "N"
+                    } else {
+                        ""
+                    };
+                    format!("{prefix}'{s}'")
+                }
+                other => other.to_string(),
+            };
+            let created = row["created"]
+                .as_str()
+                .map(|s| json!(s.replace('T', " ").replace('Z', utc)))
+                .unwrap_or_default();
+            let values = [
+                &row["name"],
+                &row["total"],
+                &row["qty"],
+                &row["paid"],
+                &created,
+                &row["placed"],
+                &row["day"],
+                &json!(row["payload"].to_string()),
+            ]
+            .map(quoted)
+            .join(", ");
+            fixture
+                .sql("execute", &format!("INSERT INTO {table} VALUES ({values})"))
+                .await;
+        }
+        let credential = fixture.resolved();
+        let mut failures = Vec::new();
+        for zone in ["Europe/Berlin", "America/New_York"] {
+            let tz = wormation_dashboards::parse_timezone(Some(zone)).unwrap();
+            for expression in GROUP_EXPRESSIONS {
+                let panel =
+                    expression_panel(&table, json!({"kind":"table","page_size":100}), expression);
+                if let Err(e) = wormation_dashboards::validate_panel(&panel) {
+                    failures.push(format!("{expression}: {e}"));
+                    continue;
+                }
+                let expected = expected_groups(expression, tz);
+                match dashboard::run_dashboard_query(&credential, &panel, None, zone, 0).await {
+                    Ok(result) if actual_groups(&result) == expected => {}
+                    Ok(result) => failures.push(format!(
+                        "{expression} in {zone}\n  expected {expected:?}\n  actual   {:?}",
+                        actual_groups(&result)
+                    )),
+                    Err(e) => failures.push(format!("{expression} in {zone}: {e}")),
+                }
+            }
+        }
+        fixture.sql("execute", &format!("DROP TABLE {table}")).await;
+        assert!(failures.is_empty(), "{engine}\n{}", failures.join("\n"));
+    }
+}
+
+#[tokio::test]
+async fn live_dashboard_hour_of_day_including_mssql() {
+    const HOUR: &str = "{{ $json.placed.formatDate(\"%H\") }}";
+    for (fixture, engine, instant, local) in dashboard_databases() {
+        let table = format!("hours_{}", Uuid::new_v4().simple());
+        let json_type = match fixture.db {
+            Database::Mssql => "NVARCHAR(MAX)",
+            Database::Postgres => "JSONB",
+            _ => "JSON",
+        };
+        fixture
+            .sql(
+                "execute",
+                &format!("CREATE TABLE {table} (placed {instant}, placed_local {local}, channel VARCHAR(20), payload {json_type})"),
+            )
+            .await;
+        let utc = match fixture.db {
+            Database::Mssql | Database::Postgres => "+00:00",
+            _ => "",
+        };
+        // Monday 09:15 and 14:30, Tuesday 14:45, then both 02:30 of the autumn change.
+        let rows = [
+            ("2026-06-01 07:15:00", "2026-06-01 09:15:00", "web"),
+            ("2026-06-01 12:30:00", "2026-06-01 14:30:00", "web"),
+            ("2026-06-02 12:45:00", "2026-06-02 14:45:00", "store"),
+            ("2026-10-25 00:30:00", "2026-10-25 02:30:00", "web"),
+            ("2026-10-25 01:30:00", "2026-10-25 02:30:00", "web"),
+        ]
+        .map(|(a, b, c)| format!("('{a}{utc}', '{b}', '{c}', '{{\"items\":2,\"kind\":\"x\"}}')"))
+        .join(", ");
+        fixture
+            .sql("execute", &format!("INSERT INTO {table} VALUES {rows}"))
+            .await;
+        let credential = fixture.resolved();
+        let zone = "Europe/Berlin";
+        let june = dashboard_range("2026-05-31T22:00:00Z", "2026-06-30T22:00:00Z", zone);
+        let run = async |panel: &wormation_dashboards::Panel, range| {
+            wormation_dashboards::validate_panel(panel).unwrap();
+            dashboard::run_dashboard_query(&credential, panel, range, zone, 0).await
+        };
+        let expected =
+            [("02", "2"), ("09", "1"), ("14", "2")].map(|(h, n)| vec![json!(h), json!(n)]);
+        for column in ["placed", "placed_local"] {
+            let bar = expression_panel(
+                &table,
+                json!({"kind":"bar"}),
+                &HOUR.replace("placed", column),
+            );
+            let result = run(&bar, None)
+                .await
+                .unwrap_or_else(|e| panic!("{engine}: {e}"));
+            assert_eq!(result.rows.len(), 24, "{engine} {column}");
+            for row in &expected {
+                assert!(
+                    result.rows.contains(row),
+                    "{engine} {column}: {:?}",
+                    result.rows
+                );
+            }
+            assert_eq!(result.rows[0], [json!("00"), json!("0")]);
+
+            // With a time filter the offsets come from the range.
+            let mut filtered = bar.clone();
+            filtered.query.time_column = Some(column.into());
+            let result = run(&filtered, Some(&june)).await.unwrap();
+            assert_eq!(result.rows[2][1], "0", "{engine} {column}");
+            assert_eq!(result.rows[14][1], "2", "{engine} {column}");
+        }
+
+        let mut split = expression_panel(&table, json!({"kind":"bar"}), HOUR);
+        split.query.split_by = Some("channel".into());
+        let result = run(&split, None)
+            .await
+            .unwrap_or_else(|e| panic!("{engine}: {e}"));
+        assert_eq!(result.rows.len(), 24, "{engine}");
+        let store = result
+            .columns
+            .iter()
+            .position(|c| c.label == "store")
+            .unwrap();
+        assert_eq!(result.rows[14][store], "1", "{engine}");
+
+        // Mixed groupings, JSON measures and filters keep their parameters in order.
+        let mut mixed = expression_panel(&table, json!({"kind":"table","page_size":10}), HOUR);
+        mixed.query = serde_json::from_value(json!({
+            "dimensions": [
+                {"kind":"category","column":"payload","json_path":"kind"},
+                {"kind":"expression","expression":HOUR,"label":"Hour"},
+                {"kind":"category","column":"channel"}
+            ],
+            "measures": [{"op":"sum","column":"payload","json_path":"items"},{"op":"count_rows"}],
+            "filters": {"combinator":"and","children":[{"column":"channel","operator":"equal","value":"web"}]},
+            "sort": [{"field":"d1","direction":"desc"}]
+        }))
+        .unwrap();
+        let result = run(&mixed, None)
+            .await
+            .unwrap_or_else(|e| panic!("{engine}: {e}"));
+        assert_eq!(result.columns[1].label, "Hour");
+        let cells: Vec<_> = result
+            .rows
+            .iter()
+            .map(|r| {
+                let sum: f64 = r[3].as_str().unwrap().parse().unwrap();
+                (r[0].clone(), r[1].clone(), r[2].clone(), sum, r[4].clone())
+            })
+            .collect();
+        assert_eq!(
+            cells,
+            [("14", 2.0, "1"), ("09", 2.0, "1"), ("02", 4.0, "2")].map(|(h, sum, n)| (
+                json!("x"),
+                json!(h),
+                json!("web"),
+                sum,
+                json!(n)
+            )),
+            "{engine}"
+        );
+
+        // Negated filters include rows without a value. The earlier `ne` does not.
+        fixture
+            .sql(
+                "execute",
+                &format!("INSERT INTO {table} (channel) VALUES (NULL)"),
+            )
+            .await;
+        for (operator, value, count) in [
+            ("equal", "web", "4"),
+            ("ne", "web", "1"),
+            ("not_equal", "web", "2"),
+            ("not_contains", "TOR", "5"),
+            ("not_starts_with", "we", "2"),
+            ("not_ends_with", "ore", "5"),
+        ] {
+            let mut stat = mixed.clone();
+            stat.chart = wormation_dashboards::ChartConfig::Stat;
+            stat.query = serde_json::from_value(json!({
+                "measures": [{"op":"count_rows"}],
+                "filters": {"combinator":"and","children":[{"column":"channel","operator":operator,"value":value}]}
+            }))
+            .unwrap();
+            let result = run(&stat, None)
+                .await
+                .unwrap_or_else(|e| panic!("{engine}: {e}"));
+            assert_eq!(result.rows, [[json!(count)]], "{engine} {operator}");
+        }
+
+        let gone = expression_panel(&table, json!({"kind":"bar"}), "{{ $json.gone.upper() }}");
+        let error = run(&gone, None).await.unwrap_err();
+        assert_eq!(
+            error.kind,
+            wormation_dashboards::PanelErrorKind::MissingColumn,
+            "{engine}"
+        );
+        let missing = expression_panel("no_such_table", json!({"kind":"bar"}), HOUR);
+        let error = run(&missing, None).await.unwrap_err();
+        assert_eq!(
+            error.kind,
+            wormation_dashboards::PanelErrorKind::MissingSource,
+            "{engine}"
+        );
+
+        // Two centuries of clock changes need a time filter where offsets are bound.
+        if !matches!(fixture.db, Database::Postgres) {
+            let (first, last) = match fixture.db {
+                Database::Mssql => ("1850-01-01 00:00:00+00:00", "2100-01-01 00:00:00+00:00"),
+                _ => ("1970-01-02 00:00:00", "2038-01-01 00:00:00"),
+            };
+            fixture
+                .sql(
+                    "execute",
+                    &format!("INSERT INTO {table} (placed) VALUES ('{first}'), ('{last}')"),
+                )
+                .await;
+            let result = run(&expression_panel(&table, json!({"kind":"bar"}), HOUR), None).await;
+            if matches!(fixture.db, Database::Mssql) {
+                assert!(
+                    result.unwrap_err().message.contains("time filter"),
+                    "{engine}"
+                );
+            } else {
+                assert_eq!(result.unwrap().rows[14][1], "2", "{engine}");
+            }
         }
         fixture.sql("execute", &format!("DROP TABLE {table}")).await;
     }

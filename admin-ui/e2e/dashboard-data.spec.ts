@@ -233,9 +233,9 @@ test('all twelve panels render and export on a narrow screen', async ({ page, ba
 })
 
 test('expanded time chart selects each Berlin 02:00 independently on a long axis', async ({ page, baseURL, browser }) => {
-  const { tableId, id, auth } = await tableFixture(page, baseURL, 'Autumn orders',
+  const { tableId, id, auth } = await tableFixture(page, baseURL, 'Autumn sales',
     [['Placed', Kind.TIMESTAMP]], ['00:20', '01:10', '01:40'].map((time) => ({ Placed: `2026-10-25T${time}:00Z` })))
-  await expect(page.getByRole('heading', { name: 'Autumn orders' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Autumn sales' })).toBeVisible()
   const api = createClient(DashboardService, createTestTransport(baseURL ?? ''))
   const line = panelStarter('line')
   const stat = panelStarter('stat')
@@ -343,6 +343,120 @@ test('validate previews and upgrade an existing dashboard on the first gauge sav
   await expect(api.saveDashboard({
     id: dashboard.id, expectedRevision: saved.dashboard?.revision, name: dashboard.name, definitionJson,
   }, auth)).rejects.toThrow(/cannot downgrade dashboard version/)
+})
+
+test('choose a table by folder, group orders by hour of day and exclude a channel', async ({ page, baseURL, request }) => {
+  const { api: tables, tableId, id, auth } = await tableFixture(page, baseURL, 'Kiosk sales',
+    [['Placed', Kind.TIMESTAMP], ['Channel', Kind.TEXT]],
+    [['2026-06-01T09:15', 'Web'], ['2026-06-01T14:30', 'Store'], ['2026-06-02T14:45', null]].map(([Placed, Channel]) => (
+      { Placed: `${Placed}:00Z`, ...Channel ? { Channel } : {} })))
+  await expect(page.getByRole('heading', { name: 'Kiosk sales' })).toBeVisible()
+  const folder = async (name: string, parentId = '') =>
+    (await tables.saveTableFolder({ name, parentId }, auth)).folder?.id ?? ''
+  const europe = await folder('Europe', await folder('Kiosks'))
+  const americas = await folder('Kiosk archive')
+  await tables.moveTable({ tableId, folderId: europe }, auth)
+  // Table names are unique per folder, so both copies can share a name.
+  for (const folderId of [americas, undefined]) {
+    await tables.editTable({ change: { case: 'createTable', value: { name: 'Kiosk sales', folderId } } }, auth)
+  }
+  const api = createClient(DashboardService, createTestTransport(baseURL ?? ''))
+  const range = { kind: 'custom', start: '2026-06-01T00:00:00Z', end: '2026-06-08T00:00:00Z' }
+  const { dashboard } = await api.saveDashboard({
+    name: 'Order times', definitionJson: JSON.stringify({ version: 1, default_range: range, time_zone: 'UTC', panels: [] }),
+  }, auth)
+  if (!dashboard) throw new Error('Dashboard missing')
+  await page.goto(`/dashboards/${dashboard.id}?edit=1`)
+  await page.getByRole('button', { name: 'Bar chart' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Edit panel' })
+  await expect(dialog.getByText('Select a table to preview.')).toBeVisible()
+  const picker = dialog.getByRole('combobox', { name: 'Table', exact: true })
+  const search = page.getByRole('combobox', { name: 'Search Table' })
+  for (const path of ['Kiosk archive', 'Unfiled', 'Kiosks › Europe']) {
+    // Open, search and choose with the keyboard only.
+    await picker.focus()
+    await page.keyboard.press('Enter')
+    await expect(search).toBeFocused()
+    // Opening resets the search text, which can race with an instant fill.
+    await expect(async () => {
+      await search.fill(`kiosk sales ${path}`)
+      await expect(page.getByRole('option')).toHaveCount(1, { timeout: 500 })
+    }).toPass()
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
+    await expect(picker).toContainText(path)
+  }
+  await dialog.getByRole('combobox', { name: 'Group by' }).waitFor()
+  await dialog.getByText('Select column').first().click()
+  await page.getByRole('option', { name: /^Placed/ }).click()
+  await dialog.getByRole('button', { name: 'Hour of day' }).click()
+  await dialog.getByLabel('Group name').fill('Hour')
+  await expect(dialog.locator('[role="img"] svg')).toBeVisible()
+  await expect(dialog.getByLabel('Group expression')).toContainText('formatDate("%H")')
+  if (process.env.GUIDE_SCREENSHOTS === '1') {
+    await dialog.getByLabel('Group name').locator('xpath=ancestor::section[1]')
+      .screenshot({ path: resolve(import.meta.dirname, '../public/help-screenshots/dashboard-expression.png') })
+  }
+  await picker.click()
+  await page.getByRole('option').filter({ hasText: 'Kiosk archive' }).click()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).last().click()
+  await expect(picker).toContainText('Kiosks › Europe')
+  await dialog.getByRole('button', { name: 'Apply panel' }).click()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByLabel('Expand panel')).toBeVisible()
+  await page.getByRole('button', { name: 'View data', exact: true }).click()
+  const data = page.getByRole('dialog')
+  await expect(data.locator('tbody tr')).toHaveCount(24)
+  await expect(data.locator('tbody tr').nth(9)).toContainText(/09\s*1/)
+  await expect(data.locator('tbody tr').nth(14)).toContainText(/14\s*2/)
+  await page.keyboard.press('Escape')
+
+  const saved = await api.getDashboard({ id: dashboard.id }, auth)
+  const definition = JSON.parse(saved.dashboard?.definitionJson ?? '')
+  expect(definition).toMatchObject({ version: 3, panels: [{
+    source: { table_id: tableId },
+    query: { dimensions: [{ kind: 'expression', columns: { Placed: id('Placed') }, label: 'Hour' }] },
+  }] })
+  const [panel] = definition.panels
+
+  // Negated filters keep the order without a channel.
+  for (const [operator, value, count] of [['equal', 'Web', 1], ['not_equal', 'Web', 2], ['not_contains', 'to', 2]]) {
+    const filtered = { ...panelStarter('stat'), source: panel.source }
+    filtered.query.filters = { combinator: 'and', children: [{ column: id('Channel'), operator, value }] } as never
+    const { outcome } = await api.previewPanel({ panelJson: JSON.stringify(filtered) }, auth)
+    expect(JSON.parse(outcome?.resultJson ?? ''), String(operator)).toMatchObject({ rows: [[String(count)]] })
+  }
+
+  const accounts = createClient(AuthService, createTestTransport(baseURL ?? ''))
+  const grant = await accounts.issueApiToken({ name: 'Expressions', scopes: ['dashboards:write', 'tables:read'] }, auth)
+  const headers = { Authorization: `Bearer ${grant.token}` }
+  try {
+    for (const body of ['$run.id + $json.Channel', '$json.Channel + uuid()', '$json.Channel + randomInt(1, 9)',
+      '$vars.secret + $json.Channel', '$input[0].Channel', '$json.Channel.replace("a", "b")',
+      `$json.Channel + "${'x'.repeat(1100)}"`, `${'('.repeat(80)}$json.Channel${')'.repeat(80)} + "x"`]) {
+      const hostile = structuredClone(panel)
+      hostile.query.dimensions = [{ kind: 'expression', expression: `{{ ${body} }}`, columns: { Channel: id('Channel') } }]
+      await expect(api.previewPanel({ panelJson: JSON.stringify(hostile) }, { headers }), body).rejects.toThrow(/invalid_argument/)
+      const response = await request.post('/mcp', {
+        headers: { ...headers, Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25' },
+        data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'preview_dashboard_panel', arguments: { panel: hostile } } },
+      })
+      expect(await response.json(), body).toMatchObject({ error: { code: -32602 } })
+    }
+  } finally {
+    await accounts.revokeApiToken({ id: grant.metadata?.id }, auth)
+  }
+
+  // Renaming the column keeps the panel and updates the expression in the editor.
+  const { schema } = await tables.getTable({ tableId }, auth)
+  await tables.editTable({ tableId, revision: schema?.table?.revision,
+    change: { case: 'renameColumn', value: { id: id('Placed'), name: 'Ordered at' } } }, auth)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(`/dashboards/${dashboard.id}?edit=1`)
+  await expect(page.getByRole('article').locator('[role="img"] svg')).toBeVisible()
+  await page.getByLabel('Edit panel', { exact: true }).click()
+  await expect(dialog.getByLabel('Group expression')).toContainText('$json["Ordered at"].formatDate("%H")')
+  await expect(dialog.locator('[role="img"] svg')).toBeVisible()
 })
 
 test.describe('database panel permissions', () => {

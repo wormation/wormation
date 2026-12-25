@@ -3,7 +3,7 @@ use serde_json::json;
 use wormation_dashboards::{
     BarMode, BucketSize, ChartConfig, DashboardDefinition, Dimension, DimensionKind,
     DisplayOptions, Measure, MeasureOp, Panel, PanelHeight, PanelQuery, PanelSource, TimeRange,
-    resolve_range,
+    parse_timezone, resolve_range,
 };
 use wormation_db::{
     DEFAULT_TENANT_ID, PgPool, Uuid,
@@ -13,6 +13,9 @@ use wormation_db::{
         self, CellPatch, ColumnSpec, IndexMode, Kind, RowEdit, SchemaEdit, query_dashboard_panel,
     },
 };
+
+#[path = "../../dashboards/tests/support/group_parity.rs"]
+mod group_parity;
 
 fn utc(s: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
@@ -96,6 +99,27 @@ async fn dashboard_crud_concurrency_isolation_and_queue(pool: PgPool) {
         .ok()
         .unwrap();
     let downgrade = dashboards::update(&pool, tenant, None, created.id, 3, "Sales", "", &def).await;
+    assert!(matches!(downgrade, Err(SaveError::Invalid(_))));
+
+    let mut v3 = v2.clone();
+    v3.version = 3;
+    v3.panels[0].chart = ChartConfig::Pie { donut: false };
+    v3.panels[0].query = serde_json::from_value(json!({
+        "dimensions":[{"kind":"expression","expression":"{{ $json.placed.formatDate(\"%H\") }}"}],
+        "measures":[{"op":"count_rows"}]
+    }))
+    .unwrap();
+    dashboards::update(&pool, tenant, None, created.id, 3, "Sales", "", &v3)
+        .await
+        .ok()
+        .unwrap();
+    let copy = dashboards::duplicate(&pool, tenant, None, created.id, Some("Copy"))
+        .await
+        .ok()
+        .unwrap();
+    assert_eq!(copy.definition.0.version, 3);
+    assert_eq!(copy.definition.0.panels[0].query, v3.panels[0].query);
+    let downgrade = dashboards::update(&pool, tenant, None, created.id, 4, "Sales", "", &v2).await;
     assert!(matches!(downgrade, Err(SaveError::Invalid(_))));
 
     // Queue coalescing & per-credential concurrency limit of 2
@@ -184,8 +208,8 @@ async fn dashboard_crud_concurrency_isolation_and_queue(pool: PgPool) {
         .ok()
         .expect("duplicate");
     assert_ne!(copy.id, created.id);
-    assert_eq!(copy.definition.0.version, 2);
-    assert_eq!(copy.definition.0.panels[0].chart, v2.panels[0].chart);
+    assert_eq!(copy.definition.0.version, 3);
+    assert_eq!(copy.definition.0.panels[0].chart, v3.panels[0].chart);
     assert!(dashboards::delete(&pool, tenant, created.id).await.unwrap());
     assert!(dashboards::delete(&pool, tenant, copy.id).await.unwrap());
 }
@@ -347,6 +371,7 @@ async fn internal_table_dashboard_aggregation_exact_values_and_buckets(pool: PgP
                 column: status_col.to_string(),
                 kind: DimensionKind::Category,
                 json_path: None,
+                ..Default::default()
             }],
             measures: vec![
                 Measure {
@@ -403,6 +428,7 @@ async fn internal_table_dashboard_aggregation_exact_values_and_buckets(pool: PgP
                 column: ts_col.to_string(),
                 kind: DimensionKind::TimeBucket,
                 json_path: None,
+                ..Default::default()
             }],
             measures: vec![Measure {
                 op: MeasureOp::CountRows,
@@ -490,6 +516,7 @@ async fn internal_table_dashboard_aggregation_exact_values_and_buckets(pool: PgP
                 column: status_col.to_string(),
                 kind: DimensionKind::Category,
                 json_path: None,
+                ..Default::default()
             }],
             measures: vec![Measure {
                 op: MeasureOp::Sum,
@@ -714,6 +741,7 @@ async fn internal_table_dashboard_json_path_operators(pool: PgPool) {
                 column: data_col.to_string(),
                 kind: DimensionKind::Category,
                 json_path: Some("customer.tier".into()),
+                ..Default::default()
             }],
             measures: vec![
                 Measure {
@@ -750,4 +778,281 @@ async fn internal_table_dashboard_json_path_operators(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(total.rows, vec![vec![json!("19.75")]]);
+}
+
+async fn add_column(
+    pool: &PgPool,
+    table: Uuid,
+    revision: i32,
+    name: &str,
+    kind: Kind,
+) -> internal_tables::Schema {
+    internal_tables::update_schema(
+        pool,
+        DEFAULT_TENANT_ID,
+        None,
+        Some(table),
+        Some(revision),
+        SchemaEdit::AddColumn {
+            column: ColumnSpec {
+                name: name.into(),
+                kind,
+                length: None,
+                target_table: None,
+                label_column: None,
+                settings: None,
+            },
+            index_mode: Some(IndexMode::None),
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap()
+}
+
+/// A table with one column per name, filled from JSON rows with the same names.
+async fn filled_table(
+    pool: &PgPool,
+    columns: &[(&str, Kind)],
+    rows: &[serde_json::Value],
+) -> (internal_tables::Schema, serde_json::Value) {
+    let mut schema = internal_tables::update_schema(
+        pool,
+        DEFAULT_TENANT_ID,
+        None,
+        None,
+        None,
+        SchemaEdit::CreateTable {
+            name: format!("Groups {}", Uuid::new_v4().simple()),
+            folder_id: None,
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    for (name, kind) in columns {
+        schema = add_column(pool, schema.table.id, schema.table.revision, name, *kind).await;
+    }
+    let mut tx = pool.begin().await.unwrap();
+    let row_schema = internal_tables::row_schema(&mut tx, DEFAULT_TENANT_ID, schema.table.id, true)
+        .await
+        .unwrap();
+    let edits: Vec<_> = rows
+        .iter()
+        .map(|row| RowEdit::Create {
+            cells: CellPatch {
+                values: schema
+                    .columns
+                    .iter()
+                    .filter(|c| !row[&c.name].is_null())
+                    .map(|c| (c.id, row[&c.name].clone()))
+                    .collect(),
+                clear: Default::default(),
+            },
+        })
+        .collect();
+    internal_tables::edit_rows(&mut tx, DEFAULT_TENANT_ID, None, &row_schema, &edits)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let map = schema
+        .columns
+        .iter()
+        .map(|c| (c.name.clone(), json!(c.id)))
+        .collect();
+    (schema, serde_json::Value::Object(map))
+}
+
+fn group_panel(
+    table: Uuid,
+    columns: &serde_json::Value,
+    chart: serde_json::Value,
+    expression: &str,
+) -> Panel {
+    let panel = serde_json::from_value(json!({
+        "id": Uuid::new_v4(), "title": "Groups",
+        "source": {"kind":"internal_table", "table_id":table},
+        "chart": chart,
+        "query": {
+            "dimensions": [{"kind":"expression", "expression":expression, "columns":columns}],
+            "measures": [{"op":"count_rows"}]
+        }
+    }))
+    .unwrap();
+    wormation_dashboards::validate_panel(&panel).unwrap_or_else(|e| panic!("{expression}: {e}"));
+    panel
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn internal_table_expression_groups_match_the_evaluator(pool: PgPool) {
+    use group_parity::{GROUP_EXPRESSIONS, actual_groups, expected_groups, group_rows};
+    let (schema, columns) = filled_table(
+        &pool,
+        &[
+            ("name", Kind::Text),
+            ("total", Kind::Float),
+            ("qty", Kind::Int),
+            ("paid", Kind::Boolean),
+            ("created", Kind::Timestamp),
+            ("placed", Kind::Datetime),
+            ("day", Kind::Date),
+            ("payload", Kind::Json),
+        ],
+        &group_rows(),
+    )
+    .await;
+    let mut failures = Vec::new();
+    for zone in ["Europe/Berlin", "America/New_York"] {
+        let tz = parse_timezone(Some(zone)).unwrap();
+        for expression in GROUP_EXPRESSIONS {
+            let chart = json!({"kind":"table","page_size":100});
+            let panel = group_panel(schema.table.id, &columns, chart, expression);
+            let expected = expected_groups(expression, tz);
+            match query_dashboard_panel(&pool, DEFAULT_TENANT_ID, &panel, None, zone, 0).await {
+                Ok(result) if actual_groups(&result) == expected => {}
+                Ok(result) => failures.push(format!(
+                    "{expression} in {zone}\n  expected {expected:?}\n  actual   {:?}",
+                    actual_groups(&result)
+                )),
+                Err(e) => failures.push(format!("{expression} in {zone}: {e}")),
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn internal_table_hour_of_day_survives_renames(pool: PgPool) {
+    const HOUR: &str = "{{ $json.created_at.formatDate(\"%H\") }}";
+    let tenant = DEFAULT_TENANT_ID;
+    let (mut schema, columns) = filled_table(
+        &pool,
+        &[("created_at", Kind::Timestamp), ("channel", Kind::Varchar)],
+        &[
+            json!({"created_at":"2026-06-01T07:15:00Z", "channel":"web"}),
+            json!({"created_at":"2026-06-01T12:30:00Z", "channel":"web"}),
+            json!({"created_at":"2026-06-02T12:45:00Z", "channel":"store"}),
+            json!({"channel":"web"}),
+        ],
+    )
+    .await;
+    let table = schema.table.id;
+    let columns = json!({"created_at": columns["created_at"]});
+    let zone = "Europe/Berlin";
+    let run = async |panel: &Panel| {
+        query_dashboard_panel(&pool, tenant, panel, None, zone, 0)
+            .await
+            .unwrap()
+    };
+    let bar = group_panel(table, &columns, json!({"kind":"bar"}), HOUR);
+    let result = run(&bar).await;
+    assert_eq!(result.rows.len(), 25);
+    assert_eq!(result.rows[9], [json!("09"), json!("1")]);
+    assert_eq!(result.rows[14], [json!("14"), json!("2")]);
+    assert_eq!(result.rows[0], [json!("00"), json!("0")]);
+    assert_eq!(result.rows[24], [json!(null), json!("1")]);
+    assert_eq!(result.columns[0].label, "Hour of day");
+    assert_eq!(result.columns[0].source_column, None);
+
+    // An explicit order wins over the calendar.
+    let mut sorted = bar.clone();
+    sorted.query.sort = serde_json::from_value(json!([{"field":"m0","direction":"desc"}])).unwrap();
+    assert_eq!(run(&sorted).await.rows[0], [json!("14"), json!("2")]);
+
+    // Negated filters include the row without a channel, but not the positive match.
+    let mut filtered = bar.clone();
+    filtered.chart = ChartConfig::Stat;
+    filtered.query.dimensions.clear();
+    for (operator, value, count) in [
+        ("equal", "web", "3"),
+        ("not_equal", "web", "1"),
+        ("not_contains", "TOR", "3"),
+        ("not_starts_with", "we", "1"),
+        ("not_ends_with", "ore", "3"),
+    ] {
+        filtered.query.filters = serde_json::from_value(json!({
+            "combinator":"and",
+            "children":[{"column":schema.columns[1].id,"operator":operator,"value":value}]
+        }))
+        .unwrap();
+        assert_eq!(run(&filtered).await.rows, [[json!(count)]], "{operator}");
+    }
+
+    let mut split = bar.clone();
+    split.query.split_by = Some(schema.columns[1].id.to_string());
+    let result = run(&split).await;
+    assert_eq!(result.rows.len(), 25);
+    let web = result
+        .columns
+        .iter()
+        .position(|c| c.label == "web")
+        .unwrap();
+    assert_eq!(result.rows[14][web], "1");
+    assert_eq!(result.rows[24][0], json!(null));
+
+    // Ranked charts and Pie show only the groups that exist, largest first.
+    for kind in ["pie", "funnel", "treemap"] {
+        let result = run(&group_panel(table, &columns, json!({"kind":kind}), HOUR)).await;
+        assert_eq!(result.rows.len(), 3, "{kind}");
+        assert_eq!(result.rows[0], [json!("14"), json!("2")], "{kind}");
+    }
+
+    // The time bucket keeps the two 14:00 hours apart.
+    let mut timeline = bar.clone();
+    timeline.query.dimensions =
+        serde_json::from_value(json!([{"kind":"time_bucket","column":columns["created_at"]}]))
+            .unwrap();
+    timeline.query.time_column = columns["created_at"].as_str().map(str::to_owned);
+    timeline.query.bucket = BucketSize::Hour;
+    let range = resolve_range(
+        &TimeRange::Custom {
+            start: utc("2026-06-01T00:00:00Z"),
+            end: utc("2026-06-03T00:00:00Z"),
+        },
+        parse_timezone(Some(zone)).unwrap(),
+        Utc::now(),
+        false,
+    )
+    .unwrap();
+    let result = query_dashboard_panel(&pool, tenant, &timeline, Some(&range), zone, 0)
+        .await
+        .unwrap();
+    assert_eq!(result.rows.iter().filter(|r| r[1] == "1").count(), 3);
+
+    let created = schema.columns[0].id;
+    schema = internal_tables::update_schema(
+        &pool,
+        tenant,
+        None,
+        Some(table),
+        Some(schema.table.revision),
+        SchemaEdit::RenameColumn {
+            column_id: created,
+            name: "ordered_at".into(),
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(run(&bar).await.rows[14], [json!("14"), json!("2")]);
+
+    internal_tables::update_schema(
+        &pool,
+        tenant,
+        None,
+        Some(table),
+        Some(schema.table.revision),
+        SchemaEdit::DeleteColumn { column_id: created },
+    )
+    .await
+    .unwrap();
+    let error = query_dashboard_panel(&pool, tenant, &bar, None, zone, 0)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.kind,
+        wormation_dashboards::PanelErrorKind::MissingColumn
+    );
 }

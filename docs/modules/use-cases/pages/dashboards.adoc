@@ -24,6 +24,50 @@ The first measure determines which groups are included, largest first. Ties use 
 The panel reports truncation. View data and downloads keep one row per returned group, with a column for each level and measure.
 When a chart cannot plot a value, you can still inspect the returned rows.
 
+== Group by an expression
+
+Every grouped panel except Line and Area can group by an expression instead of a column.
+For a date or time column, choose a shortcut:
+
+[cols="1,2,2",options="header"]
+|===
+|Choice |Groups |Expression
+|Hour on the timeline |Each hour of each day |Time bucket with size *Hour*
+|Hour of day |`00` to `23` across all days |`{{ $json.created_at.formatDate("%H") }}`
+|Day of week |`1` (Monday) to `7` |`{{ $json.created_at.formatDate("%u") }}`
+|Month of year |`01` to `12` |`{{ $json.created_at.formatDate("%m") }}`
+|===
+
+Choose *Expression* for your own groups:
+
+[source]
+----
+{{ $json.total >= 100 ? "Large" : "Small" }}
+{{ $json.country.trim().upper() }}
+{{ floor($json.total / 50) * 50 }}
+----
+
+`$json` is the source row. Read fields of a JSON column with a literal path such as `$json.data.customer.tier`.
+Use arithmetic (`+ - * /`), comparisons, `&&`, `||`, `!`, `??` and `? :`, and these functions:
+`lower`, `upper`, `trim`, `contains`, `startsWith`, `endsWith`, `round`, `floor`, `ceil`, `abs`, `toString`, `isEmpty`, `defaultIfEmpty`, `startOf` and `formatDate`.
+Date formats accept `%Y`, `%m`, `%d`, `%H`, `%M`, `%u`, `%G`, `%V` and plain separators.
+An expression has at most 1,024 characters and 64 parts, and returns one type: text, number, boolean or date.
+Other nodes, variables, the clock and random values are not available.
+
+* Bar charts and grouped tables show all 24 hours, 7 weekdays or 12 months, with zero for counts. Pie and ranked charts show the groups that exist, largest first.
+* Null, division by zero and values that cannot be converted form the group *(empty)*. Numeric overflow can still fail the query.
+* Expressions use the dashboard time zone unless they name one. Columns without an offset are read in the source time zone. When clocks go back, both 02:00 hours count as `02`.
+* A query that spans more than 200 clock changes needs a time filter.
+* MySQL, MariaDB and SQL Server apply their own upper and lower case rules to rare letters.
+
+The panel stores a map from each name to its column ID, so renaming an Internal Table column keeps the panel working.
+
+== Filter rows
+
+`not_equal`, `not_contains`, `not_starts_with` and `not_ends_with` also match rows without a value.
+Add `not_empty` to exclude those rows.
+The earlier database operator `ne` still skips them. The editor shows it as *not equals, skip empty*.
+
 == Inspect and export an interval
 
 . Add a *Single value* panel with *Count rows* and a time column.
@@ -84,8 +128,9 @@ Ranges default to **Last 7 days** and use the dashboard time zone, falling back 
 
 * `Timestamp` columns are compared as UTC instants.
 * `Datetime` columns are read as local time in the effective time zone.
+* Database columns without an offset are read in the source time zone of the panel, which defaults to the dashboard time zone.
 * `Date` columns include every calendar date touched by the range.
-* Bucket sizes are `auto` (finest with at most 120 buckets), `minute`, `hour`, `day`, `week` (Monday start), or `month`. Ranges producing more than 500 buckets are rejected.
+* Bucket sizes are `auto` (finest with at most 120 buckets), `minute`, `hour`, `day`, `week` (Monday start), or `month`. Date-only columns start at `day`. Ranges producing more than 500 buckets are rejected.
 
 Relative ranges for database panels round down to 10-second boundaries so concurrent viewers share cached results (up to 30 s TTL, 10 min retention, excluded from tenant backups).
 
@@ -121,10 +166,26 @@ Polling a database preview also requires `dashboards:write` and `credentials:rea
 Use the first selected `bucket_bounds` start and the last selected end for the next query.
 Export the returned columns and rows locally. Use `preview_dashboard_panel` to check a `stat` or `area` panel before saving.
 
+To group by hour of day in `save_dashboard` or `preview_dashboard_panel`, use definition version 3 and this dimension:
+
+[source,json]
+----
+{
+  "kind": "expression",
+  "expression": "{{ $json.created_at.formatDate(\"%H\") }}",
+  "columns": {"created_at": "33333333-3333-4333-8333-333333333333"},
+  "label": "Hour of day"
+}
+----
+
+`columns` maps each name to an Internal Table column ID or a database column name.
+
 == Upgrade and rollback
 
 Upgrade all workers and servers before enabling new dashboard writes through the Admin UI or MCP.
 Existing definitions stay at version 1 until the first save with `stat`, `area`, `gauge`, `funnel`, `tree`, `treemap`, `parallel` or `radar`.
 Use version 2 for those kinds in `save_dashboard` and preserve that version on later saves.
+Saving an expression uses version 3, which older servers and workers reject.
+Replace expression groups and the negated filters before a rollback.
 Older results without bucket boundaries remain readable; refresh to enable selection.
 Before rolling back to older binaries, restore compatible version 1 definitions from a pre-upgrade backup.
