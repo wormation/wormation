@@ -231,7 +231,7 @@ defineExpose({ install })
           </div>
           <PluginQualityBadge
             :level="plugin.quality"
-            class="absolute top-3 right-3 shadow-sm backdrop-blur-md [background-color:color-mix(in_oklab,var(--card)_80%,transparent)]"
+            class="absolute top-3 right-3 shadow-sm"
           />
         </div>
         <div class="flex flex-1 flex-col gap-3 p-4">

@@ -5,11 +5,12 @@ import { PluginQuality } from '@/gen/wormation/v1/plugin_pb'
 import { qualityLabel, qualityLevels } from '@/lib/pluginQuality'
 
 const props = defineProps<{ level: PluginQuality }>()
+// Solid backgrounds: the badge also sits on top of screenshots.
 const styles: Partial<Record<PluginQuality, { icon: typeof Award; color: string }>> = {
-  [PluginQuality.PLATINUM]: { icon: Gem, color: 'border-violet-500/30 bg-linear-to-r from-violet-500/15 to-cyan-500/15 text-violet-900 dark:text-violet-200' },
-  [PluginQuality.GOLD]: { icon: Award, color: 'border-amber-500/40 bg-amber-400/20 text-amber-900 dark:text-amber-200' },
-  [PluginQuality.SILVER]: { icon: Medal, color: 'border-slate-400/50 bg-slate-400/20 text-slate-800 dark:text-slate-200' },
-  [PluginQuality.BRONZE]: { icon: ShieldCheck, color: 'border-orange-700/30 bg-orange-700/10 text-orange-900 dark:text-orange-200' },
+  [PluginQuality.PLATINUM]: { icon: Gem, color: 'border-violet-400 bg-linear-to-r from-violet-100 to-cyan-100 text-violet-950 dark:border-violet-500 dark:from-violet-950 dark:to-cyan-950 dark:text-violet-100' },
+  [PluginQuality.GOLD]: { icon: Award, color: 'border-amber-500 bg-amber-100 text-amber-950 dark:border-amber-600 dark:bg-amber-950 dark:text-amber-100' },
+  [PluginQuality.SILVER]: { icon: Medal, color: 'border-slate-400 bg-slate-100 text-slate-900 dark:border-slate-500 dark:bg-slate-800 dark:text-slate-100' },
+  [PluginQuality.BRONZE]: { icon: ShieldCheck, color: 'border-orange-500 bg-orange-100 text-orange-950 dark:border-orange-700 dark:bg-orange-950 dark:text-orange-100' },
 }
 const style = computed(() => styles[props.level])
 const meaning = computed(() => qualityLevels.find(item => item.value === props.level)?.meaning)
