@@ -73,11 +73,43 @@ can call another member from that release. Agent flow tools, dynamic flow target
 error-flow references, and event roots are unavailable inside members. A package
 can call another installed package using *Call Package Entry*.
 
+== Prepare a new release or start over
+
+Editors share one draft per package name in a tenant. *Drafts → Open draft*
+resumes it directly. Leaving the editor keeps the saved draft. Publishing
+also leaves the draft available.
+
+In *Packages*, choose *Create new draft* to start from the current deployment
+of the latest available release. To start from a specific version, use
+*Create draft from release* in its history menu. This works even for a
+deprecated version. When all versions are deprecated, select the source
+in history. If a draft already exists, *Prepare new release* uses that
+draft, including other editors' changes, whatever its original version.
+
+Confirm your choice, cancel, or choose *Edit v2* to fix that deployment
+if it is available. *Preparing new release* stays in your editor through
+reloads and member tests. It leaves other editors' targets unchanged.
+Review the saved draft to see the next number, for example *Publish v3*.
+Only publishing consumes that number.
+
+To abandon work, choose *Discard draft*. Check the name, member count and
+entry points. *Keep draft* or Escape preserves local edits. Confirming
+permanently removes the shared draft and its member flows for all editors
+in this tenant, including your unsaved changes. Source flows copied into
+the draft, credentials, installed releases, deployment history, caller pins
+and test executions remain intact. Other tenants keep independent copies.
+If another editor changed the draft, copy any unsaved changes you need,
+reload and review again. If the draft is gone, return to Library.
+
+After discard, select a release in history to start again. For a package
+without installed releases, use *New package* in *Drafts*. An unpublished
+name can be reused for v1. Previously reserved release numbers stay reserved.
+
 == Update or restore a deployment
 
-. Choose *Edit deployed version* on the *Packages* or *Drafts* row to target
-  the latest non-deprecated release. To target an older release, expand the
-  package and choose the same action from that version's menu.
+. Choose *Edit v2* on the *Packages* or *Drafts* row when v2 is the latest
+  non-deprecated release. To target an older release, expand the
+  package and choose *Edit deployed version* from that version's menu.
   This opens the shared draft or creates one from
   the current deployment. A draft can already contain edits for another
   version. If prompted, choose *Compare this draft* and check the differences.
@@ -211,3 +243,25 @@ Use `test_package_member_node` to load upstream items or test a node with a
 compatible run's retained input.
 To remove an unused release, call `deprecate_package` followed by
 `delete_package_release` with its exact version and digest.
+
+To discard a draft, first call `manage_package_draft` with
+`{"operation":{"action":"read","package":"acme/orders"}}`. Show the user
+the members and entries and explain that all editors in the tenant lose
+the shared draft. After explicit confirmation, call `discard_package_draft`
+with `flows:write` and separate OAuth tool consent:
+
+[source,json]
+----
+{
+  "package": "acme/orders",
+  "discard_token": "<discard_token from manage_package_draft>",
+  "confirm": true
+}
+----
+
+The result includes `has_installed_release`. If the request fails or its
+outcome is uncertain, read again and ask before any new discard. Member
+edits alone can invalidate the token. Use `expected_revision: 0` for
+creation and the returned `revision` for later edits, including after
+recreation. Upgrade all server replicas before enabling discard so every
+creation path respects the stored revision.

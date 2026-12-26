@@ -114,6 +114,7 @@ fn preview(value: packages::Preview) -> pb::PackagePreview {
 
 fn draft(value: packages::DraftState) -> pb::PackageDraft {
     pb::PackageDraft {
+        discard_token: value.discard_token,
         package_name: value.package,
         revision: value.revision,
         manifest: Some(pb::PackageDraftManifest {
@@ -402,6 +403,25 @@ impl FlowPackageService for FlowPackageApi {
         .map_err(app_err)?;
         Ok(Response::new(pb::SavePackageDraftResponse {
             draft: Some(draft(state)),
+        }))
+    }
+
+    async fn discard_package_draft(
+        &self,
+        req: Request<pb::DiscardPackageDraftRequest>,
+    ) -> Result<Response<pb::DiscardPackageDraftResponse>, Status> {
+        let tenant = auth::tenant(&req)?;
+        let input = req.into_inner();
+        let has_installed_release = packages::discard_draft(
+            &self.0.pool,
+            tenant,
+            &input.package_name,
+            &input.discard_token,
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::DiscardPackageDraftResponse {
+            has_installed_release,
         }))
     }
 

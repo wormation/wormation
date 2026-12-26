@@ -10,7 +10,9 @@ export default {
         'Open Packages and use Search library. Select the package to see its release history.',
         'When you configure a Call Package Entry node, choose the package, exact release, and entry point. Publishing a newer release does not change callers pinned to an earlier one.',
         'Select Hide unused versions to keep the newest version, the latest available release and versions used by drafts, published flows, other packages or unfinished runs. Show all brings back older versions. This filter never deletes anything.',
-        'Choose Edit deployed version on a package row to target the latest available release. To edit an older release, choose the same action from its menu in release history. Both options preserve pending edits in the shared draft.',
+        'To fix the latest available version, choose its Edit button, for example Edit v2. For an older version, choose Edit deployed version in its history menu. Both paths preserve pending edits in the shared draft.',
+        'For a new version, confirm Create new draft to start from the current deployment, or Prepare new release to use the shared draft, including edits from other authors. Cancel keeps you in Library. The Edit shortcut opens the draft for a fix to the selected deployment.',
+        'With no draft, choose Create draft from release in history to start from a specific version. Even a deprecated version can supply a draft. If all versions are deprecated, choose the source in history.',
         'Choose View details to see deployments. Review restore lets you check an earlier deployment and restore it for future calls. Pending draft edits stay intact.',
         'Use Import package to preview a package file and select local credentials. Export release downloads the original release, excluding local updates.',
       ],
@@ -26,9 +28,9 @@ export default {
       title: 'Work with Drafts',
       id: 'drafts',
       steps: [
-        'Open Drafts to see editable packages. Use Open draft to edit one, or use New package to start a new draft.',
-        'If a non-deprecated release is available, Edit deployed version opens the shared draft with the latest available release selected for review.',
+        'In Drafts, choose Open draft to resume without a prompt or New package to start a first draft. If a release is available, its Edit button selects that version for review.',
         'Review and publish from the package draft page. The new release appears under Packages while the draft remains editable.',
+        'To start over, open the draft and choose Discard draft. Confirm only if all editors in this tenant can lose the draft and its member flows. You can then choose a source in release history or reuse an unpublished name with New package.',
       ],
       figures: [{
         file: 'library-drafts.png',

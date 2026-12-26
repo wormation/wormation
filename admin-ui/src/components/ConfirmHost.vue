@@ -20,12 +20,21 @@ import { confirmState, settleConfirm } from '@/composables/useConfirm'
     <AlertDialogContent>
       <AlertDialogHeader>
         <AlertDialogTitle>{{ confirmState.title }}</AlertDialogTitle>
-        <AlertDialogDescription>{{ confirmState.message }}</AlertDialogDescription>
+        <AlertDialogDescription class="[overflow-wrap:anywhere]">
+          {{ confirmState.message }}
+        </AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
         <AlertDialogCancel @click="settleConfirm(false)">
-          Cancel
+          {{ confirmState.cancelLabel ?? 'Cancel' }}
         </AlertDialogCancel>
+        <Button
+          v-if="confirmState.alternateLabel"
+          variant="outline"
+          @click="settleConfirm('alternate')"
+        >
+          {{ confirmState.alternateLabel }}
+        </Button>
         <!-- A plain button: Reka's AlertDialogAction closes the dialog first, which
              would settle the promise as cancelled before this click is handled. -->
         <Button

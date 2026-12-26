@@ -20,6 +20,22 @@ export default {
         caption: 'Check the destination and connections before confirming Update v2.',
       }],
     },
-    { title: 'Publish a new release', steps: ['Check the next version and the suggested credentials under New release. Keep your saved connections or choose Change.', 'Use Publish to create the version shown in the review. Existing callers stay pinned to their selected release.'] },
+    {
+      title: 'Publish a new release',
+      steps: [
+        'Confirm Create new draft or Prepare new release in Packages. Preparing new release keeps your review focused on publication, even after editing or testing a member. Other editors keep their own targets.',
+        'Save your changes and choose Review release. Check the next version and the suggested credentials under New release. Keep your saved connections or choose Change.',
+        'Choose Publish with the version shown in the review. Existing callers stay pinned to their selected release.',
+      ],
+    },
+    {
+      title: 'Discard a shared draft',
+      steps: [
+        'To resume later, save and return to Library. To abandon the draft, choose Discard draft and check the package name and counts.',
+        'Keep draft or Escape preserves your edits. Confirming permanently deletes the saved draft and its member flows for everyone in this tenant and drops your unsaved changes. Copied source flows, releases, deployments and running tests remain available.',
+        'If the draft changed, save a copy of any local edits you need before reloading. Check the latest draft before confirming again.',
+        'In release history, choose Create draft from release to start again. For an unpublished package, use New package in Drafts.',
+      ],
+    },
   ],
 } satisfies GuideArticle

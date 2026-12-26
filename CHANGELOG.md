@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Library shows the version to edit (for example, **Edit v2**) and asks before
+  preparing a new release. Editors can discard a shared package draft without
+  affecting installed releases or tests. The `discard_package_draft` MCP tool
+  requires separate OAuth consent and explicit confirmation. Upgrade all server
+  replicas before allowing discard.
+
 ## [0.69.0] - 2026-12-26
 
 ### Added

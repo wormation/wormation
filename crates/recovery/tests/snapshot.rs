@@ -581,6 +581,13 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         .bind(TENANT).bind(deployment).execute(&pool).await.unwrap();
     sqlx::query("UPDATE flow_package_releases SET active_deployment=$2 WHERE tenant_id=$1 AND name='fixture' AND version='1.0.0'")
         .bind(TENANT).bind(deployment).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO package_draft_revisions (tenant_id,name,last_discarded) VALUES ($1,'demo/abandoned',17)",
+    )
+    .bind(TENANT)
+    .execute(&pool)
+    .await
+    .unwrap();
     let run:Uuid=sqlx::query_scalar("INSERT INTO runs(tenant_id,flow_id,trigger,definition,status,started_at,finished_at)
         SELECT tenant_id,id,'manual',definition,'succeeded',now(),now() FROM flows WHERE tenant_id=$1 AND id=$2 RETURNING id")
         .bind(TENANT).bind(flow).fetch_one(&pool).await.unwrap();
@@ -743,6 +750,14 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         WHERE r.tenant_id=$1 AND r.name='fixture' AND r.version='1.0.0'")
         .bind(restored).fetch_one(&pool).await.unwrap();
     assert_eq!(active, "updated");
+    let discarded: i64 = sqlx::query_scalar(
+        "SELECT last_discarded FROM package_draft_revisions WHERE tenant_id=$1 AND name='demo/abandoned'",
+    )
+    .bind(restored)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(discarded, 17);
     // An offline restore can reintroduce a native dependency even when
     // execution is disabled. Preserve the implicit behavior on all copies.
     let sources: Vec<String> = sqlx::query_scalar(

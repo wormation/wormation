@@ -4,23 +4,27 @@ import { ref } from 'vue'
 import { useRoute } from 'vue-router'
 
 import { Button } from '@/components/ui/button'
-import { editDeployedVersionLabel, usePackageDraftNavigation } from '@/composables/usePackageDraftNavigation'
+import { usePackageDraftNavigation } from '@/composables/usePackageDraftNavigation'
 import type { PackageReleaseKey } from '@/gen/wormation/v1/flow_package_pb'
 import { notifyError } from '@/lib/errorNotifications'
 import { formatPackageVersion } from '@/lib/packageVersion'
 
-const props = defineProps<{ packageName: string; hasDraft: boolean; latest?: PackageReleaseKey }>()
+const props = defineProps<{ packageName: string; hasDraft: boolean; latest?: PackageReleaseKey; draftsView?: boolean }>()
+const emit = defineEmits<{ changed: [packageName: string] }>()
 const route = useRoute()
-const openDraft = usePackageDraftNavigation()
+const openDraft = usePackageDraftNavigation(name => emit('changed', name))
 const busy = ref(false)
 
-async function editLatest(release: PackageReleaseKey) {
+async function open(edit: boolean) {
   if (busy.value) return
   busy.value = true
   try {
-    await openDraft(release, props.hasDraft, 'edit')
+    const { latest: release, packageName, hasDraft } = props
+    if (edit && release) await openDraft({ mode: 'edit', release, hasDraft })
+    else if (hasDraft) await openDraft({ mode: 'prepare', release, packageName })
+    else if (release) await openDraft({ mode: 'create', release })
   } catch (error) {
-    notifyError('Could not open the deployed version', { error })
+    notifyError('Could not open the package draft', { error })
   } finally {
     busy.value = false
   }
@@ -29,9 +33,8 @@ async function editLatest(release: PackageReleaseKey) {
 
 <template>
   <Button
-    v-if="hasDraft"
+    v-if="draftsView"
     size="sm"
-    variant="outline"
     as-child
   >
     <RouterLink :to="{ name: 'package-draft', params: { name: packageName }, query: { hideUnused: route.query.hideUnused } }">
@@ -41,11 +44,20 @@ async function editLatest(release: PackageReleaseKey) {
   <Button
     v-if="latest"
     size="sm"
-    variant="outline"
+    :variant="draftsView ? 'outline' : 'default'"
     :title="`Edit ${packageName}@${formatPackageVersion(latest.version)}`"
     :disabled="busy"
-    @click="editLatest(latest)"
+    @click="open(true)"
   >
-    <FilePenLine aria-hidden="true" /> {{ editDeployedVersionLabel }}
+    <FilePenLine aria-hidden="true" /> Edit {{ formatPackageVersion(latest.version) }}
+  </Button>
+  <Button
+    v-if="!draftsView && (latest || hasDraft)"
+    size="sm"
+    variant="outline"
+    :disabled="busy"
+    @click="open(false)"
+  >
+    {{ hasDraft ? 'Prepare new release' : 'Create new draft' }}
   </Button>
 </template>

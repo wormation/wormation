@@ -137,6 +137,7 @@ pub const TABLES: &[&str] = &[
     "plugin_marketplace_instances",
     "flow_folders",
     "flow_packages",
+    "package_draft_revisions",
     "flow_package_releases",
     "flows",
     "flow_versions",

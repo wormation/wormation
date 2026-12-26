@@ -574,6 +574,15 @@ struct ManagePackageDraft {
     operation: PackageDraftAction,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct DiscardPackageDraft {
+    package: String,
+    /// Opaque token from the latest manage_package_draft read or edit.
+    discard_token: String,
+    /// Set true only after the user confirms losing this shared draft and all its member flows.
+    confirm: bool,
+}
+
 fn package_bindings(parts: &Parts, value: Value) -> Result<packages::Bindings, ErrorData> {
     let bindings: packages::Bindings = serde_json::from_value(value)
         .map_err(|error| ErrorData::invalid_params(error.to_string(), None))?;
@@ -1691,6 +1700,29 @@ impl Mcp {
         }
         .map_err(app_error)?;
         output(json!(state))
+    }
+
+    #[tool(
+        description = "Permanently discard a shared package draft and its member flows for all editors in this tenant. Installed releases stay available. Read the draft and obtain explicit confirmation first. Never retry with a new token without renewed confirmation.",
+        annotations(destructive_hint = true, open_world_hint = false)
+    )]
+    async fn discard_package_draft(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<DiscardPackageDraft>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::FlowsWrite)?;
+        if !input.confirm {
+            return Err(ErrorData::invalid_params(
+                "confirm draft discard explicitly",
+                None,
+            ));
+        }
+        let installed =
+            packages::discard_draft(&self.pool, tenant, &input.package, &input.discard_token)
+                .await
+                .map_err(app_error)?;
+        output(json!({ "has_installed_release": installed }))
     }
 
     #[tool(

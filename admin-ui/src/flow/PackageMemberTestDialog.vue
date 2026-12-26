@@ -13,6 +13,7 @@ import PackageBindingsForm from '@/components/PackageBindingsForm.vue'
 import SimpleSelect, { type Option } from '@/components/SimpleSelect.vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { packageEditQuery } from '@/composables/usePackageDraftNavigation'
 import type { Flow } from '@/gen/wormation/v1/flow_pb'
 import { PackageBindingsSchema, type ReviewPackageMemberTestResponse } from '@/gen/wormation/v1/flow_package_pb'
 
@@ -117,8 +118,7 @@ async function runTest() {
       target: selection, revision: reviewed.value.revision, bindings: bindings.value, itemsJson: items.value,
     })
     await router.push({
-      name: 'flow', params: { id: flowId }, query: { run: runId, draftMember: props.flowId,
-        version: route.query.version, digest: route.query.digest, hideUnused: route.query.hideUnused },
+      name: 'flow', params: { id: flowId }, query: { run: runId, draftMember: props.flowId, ...packageEditQuery(route.query) },
     })
     emit('close')
   } catch (failure) {

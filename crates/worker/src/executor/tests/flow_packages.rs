@@ -260,6 +260,270 @@ async fn resume_nested(pool: &PgPool, parent: Uuid) -> Outcome {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn discard_preserves_deployments_and_other_tenants(pool: PgPool) {
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    let (initial, helper) = author(&pool, &registry).await;
+    let one = publish(&pool, &registry, "").await.release;
+    let original = packages::export(&pool, SOURCE, PACKAGE, &one.version)
+        .await
+        .unwrap();
+    let other = new_tenant(&pool).await;
+    packages::install(&pool, &registry, other, &original, bindings(), None)
+        .await
+        .unwrap();
+    let independent = packages::seed(&pool, &registry, other, PACKAGE, &one.version, None)
+        .await
+        .unwrap();
+    let current = || packages::get_draft(&pool, SOURCE, PACKAGE);
+    let base = current().await.unwrap();
+    assert_ne!(base.discard_token, initial.discard_token);
+    assert!(matches!(
+        packages::discard_draft(&pool, other, PACKAGE, &base.discard_token).await,
+        Err(Error::Conflict(_))
+    ));
+    set_helper(&pool, &registry, helper, "{{ false }}").await;
+    assert!(matches!(
+        packages::discard_draft(&pool, SOURCE, PACKAGE, &base.discard_token).await,
+        Err(Error::Conflict(_))
+    ));
+    let target = || packages::Update {
+        release: one.clone(),
+        restore: 0,
+        bindings: Some(bindings()),
+    };
+    let review = packages::review_update(&pool, &registry, SOURCE, target())
+        .await
+        .unwrap();
+    packages::update(
+        &pool,
+        &registry,
+        SOURCE,
+        target(),
+        &review.revision,
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    set_helper(&pool, &registry, helper, "{{ true }}").await;
+    let two = publish(&pool, &registry, "").await.release;
+    let second = packages::export(&pool, SOURCE, PACKAGE, &two.version)
+        .await
+        .unwrap();
+    let state = current().await.unwrap();
+    let discard = || packages::discard_draft(&pool, SOURCE, PACKAGE, &state.discard_token);
+    // Simulate a protected reference. Even the unreferenced member and its
+    // revision history must survive a failed delete.
+    sqlx::query("CREATE TABLE protected_member (tenant_id uuid, id uuid, FOREIGN KEY (tenant_id,id) REFERENCES flows(tenant_id,id))")
+        .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO protected_member VALUES ($1,$2)")
+        .bind(SOURCE)
+        .bind(helper)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(discard().await.is_err());
+    assert_eq!(current().await.unwrap().discard_token, state.discard_token);
+    sqlx::query("DROP TABLE protected_member")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(discard().await.unwrap());
+    for member in &state.members {
+        assert!(matches!(
+            flows::get(&pool, SOURCE, member.id).await,
+            Err(Error::NotFound(_))
+        ));
+        assert!(
+            !sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT FROM flow_versions WHERE tenant_id=$1 AND flow_id=$2)"
+            )
+            .bind(SOURCE)
+            .bind(member.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        );
+    }
+    let fresh = packages::seed(&pool, &registry, SOURCE, PACKAGE, &one.version, None)
+        .await
+        .unwrap();
+    assert!(fresh.revision > state.revision);
+    assert!(matches!(discard().await, Err(Error::Conflict(_))));
+    assert!(matches!(
+        packages::save_draft(&pool, SOURCE, PACKAGE, state.revision, state.draft).await,
+        Err(Error::Conflict(_))
+    ));
+    let checked = packages::review_update(&pool, &registry, SOURCE, target())
+        .await
+        .unwrap();
+    assert!(checked.base_matches && checked.unchanged);
+    assert_eq!(
+        packages::review(&pool, &registry, SOURCE, PACKAGE, "")
+            .await
+            .unwrap()
+            .preview
+            .summary
+            .release
+            .version,
+        "3.0.0"
+    );
+    assert_eq!(
+        packages::history(&pool, SOURCE, &one, 0)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        packages::export(&pool, SOURCE, PACKAGE, &one.version)
+            .await
+            .unwrap(),
+        original
+    );
+    assert_eq!(
+        packages::export(&pool, SOURCE, PACKAGE, &two.version)
+            .await
+            .unwrap(),
+        second
+    );
+    assert_eq!(
+        packages::export(&pool, other, PACKAGE, &one.version)
+            .await
+            .unwrap(),
+        original
+    );
+    assert_eq!(
+        packages::get_draft(&pool, other, PACKAGE)
+            .await
+            .unwrap()
+            .discard_token,
+        independent.discard_token
+    );
+    for (pin, expected) in [(one, false), (two, true)] {
+        let run = execute_parent(&pool, SOURCE, &pin, json!({"orderId": 15}), true).await;
+        assert_eq!(finish_nested(&pool, run).await, Outcome::Succeeded);
+        assert_eq!(
+            queue::port_items(&pool, SOURCE, run, "entry", "main")
+                .await
+                .unwrap()[0]["valid"],
+            expected
+        );
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn discard_races_saved_member_publish_and_update(pool: PgPool) {
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    let (_, helper) = author(&pool, &registry).await;
+    let release = publish(&pool, &registry, "").await.release;
+    let current = || packages::get_draft(&pool, SOURCE, PACKAGE);
+    let target = || packages::Update {
+        release: release.clone(),
+        restore: 0,
+        bindings: Some(bindings()),
+    };
+    let mut state = current().await.unwrap();
+    let state_key = state.members.iter().find(|m| m.id == helper).unwrap().key;
+    for operation in ["member", "update", "publish"] {
+        let row = flows::get(
+            &pool,
+            SOURCE,
+            state
+                .members
+                .iter()
+                .find(|m| m.key == state_key)
+                .unwrap()
+                .id,
+        )
+        .await
+        .unwrap();
+        let mut graph = row.definition.0;
+        graph.nodes[1].config = edit_field("{{ false }}");
+        let mut manifest = state.draft.clone();
+        manifest.description = operation.into();
+        state = packages::save_draft(&pool, SOURCE, PACKAGE, state.revision, manifest)
+            .await
+            .unwrap();
+        let review = packages::review(&pool, &registry, SOURCE, PACKAGE, "")
+            .await
+            .unwrap();
+        let update = packages::review_update(&pool, &registry, SOURCE, target())
+            .await
+            .unwrap();
+        let apply = || async {
+            match operation {
+                "member" => flows::save_version(
+                    &pool,
+                    &registry,
+                    SOURCE,
+                    flows::Save {
+                        id: Some(row.id),
+                        name: &row.name,
+                        definition: &graph,
+                        enabled: false,
+                        settings: None,
+                        expected_updated_at: None,
+                    },
+                    versions::Edit::default(),
+                )
+                .await
+                .map(|_| ()),
+                "update" => packages::update(
+                    &pool,
+                    &registry,
+                    SOURCE,
+                    target(),
+                    &update.revision,
+                    Default::default(),
+                )
+                .await
+                .map(|_| ()),
+                _ => packages::publish(
+                    &pool,
+                    &registry,
+                    SOURCE,
+                    packages::Publish {
+                        package: PACKAGE,
+                        version: "",
+                        revision: &review.revision,
+                        bindings: bindings(),
+                        actor: None,
+                        table_access: Default::default(),
+                    },
+                )
+                .await
+                .map(|_| ()),
+            }
+        };
+        let (write, removed) = tokio::join!(
+            apply(),
+            packages::discard_draft(&pool, SOURCE, PACKAGE, &state.discard_token)
+        );
+        match (write, removed) {
+            (Ok(()), Err(Error::Conflict(_))) => {
+                let changed = current().await.unwrap();
+                assert_ne!(changed.discard_token, state.discard_token);
+                assert!(
+                    packages::discard_draft(&pool, SOURCE, PACKAGE, &changed.discard_token)
+                        .await
+                        .unwrap()
+                );
+            }
+            (Err(Error::NotFound(_)), Ok(true)) => (),
+            _ => panic!("expected exactly one winner for {operation}"),
+        }
+        state = packages::seed(&pool, &registry, SOURCE, PACKAGE, &release.version, None)
+            .await
+            .unwrap();
+        assert_eq!(state.members.len(), 2);
+        assert!(apply().await.is_err());
+        assert_eq!(current().await.unwrap().discard_token, state.discard_token);
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn update_keeps_dispatched_helpers_and_release_pins(pool: PgPool) {
     let registry = Registry::with_builtins(&BuiltinOptions::default());
     let (state, helper) = author(&pool, &registry).await;
@@ -887,6 +1151,16 @@ async fn test_a_private_member_with_its_own_sub_flow_dependencies(pool: PgPool) 
     assert_eq!(parent.id, run);
     assert!(parent.package_test_entry.is_none());
     assert_eq!(execute(&pool, parent).await, Outcome::Suspended);
+    let current = packages::get_draft(&pool, SOURCE, PACKAGE).await.unwrap();
+    assert!(
+        !packages::discard_draft(&pool, SOURCE, PACKAGE, &current.discard_token)
+            .await
+            .unwrap()
+    );
+    assert!(matches!(
+        flows::get(&pool, SOURCE, root).await,
+        Err(Error::NotFound(_))
+    ));
     let child = claim(&pool).await;
     assert_ne!(child.flow_id, helper);
     let child_id = child.id;

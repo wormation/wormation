@@ -40,8 +40,32 @@ pub struct Member {
 pub struct DraftState {
     pub package: String,
     pub revision: i64,
+    pub discard_token: String,
     pub draft: Draft,
     pub members: Vec<Member>,
+}
+
+impl DraftState {
+    fn new(
+        tenant: Uuid,
+        package: &str,
+        revision: i64,
+        base: Option<Uuid>,
+        draft: Draft,
+        members: Vec<Member>,
+    ) -> Self {
+        let versions: Vec<_> = members.iter().map(|m| (m.id, m.draft_version)).collect();
+        let discard_token = format::hash(
+            &json!(["discard", tenant, package, revision, base, versions]).to_string(),
+        );
+        Self {
+            package: package.into(),
+            revision,
+            discard_token,
+            draft,
+            members,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -258,19 +282,57 @@ pub async fn draft_names(
     .await?)
 }
 
+// Acquire before the draft row on both creation paths and discard. Keep
+// ordinary edits serialized by load_draft alone.
+async fn lock_draft_name(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Uuid,
+    package: &str,
+) -> Result<i64> {
+    sqlx::query("INSERT INTO package_draft_revisions (tenant_id, name) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+        .bind(tenant).bind(package).execute(&mut **tx).await?;
+    Ok(sqlx::query_scalar(
+        "SELECT last_discarded FROM package_draft_revisions WHERE tenant_id=$1 AND name=$2 FOR UPDATE",
+    ).bind(tenant).bind(package).fetch_one(&mut **tx).await?)
+}
+
+async fn create_draft(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Uuid,
+    package: &str,
+    last_discarded: i64,
+    draft: &Draft,
+    base: Option<Uuid>,
+) -> Result<i64> {
+    sqlx::query_scalar(
+        "INSERT INTO flow_packages (tenant_id, name, revision, draft, base_deployment)
+         VALUES ($1, $2, $3::bigint + 1, $4, $5) ON CONFLICT DO NOTHING RETURNING revision",
+    )
+    .bind(tenant)
+    .bind(package)
+    .bind(last_discarded)
+    .bind(Json(draft))
+    .bind(base)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or(Error::AlreadyExists(
+        "a draft for this package already exists",
+    ))
+}
+
 async fn load_draft(
     tx: &mut Transaction<'_, Postgres>,
     tenant: Uuid,
     package: &str,
-) -> Result<(i64, Draft)> {
-    let row: Option<(i64, Json<Draft>)> = sqlx::query_as(
-        "SELECT revision, draft FROM flow_packages WHERE tenant_id = $1 AND name = $2 FOR UPDATE",
+) -> Result<(i64, Draft, Option<Uuid>)> {
+    let row: Option<(i64, Json<Draft>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT revision, draft, base_deployment FROM flow_packages WHERE tenant_id = $1 AND name = $2 FOR UPDATE",
     )
     .bind(tenant)
     .bind(package)
     .fetch_optional(&mut **tx)
     .await?;
-    row.map(|(revision, Json(draft))| (revision, draft))
+    row.map(|(revision, Json(draft), base)| (revision, draft, base))
         .ok_or(Error::NotFound("package draft"))
 }
 
@@ -282,22 +344,80 @@ async fn members(
     Ok(sqlx::query_as(
         "SELECT id, package_member_key AS key, name, draft_version FROM flows
          WHERE tenant_id = $1 AND package_name = $2 AND package_release_id IS NULL ORDER BY package_member_key
-         FOR SHARE",
+         FOR UPDATE",
     )
     .bind(tenant).bind(package).fetch_all(&mut **tx).await?)
 }
 
+async fn locked_state(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Uuid,
+    package: &str,
+) -> Result<DraftState> {
+    let (revision, draft, base) = load_draft(tx, tenant, package).await?;
+    let members = members(tx, tenant, package).await?;
+    Ok(DraftState::new(
+        tenant, package, revision, base, draft, members,
+    ))
+}
+
 pub async fn get_draft(pool: &PgPool, tenant: Uuid, package: &str) -> Result<DraftState> {
     let mut tx = pool.begin().await?;
-    let (revision, draft) = load_draft(&mut tx, tenant, package).await?;
-    let members = members(&mut tx, tenant, package).await?;
+    let state = locked_state(&mut tx, tenant, package).await?;
     tx.commit().await?;
-    Ok(DraftState {
-        package: package.into(),
-        revision,
-        draft,
-        members,
-    })
+    Ok(state)
+}
+
+pub async fn discard_draft(
+    pool: &PgPool,
+    tenant: Uuid,
+    package: &str,
+    token: &str,
+) -> Result<bool> {
+    format::name(package)?;
+    if token.is_empty() {
+        return Err(Error::Invalid("provide the draft discard token".into()));
+    }
+    let mut tx = pool.begin().await?;
+    lock_draft_name(&mut tx, tenant, package).await?;
+    let state = locked_state(&mut tx, tenant, package).await?;
+    if state.discard_token != token {
+        return Err(Error::Conflict(
+            "the shared draft changed; reload it before discarding",
+        ));
+    }
+    // As with remove_member, cascades clean up revisions and references.
+    // Installed, deployed and test members all have a package_release_id.
+    sqlx::query(
+        "DELETE FROM flows WHERE tenant_id=$1 AND package_name=$2 AND package_release_id IS NULL",
+    )
+    .bind(tenant)
+    .bind(package)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM flow_packages WHERE tenant_id=$1 AND name=$2")
+        .bind(tenant)
+        .bind(package)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "UPDATE package_draft_revisions SET last_discarded=$3 WHERE tenant_id=$1 AND name=$2",
+    )
+    .bind(tenant)
+    .bind(package)
+    .bind(state.revision)
+    .execute(&mut *tx)
+    .await?;
+    let installed = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM flow_package_releases WHERE tenant_id=$1 AND name=$2
+          AND NOT is_test AND NOT removed AND deployment_of IS NULL)",
+    )
+    .bind(tenant)
+    .bind(package)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(installed)
 }
 
 pub async fn save_draft(
@@ -310,22 +430,21 @@ pub async fn save_draft(
     format::name(package)?;
     format::draft(&draft)?;
     let mut tx = pool.begin().await?;
-    if expected == 0 {
-        let inserted = sqlx::query("INSERT INTO flow_packages (tenant_id, name, draft) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
-            .bind(tenant).bind(package).bind(Json(&draft)).execute(&mut *tx).await?;
-        if inserted.rows_affected() != 1 {
-            return Err(Error::AlreadyExists(
-                "a draft for this package already exists",
-            ));
-        }
+    let (revision, base) = if expected == 0 {
+        let last = lock_draft_name(&mut tx, tenant, package).await?;
+        (
+            create_draft(&mut tx, tenant, package, last, &draft, None).await?,
+            None,
+        )
     } else {
-        let (revision, _) = load_draft(&mut tx, tenant, package).await?;
+        let (revision, _, base) = load_draft(&mut tx, tenant, package).await?;
         if revision != expected {
             return Err(Error::Conflict("the package draft changed; reload it"));
         }
         sqlx::query("UPDATE flow_packages SET draft = $3, revision = revision + 1 WHERE tenant_id = $1 AND name = $2")
             .bind(tenant).bind(package).bind(Json(&draft)).execute(&mut *tx).await?;
-    }
+        (revision + 1, base)
+    };
     let members = members(&mut tx, tenant, package).await?;
     if draft
         .placement
@@ -338,12 +457,9 @@ pub async fn save_draft(
         ));
     }
     tx.commit().await?;
-    Ok(DraftState {
-        package: package.into(),
-        revision: expected + 1,
-        draft,
-        members,
-    })
+    Ok(DraftState::new(
+        tenant, package, revision, base, draft, members,
+    ))
 }
 
 pub struct AddMembers<'a> {
@@ -372,7 +488,7 @@ pub async fn add_members(
         table_access,
     } = edit;
     let mut tx = pool.begin().await?;
-    let (revision, mut draft) = load_draft(&mut tx, tenant, package).await?;
+    let (revision, mut draft, base) = load_draft(&mut tx, tenant, package).await?;
     if revision != expected {
         return Err(Error::Conflict("the package draft changed; reload it"));
     }
@@ -474,12 +590,14 @@ pub async fn add_members(
     .await?;
     let members = members(&mut tx, tenant, package).await?;
     tx.commit().await?;
-    Ok(DraftState {
-        package: package.into(),
-        revision: revision + 1,
+    Ok(DraftState::new(
+        tenant,
+        package,
+        revision + 1,
+        base,
         draft,
         members,
-    })
+    ))
 }
 
 pub async fn remove_member(
@@ -490,7 +608,7 @@ pub async fn remove_member(
     key: Uuid,
 ) -> Result<DraftState> {
     let mut tx = pool.begin().await?;
-    let (revision, mut draft) = load_draft(&mut tx, tenant, package).await?;
+    let (revision, mut draft, base) = load_draft(&mut tx, tenant, package).await?;
     if revision != expected {
         return Err(Error::Conflict("the package draft changed; reload it"));
     }
@@ -514,12 +632,14 @@ pub async fn remove_member(
         .bind(tenant).bind(package).bind(Json(&draft)).execute(&mut *tx).await?;
     let members = members(&mut tx, tenant, package).await?;
     tx.commit().await?;
-    Ok(DraftState {
-        package: package.into(),
-        revision: revision + 1,
+    Ok(DraftState::new(
+        tenant,
+        package,
+        revision + 1,
+        base,
         draft,
         members,
-    })
+    ))
 }
 
 async fn next_release_version(
@@ -651,7 +771,7 @@ async fn seal(
     snapshot: Snapshot<'_>,
     credential_metadata: &[credentials::Metadata],
 ) -> Result<(String, Artifact, Vec<Binding>)> {
-    let (revision, mut draft) = load_draft(tx, tenant, package).await?;
+    let (revision, mut draft, _) = load_draft(tx, tenant, package).await?;
     let version = match snapshot {
         Snapshot::Release(version) if !version.is_empty() => {
             format::version(version)?;
@@ -1635,7 +1755,11 @@ pub async fn seed_authorized(
     version: &str,
     authority: Authority,
 ) -> Result<DraftState> {
+    format::name(package)?;
     let mut tx = pool.begin().await?;
+    // Take the name lock before locking the release: an update may already
+    // hold the draft while discard is waiting for it.
+    let last = lock_draft_name(&mut tx, tenant, package).await?;
     let record: Option<(Uuid, String)> = sqlx::query_as(
         "SELECT d.id,d.artifact FROM flow_package_releases r JOIN flow_package_releases d
            ON d.tenant_id=r.tenant_id AND d.id=coalesce(r.active_deployment,r.id)
@@ -1649,14 +1773,15 @@ pub async fn seed_authorized(
     .await?;
     let (release, text) = record.ok_or(Error::NotFound("package release"))?;
     let artifact = Artifact::decode(&text, registry)?;
-    let inserted = sqlx::query(
-        "INSERT INTO flow_packages (tenant_id, name, draft,base_deployment) VALUES ($1, $2, $3,$4) ON CONFLICT DO NOTHING",
-    ).bind(tenant).bind(package).bind(Json(&artifact.draft)).bind(release).execute(&mut *tx).await?;
-    if inserted.rows_affected() != 1 {
-        return Err(Error::AlreadyExists(
-            "a draft for this package already exists",
-        ));
-    }
+    let revision = create_draft(
+        &mut tx,
+        tenant,
+        package,
+        last,
+        &artifact.draft,
+        Some(release),
+    )
+    .await?;
     let rows: Vec<versions::Portable> = sqlx::query_as(
         "SELECT f.id, f.package_member_key AS portable_id, f.name, f.definition, v.settings, f.draft_version AS version
          FROM flows f JOIN flow_versions v ON v.tenant_id=f.tenant_id AND v.flow_id=f.id AND v.version=f.draft_version
@@ -1706,10 +1831,12 @@ pub async fn seed_authorized(
     }
     let members = members(&mut tx, tenant, package).await?;
     tx.commit().await?;
-    Ok(DraftState {
-        package: package.into(),
-        revision: 1,
-        draft: artifact.draft,
+    Ok(DraftState::new(
+        tenant,
+        package,
+        revision,
+        Some(release),
+        artifact.draft,
         members,
-    })
+    ))
 }

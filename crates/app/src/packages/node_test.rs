@@ -219,7 +219,7 @@ pub async fn test_member_node(
         .map_err(|error| Error::Invalid(error.to_string()))?;
 
     let mut tx = pool.begin().await?;
-    let (_, draft) = load_draft(&mut tx, tenant, request.package).await?;
+    let (_, draft, _) = load_draft(&mut tx, tenant, request.package).await?;
     let mut rows = load_members(&mut tx, tenant, request.package).await?;
     // Include the effective zone in the reuse key, even when only a private
     // upstream helper inherits. Keep the saved package draft untouched.

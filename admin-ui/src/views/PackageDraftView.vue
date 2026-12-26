@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
 import { useConfirm } from '@/composables/useConfirm'
+import { packageEditQuery } from '@/composables/usePackageDraftNavigation'
 import FlowDirectoryFolderRow from '@/flow/FlowDirectoryFolderRow.vue'
 import FlowDragHandle from '@/flow/FlowDragHandle.vue'
 import FlowFolderDialog from '@/flow/FlowFolderDialog.vue'
@@ -38,13 +39,15 @@ import {
   type PackageMember,
   type ReviewPackageResponse,
 } from '@/gen/wormation/v1/flow_package_pb'
-import { formatPackageVersion } from '@/lib/packageVersion'
+import { formatPackageVersion, packageContentsLabel } from '@/lib/packageVersion'
 import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ name: string }>()
 const route = useRoute()
 const router = useRouter()
 const confirm = useConfirm()
+const auth = useAuthStore()
+const discardIssue = ref<'changed' | 'missing' | 'uncertain'>()
 const state = ref<PackageDraft>()
 const manifest = ref<PackageDraftManifest>()
 const saved = ref('')
@@ -71,8 +74,10 @@ const testEntry = ref('')
 const items = ref('[{}]')
 const bindings = ref(create(PackageBindingsSchema, { environment: 'default' }))
 const testBindings = ref(create(PackageBindingsSchema, { environment: 'default' }))
-const editQuery = computed(() => ({ version: route.query.version, digest: route.query.digest, hideUnused: route.query.hideUnused }))
+const editQuery = computed(() => packageEditQuery(route.query))
+const preparing = computed(() => editQuery.value.newRelease === '1')
 const updateTarget = computed(() => {
+  if (preparing.value) return undefined
   const { version, digest } = editQuery.value
   const base = reviewed.value
   if (typeof version === 'string' && typeof digest === 'string') {
@@ -159,6 +164,7 @@ const ready = computed(() => !dirty.value && !!reviewedVersion.value && !!review
 function apply(draft: PackageDraft | undefined) {
   if (!draft?.manifest) throw new Error('Package draft is unavailable.')
   state.value = draft
+  discardIssue.value = undefined
   manifest.value = clone(PackageDraftManifestSchema, draft.manifest)
   saved.value = JSON.stringify(manifest.value)
   reviewed.value = undefined
@@ -184,6 +190,8 @@ watch(() => props.name, async (name, _, invalidate) => {
   pending.value = true
   error.value = ''
   state.value = undefined
+  discardIssue.value = undefined
+  reviewed.value = undefined
   manifest.value = undefined
   collapsedFolders.value.clear()
   folderOpen.value = false
@@ -193,7 +201,10 @@ watch(() => props.name, async (name, _, invalidate) => {
     const result = await packageClient.getPackageDraft({ packageName: name }, { signal: controller.signal })
     if (!controller.signal.aborted) apply(result.draft)
   } catch (failure) {
-    if (!controller.signal.aborted) error.value = errorMessage(failure)
+    if (!controller.signal.aborted) {
+      if (ConnectError.from(failure).code === Code.NotFound) discardIssue.value = 'missing'
+      else error.value = errorMessage(failure)
+    }
   } finally {
     if (!controller.signal.aborted) pending.value = false
   }
@@ -208,7 +219,59 @@ function confirmLeave() {
   return !dirty.value || window.confirm('Discard unsaved package changes?')
 }
 onBeforeRouteLeave(confirmLeave)
-useAuthStore().registerTenantLeave(() => dirty.value, confirmLeave)
+auth.registerTenantLeave(() => dirty.value, confirmLeave)
+
+function discard() {
+  const draft = state.value
+  if (!draft?.discardToken || !auth.editor || discardIssue.value) return
+  void action(async () => {
+    const counts = packageContentsLabel(draft.members.length, Object.keys(draft.manifest?.entries ?? {}).length)
+    if (!await confirm({
+      title: 'Discard shared draft?',
+      message: `All editors in this tenant will lose the saved draft of ${draft.packageName} (${counts}) and its member flows. You will also lose your unsaved changes. This cannot be undone. Installed releases and deployments stay available.`,
+      cancelLabel: 'Keep draft', confirmLabel: 'Discard draft', destructive: true,
+    }) || state.value !== draft) return
+    let installed: boolean
+    try {
+      const result = await packageClient.discardPackageDraft({
+        packageName: draft.packageName, discardToken: draft.discardToken,
+      })
+      installed = result.hasInstalledRelease
+    } catch (failure) {
+      if (state.value !== draft) return
+      const code = ConnectError.from(failure).code
+      discardIssue.value = code === Code.NotFound ? 'missing' : code === Code.FailedPrecondition ? 'changed' : 'uncertain'
+      if (discardIssue.value === 'uncertain') error.value = errorMessage(failure)
+      return
+    }
+    if (state.value !== draft) return
+    state.value = undefined
+    manifest.value = undefined
+    reviewed.value = undefined
+    toast.success(`Discarded the shared draft of ${draft.packageName}`)
+    await router.replace({
+      name: 'library',
+      query: { hideUnused: route.query.hideUnused, ...(installed ? { package: draft.packageName } : { view: 'drafts' }) },
+    })
+  })
+}
+
+function reloadDraft() {
+  const current = state.value
+  void action(async () => {
+    if (dirty.value && !await confirm({
+      title: 'Reload shared draft?', message: 'Reloading replaces your unsaved changes with the latest saved draft.',
+      confirmLabel: 'Reload draft', cancelLabel: 'Keep editing',
+    })) return
+    try {
+      const result = await packageClient.getPackageDraft({ packageName: props.name })
+      if (state.value === current) apply(result.draft)
+    } catch (failure) {
+      if (ConnectError.from(failure).code !== Code.NotFound) throw failure
+      discardIssue.value = 'missing'
+    }
+  })
+}
 
 function save() {
   if (!manifest.value) return
@@ -512,16 +575,25 @@ function complete(test: boolean) {
         class="text-sm text-primary-text hover:underline"
       >Library</RouterLink>
       <div class="flex flex-wrap items-end justify-between gap-3">
-        <div>
+        <div class="min-w-0 [overflow-wrap:anywhere]">
           <h1 class="text-2xl font-semibold">
             {{ manifest?.title || name }}
           </h1>
           <p class="text-sm text-muted-foreground">
             {{ name }} · Package draft
-            <span v-if="updateTarget"> · Editing {{ formatPackageVersion(updateTarget.version) }}</span>
+            <span v-if="preparing"> · Preparing new release</span>
+            <span v-else-if="updateTarget"> · Editing {{ formatPackageVersion(updateTarget.version) }}</span>
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
+          <Button
+            v-if="auth.editor && state?.discardToken"
+            variant="ghost"
+            :disabled="busy || !!discardIssue"
+            @click="discard"
+          >
+            <Trash2 /> Discard draft
+          </Button>
           <Button
             v-if="manifest"
             variant="outline"
@@ -539,6 +611,30 @@ function complete(test: boolean) {
       </div>
     </header>
 
+    <div
+      v-if="discardIssue"
+      class="flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm"
+      role="alert"
+    >
+      <template v-if="discardIssue === 'missing'">
+        The shared draft is no longer available.
+        <RouterLink
+          class="text-primary-text underline"
+          :to="{ name: 'library', query: { hideUnused: route.query.hideUnused } }"
+        >Return to Library</RouterLink>
+      </template>
+      <template v-else>
+        {{ discardIssue === 'changed' ? 'The shared draft changed.' : 'Could not confirm whether the draft was discarded.' }}
+        Reload and check the draft before discarding it.
+        <Button
+          variant="outline"
+          :disabled="busy"
+          @click="reloadDraft"
+        >
+          Reload draft
+        </Button>
+      </template>
+    </div>
     <p
       v-if="error"
       class="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"
@@ -861,7 +957,8 @@ function complete(test: boolean) {
             Release package
           </h2>
           <p class="text-sm text-muted-foreground">
-            Review the saved draft to update a deployment or publish a new version. Saving and testing leave existing callers unchanged.
+            {{ preparing ? 'Review the saved draft to publish a new version.' : 'Review the saved draft to update a deployment or publish a new version.' }}
+            Saving and testing leave existing callers unchanged.
           </p>
         </div>
         <p

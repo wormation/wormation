@@ -3,6 +3,109 @@ use wormation_db::{DEFAULT_TENANT_ID as TENANT, PgPool, Uuid};
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn discard_migration_covers_existing_and_future_tenant_schemas(pool: PgPool) {
+    let name = "acme/legacy";
+    let tenant = |slug| {
+        sqlx::query_scalar::<_, Uuid>("INSERT INTO tenants (slug,name) VALUES ($1,$1) RETURNING id")
+            .bind(slug)
+            .fetch_one(&pool)
+    };
+    sqlx::query("DROP TABLE package_draft_revisions")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let before = tenant("before").await.unwrap();
+    sqlx::query("INSERT INTO flow_packages (tenant_id,name,draft,revision) VALUES ($1,$2,'{\"title\":\"Legacy\"}',17)")
+        .bind(before).bind(name).execute(&pool).await.unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../db/migrations/20261226110000_package_draft_revisions.sql"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let after = tenant("after").await.unwrap();
+    let legacy = packages::get_draft(&pool, before, name).await.unwrap();
+    assert_eq!(legacy.revision, 17);
+    packages::discard_draft(&pool, before, name, &legacy.discard_token)
+        .await
+        .unwrap();
+    for (tenant, expected) in [(before, 18), (after, 1)] {
+        let draft = packages::save_draft(&pool, tenant, name, 0, legacy.draft.clone())
+            .await
+            .unwrap();
+        assert_eq!(draft.revision, expected);
+        packages::discard_draft(&pool, tenant, name, &draft.discard_token)
+            .await
+            .unwrap();
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn discard_serializes_empty_drafts_and_rejects_stale_operations(pool: PgPool) {
+    use wormation_app::Error;
+    let name = "acme/empty";
+    let save = |expected| {
+        packages::save_draft(
+            &pool,
+            TENANT,
+            name,
+            expected,
+            Draft {
+                title: "Empty".into(),
+                ..Draft::default()
+            },
+        )
+    };
+    let first = save(0).await.unwrap();
+    assert!(matches!(
+        packages::discard_draft(&pool, TENANT, name, "").await,
+        Err(Error::Invalid(_))
+    ));
+    let discard = || packages::discard_draft(&pool, TENANT, name, &first.discard_token);
+    let (a, b) = tokio::join!(discard(), discard());
+    assert!(matches!(
+        (a, b),
+        (Ok(false), Err(Error::NotFound(_))) | (Err(Error::NotFound(_)), Ok(false))
+    ));
+    let replacement = save(0).await.unwrap();
+    assert!(replacement.revision > first.revision);
+    assert_ne!(replacement.discard_token, first.discard_token);
+    assert!(matches!(
+        save(first.revision).await,
+        Err(Error::Conflict(_))
+    ));
+    assert!(matches!(
+        packages::remove_member(&pool, TENANT, name, first.revision, Uuid::nil()).await,
+        Err(Error::Conflict(_))
+    ));
+    assert!(matches!(discard().await, Err(Error::Conflict(_))));
+    let (saved, discarded) = tokio::join!(
+        save(replacement.revision),
+        packages::discard_draft(&pool, TENANT, name, &replacement.discard_token)
+    );
+    match (saved, discarded) {
+        (Ok(next), Err(Error::Conflict(_))) => {
+            assert_eq!(
+                packages::get_draft(&pool, TENANT, name)
+                    .await
+                    .unwrap()
+                    .discard_token,
+                next.discard_token
+            );
+        }
+        (Err(Error::NotFound(_)), Ok(false)) => {
+            assert!(matches!(
+                packages::get_draft(&pool, TENANT, name).await,
+                Err(Error::NotFound(_))
+            ));
+        }
+        _ => panic!("a save and a discard cannot both win"),
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn library_pages_packages_drafts_and_exact_release_history(pool: PgPool) {
     let other: Uuid = sqlx::query_scalar(
         "INSERT INTO tenants (slug, name) VALUES ('other', 'Other') RETURNING id",
@@ -251,6 +354,21 @@ async fn library_pages_packages_drafts_and_exact_release_history(pool: PgPool) {
         .unwrap();
     assert!(empty.is_empty());
     assert_eq!(hidden, 52);
+    // The only live pin to v8 belongs to a draft created before discard
+    // tracking. Discard must remove its usage and leave all other pins alone.
+    let legacy = packages::get_draft(&pool, TENANT, "aaa/draft-001")
+        .await
+        .unwrap();
+    assert!(
+        !packages::discard_draft(&pool, TENANT, &legacy.package, &legacy.discard_token)
+            .await
+            .unwrap()
+    );
+    let (page, hidden) = packages::release_page(&pool, TENANT, "", "acme/history", 0, true, "")
+        .await
+        .unwrap();
+    assert_eq!(hidden, 53);
+    assert!(!page.iter().any(|r| r.release.version == "8.0.0"));
     // A draft with a partial pin leaves the affected version visible.
     let mut partial = graph(9);
     partial["nodes"][0]["config"]["target"]["release"]["digest"] = serde_json::Value::Null;

@@ -584,6 +584,7 @@ async function createDraft() {
                     :package-name="item.packageName"
                     :has-draft="!!item.hasDraft"
                     :latest="item.latestAvailable"
+                    @changed="refreshPackage"
                   />
                 </div>
               </div>
@@ -647,7 +648,9 @@ async function createDraft() {
                 <LibraryDraftActions
                   :package-name="item.packageName"
                   has-draft
+                  drafts-view
                   :latest="item.latestAvailable"
+                  @changed="restart()"
                 />
               </div>
             </div>

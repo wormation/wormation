@@ -27,6 +27,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { useConfirm } from '@/composables/useConfirm'
+import { packageEditQuery } from '@/composables/usePackageDraftNavigation'
 import { registerQuickActions } from '@/composables/useQuickActions'
 import { AssistantPurpose } from '@/gen/wormation/v1/assistant_pb'
 import { type Flow, type FlowFolder, FlowSchema, type FlowSettings, FlowSettingsSchema, type NodeSettings } from '@/gen/wormation/v1/flow_pb'
@@ -3533,7 +3534,7 @@ async function copyLocal() {
           </span>
           <RouterLink
             v-if="packageName"
-            :to="packageSnapshot ? { name: 'library', query: { search: packageName, hideUnused: route.query.hideUnused } } : { name: 'package-draft', params: { name: packageName }, query: { version: route.query.version, digest: route.query.digest, hideUnused: route.query.hideUnused } }"
+            :to="packageSnapshot ? { name: 'library', query: { search: packageName, hideUnused: route.query.hideUnused } } : { name: 'package-draft', params: { name: packageName }, query: packageEditQuery(route.query) }"
             class="text-xs text-primary-text hover:underline"
           >{{ packageSnapshot ? 'Package snapshot' : 'Package draft' }}: {{ packageName }}</RouterLink>
           <Button
@@ -3542,7 +3543,7 @@ async function copyLocal() {
             size="sm"
             variant="outline"
           >
-            <RouterLink :to="{ name: 'flow', params: { id: route.query.draftMember }, query: { version: route.query.version, digest: route.query.digest, hideUnused: route.query.hideUnused } }">
+            <RouterLink :to="{ name: 'flow', params: { id: route.query.draftMember }, query: packageEditQuery(route.query) }">
               Back to draft member
             </RouterLink>
           </Button>
@@ -3552,7 +3553,7 @@ async function copyLocal() {
             variant="outline"
             size="sm"
           >
-            <RouterLink :to="{ name: 'package-draft', params: { name: packageName }, query: { test: id, version: route.query.version, digest: route.query.digest, hideUnused: route.query.hideUnused } }">
+            <RouterLink :to="{ name: 'package-draft', params: { name: packageName }, query: { test: id, ...packageEditQuery(route.query) } }">
               <ArrowLeft /> Back to package draft
             </RouterLink>
           </Button>

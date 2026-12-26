@@ -203,6 +203,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.FlowPackageService/ListLibraryDrafts"
         | "/wormation.v1.FlowPackageService/GetPackageDraft"
         | "/wormation.v1.FlowPackageService/SavePackageDraft"
+        | "/wormation.v1.FlowPackageService/DiscardPackageDraft"
         | "/wormation.v1.FlowPackageService/AddPackageMembers"
         | "/wormation.v1.FlowPackageService/RemovePackageMember"
         | "/wormation.v1.FlowPackageService/ReviewPackage"

@@ -489,6 +489,7 @@ async fn oauth_management(pool: PgPool) {
     let mut clients = vec![];
     let tools: Vec<String> = [
         "get_management_context",
+        "manage_package_draft",
         "create_flow",
         "patch_flow",
         "get_flow",
@@ -581,7 +582,14 @@ async fn oauth_management(pool: PgPool) {
     let replica = connect(urls[1].clone(), secret.clone()).await.unwrap();
     let second = &clients[1].2;
     let advertised = first.list_tools(None).await.unwrap();
+    assert!(
+        advertised
+            .tools
+            .iter()
+            .any(|tool| tool.name == "manage_package_draft")
+    );
     for name in [
+        "discard_package_draft",
         "get_execution_statistics",
         "preview_internal_table_import",
         "import_internal_table_rows",
@@ -1494,6 +1502,85 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
             assert_eq!(page["releases"][0]["release"], json!(release));
             assert_eq!(page["hidden_count"], 0);
         }
+        let receiver: Uuid = sqlx::query_scalar(
+            "INSERT INTO tenants (slug, name) VALUES ('receiver', 'Receiver') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let artifact = packages::export(&pool, owner.tenant_id, &release.package, &release.version)
+            .await
+            .unwrap();
+        packages::install(
+            &pool,
+            &nodes,
+            receiver,
+            &artifact,
+            packages::Bindings {
+                environment: "default".into(),
+                credentials: vec![],
+                skill_choices: Default::default(),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        let copy = packages::seed(
+            &pool,
+            &nodes,
+            receiver,
+            &release.package,
+            &release.version,
+            None,
+        )
+        .await
+        .unwrap();
+        let read = writer_client
+            .call_tool(tool(
+                "manage_package_draft",
+                json!({
+                    "operation":{"action":"read","package":release.package}
+                }),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        let discard = |token: &Value| {
+            tool(
+                "discard_package_draft",
+                json!({
+                    "package":release.package,"discard_token":token,"confirm":true
+                }),
+            )
+        };
+        assert!(
+            writer_client
+                .call_tool(discard(&json!(copy.discard_token)))
+                .await
+                .failed()
+        );
+        let result = writer_client
+            .call_tool(discard(&read["discard_token"]))
+            .await
+            .unwrap();
+        assert_eq!(
+            result.structured_content.unwrap()["has_installed_release"],
+            true
+        );
+        assert_eq!(
+            packages::get_draft(&pool, receiver, &release.package)
+                .await
+                .unwrap()
+                .discard_token,
+            copy.discard_token
+        );
+        assert_eq!(
+            packages::export(&pool, receiver, &release.package, &release.version)
+                .await
+                .unwrap(),
+            artifact
+        );
     }
     admin_client.cancel().await.unwrap();
     let empty = reader_client
@@ -1512,7 +1599,8 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     let draft = writer_client.call_tool(tool("manage_package_draft", json!({
         "operation":{"action":"save", "package":"smoke/orders", "expected_revision":0, "manifest":{"title":"Orders"}}
     }))).await.unwrap();
-    assert_eq!(draft.structured_content.unwrap()["package"], "smoke/orders");
+    let draft = draft.structured_content.unwrap();
+    assert_eq!(draft["package"], "smoke/orders");
     let drafts = writer_client
         .call_tool(tool("list_library_drafts", json!({"search":"ORDERS"})))
         .await
@@ -1520,6 +1608,46 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     let row = &drafts.structured_content.unwrap()["drafts"][0];
     assert_eq!(row["package_name"], "smoke/orders");
     assert_eq!(row["has_installed_release"], false);
+    let read = writer_client
+        .call_tool(tool(
+            "manage_package_draft",
+            json!({
+                "operation":{"action":"read", "package":"smoke/orders"}
+            }),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(read["discard_token"], draft["discard_token"]);
+    let discard = |token: &Value, confirm: bool| {
+        tool(
+            "discard_package_draft",
+            json!({
+                "package":"smoke/orders", "discard_token":token, "confirm":confirm
+            }),
+        )
+    };
+    let token = &read["discard_token"];
+    assert!(reader_client.call_tool(discard(token, true)).await.failed());
+    assert!(
+        writer_client
+            .call_tool(discard(token, false))
+            .await
+            .failed()
+    );
+    assert!(
+        writer_client
+            .call_tool(discard(&json!("invalid"), true))
+            .await
+            .failed()
+    );
+    let discarded = writer_client.call_tool(discard(token, true)).await.unwrap();
+    assert_eq!(
+        discarded.structured_content.unwrap()["has_installed_release"],
+        false
+    );
+    assert!(writer_client.call_tool(discard(token, true)).await.failed());
     let denied = reader_client
         .call_tool(tool("list_library_drafts", json!({})))
         .await

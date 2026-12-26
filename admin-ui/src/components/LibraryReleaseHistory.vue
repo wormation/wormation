@@ -20,7 +20,7 @@ const props = defineProps<{ packageName: string; canEdit: boolean; hasDraft?: bo
 const emit = defineEmits<{ changed: [packageName: string] }>()
 const router = useRouter()
 const route = useRoute()
-const openDraft = usePackageDraftNavigation()
+const openDraft = usePackageDraftNavigation(name => emit('changed', name))
 const hideUnused = computed(() => route.query.hideUnused === '1')
 const hidden = ref(0)
 function toggleUnused() {
@@ -110,7 +110,9 @@ function deleteRelease(release: PackageReleaseKey) {
 
 function actions(release: PackageReleaseKey, deprecated: boolean) {
   const disabled = busy.value || pending.value
-  const open = (mode: 'edit' | 'create') => act(release, () => openDraft(release, !!props.hasDraft, mode))
+  const open = (mode: 'edit' | 'create') => act(release, () => openDraft(mode === 'edit'
+    ? { mode, release, hasDraft: !!props.hasDraft }
+    : { mode, release, deprecated }))
   return [
     ...(!deprecated ? [{ label: editDeployedVersionLabel, icon: FilePenLine, run: () => open('edit'), disabled }] : []),
     { label: 'Export release', icon: Download, run: () => exportRelease(release), disabled },
