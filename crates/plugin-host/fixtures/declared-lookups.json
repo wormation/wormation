@@ -2,6 +2,9 @@
   "fields": [
     {"name":"scope","type":"string","label":"Scope"},
     {"name":"group","type":"select","label":"Group","options":[{"value":"all","label":"All"}]},
+    {"name":"project","type":"string","label":"Project"},
+    {"name":"pull","type":"string","label":"Pull request"},
+    {"name":"review","type":"string","label":"Review"},
     {"name":"id","type":"string","label":"Entry"}
   ],
   "valid": [
@@ -9,9 +12,13 @@
     {"target":"id","connection":"paas","scope":"scope","inherit":"store_code","when":{"group":["all"]},"path":"/rest/{scope}/V1/products","items":"/items","label":["/name"],"value":"/sku","page":{"param":"searchCriteria[currentPage]","size":"searchCriteria[pageSize]"}},
     {"target":"id","connection":"saas","scope":"scope","when":{"group":["all"]},"path":"/V1/products","items":"/items","label":["/name"],"value":"/sku","query":{"filter[0][field]":{"value":"sku"}}},
     {"path":"/groups","items":"","within":{"match":"/key","field":"group","items":"/rows"},"label":["/name"],"value":"/id"},
-    {"path":"/feed","items":"/data","page":{"cursor":"after","next":"/next"},"label":[""],"value":""}
+    {"path":"/feed","items":"/data","page":{"cursor":"after","next":"/next"},"label":[""],"value":""},
+    {"path":"/repos/{scope}/{project}/pulls/{pull}/reviews/{review}/comments","items":"","label":["/path"],"value":"/id"},
+    {"path":"/{scope}/{project}/{pull}/{scope}","items":"","query":{"review":{"field":"review","optional":true}},"label":["/title"],"value":"/id"}
   ],
   "invalidOverrides": [
+    {"path":"/repos/{scope}/{project}/pulls/{pull}/reviews/{review}/comments"},
+    {"path":"/{scope}/{project}/{pull}/{review}/{group}","query":{}},
     {"search":"a[]"}, {"search":"a[x"}, {"search":"a[x]x"}, {"search":"a[x]&b"}, {"search":"a%5Bx%5D"},
     {"search":"a[0][1][2][3][4][5][6][7][8]"}, {"search":"page[x]"}, {"page":{"param":"a[b]","size":"a[b][c]"}},
     {"target":"id"}, {"connection":"paas"}, {"scope":"scope"}, {"inherit":"secret"},

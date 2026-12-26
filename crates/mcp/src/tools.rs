@@ -973,7 +973,7 @@ struct LookupPluginChoices {
     kind: String,
     field: String,
     credential_id: String,
-    /// Up to three literal parent values keyed by the field names in lookupParents.
+    /// Up to four literal parent values keyed by the field names in lookupParents.
     parents: Option<std::collections::BTreeMap<String, String>>,
     search: Option<String>,
     continuation: Option<String>,

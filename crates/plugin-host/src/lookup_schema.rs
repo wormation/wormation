@@ -190,7 +190,7 @@ pub(crate) fn parents(d: &Value) -> Option<BTreeMap<String, bool>> {
         }
         result.insert(within["field"].as_str()?.to_owned(), false);
     }
-    (result.len() <= 3 && result.keys().all(|k| key(k))).then_some(result)
+    (result.len() <= 4 && result.keys().all(|k| key(k))).then_some(result)
 }
 
 pub(crate) fn validate(schema: &Value) -> Result<(), String> {

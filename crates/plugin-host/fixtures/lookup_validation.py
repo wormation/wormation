@@ -1,10 +1,11 @@
 """Exercise the same rejected forms through the packer and upload API.
 
-Run after choices.py --build and mock_worker.py. The fixture guest returns
+Run after building the server and mock_worker.py. The fixture guest returns
 the form verbatim so these cases reach the host without an SDK pre-check.
 """
 import base64
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -28,10 +29,10 @@ def invalid_forms(cases):
     yield dict(fields=fields, lookups={"id": dict(route, value="/" + "é" * 128)})
     extra = [dict(name=f"f{i}", type="string", label="Item") for i in range(17)]
     yield dict(fields=extra, lookups={f["name"]: cases["valid"][2] for f in extra})
-    yield dict(fields=extra, lookups={"f4": dict(cases["valid"][2], path="/{f0}/{f1}/{f2}/{f3}")})
+    yield dict(fields=extra, lookups={"f5": dict(route, path="/{f0}/{f1}/{f2}/{f3}/{f4}", query={})})
 
 
-def check(work, call):
+def check(work, call, calls):
     fixtures = Path(__file__).parent
     cases = json.loads((fixtures / "declared-lookups.json").read_text())
     guest = (fixtures / "choices/guest.rs").read_text()
@@ -92,7 +93,68 @@ wormation-plugin-sdk = {{ path = "{sdk}", features = ["guest-v3", "forms"] }}
     assert not call("PluginService/ListPlugins").get("plugins")
     print(f"Rejected {count} invalid forms in both plugin pack and upload")
 
+    fields = [*cases["fields"], dict(name="optional", type="string", label="Optional"),
+              dict(name="legacy", type="string", label="Legacy")]
+    route = cases["valid"][-2]
+    legacy = dict(route, path="/repos/{scope}/{project}/pulls/{pull}/reviews")
+    optional = dict(legacy, query={"review": {"field": "review", "optional": True}})
+    wasm.write_bytes(component(dict(fields=fields, lookups=dict(id=route, optional=optional, legacy=legacy))))
+    manifest.write_text(manifest.read_text().replace('"choices:id"', '"choices:id", "choices:optional", "choices:legacy"'))
+    if old := os.environ.get("WORMATION_PREVIOUS_SERVER"):
+        previous = subprocess.run([old, *pack[1:]], capture_output=True, text=True)
+        assert previous.returncode and "lookups" in previous.stderr, previous.stderr
+        print("Previous packer rejected the fourth parent")
+    subprocess.run(pack, check=True)
+    plugin = api.install(call, bundle)
+    kind = plugin["kinds"][1]
+    def activate(enabled):
+        grants = [dict(o, approved=True) for o in plugin["operations"] if enabled]
+        call("PluginService/SetPluginActivation", package=plugin["package"], version=plugin["version"],
+             installation=plugin["installation"], enabled=True, hosts=plugin["requestedHosts"],
+             operations=grants, allowCredential=True)
+    activate(True)
+    descriptor = next(d for d in call("FlowService/ListNodeTypes")["types"] if d["type"] == kind)
+    field = next(f for f in json.loads(descriptor["configSchemaJson"])["fields"] if f["name"] == "id")
+    assert {p["name"] for p in field["lookupParents"]} == {"scope", "project", "pull", "review"}
+    credential = call("CredentialService/CreateCredential", name="Projects", type="httpBearer",
+                      fields=dict(origin="https://projects.example", token="fixture"))["credential"]["id"]
+    flow = call("FlowService/CreateFlow", name="Nested choices")["flow"]
+    base = dict(kind=kind, flowId=flow["id"], credentialId=credential)
+    parents = dict(scope="team", project="tools", pull="3")
+    full = dict(parents, review="42")
+    def lookup(field, values):
+        return call("PluginService/LookupPluginChoices", **base, field=field, parents=values)
+    def denied(field, values, message=""):
+        before = len(calls)
+        try:
+            lookup(field, values)
+        except RuntimeError as err:
+            assert message in str(err) and len(calls) == before, err
+        else:
+            raise AssertionError("lookup was not blocked")
+    capability = "host:plugin-four-parent-choices-v1"
+    epoch = "SET wormation.behavior_epoch='1'; SET wormation.plugin_protocol='0.3.0'; "
+    call.sql(epoch + f"UPDATE worker_registrations SET node_capabilities=array_remove(node_capabilities,'{capability}')")
+    denied("id", full, "Upgrade")
+    denied("optional", parents, "Upgrade")
+    assert lookup("legacy", parents)["choices"][0]["value"] == "42"
+    call.sql(epoch + f"UPDATE worker_registrations SET node_capabilities=array_append(node_capabilities,'{capability}')")
+    for bad in (parents, dict(full, group="all"), dict(full, review="{{ $json.id }}"),
+                dict(full, review="x"*513), dict(parents, other="42")):
+        denied("id", bad)
+    assert lookup("optional", parents)["choices"][0]["value"] == "42"
+    assert lookup("id", full)["choices"] == [dict(label="src/guide.md", value="73")]
+    assert calls == ["/repos/team/tools/pulls/3/reviews"]*2 + ["/repos/team/tools/pulls/3/reviews/42/comments"], calls
+    activate(False)
+    denied("id", full)
+    print("Four-parent discovery, mixed fleet, omitted optional value, exact GET and revocation passed")
+
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as tmp, api.tenant(None) as client:
-        check(Path(tmp), client)
+    calls = []
+    def respond(method, path, headers, raw):
+        assert method == "GET" and not raw and headers["x-fixture-origin"] == "https://projects.example"
+        calls.append(path)
+        return 200, [dict(path="src/guide.md", id=73 if path.endswith("/comments") else 42)]
+    with tempfile.TemporaryDirectory() as tmp, api.tenant(respond) as client:
+        check(Path(tmp), client, calls)

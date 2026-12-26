@@ -8,6 +8,7 @@ pub const PLUGIN_CREDENTIALS: &str = "host:plugin-credentials-v1";
 pub const PLUGIN_REUSE: &str = "host:plugin-credential-reuse-v1";
 pub const PLUGIN_CHOICES: &str = "host:plugin-declared-choices-v1";
 pub const SCOPED_CHOICES: &str = "host:plugin-scoped-choices-v1";
+pub const FOUR_PARENT_CHOICES: &str = "host:plugin-four-parent-choices-v1";
 pub const PROTECTED_HTTP: &str = "host:protected-http-v1";
 pub const PROTECTED_FORGEJO: &str = "host:protected-forgejo-v2";
 pub const FORGEJO_SIGNING: &str = "host:forgejo-signing-v1";

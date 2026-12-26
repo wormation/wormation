@@ -41,6 +41,7 @@ pub async fn report(
     capabilities.push(workers::PLUGIN_REUSE.into());
     capabilities.push(workers::PLUGIN_CHOICES.into());
     capabilities.push(workers::SCOPED_CHOICES.into());
+    capabilities.push(workers::FOUR_PARENT_CHOICES.into());
     capabilities.push(workers::PROTECTED_HTTP.into());
     capabilities.push(workers::PROTECTED_FORGEJO.into());
     capabilities.push(workers::FORGEJO_SIGNING.into());

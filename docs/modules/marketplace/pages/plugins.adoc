@@ -267,7 +267,11 @@ lookups. Manual entry and expressions remain available.
   secret URLs and protected credentials are excluded. The worker appends
   `path` below the connection's service URL and checks approved hosts and the
   tenant network allowlist. It never follows redirects.
-* Use up to three earlier string or select fields. A whole path segment
+* Use up to four earlier string or select fields. Count each distinct field
+  once across path, query, selection, scope and projection, including optional
+  inputs. A fourth parent requires Wormation 0.68 or later for packing,
+  verification, installation and all live workers. On a mixed fleet, enter
+  the value manually until the upgrade is complete. A whole path segment
   such as `\{collection}` inserts a literal value. A query `field` can be
   optional. Omit empty optional inputs. Remove expressions from parents
   before looking up a value. Use at most eight distinct query names,

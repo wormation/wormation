@@ -26,7 +26,12 @@ pub enum Admission {
     Upgrade,
 }
 
-pub async fn begin(pool: &PgPool, caller: Caller, selection: Selection<'_>) -> Result<Admission> {
+pub async fn begin(
+    pool: &PgPool,
+    caller: Caller,
+    selection: Selection<'_>,
+    parent_count: fn(&Value) -> Option<usize>,
+) -> Result<Admission> {
     let mut tx = pool.begin().await?;
     // Serialize only this requester's admissions, including independent tokens.
     let membership = sqlx::query_scalar::<_, Uuid>(
@@ -111,6 +116,11 @@ pub async fn begin(pool: &PgPool, caller: Caller, selection: Selection<'_>) -> R
     .await?
     .flatten()
     {
+        // Use the host validator on the authorized declaration. Counting request
+        // values would miss optional parents omitted by the caller.
+        let Some(count) = parent_count(&route) else {
+            return Ok(Admission::Denied);
+        };
         let nested = |v: &Value| v.as_str().is_some_and(|s| s.contains('['));
         let scoped = route.get("target").is_some()
             || nested(&route["search"])
@@ -121,6 +131,8 @@ pub async fn begin(pool: &PgPool, caller: Caller, selection: Selection<'_>) -> R
                 .as_object()
                 .is_some_and(|q| q.keys().any(|k| k.contains('[')));
         if !crate::workers::supports(&mut *tx, crate::workers::PLUGIN_CHOICES).await?
+            || (count > 3
+                && !crate::workers::supports(&mut *tx, crate::workers::FOUR_PARENT_CHOICES).await?)
             || (scoped
                 && !crate::workers::supports(&mut *tx, crate::workers::SCOPED_CHOICES).await?)
         {

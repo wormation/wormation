@@ -348,7 +348,7 @@ mod tests {
         let mut schema = form(valid);
         describe(&mut schema);
         assert_eq!(
-            schema["fields"][2]["lookupParents"],
+            schema["fields"][5]["lookupParents"],
             json!([
                 {"name":"group","label":"Group","optional":true},
                 {"name":"scope","label":"Scope","optional":false}
@@ -366,7 +366,7 @@ mod tests {
             assert!(requirements(&bad, &mut policy).is_err());
         }
         let mut schema = form(valid);
-        schema["fields"][2]["lookup"] = json!("projects");
+        schema["fields"][5]["lookup"] = json!("projects");
         assert!(requirements(&schema, &mut policy).is_err());
         let mut schema = form(valid);
         schema["protectedHttp"] = json!({});
@@ -375,7 +375,7 @@ mod tests {
         schema["lookups"]["id"]["detail"] = json!(format!("/{}", "é".repeat(128)));
         assert!(requirements(&schema, &mut policy).is_err());
         let mut schema = form(valid);
-        schema["lookups"]["id"]["path"] = json!("/a/{scope}/{group}/{b}/{c}");
+        schema["lookups"]["id"]["path"] = json!("/a/{scope}/{group}/{b}/{c}/{d}");
         assert!(parents(&schema["lookups"]["id"]).is_none());
     }
 
@@ -394,7 +394,7 @@ mod tests {
         assert!(requirements(&conflict, &mut grants).is_err());
         describe(&mut schema);
         assert_eq!(
-            schema["fields"][2]["lookupVariants"]
+            schema["fields"][5]["lookupVariants"]
                 .as_array()
                 .unwrap()
                 .len(),

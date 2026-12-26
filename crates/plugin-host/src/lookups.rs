@@ -252,7 +252,7 @@ pub async fn lookup(pool: &PgPool, caller: jobs::Caller, request: Request) -> Re
         || request.kind.len() > 512
         || request.search.len() > 256
         || request.search.chars().any(char::is_control)
-        || request.parents.len() > 3
+        || request.parents.len() > 4
         || request
             .parents
             .iter()
@@ -269,9 +269,11 @@ pub async fn lookup(pool: &PgPool, caller: jobs::Caller, request: Request) -> Re
         search: &request.search,
         continuation: request.continuation,
     };
-    let id = match jobs::begin(pool, caller, selection)
-        .await
-        .map_err(|_| UNAVAILABLE)?
+    let id = match jobs::begin(pool, caller, selection, |route| {
+        crate::lookup_schema::parents(route).map(|p| p.len())
+    })
+    .await
+    .map_err(|_| UNAVAILABLE)?
     {
         jobs::Admission::Queued(id) => id,
         jobs::Admission::Denied => return Err(DENIED.into()),
