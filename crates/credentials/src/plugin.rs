@@ -118,13 +118,18 @@ pub enum Auth {
         username: String,
         password: String,
     },
-    /// The worker exchanges the client credentials at the publisher's fixed
-    /// token URL and applies the access token as a Bearer token.
+    /// The worker exchanges the client credentials and applies the access
+    /// token as a Bearer token. The token endpoint is either the publisher's
+    /// fixed `token_url` or `token_path` below each credential's Service URL.
+    /// The serialized form is part of the type ID; keep absent keys absent.
     #[serde(rename = "oauth2_client_credentials")]
     OAuth2ClientCredentials {
         client_id: String,
         client_secret: String,
-        token_url: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token_url: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token_path: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scope: Option<String>,
     },
@@ -163,22 +168,35 @@ impl Auth {
         }
     }
 
-    /// The token endpoint host of an OAuth strategy, for any scheme, so a
-    /// stored URL can never bypass the host approval. Validation requires
-    /// HTTPS without a port or user information.
-    pub fn token_host(&self) -> Option<&str> {
+    /// The publisher's fixed token endpoint of an OAuth strategy.
+    fn token_url(&self) -> Option<&str> {
         match self {
-            Auth::OAuth2AuthorizationCode { token_url, .. }
-            | Auth::OAuth2ClientCredentials { token_url, .. } => Some(
-                token_url
-                    .split_once("://")
-                    .map_or(token_url.as_str(), |(_, rest)| rest)
-                    .split(['/', '?', '#', ':', '@'])
-                    .next()
-                    .unwrap_or_default(),
-            ),
+            Auth::OAuth2AuthorizationCode { token_url, .. } => Some(token_url),
+            Auth::OAuth2ClientCredentials { token_url, .. } => token_url.as_deref(),
             _ => None,
         }
+    }
+
+    /// The token endpoint below the Service URL of each credential.
+    pub fn token_path(&self) -> Option<&str> {
+        match self {
+            Auth::OAuth2ClientCredentials { token_path, .. } => token_path.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// The fixed token endpoint host of an OAuth strategy, for any scheme, so
+    /// a stored URL can never bypass the host approval. Validation requires
+    /// HTTPS without a port or user information. A token path has no host of
+    /// its own: the credential's destination must be approved instead.
+    pub fn token_host(&self) -> Option<&str> {
+        self.token_url().map(|url| {
+            url.split_once("://")
+                .map_or(url, |(_, rest)| rest)
+                .split(['/', '?', '#', ':', '@'])
+                .next()
+                .unwrap_or_default()
+        })
     }
 }
 
@@ -427,7 +445,10 @@ impl Definition {
 
     /// Whether the worker must obtain an access token before use.
     pub fn oauth(&self) -> bool {
-        self.auth.token_host().is_some()
+        matches!(
+            self.auth,
+            Auth::OAuth2AuthorizationCode { .. } | Auth::OAuth2ClientCredentials { .. }
+        )
     }
 
     pub fn requires_consent(&self) -> bool {
@@ -461,25 +482,34 @@ impl Definition {
 
     /// The generic OAuth 2 client credentials form of a stored plugin
     /// credential, for the worker's token exchange. Never passed to guests.
-    pub fn token_request(&self, source: &Resolved) -> Option<Resolved> {
-        let (client_id, client_secret, token_url, scope) = match &self.auth {
+    /// `destinations` is the current grant. A token path is resolved only for
+    /// a credential whose own destination that grant still approves.
+    pub fn token_request(&self, source: &Resolved, destinations: Destinations) -> Option<Resolved> {
+        let (client_id, client_secret, scope) = match &self.auth {
             Auth::OAuth2ClientCredentials {
                 client_id,
                 client_secret,
-                token_url,
                 scope,
-            } => (client_id, client_secret, token_url, scope.as_ref()),
+                ..
+            } => (client_id, client_secret, scope.as_ref()),
             Auth::OAuth2AuthorizationCode {
                 client_id,
                 client_secret,
-                token_url,
                 scope,
                 ..
-            } => (client_id, client_secret, token_url, Some(scope)),
+            } => (client_id, client_secret, Some(scope)),
             _ => return None,
         };
+        let token_url = match self.auth.token_path() {
+            Some(path) => {
+                let origin = self.destination(source, destinations).ok()?;
+                let base = self.service_path(source).ok()?;
+                format!("{origin}{base}{path}")
+            }
+            None => self.auth.token_url()?.to_owned(),
+        };
         let mut public = PublicMeta::from([
-            ("tokenUrl".into(), token_url.clone()),
+            ("tokenUrl".into(), token_url),
             ("clientId".into(), source.public.get(client_id)?.clone()),
         ]);
         if let Some(scope) = scope {
@@ -698,9 +728,31 @@ impl Definition {
                 );
             }
         }
-        if let Auth::OAuth2ClientCredentials { token_url, .. }
-        | Auth::OAuth2AuthorizationCode { token_url, .. } = &self.auth
+        if let Auth::OAuth2ClientCredentials {
+            token_url,
+            token_path,
+            scope,
+            ..
+        } = &self.auth
         {
+            if token_url.is_some() == token_path.is_some() {
+                return Err("OAuth client credentials need either token_url or token_path");
+            }
+            if let Some(path) = token_path
+                && (self.origin.is_some() || !valid_path(path))
+            {
+                return Err(
+                    "token_path needs a type without origin and a plain path such as /oauth/token",
+                );
+            }
+            if scope
+                .as_ref()
+                .is_some_and(|s| s.len() > MAX_PUBLIC_VALUE || s.contains(char::is_control))
+            {
+                return Err("invalid OAuth scope");
+            }
+        }
+        if let Some(token_url) = self.auth.token_url() {
             let url = url::Url::parse(token_url).map_err(|_| "invalid OAuth token URL")?;
             let host = self.auth.token_host().unwrap_or_default();
             if url.scheme() != "https"
@@ -712,13 +764,6 @@ impl Definition {
                 || !hosts.contains(host)
             {
                 return Err("the OAuth token URL must be HTTPS on a requested host");
-            }
-            if let Auth::OAuth2ClientCredentials { scope, .. } = &self.auth
-                && scope
-                    .as_ref()
-                    .is_some_and(|s| s.len() > MAX_PUBLIC_VALUE || s.contains(char::is_control))
-            {
-                return Err("invalid OAuth scope");
             }
         }
         if let Some(url) = &self.service_url
@@ -1549,7 +1594,7 @@ fn connection_fields_and_oauth_client_credentials() {
         public,
         secrets,
     };
-    let token = d.token_request(&resolved).unwrap();
+    let token = d.token_request(&resolved, open).unwrap();
     assert_eq!(token.kind, crate::oauth::CLIENT_CREDENTIALS);
     assert_eq!(
         token.public.get("tokenUrl").map(String::as_str),
@@ -1685,4 +1730,117 @@ fn service_urls_may_carry_a_base_path_when_allowed() {
         d.projection(&resolved, "https://na1-sandbox.api.commerce.adobe.com")["url"],
         endpoint
     );
+}
+
+#[test]
+fn token_paths_follow_the_service_url() {
+    let definition = |auth: serde_json::Value| -> Result<Definition, serde_json::Error> {
+        serde_json::from_value(serde_json::json!({
+            "id":"integration","label":"Shop","auth":auth,
+            "service_url":{"label":"API base URL","path":true},
+            "fields":[{"name":"client_id","label":"Client ID","secret":false},
+                      {"name":"client_secret","label":"Client secret","secret":true}]
+        }))
+    };
+    let auth = |extra: serde_json::Value| {
+        let mut auth = serde_json::json!({"kind":"oauth2_client_credentials",
+            "client_id":"client_id","client_secret":"client_secret"});
+        auth.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        auth
+    };
+    let hosts = BTreeSet::from(["auth.example".to_owned()]);
+    let d = definition(auth(serde_json::json!({"token_path":"/oauth/token"}))).unwrap();
+    d.validate(&BTreeSet::new(), true).unwrap();
+    assert!(d.oauth() && !d.requires_consent());
+    assert_eq!(d.auth.token_host(), None, "no second host to approve");
+
+    for bad in [
+        serde_json::json!({}),
+        serde_json::json!({"token_path":"/oauth/token","token_url":"https://auth.example/token"}),
+        serde_json::json!({"token_path":""}),
+        serde_json::json!({"token_path":"/"}),
+        serde_json::json!({"token_path":"oauth/token"}),
+        serde_json::json!({"token_path":"//evil.example/token"}),
+        serde_json::json!({"token_path":"/oauth/../token"}),
+        serde_json::json!({"token_path":"/oauth/token/"}),
+        serde_json::json!({"token_path":"/oauth%2ftoken"}),
+        serde_json::json!({"token_path":"/oauth/token?x=1"}),
+        serde_json::json!({"token_path":"/oauth/token#x"}),
+        serde_json::json!({"token_path":"/@evil.example"}),
+        serde_json::json!({"token_path":format!("/{}", "a".repeat(256))}),
+    ] {
+        let d = definition(auth(bad.clone())).unwrap();
+        assert!(d.validate(&hosts, true).is_err(), "{bad}");
+    }
+    let mut fixed = d.clone();
+    fixed.origin = Some("https://auth.example".into());
+    fixed.service_url = None;
+    assert!(fixed.validate(&hosts, true).is_err(), "fixed origin");
+    assert!(
+        definition(serde_json::json!({"kind":"oauth2_authorization_code",
+            "client_id":"client_id","client_secret":"client_secret","scope":"a",
+            "authorization_url":"https://auth.example/a","token_path":"/token","routes":[]}))
+        .is_err(),
+        "consent keeps fixed endpoints"
+    );
+
+    // Type IDs and link fingerprints hash this form.
+    let url = definition(auth(
+        serde_json::json!({"token_url":"https://auth.example/token","scope":"read"}),
+    ))
+    .unwrap();
+    assert_eq!(
+        serde_json::to_string(&url.auth).unwrap(),
+        r#"{"kind":"oauth2_client_credentials","client_id":"client_id","client_secret":"client_secret","token_url":"https://auth.example/token","scope":"read"}"#
+    );
+
+    let open = Destinations {
+        hosts: &[],
+        from_credentials: true,
+    };
+    let account = |url: &str| {
+        let input = PublicMeta::from([
+            ("origin".into(), url.into()),
+            ("client_id".into(), "abc".into()),
+            ("client_secret".into(), "s3cret".into()),
+        ]);
+        let (public, secrets) = d.split(input, true, &ExternalFields::new(), open).unwrap();
+        Resolved {
+            kind: "plugin:x".into(),
+            public,
+            secrets,
+        }
+    };
+    for (url, token) in [
+        ("https://one.example", "https://one.example/oauth/token"),
+        (
+            "https://two.example/sub/api/",
+            "https://two.example/sub/api/oauth/token",
+        ),
+    ] {
+        let request = d.token_request(&account(url), open).unwrap();
+        assert_eq!(request.kind, crate::oauth::CLIENT_CREDENTIALS);
+        assert_eq!(
+            request.public.get("tokenUrl").map(String::as_str),
+            Some(token)
+        );
+        assert_eq!(request.secrets.get("clientSecret"), Some("s3cret"));
+    }
+    let source = account("https://one.example/api");
+    let approved = ["one.example".to_owned()];
+    assert!(
+        d.token_request(&source, Destinations::hosts(&approved))
+            .is_some()
+    );
+    let other = ["two.example".to_owned()];
+    assert!(
+        d.token_request(&source, Destinations::hosts(&other))
+            .is_none(),
+        "destination no longer approved"
+    );
+    let mut broken = account("https://one.example/api");
+    broken.public.insert("service_path".into(), "/../x".into());
+    assert!(d.token_request(&broken, open).is_none());
 }

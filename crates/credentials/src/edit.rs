@@ -197,7 +197,8 @@ mod tests {
             Auth::OAuth2ClientCredentials {
                 client_id: "client".into(),
                 client_secret: "secret".into(),
-                token_url: "".into(),
+                token_url: None,
+                token_path: Some("/token".into()),
                 scope: None,
             },
             Auth::OAuth2AuthorizationCode {

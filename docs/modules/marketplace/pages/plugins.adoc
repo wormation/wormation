@@ -465,7 +465,8 @@ certificate chain for the destination.
   share the allowlist, including new installations and upgrades.
 
 Rules do not restrict existing public access or authorize additional hostnames.
-They do not apply to OAuth token requests, built-in nodes or development links.
+They also apply to sign-in requests below a connection's Service URL. They do
+not apply to OAuth token requests at a fixed address or to built-in nodes.
 Disable or delete a rule to withdraw private access for subsequent invocations,
 including queued runs. A running invocation may finish. Upgrades and reinstalls
 keep the same network access. Check for overlapping entries before revoking

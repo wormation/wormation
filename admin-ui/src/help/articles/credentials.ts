@@ -24,7 +24,7 @@ export default {
       steps: [
         'Set Allowed origin to the scheme, host and optional port, for example https://api.example.com. After changing it, check the URLs in HTTP Request nodes. They must match the new origin.',
         'In Test URL or path, enter https://api.example.com/me or /me. Choose a GET endpoint that requires authentication. Omit query strings and fragments. Only the path is saved.',
-        'Select Test connection. For OAuth 2 Authorization Code, authorize the account first.',
+        'Select Test connection. For OAuth 2 Authorization Code, authorize the account first. If a self-hosted service rejects the sign-in, check the client ID and secret. If it has no token endpoint, check the Service URL and its path.',
       ],
     },
     { title: 'Create a plugin credential', steps: ['Choose the service marked with its plugin package and version. Check the HTTPS destination before entering the requested fields. A public field such as a username is visible to users who can read the credential.', 'Choose Test connection if the plugin offers a test endpoint. Save the credential and select it on a matching node. To rotate a secret, edit the credential; blank secrets keep their current values.', 'If the type is unavailable, ask an administrator to enable that version and approve its host and credential type. Compatible versions can use the same account through Plugins → Manage capabilities → Reuse existing credentials. Rotation affects every linked version.'] },

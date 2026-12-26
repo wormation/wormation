@@ -129,13 +129,21 @@ fn requests(recipes: plugins::Recipes) -> Vec<pb::PluginCredentialRequest> {
                         routes.iter().map(|r|format!("{} {}",r.method,r.path)).collect::<Vec<_>>().join(", ")
                     ),
                     Auth::OAuth2ClientCredentials {
-                        token_url, scope, ..
-                    } => match scope {
-                        Some(scope) => {
-                            format!("OAuth 2 client credentials via {token_url} (scope {scope})")
+                        token_url,
+                        token_path,
+                        scope,
+                        ..
+                    } => {
+                        let endpoint = token_url.unwrap_or_else(|| {
+                            format!("<Service URL>{}", token_path.unwrap_or_default())
+                        });
+                        match scope {
+                            Some(scope) => {
+                                format!("OAuth 2 client credentials via {endpoint} (scope {scope})")
+                            }
+                            None => format!("OAuth 2 client credentials via {endpoint}"),
                         }
-                        None => format!("OAuth 2 client credentials via {token_url}"),
-                    },
+                    }
                 },
                 fields: d
                     .fields

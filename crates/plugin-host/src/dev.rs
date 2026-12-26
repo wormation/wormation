@@ -331,6 +331,15 @@ async fn candidate(
         m.protocol.is_none() || wormation_db::plugin_protocol_v3(pool).await?,
         "Plugin protocol 0.3.0 is not active. Open Workers → Update protocol, then link the project again."
     );
+    // Older workers cannot read a type with a token path.
+    ensure!(
+        m.credential_types
+            .iter()
+            .all(|d| d.auth.token_path().is_none())
+            || wormation_db::workers::supports(pool, wormation_db::workers::CONNECTION_TOKEN)
+                .await?,
+        "Start a worker and upgrade all live workers before linking a credential type that signs in at its Service URL."
+    );
     let policy = (m.protocol.is_some() || m.credential_provider)
         .then(|| crate::dev_policy::canonical(&m, &extra));
     Ok(Candidate {

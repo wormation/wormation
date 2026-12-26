@@ -37,6 +37,14 @@ impl Services {
     }
 }
 
+/// A plugin credential's token request. A token below the Service URL goes to
+/// a host chosen by the credential's author, so it follows the network rules
+/// of plugin requests instead of the worker's general setting.
+struct PluginRequest {
+    request: Resolved,
+    connection: bool,
+}
+
 pub struct Resolver<'a> {
     pub pool: &'a PgPool,
     pub tenant: Uuid,
@@ -74,6 +82,125 @@ impl CredentialResolver for Resolver<'_> {
 }
 
 impl Resolver<'_> {
+    /// Builds the token request of a plugin credential. For a token path, the
+    /// Service URL must be approved by a version that may use this credential.
+    /// Linked versions can know the type under another recipe ID.
+    async fn plugin_request(
+        &self,
+        definition: &wormation_credentials::plugin::Definition,
+        credential: &Resolved,
+        saved: Option<Uuid>,
+        testing: bool,
+    ) -> Result<PluginRequest, ResolveError> {
+        let connection = definition.auth.token_path().is_some();
+        if !connection {
+            let none = wormation_credentials::plugin::Destinations::hosts(&[]);
+            let request = definition
+                .token_request(credential, none)
+                .ok_or(oauth::Error::Incomplete)?;
+            return Ok(PluginRequest {
+                request,
+                connection,
+            });
+        }
+        let mut recipes = match saved {
+            Some(id) => wormation_db::plugin_links::active(self.pool, self.tenant, &[id])
+                .await
+                .map_err(|_| ResolveError::Load)?
+                .remove(&id)
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        if testing && !recipes.contains(&credential.kind) {
+            recipes.push(credential.kind.clone());
+        }
+        for recipe in recipes {
+            let grant = wormation_db::plugins::granted_recipe(self.pool, self.tenant, &recipe)
+                .await
+                .map_err(|_| ResolveError::Load)?;
+            if let Some(request) =
+                grant.and_then(|grant| definition.token_request(credential, grant.destinations()))
+            {
+                return Ok(PluginRequest {
+                    request,
+                    connection,
+                });
+            }
+        }
+        Err(ResolveError::PluginNotGranted)
+    }
+
+    async fn exchange(
+        &self,
+        credential: &Resolved,
+        plugin: Option<&PluginRequest>,
+        grant: oauth::Grant<'_>,
+    ) -> Result<SecretFields, ResolveError> {
+        let Some(plugin) = plugin.filter(|plugin| plugin.connection) else {
+            let request = plugin.map_or(credential, |plugin| &plugin.request);
+            return Ok(self.services.exchange(request, grant).await?);
+        };
+        let url = plugin
+            .request
+            .public
+            .get("tokenUrl")
+            .and_then(|url| reqwest::Url::parse(url).ok())
+            .ok_or(oauth::Error::Incomplete)?;
+        let client = self
+            .plugin_client(&credential.kind, &url)
+            .await?
+            .map_err(oauth::Error::Blocked)?;
+        oauth::exchange(&client, &plugin.request, grant)
+            .await
+            .map_err(|error| {
+                match error {
+                    oauth::Error::Rejected(status @ (400 | 401)) => oauth::Error::Client(status),
+                    oauth::Error::Rejected(status @ (300..=399 | 404 | 405)) => {
+                        oauth::Error::Endpoint(status)
+                    }
+                    oauth::Error::Transport(error) if HttpOptions::is_blocked(&error) => {
+                        oauth::Error::Blocked(HttpOptions::plugin_error(error))
+                    }
+                    error => error,
+                }
+                .into()
+            })
+    }
+
+    /// The client for a request to a plugin credential's own destination:
+    /// public addresses and the tenant's allowlist, no redirects or proxies.
+    /// The inner error explains a blocked address.
+    pub async fn plugin_client(
+        &self,
+        kind: &str,
+        url: &reqwest::Url,
+    ) -> Result<Result<reqwest::Client, String>, ResolveError> {
+        // Protocol 0.2 links keep their original public-only tests. Reviewed
+        // 0.3 links follow the tenant network allowlist like their requests.
+        let ranges = if kind.starts_with("plugin:devlink.")
+            && !wormation_db::plugins_dev::reviewed_type(self.pool, self.tenant, kind)
+                .await
+                .map_err(|_| ResolveError::Load)?
+        {
+            Vec::new()
+        } else {
+            wormation_db::plugin_network::enabled(self.pool, self.tenant)
+                .await
+                .map_err(|_| ResolveError::Load)?
+        };
+        if !ranges.is_empty() {
+            return Ok(HttpOptions::plugin_client(url, &ranges));
+        }
+        let options = HttpOptions {
+            deny_private_networks: true,
+        };
+        Ok(if options.allows(url) {
+            Ok(options.authenticated_client())
+        } else {
+            Err(HttpOptions::plugin_blocked(Some(url)))
+        })
+    }
+
     pub async fn resolve_for_test(&self, id: Uuid) -> Result<Resolved, ResolveError> {
         self.resolve_saved(id, true).await
     }
@@ -84,9 +211,9 @@ impl Resolver<'_> {
             credential: id,
         };
         let (version, mut credential) = self.load(address).await?;
-        // A plugin type with an OAuth strategy exchanges
-        // at the token URL fixed in the credential's own (immutable) contract.
-        // Callers check the plugin grant, including the token host, first.
+        // A plugin type with an OAuth strategy exchanges at the token URL fixed
+        // in the credential's own (immutable) contract, or at the contract's
+        // token path below its Service URL. Check the grant first.
         let plugin_request = if credential.kind.starts_with("plugin:") {
             match credentials::plugin_definition(self.pool, address)
                 .await
@@ -111,10 +238,12 @@ impl Resolver<'_> {
                     if !granted {
                         return Err(ResolveError::PluginNotGranted);
                     }
+                    if oauth::token_is_valid_for(&credential.secrets, Duration::seconds(30)) {
+                        return Ok(credential);
+                    }
                     Some(
-                        definition
-                            .token_request(&credential)
-                            .ok_or(oauth::Error::Incomplete)?,
+                        self.plugin_request(&definition, &credential, Some(id), testing)
+                            .await?,
                     )
                 }
                 _ => return Ok(credential),
@@ -125,7 +254,12 @@ impl Resolver<'_> {
         if oauth::token_is_valid_for(&credential.secrets, Duration::seconds(30)) {
             return Ok(credential);
         }
-        let grant = match plugin_request.as_ref().unwrap_or(&credential).kind.as_str() {
+        let grant = match plugin_request
+            .as_ref()
+            .map_or(&credential, |plugin| &plugin.request)
+            .kind
+            .as_str()
+        {
             oauth::CLIENT_CREDENTIALS => oauth::Grant::ClientCredentials,
             oauth::AUTHORIZATION_CODE => match credential.secrets.get("refreshToken") {
                 Some(refresh) => oauth::Grant::Refresh(refresh),
@@ -140,7 +274,7 @@ impl Resolver<'_> {
         // A refresh token may be single-use. Serialize exchanges across workers
         // and let a waiter reload the winner rather than replay the old token.
         if let Some(request) = &plugin_request
-            && request.kind == oauth::AUTHORIZATION_CODE
+            && request.request.kind == oauth::AUTHORIZATION_CODE
         {
             let mut tx = self.pool.begin().await.map_err(|_| ResolveError::Load)?;
             let current: Option<bool> = sqlx::query_scalar(
@@ -161,7 +295,7 @@ impl Resolver<'_> {
                     Err(ResolveError::Changed)
                 };
             }
-            let tokens = self.services.exchange(request, grant).await?;
+            let tokens = self.services.exchange(&request.request, grant).await?;
             let public = key.public();
             let sealed = public
                 .seal_fields(address, &tokens)
@@ -177,8 +311,7 @@ impl Resolver<'_> {
             return Ok(credential);
         }
         let tokens = match self
-            .services
-            .exchange(plugin_request.as_ref().unwrap_or(&credential), grant)
+            .exchange(&credential, plugin_request.as_ref(), grant)
             .await
         {
             Ok(tokens) => tokens,
@@ -187,7 +320,7 @@ impl Resolver<'_> {
                 return if oauth::token_is_valid_for(&reread.secrets, Duration::zero()) {
                     Ok(reread)
                 } else {
-                    Err(error.into())
+                    Err(error)
                 };
             }
         };
@@ -431,9 +564,8 @@ impl Resolver<'_> {
                     return Err(oauth::Error::NotAuthorized.into());
                 }
                 Some(definition) if definition.oauth() => Some(
-                    definition
-                        .token_request(&credential)
-                        .ok_or(oauth::Error::Incomplete)?,
+                    self.plugin_request(&definition, &credential, None, true)
+                        .await?,
                 ),
                 _ => return Ok(credential),
             }
@@ -453,8 +585,7 @@ impl Resolver<'_> {
             _ => return Ok(credential),
         };
         let tokens = self
-            .services
-            .exchange(plugin_request.as_ref().unwrap_or(&credential), grant)
+            .exchange(&credential, plugin_request.as_ref(), grant)
             .await?;
         credential.secrets.extend(tokens);
         Ok(credential)

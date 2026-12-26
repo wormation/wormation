@@ -18,11 +18,22 @@ pub enum Error {
     #[error("authorize this credential before using it")]
     NotAuthorized,
     #[error("the OAuth provider request failed")]
-    Transport,
+    Transport(#[source] reqwest::Error),
     #[error("the OAuth token URL is blocked by worker network policy")]
     NetworkPolicy,
     #[error("the OAuth provider rejected the token request ({0})")]
     Rejected(u16),
+    /// Token requests below a connection's Service URL (plan 456).
+    #[error(
+        "the service rejected the sign-in ({0}); check the client ID and secret in the connection"
+    )]
+    Client(u16),
+    #[error(
+        "the service has no OAuth token endpoint below this Service URL ({0}); check the address in the connection"
+    )]
+    Endpoint(u16),
+    #[error("{0}")]
+    Blocked(String),
     #[error("the OAuth provider returned an invalid token response")]
     Response,
 }
@@ -126,12 +137,12 @@ pub async fn exchange(
     if auth_method == TokenAuthMethod::Basic {
         request = request.basic_auth(client_id, Some(client_secret));
     }
-    let mut response = request.send().await.map_err(|_| Error::Transport)?;
+    let mut response = request.send().await.map_err(Error::Transport)?;
     if !response.status().is_success() {
         return Err(Error::Rejected(response.status().as_u16()));
     }
     let mut clear = Zeroizing::new(Vec::new());
-    while let Some(chunk) = response.chunk().await.map_err(|_| Error::Transport)? {
+    while let Some(chunk) = response.chunk().await.map_err(Error::Transport)? {
         if clear.len() + chunk.len() > 64 * 1024 {
             return Err(Error::Response);
         }

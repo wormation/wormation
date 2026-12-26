@@ -193,7 +193,7 @@ async fn execute(
                 grant
                     .recipe
                     .definition
-                    .token_request(&credential)
+                    .token_request(&credential, grant.destinations())
                     .ok_or("incomplete plugin OAuth credential")?,
             )
         } else {
@@ -409,39 +409,16 @@ async fn run_connection_test(
             .test_path
             .as_deref()
             .ok_or("no plugin test endpoint")?;
-        let options = HttpOptions {
-            deny_private_networks: true,
-        };
-        // Protocol 0.2 links keep their original public-only tests. Reviewed
-        // 0.3 links follow the tenant network allowlist like their requests.
-        let ranges = if credential.kind.starts_with("plugin:devlink.")
-            && !wormation_db::plugins_dev::reviewed_type(
-                resolver.pool,
-                resolver.tenant,
-                &credential.kind,
-            )
-            .await
-            .map_err(|_| "could not check plugin network policy")?
-        {
-            Vec::new()
-        } else {
-            wormation_db::plugin_network::enabled(resolver.pool, resolver.tenant)
-                .await
-                .map_err(|_| "could not check plugin network policy")?
-        };
         let base = definition.service_path(credential)?;
         let url = reqwest::Url::parse(&format!("{origin}{base}{path}"))
             .map_err(|_| "invalid plugin test endpoint")?;
         if url.origin().ascii_serialization() != origin {
             return Err("invalid plugin test endpoint".into());
         }
-        let client = if !ranges.is_empty() {
-            HttpOptions::plugin_client(&url, &ranges)?
-        } else if options.allows(&url) {
-            options.authenticated_client()
-        } else {
-            return Err(HttpOptions::plugin_blocked(Some(&url)));
-        };
+        let client = resolver
+            .plugin_client(&credential.kind, &url)
+            .await
+            .map_err(|_| "could not check plugin network policy")??;
         let mut request = client
             .get(url)
             .build()
@@ -2201,5 +2178,233 @@ mod tests {
         ));
         assert_eq!(requests.load(Ordering::SeqCst), 5);
         server.abort();
+    }
+
+    /// Plan 456: the Service URL decides where the client secret goes, so the
+    /// request follows the plugin grant and network rules.
+    #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+    #[ignore = "needs Postgres (just test-db)"]
+    async fn connection_token_requests_follow_plugin_grants_and_network_rules(pool: PgPool) {
+        use wormation_app::plugin_credentials::{Review, apply};
+        use wormation_credentials::{ResolveError, oauth::Error};
+        use wormation_db::{plugins, workers};
+
+        // A connection attempt alone would be a policy failure.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let tenant = DEFAULT_TENANT_ID;
+        let id = "plugin:shop-integration".to_owned();
+        let recipe = serde_json::from_value(json!({
+            "definition":{"id":"integration","label":"Shop",
+                "service_url":{"label":"API base URL","path":true},
+                "fields":[{"name":"client_id","label":"Client ID","secret":false},
+                          {"name":"client_secret","label":"Client secret","secret":true}],
+                "auth":{"kind":"oauth2_client_credentials","client_id":"client_id",
+                        "client_secret":"client_secret","token_path":"/oauth/token"}},
+            "bindings":[{"type":"integration","kinds":["shop.api"]}]
+        }))
+        .unwrap();
+        let address_host = format!("127.0.0.1:{port}");
+        let named_host = format!("localhost:{port}");
+        plugins::upload(
+            &pool,
+            tenant,
+            plugins::Upload {
+                package: "shop",
+                version: "1.0.0",
+                digest: &[5; 32],
+                kinds: &["tenantpkg.shop.shop.api@1.0.0:fixture".into()],
+                hosts: &[],
+                tenant_hosts: true,
+                hosts_from_credentials: false,
+                credential: false,
+                component: b"fixture",
+                recipes: [(id.clone(), recipe)].into(),
+                icon: "",
+                icons: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+        let activate = async |hosts: &[String], types: &[String]| {
+            let review = Review {
+                installation: String::new(),
+                acknowledge_unsigned: true,
+                changes: vec![],
+            };
+            let activation = plugins::Activation {
+                package: "shop",
+                version: "1.0.0",
+                enabled: true,
+                hosts,
+                credential: false,
+                approved_types: types,
+            };
+            apply(
+                &pool,
+                tenant,
+                None,
+                review,
+                Some((activation, plugins::Operations::new())),
+            )
+            .await
+        };
+        let hosts = [address_host.clone(), named_host.clone()];
+        let types = [id.clone()];
+
+        // Every live worker must know the token path before approval.
+        assert!(activate(&hosts, &types).await.is_err(), "no worker");
+        let worker = async |capabilities: &[String]| {
+            let worker = Uuid::new_v4();
+            workers::heartbeat(&pool, worker, &worker.to_string(), "test", None, "", None)
+                .await
+                .unwrap();
+            workers::report_capabilities(&pool, worker, capabilities)
+                .await
+                .unwrap();
+            worker
+        };
+        worker(&[workers::CONNECTION_TOKEN.into()]).await;
+        let outdated = worker(&[workers::PLUGIN_REUSE.into()]).await;
+        let error = activate(&hosts, &types).await.err().unwrap().to_string();
+        assert!(error.contains("upgrade all live workers"), "{error}");
+        assert!(
+            !plugins::list(&pool, tenant).await.unwrap()[0].enabled,
+            "refused approval is rolled back"
+        );
+        activate(&hosts, &[])
+            .await
+            .expect("other approvals stay possible");
+        sqlx::query("UPDATE worker_registrations SET stopped=true WHERE instance_id=$1")
+            .bind(outdated)
+            .execute(&pool)
+            .await
+            .unwrap();
+        activate(&hosts, &types).await.unwrap();
+
+        let user = users::create(&pool, tenant, "path@example.invalid", "Path", "unused")
+            .await
+            .unwrap();
+        let key = OpenKey::generate();
+        let public = key.public();
+        // The general worker setting allows private networks here.
+        let services = Services::new(HttpOptions::default(), Default::default());
+        let resolver = Resolver {
+            pool: &pool,
+            tenant,
+            key: Some(&key),
+            services: &services,
+        };
+        let connect = async |name: &str, host: &str| {
+            let address = Address {
+                tenant,
+                credential: Uuid::new_v4(),
+            };
+            let secret = [("client_secret".into(), "plugin-secret".into())].into();
+            credentials::create(
+                &pool,
+                credentials::Create {
+                    address,
+                    owner: user.id,
+                    name,
+                    kind: &id,
+                    key_id: &public.id(),
+                    sealed_fields: &public
+                        .seal_fields(address, &SecretFields::from_strings(secret))
+                        .unwrap(),
+                    public_meta: &[
+                        ("origin".into(), format!("https://{host}")),
+                        ("service_path".into(), "/sub/api".into()),
+                        ("client_id".into(), "cid".into()),
+                    ]
+                    .into(),
+                    inbound_verifier: None,
+                },
+            )
+            .await
+            .unwrap();
+            address.credential
+        };
+        let direct = connect("Address", &address_host).await;
+        let named = connect("Name", &named_host).await;
+        // An allowlist for other private networks changes the client, not the result.
+        for allowlist in [false, true] {
+            if allowlist {
+                sqlx::query(
+                    "INSERT INTO tenant_network_allowlist(tenant_id,cidr,description,enabled) VALUES($1,'10.0.0.0/8','',true)",
+                )
+                .bind(tenant)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            for credential in [direct, named] {
+                for testing in [false, true] {
+                    let error = if testing {
+                        resolver.resolve_for_test(credential).await
+                    } else {
+                        resolver.resolve(credential).await
+                    }
+                    .err()
+                    .unwrap();
+                    assert!(
+                        matches!(error, ResolveError::OAuth(Error::Blocked(_))),
+                        "{error}"
+                    );
+                    assert!(!error.to_string().contains("plugin-secret"));
+                }
+            }
+        }
+
+        // Unsaved tests check the entered address too.
+        let draft = async |host: &str| {
+            resolver
+                .resolve_draft(
+                    None,
+                    id.clone(),
+                    [
+                        ("origin".into(), format!("https://{host}")),
+                        ("client_id".into(), "cid".into()),
+                    ]
+                    .into(),
+                    SecretFields::from_strings(
+                        [("client_secret".into(), "plugin-secret".into())].into(),
+                    ),
+                    Default::default(),
+                    Default::default(),
+                )
+                .await
+                .err()
+                .unwrap()
+        };
+        assert!(matches!(
+            draft(&address_host).await,
+            ResolveError::OAuth(Error::Blocked(_))
+        ));
+        assert!(matches!(
+            draft("other.example").await,
+            ResolveError::PluginNotGranted
+        ));
+
+        // Revoking one host or the type stops the request.
+        activate(&[named_host], &types).await.unwrap();
+        assert!(matches!(
+            resolver.resolve(direct).await,
+            Err(ResolveError::PluginNotGranted)
+        ));
+        activate(&hosts, &[]).await.unwrap();
+        for credential in [direct, named] {
+            assert!(matches!(
+                resolver.resolve(credential).await,
+                Err(ResolveError::PluginNotGranted)
+            ));
+        }
+        let quiet = std::time::Duration::from_millis(200);
+        assert!(
+            tokio::time::timeout(quiet, listener.accept())
+                .await
+                .is_err(),
+            "no connection reached the blocked address"
+        );
     }
 }

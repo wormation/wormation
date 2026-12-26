@@ -103,6 +103,19 @@ pub async fn apply(
     .ok_or(Error::Conflict(
         "plugin not installed or capability not requested",
     ))?;
+    // Older workers cannot read a type with a token path. Rolling back the
+    // transaction leaves the previous activation in place.
+    if version.approved_types.iter().any(|id| {
+        version
+            .credential_recipes
+            .get(id)
+            .is_some_and(|r| r.definition.auth.token_path().is_some())
+    }) && !workers::supports(&mut *tx, workers::CONNECTION_TOKEN).await?
+    {
+        return Err(Error::Conflict(
+            "start a worker and upgrade all live workers before approving a credential type that signs in at its Service URL",
+        ));
+    }
     if !review.changes.is_empty() && review.installation != version.installation.to_string() {
         return Err(Error::Conflict("installation changed; reload capabilities"));
     }

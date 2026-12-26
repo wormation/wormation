@@ -18,6 +18,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   Upgrade a draft to Approval v2 for frozen business context, custom decisions
   and typed reviewer inputs. V2 decisions require the signed-in inbox.
   [Drain and upgrade all replicas together](docker/migrations/approval-v2.md).
+- Plugins can sign in to self-hosted services that issue their own OAuth tokens.
+  Users enter the Service URL, client ID and secret once. Wormation requests and
+  renews the token below that address. Upgrade the server and all workers before
+  approving such a credential type. Remove these packages before rolling back.
 
 ## [0.69.0] - 2026-12-26
 

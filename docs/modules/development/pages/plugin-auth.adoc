@@ -100,8 +100,9 @@ by exactly one space. Changing the prefix requires a new credential type.
 uses a public `user` and secret `password`.
 * `auth = { kind = "oauth2_client_credentials", client_id = "client_id",
 client_secret = "client_secret", token_url = "https://auth.example.com/token",
-scope = "read" }` uses a public `client_id` and secret `client_secret`. See
-<<connection-credentials>>.
+scope = "read" }` uses a public `client_id` and secret `client_secret`. For a
+service that issues its own tokens, replace `token_url` with
+`token_path = "/oauth/token"`. See <<connection-credentials>>.
 
 For example, replace the `fields` and `auth` lines inside `[[credential_types]]`
 with the following pair for Basic authentication:
@@ -193,6 +194,39 @@ origin. The token URL must be HTTPS on a host listed in `hosts`; the administrat
 approves that host together with the type, and the worker contacts the token URL
 only while an enabled version may use the credential. Connection tests obtain a
 token and then probe `test_path`. Tokens never reach the guest.
+
+*Tokens from the service itself.* Self-hosted products often issue tokens at
+their own address. Declare `token_path` instead of `token_url`:
+
+[source,toml]
+----
+hosts_from_credentials = true
+
+[[credential_types]]
+id = "integration"
+label = "Shop integration"
+service_url = { label = "API base URL", path = true }
+fields = [
+  { name = "client_id", label = "Access key ID", secret = false },
+  { name = "client_secret", label = "Secret access key", secret = true },
+]
+auth = { kind = "oauth2_client_credentials", client_id = "client_id",
+         client_secret = "client_secret", token_path = "/oauth/token" }
+----
+
+The worker appends the path to each credential's *Service URL*, including its
+base path. For `https://shop.example.com/api` it requests the token from
+`https://shop.example.com/api/oauth/token`. Declare exactly one of `token_url`
+and `token_path`. A token path needs a type without `origin`. It may hold up to
+256 letters, digits, `-._~` and `/`, with no empty, `.` or `..` segments.
+
+Approving the destination also covers the token request, so `hosts` needs no
+extra entry. The request follows the network rules of plugin requests, including
+the tenant's allowlist, and never follows redirects.
+
+This requires a Wormation version newer than v0.69.0 on the packer, server and
+every worker. Older versions reject the package. The host refuses to approve the
+type while an older worker is online.
 
 === Secret paths, webhooks and approval notifications
 

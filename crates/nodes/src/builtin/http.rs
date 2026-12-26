@@ -1090,13 +1090,21 @@ impl HttpOptions {
         )
     }
 
-    pub fn plugin_error(error: reqwest::Error) -> String {
-        let mut cause = std::error::Error::source(&error);
+    /// Whether the network policy refused every address of the destination.
+    pub fn is_blocked(error: &reqwest::Error) -> bool {
+        let mut cause = std::error::Error::source(error);
         while let Some(err) = cause {
             if err.is::<BlockedDestination>() {
-                return Self::plugin_blocked(error.url());
+                return true;
             }
             cause = err.source();
+        }
+        false
+    }
+
+    pub fn plugin_error(error: reqwest::Error) -> String {
+        if Self::is_blocked(&error) {
+            return Self::plugin_blocked(error.url());
         }
         "plugin HTTP request failed".into()
     }
