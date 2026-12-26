@@ -28,7 +28,8 @@ def invalid_forms(cases):
     yield dict(fields=fields, lookups={"id": dict(route, path="/" + "a" * 256)})
     yield dict(fields=fields, lookups={"id": dict(route, value="/" + "é" * 128)})
     extra = [dict(name=f"f{i}", type="string", label="Item") for i in range(17)]
-    yield dict(fields=extra, lookups={f["name"]: cases["valid"][2] for f in extra})
+    # Use a valid parentless route so only the number of lookups is invalid.
+    yield dict(fields=extra, lookups={f["name"]: cases["valid"][4] for f in extra})
     yield dict(fields=extra, lookups={"f5": dict(route, path="/{f0}/{f1}/{f2}/{f3}/{f4}", query={})})
 
 
@@ -107,6 +108,7 @@ wormation-plugin-sdk = {{ path = "{sdk}", features = ["guest-v3", "forms"] }}
     subprocess.run(pack, check=True)
     plugin = api.install(call, bundle)
     kind = plugin["kinds"][1]
+    assert json.loads(plugin["lookupsJson"])[kind]["routes"]["id"]["path"] == route["path"]
     def activate(enabled):
         grants = [dict(o, approved=True) for o in plugin["operations"] if enabled]
         call("PluginService/SetPluginActivation", package=plugin["package"], version=plugin["version"],
@@ -134,11 +136,16 @@ wormation-plugin-sdk = {{ path = "{sdk}", features = ["guest-v3", "forms"] }}
             raise AssertionError("lookup was not blocked")
     capability = "host:plugin-four-parent-choices-v1"
     epoch = "SET wormation.behavior_epoch='1'; SET wormation.plugin_protocol='0.3.0'; "
-    call.sql(epoch + f"UPDATE worker_registrations SET node_capabilities=array_remove(node_capabilities,'{capability}')")
+    call.sql(epoch + f"""INSERT INTO worker_registrations
+             (instance_id,worker_id,version,build_commit,last_seen_at,credential_key_id,
+              queue_backend,execution_store,pause_supported,outstanding_claims,node_capabilities)
+             SELECT gen_random_uuid(),'fixture-older','0.67.1',build_commit,now(),credential_key_id,
+                    queue_backend,execution_store,pause_supported,0,array_remove(node_capabilities,'{capability}')
+             FROM worker_registrations WHERE NOT stopped LIMIT 1""")
     denied("id", full, "Upgrade")
     denied("optional", parents, "Upgrade")
     assert lookup("legacy", parents)["choices"][0]["value"] == "42"
-    call.sql(epoch + f"UPDATE worker_registrations SET node_capabilities=array_append(node_capabilities,'{capability}')")
+    call.sql(epoch + "DELETE FROM worker_registrations WHERE worker_id='fixture-older'")
     for bad in (parents, dict(full, group="all"), dict(full, review="{{ $json.id }}"),
                 dict(full, review="x"*513), dict(parents, other="42")):
         denied("id", bad)

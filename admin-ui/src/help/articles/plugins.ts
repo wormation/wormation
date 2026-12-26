@@ -18,6 +18,7 @@ export default {
     { title: 'Choose a value from a service', steps: [
       'Under Manage capabilities, check the GET route, parameters, returned fields, destination and connection. Approve each version separately. Anyone who can edit a flow with this connection may see those results.',
       'In a saved flow, choose a connection and fill in the named fields with fixed values. For branches and labels, enter a repository such as team/tools first. Select Look up in the sidebar or expanded node details.',
+      'A lookup can depend on up to four fields. For example, to find a review comment, enter the owner, repository, pull request number and review ID separately. Four-field lookups require version 0.68 or later on the server and every worker.',
       'Search by name or detail and check the ID before choosing. Narrow the search if results are truncated, or use Next page when offered. Rows with missing or unsafe values are skipped. The label is temporary. Reopening the node shows the saved value without contacting the service.',
       'Check the value after changing a parent field or connection. You can type or map it yourself, even if approval is missing, workers need upgrading or the service asks you to retry later.',
     ] },
