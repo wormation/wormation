@@ -382,13 +382,21 @@ async fn dispatch_at(
     let (flow, entry) = match call.target {
         Target::Flow(flow) | Target::PublishedFlow(flow) => (*flow, None),
         Target::Package(reference) => {
-            let entry = packages::resolve(&mut *tx, call.tenant, reference)
-                .await?
-                .ok_or_else(|| Error::PackageTarget {
-                    package: reference.release.package.clone(),
-                    version: reference.release.version.clone(),
-                    entry: reference.entry.clone(),
-                })?;
+            sqlx::query("SET LOCAL wormation.package_deployments = '1'")
+                .execute(&mut *tx)
+                .await?;
+            let entry = packages::resolve_call(
+                &mut *tx,
+                call.tenant,
+                reference,
+                Some((call.claim.id, call.key)),
+            )
+            .await?
+            .ok_or_else(|| Error::PackageTarget {
+                package: reference.release.package.clone(),
+                version: reference.release.version.clone(),
+                entry: reference.entry.clone(),
+            })?;
             (entry.member, Some(entry))
         }
     };

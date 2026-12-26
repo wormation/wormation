@@ -3533,7 +3533,7 @@ async function copyLocal() {
           </span>
           <RouterLink
             v-if="packageName"
-            :to="packageSnapshot ? { name: 'library', query: { search: packageName } } : { name: 'package-draft', params: { name: packageName } }"
+            :to="packageSnapshot ? { name: 'library', query: { search: packageName, hideUnused: route.query.hideUnused } } : { name: 'package-draft', params: { name: packageName }, query: { version: route.query.version, digest: route.query.digest, hideUnused: route.query.hideUnused } }"
             class="text-xs text-primary-text hover:underline"
           >{{ packageSnapshot ? 'Package snapshot' : 'Package draft' }}: {{ packageName }}</RouterLink>
           <Button
@@ -3542,7 +3542,7 @@ async function copyLocal() {
             size="sm"
             variant="outline"
           >
-            <RouterLink :to="{ name: 'flow', params: { id: route.query.draftMember } }">
+            <RouterLink :to="{ name: 'flow', params: { id: route.query.draftMember }, query: { version: route.query.version, digest: route.query.digest, hideUnused: route.query.hideUnused } }">
               Back to draft member
             </RouterLink>
           </Button>
@@ -3552,7 +3552,7 @@ async function copyLocal() {
             variant="outline"
             size="sm"
           >
-            <RouterLink :to="{ name: 'package-draft', params: { name: packageName }, query: { test: id } }">
+            <RouterLink :to="{ name: 'package-draft', params: { name: packageName }, query: { test: id, version: route.query.version, digest: route.query.digest, hideUnused: route.query.hideUnused } }">
               <ArrowLeft /> Back to package draft
             </RouterLink>
           </Button>
@@ -3560,7 +3560,11 @@ async function copyLocal() {
           <template v-if="runStatus">
             <StatusBadge :status="runStatus.status" />
             <span
-              v-if="runStatus.flowVersion"
+              v-if="runStatus.packageDeployment"
+              class="text-xs text-muted-foreground"
+            >{{ runStatus.packageDeployment }}</span>
+            <span
+              v-else-if="runStatus.flowVersion"
               class="text-xs text-muted-foreground"
             >Version {{ runStatus.flowVersion }}</span>
             <RouterLink

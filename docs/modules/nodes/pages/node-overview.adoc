@@ -520,7 +520,7 @@ xref:nodes:integrations.adoc[] for setup and xref:setup:credentials.adoc[] for a
 |*Call Package Entry* +
 `core.callPackageEntry`
 |Reuse an entry in an installed flow package.
-|Pins an exact package release and named entry; accepts optional input mapping; waits for the result. See xref:development:flow-packages.adoc[].
+|Pins an exact package release and named entry; accepts optional input mapping; waits for the result. The call uses the tenant's active deployment at dispatch. An update leaves dispatched calls on their original deployment. See xref:development:flow-packages.adoc[].
 
 |*Loop over items* +
 `core.loop`

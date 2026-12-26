@@ -108,6 +108,17 @@ async fn library_pages_packages_drafts_and_exact_release_history(pool: PgPool) {
     assert_eq!(older.len(), 10);
     assert_eq!(older[0].release.version, "10.0.0");
     assert_eq!(older[8].release.version, "2.0.0");
+    let (page, hidden) =
+        packages::release_page(&pool, TENANT, "", "acme/history", 0, true, "2.0.0")
+            .await
+            .unwrap();
+    assert_eq!(hidden, 57);
+    assert_eq!(
+        page.iter()
+            .map(|s| s.release.version.as_str())
+            .collect::<Vec<_>>(),
+        ["60.0.0", "58.0.0", "2.0.0"]
+    );
 
     let first_drafts = packages::library_drafts(&pool, TENANT, "", 0)
         .await
@@ -137,6 +148,111 @@ async fn library_pages_packages_drafts_and_exact_release_history(pool: PgPool) {
         .unwrap();
     assert_eq!(deprecated[0].version, "60.0.0");
     assert!(deprecated[0].all_releases_deprecated);
+    let (page, hidden) = packages::release_page(&pool, TENANT, "", "acme/history", 0, true, "")
+        .await
+        .unwrap();
+    assert_eq!(hidden, 59);
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].release.version, "60.0.0");
+    // Each live usage source points to a different version. The other
+    // tenant, retained revisions and completed runs cannot keep v1 visible.
+    let graph = |n: u32| {
+        serde_json::json!({"nodes":[{"id":"call","type":"core.callPackageEntry","config":{"target":{
+            "release":{"package":"acme/history","version":format!("{n}.0.0"),"digest":format!("acme/history{n}.0.0")},
+            "entry":"test"
+        }}}],"edges":[]})
+    };
+    let flow: Uuid = sqlx::query_scalar(
+        "WITH caller AS (
+             INSERT INTO flows(tenant_id,name,definition,draft_version,published_version)
+             VALUES ($1,'Caller',$2,3,2) RETURNING *
+         ), versions AS (
+             INSERT INTO flow_versions(tenant_id,flow_id,version,name,definition,settings)
+             SELECT tenant_id,id,n,name,CASE n WHEN 1 THEN $3::jsonb WHEN 2 THEN $4::jsonb ELSE definition END,settings
+             FROM caller CROSS JOIN generate_series(1,3) n
+         ) SELECT id FROM caller",
+    )
+    .bind(TENANT)
+    .bind(graph(2))
+    .bind(graph(1))
+    .bind(graph(3))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("WITH caller AS (
+                    INSERT INTO flows(tenant_id,name,definition) VALUES ($1,'Foreign',$2) RETURNING *
+                 ) INSERT INTO flow_versions(tenant_id,flow_id,version,name,definition,settings)
+                   SELECT tenant_id,id,1,name,definition,settings FROM caller")
+        .bind(other)
+        .bind(graph(1))
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO runs (tenant_id,flow_id,trigger,definition,status,finished_at) VALUES
+                 ($1,$2,'manual',$3,'succeeded',now()),($1,$2,'manual',$4,'waiting',NULL)",
+    )
+    .bind(TENANT)
+    .bind(flow)
+    .bind(graph(1))
+    .bind(graph(4))
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE flow_package_releases SET summary=jsonb_set(summary,'{dependencies}',jsonb_build_array($2::jsonb))
+                 WHERE tenant_id=$1 AND name='acme/package-001'")
+        .bind(TENANT).bind(&graph(5)["nodes"][0]["config"]["target"]["release"]).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO subflow_calls(tenant_id,parent_run_id,node_id,attempt,ordinal,child_run_id,wait,package_release_id)
+         SELECT x.tenant_id,x.id,'pending',1,1,gen_random_uuid(),true,r.id
+         FROM runs x JOIN flow_package_releases r ON r.tenant_id=x.tenant_id
+         WHERE x.tenant_id=$1 AND x.flow_id=$2 AND x.status='waiting' AND r.name='acme/history' AND r.version='6.0.0'",
+    ).bind(TENANT).bind(flow).execute(&pool).await.unwrap();
+    sqlx::query(
+        "WITH members AS (
+           INSERT INTO flows(tenant_id,name,definition,package_name,package_member_key,package_release_id,enabled)
+           SELECT tenant_id,'Private helper','{}',name,gen_random_uuid(),id,false FROM flow_package_releases
+           WHERE tenant_id=$1 AND name='acme/history' AND version='7.0.0'
+           UNION ALL SELECT $1,'Draft member',$2::jsonb,'aaa/draft-001',gen_random_uuid(),NULL::uuid,false
+           RETURNING *
+         ), versions AS (
+           INSERT INTO flow_versions(tenant_id,flow_id,version,name,definition,settings)
+           SELECT tenant_id,id,1,name,definition,settings FROM members
+         )
+         INSERT INTO runs(tenant_id,flow_id,trigger,definition,status)
+         SELECT tenant_id,id,'subflow',definition,'queued' FROM members WHERE package_release_id IS NOT NULL",
+    ).bind(TENANT).bind(graph(8)).execute(&pool).await.unwrap();
+    let (page, hidden) = packages::release_page(&pool, TENANT, "", "acme/history", 0, true, "")
+        .await
+        .unwrap();
+    assert_eq!(hidden, 52);
+    assert_eq!(
+        page.iter()
+            .map(|r| r.release.version.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "60.0.0", "8.0.0", "7.0.0", "6.0.0", "5.0.0", "4.0.0", "3.0.0", "2.0.0"
+        ]
+    );
+    let (empty, hidden) = packages::release_page(&pool, TENANT, "", "acme/history", 50, true, "")
+        .await
+        .unwrap();
+    assert!(empty.is_empty());
+    assert_eq!(hidden, 52);
+    // A draft with a partial pin leaves the affected version visible.
+    let mut partial = graph(9);
+    partial["nodes"][0]["config"]["target"]["release"]["digest"] = serde_json::Value::Null;
+    sqlx::query("UPDATE flows SET definition=$3 WHERE tenant_id=$1 AND id=$2")
+        .bind(TENANT)
+        .bind(flow)
+        .bind(partial)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (page, _) = packages::release_page(&pool, TENANT, "", "acme/history", 0, true, "")
+        .await
+        .unwrap();
+    assert_eq!(page[1].release.version, "9.0.0");
     assert!(
         packages::library_packages(&pool, other, "", "", 0, true)
             .await

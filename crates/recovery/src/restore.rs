@@ -128,8 +128,10 @@ fn transform(
     for (field, v) in obj.iter_mut() {
         match field.as_str() {
             "id" if matches!(category, "flows" | "runs") => remap(v, ids),
-            "flow_id" | "target_flow_id" | "run_id" | "parent_run_id" | "child_run_id"
-            | "retry_of" | "history_run_id" | "reused_from" | "member" => remap(v, ids),
+            "flow_id" | "package_state_flow" | "target_flow_id" | "run_id" | "parent_run_id"
+            | "child_run_id" | "retry_of" | "history_run_id" | "reused_from" | "member" => {
+                remap(v, ids)
+            }
             "settings" => {
                 if let Some(error_flow) = v.get_mut("error_flow_id") {
                     remap(error_flow, ids);
@@ -267,6 +269,11 @@ pub async fn apply(
     )
     .execute(&mut **tx)
     .await?;
+    // Historical calls can point at deployment 1 of a since-updated release.
+    // Replaying them must pass the same worker capability fence as dispatch.
+    sqlx::query("SET LOCAL wormation.package_deployments = '1'")
+        .execute(&mut **tx)
+        .await?;
     for &table in TABLES {
         if table == "tenants" || !manifest.entries.contains_key(table) {
             continue;

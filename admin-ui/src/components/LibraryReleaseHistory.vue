@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { Code, ConnectError } from '@connectrpc/connect'
 import { Archive, Download, FilePenLine, Trash2 } from '@lucide/vue'
-import { nextTick, ref, useId, useTemplateRef } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 
 import { errorMessage, packageClient } from '@/api/client'
 import PackageReleaseContracts from '@/components/PackageReleaseContracts.vue'
+import PackageDeploymentHistory from '@/components/PackageDeploymentHistory.vue'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/composables/useConfirm'
 import { useLibraryPage } from '@/composables/useLibraryPage'
@@ -18,17 +19,28 @@ import { formatPackageVersion, packageContentsLabel } from '@/lib/packageVersion
 const props = defineProps<{ packageName: string; canEdit: boolean; hasDraft?: boolean }>()
 const emit = defineEmits<{ changed: [packageName: string] }>()
 const router = useRouter()
+const route = useRoute()
+const hideUnused = computed(() => route.query.hideUnused === '1')
+const hidden = ref(0)
+function toggleUnused() {
+  void router.replace({ query: { ...route.query, hideUnused: hideUnused.value ? undefined : '1' } })
+}
 const confirm = useConfirm()
 const heading = useTemplateRef<HTMLHeadingElement>('heading')
 const id = useId()
 const openDetails = ref(new Set<string>())
 const busy = ref(false)
 const actionError = ref<{ digest: string; message: string }>()
-const { items, nextOffset, pending, error, load } = useLibraryPage(async (offset, signal) => {
-  const page = await packageClient.listPackageReleases({ packageName: props.packageName, offset }, { signal })
+const { items, nextOffset, pending, error, load, restart } = useLibraryPage(async (offset, signal) => {
+  const page = await packageClient.listPackageReleases({
+    packageName: props.packageName, offset, hideUnused: hideUnused.value,
+    visibleVersion: typeof route.query.version === 'string' ? route.query.version : '',
+  }, { signal })
+  if (!signal.aborted) hidden.value = page.hiddenCount
   return { items: page.releases, nextOffset: page.nextOffset }
 })
 void load()
+watch([hideUnused, () => route.query.version], () => { void restart() })
 
 function toggleDetails(digest: string) {
   if (!openDetails.value.delete(digest)) openDetails.value.add(digest)
@@ -49,6 +61,12 @@ async function act(release: PackageReleaseKey, work: () => Promise<void>) {
 
 function exportRelease(release: PackageReleaseKey) {
   return act(release, async () => {
+    const history = await packageClient.listPackageDeployments({ release })
+    if ((history.deployments[0]?.number ?? 1) > 1 && !await confirm({
+      title: 'Export original release?',
+      message: 'This file contains the original release. Local deployment changes stay in this tenant.',
+      confirmLabel: 'Export original release',
+    })) return
     const { artifact } = await packageClient.exportPackage({ packageName: release.packageName, version: release.version })
     warnDevelopmentLinks(new TextDecoder().decode(artifact))
     const url = URL.createObjectURL(new Blob([new Uint8Array(artifact)], { type: 'application/json' }))
@@ -60,15 +78,16 @@ function exportRelease(release: PackageReleaseKey) {
   })
 }
 
-function seedDraft(release: PackageReleaseKey) {
+function seedDraft(release: PackageReleaseKey, edit = false) {
   return act(release, async () => {
     const { packageName, version } = release
     try {
-      await packageClient.seedPackageDraft({ packageName, version })
+      if (!props.hasDraft) await packageClient.seedPackageDraft({ packageName, version })
     } catch (failure) {
       if (ConnectError.from(failure).code !== Code.AlreadyExists) throw failure
     }
-    await router.push({ name: 'package-draft', params: { name: packageName } })
+    await router.push({ name: 'package-draft', params: { name: packageName },
+      query: { hideUnused: route.query.hideUnused, ...(edit ? { version, digest: release.digest } : {}) } })
   })
 }
 
@@ -104,6 +123,7 @@ function deleteRelease(release: PackageReleaseKey) {
 function actions(release: PackageReleaseKey, deprecated: boolean) {
   const disabled = busy.value || pending.value
   return [
+    ...(!deprecated ? [{ label: 'Edit deployed version', icon: FilePenLine, run: () => seedDraft(release, true), disabled }] : []),
     { label: 'Export release', icon: Download, run: () => exportRelease(release), disabled },
     ...(props.hasDraft === false
       ? [{ label: 'Create draft from release', icon: FilePenLine, run: () => seedDraft(release), disabled }]
@@ -128,6 +148,25 @@ function actions(release: PackageReleaseKey, deprecated: boolean) {
     >
       Release history<span class="sr-only"> for {{ packageName }}</span>
     </h3>
+    <div class="my-2 flex items-center gap-3 text-sm">
+      <label class="flex items-center gap-2">
+        <input
+          type="checkbox"
+          :checked="hideUnused"
+          @change="toggleUnused"
+        >
+        Hide unused versions
+      </label>
+      <template v-if="hideUnused">
+        <span class="text-muted-foreground">{{ hidden }} hidden</span>
+        <button
+          class="text-primary underline"
+          @click="toggleUnused"
+        >
+          Show all
+        </button>
+      </template>
+    </div>
     <ul
       v-if="items.length"
       class="mt-2 divide-y border-y"
@@ -183,6 +222,11 @@ function actions(release: PackageReleaseKey, deprecated: boolean) {
                 {{ item.description }}
               </p>
               <PackageReleaseContracts :release="item" />
+              <PackageDeploymentHistory
+                :release="item.release"
+                :editable="canEdit && !item.deprecated"
+                @restored="load(); emit('changed', packageName)"
+              />
             </div>
           </div>
           <p

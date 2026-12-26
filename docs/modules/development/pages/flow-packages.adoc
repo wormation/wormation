@@ -13,6 +13,12 @@ release when one is available. Expand a package to see all installed versions,
 including deprecated ones. Choose *View details* beside a version to see its
 entry-point contracts and required packages.
 
+Select *Hide unused versions* in release history to hide older versions with
+no current draft, published flow, installed package or unfinished execution
+using them. The newest and latest available versions stay visible. *Show all*
+restores the full list. Completed runs and historical revisions can still
+block deletion. This view preference does not affect execution or other users.
+
 Editors can use *Drafts* to resume work, including packages that have never been
 published. Search either view by display title or `namespace/name`. A package
 also appears in search results when one of its older installed titles matches.
@@ -33,14 +39,15 @@ also appears in search results when one of its older installed titles matches.
   later. Set its value in the environment you use for the test or release.
 . Save the graphs and package draft, then choose *Release options → Review release*.
   Wormation assigns the next version (`v1`, `v2`, and so on). Choose an environment and
-  bind any required credentials. Use *Test draft entry* to run sample items without
+  check the suggested credentials. Use *Test draft entry* to run sample items without
   publishing, then click *Publish* with the reviewed version number.
 
-To edit a released package, choose *Open draft* on its package row. If no draft
-exists, expand the package and choose *Create draft from release* from the actions
-menu for the version you want to start with. A package has one shared draft; edits
-take effect in a new release after publishing. The previous release and its callers
-keep working.
+For local releases, review preselects the exact credentials used by the
+saved members. *Change* lets you choose another connection. An existing
+deployment can keep a production override while *Draft test* uses the
+draft's sandbox connection. Check both environments before running a test
+or publishing. A test can make real requests. Older deployments without
+recorded bindings may require a one-time selection.
 
 To test any member directly, save it in the flow editor and click *Test flow*. Choose
 an enabled *Sub-flow* trigger, enter input items such as `[{"orderId":42}]`, and click
@@ -65,6 +72,36 @@ Use only Sub-flow triggers in package members. Inside a release, *Execute Flow*
 can call another member from that release. Agent flow tools, dynamic flow targets,
 error-flow references, and event roots are unavailable inside members. A package
 can call another installed package using *Call Package Entry*.
+
+== Update or restore a deployment
+
+. Expand the package and select *Edit deployed version* beside the exact
+  non-deprecated release. This opens the shared draft or creates one from
+  the current deployment. A draft can already contain edits for another
+  version. If prompted, choose *Compare this draft* and check the differences.
+. Save the member and draft, then choose *Release options → Review release*.
+  For example, changing a calculation in a private helper can update `v2`.
+  Adding, removing or renaming an entry, changing its title, description,
+  member, trigger, result node, port or either schema requires a new release.
+. Check the target version, dependencies and bindings under *Update*.
+  After editing bindings, choose *Review binding changes*. Confirm *Update*
+  to change future calls in this tenant, including calls from other packages.
+  If the draft or deployment changed meanwhile, review again.
+. *View details → Deployments* lists revisions for that version. Choose
+  *Review restore* on an earlier revision, check the bindings and confirm.
+  Restoration records a new deployment and leaves the shared draft alone.
+
+The worker selects a deployment when it dispatches the call. Retries,
+private helpers and result collection stay on that deployment. A queued
+parent that has not dispatched its call yet uses the current deployment.
+Unchanged member keys keep their workflow state. A new numbered release
+starts with separate state. The member execution shows its deployment.
+
+For rollout, stop dispatch and drain old workers, migrate the database and
+upgrade all server and worker replicas together before enabling traffic.
+Older workers cannot safely resolve locally updated releases. To undo an
+update, restore an earlier deployment with the upgraded software. To revert
+the software and schema, restore a matching pre-upgrade backup.
 
 == Call, upgrade and roll back
 
@@ -96,7 +133,9 @@ number stays reserved. You can reinstall the same release from an exported copy.
 == Export, install and restore
 
 In *Library*, expand a package and choose *Export release* from the desired version's
-actions menu. The file contains readable workflow source,
+actions menu. The file contains the original release. Local deployments
+are included in tenant backups; publish a new release to distribute edits
+as a separate file. The file contains readable workflow source,
 package-relative references, and credential aliases and variable names. It excludes
 credential values, environment values, local bindings, pinned data, and run state.
 Move sensitive values in workflow configuration into credentials before sharing.
@@ -106,7 +145,7 @@ and check required node types and dependencies. Install required package release
 first; the dependency version and digest must match. Select a destination environment
 and bind each alias to a local credential of the declared type. Installation creates
 the release atomically, without starting runs or registering triggers. Reimporting
-identical content preserves the existing bindings. A different file cannot replace
+identical content preserves the active deployment and its bindings. A different file cannot replace
 the same release version.
 
 Draft bundles, xref:development:versioning.adoc#_published_fleet[published flow exports], and Git sync
@@ -119,6 +158,48 @@ Over administration MCP, use `list_library_packages` for package summaries,
 `list_library_drafts` to find editable drafts. Use `manage_package_draft` for
 authoring, `review_package` and `publish_package` to test or publish, and
 `export_package` and `import_package` to transfer releases.
+Pass `hide_unused: true` to `list_package_releases` for the filtered view.
+Use `list_package_deployments` with the exact `package`, `version` and
+original `digest`. Pass those fields to `review_package_update`, optionally
+with `restore` set to a deployment number. Check `entry_changes`, `changes`
+and preview problems. Call `update_package` with the reviewed `revision`
+and a `target` containing those same fields and `bindings` from `suggested`.
+Review again with any changed bindings. These tools require separate OAuth
+consent. Credential binding requires `credentials:read`.
+
+For example, to review a fix in the saved `acme/orders` draft, call
+`list_package_releases` with `{"package_name":"acme/orders"}`. Copy the
+`release` object for `2.0.0` into `review_package_update`:
+
+[source,json]
+----
+{
+  "package": "acme/orders",
+  "version": "2.0.0",
+  "digest": "<original release digest>"
+}
+----
+
+If `base_matches` is false, compare the shared draft with the selected
+deployment before proceeding. After approval, pass the following to
+`update_package`, replacing the placeholders with the original digest and
+the review token. This example assumes `suggested` contains the default
+environment and no credentials. For other packages, copy the complete
+`suggested` object into `bindings`.
+
+[source,json]
+----
+{
+  "target": {
+    "package": "acme/orders",
+    "version": "2.0.0",
+    "digest": "<original release digest>",
+    "bindings": { "environment": "default", "credentials": [] }
+  },
+  "revision": "<revision from review_package_update>"
+}
+----
+
 Omit the version in review and publish (or draft test) to number releases automatically.
 API responses and portable artifacts use the exact numeric version, such as `1.0.0`
 for `v1`, so older files and pinned callers continue to resolve their original releases.

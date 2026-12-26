@@ -573,6 +573,14 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         VALUES($1,'fixture','1.0.0','fixture',1,0,0,'{}','{}','dev','{}') RETURNING id)
         INSERT INTO flow_package_entries SELECT $1,id,'main',$2,'start','end','out','{}' FROM release")
         .bind(TENANT).bind(flow).execute(&pool).await.unwrap();
+    let deployment = Uuid::new_v4();
+    sqlx::query("INSERT INTO flow_package_releases
+        (tenant_id,id,name,version,digest,major,minor,patch,summary,artifact,environment,variables,deployment_of,deployment_number)
+        SELECT tenant_id,$2,name,'deployment/' || $2::uuid::text,'updated',major,minor,patch,summary,artifact,environment,variables,id,2
+        FROM flow_package_releases WHERE tenant_id=$1 AND name='fixture' AND version='1.0.0'")
+        .bind(TENANT).bind(deployment).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE flow_package_releases SET active_deployment=$2 WHERE tenant_id=$1 AND name='fixture' AND version='1.0.0'")
+        .bind(TENANT).bind(deployment).execute(&pool).await.unwrap();
     let run:Uuid=sqlx::query_scalar("INSERT INTO runs(tenant_id,flow_id,trigger,definition,status,started_at,finished_at)
         SELECT tenant_id,id,'manual',definition,'succeeded',now(),now() FROM flows WHERE tenant_id=$1 AND id=$2 RETURNING id")
         .bind(TENANT).bind(flow).fetch_one(&pool).await.unwrap();
@@ -730,6 +738,11 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         ON e.tenant_id=r.tenant_id AND e.member=r.flow_id WHERE r.tenant_id=$1 AND r.flow_id=$2 AND r.status='succeeded'")
         .bind(restored).bind(id).fetch_one(&pool).await.unwrap();
     assert_ne!(copy, run);
+    let active:String=sqlx::query_scalar("SELECT d.digest FROM flow_package_releases r
+        JOIN flow_package_releases d ON d.tenant_id=r.tenant_id AND d.id=r.active_deployment AND d.deployment_of=r.id
+        WHERE r.tenant_id=$1 AND r.name='fixture' AND r.version='1.0.0'")
+        .bind(restored).fetch_one(&pool).await.unwrap();
+    assert_eq!(active, "updated");
     // An offline restore can reintroduce a native dependency even when
     // execution is disabled. Preserve the implicit behavior on all copies.
     let sources: Vec<String> = sqlx::query_scalar(

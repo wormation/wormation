@@ -1402,6 +1402,99 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
         ))
         .await
         .unwrap();
+    {
+        use wormation_app::packages;
+        let nodes = Registry::with_builtins(&BuiltinOptions::default());
+        let release = packages::install(
+            &pool,
+            &nodes,
+            owner.tenant_id,
+            include_str!(
+                "../../../examples/node-smoke-tests/fixtures/48-echo.wormation-package.json"
+            ),
+            packages::Bindings {
+                environment: "default".into(),
+                credentials: vec![],
+                skill_choices: Default::default(),
+            },
+            owner.user_id,
+        )
+        .await
+        .unwrap()
+        .release;
+        let mut draft = packages::seed(
+            &pool,
+            &nodes,
+            owner.tenant_id,
+            &release.package,
+            &release.version,
+            owner.user_id,
+        )
+        .await
+        .unwrap();
+        draft.draft.entries.get_mut("echo").unwrap().title = "Renamed".into();
+        packages::save_draft(
+            &pool,
+            owner.tenant_id,
+            &release.package,
+            draft.revision,
+            draft.draft,
+        )
+        .await
+        .unwrap();
+        let mut target = json!(release);
+        assert!(
+            reader_client
+                .call_tool(tool("review_package_update", target.clone()))
+                .await
+                .failed()
+        );
+        let checked = admin_client
+            .call_tool(tool("review_package_update", target.clone()))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(checked["entry_changes"], json!(["echo: changed title"]));
+        target["bindings"] = checked["suggested"].clone();
+        let denied = admin_client
+            .call_tool(tool(
+                "update_package",
+                json!({"target":target,"revision":checked["revision"]}),
+            ))
+            .await
+            .tool_error();
+        assert!(denied.contains("entry points changed"), "{denied}");
+        let mut restricted = target.clone();
+        restricted["bindings"]["credentials"] = json!([{
+            "alias":"Orders","kind":"httpBearer","credential":Uuid::new_v4()
+        }]);
+        let denied = writer_client
+            .call_tool(tool(
+                "update_package",
+                json!({"target":restricted, "revision":checked["revision"]}),
+            ))
+            .await
+            .tool_error();
+        assert!(denied.contains("credentials:read"), "{denied}");
+        let history = admin_client
+            .call_tool(tool("list_package_deployments", json!(release)))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(history["deployments"].as_array().unwrap().len(), 1);
+        for filter in [json!({}), json!({"hide_unused":true})] {
+            let page = admin_client
+                .call_tool(tool("list_package_releases", filter))
+                .await
+                .unwrap()
+                .structured_content
+                .unwrap();
+            assert_eq!(page["releases"][0]["release"], json!(release));
+            assert_eq!(page["hidden_count"], 0);
+        }
+    }
     admin_client.cancel().await.unwrap();
     let empty = reader_client
         .call_tool(tool("list_package_releases", json!({})))

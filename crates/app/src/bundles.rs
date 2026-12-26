@@ -169,18 +169,26 @@ pub(crate) fn credential_ids(
     registry: &Registry,
     definition: &FlowDefinition,
 ) -> Result<BTreeSet<Uuid>> {
+    let mut ids = BTreeSet::new();
+    for node in &definition.nodes {
+        ids.extend(node_credential_ids(registry, node)?);
+    }
+    Ok(ids)
+}
+
+pub(crate) fn node_credential_ids(
+    registry: &Registry,
+    node: &wormation_engine::Node,
+) -> Result<BTreeSet<Uuid>> {
     let mut ids = registry
-        .credential_references(definition)
+        .node_credentials(node)
         .map_err(Error::Invalid)?
         .into_iter()
         .map(|reference| reference.id)
         .collect::<BTreeSet<_>>();
     // A credential can still be selected in a saved node whose authentication
     // mode is currently disabled. Make those fields portable too.
-    for node in &definition.nodes {
-        let Some(implementation) = registry.resolve(node) else {
-            continue;
-        };
+    if let Some(implementation) = registry.resolve(node) {
         for field in implementation.descriptor().credentials {
             if let Some(value) = node
                 .config

@@ -153,11 +153,12 @@ pub async fn flow_page(
             FROM (
               SELECT f.id, f.name, r.draft, r.published, f.enabled AS active,
                      f.archive_id IS NOT NULL AS archived, f.package_name,
-                     CASE WHEN NOT p.is_test THEN p.version END AS package_version,
+                     CASE WHEN NOT p.is_test THEN coalesce(root.version,p.version) END AS package_version,
                      coalesce(p.is_test, false) AS package_test
               FROM flow_credentials r
               JOIN flows f ON f.tenant_id = r.tenant_id AND f.id = r.flow_id
               LEFT JOIN flow_package_releases p ON p.tenant_id = f.tenant_id AND p.id = f.package_release_id
+              LEFT JOIN flow_package_releases root ON root.tenant_id=p.tenant_id AND root.id=p.deployment_of
               WHERE r.tenant_id = $1 AND r.credential_id = $2
               ORDER BY lower(f.name), f.id LIMIT $4 OFFSET $3
             ) usage)

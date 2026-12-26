@@ -43,6 +43,7 @@ pub struct RunSummary {
     pub history_run_id: Option<Uuid>,
     pub history_node_id: Option<String>,
     pub history_test: bool,
+    pub package_deployment: Option<String>,
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -66,6 +67,12 @@ macro_rules! summary_columns {
          coalesce(r.breakpoint_expires_at, r.run_after) AS run_after, r.awaiting_node,
          r.breakpoint_pause_id, r.breakpoint_node, r.breakpoint_expires_at,
          r.history_run_id, r.history_node_id, r.history_test,
+         CASE WHEN f.package_release_id IS NOT NULL THEN (
+           SELECT p.name || '@' || p.version || ' · Deployment ' || coalesce(d.deployment_number,1)::text
+           FROM flow_package_releases d JOIN flow_package_releases p
+             ON p.tenant_id=d.tenant_id AND p.id=coalesce(d.deployment_of,d.id)
+           WHERE d.tenant_id=r.tenant_id AND d.id=f.package_release_id AND NOT d.is_test
+         ) END AS package_deployment,
          r.parent_run_id, r.parent_node_id, r.flow_version,
          (SELECT p.flow_id FROM runs p WHERE p.tenant_id = r.tenant_id AND p.id = r.parent_run_id) AS parent_flow_id,
          (r.flow_version IS NULL AND r.mode = 'manual' AND r.definition IS DISTINCT FROM f.definition) AS draft"

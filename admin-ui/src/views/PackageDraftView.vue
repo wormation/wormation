@@ -8,6 +8,7 @@ import { toast } from 'vue-sonner'
 
 import { errorMessage, flowClient, packageClient } from '@/api/client'
 import PackageBindingsForm from '@/components/PackageBindingsForm.vue'
+import PackageUpdateReview from '@/components/PackageUpdateReview.vue'
 import PackageEntryDialog from '@/components/PackageEntryDialog.vue'
 import PackageEnvironmentVariables from '@/components/PackageEnvironmentVariables.vue'
 import SimpleSelect from '@/components/SimpleSelect.vue'
@@ -30,6 +31,7 @@ import {
   PackageDraftManifestSchema,
   PackageFolderPathSchema,
   PackageBindingsSchema,
+  PackageReleaseKeySchema,
   type PackageDraft,
   type PackageDraftEntry,
   type PackageDraftManifest,
@@ -68,6 +70,19 @@ const entryDialog = ref<{ key?: string }>()
 const testEntry = ref('')
 const items = ref('[{}]')
 const bindings = ref(create(PackageBindingsSchema, { environment: 'default' }))
+const testBindings = ref(create(PackageBindingsSchema, { environment: 'default' }))
+const editQuery = computed(() => ({ version: route.query.version, digest: route.query.digest, hideUnused: route.query.hideUnused }))
+const updateTarget = computed(() => {
+  const { version, digest } = editQuery.value
+  const base = reviewed.value
+  if (typeof version === 'string' && typeof digest === 'string') {
+    return create(PackageReleaseKeySchema, { packageName: props.name, version, digest })
+  }
+  if (base?.baseVersion && base.baseDigest) {
+    return create(PackageReleaseKeySchema, { packageName: props.name, version: base.baseVersion, digest: base.baseDigest })
+  }
+  return undefined
+})
 
 const dirty = computed(() => !!manifest.value && JSON.stringify(manifest.value) !== saved.value)
 const members = computed(() => state.value?.members ?? [])
@@ -231,7 +246,7 @@ function addMembers(ids: string[], path: readonly string[] = []) {
       copyOpen.value = false
     } else {
       const created = result.draft?.members.find((member) => !draft.members.some(({ id }) => id === member.id))
-      if (created) await router.push({ name: 'flow', params: { id: created.id } })
+      if (created) await router.push({ name: 'flow', params: { id: created.id }, query: editQuery.value })
     }
   })
 }
@@ -450,29 +465,36 @@ function review() {
   const current = state.value
   if (!current || dirty.value) return
   void action(async () => {
-    reviewed.value = undefined
-    const result = await packageClient.reviewPackage({ packageName: props.name })
+    const previous = reviewed.value
+    const result = await packageClient.reviewPackage({ packageName: props.name }).catch((failure: unknown) => {
+      reviewed.value = undefined
+      throw failure
+    })
     if (state.value !== current) return
     reviewed.value = result
     testEntry.value = memberEntries.value[0] ?? result.preview?.summary?.entries[0]?.key ?? ''
-    bindings.value = create(PackageBindingsSchema, { environment: 'default' })
+    if (!previous || previous.revision !== result.revision || previous.baseDigest !== result.baseDigest ||
+        previous.baseDeployment !== result.baseDeployment) {
+      bindings.value = result.suggested ?? create(PackageBindingsSchema, { environment: 'default' })
+      testBindings.value = result.testBindings ?? create(PackageBindingsSchema, { environment: 'default' })
+    }
   }, releaseError)
 }
 
 function complete(test: boolean) {
   const review = reviewed.value
-  if (!review || !ready.value) return
+  if (!review || dirty.value || (!test && !ready.value)) return
   void action(async () => {
-    const release = { packageName: props.name, revision: review.revision, bindings: bindings.value }
+    const release = { packageName: props.name, revision: review.revision, bindings: test ? testBindings.value : bindings.value }
     try {
       if (test) {
         const { flowId, runId } = await packageClient.testPackageDraft({ reviewedDraft: release, entryKey: testEntry.value, itemsJson: items.value })
-        await router.push({ name: 'flow', params: { id: flowId }, query: { run: runId } })
+        await router.push({ name: 'flow', params: { id: flowId }, query: { ...editQuery.value, run: runId } })
       } else {
         const { summary } = await packageClient.publishPackage(release)
         const label = formatPackageVersion(summary?.release?.version ?? reviewedVersion.value)
         toast.success(`Published ${release.packageName}@${label}`)
-        await router.push({ name: 'library', query: { package: release.packageName } })
+        await router.push({ name: 'library', query: { package: release.packageName, hideUnused: route.query.hideUnused } })
       }
     } catch (failure) {
       if (ConnectError.from(failure).code === Code.FailedPrecondition) reviewed.value = undefined
@@ -486,7 +508,7 @@ function complete(test: boolean) {
   <main class="mx-auto w-full max-w-6xl space-y-6 p-4 md:p-8">
     <header class="space-y-2 border-b pb-4">
       <RouterLink
-        to="/library"
+        :to="{ name: 'library', query: { hideUnused: route.query.hideUnused } }"
         class="text-sm text-primary-text hover:underline"
       >Library</RouterLink>
       <div class="flex flex-wrap items-end justify-between gap-3">
@@ -496,6 +518,7 @@ function complete(test: boolean) {
           </h1>
           <p class="text-sm text-muted-foreground">
             {{ name }} · Package draft
+            <span v-if="updateTarget"> · Editing {{ formatPackageVersion(updateTarget.version) }}</span>
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -647,7 +670,7 @@ function complete(test: boolean) {
                         @dragend="endDrag"
                       />
                       <RouterLink
-                        :to="{ name: 'flow', params: { id: row.member.id } }"
+                        :to="{ name: 'flow', params: { id: row.member.id }, query: editQuery }"
                         class="inline-flex min-w-0 items-center gap-1.5 font-medium text-primary-text hover:underline"
                       >
                         <FlowIcon />
@@ -795,7 +818,7 @@ function complete(test: boolean) {
                 <p class="break-words text-xs text-muted-foreground">
                   <RouterLink
                     v-if="row.member"
-                    :to="{ name: 'flow', params: { id: row.member.id } }"
+                    :to="{ name: 'flow', params: { id: row.member.id }, query: editQuery }"
                     class="text-primary-text hover:underline"
                   >{{ row.member.name }}</RouterLink>
                   <span v-else>Missing member flow</span>
@@ -838,7 +861,7 @@ function complete(test: boolean) {
             Release package
           </h2>
           <p class="text-sm text-muted-foreground">
-            Review the saved draft to see the next version. Publishing creates a new release and keeps existing versions available.
+            Review the saved draft to update a deployment or publish a new version. Saving and testing leave existing callers unchanged.
           </p>
         </div>
         <p
@@ -875,6 +898,16 @@ function complete(test: boolean) {
           {{ releaseError }}
         </p>
         <template v-if="reviewed?.preview && !dirty">
+          <PackageUpdateReview
+            v-if="updateTarget"
+            :key="updateTarget.digest"
+            :release="updateTarget"
+            :draft="reviewed"
+            @applied="router.push({ name: 'library', query: { package: name, version: updateTarget?.version, hideUnused: route.query.hideUnused } })"
+          />
+          <h3 class="border-t pt-4 font-semibold">
+            New release · {{ formatPackageVersion(reviewedVersion) }}
+          </h3>
           <ul
             v-if="reviewed.entryChanges.length"
             class="list-disc space-y-1 pl-5 text-sm"
@@ -889,6 +922,22 @@ function complete(test: boolean) {
           <PackageBindingsForm
             v-model="bindings"
             :preview="reviewed.preview"
+            :sources="reviewed.testBindings"
+          />
+          <Button
+            :disabled="busy || !ready || !!reviewed.preview.problems.length"
+            @click="complete(false)"
+          >
+            Publish {{ formatPackageVersion(reviewedVersion) }}
+          </Button>
+          <h3 class="border-t pt-4 font-semibold">
+            Draft test
+          </h3>
+          <PackageBindingsForm
+            v-model="testBindings"
+            :preview="reviewed.preview"
+            :sources="reviewed.testBindings"
+            bindings-only
           />
           <div class="grid gap-3 border-t pt-3 sm:grid-cols-[12rem_minmax(0,1fr)_auto] sm:items-end">
             <div class="space-y-1 text-sm">
@@ -906,18 +955,12 @@ function complete(test: boolean) {
             /></label>
             <Button
               variant="outline"
-              :disabled="busy || !ready || !testEntry"
+              :disabled="busy || testBindings.credentials.length !== reviewed.preview.credentials.length || !testEntry"
               @click="complete(true)"
             >
               <Play /> Test draft entry
             </Button>
           </div>
-          <Button
-            :disabled="busy || !ready || !!reviewed.preview.problems.length"
-            @click="complete(false)"
-          >
-            Publish {{ formatPackageVersion(reviewedVersion) }}
-          </Button>
         </template>
       </section>
     </template>

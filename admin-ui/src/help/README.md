@@ -13,6 +13,7 @@ root with Docker and Playwright Chromium available:
 ```sh
 GUIDE_SCREENSHOTS=1 just test-e2e user-guide.spec.ts --grep 'illustrated guide tasks'
 GUIDE_SCREENSHOTS=1 just test-e2e dashboard-data.spec.ts
+GUIDE_SCREENSHOTS=1 just test-e2e flow-packages.spec.ts
 ```
 
 Set `GUIDE_SCREENSHOT` to a single image filename to refresh just that crop.

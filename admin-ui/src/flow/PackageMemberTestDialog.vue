@@ -3,7 +3,7 @@ import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { Play, StepForward } from '@lucide/vue'
 import { computed, ref, useId, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 
 import { errorMessage, packageClient } from '@/api/client'
 import DataTypeBadge from '@/components/DataTypeBadge.vue'
@@ -31,6 +31,7 @@ const emit = defineEmits<{
   'input-loaded': [runId: string, trigger: string, items: string, environment: string]
 }>()
 const router = useRouter()
+const route = useRoute()
 const environmentId = useId()
 const trigger = ref(props.preferredTrigger ?? (props.triggers.length === 1 ? props.triggers[0]?.value : undefined))
 const refresh = ref(0)
@@ -79,7 +80,10 @@ watch([target, refresh], async ([selection], _, invalidate) => {
   if (!selection) return
   try {
     const result = await packageClient.reviewPackageMemberTest({ target: selection }, { signal: controller.signal })
-    if (!controller.signal.aborted) reviewed.value = result
+    if (!controller.signal.aborted) {
+      reviewed.value = result
+      if (result.suggested) bindings.value = result.suggested
+    }
   } catch (failure) {
     if (!controller.signal.aborted) reviewError.value = errorMessage(failure)
   } finally {
@@ -113,7 +117,8 @@ async function runTest() {
       target: selection, revision: reviewed.value.revision, bindings: bindings.value, itemsJson: items.value,
     })
     await router.push({
-      name: 'flow', params: { id: flowId }, query: { run: runId, draftMember: props.flowId },
+      name: 'flow', params: { id: flowId }, query: { run: runId, draftMember: props.flowId,
+        version: route.query.version, digest: route.query.digest, hideUnused: route.query.hideUnused },
     })
     emit('close')
   } catch (failure) {
@@ -231,6 +236,7 @@ async function runTest() {
           <PackageBindingsForm
             v-if="preview"
             v-model="bindings"
+            :sources="reviewed?.suggested"
             :preview="preview"
             bindings-only
           />

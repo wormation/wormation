@@ -97,7 +97,7 @@ reviewed_tools! {
         | "cancel_trigger_sample"
         | "test_package_member" => ("Testing", vec![FlowsWrite, RunsExecute]),
         "test_package_member_node" => ("Testing", vec![FlowsWrite, RunsExecute, CredentialsRead]),
-        "list_library_packages" | "list_package_releases" => ("Packages", vec![FlowsRead]),
+        "list_library_packages" | "list_package_releases" | "list_package_deployments" => ("Packages", vec![FlowsRead]),
         "list_library_drafts"
         | "manage_package_draft"
         | "review_package"
@@ -105,7 +105,7 @@ reviewed_tools! {
         | "export_package"
         | "import_package"
         | "publish_package" => ("Packages", vec![FlowsWrite]),
-        "deprecate_package" | "delete_package_release" => ("Packages", {
+        "deprecate_package" | "delete_package_release" | "review_package_update" | "update_package" => ("Packages", {
             let mut scopes = vec![FlowsWrite, publish_scope()];
             scopes.dedup();
             scopes

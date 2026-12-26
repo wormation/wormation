@@ -1,14 +1,24 @@
+import { resolve } from 'node:path'
 import { Code, createClient } from '@connectrpc/connect'
 import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
-import { FlowPackageService } from '../src/gen/wormation/v1/flow_package_pb'
+import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
+import { FlowService } from '../src/gen/wormation/v1/flow_pb'
+import { FlowPackageService, type PackageReleaseKey } from '../src/gen/wormation/v1/flow_package_pb'
+import { DataSide, RunService } from '../src/gen/wormation/v1/run_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
 import { VersionService } from '../src/gen/wormation/v1/version_pb'
 import { releaseTestTenants } from './tenant-fixture'
 
 releaseTestTenants('package-smoke')
+
+function guidePath(file: string) {
+  const only = process.env.GUIDE_SCREENSHOT
+  if (only ? file !== only : process.env.GUIDE_SCREENSHOTS !== '1') return
+  return resolve(import.meta.dirname, '../public/help-screenshots', file)
+}
 
 test('publish, export and call a package release from the editor', async ({ page, browser, baseURL }, testInfo) => {
   test.setTimeout(60_000)
@@ -327,8 +337,33 @@ test('publish, export and call a package release from the editor', async ({ page
   await page.getByRole('button', { name: 'Publish v2', exact: true }).click()
   await expect(releaseRow('v1')).toBeVisible()
   await expect(releaseRow('v2')).toBeVisible()
+  await history.getByRole('checkbox', { name: 'Hide unused versions' }).check()
+  await expect(releaseRow('v1')).toHaveCount(0)
+  await expect(history.getByText('1 hidden')).toBeVisible()
+  const filterImage = guidePath('library-releases.png')
+  if (filterImage) await history.screenshot({ path: filterImage, animations: 'disabled' })
+  await history.getByRole('button', { name: 'Show all' }).click()
+  await expect(releaseRow('v1')).toBeVisible()
+  await releaseActions('v2', 'Edit deployed version')
+  await page.getByRole('textbox', { name: 'Description', exact: true }).fill('Locally updated description')
+  await page.getByRole('button', { name: 'Save package draft', exact: true }).click()
+  await page.getByRole('button', { name: 'Review release', exact: true }).click()
+  await page.getByRole('button', { name: 'Update v2', exact: true }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Update v2' }).click()
+  await releaseRow('v2').getByRole('button', { name: 'View details for v2' }).click()
+  await expect(releaseRow('v2').getByText('Locally updated description')).toBeVisible()
+  await expect(releaseRow('v2').getByText('Deployment 2 · Current')).toBeVisible()
+  await releaseRow('v2').getByRole('button', { name: 'Review restore' }).click()
+  await releaseRow('v2').getByRole('button', { name: 'Restore deployment 1' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Restore deployment 1' }).click()
+  await expect(releaseRow('v2').getByText('Deployment 3 · Current')).toBeVisible()
+  await expect(releaseRow('v2').getByText('Second release notes')).toBeVisible()
   await openDraft.click()
   await page.getByRole('button', { name: 'Review release', exact: true }).click()
+  await expect(page.getByText(/This shared draft started from v2 · Deployment 2/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Update v2', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Compare this draft with v2' }).click()
+  await expect(page.getByRole('button', { name: 'Update v2', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Publish v3', exact: true }).click()
   const thirdRelease = releaseRow('v3')
   await releaseActions('v3', 'Deprecate')
@@ -447,6 +482,11 @@ test('publish, export and call a package release from the editor', async ({ page
   expect(viewerCatalog.packages).toHaveLength(1)
   expect(viewerCatalog.packages[0]?.hasDraft).toBeUndefined()
   await expect(packages.listLibraryDrafts({}, viewerOptions)).rejects.toMatchObject({ code: Code.PermissionDenied })
+  await expect(packages.reviewPackageUpdate({}, viewerOptions)).rejects.toMatchObject({ code: Code.PermissionDenied })
+  await expect(packages.updatePackage({}, viewerOptions)).rejects.toMatchObject({ code: Code.PermissionDenied })
+  const filtered = await packages.listPackageReleases({ packageName: clonedName, hideUnused: true }, viewerOptions)
+  expect(filtered.hiddenCount).toBe(1)
+  expect(filtered.releases.map(r => r.release?.version)).toEqual(['2.0.0'])
 
   const readerPage = await browser.newPage({ baseURL })
   try {
@@ -460,7 +500,156 @@ test('publish, export and call a package release from the editor', async ({ page
     await readerPage.getByRole('button', { name: 'Order library smoke smoke/orders' }).click()
     await expect(readerPage.getByRole('button', { name: 'View details for v2' })).toBeVisible()
     await expect(readerPage.getByRole('button', { name: 'Actions for v2' })).toHaveCount(0)
+    await readerPage.getByRole('checkbox', { name: 'Hide unused versions' }).check()
+    await expect(readerPage.getByText('0 hidden', { exact: true })).toBeVisible()
+    await expect(readerPage.getByRole('button', { name: 'View details for v1' })).toBeVisible()
   } finally {
     await readerPage.close()
   }
+})
+
+test.describe('Package deployment', () => {
+  releaseTestTenants('deploy-smoke')
+  test('reuse saved connections and roll a helper fix out to pinned callers', async ({ page, baseURL }) => {
+    test.setTimeout(60_000)
+    if (!baseURL) throw new Error('Missing test URL')
+    const transport = createTestTransport(baseURL)
+    const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
+    const auth = await createClient(AuthService, transport).login(account)
+    const options = { headers: { Authorization: `Bearer ${auth.token}` } }
+    const team = createClient(TeamService, transport)
+    const { tenantId } = await team.createTenant({ name: 'Local deployments', slug: 'deploy-smoke' }, options)
+    await team.switchTenant({ tenantId }, options)
+    const api = createClient(FlowPackageService, transport)
+    const flows = createClient(FlowService, transport)
+    const runs = createClient(RunService, transport)
+    const versions = createClient(VersionService, transport)
+    const credentials = createClient(CredentialService, transport)
+    const origin = 'https://api.example.test'
+    const connections = await Promise.all(['Orders sandbox', 'Accounting'].map(async name => {
+      const { credential } = await credentials.createCredential({ name, type: 'httpBearer', fields: { origin, token: 'fixture-only-token' } }, options)
+      if (!credential) throw new Error('Missing test credential')
+      return credential.id
+    }))
+    const http = (index: number) => ({
+      id: `http${index}`, type: 'core.http', disabled: true,
+      configJson: JSON.stringify({ authMode: 'credential', url: origin, credential: connections[index] }),
+    })
+    const start = { id: 'start', type: 'trigger.subflow', configJson: '{}' }
+    const packageName = 'acme/orders'
+    const helper = async (value: number, id?: string) => {
+      const { flow } = await flows.saveFlow({ flow: { id, name: 'Round totals', nodes: [
+        start, http(0), http(1), { id: 'total', type: 'core.set', configJson: JSON.stringify({ assignments: [{ name: 'total', value: `{{ ${value} }}` }] }) },
+      ], edges: [{ from: 'start', to: 'http0' }, { from: 'http0', to: 'http1' }, { from: 'http1', to: 'total' }] } }, options)
+      if (!flow) throw new Error('Missing helper')
+      return flow.id
+    }
+    const helperId = await helper(99)
+    const { flow: entry } = await flows.saveFlow({ flow: { name: 'Validate order', nodes: [
+      start, http(0), { id: 'result', type: 'core.executeFlow', configJson: JSON.stringify({ flowId: helperId }) },
+    ], edges: [{ from: 'start', to: 'http0' }, { from: 'http0', to: 'result' }] } }, options)
+    if (!entry) throw new Error('Missing entry flow')
+    const prepare = async (name: string, ids: string[]) => {
+      const { draft } = await api.savePackageDraft({ packageName: name, manifest: { title: name } }, options)
+      const { draft: copied } = await api.addPackageMembers({ packageName: name, expectedRevision: draft?.revision, copyFlowIds: ids }, options)
+      const member = copied?.members.find(m => m.name !== 'Round totals')
+      if (!copied || !member) throw new Error('Missing package member')
+      await api.savePackageDraft({ packageName: name, expectedRevision: copied.revision, manifest: {
+        title: name, entries: { check: { title: 'Validate order', memberKey: member.key, triggerNode: 'start',
+          resultNode: 'result', resultPort: 'main', outputSchemaJson: '{"properties":{"total":{"type":"number"}},"required":["total"]}' } },
+      } }, options)
+      return copied
+    }
+    const copied = await prepare(packageName, [entry.id, helperId])
+    const savedHelper = copied.members.find(member => member.name === 'Round totals')
+    if (!savedHelper) throw new Error('Missing draft helper')
+    await page.goto('/')
+    await page.getByLabel('Email', { exact: true }).fill(account.email)
+    await page.getByLabel('Password', { exact: true }).fill(account.password)
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await page.getByRole('button', { name: /Local deployments/ }).click()
+    await expect(page.getByRole('button', { name: 'Active tenant: Local deployments', exact: true })).toBeVisible()
+    const draftUrl = `/library/drafts/${encodeURIComponent(packageName)}`
+    await page.goto(draftUrl)
+    const review = page.getByRole('button', { name: 'Review release', exact: true })
+    await review.click()
+    await expect(page.getByText('Orders sandbox → Orders sandbox').first()).toBeVisible()
+    await expect(page.getByText('Accounting → Accounting').first()).toBeVisible()
+    await page.getByRole('button', { name: 'Review again', exact: true }).click()
+    await page.getByRole('button', { name: 'Publish v1', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'View details for v1' })).toBeVisible()
+    const publish = async (name: string) => {
+      const checked = await api.reviewPackage({ packageName: name }, options)
+      const { summary } = await api.publishPackage({ packageName: name, revision: checked.revision, bindings: checked.suggested }, options)
+      if (!summary?.release) throw new Error('Missing release')
+      return summary.release
+    }
+    const release = await publish(packageName)
+    expect(release.version).toBe('2.0.0')
+    const call = (id: string, pin: PackageReleaseKey) => ({ id, type: 'core.callPackageEntry', configJson: JSON.stringify({
+      target: { entry: 'check', release: { package: pin.packageName, version: pin.version, digest: pin.digest } },
+    }) })
+    const { flow: dependent } = await flows.saveFlow({ flow: { name: 'Checkout', nodes: [start, call('result', release)], edges: [{ from: 'start', to: 'result' }] } }, options)
+    if (!dependent) throw new Error('Missing dependent flow')
+    await prepare('acme/checkout', [dependent.id])
+    const checkout = await publish('acme/checkout')
+    const { flow: caller } = await flows.saveFlow({ flow: { name: 'Order caller', nodes: [
+      { ...start, type: 'trigger.start' }, call('direct', release), call('indirect', checkout),
+    ], edges: [{ from: 'start', to: 'direct' }, { from: 'start', to: 'indirect' }] } }, options)
+    if (!caller) throw new Error('Missing caller')
+    await versions.publishFlow({ flowId: caller.id, expectedDraftVersion: caller.draftVersion }, options)
+    const check = async (total: number) => {
+      const { runId } = await runs.startRun({ flowId: caller.id, inputJson: '{}' }, options)
+      await expect.poll(async () => (await runs.getRun({ runId }, options)).state?.run?.status).toBe('succeeded')
+      for (const nodeId of ['direct', 'indirect']) {
+        const output = await runs.getNodeData({ runId, nodeId, side: DataSide.OUTPUT }, options)
+        expect(JSON.parse(output.itemsJson)).toMatchObject([{ total }])
+      }
+    }
+    await helper(100, savedHelper.id)
+    const checked = await api.reviewPackage({ packageName }, options)
+    const { runId } = await api.testPackageDraft({ reviewedDraft: { packageName, revision: checked.revision, bindings: checked.testBindings },
+      entryKey: 'check', itemsJson: '[{}]' }, options)
+    await expect.poll(async () => (await runs.getRun({ runId }, options)).state?.run?.status).toBe('succeeded')
+    await check(99)
+    await page.goto(draftUrl)
+    await review.click()
+    await expect(page.getByText('Added or edited Round totals')).toBeVisible()
+    const updateImage = guidePath('package-update.png')
+    if (updateImage) {
+      const update = page.locator('section').filter({ has: page.getByText('Added or edited Round totals') }).last()
+      await expect(update.getByText('Orders sandbox → Orders sandbox')).toBeVisible()
+      await update.screenshot({ path: updateImage, animations: 'disabled' })
+    }
+    await page.getByRole('button', { name: 'Update v2', exact: true }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Update v2' }).click()
+    await expect(page.getByRole('button', { name: 'View details for v2' })).toBeVisible()
+    await check(100)
+    const releases = await api.listPackageReleases({ packageName }, options)
+    expect(releases.releases.map(r => r.release?.version)).toEqual(['2.0.0', '1.0.0'])
+    expect(releases.releases[0]?.release).toEqual(release)
+    const { draft } = await api.getPackageDraft({ packageName }, options)
+    if (!draft?.manifest?.entries.check) throw new Error('Missing entry')
+    draft.manifest.entries.check.title = 'New title'
+    await api.savePackageDraft({ packageName, expectedRevision: draft.revision, manifest: draft.manifest }, options)
+    const blocked = await api.reviewPackageUpdate({ release }, options)
+    expect(blocked.entryChanges).toEqual(['check: changed title'])
+    await expect(api.updatePackage({ target: { release, bindings: blocked.suggested }, revision: blocked.revision }, options))
+      .rejects.toMatchObject({ code: Code.InvalidArgument })
+    expect((await publish(packageName)).version).toBe('3.0.0')
+    const historyUrl = `/library?package=${encodeURIComponent(packageName)}&hideUnused=1`
+    await page.goto(historyUrl)
+    await expect(page.getByText('1 hidden', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'View details for v1' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'View details for v2' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'View details for v3' })).toBeVisible()
+    const first = releases.releases[1]?.release
+    if (!first) throw new Error('Missing v1')
+    await flows.saveFlow({ flow: { name: 'Legacy orders', nodes: [{ ...start, type: 'trigger.start' }, call('check', first)],
+      edges: [{ from: 'start', to: 'check' }] } }, options)
+    await page.reload()
+    await expect(page.getByRole('checkbox', { name: 'Hide unused versions' })).toBeChecked()
+    await expect(page.getByRole('button', { name: 'View details for v1' })).toBeVisible()
+    await expect(page.getByText('0 hidden', { exact: true })).toBeVisible()
+  })
 })

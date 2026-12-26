@@ -479,6 +479,7 @@ pub fn run_to_pb(r: RunSummary) -> pb::Run {
         data_policy: policy_to_pb(r.data_policy).into(),
         data_discarded: r.data_policy.outputs_discarded(r.status),
         flow_version: r.flow_version.unwrap_or_default(),
+        package_deployment: r.package_deployment.unwrap_or_default(),
         breakpoint: r
             .breakpoint_pause_id
             .zip(r.breakpoint_node)

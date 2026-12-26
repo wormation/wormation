@@ -9,8 +9,18 @@ export default {
       steps: [
         'Open Packages and use Search library. Select the package to see its release history.',
         'When you configure a Call Package Entry node, choose the package, exact release, and entry point. Publishing a newer release does not change callers pinned to an earlier one.',
-        'Use Import package to preview a package file before you install it. Use the release actions to export a release.',
+        'Select Hide unused versions to keep the newest version, the latest available release and versions used by drafts, published flows, other packages or unfinished runs. Show all brings back older versions. This filter never deletes anything.',
+        'Choose Edit deployed version from a version’s actions to open its shared draft. Review the target carefully if the draft was started from a different version.',
+        'Choose View details to see deployments. Review restore lets you check an earlier deployment and restore it for future calls. Pending draft edits stay intact.',
+        'Use Import package to preview a package file and select local credentials. Export release downloads the original release, excluding local updates.',
       ],
+      figures: [{
+        file: 'library-releases.png',
+        width: 1014,
+        height: 140,
+        alt: 'Release history with Hide unused versions selected, one hidden version and v2 still visible.',
+        caption: 'Show all brings back older versions. Open View details to see deployments for a version.',
+      }],
     },
     {
       title: 'Work with Drafts',

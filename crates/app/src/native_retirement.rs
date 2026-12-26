@@ -273,11 +273,16 @@ pub async fn page(
     'scan: while position.section <= LAST_SECTION {
         let rows: Vec<Document> = sqlx::query_as(
             "SELECT id, seq, source,
-                CASE WHEN revision ~ '^[0-9.]{1,64}$' OR revision='test/'||id::text THEN revision END revision,
+                CASE WHEN revision ~ '^[0-9.]{1,64}$' OR revision='test/'||id::text THEN revision
+                     WHEN section=4 AND revision='deployment/'||id::text THEN (
+                         SELECT r.version FROM flow_package_releases d
+                         JOIN flow_package_releases r ON r.tenant_id=d.tenant_id AND r.id=d.deployment_of
+                         WHERE d.tenant_id=$1 AND d.id=doc.id AND r.version ~ '^[0-9.]{1,64}$'
+                     ) END revision,
                 CASE WHEN octet_length(coalesce(artifact,definition::text)) <= $6
                      THEN coalesce(artifact,definition::text) ELSE '' END content,
                 CASE WHEN length(digest)=64 THEN digest END digest
-             FROM node_behavior_documents WHERE tenant_id=$1 AND section=$2 AND (id,seq)>=($3,$4)
+             FROM node_behavior_documents doc WHERE tenant_id=$1 AND section=$2 AND (id,seq)>=($3,$4)
              ORDER BY id,seq LIMIT $5",
         )
         .bind(tenant)

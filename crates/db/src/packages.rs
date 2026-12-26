@@ -111,18 +111,35 @@ pub async fn resolve<'e>(
     tenant: Uuid,
     reference: &Reference,
 ) -> Result<Option<Entry>> {
+    resolve_call(executor, tenant, reference, None).await
+}
+
+pub async fn resolve_call<'e>(
+    executor: impl sqlx::PgExecutor<'e>,
+    tenant: Uuid,
+    reference: &Reference,
+    call: Option<(Uuid, &str)>,
+) -> Result<Option<Entry>> {
     Ok(sqlx::query_as(
         "SELECT e.member, e.release_id, e.trigger_node, e.result_node, e.result_port, e.output_schema
          FROM flow_package_releases r
-         JOIN flow_package_entries e ON e.tenant_id = r.tenant_id AND e.release_id = r.id
+         JOIN flow_package_entries e ON e.tenant_id = r.tenant_id AND e.release_id = coalesce(
+            (SELECT c.package_release_id FROM subflow_calls c
+             WHERE c.tenant_id=$1 AND c.parent_run_id=$6 AND c.node_id=$7
+               AND c.package_release_id IS NOT NULL ORDER BY attempt LIMIT 1),
+            r.active_deployment,r.id)
+         JOIN flow_package_releases d ON d.tenant_id=r.tenant_id AND d.id=e.release_id
+            AND coalesce(d.deployment_of,d.id)=r.id
          WHERE r.tenant_id = $1 AND r.name = $2 AND r.version = $3 AND r.digest = $4
-            AND NOT r.is_test AND NOT r.removed AND e.key = $5",
+            AND r.deployment_of IS NULL AND NOT r.is_test AND NOT r.removed AND e.key = $5",
     )
     .bind(tenant)
     .bind(&reference.release.package)
     .bind(&reference.release.version)
     .bind(&reference.release.digest)
     .bind(&reference.entry)
+    .bind(call.map(|c| c.0))
+    .bind(call.map(|c| c.1))
     .fetch_optional(executor)
     .await?)
 }

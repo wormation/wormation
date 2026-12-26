@@ -137,7 +137,7 @@ pub async fn named(
                     coalesce(nullif(p.summary->>'title', ''), p.name) AS name,
                     p.name AS alias
              FROM flow_package_releases p
-             WHERE p.tenant_id = $1 AND NOT p.is_test AND NOT p.removed
+             WHERE p.tenant_id = $1 AND NOT p.is_test AND NOT p.removed AND p.deployment_of IS NULL
              ORDER BY p.name, p.deprecated, p.major DESC, p.minor DESC, p.patch DESC",
             "",
             ""

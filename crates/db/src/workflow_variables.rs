@@ -61,26 +61,25 @@ fn size(value: &Value) -> Result<i32> {
     Ok(bytes.len() as i32)
 }
 
-async fn lock_flow(tx: &mut Tx<'_>, tenant: Uuid, flow: Uuid) -> Result<()> {
-    sqlx::query("SELECT id FROM flows WHERE tenant_id=$1 AND id=$2 FOR KEY SHARE")
+async fn lock_flow(tx: &mut Tx<'_>, tenant: Uuid, flow: Uuid) -> Result<Uuid> {
+    sqlx::query_scalar("SELECT coalesce(package_state_flow,id) FROM flows WHERE tenant_id=$1 AND id=$2 FOR KEY SHARE")
         .bind(tenant)
         .bind(flow)
         .fetch_optional(&mut **tx)
         .await?
-        .ok_or(Error::Missing)?;
-    Ok(())
+        .ok_or(Error::Missing)
 }
 
 pub async fn list(
     pool: &PgPool,
-    owner: Owner,
+    mut owner: Owner,
     search: &str,
     after: &str,
     limit: i64,
 ) -> Result<Vec<Metadata>> {
     let mut tx = pool.begin().await?;
     if let Some(flow) = owner.flow {
-        lock_flow(&mut tx, owner.tenant, flow).await?;
+        owner.flow = Some(lock_flow(&mut tx, owner.tenant, flow).await?);
     }
     let rows=sqlx::query_as("SELECT name,jsonb_typeof(value) AS kind,revision,bytes,writer,updated_at
         FROM workflow_variables WHERE tenant_id=$1 AND (flow_id=$2 OR (flow_id IS NULL AND $2 IS NULL))
@@ -90,10 +89,15 @@ pub async fn list(
     Ok(rows)
 }
 
-pub async fn manage(pool: &PgPool, owner: Owner, name: &str, action: Variable) -> Result<Value> {
+pub async fn manage(
+    pool: &PgPool,
+    mut owner: Owner,
+    name: &str,
+    action: Variable,
+) -> Result<Value> {
     let mut tx = pool.begin().await?;
     if let Some(flow) = owner.flow {
-        lock_flow(&mut tx, owner.tenant, flow).await?;
+        owner.flow = Some(lock_flow(&mut tx, owner.tenant, flow).await?);
     }
     let value = variable(&mut tx, owner, name, action, "user").await?;
     tx.commit().await?;
@@ -111,7 +115,7 @@ pub async fn execute(
     if !valid_name(name) {
         return Err(Error::Invalid);
     }
-    lock_flow(tx, tenant, flow).await?;
+    let state_flow = lock_flow(tx, tenant, flow).await?;
     let (manual,used):(bool,bool)=sqlx::query_as("SELECT mode='manual',used_stacks FROM runs WHERE tenant_id=$1 AND flow_id=$2 AND id=$3 AND attempts=$4 AND status='running' AND NOT cancel_requested FOR NO KEY UPDATE")
         .bind(tenant).bind(flow).bind(claim.id).bind(claim.attempt).fetch_optional(&mut **tx).await?.ok_or(Error::Lost)?;
     match operation {
@@ -123,7 +127,7 @@ pub async fn execute(
                 tx,
                 Owner {
                     tenant,
-                    flow: (!shared).then_some(flow),
+                    flow: (!shared).then_some(state_flow),
                     manual,
                 },
                 name,

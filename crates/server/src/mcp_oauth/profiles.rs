@@ -130,7 +130,7 @@ mod tests {
         let mut tools = wormation_mcp::management_tools();
         assert_eq!(
             tools.len(),
-            139,
+            142,
             "Review each changed tool for inclusion in the six narrower profiles before updating the catalogue count"
         );
         for publish in [Scope::FlowsWrite, Scope::Admin] {
@@ -155,6 +155,13 @@ mod tests {
                     p.name == "Admin" || (p.name == "Release flows" && publish == Scope::Admin)
                 );
                 assert_eq!(p.scopes.contains(&Scope::FlowsPurge), p.name == "Admin");
+                for tool in [
+                    "list_package_deployments",
+                    "review_package_update",
+                    "update_package",
+                ] {
+                    assert_eq!(p.tools.contains(&tool), p.name == "Admin");
+                }
             }
             let admin = profiles.last().unwrap();
             let mut advertised = super::super::SCOPES.map(|(scope, _)| scope);

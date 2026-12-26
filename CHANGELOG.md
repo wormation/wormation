@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Library authors can update a deployed flow package without a new release
+  when its entry points stay unchanged. Review and restore earlier deployments
+  from release details, and hide unused older versions in release history.
+  Upgrade all servers and workers together before using local updates.
+- Package review preselects saved credentials for local releases and tests.
+  Deployment overrides remain separate from draft test credentials.
+
 ## [0.68.0] - 2026-12-26
 
 ### Added

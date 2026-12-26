@@ -22,6 +22,56 @@ fn release(key: Release) -> pb::PackageReleaseKey {
     }
 }
 
+fn release_key(key: Option<pb::PackageReleaseKey>) -> Result<Release, Status> {
+    let key = key.ok_or_else(|| Status::invalid_argument("select an exact release"))?;
+    Ok(Release {
+        package: key.package_name,
+        version: key.version,
+        digest: key.digest,
+    })
+}
+
+fn deployment(value: packages::Deployment) -> pb::PackageDeployment {
+    pb::PackageDeployment {
+        number: value.number as u32,
+        digest: value.digest,
+        created_at: value.created_at.to_rfc3339(),
+        author: value.author,
+    }
+}
+
+fn suggested(value: packages::Bindings) -> pb::PackageBindings {
+    pb::PackageBindings {
+        environment: value.environment,
+        credentials: value
+            .credentials
+            .into_iter()
+            .map(|b| pb::PackageCredentialBinding {
+                alias: Some(pb::PackageCredentialAlias {
+                    alias: b.alias,
+                    credential_type: b.kind,
+                }),
+                credential_id: b.credential.to_string(),
+            })
+            .collect(),
+        ..Default::default()
+    }
+}
+
+fn update_target(
+    input: pb::ReviewPackageUpdateRequest,
+    principal: &Principal,
+) -> Result<packages::Update, Status> {
+    Ok(packages::Update {
+        release: release_key(input.release)?,
+        restore: input.restore,
+        bindings: input
+            .bindings
+            .map(|b| bindings(Some(b), principal))
+            .transpose()?,
+    })
+}
+
 fn summary(value: packages::Summary) -> pb::PackageReleaseSummary {
     pb::PackageReleaseSummary {
         release: Some(release(value.release)),
@@ -283,12 +333,14 @@ impl FlowPackageService for FlowPackageApi {
     ) -> Result<Response<pb::ListPackageReleasesResponse>, Status> {
         let tenant = auth::tenant(&req)?;
         let input = req.into_inner();
-        let mut releases = packages::catalog_filtered(
+        let (mut releases, hidden_count) = packages::release_page(
             &self.0.pool,
             tenant,
             &input.search,
             &input.package_name,
             input.offset,
+            input.hide_unused,
+            &input.visible_version,
         )
         .await
         .map_err(app_err)?;
@@ -296,6 +348,7 @@ impl FlowPackageService for FlowPackageApi {
         Ok(Response::new(pb::ListPackageReleasesResponse {
             releases: releases.into_iter().map(summary).collect(),
             next_offset,
+            hidden_count,
         }))
     }
 
@@ -417,7 +470,7 @@ impl FlowPackageService for FlowPackageApi {
         let tenant = auth::tenant(&req)?;
         let input = req.get_ref();
         let registry = self.0.tenant_nodes(tenant, None).await?;
-        let review = packages::review(
+        let mut review = packages::review(
             &self.0.pool,
             &registry,
             tenant,
@@ -426,10 +479,109 @@ impl FlowPackageService for FlowPackageApi {
         )
         .await
         .map_err(app_err)?;
+        review.restrict(auth::principal(&req)?.allows(Scope::CredentialsRead));
+        let (base_version, base_deployment, base_digest) = review.base.unwrap_or_default();
         Ok(Response::new(pb::ReviewPackageResponse {
             revision: review.revision,
             preview: Some(preview(review.preview)),
             entry_changes: review.entry_changes,
+            suggested: review.suggested.map(suggested),
+            test_bindings: review.test_bindings.map(suggested),
+            base_version,
+            base_deployment: base_deployment as u32,
+            base_digest,
+        }))
+    }
+
+    async fn list_package_deployments(
+        &self,
+        req: Request<pb::ListPackageDeploymentsRequest>,
+    ) -> Result<Response<pb::ListPackageDeploymentsResponse>, Status> {
+        let tenant = auth::tenant(&req)?;
+        let input = req.into_inner();
+        let mut rows = packages::history(
+            &self.0.pool,
+            tenant,
+            &release_key(input.release)?,
+            input.offset,
+        )
+        .await
+        .map_err(app_err)?;
+        let next_offset = page(&mut rows, input.offset);
+        Ok(Response::new(pb::ListPackageDeploymentsResponse {
+            deployments: rows.into_iter().map(deployment).collect(),
+            next_offset,
+        }))
+    }
+
+    async fn review_package_update(
+        &self,
+        req: Request<pb::ReviewPackageUpdateRequest>,
+    ) -> Result<Response<pb::ReviewPackageUpdateResponse>, Status> {
+        let principal = auth::require_scope(&req, publish_scope())?.clone();
+        let tenant = principal.tenant_id;
+        let registry = self
+            .0
+            .tenant_nodes(tenant, None)
+            .await?
+            .with_credential_access(principal.allows(Scope::CredentialsRead));
+        let review = packages::review_update(
+            &self.0.pool,
+            &registry,
+            tenant,
+            update_target(req.into_inner(), &principal)?,
+        )
+        .await
+        .map_err(app_err)?;
+        if !review.preview.credentials.is_empty() && !principal.allows(Scope::CredentialsRead) {
+            return Err(Status::permission_denied(
+                "binding requires credential access",
+            ));
+        }
+        Ok(Response::new(pb::ReviewPackageUpdateResponse {
+            revision: review.revision,
+            preview: Some(preview(review.preview)),
+            entry_changes: review.entry_changes,
+            changes: review.changes,
+            suggested: Some(suggested(review.suggested)),
+            current: review.current as u32,
+            unchanged: review.unchanged,
+            base_matches: review.base_matches,
+        }))
+    }
+
+    async fn update_package(
+        &self,
+        req: Request<pb::UpdatePackageRequest>,
+    ) -> Result<Response<pb::UpdatePackageResponse>, Status> {
+        let principal = auth::require_scope(&req, publish_scope())?.clone();
+        let input = req.into_inner();
+        let target = update_target(
+            input
+                .target
+                .ok_or_else(|| Status::invalid_argument("select a reviewed deployment"))?,
+            &principal,
+        )?;
+        if target.bindings.is_none() {
+            return Err(Status::invalid_argument("supply reviewed bindings"));
+        }
+        let registry = self
+            .0
+            .tenant_nodes(principal.tenant_id, None)
+            .await?
+            .with_credential_access(principal.allows(Scope::CredentialsRead));
+        let value = packages::update(
+            &self.0.pool,
+            &registry,
+            principal.tenant_id,
+            target,
+            &input.revision,
+            principal.internal_table_authority(),
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::UpdatePackageResponse {
+            deployment: Some(deployment(value)),
         }))
     }
 
@@ -506,12 +658,13 @@ impl FlowPackageService for FlowPackageApi {
         req: Request<pb::ReviewPackageMemberTestRequest>,
     ) -> Result<Response<pb::ReviewPackageMemberTestResponse>, Status> {
         let tenant = auth::tenant(&req)?;
+        let can_read = auth::principal(&req)?.allows(Scope::CredentialsRead);
         let input = req
             .into_inner()
             .target
             .ok_or_else(|| Status::invalid_argument("select a package member and trigger"))?;
         let registry = self.0.tenant_nodes(tenant, None).await?;
-        let review = packages::review_member_test(
+        let mut review = packages::review_member_test(
             &self.0.pool,
             &registry,
             tenant,
@@ -523,9 +676,11 @@ impl FlowPackageService for FlowPackageApi {
         )
         .await
         .map_err(app_err)?;
+        review.restrict(can_read);
         Ok(Response::new(pb::ReviewPackageMemberTestResponse {
             revision: review.revision,
             preview: Some(preview(review.preview)),
+            suggested: review.suggested.map(suggested),
         }))
     }
 

@@ -36,14 +36,14 @@ pub async fn claim_keys(
         .execute(&mut **tx)
         .await?;
     let flow: Option<Uuid> =
-        sqlx::query_scalar("SELECT id FROM flows WHERE tenant_id = $1 AND id = $2 FOR KEY SHARE")
+        sqlx::query_scalar("SELECT coalesce(package_state_flow,id) FROM flows WHERE tenant_id = $1 AND id = $2 FOR KEY SHARE")
             .bind(scope.tenant)
             .bind(scope.flow)
             .fetch_optional(&mut **tx)
             .await?;
-    if flow.is_none() {
+    let Some(flow) = flow else {
         return Ok(DedupClaim::LostClaim);
-    }
+    };
     let manual: Option<bool> = sqlx::query_scalar(
         "SELECT mode = 'manual' FROM runs WHERE tenant_id = $1 AND flow_id = $2
             AND id = $3 AND attempts = $4 AND status = 'running' AND NOT cancel_requested
@@ -58,6 +58,7 @@ pub async fn claim_keys(
     let Some(manual) = manual else {
         return Ok(DedupClaim::LostClaim);
     };
+    let scope = DedupScope { flow, ..scope };
 
     sqlx::query("DELETE FROM workflow_dedup_keys WHERE tenant_id = $1 AND expires_at <= statement_timestamp()")
         .bind(scope.tenant)
@@ -189,11 +190,12 @@ async fn claim_changes(
 /// and both execution modes.
 pub async fn count_keys(pool: &PgPool, tenant: Uuid, flow: Uuid, node: &str) -> Result<u64> {
     let count: i64 = sqlx::query_scalar(
-        "SELECT (SELECT count(*) FROM workflow_dedup_keys
-                 WHERE tenant_id = $1 AND flow_id = $2 AND node_id = $3
+        "WITH owner AS (SELECT coalesce(package_state_flow,id) AS id FROM flows WHERE tenant_id=$1 AND id=$2)
+         SELECT (SELECT count(*) FROM workflow_dedup_keys
+                 WHERE tenant_id = $1 AND flow_id = (SELECT id FROM owner) AND node_id = $3
                      AND expires_at > statement_timestamp())
               + (SELECT count(*) FROM workflow_dedup_baselines
-                 WHERE tenant_id = $1 AND flow_id = $2 AND node_id = $3)",
+                 WHERE tenant_id = $1 AND flow_id = (SELECT id FROM owner) AND node_id = $3)",
     )
     .bind(tenant)
     .bind(flow)
@@ -212,6 +214,8 @@ pub async fn clear_keys(pool: &PgPool, tenant: Uuid, flow: Uuid, node: &str) -> 
         .bind(tenant)
         .execute(&mut *tx)
         .await?;
+    let flow: Uuid = sqlx::query_scalar("SELECT coalesce(package_state_flow,id) FROM flows WHERE tenant_id=$1 AND id=$2 FOR KEY SHARE")
+        .bind(tenant).bind(flow).fetch_optional(&mut *tx).await?.unwrap_or(flow);
     let deleted = sqlx::query(
         "DELETE FROM workflow_dedup_keys
          WHERE tenant_id = $1 AND flow_id = $2 AND node_id = $3",

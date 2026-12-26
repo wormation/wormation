@@ -111,6 +111,8 @@ message Run {
   int64 flow_version = 20;
   BreakpointPause breakpoint = 21;
   HistoricalSource historical_source = 22;
+  // Present for installed package members, including private helpers.
+  string package_deployment = 23;
 }
 
 message BreakpointPause {

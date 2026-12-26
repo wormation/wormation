@@ -14,6 +14,9 @@ service FlowPackageService {
   rpc AddPackageMembers(AddPackageMembersRequest) returns (AddPackageMembersResponse);
   rpc RemovePackageMember(RemovePackageMemberRequest) returns (RemovePackageMemberResponse);
   rpc ReviewPackage(ReviewPackageRequest) returns (ReviewPackageResponse);
+  rpc ListPackageDeployments(ListPackageDeploymentsRequest) returns (ListPackageDeploymentsResponse);
+  rpc ReviewPackageUpdate(ReviewPackageUpdateRequest) returns (ReviewPackageUpdateResponse);
+  rpc UpdatePackage(UpdatePackageRequest) returns (UpdatePackageResponse);
   rpc PublishPackage(PublishPackageRequest) returns (PublishPackageResponse);
   rpc TestPackageDraft(TestPackageDraftRequest) returns (TestPackageDraftResponse);
   rpc ReviewPackageMemberTest(ReviewPackageMemberTestRequest) returns (ReviewPackageMemberTestResponse);
@@ -56,10 +59,13 @@ message ListPackageReleasesRequest {
   uint32 offset = 2;
   // When set, limit results to this exact package name.
   string package_name = 3;
+  bool hide_unused = 4;
+  string visible_version = 5;
 }
 message ListPackageReleasesResponse {
   repeated PackageReleaseSummary releases = 1;
   optional uint32 next_offset = 2;
+  uint32 hidden_count = 3;
 }
 message ListPackageDraftsRequest {
   string search = 1;
@@ -188,7 +194,47 @@ message ReviewPackageResponse {
   string revision = 1;
   PackagePreview preview = 2;
   repeated string entry_changes = 3;
+  PackageBindings suggested = 4;
+  PackageBindings test_bindings = 5;
+  string base_version = 6;
+  uint32 base_deployment = 7;
+  string base_digest = 8;
 }
+message PackageDeployment {
+  uint32 number = 1;
+  string digest = 2;
+  string created_at = 3;
+  string author = 4;
+}
+message ListPackageDeploymentsRequest {
+  PackageReleaseKey release = 1;
+  uint32 offset = 2;
+}
+message ListPackageDeploymentsResponse {
+  repeated PackageDeployment deployments = 1;
+  optional uint32 next_offset = 2;
+}
+message ReviewPackageUpdateRequest {
+  PackageReleaseKey release = 1;
+  // Zero selects the saved draft.
+  uint32 restore = 2;
+  PackageBindings bindings = 3;
+}
+message ReviewPackageUpdateResponse {
+  string revision = 1;
+  PackagePreview preview = 2;
+  repeated string entry_changes = 3;
+  repeated string changes = 4;
+  PackageBindings suggested = 5;
+  uint32 current = 6;
+  bool unchanged = 7;
+  bool base_matches = 8;
+}
+message UpdatePackageRequest {
+  ReviewPackageUpdateRequest target = 1;
+  string revision = 2;
+}
+message UpdatePackageResponse { PackageDeployment deployment = 1; }
 message PublishPackageRequest {
   string package_name = 1;
   // Omit if review selected the next version automatically.
@@ -215,6 +261,7 @@ message ReviewPackageMemberTestRequest { PackageMemberTestTarget target = 1; }
 message ReviewPackageMemberTestResponse {
   string revision = 1;
   PackagePreview preview = 2;
+  PackageBindings suggested = 3;
 }
 message TestPackageMemberRequest {
   PackageMemberTestTarget target = 1;

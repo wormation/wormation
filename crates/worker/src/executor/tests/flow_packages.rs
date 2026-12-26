@@ -237,6 +237,10 @@ async fn finish_nested(pool: &PgPool, parent: Uuid) -> Outcome {
     let outer = claim(pool).await;
     assert_eq!(outer.id, parent);
     assert_eq!(execute(pool, outer).await, Outcome::Suspended);
+    resume_nested(pool, parent).await
+}
+
+async fn resume_nested(pool: &PgPool, parent: Uuid) -> Outcome {
     let child = claim(pool).await;
     assert_eq!(execute(pool, child).await, Outcome::Suspended);
     finish(pool, claim(pool).await).await;
@@ -256,10 +260,400 @@ async fn finish_nested(pool: &PgPool, parent: Uuid) -> Outcome {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn update_keeps_dispatched_helpers_and_release_pins(pool: PgPool) {
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    let (state, helper) = author(&pool, &registry).await;
+    let release = publish(&pool, &registry, "").await.release;
+    let original = packages::export(&pool, SOURCE, PACKAGE, &release.version)
+        .await
+        .unwrap();
+    let request = |restore| packages::Update {
+        release: release.clone(),
+        restore,
+        bindings: Some(bindings()),
+    };
+    let initial = packages::review_update(&pool, &registry, SOURCE, request(0))
+        .await
+        .unwrap();
+    assert!(initial.unchanged && initial.base_matches);
+    let old = execute_parent(&pool, SOURCE, &release, json!({"orderId":1}), true).await;
+    assert_eq!(execute(&pool, claim(&pool).await).await, Outcome::Suspended);
+    // Lose the entry worker before it dispatches the private helper.
+    let lost = claim(&pool).await;
+    set_helper(&pool, &registry, helper, "{{ false }}").await;
+    assert!(matches!(
+        packages::update(
+            &pool,
+            &registry,
+            SOURCE,
+            request(0),
+            &initial.revision,
+            Default::default()
+        )
+        .await,
+        Err(Error::Conflict(_))
+    ));
+    let review = packages::review_update(&pool, &registry, SOURCE, request(0))
+        .await
+        .unwrap();
+    assert!(!review.unchanged && review.entry_changes.is_empty());
+    let apply = || {
+        packages::update(
+            &pool,
+            &registry,
+            SOURCE,
+            request(0),
+            &review.revision,
+            Default::default(),
+        )
+    };
+    let (a, b) = tokio::join!(apply(), apply());
+    assert_ne!(a.is_ok(), b.is_ok());
+    assert_eq!(a.or(b).unwrap().number, 2);
+    // Both the original artifact and the private snapshot must remain
+    // inspectable by the native-node retirement inventory.
+    let inventory = wormation_app::native_retirement::list(&pool, &registry, SOURCE, "")
+        .await
+        .unwrap();
+    assert!(inventory.next_cursor.is_empty());
+    assert!(!inventory.references.iter().any(|r| r.source == "package"));
+    let reference = wormation_triggers::package::Reference {
+        release: release.clone(),
+        entry: ENTRY.into(),
+    };
+    let pinned =
+        wormation_db::packages::resolve_call(&pool, SOURCE, &reference, Some((old, "entry")))
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(pinned.member, lost.flow_id);
+    let live = wormation_db::packages::resolve(&pool, SOURCE, &reference)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(pinned.member, live.member);
+    sqlx::query(
+        "UPDATE runs SET heartbeat_at=now()-interval '2 minutes' WHERE tenant_id=$1 AND id=$2",
+    )
+    .bind(SOURCE)
+    .bind(lost.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(queue::requeue_stale(&pool, 60, 10).await.unwrap(), 1);
+    packages::install(&pool, &registry, SOURCE, &original, bindings(), None)
+        .await
+        .unwrap();
+    let mut invalid = request(0);
+    invalid.release.digest = "mismatched".into();
+    assert!(
+        packages::review_update(&pool, &registry, SOURCE, invalid)
+            .await
+            .is_err()
+    );
+    assert!(
+        packages::review_update(&pool, &registry, new_tenant(&pool).await, request(0))
+            .await
+            .is_err()
+    );
+    assert_eq!(resume_nested(&pool, old).await, Outcome::Succeeded);
+    let fresh = execute_parent(&pool, SOURCE, &release, json!({"orderId":2}), true).await;
+    assert_eq!(finish_nested(&pool, fresh).await, Outcome::Succeeded);
+    for (id, valid) in [(old, true), (fresh, false)] {
+        let (children, _) = wormation_db::runs::children(&pool, SOURCE, id, "entry", 1, 0)
+            .await
+            .unwrap();
+        let expected = format!("{PACKAGE}@1.0.0 · Deployment {}", if valid { 1 } else { 2 });
+        assert_eq!(
+            children[0].package_deployment.as_deref(),
+            Some(expected.as_str())
+        );
+        assert_eq!(
+            queue::port_items(&pool, SOURCE, id, "entry", "main")
+                .await
+                .unwrap()[0]["valid"],
+            valid
+        );
+    }
+    assert_eq!(
+        packages::export(&pool, SOURCE, PACKAGE, &release.version)
+            .await
+            .unwrap(),
+        original
+    );
+    assert_eq!(
+        packages::catalog(&pool, SOURCE, "", 0).await.unwrap().len(),
+        1
+    );
+    let restore = packages::review_update(&pool, &registry, SOURCE, request(1))
+        .await
+        .unwrap();
+    let result = packages::update(
+        &pool,
+        &registry,
+        SOURCE,
+        request(1),
+        &restore.revision,
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.digest, release.digest);
+    assert_eq!(
+        packages::history(&pool, SOURCE, &release, 0)
+            .await
+            .unwrap()
+            .len(),
+        3
+    );
+    let before_publish = packages::review_update(&pool, &registry, SOURCE, request(0))
+        .await
+        .unwrap();
+    assert!(!before_publish.base_matches);
+    assert_eq!(publish(&pool, &registry, "").await.release.version, "2.0.0");
+    assert!(matches!(
+        packages::update(
+            &pool,
+            &registry,
+            SOURCE,
+            request(0),
+            &before_publish.revision,
+            Default::default()
+        )
+        .await,
+        Err(Error::Conflict(_))
+    ));
+    let mut draft = state.draft;
+    draft
+        .entries
+        .insert("added".into(), draft.entries[ENTRY].clone());
+    packages::save_draft(&pool, SOURCE, PACKAGE, state.revision, draft)
+        .await
+        .unwrap();
+    let blocked = packages::review_update(&pool, &registry, SOURCE, request(0))
+        .await
+        .unwrap();
+    assert_eq!(blocked.entry_changes, ["Added added"]);
+    assert!(
+        packages::update(
+            &pool,
+            &registry,
+            SOURCE,
+            request(0),
+            &blocked.revision,
+            Default::default()
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(publish(&pool, &registry, "").await.release.version, "3.0.0");
+    let (visible, hidden) = packages::release_page(&pool, SOURCE, "", PACKAGE, 0, true, "")
+        .await
+        .unwrap();
+    assert_eq!(hidden, 1);
+    assert_eq!(visible.len(), 2);
+    assert_eq!(visible[1].release, release);
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn trigger_only_optional_input_requires_a_new_package_release(pool: PgPool) {
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    let (state, _) = author(&pool, &registry).await;
+    let release = publish(&pool, &registry, "").await.release;
+    let public = state
+        .members
+        .iter()
+        .find(|m| m.key == state.draft.entries[ENTRY].member)
+        .unwrap();
+    let mut row = flows::get(&pool, SOURCE, public.id).await.unwrap();
+    row.definition
+        .0
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == "input")
+        .unwrap()
+        .config["inputSchema"]["properties"]["currency"] = json!({"type":"string"});
+    flows::save_version(
+        &pool,
+        &registry,
+        SOURCE,
+        flows::Save {
+            id: Some(public.id),
+            name: &row.name,
+            definition: &row.definition,
+            enabled: false,
+            settings: None,
+            expected_updated_at: None,
+        },
+        versions::Edit::default(),
+    )
+    .await
+    .unwrap();
+    let request = || packages::Update {
+        release: release.clone(),
+        restore: 0,
+        bindings: Some(bindings()),
+    };
+    let checked = packages::review_update(&pool, &registry, SOURCE, request())
+        .await
+        .unwrap();
+    assert_eq!(
+        checked.entry_changes,
+        ["validate-order: changed input schema"]
+    );
+    assert!(matches!(
+        packages::update(
+            &pool,
+            &registry,
+            SOURCE,
+            request(),
+            &checked.revision,
+            Default::default()
+        )
+        .await,
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(publish(&pool, &registry, "").await.release.version, "2.0.0");
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn deprecation_during_review_prevents_switch_and_keeps_draft(pool: PgPool) {
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    let (_, helper) = author(&pool, &registry).await;
+    let release = publish(&pool, &registry, "1.2.3").await.release;
+    set_helper(&pool, &registry, helper, "{{ false }}").await;
+    let target = || packages::Update {
+        release: release.clone(),
+        restore: 0,
+        bindings: Some(bindings()),
+    };
+    let checked = packages::review_update(&pool, &registry, SOURCE, target())
+        .await
+        .unwrap();
+    // Hold the same row lock as deprecate while the update starts.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("UPDATE flow_package_releases SET deprecated=true WHERE tenant_id=$1 AND name=$2 AND version=$3")
+        .bind(SOURCE).bind(PACKAGE).bind(&release.version).execute(&mut *tx).await.unwrap();
+    let (result, commit) = tokio::join!(
+        packages::update(
+            &pool,
+            &registry,
+            SOURCE,
+            target(),
+            &checked.revision,
+            Default::default()
+        ),
+        tx.commit()
+    );
+    commit.unwrap();
+    assert!(matches!(result, Err(Error::Conflict(_))));
+    assert_eq!(
+        packages::history(&pool, SOURCE, &release, 0)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    let next = publish(&pool, &registry, "").await.release;
+    for (pin, valid) in [(&release, true), (&next, false)] {
+        let parent = execute_parent(&pool, SOURCE, pin, json!({"orderId":7}), true).await;
+        assert_eq!(finish_nested(&pool, parent).await, Outcome::Succeeded);
+        assert_eq!(
+            queue::port_items(&pool, SOURCE, parent, "entry", "main")
+                .await
+                .unwrap()[0]["valid"],
+            valid
+        );
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn deployments_share_member_dedup_keys_only_within_the_same_release(pool: PgPool) {
+    use wormation_db::workflow_state::{DedupClaim, DedupScope, claim_keys};
+    use wormation_engine::state::DedupPolicy;
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    let (_, helper) = author(&pool, &registry).await;
+    let one = publish(&pool, &registry, "").await.release;
+    let two = publish(&pool, &registry, "").await.release;
+    for (index, release) in [&one, &one, &two].into_iter().enumerate() {
+        if index == 1 {
+            set_helper(&pool, &registry, helper, "{{ false }}").await;
+            let target = || packages::Update {
+                release: one.clone(),
+                restore: 0,
+                bindings: Some(bindings()),
+            };
+            let review = packages::review_update(&pool, &registry, SOURCE, target())
+                .await
+                .unwrap();
+            packages::update(
+                &pool,
+                &registry,
+                SOURCE,
+                target(),
+                &review.revision,
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        }
+        execute_parent(&pool, SOURCE, release, json!({"orderId":1}), true).await;
+        assert_eq!(execute(&pool, claim(&pool).await).await, Outcome::Suspended);
+        let entry = claim(&pool).await;
+        let mut tx = pool.begin().await.unwrap();
+        let result = claim_keys(
+            &mut tx,
+            DedupScope {
+                tenant: SOURCE,
+                flow: entry.flow_id,
+                claim: entry.claim(),
+                node: "input",
+                generation: 1,
+            },
+            DedupPolicy::AcrossRuns { ttl_seconds: 3600 },
+            &["order-1".into()],
+        )
+        .await
+        .unwrap();
+        assert!(
+            matches!(result,DedupClaim::Accepted(positions) if positions.is_empty()==(index==1))
+        );
+        tx.commit().await.unwrap();
+        assert_eq!(execute(&pool, entry).await, Outcome::Suspended);
+        for _ in 0..3 {
+            finish(&pool, claim(&pool).await).await;
+        }
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn delete_only_unpinned_deprecated_releases_and_reserve_the_version(pool: PgPool) {
     let registry = Registry::with_builtins(&BuiltinOptions::default());
-    author(&pool, &registry).await;
+    let (_, helper) = author(&pool, &registry).await;
     let release = publish(&pool, &registry, "").await.release;
+    set_helper(&pool, &registry, helper, "{{ false }}").await;
+    let target = || packages::Update {
+        release: release.clone(),
+        restore: 0,
+        bindings: Some(bindings()),
+    };
+    let checked = packages::review_update(&pool, &registry, SOURCE, target())
+        .await
+        .unwrap();
+    packages::update(
+        &pool,
+        &registry,
+        SOURCE,
+        target(),
+        &checked.revision,
+        Default::default(),
+    )
+    .await
+    .unwrap();
     let export = packages::export(&pool, SOURCE, PACKAGE, &release.version)
         .await
         .unwrap();
@@ -281,6 +675,11 @@ async fn delete_only_unpinned_deprecated_releases_and_reserve_the_version(pool: 
     packages::deprecate(&pool, SOURCE, PACKAGE, &release.version, None)
         .await
         .unwrap();
+    assert!(
+        packages::review_update(&pool, &registry, SOURCE, target())
+            .await
+            .is_err()
+    );
 
     let save = |id, definition| {
         flows::save_version(
@@ -1219,7 +1618,7 @@ async fn package_boundaries_reject_private_calls_and_invalid_contract_items(pool
 #[ignore = "needs Postgres (just test-db)"]
 async fn declared_package_dependencies_can_be_restored_with_their_consumers(pool: PgPool) {
     let registry = Registry::with_builtins(&BuiltinOptions::default());
-    author(&pool, &registry).await;
+    let (state, helper) = author(&pool, &registry).await;
     let orders = publish(&pool, &registry, "1.0.0").await;
     let orders_file = packages::export(&pool, SOURCE, PACKAGE, "1.0.0")
         .await
@@ -1247,6 +1646,84 @@ async fn declared_package_dependencies_can_be_restored_with_their_consumers(pool
     let checkout = packages::install(&pool, &registry, SOURCE, &text, bindings(), None)
         .await
         .unwrap();
+    let request = || packages::Update {
+        release: orders.release.clone(),
+        restore: 0,
+        bindings: Some(bindings()),
+    };
+    set_helper(&pool, &registry, helper, "{{ false }}").await;
+    let reviewed = packages::review_update(&pool, &registry, SOURCE, request())
+        .await
+        .unwrap();
+    packages::update(
+        &pool,
+        &registry,
+        SOURCE,
+        request(),
+        &reviewed.revision,
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    let parent = execute_parent(&pool, SOURCE, &checkout.release, json!({"orderId":5}), true).await;
+    for _ in 0..3 {
+        assert_eq!(execute(&pool, claim(&pool).await).await, Outcome::Suspended);
+    }
+    for _ in 0..4 {
+        finish(&pool, claim(&pool).await).await;
+    }
+    assert_eq!(
+        queue::port_items(&pool, SOURCE, parent, "entry", "main")
+            .await
+            .unwrap()[0]["valid"],
+        false
+    );
+    let member = state.members.iter().find(|m| m.key == public).unwrap();
+    let mut cycle = dependent.members[0].definition.clone();
+    cycle
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == "result")
+        .unwrap()
+        .config = scope("acme/checkout", "1.0.0", &checkout.release.digest, ENTRY);
+    flows::save_version(
+        &pool,
+        &registry,
+        SOURCE,
+        flows::Save {
+            id: Some(member.id),
+            name: &member.name,
+            definition: &cycle,
+            enabled: false,
+            settings: None,
+            expected_updated_at: None,
+        },
+        versions::Edit::default(),
+    )
+    .await
+    .unwrap();
+    let blocked = packages::review_update(&pool, &registry, SOURCE, request())
+        .await
+        .unwrap();
+    assert!(
+        blocked
+            .preview
+            .problems
+            .iter()
+            .any(|message| message.contains("cycle"))
+    );
+    assert!(
+        packages::update(
+            &pool,
+            &registry,
+            SOURCE,
+            request(),
+            &blocked.revision,
+            Default::default()
+        )
+        .await
+        .is_err()
+    );
     packages::deprecate(&pool, SOURCE, PACKAGE, "1.0.0", None)
         .await
         .unwrap();
@@ -1548,6 +2025,18 @@ async fn package_install_binds_local_credentials_and_snapshots_only_declared_var
         .await
         .unwrap();
     assert_eq!(review.preview.credentials.len(), 1);
+    assert_eq!(
+        review.suggested.as_ref().unwrap().credentials,
+        bound(credential).credentials
+    );
+    let production: Uuid = sqlx::query_scalar(
+        "INSERT INTO credentials (id,tenant_id,name,type,sealed_fields,key_id,public_meta)
+         VALUES (gen_random_uuid(),$1,'Production','httpBearer','{}','fixture','{}') RETURNING id",
+    )
+    .bind(SOURCE)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     packages::publish(
         &pool,
         &registry,
@@ -1557,15 +2046,133 @@ async fn package_install_binds_local_credentials_and_snapshots_only_declared_var
             package: PACKAGE,
             version: "1.0.0",
             revision: &review.revision,
-            bindings: bound(credential),
+            bindings: bound(production),
             actor: None,
         },
     )
     .await
     .unwrap();
+    let mut next = packages::review(&pool, &registry, SOURCE, PACKAGE, "")
+        .await
+        .unwrap();
+    assert_eq!(next.suggested, Some(bound(production)));
+    assert_eq!(
+        next.test_bindings.as_ref().unwrap().credentials,
+        bound(credential).credentials
+    );
+    let target = |bindings| packages::Update {
+        release: review.preview.summary.release.clone(),
+        restore: 0,
+        bindings,
+    };
+    let update = packages::review_update(&pool, &registry, SOURCE, target(None))
+        .await
+        .unwrap();
+    assert_eq!(update.suggested, bound(production));
+    assert!(update.unchanged);
+    next.restrict(false);
+    assert!(next.suggested.is_none() && next.test_bindings.is_none());
+    set_helper(&pool, &registry, helper, "{{ false }}").await;
+    let checked = packages::review_update(&pool, &registry, SOURCE, target(None))
+        .await
+        .unwrap();
+    assert_eq!(checked.suggested, bound(production));
+    let temporary: Uuid = sqlx::query_scalar(
+        "INSERT INTO credentials (id,tenant_id,name,type,sealed_fields,key_id,public_meta)
+         VALUES (gen_random_uuid(),$1,'Temporary','httpBearer','{}','fixture','{}') RETURNING id",
+    )
+    .bind(SOURCE)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let stale = packages::review_update(&pool, &registry, SOURCE, target(Some(bound(temporary))))
+        .await
+        .unwrap();
+    assert!(stale.preview.problems.is_empty());
+    sqlx::query("DELETE FROM credentials WHERE tenant_id=$1 AND id=$2")
+        .bind(SOURCE)
+        .bind(temporary)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        packages::update(
+            &pool, &registry, SOURCE, target(Some(stale.suggested)), &stale.revision, Default::default()
+        ).await,
+        Err(Error::Invalid(message)) if message.contains("Source API")
+    ));
+    for changed in [bound(credential), bound(Uuid::new_v4()), bindings()] {
+        assert!(matches!(
+            packages::update(
+                &pool,
+                &registry,
+                SOURCE,
+                target(Some(changed)),
+                &checked.revision,
+                Default::default()
+            )
+            .await,
+            Err(Error::Conflict(_))
+        ));
+    }
+    let missing = packages::review_update(
+        &pool,
+        &registry,
+        SOURCE,
+        target(Some(bound(Uuid::new_v4()))),
+    )
+    .await
+    .unwrap();
+    assert!(
+        missing
+            .preview
+            .problems
+            .iter()
+            .any(|message| message.contains("Source API"))
+    );
+    packages::update(
+        &pool,
+        &registry,
+        SOURCE,
+        target(Some(checked.suggested)),
+        &checked.revision,
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    let next = packages::review(&pool, &registry, SOURCE, PACKAGE, "")
+        .await
+        .unwrap();
+    assert_eq!(
+        next.test_bindings.unwrap().credentials,
+        bound(credential).credentials
+    );
+    packages::publish(
+        &pool,
+        &registry,
+        SOURCE,
+        packages::Publish {
+            table_access: Default::default(),
+            package: PACKAGE,
+            version: "",
+            revision: &next.revision,
+            bindings: next.suggested.unwrap(),
+            actor: None,
+        },
+    )
+    .await
+    .unwrap();
+    let deployed: Vec<String> = sqlx::query_scalar(
+        "SELECT node->'config'->>'credential' FROM flow_package_releases r
+         JOIN flows f ON f.tenant_id=r.tenant_id AND f.package_release_id=coalesce(r.active_deployment,r.id)
+         CROSS JOIN LATERAL jsonb_array_elements(f.definition->'nodes') node
+         WHERE r.tenant_id=$1 AND r.name=$2 AND r.deployment_of IS NULL AND NOT r.is_test AND node->>'id'='http'"
+    ).bind(SOURCE).bind(PACKAGE).fetch_all(&pool).await.unwrap();
+    assert_eq!(deployed, vec![production.to_string(); 2]);
     let text = packages::export(&pool, SOURCE, PACKAGE, "1.0.0")
         .await
         .unwrap();
+    assert!(!text.contains(&production.to_string()));
     assert!(text.contains("wormation:credential:0"));
     let legacy = text.replace("wormation:credential:0", "rustmation:credential:0");
     packages::Artifact::decode(&legacy, &registry).unwrap();
@@ -1576,7 +2183,14 @@ async fn package_install_binds_local_credentials_and_snapshots_only_declared_var
     );
 
     let receiver = new_tenant(&pool).await;
-    let receiver_credential = configure(&pool, receiver, "Receiver API").await;
+    let receiver_credential = configure(&pool, receiver, "Source API").await;
+    let mut unbound = bound(receiver_credential);
+    unbound.credentials.clear();
+    assert!(
+        packages::install(&pool, &registry, receiver, &text, unbound, None)
+            .await
+            .is_err()
+    );
     assert!(
         packages::install(&pool, &registry, receiver, &text, bound(credential), None)
             .await

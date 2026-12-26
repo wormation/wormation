@@ -74,6 +74,9 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   const call = (name: string, args: Record<string, unknown>) => request.post('/mcp', {
     headers, data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } },
   })
+  for (const name of ['list_package_deployments', 'review_package_update', 'update_package']) {
+    expect(await (await call(name, {})).json()).toMatchObject({ result: { isError: true, content: [{ text: expect.stringContaining('Tool unavailable') }] } })
+  }
   const created: unknown = await (await call('create_flow', { name: 'Agent draft' })).json()
   if (!created || typeof created !== 'object' || !('result' in created) || !created.result || typeof created.result !== 'object'
     || !('structuredContent' in created.result)) throw Error('Creation failed')
@@ -164,8 +167,9 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   await page.setViewportSize({ width: 1280, height: 900 })
   await choose('Admin')
   const all = await selected()
-  expect(all).toHaveLength(139)
+  expect(all).toHaveLength(142)
   expect(all).toEqual(expect.arrayContaining(['try_mcp_tool', 'check_mcp_bindings', 'decide_agent_tool',
+    'list_package_deployments', 'review_package_update', 'update_package',
     'begin_grpc_reflection', 'get_grpc_reflection', 'list_native_references', 'purge_archived_flows', 'review_plugin_credentials',
     'list_dashboards', 'get_dashboard', 'query_dashboard_panel', 'get_dashboard_query_result',
     'save_dashboard', 'delete_dashboard', 'preview_dashboard_panel']))

@@ -190,6 +190,7 @@ fn run_info(run: &RunSummary) -> Value {
         "parent_run_id": run.parent_run_id, "parent_flow_id": run.parent_flow_id, "parent_node_id": run.parent_node_id,
         "error": run.error, "created_at": run.created_at, "finished_at": run.finished_at,
         "data_discarded": run.data_policy.outputs_discarded(run.status), "flow_version": run.flow_version,
+        "package_deployment": run.package_deployment,
         "breakpoint": run.breakpoint_pause_id.map(|id| json!({
             "id": id, "node_id": run.breakpoint_node, "expires_at": run.breakpoint_expires_at,
         })),
@@ -389,6 +390,8 @@ struct LibraryPage {
     search: Option<String>,
     /// Omit to browse all packages, or pass an exact namespace/name.
     package_name: Option<String>,
+    hide_unused: Option<bool>,
+    visible_version: Option<String>,
     offset: Option<u32>,
     limit: Option<u32>,
 }
@@ -411,6 +414,47 @@ struct PackageDelete {
     package: String,
     version: String,
     digest: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct DeploymentPage {
+    package: String,
+    version: String,
+    digest: String,
+    offset: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct DeploymentTarget {
+    package: String,
+    version: String,
+    digest: String,
+    /// Omit to use the saved draft, or select a historical deployment number.
+    restore: Option<u32>,
+    bindings: Option<Value>,
+}
+
+impl DeploymentTarget {
+    fn request(self, parts: &Parts) -> Result<packages::Update, ErrorData> {
+        Ok(packages::Update {
+            release: wormation_triggers::package::Release {
+                package: self.package,
+                version: self.version,
+                digest: self.digest,
+            },
+            restore: self.restore.unwrap_or_default(),
+            bindings: self
+                .bindings
+                .map(|v| package_bindings(parts, v))
+                .transpose()?,
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct DeploymentApply {
+    target: DeploymentTarget,
+    revision: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1462,18 +1506,95 @@ impl Mcp {
         let tenant = tenant(&parts, Scope::FlowsRead)?;
         let offset = input.offset.unwrap_or_default();
         let limit = input.limit.unwrap_or(4).clamp(1, 10) as usize;
-        let mut releases = packages::catalog_filtered(
+        let (mut releases, hidden_count) = packages::release_page(
             &self.pool,
             tenant,
             input.search.as_deref().unwrap_or_default(),
             input.package_name.as_deref().unwrap_or_default(),
             offset,
+            input.hide_unused.unwrap_or(false),
+            input.visible_version.as_deref().unwrap_or_default(),
         )
         .await
         .map_err(app_error)?;
         let next_offset = (releases.len() > limit).then(|| offset.saturating_add(limit as u32));
         releases.truncate(limit);
-        output(json!({ "releases": releases, "next_offset": next_offset }))
+        output(
+            json!({ "releases": releases, "next_offset": next_offset,"hidden_count":hidden_count }),
+        )
+    }
+
+    #[tool(
+        description = "List deployment history for one exact installed package release, newest first.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_package_deployments(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<DeploymentPage>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::FlowsRead)?;
+        let offset = input.offset.unwrap_or_default();
+        let key = wormation_triggers::package::Release {
+            package: input.package,
+            version: input.version,
+            digest: input.digest,
+        };
+        let mut rows = packages::history(&self.pool, tenant, &key, offset)
+            .await
+            .map_err(app_error)?;
+        let next_offset = (rows.len() > 50).then(|| offset.saturating_add(50));
+        rows.truncate(50);
+        output(json!({"deployments":rows,"next_offset":next_offset}))
+    }
+
+    #[tool(
+        description = "Review a saved draft or restore against an exact deployment. Entry changes require a new release. Supply suggested bindings and revision to update_package.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn review_package_update(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<DeploymentTarget>,
+    ) -> Tool {
+        tenant(&parts, Scope::FlowsWrite)?;
+        let id = tenant(&parts, wormation_auth::publish_scope())?;
+        let registry = self.authoring_nodes(id, &parts).await?;
+        let review = packages::review_update(&self.pool, &registry, id, input.request(&parts)?)
+            .await
+            .map_err(app_error)?;
+        if !review.preview.credentials.is_empty() {
+            tenant(&parts, Scope::CredentialsRead)?;
+        }
+        output(json!(review))
+    }
+
+    #[tool(
+        description = "Apply a reviewed package update or restore. Future calls to this exact version in this tenant use the deployment. Supply target including reviewed bindings and revision."
+    )]
+    async fn update_package(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<DeploymentApply>,
+    ) -> Tool {
+        tenant(&parts, Scope::FlowsWrite)?;
+        let id = tenant(&parts, wormation_auth::publish_scope())?;
+        let target = input.target.request(&parts)?;
+        if target.bindings.is_none() {
+            return Err(ErrorData::invalid_params("supply reviewed bindings", None));
+        }
+        let registry = self.authoring_nodes(id, &parts).await?;
+        let result = packages::update(
+            &self.pool,
+            &registry,
+            id,
+            target,
+            &input.revision,
+            table_authority(&parts),
+        )
+        .await
+        .map_err(app_error)?;
+        output(json!(result))
     }
 
     #[tool(
@@ -1583,7 +1704,7 @@ impl Mcp {
     ) -> Tool {
         let tenant = tenant(&parts, Scope::FlowsWrite)?;
         let registry = self.tenant_nodes(tenant).await?;
-        let value = packages::review(
+        let mut value = packages::review(
             &self.pool,
             &registry,
             tenant,
@@ -1592,6 +1713,7 @@ impl Mcp {
         )
         .await
         .map_err(app_error)?;
+        value.restrict(crate::tenant(&parts, Scope::CredentialsRead).is_ok());
         output(json!(value))
     }
 
@@ -1651,7 +1773,7 @@ impl Mcp {
     ) -> Tool {
         let tenant = tenant(&parts, Scope::FlowsWrite)?;
         let registry = self.tenant_nodes(tenant).await?;
-        let value = packages::review_member_test(
+        let mut value = packages::review_member_test(
             &self.pool,
             &registry,
             tenant,
@@ -1663,6 +1785,7 @@ impl Mcp {
         )
         .await
         .map_err(app_error)?;
+        value.restrict(crate::tenant(&parts, Scope::CredentialsRead).is_ok());
         output(json!(value))
     }
 

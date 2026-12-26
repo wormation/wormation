@@ -8,7 +8,7 @@ Credentials:: No credential field declared
 Inputs:: `main`
 Outputs:: `main`
 
-Pins an exact package release and named entry; accepts optional input mapping; waits for the result. See xref:development:flow-packages.adoc[].
+Pins an exact package release and named entry; accepts optional input mapping; waits for the result. The call uses the tenant's active deployment at dispatch. An update leaves dispatched calls on their original deployment. See xref:development:flow-packages.adoc[].
 
 
 

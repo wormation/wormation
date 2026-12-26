@@ -105,7 +105,7 @@ function updateSearch(value: string) {
   searchTimer = setTimeout(() => {
     void router.replace({
       name: 'library',
-      query: { view: view.value === 'drafts' ? 'drafts' : undefined, search: search.value.trim() || undefined },
+      query: { hideUnused: route.query.hideUnused, view: view.value === 'drafts' ? 'drafts' : undefined, search: search.value.trim() || undefined },
     })
   }, 250)
 }
@@ -117,7 +117,7 @@ function focusSearch() {
 function clearSearch() {
   clearTimeout(searchTimer)
   search.value = ''
-  void router.replace({ name: 'library', query: { view: view.value === 'drafts' ? 'drafts' : undefined } })
+  void router.replace({ name: 'library', query: { hideUnused: route.query.hideUnused, view: view.value === 'drafts' ? 'drafts' : undefined } })
   focusSearch()
 }
 
@@ -125,6 +125,7 @@ function switchView(value: string | number) {
   if ((value !== 'packages' && value !== 'drafts') || value === view.value) return
   clearTimeout(searchTimer)
   void router.push({ name: 'library', query: {
+    hideUnused: route.query.hideUnused,
     view: value === 'drafts' ? 'drafts' : undefined,
     search: search.value.trim() || undefined,
   } })
@@ -234,7 +235,7 @@ function install() {
     importOpen.value = false
     filePreview.value = undefined
     file.value = undefined
-    if (name && exactPackage.value !== name) await router.push({ name: 'library', query: { package: name } })
+    if (name && exactPackage.value !== name) await router.push({ name: 'library', query: { package: name, hideUnused: route.query.hideUnused } })
     else await restart()
     toast.success('Package release installed')
   }, importError)
@@ -263,7 +264,7 @@ async function createDraft() {
       return
     }
     createOpen.value = false
-    await router.push({ name: 'package-draft', params: { name: packageName } })
+    await router.push({ name: 'package-draft', params: { name: packageName }, query: { hideUnused: route.query.hideUnused } })
   }, createError)
   if (createNameError.value) await focusInvalidCreateField()
 }
@@ -583,7 +584,7 @@ async function createDraft() {
                     variant="outline"
                     as-child
                   >
-                    <RouterLink :to="{ name: 'package-draft', params: { name: item.packageName } }">
+                    <RouterLink :to="{ name: 'package-draft', params: { name: item.packageName }, query: { hideUnused: route.query.hideUnused } }">
                       Open draft
                     </RouterLink>
                   </Button>
@@ -638,7 +639,7 @@ async function createDraft() {
                   variant="ghost"
                   as-child
                 >
-                  <RouterLink :to="{ name: 'library', query: { package: item.packageName } }">
+                  <RouterLink :to="{ name: 'library', query: { package: item.packageName, hideUnused: route.query.hideUnused } }">
                     View releases
                   </RouterLink>
                 </Button>
@@ -651,7 +652,7 @@ async function createDraft() {
                   variant="outline"
                   as-child
                 >
-                  <RouterLink :to="{ name: 'package-draft', params: { name: item.packageName } }">
+                  <RouterLink :to="{ name: 'package-draft', params: { name: item.packageName }, query: { hideUnused: route.query.hideUnused } }">
                     Open draft
                   </RouterLink>
                 </Button>

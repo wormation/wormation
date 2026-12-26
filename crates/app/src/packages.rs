@@ -1,5 +1,9 @@
+mod deployments;
 mod format;
 mod node_test;
+pub use deployments::{
+    Deployment, Update, UpdateReview, history, release_page, review_update, update,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -50,9 +54,23 @@ pub struct Review {
     pub revision: String,
     pub preview: Preview,
     pub entry_changes: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggested: Option<Bindings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub test_bindings: Option<Bindings>,
+    pub base: Option<(String, i32, String)>,
 }
 
-#[derive(Debug, Deserialize)]
+impl Review {
+    pub fn restrict(&mut self, can_read: bool) {
+        if !can_read {
+            self.suggested = None;
+            self.test_bindings = None;
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq, Ord, PartialOrd)]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
     pub alias: String,
@@ -60,7 +78,7 @@ pub struct Binding {
     pub credential: Uuid,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Bindings {
     #[serde(default)]
@@ -111,7 +129,7 @@ pub async fn library_packages(
     Ok(sqlx::query_as(
         "WITH names AS (
            SELECT DISTINCT name FROM flow_package_releases
-           WHERE tenant_id = $1 AND NOT is_test AND NOT removed
+            WHERE tenant_id = $1 AND NOT is_test AND NOT removed AND deployment_of IS NULL
              AND ($3 = '' OR name = $3)
              AND ($2 = '' OR strpos(lower(name), lower($2)) > 0
                           OR strpos(lower(summary->>'title'), lower($2)) > 0)
@@ -129,7 +147,7 @@ pub async fn library_packages(
          FROM names
          CROSS JOIN LATERAL (
            SELECT version, summary, deprecated FROM flow_package_releases
-           WHERE tenant_id = $1 AND name = names.name AND NOT is_test AND NOT removed
+           WHERE tenant_id = $1 AND name = names.name AND NOT is_test AND NOT removed AND deployment_of IS NULL
            ORDER BY deprecated, major DESC, minor DESC, patch DESC LIMIT 1
          ) featured
          ORDER BY names.name",
@@ -155,7 +173,7 @@ pub async fn library_drafts(
                 COALESCE(p.draft->>'description', '') AS description,
                 EXISTS (SELECT FROM flow_package_releases r
                         WHERE r.tenant_id = $1 AND r.name = p.name
-                          AND NOT r.is_test AND NOT r.removed) AS has_installed_release
+                          AND NOT r.is_test AND NOT r.removed AND r.deployment_of IS NULL) AS has_installed_release
          FROM flow_packages p
          WHERE p.tenant_id = $1
            AND ($2 = '' OR strpos(lower(p.name), lower($2)) > 0
@@ -188,7 +206,7 @@ pub async fn catalog_filtered(
     validate_search(search)?;
     let rows: Vec<(Json<Summary>, bool)> = sqlx::query_as(
         "SELECT summary, deprecated FROM flow_package_releases
-          WHERE tenant_id = $1 AND NOT is_test AND NOT removed
+           WHERE tenant_id = $1 AND NOT is_test AND NOT removed AND deployment_of IS NULL
            AND ($4 = '' OR name = $4)
            AND ($2 = '' OR strpos(lower(name), lower($2)) > 0 OR strpos(lower(summary->>'title'), lower($2)) > 0)
          ORDER BY name, major DESC, minor DESC, patch DESC LIMIT 51 OFFSET $3",
@@ -492,7 +510,7 @@ async fn next_release_version(
 ) -> Result<String> {
     let latest: Option<i64> = sqlx::query_scalar(
         "SELECT major FROM flow_package_releases
-         WHERE tenant_id = $1 AND name = $2 AND NOT is_test ORDER BY major DESC LIMIT 1",
+         WHERE tenant_id = $1 AND name = $2 AND NOT is_test AND deployment_of IS NULL ORDER BY major DESC LIMIT 1",
     )
     .bind(tenant)
     .bind(package)
@@ -613,7 +631,7 @@ async fn seal(
     package: &str,
     snapshot: Snapshot<'_>,
     credential_metadata: &[credentials::Metadata],
-) -> Result<(String, Artifact)> {
+) -> Result<(String, Artifact, Vec<Binding>)> {
     let (revision, mut draft) = load_draft(tx, tenant, package).await?;
     let version = match snapshot {
         Snapshot::Release(version) if !version.is_empty() => {
@@ -628,7 +646,7 @@ async fn seal(
     }
     let revisions: Vec<_> = rows.iter().map(|row| (row.id, row.version)).collect();
     let local: BTreeSet<_> = rows.iter().map(|row| row.id).collect();
-    let mut ids = BTreeSet::new();
+    let mut references = BTreeMap::new();
     for row in &rows {
         if row.settings.error_flow_id.is_some() {
             return Err(Error::Invalid(format!(
@@ -650,19 +668,32 @@ async fn seal(
                 )));
             }
         }
-        ids.extend(bundles::credential_ids(registry, &row.definition.0)?);
+        for node in &row.definition.nodes {
+            for id in bundles::node_credential_ids(registry, node)? {
+                references.entry(id).or_insert((&row.name, &node.id));
+            }
+        }
     }
+    let metadata: BTreeMap<_, _> = credential_metadata.iter().map(|c| (c.id, c)).collect();
     let mut aliases = BTreeSet::new();
-    for credential in credential_metadata
-        .iter()
-        .filter(|credential| ids.contains(&credential.id))
-    {
+    let mut sources = Vec::new();
+    for (id, (member, node)) in references {
+        let credential = metadata.get(&id).ok_or_else(|| {
+            Error::Invalid(format!(
+                "member {member}, node {node}: select an accessible credential"
+            ))
+        })?;
         if !aliases.insert((&credential.kind, &credential.name)) {
             return Err(Error::Invalid(format!(
-                "use distinct names for the referenced {} credentials named {:?}",
+                "member {member}, node {node}: use distinct names for the referenced {} credentials named {:?}",
                 credential.kind, credential.name
             )));
         }
+        sources.push(Binding {
+            alias: credential.name.clone(),
+            kind: credential.kind.clone(),
+            credential: credential.id,
+        });
     }
     // Test pins and environment assignments are local to the source draft.
     let mut members = bundles::export_workflows(rows, credential_metadata, registry)?;
@@ -703,6 +734,7 @@ async fn seal(
         artifact.members.iter().map(|m| m.settings.timezone),
     )
     .await?;
+    sources.sort();
     let token = format::hash(
         &json!([
             tenant,
@@ -710,6 +742,7 @@ async fn seal(
             artifact.version,
             revision,
             revisions,
+            sources,
             zone,
             format::hash(&artifact.canonical()?)
         ])
@@ -727,7 +760,7 @@ async fn seal(
         ),
         Snapshot::Release(_) => token,
     };
-    Ok((token, artifact))
+    Ok((token, artifact, sources))
 }
 
 fn unavailable(reference: &Reference) -> String {
@@ -812,10 +845,10 @@ async fn adjacent(
 ) -> Result<Option<Summary>> {
     let query = if earlier {
         "SELECT summary FROM flow_package_releases WHERE tenant_id = $1 AND name = $2 AND NOT is_test
-         AND (major, minor, patch) < ($3, $4, $5) ORDER BY major DESC, minor DESC, patch DESC LIMIT 1"
+         AND deployment_of IS NULL AND (major, minor, patch) < ($3, $4, $5) ORDER BY major DESC, minor DESC, patch DESC LIMIT 1"
     } else {
         "SELECT summary FROM flow_package_releases WHERE tenant_id = $1 AND name = $2 AND NOT is_test
-         AND major = $3 AND (minor, patch) > ($4, $5) ORDER BY minor, patch LIMIT 1"
+         AND deployment_of IS NULL AND major = $3 AND (minor, patch) > ($4, $5) ORDER BY minor, patch LIMIT 1"
     };
     let summary: Option<Json<Summary>> = sqlx::query_scalar(query)
         .bind(tenant)
@@ -841,7 +874,7 @@ pub async fn review(
 ) -> Result<Review> {
     let metadata = credentials::list(pool, tenant).await?;
     let mut tx = pool.begin().await?;
-    let (revision, artifact) = seal(
+    let (revision, artifact, sources) = seal(
         &mut tx,
         registry,
         tenant,
@@ -886,11 +919,15 @@ pub async fn review(
             preview.problems.push(error.to_string());
         }
     }
+    let (base, suggested) = deployments::draft_defaults(&mut tx, tenant, package, &sources).await?;
     tx.commit().await?;
     Ok(Review {
         revision,
         preview,
         entry_changes: changes,
+        suggested: Some(suggested),
+        test_bindings: Some(deployments::local(sources)),
+        base,
     })
 }
 
@@ -903,7 +940,7 @@ pub async fn review_member_test(
 ) -> Result<Review> {
     let metadata = credentials::list(pool, tenant).await?;
     let mut tx = pool.begin().await?;
-    let (revision, artifact) = seal(
+    let (revision, artifact, sources) = seal(
         &mut tx,
         registry,
         tenant,
@@ -925,13 +962,23 @@ pub async fn review_member_test(
         revision,
         preview,
         entry_changes: vec![],
+        suggested: Some(deployments::local(sources)),
+        test_bindings: None,
+        base: None,
     })
 }
 
 enum InstallMode {
     Import,
-    Release,
-    NextRelease,
+    Release {
+        auto: bool,
+        sources: Vec<Binding>,
+    },
+    Deployment {
+        root: Uuid,
+        number: i32,
+        sources: Vec<Binding>,
+    },
     Test,
 }
 
@@ -981,7 +1028,7 @@ async fn install_into(
     // Serialize installs, removals and environment changes for the tenant.
     wormation_db::environments::lock(tx, tenant).await?;
     let mut preview = preview_artifact(tx, registry, tenant, &artifact, digest.clone()).await?;
-    if matches!(mode, InstallMode::NextRelease)
+    if matches!(mode, InstallMode::Release { auto: true, .. })
         && next_release_version(tx, tenant, &artifact.package).await? != artifact.version
     {
         return Err(Error::Conflict(
@@ -989,8 +1036,12 @@ async fn install_into(
         ));
     }
     let test = matches!(mode, InstallMode::Test);
+    let deployment = match &mode {
+        InstallMode::Deployment { root, number, .. } => Some((*root, *number)),
+        _ => None,
+    };
     let mut reinstall = None;
-    if !test {
+    if !test && deployment.is_none() {
         db::lock_release_pins(tx, tenant, &artifact.package, &artifact.version).await?;
         let found: Option<(Uuid, String, Json<Summary>, bool, bool)> = sqlx::query_as(
             "SELECT id, digest, summary, deprecated, removed FROM flow_package_releases
@@ -1030,6 +1081,7 @@ async fn install_into(
         return Err(Error::Invalid(preview.problems.join("; ")));
     }
     require_environment(tx, tenant, &bindings.environment, &preview.variables).await?;
+    let mapping = deployments::mapping(&mode, &bindings);
     let mut choices = BTreeMap::new();
     for binding in bindings.credentials {
         if choices
@@ -1087,21 +1139,27 @@ async fn install_into(
     let id = reinstall.unwrap_or_else(Uuid::new_v4);
     let version = if test {
         format!("test/{id}")
+    } else if deployment.is_some() {
+        format!("deployment/{id}")
     } else {
         artifact.version
     };
     let variables: Vec<_> = preview.variables.into_iter().collect();
     let written = sqlx::query(
         "INSERT INTO flow_package_releases
-         (tenant_id, id, name, version, digest, major, minor, patch, summary, artifact, environment, variables, is_test)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+         (tenant_id, id, name, version, digest, major, minor, patch, summary, artifact, environment, variables, is_test,
+          deployment_of,deployment_number,deployment_bindings,author_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,$14,$15,$16,$17)
          ON CONFLICT (tenant_id, name, version) DO UPDATE
              SET summary = excluded.summary, artifact = excluded.artifact,
-                 environment = excluded.environment, variables = excluded.variables, removed = false
+                  environment = excluded.environment, variables = excluded.variables, removed = false,
+                  deployment_bindings=excluded.deployment_bindings,author_id=excluded.author_id,created_at=now()
              WHERE flow_package_releases.removed AND flow_package_releases.digest = excluded.digest",
     ).bind(tenant).bind(id).bind(&artifact.package).bind(version).bind(digest)
         .bind(major).bind(minor).bind(patch).bind(Json(&preview.summary)).bind(artifact_json)
-         .bind(&bindings.environment).bind(variables).bind(test).execute(&mut **tx).await?;
+          .bind(&bindings.environment).bind(variables).bind(test)
+          .bind(deployment.map(|d| d.0)).bind(deployment.map(|d| d.1)).bind(mapping).bind(authority.actor)
+          .execute(&mut **tx).await?;
     if written.rows_affected() != 1 {
         return Err(Error::Conflict(
             "the release changed during installation; try again",
@@ -1127,12 +1185,17 @@ async fn install_into(
         ).bind(tenant).bind(id).bind(key).bind(local[&entry.member]).bind(entry.trigger_node)
             .bind(entry.result_node).bind(entry.result_port).bind(Json(entry.output)).execute(&mut **tx).await?;
     }
+    if matches!(mode, InstallMode::Release { .. }) {
+        deployments::set_base(tx, tenant, &artifact.package, id).await?;
+    }
     wormation_db::team::audit(
         &mut **tx,
         tenant,
         authority.actor,
         if test {
             "package.test"
+        } else if deployment.is_some() {
+            "package.deploy"
         } else {
             "package.install"
         },
@@ -1232,7 +1295,7 @@ pub async fn publish(
 ) -> Result<Summary> {
     let metadata = credentials::list(pool, tenant).await?;
     let mut tx = pool.begin().await?;
-    let (revision, artifact) = seal(
+    let (revision, artifact, sources) = seal(
         &mut tx,
         registry,
         tenant,
@@ -1242,10 +1305,9 @@ pub async fn publish(
     )
     .await?;
     check_review(&request, &revision)?;
-    let mode = if request.version.is_empty() {
-        InstallMode::NextRelease
-    } else {
-        InstallMode::Release
+    let mode = InstallMode::Release {
+        auto: request.version.is_empty(),
+        sources,
     };
     let authority = request.authority();
     let (summary, _) = install_into(
@@ -1273,7 +1335,7 @@ pub fn export_requires_skill_read(artifact: &str) -> bool {
 
 pub async fn export(pool: &PgPool, tenant: Uuid, package: &str, version: &str) -> Result<String> {
     sqlx::query_scalar(
-        "SELECT artifact FROM flow_package_releases WHERE tenant_id = $1 AND name = $2 AND version = $3 AND NOT is_test AND NOT removed",
+        "SELECT artifact FROM flow_package_releases WHERE tenant_id = $1 AND name = $2 AND version = $3 AND NOT is_test AND NOT removed AND deployment_of IS NULL",
     ).bind(tenant).bind(package).bind(version).fetch_optional(pool).await?
         .ok_or(Error::NotFound("package release"))
 }
@@ -1288,7 +1350,7 @@ pub async fn deprecate(
     let mut tx = pool.begin().await?;
     let id: Option<Uuid> = sqlx::query_scalar(
         "UPDATE flow_package_releases SET deprecated = true
-          WHERE tenant_id = $1 AND name = $2 AND version = $3 AND NOT is_test AND NOT removed RETURNING id",
+          WHERE tenant_id = $1 AND name = $2 AND version = $3 AND NOT is_test AND NOT removed AND deployment_of IS NULL RETURNING id",
     )
     .bind(tenant)
     .bind(package)
@@ -1322,7 +1384,7 @@ pub async fn delete_release(
     db::lock_release_pins(&mut tx, tenant, package, version).await?;
     let (release, deprecated): (Uuid, bool) = sqlx::query_as(
         "SELECT id, deprecated FROM flow_package_releases WHERE tenant_id = $1 AND name = $2
-         AND version = $3 AND digest = $4 AND NOT is_test AND NOT removed FOR UPDATE",
+         AND version = $3 AND digest = $4 AND NOT is_test AND NOT removed AND deployment_of IS NULL FOR UPDATE",
     )
     .bind(tenant)
     .bind(package)
@@ -1336,8 +1398,15 @@ pub async fn delete_release(
     }
 
     // Keep an execution from acquiring a member FK between the history check and deletion.
-    sqlx::query("SELECT id FROM flows WHERE tenant_id = $1 AND package_release_id = $2 ORDER BY id FOR UPDATE")
-        .bind(tenant).bind(release).execute(&mut *tx).await?;
+    let snapshots: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM flow_package_releases WHERE tenant_id=$1 AND (id=$2 OR deployment_of=$2)",
+    )
+    .bind(tenant)
+    .bind(release)
+    .fetch_all(&mut *tx)
+    .await?;
+    sqlx::query("SELECT id FROM flows WHERE tenant_id = $1 AND package_release_id = ANY($2) ORDER BY id FOR UPDATE")
+        .bind(tenant).bind(&snapshots).execute(&mut *tx).await?;
     let pin = json!({"package": package, "version": version, "digest": digest});
     let graph = json!({"nodes": [{"type": wormation_triggers::package::CALL_KIND, "config": {"target": {"release": pin}}}]});
     let blocker: Option<String> = sqlx::query_scalar(
@@ -1356,30 +1425,39 @@ pub async fn delete_release(
              FROM runs WHERE tenant_id = $1 AND definition @> $4 LIMIT 1),
             (SELECT 'The release has retained execution history.'
              FROM runs r JOIN flows f ON f.tenant_id = r.tenant_id AND f.id = r.flow_id
-             WHERE r.tenant_id = $1 AND f.package_release_id = $2 LIMIT 1),
+             WHERE r.tenant_id = $1 AND f.package_release_id = ANY($5) LIMIT 1),
             (SELECT 'The release is used by retained execution history.'
-             FROM subflow_calls WHERE tenant_id = $1 AND package_release_id = $2 LIMIT 1)
+             FROM subflow_calls WHERE tenant_id = $1 AND package_release_id = ANY($5) LIMIT 1)
         )",
     )
     .bind(tenant)
     .bind(release)
     .bind(Json(json!({"dependencies": [pin]})))
     .bind(Json(graph))
+    .bind(&snapshots)
     .fetch_one(&mut *tx)
     .await?;
     if let Some(reason) = blocker {
         return Err(Error::Invalid(reason));
     }
 
-    db::delete_snapshot_members(&mut tx, tenant, release).await?;
+    for snapshot in snapshots {
+        db::delete_snapshot_members(&mut tx, tenant, snapshot).await?;
+    }
     sqlx::query(
-        "UPDATE flow_package_releases SET removed = true, artifact = '', environment = '', variables = '{}'
+        "UPDATE flow_package_releases SET removed = true, artifact = '', environment = '', variables = '{}',
+          active_deployment=NULL,deployment_bindings=NULL
          WHERE tenant_id = $1 AND id = $2",
     )
     .bind(tenant)
     .bind(release)
     .execute(&mut *tx)
     .await?;
+    sqlx::query("DELETE FROM flow_package_releases WHERE tenant_id=$1 AND deployment_of=$2")
+        .bind(tenant)
+        .bind(release)
+        .execute(&mut *tx)
+        .await?;
     wormation_db::team::audit(
         &mut *tx,
         tenant,
@@ -1467,7 +1545,7 @@ async fn test_snapshot(
         TestTarget::Entry(entry) => (Snapshot::Release(request.version), entry, Some(entry)),
         TestTarget::Member(target) => (Snapshot::MemberTest(target), MEMBER_TEST_ENTRY, None),
     };
-    let (revision, artifact) = seal(
+    let (revision, artifact, _) = seal(
         &mut tx,
         registry,
         tenant,
@@ -1540,13 +1618,21 @@ pub async fn seed_authorized(
 ) -> Result<DraftState> {
     let mut tx = pool.begin().await?;
     let record: Option<(Uuid, String)> = sqlx::query_as(
-        "SELECT id, artifact FROM flow_package_releases WHERE tenant_id = $1 AND name = $2 AND version = $3 AND NOT is_test AND NOT removed",
-    ).bind(tenant).bind(package).bind(version).fetch_optional(&mut *tx).await?;
+        "SELECT d.id,d.artifact FROM flow_package_releases r JOIN flow_package_releases d
+           ON d.tenant_id=r.tenant_id AND d.id=coalesce(r.active_deployment,r.id)
+         WHERE r.tenant_id=$1 AND r.name=$2 AND r.version=$3 AND NOT r.is_test AND NOT r.removed
+           AND r.deployment_of IS NULL FOR SHARE OF r",
+    )
+    .bind(tenant)
+    .bind(package)
+    .bind(version)
+    .fetch_optional(&mut *tx)
+    .await?;
     let (release, text) = record.ok_or(Error::NotFound("package release"))?;
     let artifact = Artifact::decode(&text, registry)?;
     let inserted = sqlx::query(
-        "INSERT INTO flow_packages (tenant_id, name, draft) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-    ).bind(tenant).bind(package).bind(Json(&artifact.draft)).execute(&mut *tx).await?;
+        "INSERT INTO flow_packages (tenant_id, name, draft,base_deployment) VALUES ($1, $2, $3,$4) ON CONFLICT DO NOTHING",
+    ).bind(tenant).bind(package).bind(Json(&artifact.draft)).bind(release).execute(&mut *tx).await?;
     if inserted.rows_affected() != 1 {
         return Err(Error::AlreadyExists(
             "a draft for this package already exists",
