@@ -532,7 +532,13 @@ impl Execution<'_> {
         }
         let trigger = edges.is_empty() && self.registry.is_trigger(&node.kind);
         let bound_parameters = !pinned && wormation_nodes::has_parameter_expressions(&node.config);
-        let references = if pinned {
+        // A recovered claim can have a running node with an already committed
+        // decision. Skip all expression reads and rendering on that path.
+        let resume_review = node.kind == wormation_engine::APPROVAL_KIND
+            && node.behavior_version == Some(2)
+            && previous.is_some()
+            && approvals::stored(self.pool, self.tenant, self.claim.id, &node.id).await?;
+        let references = if pinned || resume_review {
             Default::default()
         } else {
             wormation_expr::node_references(&node.config)
@@ -674,7 +680,7 @@ impl Execution<'_> {
                 deadline,
                 byte_limit: self.limits.max_node_output_bytes,
             };
-            let context = NodeContext {
+            let mut context = NodeContext {
                 node_id: &node.id,
                 config: &node.config,
                 inputs,
@@ -741,6 +747,12 @@ impl Execution<'_> {
                     (Err(timeout()), true)
                 }
                 result = async {
+                    if resume_review {
+                        return Ok(NodeResult::Approval {
+                            approver_email: String::new(), prompt: String::new(),
+                            timeout_seconds: 0, review: None, items: context.take_main(),
+                        });
+                    }
                     if pinned {
                         return Ok(NodeResult::Output(node.pin_data.clone()));
                     }
@@ -850,10 +862,11 @@ impl Execution<'_> {
                     approver_email,
                     prompt,
                     timeout_seconds,
+                    review,
                     items,
                 }) => {
                     trace.flush(self, &node.id).await;
-                    let state = approvals::advance(
+                    let state = approvals::advance_review(
                         self.pool,
                         self.tenant,
                         self.claim,
@@ -864,9 +877,10 @@ impl Execution<'_> {
                             timeout_seconds,
                         },
                         self.deadline,
+                        review.as_deref(),
                     )
                     .await?;
-                    let port = match state {
+                    let (port, answers) = match state {
                         approvals::Advance::Parked => return Ok(Step::Halt(Outcome::Suspended)),
                         approvals::Advance::LostClaim => return Ok(Step::Halt(Outcome::Cancelled)),
                         approvals::Advance::InvalidApprover => {
@@ -874,19 +888,39 @@ impl Execution<'_> {
                             queue::node_failed(self.pool, self.claim, &node.id, error).await?;
                             return Ok(Step::Failed(error.into()));
                         }
-                        approvals::Advance::Resolved(status) => match status {
-                            approvals::Status::Approved => "approved",
-                            approvals::Status::Rejected => "rejected",
-                            approvals::Status::Timeout => "timeout",
-                            _ => return Err(anyhow!("invalid resolved approval status")),
-                        },
+                        approvals::Advance::Answered { key, answers } => {
+                            if node.behavior_version != Some(2)
+                                || !implementation.output_ports(&node.config).contains(&key)
+                            {
+                                return Err(anyhow!("invalid stored approval outcome"));
+                            }
+                            (key, answers)
+                        }
+                        approvals::Advance::Resolved(status) => (
+                            match status {
+                                approvals::Status::Approved if node.behavior_version != Some(2) => {
+                                    "approved"
+                                }
+                                approvals::Status::Rejected if node.behavior_version != Some(2) => {
+                                    "rejected"
+                                }
+                                approvals::Status::Timeout => "timeout",
+                                _ => return Err(anyhow!("invalid resolved approval status")),
+                            }
+                            .to_owned(),
+                            json!({}),
+                        ),
                     };
-                    (
-                        PortItems::from([(port.into(), items)]),
-                        None,
-                        Vec::new(),
-                        None,
-                    )
+                    let items = if node.behavior_version == Some(2)
+                        && node.config["review"]["includeAnswers"] == true
+                    {
+                        let mut item = json!({"decision":{"outcome":port,"answers":answers}});
+                        item["items"] = Value::Array(items);
+                        vec![item]
+                    } else {
+                        items
+                    };
+                    (PortItems::from([(port, items)]), None, Vec::new(), None)
                 }
                 Ok(NodeResult::Ai {
                     output,

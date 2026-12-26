@@ -66,7 +66,7 @@ xref:marketplace:plugins.adoc#native-integration-retirement[replace removed nati
 |Telegram |Send a message with the <<_telegram,Telegram plugin>>.
 |Discord |Manage channels, messages and members with a Discord Bot credential.
 |Discord Webhook |Send text to one channel using a secret webhook URL.
-|Discord Approval Request |Send Approve and Reject buttons for a downstream Approval.
+|Discord Approval Request |Send Approve and Reject buttons for a downstream Approval v1.
 |Notion |Create or get a page, search pages.
 |Airtable |List or create records.
 |WordPress |Read and manage posts.
@@ -387,6 +387,11 @@ anchor:_review_approvals_in_discord[]
 
 [#discord-approvals]
 === Review approvals in Discord
+
+The buttons can decide *Approval v1* requests. For *Approval v2*, send a
+link to `/approvals?run={{ $run.id }}` on your Wormation host. The assigned
+reviewer signs in to see the stored instructions and submit any required
+answers. Clicking a legacy button leaves a v2 request pending.
 
 Approve the `approval` operation and use a separate *Discord Approval Bot*
 credential. Keep the downstream Approval node ID when replacing a draft.

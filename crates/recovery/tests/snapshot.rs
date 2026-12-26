@@ -591,6 +591,24 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
     let run:Uuid=sqlx::query_scalar("INSERT INTO runs(tenant_id,flow_id,trigger,definition,status,started_at,finished_at)
         SELECT tenant_id,id,'manual',definition,'succeeded',now(),now() FROM flows WHERE tenant_id=$1 AND id=$2 RETURNING id")
         .bind(TENANT).bind(flow).fetch_one(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO run_approvals(tenant_id,run_id,node_id,approver_id,prompt,expires_at,
+        status,decided_by,decided_at,review,outcome_key,answers)
+        VALUES ($1,$2,'review',$3,'PR-1044',now(),'custom',$3,now(),$4,'request_changes',$5)",
+    )
+    .bind(TENANT)
+    .bind(run)
+    .bind(owner)
+    .bind(
+        serde_json::json!({"item_count":1,"review":{"description":"000742","includeAnswers":true,
+            "outcomes":[{"key":"approved","label":"Approve"},{"key":"rejected","label":"Reject"},
+            {"key":"timeout","label":"Timeout"},{"key":"request_changes","label":"Request changes",
+            "fields":[{"key":"reason","label":"Reason","kind":"text"}]}]}}),
+    )
+    .bind(serde_json::json!({"reason":"Sign the quote"}))
+    .execute(&pool)
+    .await
+    .unwrap();
     update_schema(
         &pool,
         TENANT,
@@ -745,6 +763,24 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         ON e.tenant_id=r.tenant_id AND e.member=r.flow_id WHERE r.tenant_id=$1 AND r.flow_id=$2 AND r.status='succeeded'")
         .bind(restored).bind(id).fetch_one(&pool).await.unwrap();
     assert_ne!(copy, run);
+    let restored_review: (String, String, String, Uuid) = sqlx::query_as(
+        "SELECT review #>> '{review,description}',outcome_key,answers->>'reason',decided_by
+         FROM run_approvals WHERE tenant_id=$1 AND run_id=$2 AND status='custom'",
+    )
+    .bind(restored)
+    .bind(copy)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        restored_review,
+        (
+            "000742".into(),
+            "request_changes".into(),
+            "Sign the quote".into(),
+            owner
+        )
+    );
     let active:String=sqlx::query_scalar("SELECT d.digest FROM flow_package_releases r
         JOIN flow_package_releases d ON d.tenant_id=r.tenant_id AND d.id=r.active_deployment AND d.deployment_of=r.id
         WHERE r.tenant_id=$1 AND r.name='fixture' AND r.version='1.0.0'")

@@ -13,7 +13,7 @@ use super::convert::{
     settings_to_pb,
 };
 use super::pb::{self, run_service_server::RunService};
-use super::{app_err, db_err, parse_id};
+use super::{app_err, approval, db_err, parse_id};
 use crate::{AppState, auth};
 
 const DEFAULT_PAGE: i32 = 50;
@@ -146,30 +146,75 @@ impl RunService for RunApi {
             .filter(|offset| *offset <= 100_000);
         rows.truncate(approvals::PAGE_SIZE);
         Ok(Response::new(pb::ListApprovalsResponse {
-            approvals: rows
+            approvals: rows.into_iter().map(approval::row).collect(),
+            next_offset,
+        }))
+    }
+
+    async fn get_approval_review(
+        &self,
+        req: Request<pb::GetApprovalReviewRequest>,
+    ) -> Result<Response<pb::GetApprovalReviewResponse>, Status> {
+        let row = approvals::get(
+            &self.state.pool,
+            auth::tenant(&req)?,
+            auth::session_user(&req)?,
+            parse_id(&req.get_ref().approval_id)?,
+        )
+        .await
+        .map_err(db_err)?
+        .ok_or_else(|| Status::not_found("approval not found"))?;
+        Ok(Response::new(approval::review(row)?))
+    }
+
+    async fn submit_approval_decision(
+        &self,
+        req: Request<pb::SubmitApprovalDecisionRequest>,
+    ) -> Result<Response<pb::SubmitApprovalDecisionResponse>, Status> {
+        let tenant = auth::tenant(&req)?;
+        let user = auth::session_user(&req)?;
+        let input = req.into_inner();
+        let result = approvals::submit(
+            &self.state.pool,
+            tenant,
+            user,
+            parse_id(&input.approval_id)?,
+            approval::submission(input)?,
+        )
+        .await
+        .map_err(db_err)?;
+        approval::recorded(result)?;
+        Ok(Response::new(pb::SubmitApprovalDecisionResponse {}))
+    }
+
+    async fn list_pending_approval_runs(
+        &self,
+        req: Request<pb::ListPendingApprovalRunsRequest>,
+    ) -> Result<Response<pb::ListPendingApprovalRunsResponse>, Status> {
+        let tenant = auth::tenant(&req)?;
+        let input = req.into_inner();
+        if input.offset > 100_000 {
+            return Err(Status::invalid_argument("offset exceeds 100,000"));
+        }
+        let rows = approvals::pending_runs(
+            &self.state.pool,
+            tenant,
+            parse_id(&input.flow_id)?,
+            input.offset,
+        )
+        .await
+        .map_err(db_err)?;
+        let next_offset = (rows.len() > approvals::PAGE_SIZE)
+            .then_some(input.offset + approvals::PAGE_SIZE as u32)
+            .filter(|offset| *offset <= 100_000);
+        Ok(Response::new(pb::ListPendingApprovalRunsResponse {
+            runs: rows
                 .into_iter()
-                .map(|row| pb::RunApproval {
-                    id: row.id.to_string(),
-                    flow_id: row.flow_id.to_string(),
-                    flow_name: row.flow_name,
-                    run_id: row.run_id.to_string(),
-                    node_id: row.node_id,
-                    prompt: row.prompt,
-                    status: match row.status {
-                        approvals::Status::Pending => pb::ApprovalStatus::Pending,
-                        approvals::Status::Approved => pb::ApprovalStatus::Approved,
-                        approvals::Status::Rejected => pb::ApprovalStatus::Rejected,
-                        approvals::Status::Timeout => pb::ApprovalStatus::Timeout,
-                        approvals::Status::Closed => pb::ApprovalStatus::Closed,
-                    }
-                    .into(),
-                    created_at: row.created_at.to_rfc3339(),
-                    expires_at: row.expires_at.to_rfc3339(),
-                    decided_at: row
-                        .decided_at
-                        .map(|time| time.to_rfc3339())
-                        .unwrap_or_default(),
-                    decided_by: row.decided_by.map(|id| id.to_string()).unwrap_or_default(),
+                .take(approvals::PAGE_SIZE)
+                .map(|(id, version, expires)| pb::PendingApprovalRun {
+                    run_id: id.to_string(),
+                    flow_version: version.unwrap_or_default(),
+                    expires_at: expires.to_rfc3339(),
                 })
                 .collect(),
             next_offset,
@@ -188,22 +233,18 @@ impl RunService for RunApi {
             Ok(pb::ApprovalDecision::Reject) => approvals::Decision::Reject,
             _ => return Err(Status::invalid_argument("select Approve or Reject")),
         };
-        match approvals::decide(
-            &self.state.pool,
-            tenant,
-            user,
-            parse_id(&req.approval_id)?,
-            decision,
-        )
-        .await
-        .map_err(db_err)?
-        {
-            approvals::DecisionResult::Recorded => Ok(Response::new(pb::DecideApprovalResponse {})),
-            approvals::DecisionResult::Unavailable => Err(Status::not_found("approval not found")),
-            approvals::DecisionResult::Closed => Err(Status::failed_precondition(
-                "approval is already decided or closed",
-            )),
-        }
+        approval::recorded(
+            approvals::decide(
+                &self.state.pool,
+                tenant,
+                user,
+                parse_id(&req.approval_id)?,
+                decision,
+            )
+            .await
+            .map_err(db_err)?,
+        )?;
+        Ok(Response::new(pb::DecideApprovalResponse {}))
     }
 
     async fn preview_log(

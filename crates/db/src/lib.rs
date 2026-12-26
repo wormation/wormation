@@ -185,6 +185,9 @@ pub fn pool_options(max_connections: u32) -> PgPoolOptions {
                 sqlx::query("SET wormation.behavior_epoch = '1'")
                     .execute(&mut *connection)
                     .await?;
+                sqlx::query("SET wormation.approval_version = '2'")
+                    .execute(&mut *connection)
+                    .await?;
                 sqlx::query("SET wormation.plugin_protocol = '0.3.0'")
                     .execute(&mut *connection)
                     .await?;

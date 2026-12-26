@@ -3863,7 +3863,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Read a flow definition by ID, paging nodes and edges independently. Compare published_timezone with effective_timezone and review schedules on each node page before publishing.",
+        description = "Read a flow definition by ID, paging nodes and edges independently. Compare published_timezone with effective_timezone and review schedules before publishing. Publishers see pending_approvals on the first page; waiting runs retain their original revision.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_flow(
@@ -3875,6 +3875,16 @@ impl Mcp {
         let offset = page.node_offset.unwrap_or_default();
         let limit = page.limit.unwrap_or(20).clamp(1, 50);
         let mut data = Self::flow_page(&flow, offset, page.edge_offset.unwrap_or_default(), limit);
+        if offset == 0
+            && tenant(&parts, Scope::FlowsWrite).is_ok()
+            && tenant(&parts, wormation_auth::publish_scope()).is_ok()
+        {
+            data["pending_approvals"] = json!(
+                wormation_db::approvals::pending_count(&self.pool, flow.tenant_id, flow.id)
+                    .await
+                    .ok()
+            );
+        }
         let zone = flow
             .settings
             .draft_timezone(&self.pool, flow.tenant_id)
@@ -5472,6 +5482,11 @@ impl Mcp {
             can_read_credentials,
         );
         if let Some(config) = config {
+            if kind == wormation_engine::APPROVAL_KIND {
+                // Port discovery accepts a partial config without reviewer or prompt.
+                node.check_config_with_bindings(config, &Default::default())
+                    .map_err(|error| ErrorData::invalid_params(error, None))?;
+            }
             if matches!(
                 kind,
                 "core.internal_table" | "core.loop" | "ai.decide" | "ai.yesNo"

@@ -26,6 +26,7 @@ import ScheduleField from './fields/ScheduleField.vue'
 import MergeFields from './fields/MergeFields.vue'
 import PackageEntryField from './fields/PackageEntryField.vue'
 import ExpressionButton from './fields/ExpressionButton.vue'
+import ApprovalEditor from './fields/ApprovalEditor.vue'
 import QuestionsField from './fields/QuestionsField.vue'
 import ExpressionModeField from './fields/ExpressionModeField.vue'
 import GrpcDefinitionField from './fields/GrpcDefinitionField.vue'
@@ -65,6 +66,14 @@ const confirm = useConfirm()
 
 const loops = inject(loopContext, undefined)
 const loopV2 = computed(() => props.nodeType?.type === 'core.loop' && props.nodeType.behaviorVersion === 2)
+function changeTimeout(event: Event, update: (value: number) => void) {
+  const control = event.target
+  if (control instanceof HTMLSelectElement && !control.value) {
+    document.getElementById(`${props.nodeId}-timeoutSeconds`)?.focus()
+  } else if (control instanceof HTMLSelectElement || control instanceof HTMLInputElement) {
+    update(Number(control.value))
+  }
+}
 const mappingText = ref('')
 watch([() => props.nodeId, () => props.config.nextInput], ([, mapping]) => {
   if (!loopV2.value) return
@@ -527,8 +536,17 @@ function applyExpanded() {
           :error="fieldError(field)"
           @leave="touched.add(field.name)"
         >
+          <ApprovalEditor
+            v-if="nodeType?.type === 'core.approval' && field.name === 'review'"
+            :key="nodeId"
+            :node-id="nodeId"
+            :run-id="runId"
+            :readonly="readonly"
+            :value="value(field.name)"
+            @change="set(field.name, $event)"
+          />
           <QuestionsField
-            v-if="field.type === 'questions' || field.widget === 'decisionUncertain'"
+            v-else-if="field.type === 'questions' || field.widget === 'decisionUncertain'"
             :key="nodeId"
             :routing="field.widget === 'decisionUncertain'"
             :single="nodeType?.type === 'ai.yesNo'"
@@ -791,8 +809,46 @@ function applyExpanded() {
             @map-array-path="setMappedPath(field.name, $event)"
           >
             <template #default="{ value: plainValue, update }">
+              <div
+                v-if="nodeType?.type === 'core.approval' && field.name === 'timeoutSeconds'"
+                class="space-y-2"
+              >
+                <select
+                  aria-label="Timeout preset"
+                  class="w-full rounded border bg-background p-2"
+                  :disabled="readonly"
+                  :value="[3600,86400,259200,604800].includes(Number(plainValue)) ? plainValue : ''"
+                  @change="changeTimeout($event, update)"
+                >
+                  <option value="3600">
+                    One hour
+                  </option>
+                  <option value="86400">
+                    One day
+                  </option>
+                  <option value="259200">
+                    Three days
+                  </option>
+                  <option value="604800">
+                    Seven days
+                  </option>
+                  <option value="">
+                    Custom seconds
+                  </option>
+                </select>
+                <input
+                  :id="`${nodeId}-${field.name}`"
+                  class="w-full rounded border p-2"
+                  :disabled="readonly"
+                  type="number"
+                  min="1"
+                  max="2592000"
+                  :value="plainValue"
+                  @input="changeTimeout($event, update)"
+                >
+              </div>
               <AiModelField
-                v-if="field.type === 'aiModel'"
+                v-else-if="field.type === 'aiModel'"
                 :input-id="`${nodeId}-${field.name}`"
                 :credential="stringValue('credential')"
                 :purpose="nodeType?.type === 'ai.embed' ? ModelListPurpose.EMBEDDING : ModelListPurpose.CHAT"
@@ -857,6 +913,12 @@ function applyExpanded() {
             :model-value="value(field.name)"
             @update:model-value="set(field.name, $event)"
           />
+          <p
+            v-if="nodeType?.type === 'core.approval' && field.name === 'timeoutSeconds'"
+            class="muted"
+          >
+            An earlier run deadline can shorten this wait and stop the run.
+          </p>
           <p
             v-if="scheduleZone && field.name === 'missed'"
             class="muted"

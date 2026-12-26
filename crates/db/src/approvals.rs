@@ -1,6 +1,9 @@
 //! Durable human decisions, fenced by the same run lock as cancellation and claims.
 
 use chrono::{DateTime, Utc};
+use serde_json::{Map, Value};
+use sqlx::types::Json;
+use wormation_engine::approval::{Field, Stored};
 
 use crate::{PgPool, Result, RunStatus, Uuid, queue};
 
@@ -12,6 +15,7 @@ pub enum Status {
     Rejected,
     Timeout,
     Closed,
+    Custom,
 }
 
 #[derive(Clone, Copy)]
@@ -25,6 +29,8 @@ pub enum DecisionResult {
     Recorded,
     Unavailable,
     Closed,
+    RequiresInbox,
+    Invalid(String),
 }
 
 pub struct Request<'a> {
@@ -37,6 +43,7 @@ pub struct Request<'a> {
 pub enum Advance {
     Parked,
     Resolved(Status),
+    Answered { key: String, answers: Value },
     InvalidApprover,
     LostClaim,
 }
@@ -48,6 +55,38 @@ pub async fn advance(
     node: &str,
     request: Request<'_>,
     run_deadline: Option<DateTime<Utc>>,
+) -> Result<Advance> {
+    advance_review(pool, tenant, claim, node, request, run_deadline, None).await
+}
+
+pub async fn stored(pool: &PgPool, tenant: Uuid, run: Uuid, node: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM run_approvals
+        WHERE tenant_id=$1 AND run_id=$2 AND node_id=$3 AND review IS NOT NULL)",
+    )
+    .bind(tenant)
+    .bind(run)
+    .bind(node)
+    .fetch_one(pool)
+    .await?)
+}
+
+#[derive(sqlx::FromRow)]
+struct Checkpoint {
+    status: Status,
+    expires_at: DateTime<Utc>,
+    outcome_key: Option<String>,
+    answers: Option<Value>,
+}
+
+pub async fn advance_review(
+    pool: &PgPool,
+    tenant: Uuid,
+    claim: queue::Claim,
+    node: &str,
+    request: Request<'_>,
+    run_deadline: Option<DateTime<Utc>>,
+    review: Option<&Stored>,
 ) -> Result<Advance> {
     let mut tx = pool.begin().await?;
     let owned = sqlx::query_scalar::<_, Uuid>(
@@ -63,8 +102,8 @@ pub async fn advance(
         return Ok(Advance::LostClaim);
     }
 
-    let existing: Option<(Status, DateTime<Utc>)> = sqlx::query_as(
-        "SELECT status, expires_at FROM run_approvals
+    let existing: Option<Checkpoint> = sqlx::query_as(
+        "SELECT status, expires_at, outcome_key, answers FROM run_approvals
           WHERE tenant_id = $1 AND run_id = $2 AND node_id = $3",
     )
     .bind(tenant)
@@ -73,13 +112,22 @@ pub async fn advance(
     .fetch_optional(&mut *tx)
     .await?;
     let expires_at = match existing {
-        Some((Status::Pending, expires_at)) => expires_at,
-        Some((status, _)) => return Ok(Advance::Resolved(status)),
+        Some(Checkpoint {
+            status: Status::Pending,
+            expires_at,
+            ..
+        }) => expires_at,
+        Some(Checkpoint {
+            outcome_key: Some(key),
+            answers: Some(answers),
+            ..
+        }) => return Ok(Advance::Answered { key, answers }),
+        Some(row) => return Ok(Advance::Resolved(row.status)),
         None => {
             let expires_at: Option<DateTime<Utc>> = sqlx::query_scalar(
-                "INSERT INTO run_approvals (tenant_id, run_id, node_id, approver_id, prompt, expires_at)
+                "INSERT INTO run_approvals (tenant_id, run_id, node_id, approver_id, prompt, expires_at, review)
                  SELECT $1, $2, $3, m.user_id, $5,
-                        least(statement_timestamp() + $6::integer * interval '1 second', $7::timestamptz)
+                        least(statement_timestamp() + $6::integer * interval '1 second', $7::timestamptz), $8
                    FROM memberships m JOIN users u ON u.id = m.user_id
                   WHERE m.tenant_id = $1 AND m.role <> 'viewer' AND lower(u.email) = lower($4)
                  RETURNING expires_at",
@@ -91,6 +139,7 @@ pub async fn advance(
             .bind(request.prompt)
             .bind(request.timeout_seconds)
             .bind(run_deadline)
+            .bind(review.map(Json))
             .fetch_optional(&mut *tx)
             .await?;
             let Some(expires_at) = expires_at else {
@@ -143,6 +192,12 @@ pub struct Review {
     pub id: Uuid,
     pub flow_id: Uuid,
     pub flow_name: String,
+    pub flow_version: Option<i64>,
+    pub published_version: Option<i64>,
+    pub unsaved_draft: bool,
+    pub mode: String,
+    pub extended: bool,
+    pub outcome_key: Option<String>,
     pub run_id: Uuid,
     pub node_id: String,
     pub prompt: String,
@@ -155,15 +210,11 @@ pub struct Review {
 
 pub const PAGE_SIZE: usize = 30;
 
-pub async fn list(
-    pool: &PgPool,
-    tenant: Uuid,
-    user: Uuid,
-    run_id: Option<Uuid>,
-    offset: u32,
-) -> Result<Vec<Review>> {
-    Ok(sqlx::query_as(
-        "SELECT a.id, r.flow_id, f.name AS flow_name, a.run_id, a.node_id, a.prompt,
+macro_rules! review_query {
+    ($extra:literal, $filter:literal) => { concat!(
+        "SELECT a.id, r.flow_id, coalesce(v.name, f.name) AS flow_name, a.run_id, a.node_id, a.prompt,
+                r.flow_version, f.published_version, coalesce(r.unsaved_draft,false) AS unsaved_draft,
+                r.mode, a.review IS NOT NULL AS extended, a.outcome_key,
                 a.created_at, a.expires_at, a.decided_by,
                 CASE WHEN a.status <> 'pending' THEN a.status
                      WHEN r.cancel_requested OR r.status IN ('failed', 'cancelled', 'succeeded') THEN 'closed'
@@ -172,15 +223,50 @@ pub async fn list(
                 CASE WHEN a.decided_at IS NOT NULL THEN a.decided_at
                      WHEN a.expires_at <= statement_timestamp() AND NOT r.cancel_requested
                       AND (r.finished_at IS NULL OR r.finished_at >= a.expires_at) THEN a.expires_at
-                     ELSE r.finished_at END AS decided_at
+                     ELSE r.finished_at END AS decided_at", $extra, "
            FROM run_approvals a JOIN runs r ON r.tenant_id = a.tenant_id AND r.id = a.run_id
            JOIN flows f ON f.tenant_id = r.tenant_id AND f.id = r.flow_id
-          WHERE a.tenant_id = $1 AND a.approver_id = $2 AND ($3::uuid IS NULL OR a.run_id = $3)
+           LEFT JOIN flow_versions v ON v.tenant_id=r.tenant_id AND v.flow_id=r.flow_id AND v.version=r.flow_version
+           JOIN memberships m ON m.tenant_id=a.tenant_id AND m.user_id=a.approver_id AND m.role <> 'viewer'
+          WHERE a.tenant_id = $1 AND a.approver_id = $2 AND ", $filter)
+    };
+}
+
+#[derive(sqlx::FromRow)]
+pub struct Detail {
+    #[sqlx(flatten)]
+    pub row: Review,
+    pub stored: Option<Json<Stored>>,
+    pub definition: Option<Value>,
+}
+
+pub async fn get(pool: &PgPool, tenant: Uuid, user: Uuid, id: Uuid) -> Result<Option<Detail>> {
+    Ok(sqlx::query_as(review_query!(
+        ", a.review AS stored, r.definition",
+        "a.id=$3"
+    ))
+    .bind(tenant)
+    .bind(user)
+    .bind(id)
+    .fetch_optional(pool)
+    .await?)
+}
+
+pub async fn list(
+    pool: &PgPool,
+    tenant: Uuid,
+    user: Uuid,
+    run_id: Option<Uuid>,
+    offset: u32,
+) -> Result<Vec<Review>> {
+    Ok(sqlx::query_as(review_query!(
+        "",
+        "($3::uuid IS NULL OR a.run_id = $3)
           ORDER BY (a.status = 'pending' AND a.expires_at > statement_timestamp()
                     AND NOT r.cancel_requested AND r.status = 'waiting') DESC,
                    a.created_at DESC, a.id DESC
-          LIMIT $4 OFFSET $5",
-    )
+          LIMIT $4 OFFSET $5"
+    ))
     .bind(tenant)
     .bind(user)
     .bind(run_id)
@@ -190,12 +276,187 @@ pub async fn list(
     .await?)
 }
 
+macro_rules! pending {
+    () => {
+        " FROM run_approvals a JOIN runs r ON r.tenant_id=a.tenant_id AND r.id=a.run_id
+           WHERE a.tenant_id=$1 AND r.flow_id=$2 AND r.mode = 'trigger' AND r.agent_preview IS NULL
+             AND r.status='waiting' AND NOT r.cancel_requested
+             AND a.status='pending' AND a.expires_at > statement_timestamp()"
+    };
+}
+
+pub async fn pending_count(pool: &PgPool, tenant: Uuid, flow: Uuid) -> Result<i64> {
+    Ok(sqlx::query_scalar(concat!("SELECT count(*)", pending!()))
+        .bind(tenant)
+        .bind(flow)
+        .fetch_one(pool)
+        .await?)
+}
+
+pub async fn pending_runs(
+    pool: &PgPool,
+    tenant: Uuid,
+    flow: Uuid,
+    offset: u32,
+) -> Result<Vec<(Uuid, Option<i64>, DateTime<Utc>)>> {
+    Ok(sqlx::query_as(concat!(
+        "SELECT r.id,r.flow_version,min(a.expires_at)",
+        pending!(),
+        " GROUP BY r.id,r.flow_version ORDER BY min(a.expires_at),r.id LIMIT $3 OFFSET $4"
+    ))
+    .bind(tenant)
+    .bind(flow)
+    .bind(PAGE_SIZE as i64 + 1)
+    .bind(i64::from(offset))
+    .fetch_all(pool)
+    .await?)
+}
+
+pub struct Submission {
+    pub outcome: String,
+    pub answers: Vec<(String, Value)>,
+}
+
+impl Submission {
+    fn validate(self, review: &Stored) -> std::result::Result<(Status, String, Value), String> {
+        review.review.validate()?;
+        let selected = review
+            .review
+            .outcomes
+            .iter()
+            .find(|o| o.key == self.outcome && o.key != "timeout")
+            .ok_or("choose a configured decision")?;
+        let mut values = Map::new();
+        for (key, value) in self.answers {
+            if !selected.fields.iter().any(|f| f.key == key) || values.insert(key, value).is_some()
+            {
+                return Err("unknown or duplicate approval field".into());
+            }
+        }
+        for field in &selected.fields {
+            if !valid_answer(field, values.get(&field.key)) {
+                return Err(format!("invalid or missing field: {}", field.key));
+            }
+        }
+        if serde_json::to_vec(&values).map_or(true, |bytes| bytes.len() > 8192) {
+            return Err("approval answers exceed 8 KiB".into());
+        }
+        let status = match self.outcome.as_str() {
+            "approved" => Status::Approved,
+            "rejected" => Status::Rejected,
+            _ => Status::Custom,
+        };
+        Ok((status, self.outcome, Value::Object(values)))
+    }
+}
+
+fn valid_answer(f: &Field, value: Option<&Value>) -> bool {
+    let Some(value) = value else {
+        return !f.required;
+    };
+    match f.kind.as_str() {
+        "text" | "longText" => value.as_str().is_some_and(|s| {
+            !s.contains('\0')
+                && (!f.required || !s.trim().is_empty())
+                && s.len() <= if f.kind == "text" { 256 } else { 2048 }
+        }),
+        "choice" => f.choices.iter().any(|c| value.as_str() == Some(&c.key)),
+        "date" => value.as_str().is_some_and(|s| {
+            s.len() == 10
+                && !s.starts_with("0000")
+                && chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d")
+                    .is_ok_and(|d| d.to_string() == s)
+        }),
+        "number" => value.as_f64().is_some_and(|n| {
+            n.is_finite() && f.min.is_none_or(|m| n >= m) && f.max.is_none_or(|m| n <= m)
+        }),
+        "checkbox" => value.as_bool().is_some_and(|b| b || !f.required),
+        _ => false,
+    }
+}
+
+enum Action {
+    Legacy(Decision),
+    Submit(Submission),
+}
+
+#[test]
+fn answers_are_typed_and_scoped_to_the_chosen_outcome() {
+    use serde_json::json;
+    let stored=Stored{item_count:2,review:wormation_engine::approval::Review::from_config(&json!({
+        "review":{"includeAnswers":true,"outcomes":[{"key":"approved","label":"Approve","fields":[
+            {"key":"amount","kind":"number","label":"Amount","min":0,"max":5},
+            {"key":"ack","kind":"checkbox","label":"Confirmed","required":true},
+            {"key":"copy","kind":"checkbox","label":"Send copy"},
+            {"key":"reason","kind":"text","label":"Reason"},
+            {"key":"date","kind":"date","label":"Date"},
+            {"key":"region","kind":"choice","label":"Region","choices":[{"key":"de","label":"Germany"},{"key":"it","label":"Italy"}]}
+        ]}]}
+    })).unwrap()};
+    let validate = |key: &str, value| {
+        Submission {
+            outcome: "approved".into(),
+            answers: vec![("ack".into(), json!(true)), (key.to_owned(), value)],
+        }
+        .validate(&stored)
+    };
+    for (key, value) in [
+        ("amount", json!("0")),
+        ("amount", json!(6)),
+        ("amount", json!(-1)),
+        ("date", json!("2026-02-29")),
+        ("ack", json!(true)),
+        ("region", json!("fr")),
+        ("reason", json!("é".repeat(129))),
+        ("other", Value::Null),
+    ] {
+        assert!(validate(key, value).is_err());
+    }
+    for (key, value) in [
+        ("amount", json!(0)),
+        ("amount", json!(5)),
+        ("copy", json!(false)),
+        ("date", json!("2024-02-29")),
+        ("region", json!("it")),
+    ] {
+        assert_eq!(validate(key, value.clone()).unwrap().2[key], value);
+    }
+    assert!(
+        Submission {
+            outcome: "approved".into(),
+            answers: vec![("ack".into(), json!(false))]
+        }
+        .validate(&stored)
+        .is_err()
+    );
+}
+
 pub async fn decide(
     pool: &PgPool,
     tenant: Uuid,
     user: Uuid,
     approval: Uuid,
     decision: Decision,
+) -> Result<DecisionResult> {
+    decide_assigned(pool, tenant, user, approval, Action::Legacy(decision)).await
+}
+
+pub async fn submit(
+    pool: &PgPool,
+    tenant: Uuid,
+    user: Uuid,
+    approval: Uuid,
+    data: Submission,
+) -> Result<DecisionResult> {
+    decide_assigned(pool, tenant, user, approval, Action::Submit(data)).await
+}
+
+async fn decide_assigned(
+    pool: &PgPool,
+    tenant: Uuid,
+    user: Uuid,
+    approval: Uuid,
+    decision: Action,
 ) -> Result<DecisionResult> {
     let mut tx = pool.begin().await?;
     let run: Option<Uuid> = sqlx::query_scalar(
@@ -311,7 +572,7 @@ pub async fn decide_from_discord(
     let Some((run, user, approval)) = target else {
         return Ok(DecisionResult::Unavailable);
     };
-    record(tx, tenant, run, user, approval, decision).await
+    record(tx, tenant, run, user, approval, Action::Legacy(decision)).await
 }
 
 async fn record(
@@ -320,14 +581,36 @@ async fn record(
     run: Uuid,
     user: Uuid,
     approval: Uuid,
-    decision: Decision,
+    decision: Action,
 ) -> Result<DecisionResult> {
-    let status = match decision {
-        Decision::Approve => Status::Approved,
-        Decision::Reject => Status::Rejected,
+    let schema: Option<Option<Json<Stored>>> = sqlx::query_scalar(
+        "SELECT review FROM run_approvals WHERE tenant_id=$1 AND id=$2 AND run_id=$3
+          AND status='pending' AND expires_at>statement_timestamp() FOR UPDATE",
+    )
+    .bind(tenant)
+    .bind(approval)
+    .bind(run)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let (status, key, answers) = match (schema, decision) {
+        (None, _) => return Ok(DecisionResult::Closed),
+        (Some(None), Action::Legacy(d)) => (
+            match d {
+                Decision::Approve => Status::Approved,
+                Decision::Reject => Status::Rejected,
+            },
+            None,
+            None,
+        ),
+        (Some(Some(schema)), Action::Submit(data)) => match data.validate(&schema) {
+            Ok((s, k, a)) => (s, Some(k), Some(a)),
+            Err(message) => return Ok(DecisionResult::Invalid(message)),
+        },
+        _ => return Ok(DecisionResult::RequiresInbox),
     };
     let changed = sqlx::query(
-        "UPDATE run_approvals a SET status = $4, decided_by = $3, decided_at = statement_timestamp()
+        "UPDATE run_approvals a SET status = $4, decided_by = $3, decided_at = statement_timestamp(),
+                                    outcome_key=$5, answers=$6
           FROM runs r, node_runs n
           WHERE a.tenant_id = $1 AND a.id = $2 AND a.status = 'pending'
             AND a.expires_at > statement_timestamp()
@@ -340,6 +623,8 @@ async fn record(
     .bind(approval)
     .bind(user)
     .bind(status)
+    .bind(key)
+    .bind(answers)
     .execute(&mut *tx)
     .await?;
     if changed.rows_affected() == 0 {

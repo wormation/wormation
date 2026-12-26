@@ -275,14 +275,24 @@ export function legacyDatabase(type: string | undefined, version = 1) {
 
 /** Output ports for a node; mirrors the server's `Node::output_ports`. */
 export function hasRuntimePorts(type: NodeType | undefined) {
-  return type?.dynamicOutputs && type.type !== 'ai.classify' && type.type !== 'core.switch' && !isDatabaseNode(type.type)
+  return type?.dynamicOutputs && type.type !== 'core.approval' && type.type !== 'ai.classify' && type.type !== 'core.switch' && !isDatabaseNode(type.type)
 }
 
 export function outputPorts(type: NodeType | undefined, config: Config, settings?: NodeSettings, runtimePorts?: string[]): string[] {
   let ports = runtimePorts ?? type?.outputs ?? [MAIN]
   if (type?.dynamicOutputs && !hasRuntimePorts(type)) {
     const cfg = config as RoutingConfig
-    if (type?.type === 'ai.classify') {
+    if (type.type === 'core.approval') {
+      const review = config.review
+      const keys = new Set<string>()
+      if (review && typeof review === 'object' && 'outcomes' in review && Array.isArray(review.outcomes)) {
+        for (const outcome of review.outcomes) {
+          if (typeof outcome?.key === 'string' && /^[a-z][a-z0-9_]{0,31}$/.test(outcome.key)
+              && !['approved', 'rejected', 'timeout', 'main', 'error', 'constructor', 'prototype'].includes(outcome.key)) keys.add(outcome.key)
+        }
+      }
+      ports = ['approved', 'rejected', ...keys, 'timeout']
+    } else if (type?.type === 'ai.classify') {
       ports = [...(cfg.categories ?? []).map((_, i) => String(i)), 'other']
     } else if (isDatabaseNode(type?.type)) {
       if (config.operation === 'exists' && !legacyDatabase(type.type, type.behaviorVersion)) ports = ['true', 'false']
@@ -326,7 +336,7 @@ export function inputPorts(type: NodeType | undefined, config: Config = {}): str
 }
 
 export function bypassPort(type: NodeType | undefined, config: Config, runtimePorts?: string[]) {
-  if (!type || type.trigger || !inputPorts(type, config).length || (hasRuntimePorts(type) && !runtimePorts)) return undefined
+  if (!type || type.trigger || type.type === 'core.approval' || !inputPorts(type, config).length || (hasRuntimePorts(type) && !runtimePorts)) return undefined
   const declared = outputPorts(type, config, undefined, runtimePorts)
   return declared.includes(MAIN) ? MAIN : declared.find((port) => port !== ERROR)
 }

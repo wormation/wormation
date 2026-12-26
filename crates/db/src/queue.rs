@@ -134,7 +134,7 @@ pub async fn enqueue<'e>(
                             trigger_node, response_mode, response_until, settings, stop_node, flow_version, variables,
                             trace_detail, stop_before_target, history_run_id, history_node_id, history_test,
                             breakpoint_nodes, internal_table_access, internal_table_actor, pinned_input, legacy_webhook_input,agent_preview,
-                            run_after)
+                            unsaved_draft, run_after)
           SELECT f.tenant_id, f.id, $3, $4,
                    CASE WHEN $16::uuid IS NULL THEN $5 ELSE
                        (SELECT input FROM runs WHERE tenant_id = f.tenant_id AND flow_id = f.id AND id = $16)
@@ -153,6 +153,7 @@ pub async fn enqueue<'e>(
                       CASE WHEN $16::uuid IS NULL THEN $3 = 'webhook' AND $8::text IS NULL
                            ELSE (SELECT legacy_webhook_input FROM runs WHERE tenant_id = f.tenant_id AND flow_id = f.id AND id = $16)
                        END,$22,
+                      $4 = 'manual' AND $6::jsonb IS NOT NULL AND $13::bigint IS NULL,
                       -- Not now(): runs from one transaction must keep their order in the queue.
                       clock_timestamp()
            FROM (SELECT * FROM flows WHERE tenant_id = $1 AND id = $2 AND package_name IS NULL
@@ -684,7 +685,7 @@ pub async fn retry_authorized(
     let run: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO runs (tenant_id, flow_id, trigger, mode, input, definition,
                             trace_parent, data_policy, trigger_node, settings, retry_of, stop_node, flow_version, variables,
-                            trace_detail, stop_before_target, internal_table_access, internal_table_actor, pinned_input, legacy_webhook_input)
+                            trace_detail, stop_before_target, internal_table_access, internal_table_actor, pinned_input, legacy_webhook_input, unsaved_draft)
          SELECT r.tenant_id, r.flow_id, r.trigger, 'manual', r.input,
                 CASE WHEN $3 THEN f.definition ELSE r.definition END, $4, 'full',
                 CASE WHEN $3 AND r.definition <> f.definition THEN NULL ELSE r.trigger_node END,
@@ -692,7 +693,8 @@ pub async fn retry_authorized(
                  CASE WHEN $3 AND r.definition <> f.definition THEN NULL ELSE r.stop_node END,
                  CASE WHEN $3 THEN f.draft_version ELSE r.flow_version END,
                  CASE WHEN $3 THEN rustmation_variables(r.tenant_id, f.settings) ELSE r.variables END,
-                 r.trace_detail, r.stop_before_target, $5, $6, r.pinned_input, r.legacy_webhook_input
+                 r.trace_detail, r.stop_before_target, $5, $6, r.pinned_input, r.legacy_webhook_input,
+                 CASE WHEN $3 THEN false ELSE r.unsaved_draft END
          FROM runs r JOIN flows f ON f.tenant_id = r.tenant_id AND f.id = r.flow_id
          WHERE r.tenant_id = $1 AND r.id = $2
            AND (NOT $3 OR NOT ($7 OR r.stop_before_target) OR (

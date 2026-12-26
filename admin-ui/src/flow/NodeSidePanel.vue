@@ -719,6 +719,7 @@ const usage = computed(() => {
             Trace
           </TabsTrigger>
         </TabsList>
+        <slot name="route-preview" />
         <TabsContent value="params">
           <div
             v-if="!readonly"

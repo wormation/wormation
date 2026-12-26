@@ -1,3 +1,4 @@
+mod approval;
 mod assistant;
 mod auth;
 mod convert;

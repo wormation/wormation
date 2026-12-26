@@ -153,6 +153,7 @@ pub enum NodeResult {
         approver_email: String,
         prompt: String,
         timeout_seconds: i32,
+        review: Option<Box<wormation_engine::approval::Stored>>,
         items: Items,
     },
     /// Ask the worker to enqueue saved sub-flows through the run queue.
@@ -552,12 +553,10 @@ impl Registry {
                         || !wormation_triggers::input::VERSIONED.contains(&kind.as_ref())))
                 || matches!(
                     kind.as_ref(),
-                    "core.wait"
-                        | "core.deduplicate"
-                        | wormation_engine::APPROVAL_KIND
-                        | wormation_triggers::subflow::EXECUTE_KIND
+                    "core.wait" | "core.deduplicate" | wormation_triggers::subflow::EXECUTE_KIND
                 )
                 || (kind == wormation_engine::LOOP_KIND && version != 2)
+                || (kind == wormation_engine::APPROVAL_KIND && version != 2)
                 || (kind == "ai.agent" && version != 2)
             {
                 return Err(format!(

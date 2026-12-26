@@ -21,6 +21,7 @@ fn gated_kinds() -> impl Iterator<Item = &'static str> {
         "core.transformText",
         wormation_engine::internal_table::KIND,
         wormation_engine::LOOP_KIND,
+        wormation_engine::APPROVAL_KIND,
         link::OUT_KIND,
         link::IN_KIND,
     ]
@@ -154,6 +155,10 @@ pub async fn list_page(
 }
 
 pub fn validate(registry: &Registry, definition: &FlowDefinition) -> Result<()> {
+    validate_graph(registry, definition, false)
+}
+
+fn validate_graph(registry: &Registry, definition: &FlowDefinition, draft: bool) -> Result<()> {
     if !registry.versioned_writes()
         && definition
             .nodes
@@ -164,10 +169,13 @@ pub fn validate(registry: &Registry, definition: &FlowDefinition) -> Result<()> 
             "node behavior versions require a coordinated cutover".into(),
         ));
     }
-    definition
-        .validate(registry)
-        .map(|_| ())
-        .map_err(|error| Error::Invalid(error.to_string()))
+    if draft {
+        definition.validate_draft(registry)
+    } else {
+        definition.validate(registry)
+    }
+    .map(|_| ())
+    .map_err(|error| Error::Invalid(error.to_string()))
 }
 
 pub struct Save<'a> {
@@ -241,7 +249,13 @@ pub async fn save_or_import(
     } else {
         (
             flow.definition,
-            prepare(registry, name, flow.definition, flow.settings)?,
+            prepare_graph(
+                registry,
+                name,
+                flow.definition,
+                flow.settings,
+                flow.id.is_some() || !flow.enabled,
+            )?,
         )
     };
     if edit.message.len() > 512 {
@@ -304,13 +318,23 @@ pub fn prepare(
     definition: &FlowDefinition,
     settings: Option<&FlowSettings>,
 ) -> Result<Prepared> {
+    prepare_graph(registry, name, definition, settings, false)
+}
+
+pub(crate) fn prepare_graph(
+    registry: &Registry,
+    name: &str,
+    definition: &FlowDefinition,
+    settings: Option<&FlowSettings>,
+    draft: bool,
+) -> Result<Prepared> {
     if name.trim().is_empty() {
         return Err(Error::Invalid("name is required".into()));
     }
     if let Some(environment) = settings.and_then(|settings| settings.environment.as_deref()) {
         crate::environments::validate_name(environment)?;
     }
-    validate(registry, definition)?;
+    validate_graph(registry, definition, draft)?;
     let credentials = registry
         .credential_references(definition)
         .map_err(Error::Invalid)?;

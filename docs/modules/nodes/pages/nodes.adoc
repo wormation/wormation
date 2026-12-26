@@ -82,7 +82,7 @@ Waits longer than two seconds free the worker: the run is parked as `waiting` an
 The whole run pauses, including parallel branches that have not run yet.
 
 |Approval (`core.approval`)
-|`main` → `approved`, `rejected`, `timeout`
+|`main` → `approved`, `rejected`, `timeout`, configured v2 decisions
 |Parks the run until a named tenant member reviews it or the request expires.
 See <<approval>> for how to assign a reviewer and notify them.
 
@@ -305,8 +305,8 @@ tenant member email (Operator or higher), a review prompt, and the timeout in
 seconds (1 second to 30 days, default 1 hour). Expressions in the prompt use
 the first item. The request covers the entire input batch.
 
-Connect the action only to `approved`. The node forwards the original items
-through exactly one outcome port. An explicit rejection goes to `rejected`;
+Connect the action only to `approved`. By default the node forwards the original
+items through exactly one outcome port. An explicit rejection goes to `rejected`;
 the approval deadline goes to `timeout`. Cancelling the run closes the request.
 A shorter flow-level deadline still stops the whole run.
 
@@ -317,7 +317,7 @@ as the assigned reviewer. If the notification arrives before the run parks,
 refresh the page. Copy only the details needed for the decision into the prompt
 or notification, since the prompt remains visible with the review history.
 
-For in-message decisions, use
+For v1 in-message decisions, use
 xref:nodes:integrations.adoc#discord-approvals[Discord Approval Request] upstream of
 Approval. It requires a configured Discord application and an account linked to
 the assigned reviewer.
@@ -325,6 +325,39 @@ the assigned reviewer.
 The worker releases the run while it waits. Decisions are recorded with their
 actor and time and cannot be submitted twice. Approval nodes cannot be pinned
 or disabled, and restarting a failed run from the beginning asks again.
+
+The inbox shows the request's original flow revision and the current publication.
+*View execution* opens the run snapshot. Direct connections are possible next
+steps; the preview does not predict downstream conditions. The publication
+dialog counts unexpired production requests across revisions. New publications
+leave waiting runs on their original routes.
+
+=== Approval behavior v2
+
+Upgrade the draft explicitly to use v2 on an existing node. A v2 reviewer
+must open the signed-in inbox, including when notified through Discord.
+Choose an hour, a day, three days, seven days or custom seconds.
+The description, up to 12 labeled details and the descriptions of outcomes
+accept expressions. Expand an expression with a sample selected to preview it.
+The worker renders these values once at the start of the wait. Keep the
+description and each value within 2 KiB, their combined size with labels
+within 16 KiB, and each outcome description within 1 KiB. Labels allow 80
+characters. Avoid secrets: reviews are retained with the run.
+
+Add up to four decisions. Connect each output before running or publishing.
+A key starts with a lowercase ASCII letter, then lowercase letters, digits
+or underscores, up to 32 characters. Keep keys stable when renaming decisions.
+Disconnect a port before deleting it. Timeout is automatic.
+
+By default the selected output carries the original items. To collect up to
+eight inputs per human decision, choose *One response per batch*. This changes
+the output to one item with `decision.outcome`, `decision.answers` and the
+ordered `items` array. Timeout has empty answers. Map the reason with
+`{{ $json.decision.answers.reason }}`. Unanswered optional fields are absent.
+The server checks required fields, short and long text (256 and 2048 bytes),
+single choice (2–20 options), finite numeric bounds, calendar dates
+(`YYYY-MM-DD`) and acknowledgments. The submission, including the decision
+and field keys, must fit in 8 KiB.
 
 [#merge-inputs]
 == Merge inputs

@@ -12,6 +12,7 @@ import SimpleSelect from '@/components/SimpleSelect.vue'
 import type { Flow } from '@/gen/wormation/v1/flow_pb'
 import type { CompareVersionsResponse, VersionEntry } from '@/gen/wormation/v1/version_pb'
 import { formatTime } from './runview'
+import PendingApprovalRuns from './PendingApprovalRuns.vue'
 
 const props = defineProps<{
   flowId: string
@@ -198,6 +199,13 @@ async function apply() {
         class="space-y-3 text-sm"
       >
         <p>{{ source ? `Version ${source}` : 'Unpublished' }} → Version {{ mode === 'publish' ? publicationVersion : target }}</p>
+        <div v-if="mode === 'publish'">
+          <p>Pending approvals: {{ diff.pendingApprovals ?? 'Unavailable' }}. Waiting executions keep their original revisions.</p>
+          <PendingApprovalRuns
+            v-if="diff.pendingApprovals"
+            :flow-id="flowId"
+          />
+        </div>
         <template v-if="diff.toTimezone && (mode === 'publish' || changedZone)">
           <p>
             {{ mode === 'publish' ? 'Flow time zone' : 'Published time zone' }}:

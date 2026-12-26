@@ -1927,6 +1927,13 @@ async function updateConfig(config: Config) {
   if (!id || !data || readonly.value) return
   const type = typeOf(id)
   if (type?.type === 'core.note') return editNote(id, config)
+  if (type?.type === 'core.approval') {
+    const outputs = outputPorts(type, config)
+    if (edges.value.some(e => e.source === id && !outputs.includes(port(e.sourceHandle)))) {
+      notifyError('Disconnect the decision before removing or changing its output key.')
+      return
+    }
+  }
   const previous = data.config.operation
   const table = type?.type === 'core.internal_table'
   const list = (previous ?? 'list') === 'list'
@@ -2064,6 +2071,7 @@ async function upgradeBehavior(pluginType?: string, samples: unknown[] = []) {
   if (data.type === LOOP && version === 2) config = { ...config, mode: 'forEach' }
   let preview = list ? 'Enable Paginate results to preserve the cursor and page output.'
     : data.type === LOOP ? 'Keep For each and all existing batch options.' : ''
+  if (data.type === 'core.approval') preview = 'Keep existing routes and forward the original batch. Reviewers must decide in Approvals. Discord buttons cannot decide v2 requests.'
   if (data.type === 'core.internal_table' && version >= 3) {
     preview += ' Row Exists becomes available. The selected operation stays the same.'
   }
@@ -3126,7 +3134,7 @@ async function stop() {
   }
 }
 
-async function openRun(runId: string, mode: 'inspect' | 'test' = 'inspect', focusNodeId?: string) {
+async function openRun(runId: string, mode: 'inspect' | 'test' | 'approval' = 'inspect', focusNodeId?: string) {
   if (!auth.operator) return
   executionRequest?.abort()
   const request = new AbortController()
@@ -3134,7 +3142,12 @@ async function openRun(runId: string, mode: 'inspect' | 'test' = 'inspect', focu
   showExecutions.value = false
   try {
     const res = await runClient.getRun({ runId }, { signal: request.signal })
-    if (request.signal.aborted || !res.definition || res.definition.id !== props.id) return
+    if (request.signal.aborted) return
+    if (!res.definition || res.definition.id !== props.id ||
+      (mode === 'approval' && !res.definition.nodes.some(n => n.id === focusNodeId && n.type === 'core.approval'))) {
+      if (mode === 'approval') loadError.value = 'The requested Approval is unavailable in this execution snapshot.'
+      return
+    }
     clearConnectionActions()
     nodeMenu.value = undefined
     if (!stash.value) {
@@ -3148,13 +3161,20 @@ async function openRun(runId: string, mode: 'inspect' | 'test' = 'inspect', focu
     if (mode !== 'test') showDebug.value = false
     if (res.state?.run && ['queued', 'running', 'waiting'].includes(res.state.run.status)) void run.watch(runId)
     else run.show(runId, res.state)
-    if (focusNodeId) openNodeDetails(focusNodeId)
+    if (focusNodeId) {
+      // Vue Flow's selection API writes its current canvas back through v-model.
+      // Wait until it has received the run graph before selecting a snapshot node.
+      await nextTick()
+      if (request.signal.aborted || run.runId !== runId || !stash.value) return
+      openNodeDetails(focusNodeId)
+    }
     setTimeout(() => {
       if (run.runId === runId && !selectedId.value) void fitView(FIT_VIEW_OPTIONS)
     }, 50)
   } catch (err) {
     if (!request.signal.aborted) {
-      notifyError('Could not open execution', { error: err })
+      if (mode === 'approval') loadError.value = `Could not open this execution: ${errorMessage(err)}`
+      else notifyError('Could not open execution', { error: err })
     }
   } finally {
     if (executionRequest === request) executionRequest = undefined
@@ -3304,6 +3324,20 @@ watch(() => runStatus.value?.finishedAt, (finished) => {
   if (runStatus.value?.status === 'failed') nodePanel.value?.focusError()
   else nodePanel.value?.openOutput(undefined, true)
 }, { flush: 'post' })
+const inboxReturn = computed(() => route.query.request && route.query.approvalNode ? {
+  name: 'approvals', query: {
+    request: route.query.request, offset: route.query.offset, run: route.query.filtered ? route.query.run : undefined,
+  },
+} : undefined)
+const approvalRoutes = computed(() => {
+  const node = selected.value
+  if (!stash.value || node?.data?.type !== 'core.approval') return []
+  return outputPorts(typeOf(node.id), node.data.config).map(key => ({
+    key,
+    targets: [...new Set(edges.value.filter(e => e.source === node.id && port(e.sourceHandle) === key).map(e => e.target))],
+  }))
+})
+
 async function openExecutionFromRoute() {
   if (!loaded.value || route.params.id !== props.id) return
   const { debugExecution, run: id } = route.query
@@ -3316,10 +3350,12 @@ async function openExecutionFromRoute() {
     }
     return
   }
-  if (typeof id === 'string' && id !== run.runId) void openRun(id)
+  if (typeof id === 'string' && inboxReturn.value && typeof route.query.approvalNode === 'string') {
+    await openRun(id, 'approval', route.query.approvalNode)
+  } else if (typeof id === 'string' && id !== run.runId) await openRun(id)
   else executionRequest?.abort()
 }
-watch([() => route.query.run, () => route.query.debugExecution], openExecutionFromRoute)
+watch([() => route.query.run, () => route.query.debugExecution, () => route.query.approvalNode], openExecutionFromRoute)
 
 async function exportJson() {
   try {
@@ -3485,6 +3521,13 @@ async function copyLocal() {
       <TriangleAlert />
       <AlertDescription>{{ loadError }}</AlertDescription>
     </Alert>
+    <RouterLink
+      v-if="inboxReturn"
+      :to="inboxReturn"
+      class="text-primary-text underline"
+    >
+      Back to Approvals
+    </RouterLink>
     <FlowBreadcrumbs
       :id="id"
       name="Flow unavailable"
@@ -3568,6 +3611,11 @@ async function copyLocal() {
               v-else-if="runStatus.flowVersion"
               class="text-xs text-muted-foreground"
             >Version {{ runStatus.flowVersion }}</span>
+            <RouterLink
+              v-if="readonly && inboxReturn"
+              :to="inboxReturn"
+              class="text-xs text-primary-text underline"
+            >Back to Approvals</RouterLink>
             <RouterLink
               v-if="runStatus.parentRunId && runStatus.parentFlowId"
               :to="{ name: 'flow', params: { id: runStatus.parentFlowId }, query: { run: runStatus.parentRunId } }"
@@ -4308,6 +4356,37 @@ async function copyLocal() {
       @close="closeDetails"
       @keydown.esc="!$event.defaultPrevented && closeDetails()"
     >
+      <template #route-preview>
+        <section
+          v-if="approvalRoutes.length"
+          class="my-3 space-y-1 border-b pb-3 text-sm"
+          aria-label="Approval connections"
+        >
+          <strong>Possible next steps · {{ runStatus?.flowVersion ? `v${runStatus.flowVersion}` : 'Execution snapshot' }}</strong>
+          <p v-if="publishedVersion && publishedVersion !== runStatus?.flowVersion">
+            New requests use v{{ publishedVersion }}.
+          </p>
+          <p class="text-xs text-muted-foreground">
+            These are direct connections. Check Output for the recorded route.
+          </p>
+          <div
+            v-for="outcome in approvalRoutes"
+            :key="outcome.key"
+            class="flex flex-wrap gap-2"
+          >
+            {{ outcome.key }} →
+            <span v-if="!outcome.targets.length">No connected step</span>
+            <button
+              v-for="target in outcome.targets"
+              :key="target"
+              class="text-primary-text underline"
+              @click="openNodeDetails(target)"
+            >
+              {{ canvasNodes.get(target)?.data?.name || 'Step' }} ({{ target }}) {{ canvasNodes.get(target)?.data?.disabled ? '· disabled' : '' }}
+            </button>
+          </div>
+        </section>
+      </template>
       <template #trigger-input="{ insert }">
         <EnvironmentSelect
           v-if="sampleSource && packageName"

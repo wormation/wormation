@@ -59,10 +59,11 @@ async fn trigger_and_http_upgrades_wait_for_the_entire_worker_fleet(pool: PgPool
                 .unwrap(),
             expected == 2
         );
-        for kind in triggers::input::VERSIONED
-            .into_iter()
-            .chain(["core.http", "core.set"])
-        {
+        for kind in triggers::input::VERSIONED.into_iter().chain([
+            "core.http",
+            "core.set",
+            wormation_engine::APPROVAL_KIND,
+        ]) {
             let versions: Vec<_> = catalog
                 .iter()
                 .filter(|(d, _, default)| d.kind == kind && *default)
@@ -70,7 +71,10 @@ async fn trigger_and_http_upgrades_wait_for_the_entire_worker_fleet(pool: PgPool
                 .collect();
             assert_eq!(versions, [Some(expected)], "{kind}");
             let mut flow = graph(triggers::MANUAL, json!({}));
-            if matches!(kind, "core.http" | "core.set") {
+            if matches!(
+                kind,
+                "core.http" | "core.set" | wormation_engine::APPROVAL_KIND
+            ) {
                 flow.nodes[1] = node("consumer", kind, json!({"url":"https://example.test"}));
                 flow.nodes[1].behavior_version = Some(2);
             } else {

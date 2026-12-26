@@ -201,7 +201,7 @@ async fn publishing_waits_for_the_named_human_and_reuses_the_gate_across_channel
                     Some(RunStatus::Cancelled)
                 );
             }
-            Status::Pending => unreachable!(),
+            Status::Pending | Status::Custom => unreachable!(),
         }
         assert_eq!(
             decide(Decision::Approve).await.unwrap(),
@@ -276,4 +276,362 @@ async fn publishing_waits_for_the_named_human_and_reuses_the_gate_across_channel
         );
     }
     fixture.abort();
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn approval_v2_freezes_the_review_and_resumes_once(pool: PgPool) {
+    use approvals::{DecisionResult, Submission};
+    let pool = wormation_db::pool_options(4)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    sqlx::query("SELECT activate_node_behavior_versions()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let tenant = DEFAULT_TENANT_ID;
+    let user = users::create(&pool, tenant, "manager@example.test", "Manager", "fixture")
+        .await
+        .unwrap()
+        .id;
+    let mut gate = node(
+        "gate",
+        wormation_engine::APPROVAL_KIND,
+        json!({
+            "approverEmail":"manager@example.test","prompt":"Review {{ $json.requestId }}",
+            "timeoutSeconds":604800,"review":{
+                "description":"Check SKU {{ $json.sku }} for customer {{ $json.customerNumber }}.",
+                "details":[{"label":"Quantity","value":"{{ $json.qty }}"},{"label":"New","value":"{{ $json.new }}"}],
+                "includeAnswers":true,"outcomes":[{"key":"request_changes","label":"Request changes",
+                "fields":[{"key":"reason","label":"Reason","kind":"text","required":true},
+                {"key":"due_date","label":"Due date","kind":"date"}]}]
+            }
+        }),
+    );
+    gate.behavior_version = Some(2);
+    let definition = FlowDefinition {
+        nodes: vec![
+            node("start", "trigger.start", Value::Null),
+            gate,
+            node("buyer", "core.noop", Value::Null),
+            node(
+                "map_reason",
+                "core.set",
+                json!({"keepOnlySet":true, "assignments":[
+                    {"name":"reason","value":"{{ $json.decision.answers.reason }}"}
+                ]}),
+            ),
+        ],
+        edges: vec![
+            Edge::new("start", "gate"),
+            Edge::new("gate", "buyer").ports("request_changes", MAIN),
+            Edge::new("buyer", "map_reason"),
+        ],
+    };
+    let input = json!({"requestId":"PR-1044","sku":"LAP-14-BLK","customerNumber":"000742","qty":0,"new":false});
+    let first = start(&pool, definition, input.clone()).await;
+    let id = first.id;
+    let button = approvals::discord_button(&pool, tenant, id, "gate")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        approvals::discord_link(&pool, tenant, "111", "manager@example.test", "222")
+            .await
+            .unwrap()
+    );
+    let registry = || Registry::with_builtins(&BuiltinOptions::default());
+    assert_eq!(
+        run_once(&pool, &registry(), LIMITS, first).await,
+        Outcome::Suspended
+    );
+    let row = approvals::list(&pool, tenant, user, Some(id), 0)
+        .await
+        .unwrap()
+        .remove(0);
+    assert_eq!(row.prompt, "Review PR-1044");
+    assert_eq!(
+        approvals::pending_count(&pool, tenant, row.flow_id)
+            .await
+            .unwrap(),
+        0
+    );
+    let detail = approvals::get(&pool, tenant, user, row.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let stored = detail.stored.unwrap().0;
+    assert_eq!(
+        stored.review.description,
+        "Check SKU LAP-14-BLK for customer 000742."
+    );
+    assert_eq!(stored.review.details[0].value, "0");
+    assert_eq!(stored.review.details[1].value, "false");
+    assert_eq!(
+        approvals::decide_from_discord(
+            &pool,
+            tenant,
+            "111",
+            "222",
+            button,
+            approvals::Decision::Approve
+        )
+        .await
+        .unwrap(),
+        DecisionResult::RequiresInbox
+    );
+    assert!(
+        approvals::get(&pool, tenant, Uuid::new_v4(), row.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        approvals::get(&pool, Uuid::new_v4(), user, row.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        approvals::decide(&pool, tenant, user, row.id, approvals::Decision::Approve)
+            .await
+            .unwrap(),
+        DecisionResult::RequiresInbox
+    );
+    let submit = |outcome: &str, answers| {
+        approvals::submit(
+            &pool,
+            tenant,
+            user,
+            row.id,
+            Submission {
+                outcome: outcome.into(),
+                answers,
+            },
+        )
+    };
+    for (outcome, answers) in [
+        ("timeout", vec![]),
+        ("forged", vec![]),
+        ("request_changes", vec![]),
+        ("approved", vec![("reason".into(), json!("no"))]),
+        (
+            "request_changes",
+            vec![
+                ("reason".into(), json!("no")),
+                ("due_date".into(), json!("2026-02-29")),
+            ],
+        ),
+    ] {
+        assert!(matches!(
+            submit(outcome, answers).await.unwrap(),
+            DecisionResult::Invalid(_)
+        ));
+    }
+    let decide = || {
+        submit(
+            "request_changes",
+            vec![("reason".into(), json!("{{ $json.sku }}"))],
+        )
+    };
+    let role = |role: &'static str| {
+        sqlx::query("UPDATE memberships SET role=$3 WHERE tenant_id=$1 AND user_id=$2")
+            .bind(tenant)
+            .bind(user)
+            .bind(role)
+            .execute(&pool)
+    };
+    role("viewer").await.unwrap();
+    assert!(
+        approvals::get(&pool, tenant, user, row.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(decide().await.unwrap(), DecisionResult::Unavailable);
+    role("owner").await.unwrap();
+    let (a, b) = tokio::join!(decide(), decide());
+    let results = [a.unwrap(), b.unwrap()];
+    assert!(
+        results.contains(&DecisionResult::Recorded) && results.contains(&DecisionResult::Closed)
+    );
+    // The first worker to wake crashes after starting the node, before
+    // writing its output. The replacement must reuse the committed decision.
+    let lost = queue::claim_next(&pool, "lost-worker")
+        .await
+        .unwrap()
+        .unwrap();
+    queue::node_started(&pool, lost.claim(), "gate")
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE runs SET heartbeat_at=now()-interval '10 minutes' WHERE tenant_id=$1 AND id=$2",
+    )
+    .bind(tenant)
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(queue::requeue_stale(&pool, 60, 5).await.unwrap(), 1);
+    let resumed = queue::claim_next(&pool, "new-worker")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        run_once(&pool, &registry(), LIMITS, resumed).await,
+        Outcome::Succeeded
+    );
+    assert_eq!(
+        queue::port_items(&pool, tenant, id, "buyer", MAIN)
+            .await
+            .unwrap(),
+        [json!({
+            "decision":{"outcome":"request_changes","answers":{"reason":"{{ $json.sku }}"}},"items":[input]
+        })]
+    );
+    assert_eq!(
+        queue::port_items(&pool, tenant, id, "map_reason", MAIN)
+            .await
+            .unwrap(),
+        [json!({"reason":"{{ $json.sku }}"})]
+    );
+    let after = approvals::get(&pool, tenant, user, row.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after.stored.unwrap().0, stored);
+    assert_eq!(after.row.decided_by, Some(user));
+    assert_eq!(after.row.status, approvals::Status::Custom);
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn approval_v2_timeout_fences_old_workers_and_retains_only_the_selected_batch(
+    legacy: PgPool,
+) {
+    let pool = wormation_db::pool_options(4)
+        .connect_with((*legacy.connect_options()).clone())
+        .await
+        .unwrap();
+    sqlx::query("SELECT activate_node_behavior_versions()")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let tenant = DEFAULT_TENANT_ID;
+    let actor = users::create(&pool, tenant, "buyer@example.test", "Buyer", "fixture")
+        .await
+        .unwrap()
+        .id;
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    let input = json!([{"sku":"A"},{"sku":"B"}]);
+    for include_answers in [false, true] {
+        let mut gate = node(
+            "gate",
+            wormation_engine::APPROVAL_KIND,
+            json!({
+                "approverEmail":"buyer@example.test","prompt":"Buy {{ $json.sku }}?",
+                "review":{"includeAnswers":include_answers}
+            }),
+        );
+        gate.behavior_version = Some(2);
+        let graph = FlowDefinition {
+            nodes: vec![
+                node("start", "trigger.start", Value::Null),
+                gate,
+                node("escalate", "core.noop", Value::Null),
+                node("order", "core.noop", Value::Null),
+            ],
+            edges: vec![
+                Edge::new("start", "gate"),
+                Edge::new("gate", "escalate").ports("timeout", MAIN),
+                Edge::new("gate", "order").ports("approved", MAIN),
+            ],
+        };
+        let settings = wormation_db::retention::FlowSettings {
+            timeout_ms: Some(120_000),
+            ..Default::default()
+        };
+        let first = start_with_settings(&pool, graph, input.clone(), Some(&settings)).await;
+        let id = first.id;
+        assert_eq!(
+            run_once(&pool, &registry, LIMITS, first).await,
+            Outcome::Suspended
+        );
+        let row = approvals::list(&pool, tenant, actor, Some(id), 0)
+            .await
+            .unwrap()
+            .remove(0);
+        assert!((1..=120).contains(&(row.expires_at - row.created_at).num_seconds()));
+        sqlx::query("UPDATE run_approvals SET expires_at=now() WHERE tenant_id=$1 AND id=$2")
+            .bind(tenant)
+            .bind(row.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE runs SET run_after=now() WHERE tenant_id=$1 AND id=$2")
+            .bind(tenant)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            approvals::submit(
+                &pool,
+                tenant,
+                actor,
+                row.id,
+                approvals::Submission {
+                    outcome: "approved".into(),
+                    answers: vec![]
+                }
+            )
+            .await
+            .unwrap(),
+            approvals::DecisionResult::Closed
+        );
+        assert!(
+            sqlx::query("UPDATE runs SET status='running' WHERE tenant_id=$1 AND id=$2")
+                .bind(tenant)
+                .bind(id)
+                .execute(&legacy)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("upgraded replica")
+        );
+        let resumed = queue::claim_next(&pool, "replacement")
+            .await
+            .unwrap()
+            .unwrap();
+        let claim = resumed.claim();
+        assert_eq!(
+            run_once(&pool, &registry, LIMITS, resumed).await,
+            Outcome::Succeeded
+        );
+        queue::finish(&pool, claim, RunStatus::Succeeded, None)
+            .await
+            .unwrap();
+        let expected = if include_answers {
+            json!([{"decision":{"outcome":"timeout","answers":{}},"items":input}])
+        } else {
+            input.clone()
+        };
+        assert_eq!(
+            json!(
+                queue::port_items(&pool, tenant, id, "escalate", MAIN)
+                    .await
+                    .unwrap()
+            ),
+            expected
+        );
+        assert_eq!(states(&pool, id).await["order"].status, RunStatus::Skipped);
+        sqlx::query("DELETE FROM runs WHERE tenant_id=$1 AND id=$2")
+            .bind(tenant)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(!approvals::stored(&pool, tenant, id, "gate").await.unwrap());
+    }
 }

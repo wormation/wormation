@@ -14,7 +14,7 @@ const ExpressionEditor = defineAsyncComponent(() => import('./ExpressionEditor.v
 const props = defineProps<{
   inputId: string; label: string; nodeId: string; runId?: string; placeholder?: string
   runtimeType?: RuntimeParameterType; readonly?: boolean; mapArrayPath?: boolean; preferExpression?: boolean
-  control?: AriaAttributes
+  control?: AriaAttributes; multiline?: boolean
 }>()
 const emit = defineEmits<{ 'map-array-path': [path: string] }>()
 const model = defineModel<unknown>()
@@ -70,6 +70,10 @@ function plain(value: unknown) {
   error.value = ''
   model.value = encoded
   return true
+}
+
+function plainMultiline(event: Event) {
+  if (event.target instanceof HTMLTextAreaElement) plain(event.target.value)
 }
 
 function selectMode(value: string) {
@@ -256,7 +260,18 @@ function drop(event: DragEvent) {
         :value="runtimeType ? model : fixedValue(model)"
         :update="plain"
       >
+        <textarea
+          v-if="multiline"
+          :id="inputId"
+          :aria-label="label"
+          :placeholder="placeholder"
+          :disabled="readonly"
+          :value="plainText"
+          class="w-full rounded-md border bg-background p-2"
+          @input="plainMultiline"
+        />
         <Input
+          v-else
           :id="inputId"
           :aria-label="label"
           :placeholder="placeholder"

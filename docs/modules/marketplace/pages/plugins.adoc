@@ -440,7 +440,8 @@ the file at the destination before retrying.
 
 `approval` lets a node send buttons for an Approval in the same run.
 Check the notification destination and account separately from ordinary
-bot access. Only the linked approver can decide a pending request.
+bot access. Only the linked approver can decide a pending v1 request.
+For Approval v2, direct the reviewer to the signed-in Approvals page.
 
 Clear a checkbox and save to revoke access. The affected node will fail before
 execution, including in queued runs. Disabling the version clears its file

@@ -1,0 +1,41 @@
+{
+  "format": 3,
+  "variables": {},
+  "flows": [{
+    "key": "91a2d0cb-18e9-4c33-9bbc-7aa10b70ec36",
+    "name": "09 · Review a purchase request",
+    "credentials": [],
+    "settings": {"tags": ["node-smoke-test"]},
+    "definition": {
+      "nodes": [
+        {"id":"start","type":"trigger.start","position":{"x":0,"y":0},"config":{}},
+        {"id":"purchase","type":"core.parseDocument","position":{"x":220,"y":0},"config":{
+          "format":"yaml","text":"requestId: PR-1044\nsku: LAP-14-BLK\ncustomerNumber: \"000742\""
+        }},
+        {"id":"manager","name":"Manager review","type":"core.approval","behaviorVersion":2,"position":{"x":440,"y":0},"config":{
+          "approverEmail":"approver@example.invalid","timeoutSeconds":604800,"prompt":"{{ $json.requestId }} · Design team laptops",
+          "review":{
+            "description":"Check SKU {{ $json.sku }} for customer {{ $json.customerNumber }}.",
+            "details":[{"label":"SKU","value":"{{ $json.sku }}"}],"includeAnswers":true,
+            "outcomes":[
+              {"key":"approved","label":"Approve","fields":[{"key":"cost_center","label":"Cost center","kind":"text","required":true}]},
+              {"key":"rejected","label":"Reject","fields":[{"key":"reason","label":"Reason","kind":"longText","required":true}]},
+              {"key":"request_changes","label":"Request changes","description":"Ask the buyer to update the quote.","fields":[
+                {"key":"reason","label":"Reason","kind":"longText","required":true},{"key":"due_date","label":"Quote due by","kind":"date"}
+              ]}
+            ]
+          }
+        }},
+        {"id":"order","name":"Create purchase order","type":"core.noop","position":{"x":700,"y":-180},"config":{}},
+        {"id":"notify","name":"Notify requester","type":"core.noop","position":{"x":700,"y":0},"config":{}},
+        {"id":"buyer","name":"Return to buyer","type":"core.noop","position":{"x":700,"y":180},"config":{}},
+        {"id":"escalate","name":"Escalate to purchasing","type":"core.noop","position":{"x":700,"y":360},"config":{}}
+      ],
+      "edges":[
+        {"from":"start","to":"purchase"},{"from":"purchase","to":"manager"},
+        {"from":"manager","from_port":"approved","to":"order"},{"from":"manager","from_port":"rejected","to":"notify"},
+        {"from":"manager","from_port":"request_changes","to":"buyer"},{"from":"manager","from_port":"timeout","to":"escalate"}
+      ]
+    }
+  }]
+}

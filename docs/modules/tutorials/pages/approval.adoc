@@ -4,7 +4,14 @@ Allow ten minutes. Complete xref:first-flow.adoc[] first. Use a disposable
 tenant with flow edit and execute access. Review xref:nodes:flow-control/wait.adoc[] and xref:nodes:flow-control/approval.adoc[].
 
 . xref:attachment$09-wait-and-approval.json[Download fixture 09]. Import the JSON in Flows and open the draft.
-. Replace the example approver with your tenant member email. Run without input. Wait parks for three seconds. Open Approvals and approve the synthetic request within 15 seconds.
+. Replace the example approver with your tenant member email. Run without input. Wait parks for three seconds. Open Approvals, select Approve, choose *Review decision* and confirm within 15 seconds.
 . Only the approved branch receives an item. Repeat and reject to verify the rejected branch.
 . Let the next request expire. Expect timeout instead of approval. If no task appears, check the selected member and tenant.
 . Once all runs finish, remove the draft. See xref:use-cases:approval.adoc[when to use this pattern].
+
+== Return a purchase to the buyer
+
+. Import `examples/node-smoke-tests/fixtures/09-approval-v2.json` from the repository. Replace the example email with yours.
+. Run the draft. In *Approvals*, check the SKU and the customer number `000742`. Compare the displayed version with the snapshot under *View execution*.
+. Select *Request changes*, enter a reason and optionally a date. Choose *Review decision*, check the route to the buyer and confirm.
+. Inspect the buyer's input. The first item contains `decision.answers.reason` and the original purchase under `items[0]`. Repeat with *Approve* and check that only the order step receives the response.

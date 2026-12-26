@@ -105,6 +105,7 @@ message CompareVersionsResponse {
   string from_timezone = 9;
   string to_timezone = 10;
   repeated SchedulePreview schedules = 11;
+  optional int64 pending_approvals = 12;
 }
 
 message SchedulePreview {

@@ -269,6 +269,9 @@ async fn interaction(
         Ok(Ok(approvals::DecisionResult::Recorded)) if approve => "Approval recorded.",
         Ok(Ok(approvals::DecisionResult::Recorded)) => "Rejection recorded.",
         Ok(Ok(approvals::DecisionResult::Closed)) => "This approval request is closed.",
+        Ok(Ok(
+            approvals::DecisionResult::RequiresInbox | approvals::DecisionResult::Invalid(_),
+        )) => "Open Approvals in Wormation to review this request and submit your decision.",
         Ok(Ok(approvals::DecisionResult::Unavailable)) => {
             "This approval request is unavailable to your Discord account."
         }

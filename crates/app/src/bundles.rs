@@ -511,7 +511,7 @@ pub(crate) fn prepare_single(
             }
         }
     }
-    let mut prepared = flows::prepare(registry, name, definition, settings)?;
+    let mut prepared = flows::prepare_graph(registry, name, definition, settings, true)?;
     mark_missing(definition, &mut prepared, &missing)?;
     Ok(prepared)
 }
@@ -797,6 +797,42 @@ mod tests {
         assert!(decode(&fleet.to_string()).is_err());
         fleet["format"] = json!(PINNED_FLEET);
         assert_eq!(decode(&fleet.to_string()).unwrap().flows, pinned.flows);
+    }
+
+    #[test]
+    fn approval_review_and_custom_edges_survive_export_and_import() {
+        let registry = Registry::with_builtins(&BuiltinOptions::default());
+        registry.enable_versioned_writes();
+        let source = decode(include_str!(
+            "../../../examples/node-smoke-tests/fixtures/09-approval-v2.json"
+        ))
+        .unwrap()
+        .flows
+        .remove(0);
+        let rows = vec![versions::Portable {
+            id: Uuid::new_v4(),
+            portable_id: source.key,
+            name: source.name.clone(),
+            definition: sqlx::types::Json(source.definition.clone()),
+            settings: sqlx::types::Json(source.settings.clone()),
+            version: 7,
+        }];
+        let exported = export_workflows(rows, &[], &registry).unwrap();
+        let encoded = canonical_json(&bundle(exported, Default::default())).unwrap();
+        let mut imported =
+            prepare_draft_import(decode(&encoded).unwrap().flows, None, &[], &registry)
+                .unwrap()
+                .remove(0)
+                .workflow;
+        assert_eq!(imported.definition, source.definition);
+        flows::validate(&registry, &imported.definition).unwrap();
+        imported
+            .definition
+            .edges
+            .retain(|e| e.from_port != "request_changes");
+        assert!(flows::validate(&registry, &imported.definition).is_err());
+        imported.definition.nodes[2].config["review"]["includeAnswers"] = json!(false);
+        assert!(prepare_draft_import(vec![imported], None, &[], &registry).is_err());
     }
 
     #[test]

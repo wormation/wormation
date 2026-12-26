@@ -23,6 +23,9 @@ service RunService {
   rpc ListChildRuns(ListChildRunsRequest) returns (ListChildRunsResponse);
   rpc ListAgentSteps(ListAgentStepsRequest) returns (ListAgentStepsResponse);
   rpc ListApprovals(ListApprovalsRequest) returns (ListApprovalsResponse);
+  rpc GetApprovalReview(GetApprovalReviewRequest) returns (GetApprovalReviewResponse);
+  rpc SubmitApprovalDecision(SubmitApprovalDecisionRequest) returns (SubmitApprovalDecisionResponse);
+  rpc ListPendingApprovalRuns(ListPendingApprovalRunsRequest) returns (ListPendingApprovalRunsResponse);
   rpc DecideApproval(DecideApprovalRequest) returns (DecideApprovalResponse);
   // Streams the run state whenever it changes, until the run finishes.
   rpc WatchRun(WatchRunRequest) returns (stream WatchRunResponse);
@@ -39,6 +42,7 @@ enum ApprovalStatus {
   APPROVAL_STATUS_REJECTED = 3;
   APPROVAL_STATUS_TIMEOUT = 4;
   APPROVAL_STATUS_CLOSED = 5;
+  APPROVAL_STATUS_CUSTOM = 6;
 }
 
 enum ApprovalDecision {
@@ -59,6 +63,95 @@ message RunApproval {
   string decided_by = 9;
   string flow_id = 10;
   string flow_name = 11;
+  int64 flow_version = 12;
+  optional int64 published_version = 13;
+  string mode = 14;
+  uint32 behavior_version = 15;
+  string outcome = 16;
+  bool unsaved_draft = 17;
+}
+
+message GetApprovalReviewRequest {
+  string approval_id = 1;
+}
+
+message ApprovalDestination {
+  string node_id = 1;
+  string name = 2;
+  bool disabled = 3;
+}
+
+message ApprovalChoice {
+  string key = 1;
+  string label = 2;
+}
+
+message ApprovalField {
+  string key = 1;
+  string label = 2;
+  string kind = 3;
+  bool required = 4;
+  repeated ApprovalChoice choices = 5;
+  optional double min = 6;
+  optional double max = 7;
+}
+
+message ApprovalOutcome {
+  string key = 1;
+  string label = 2;
+  string description = 3;
+  repeated ApprovalField fields = 4;
+  repeated ApprovalDestination destinations = 5;
+  uint32 remaining = 6;
+}
+
+message ApprovalDetail {
+  string label = 1;
+  string value = 2;
+}
+
+message GetApprovalReviewResponse {
+  RunApproval approval = 1;
+  string node_name = 2;
+  string description = 3;
+  repeated ApprovalDetail details = 4;
+  repeated ApprovalOutcome outcomes = 5;
+  uint32 item_count = 6;
+  // Empty for a valid snapshot, including an outcome with no connected step.
+  string preview_error = 7;
+}
+
+message ApprovalAnswer {
+  string key = 1;
+  oneof value {
+    string text = 2;
+    double number = 3;
+    bool checked = 4;
+  }
+}
+
+message SubmitApprovalDecisionRequest {
+  string approval_id = 1;
+  string outcome = 2;
+  repeated ApprovalAnswer answers = 3;
+}
+
+message SubmitApprovalDecisionResponse {}
+
+message ListPendingApprovalRunsRequest {
+  string flow_id = 1;
+  uint32 offset = 2;
+}
+
+message PendingApprovalRun {
+  string run_id = 1;
+  int64 flow_version = 2;
+  string expires_at = 3;
+}
+
+message ListPendingApprovalRunsResponse {
+  repeated PendingApprovalRun runs = 1;
+  optional uint32 next_offset = 2;
 }
 
 message ListApprovalsRequest {

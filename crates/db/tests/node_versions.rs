@@ -3,6 +3,64 @@ use wormation_db::{DEFAULT_TENANT_ID as TENANT, PgPool, flows, queue};
 use wormation_db::{MigrationMode::*, migrate, plugin_protocol_v3, versioned_writes};
 use wormation_engine::FlowDefinition;
 
+#[sqlx::test(migrations = false)]
+#[ignore = "needs Postgres (just test-db)"]
+async fn parked_approval_survives_review_migrations(pool: PgPool) {
+    use wormation_db::{MIGRATOR, Uuid, approvals, users};
+
+    MIGRATOR.run_to(20261226090000, &pool).await.unwrap();
+    let user = users::create(&pool, TENANT, "manager@example.test", "Manager", "fixture")
+        .await
+        .unwrap()
+        .id;
+    // Seed the last schema before v2, including a manual run without provenance.
+    let approval: Uuid = sqlx::query_scalar(
+        "WITH f AS (
+            INSERT INTO flows(tenant_id,name,definition) VALUES ($1,'Purchase',$2)
+            RETURNING id,name,definition
+         ), draft AS (
+            INSERT INTO flow_versions(tenant_id,flow_id,version,name,definition,settings)
+            SELECT $1,id,1,name,definition,'{}' FROM f
+         ), r AS (
+            INSERT INTO runs(tenant_id,flow_id,trigger,mode,input,definition,status,started_at,run_after)
+            SELECT $1,id,'manual','manual','{}',definition,'waiting',now(),now()+interval '7 days'
+            FROM f RETURNING id,run_after
+         ), n AS (
+            INSERT INTO node_runs(tenant_id,run_id,node_id,status,resume_at)
+            SELECT $1,id,'manager','waiting',run_after FROM r
+            RETURNING run_id,node_id,resume_at
+         )
+         INSERT INTO run_approvals(tenant_id,run_id,node_id,approver_id,prompt,expires_at)
+         SELECT $1,run_id,node_id,$3,'PR-1044',resume_at FROM n RETURNING id",
+    )
+    .bind(TENANT)
+    .bind(json!({"nodes":[{"id":"start","type":"trigger.start"},
+            {"id":"manager","type":"core.approval","config":{"approverEmail":"manager@example.test","prompt":"PR-1044"}}],
+            "edges":[{"from":"start","to":"manager"}]}))
+    .bind(user)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    MIGRATOR.run(&pool).await.unwrap();
+    let detail = approvals::get(&pool, TENANT, user, approval)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(detail.stored.is_none());
+    assert!(!detail.row.extended && !detail.row.unsaved_draft);
+    assert_eq!(detail.row.flow_version, None);
+    assert_eq!(detail.row.prompt, "PR-1044");
+    assert_eq!(
+        approvals::decide(&pool, TENANT, user, approval, approvals::Decision::Approve)
+            .await
+            .unwrap(),
+        approvals::DecisionResult::Recorded
+    );
+    let claimed = queue::claim_next(&pool, "upgraded").await.unwrap().unwrap();
+    assert_eq!(claimed.id, detail.row.run_id);
+    assert!(queue::claim_next(&pool, "second").await.unwrap().is_none());
+}
+
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
 async fn published_tool_cannot_be_promoted_to_a_write_by_arguments_or_draft(pool: PgPool) {

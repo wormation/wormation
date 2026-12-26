@@ -120,6 +120,8 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.FlowService/GetWebhookListener"
         | "/wormation.v1.FlowService/CancelWebhookListener"
         | "/wormation.v1.RunService/ListApprovals"
+        | "/wormation.v1.RunService/GetApprovalReview"
+        | "/wormation.v1.RunService/SubmitApprovalDecision"
         | "/wormation.v1.RunService/DecideApproval"
         | "/wormation.v1.WorkflowChatService/ListChatWorkflows"
         | "/wormation.v1.WorkflowChatService/ListConversations"
@@ -275,6 +277,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         "/wormation.v1.RunService/GetRun"
         | "/wormation.v1.RunService/ListRuns"
         | "/wormation.v1.RunService/ListExecutions"
+        | "/wormation.v1.RunService/ListPendingApprovalRuns"
         | "/wormation.v1.RunService/GetExecutionStatistics"
         | "/wormation.v1.RunService/ListRunTrace"
         | "/wormation.v1.RunService/ListRunLogs"
@@ -940,9 +943,40 @@ mod tests {
     }
 
     #[test]
+    fn personal_approvals_require_an_operator_session() {
+        let mut actor = Principal {
+            user_id: Some(Uuid::new_v4()),
+            tenant_id: Uuid::new_v4(),
+            email: "manager@example.test".into(),
+            display_name: "Manager".into(),
+            api_token: None,
+            role: Role::Viewer,
+            super_admin: false,
+        };
+        for path in [
+            "/wormation.v1.RunService/GetApprovalReview",
+            "/wormation.v1.RunService/SubmitApprovalDecision",
+            "/wormation.v1.RunService/ListApprovals",
+            "/wormation.v1.RunService/DecideApproval",
+        ] {
+            actor.role = Role::Viewer;
+            actor.api_token = None;
+            assert!(!permitted(path, &actor));
+            actor.role = Role::Operator;
+            assert!(permitted(path, &actor));
+            actor.api_token = Some(ApiToken {
+                id: Uuid::new_v4(),
+                scopes: [Scope::RunsRead, Scope::RunsExecute].into(),
+            });
+            assert!(!permitted(path, &actor));
+        }
+    }
+
+    #[test]
     fn execution_overview_requires_runs_read() {
         for path in [
             "/wormation.v1.RunService/ListExecutions",
+            "/wormation.v1.RunService/ListPendingApprovalRuns",
             "/wormation.v1.RunService/GetExecutionStatistics",
         ] {
             let mut principal = Principal {

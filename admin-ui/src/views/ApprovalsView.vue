@@ -1,204 +1,158 @@
 <script setup lang="ts">
-import { ChevronLeft, ChevronRight, RefreshCw } from '@lucide/vue'
-import { computed, ref, shallowRef, watch } from 'vue'
-import { useRoute } from 'vue-router'
-import { toast } from 'vue-sonner'
-
+import { RefreshCw } from '@lucide/vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { errorMessage, runClient } from '@/api/client'
-import { notifyError } from '@/lib/errorNotifications'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { useConfirm } from '@/composables/useConfirm'
 import { formatTime } from '@/flow/runview'
-import { ApprovalDecision, ApprovalStatus, type ListApprovalsResponse, type RunApproval } from '@/gen/wormation/v1/run_pb'
+import { ApprovalStatus, type ListApprovalsResponse } from '@/gen/wormation/v1/run_pb'
 import { useAuthStore } from '@/stores/auth'
+import ApprovalReview from './ApprovalReview.vue'
 
-type Inbox = { kind: 'loading' }
-  | { kind: 'error'; message: string }
-  | { kind: 'ready'; page: ListApprovalsResponse }
-
-const route = useRoute()
 const auth = useAuthStore()
-const confirm = useConfirm()
-const inbox = shallowRef<Inbox>({ kind: 'loading' })
-const busy = ref('')
-const offset = ref(0)
-const revision = ref(0)
+const route = useRoute()
+const router = useRouter()
+const page = shallowRef<ListApprovalsResponse>()
+const failure = ref('')
+const refresh = ref(0)
 const runId = computed(() => typeof route.query.run === 'string' ? route.query.run : '')
-const tenantId = computed(() => auth.user?.tenantId)
-
-const labels: Record<ApprovalStatus, string> = {
-  [ApprovalStatus.UNSPECIFIED]: 'Unknown',
-  [ApprovalStatus.PENDING]: 'Awaiting your decision',
-  [ApprovalStatus.APPROVED]: 'Approved',
-  [ApprovalStatus.REJECTED]: 'Rejected',
-  [ApprovalStatus.TIMEOUT]: 'Timed out',
-  [ApprovalStatus.CLOSED]: 'Run closed',
+const offset = computed(() => Math.min(100000, Math.max(0, Math.trunc(Number(route.query.offset) || 0))))
+const selected = computed(() => page.value?.approvals.find(a => a.id === route.query.request) ?? page.value?.approvals[0])
+function navigate(request?: string, start = offset.value) {
+  void router.replace({ query: { run: runId.value || undefined, offset: start || undefined, request } })
 }
-
-watch([runId, tenantId], () => { offset.value = 0 })
-watch([runId, tenantId, offset, revision], async ([run, , pageOffset], _, onCleanup) => {
-  const controller = new AbortController()
-  onCleanup(() => controller.abort())
-  inbox.value = { kind: 'loading' }
-  try {
-    const page = await runClient.listApprovals({ runId: run, offset: pageOffset }, { signal: controller.signal })
-    if (!controller.signal.aborted) inbox.value = { kind: 'ready', page }
-  } catch (error) {
-    if (!controller.signal.aborted) inbox.value = { kind: 'error', message: errorMessage(error) }
-  }
-}, { immediate: true })
-
-async function decide(row: RunApproval, decision: ApprovalDecision.APPROVE | ApprovalDecision.REJECT) {
-  if (busy.value) return
-  const tenant = tenantId.value
-  const approval = decision === ApprovalDecision.APPROVE
-  const label = approval ? 'Approve' : 'Reject'
-  busy.value = row.id
-  try {
-    if (!await confirm({
-      title: `${label} ${row.flowName}?`,
-      message: approval ? 'The workflow will continue on its approved branch.' : 'The workflow will continue on its rejected branch.',
-      confirmLabel: label,
-      destructive: !approval,
-    }) || tenantId.value !== tenant) return
-    await runClient.decideApproval({ approvalId: row.id, decision })
-    toast.success(approval ? 'Approval recorded' : 'Rejection recorded')
-    offset.value = 0
-    revision.value++
-  } catch (error) {
-    notifyError('Could not record the approval decision', { error })
-    revision.value++
-  } finally {
-    busy.value = ''
-  }
-}
+watch([runId, offset, refresh, () => auth.user?.tenantId, () => auth.operator, () => auth.tenantContextStale,
+  () => auth.switchingTenant, () => auth.user?.id],
+  async ([run, start, , , allowed, stale, switching], _, cleanup) => {
+    page.value = undefined
+    failure.value = ''
+    if (!allowed || stale || switching) {
+      failure.value = 'Sign in to the active tenant to view your assignments.'
+      return
+    }
+    const controller = new AbortController()
+    cleanup(() => controller.abort())
+    try {
+      const result = await runClient.listApprovals({ runId: run, offset: start }, { signal: controller.signal })
+      if (controller.signal.aborted) return
+      // Other decisions can move the selected assignment off this page
+      // while its execution is open. Never silently select another request.
+      const request = route.query.request
+      if (typeof request === 'string' && !result.approvals.some(a => a.id === request)) {
+        const { approval } = await runClient.getApprovalReview({ approvalId: request }, { signal: controller.signal })
+        if (controller.signal.aborted) return
+        if (!approval || approval.id !== request || (run && approval.runId !== run)) {
+          failure.value = 'Request unavailable.'
+          return
+        }
+        result.approvals.unshift(approval)
+      }
+      page.value = result
+      await nextTick()
+      if (!controller.signal.aborted && route.query.request) document.getElementById('current-approval')?.focus()
+    } catch (error) {
+      if (!controller.signal.aborted) failure.value = errorMessage(error)
+    }
+  }, { immediate: true })
 </script>
 
 <template>
-  <main class="mx-auto w-full max-w-4xl space-y-5 px-4 py-6 sm:px-8">
-    <header class="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h1 class="text-2xl font-semibold">
-          Approvals
-        </h1>
-        <p class="mt-1 text-sm text-muted-foreground">
-          Review workflow requests assigned to you.
-        </p>
-      </div>
+  <main class="mx-auto w-full max-w-6xl px-4 py-6 sm:px-8">
+    <header class="flex items-center justify-between border-b pb-4">
+      <h1 class="text-2xl font-semibold">
+        Approvals
+      </h1>
       <Button
         variant="outline"
-        :disabled="inbox.kind === 'loading'"
-        @click="revision++"
+        @click="refresh++"
       >
-        <RefreshCw class="size-4" />
-        Refresh
+        <RefreshCw /> Refresh
       </Button>
     </header>
-
     <RouterLink
       v-if="runId"
       :to="{ name: 'approvals' }"
-      class="inline-block text-sm text-primary underline-offset-4 hover:underline"
+      class="block py-3 text-sm text-primary-text underline"
     >
       Show approvals for all runs
     </RouterLink>
     <p
-      v-if="inbox.kind === 'loading'"
+      v-if="failure"
+      role="alert"
+    >
+      {{ failure }}
+    </p>
+    <p
+      v-else-if="!page"
       role="status"
-      class="py-4 text-sm text-muted-foreground"
     >
       Loading approvals…
     </p>
-    <p
-      v-else-if="inbox.kind === 'error'"
-      role="alert"
-      class="py-4 text-sm text-destructive"
+    <div
+      v-else
+      class="grid text-sm md:grid-cols-[17rem_minmax(0,1fr)]"
     >
-      {{ inbox.message }}
-    </p>
-    <template v-else>
-      <p
-        v-if="inbox.page.approvals.length === 0"
-        class="border-t py-5 text-sm text-muted-foreground"
-      >
-        {{ runId ? 'No request for this run is assigned to you. Refresh if the workflow is still starting.' : 'No workflow requests on this page.' }}
-      </p>
-      <ul
-        v-else
-        class="divide-y border-y"
-      >
-        <li
-          v-for="row in inbox.page.approvals"
-          :key="row.id"
-          class="space-y-3 py-5"
-        >
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <RouterLink
-              :to="{ name: 'flow', params: { id: row.flowId }, query: { run: row.runId } }"
-              class="font-medium text-primary underline-offset-4 hover:underline"
-            >
-              {{ row.flowName }} <span class="text-muted-foreground">/ View execution</span>
-            </RouterLink>
-            <Badge :variant="row.status === ApprovalStatus.PENDING ? 'default' : 'secondary'">
-              {{ labels[row.status] ?? 'Unknown' }}
-            </Badge>
-          </div>
-          <p class="max-w-prose whitespace-pre-wrap break-words leading-relaxed">
-            {{ row.prompt }}
-          </p>
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <p class="text-sm text-muted-foreground">
-              <template v-if="row.status === ApprovalStatus.PENDING">
-                Respond by <time :datetime="row.expiresAt">{{ formatTime(row.expiresAt) }}</time>
-              </template>
-              <template v-else-if="row.decidedAt">
-                <time :datetime="row.decidedAt">{{ formatTime(row.decidedAt) }}</time>
-              </template>
-            </p>
-            <div
-              v-if="row.status === ApprovalStatus.PENDING"
-              class="flex flex-wrap gap-2"
-            >
-              <Button
-                variant="outline"
-                :disabled="!!busy"
-                @click="decide(row, ApprovalDecision.REJECT)"
-              >
-                Reject
-              </Button>
-              <Button
-                :disabled="!!busy"
-                @click="decide(row, ApprovalDecision.APPROVE)"
-              >
-                Approve
-              </Button>
-            </div>
-          </div>
-        </li>
-      </ul>
       <nav
-        v-if="offset || inbox.page.nextOffset !== undefined"
-        aria-label="Approval pages"
-        class="flex justify-end gap-2"
+        aria-label="Assigned to you"
+        class="min-w-0 border-b py-4 md:border-r md:border-b-0 md:pr-4"
       >
-        <Button
-          variant="outline"
-          :disabled="!offset"
-          @click="offset = Math.max(0, offset - 30)"
+        <h2 class="mb-3 font-semibold">
+          Assigned to you
+        </h2>
+        <div class="max-h-44 overflow-y-auto md:max-h-[68vh]">
+          <button
+            v-for="row in page.approvals"
+            :id="row.id === selected?.id ? 'current-approval' : undefined"
+            :key="row.id"
+            type="button"
+            class="block w-full rounded-md border-l-2 border-transparent p-3 text-left hover:bg-muted focus-visible:outline-offset-[-2px] aria-current:border-primary aria-current:bg-muted"
+            :aria-current="row.id === selected?.id ? 'true' : undefined"
+            @click="navigate(row.id)"
+          >
+            <span class="flex items-baseline gap-2 font-medium">
+              <span class="truncate">{{ row.prompt }}</span>
+              <span class="ml-auto text-xs tabular-nums">{{ row.flowVersion ? `v${row.flowVersion}` : row.mode === 'manual' ? 'Manual' : 'Unknown' }}</span>
+            </span>
+            <span class="text-xs text-muted-foreground">{{ formatTime(row.createdAt) }} {{ row.status === ApprovalStatus.PENDING ? '' : '· Closed' }}</span>
+          </button>
+        </div>
+        <div
+          v-if="offset || page.nextOffset !== undefined"
+          class="mt-4 flex justify-between"
         >
-          <ChevronLeft class="size-4" />
-          Previous
-        </Button>
-        <Button
-          variant="outline"
-          :disabled="inbox.page.nextOffset === undefined"
-          @click="offset = inbox.page.nextOffset ?? offset"
-        >
-          Next
-          <ChevronRight class="size-4" />
-        </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            :disabled="!offset"
+            @click="navigate(undefined, Math.max(offset - 30, 0))"
+          >
+            Previous
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            :disabled="page.nextOffset === undefined"
+            @click="navigate(undefined, page.nextOffset)"
+          >
+            Next
+          </Button>
+        </div>
       </nav>
-    </template>
+      <ApprovalReview
+        v-if="selected"
+        :key="selected.id"
+        :initial="selected"
+        :offset="offset"
+        :filtered="!!runId"
+        @update="row => { if (page) page = { ...page, approvals: page.approvals.map(a => a.id === row.id ? row : a) } }"
+        @unavailable="page = undefined; failure = 'Request unavailable. Refresh to reload your assignments.'"
+      />
+      <p
+        v-else
+        class="p-6"
+      >
+        {{ runId ? 'No request for this run is assigned to you.' : 'No workflow requests on this page.' }}
+      </p>
+    </div>
   </main>
 </template>

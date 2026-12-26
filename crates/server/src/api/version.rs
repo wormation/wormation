@@ -236,6 +236,7 @@ impl VersionService for VersionApi {
         let tenant = principal.tenant_id;
         let include_pins = principal.allows(Scope::RunsRead);
         let can_inspect_package = principal.allows(Scope::FlowsWrite);
+        let publisher = can_inspect_package && principal.allows(wormation_auth::publish_scope());
         let input = req.into_inner();
         let flow = parse_id(&input.flow_id)?;
         if !can_inspect_package
@@ -301,6 +302,13 @@ impl VersionService for VersionApi {
         };
         let diff = version_diff::compare(before.as_ref(), &after, include_pins);
         Ok(Response::new(pb::CompareVersionsResponse {
+            pending_approvals: if input.publication_review && publisher {
+                wormation_db::approvals::pending_count(pool, tenant, flow)
+                    .await
+                    .ok()
+            } else {
+                None
+            },
             from_timezone,
             to_timezone,
             schedules,

@@ -13,6 +13,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   affecting installed releases or tests. The `discard_package_draft` MCP tool
   requires separate OAuth consent and explicit confirmation. Upgrade all server
   replicas before allowing discard.
+- Approvals show the execution's original flow revision, current publication,
+  deadline and connected steps. Publication review counts pending requests.
+  Upgrade a draft to Approval v2 for frozen business context, custom decisions
+  and typed reviewer inputs. V2 decisions require the signed-in inbox.
+  [Drain and upgrade all replicas together](docker/migrations/approval-v2.md).
 
 ## [0.69.0] - 2026-12-26
 

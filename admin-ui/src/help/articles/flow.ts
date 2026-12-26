@@ -780,12 +780,22 @@ export default {
       ],
     },
     {
+      title: 'Review a purchase before placing the order',
+      steps: [
+        'Add Approval and enter the assigned member’s email and a review prompt. Choose Seven days for a request that can wait over a weekend. An earlier flow deadline still stops the run.',
+        'For an existing v1 node, choose Preview upgrade to v2 and review the change before upgrading the draft. In Request description, enter “Check SKU {{ $json.sku }} for customer {{ $json.customerNumber }}.” Expand the expression to preview it with a sample.',
+        'Connect approved to the order step, rejected to the requester and timeout to escalation. To send a quote back, choose Add decision, name it Request changes and enter request_changes as the output key. Connect it to the buyer.',
+        'To require a reason, select One response per batch. Under Request changes add a required text field with key reason. Read it in the buyer step with {{ $json.decision.answers.reason }}. The original items are in $json.items.',
+        'Check pending approvals when publishing. A waiting request keeps its original revision, instructions and connections. New requests use the published revision.',
+      ],
+    },
+    {
       title: 'Send approval buttons to Discord',
       id: 'discord-approval-request',
       steps: [
         'Ask your administrator to configure the Discord application and link the assigned reviewer’s Discord account.',
         'Grant the Discord plugin the approval operation. Connect Discord Approval Request before Approval. Set the channel ID, a separate Discord Approval Bot credential, and the Approval node ID shown below that node’s name in its side panel.',
-        'Write the review message and connect the gated action only to Approval’s approved port. A reviewer can decide from Discord or from Approvals once the request is pending.',
+        'Write the review message and connect the gated action only to Approval’s approved port. For Approval v1 a reviewer can decide in Discord or Approvals. For v2 send a link to /approvals?run={{ $run.id }} on your Wormation host. The reviewer must sign in to decide.',
       ],
     },
     {

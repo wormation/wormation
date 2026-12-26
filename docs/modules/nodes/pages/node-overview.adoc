@@ -167,7 +167,7 @@ See xref:nodes:nodes.adoc#_conditions[Conditions] for the shared rule editor.
 |*Approval* +
 `core.approval`
 |Wait for a person to review a batch before taking an action.
-|Assigned tenant reviewer, prompt, and deadline; releases the worker while waiting; routes the original items to `approved`, `rejected`, or `timeout`. See xref:nodes:nodes.adoc#approval[Approval details].
+|Assigned reviewer, prompt and deadline. V2 adds frozen descriptions, custom routes and decision-specific inputs. See xref:nodes:nodes.adoc#approval[Approval details].
 
 |*Filter* +
 `core.filter`

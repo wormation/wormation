@@ -11,6 +11,7 @@ pub const MAX_LOOP_DEPTH: usize = 10;
 
 use serde::{Deserialize, Serialize};
 
+pub mod approval;
 pub mod internal_table;
 pub mod iteration;
 pub mod link;
@@ -392,7 +393,7 @@ impl FlowDefinition {
         target: &str,
         plan: &PinPlan<'_>,
     ) -> Result<Vec<&Node>, ValidationError> {
-        self.validate_scoped_plan(catalog, Some(target), false, Some(plan))
+        self.validate_scoped_plan(catalog, Some(target), false, Some(plan), false)
     }
 
     pub fn execution_scope<'a>(
@@ -417,6 +418,11 @@ impl FlowDefinition {
         self.validate_scope(catalog, None, false)
     }
 
+    /// Drafts can be saved between adding a decision and wiring its destination.
+    pub fn validate_draft(&self, catalog: &dyn NodeCatalog) -> Result<Vec<&Node>, ValidationError> {
+        self.validate_scoped_plan(catalog, None, false, None, true)
+    }
+
     pub fn validate_before(
         &self,
         catalog: &dyn NodeCatalog,
@@ -439,7 +445,7 @@ impl FlowDefinition {
         target: Option<&str>,
         stop_before: bool,
     ) -> Result<Vec<&Node>, ValidationError> {
-        self.validate_scoped_plan(catalog, target, stop_before, None)
+        self.validate_scoped_plan(catalog, target, stop_before, None, false)
     }
 
     fn validate_scoped_plan(
@@ -448,6 +454,7 @@ impl FlowDefinition {
         target: Option<&str>,
         stop_before: bool,
         plan: Option<&PinPlan<'_>>,
+        draft: bool,
     ) -> Result<Vec<&Node>, ValidationError> {
         let order = self.execution_order()?;
         let scope = target.map(|target| self.run_scope(target, stop_before));
@@ -476,6 +483,21 @@ impl FlowDefinition {
                     node: node.id.clone(),
                     reason: "Approval nodes cannot be disabled or pinned",
                 });
+            }
+            if !draft && node.kind == APPROVAL_KIND && node.behavior_version == Some(2) {
+                for port in catalog.declared_output_ports(node) {
+                    if !approval::PORTS.contains(&port.as_str())
+                        && !self
+                            .edges
+                            .iter()
+                            .any(|e| e.from == node.id && e.from_port == port)
+                    {
+                        return Err(ValidationError::InvalidType {
+                            node: node.id.clone(),
+                            reason: format!("connect Approval output `{port}` before execution"),
+                        });
+                    }
+                }
             }
             if node.disabled
                 && (catalog.is_trigger(&node.kind)

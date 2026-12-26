@@ -48,7 +48,7 @@ async fn icon_manifest_is_current() {
                     .descriptor();
             } else if matches!(
                 descriptor.kind.as_ref(),
-                "trigger.webhook" | "core.http" | "core.transformText"
+                "trigger.webhook" | "core.http" | "core.transformText" | "core.approval"
             ) {
                 *descriptor = registry
                     .lookup(&descriptor.kind, Some(2))

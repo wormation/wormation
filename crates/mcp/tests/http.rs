@@ -11,6 +11,7 @@ use wormation_auth::{Principal, Scope, api_tokens};
 use wormation_db::{PgPool, RunStatus, Uuid, queue};
 use wormation_nodes::{BuiltinOptions, Registry};
 
+mod approvals;
 mod budget;
 mod internal_tables;
 mod links;

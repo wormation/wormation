@@ -2,6 +2,15 @@
 
 Import these flow bundles using **Flows → Import JSON** or **Environments → Flow bundles → Import bundle**.
 
+## Approval v2
+
+Import [09 · Review a purchase request](fixtures/09-approval-v2.json) with versioned writes enabled.
+Set the approver email to your own tenant account and run without input. Open **Approvals**.
+Verify SKU `LAP-14-BLK` and customer `000742`, then choose **Request changes**. Enter a reason,
+review the decision and confirm. Only **Return to buyer** should receive the response.
+Check `decision.answers.reason` and `items[0].requestId` in its output. Repeat with **Approve**
+and a cost center, **Reject** and a reason, or set a short custom timeout to test escalation.
+
 ## Decision models
 
 Start `E2E_FIXTURE_PORT=18382 node admin-ui/e2e/fixture.mjs` at the repository root. Create an OpenAI-compatible

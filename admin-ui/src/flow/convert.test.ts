@@ -91,6 +91,20 @@ describe('node schema helpers', () => {
     expect(outputPorts(standardNode, {}, saved)).toEqual(['main', 'error'])
   })
 
+  it('keeps approval decisions keyed through label changes and never bypasses the reviewer', () => {
+    const outputs = ['approved', 'rejected', 'timeout']
+    const v1 = create(NodeTypeSchema, { type: 'core.approval', inputs: ['main'], outputs })
+    const v2 = create(NodeTypeSchema, { ...v1, behaviorVersion: 2, dynamicOutputs: true })
+    const outcomes = [{ key: 'send_back', label: 'Return' }, { key: 'escalate', label: 'Escalate' }]
+    const config = { review: { outcomes } }
+    expect(outputPorts(v1, config)).toEqual(outputs)
+    expect(outputPorts(v2, config)).toEqual(['approved', 'rejected', 'send_back', 'escalate', 'timeout'])
+    outcomes[0].label = 'Revise'
+    outcomes.reverse()
+    expect(outputPorts(v2, config)).toEqual(['approved', 'rejected', 'escalate', 'send_back', 'timeout'])
+    for (const type of [v1, v2]) expect(bypassPort(type, config)).toBeUndefined()
+  })
+
   it('chooses a single declared pass-through output', () => {
     const plugin = create(NodeTypeSchema, { inputs: ['main'], dynamicOutputs: true })
     expect(bypassPort(plugin, {})).toBeUndefined()
