@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { Code, ConnectError } from '@connectrpc/connect'
 import { Archive, Download, FilePenLine, Trash2 } from '@lucide/vue'
 import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -11,6 +10,7 @@ import PackageDeploymentHistory from '@/components/PackageDeploymentHistory.vue'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/composables/useConfirm'
 import { useLibraryPage } from '@/composables/useLibraryPage'
+import { editDeployedVersionLabel, usePackageDraftNavigation } from '@/composables/usePackageDraftNavigation'
 import FlowRowMenu from '@/flow/FlowRowMenu.vue'
 import { warnDevelopmentLinks } from '@/lib/download'
 import type { PackageReleaseKey } from '@/gen/wormation/v1/flow_package_pb'
@@ -20,6 +20,7 @@ const props = defineProps<{ packageName: string; canEdit: boolean; hasDraft?: bo
 const emit = defineEmits<{ changed: [packageName: string] }>()
 const router = useRouter()
 const route = useRoute()
+const openDraft = usePackageDraftNavigation()
 const hideUnused = computed(() => route.query.hideUnused === '1')
 const hidden = ref(0)
 function toggleUnused() {
@@ -78,19 +79,6 @@ function exportRelease(release: PackageReleaseKey) {
   })
 }
 
-function seedDraft(release: PackageReleaseKey, edit = false) {
-  return act(release, async () => {
-    const { packageName, version } = release
-    try {
-      if (!props.hasDraft) await packageClient.seedPackageDraft({ packageName, version })
-    } catch (failure) {
-      if (ConnectError.from(failure).code !== Code.AlreadyExists) throw failure
-    }
-    await router.push({ name: 'package-draft', params: { name: packageName },
-      query: { hideUnused: route.query.hideUnused, ...(edit ? { version, digest: release.digest } : {}) } })
-  })
-}
-
 function deprecate(release: PackageReleaseKey) {
   return act(release, async () => {
     await packageClient.deprecatePackage({ packageName: release.packageName, version: release.version })
@@ -122,11 +110,12 @@ function deleteRelease(release: PackageReleaseKey) {
 
 function actions(release: PackageReleaseKey, deprecated: boolean) {
   const disabled = busy.value || pending.value
+  const open = (mode: 'edit' | 'create') => act(release, () => openDraft(release, !!props.hasDraft, mode))
   return [
-    ...(!deprecated ? [{ label: 'Edit deployed version', icon: FilePenLine, run: () => seedDraft(release, true), disabled }] : []),
+    ...(!deprecated ? [{ label: editDeployedVersionLabel, icon: FilePenLine, run: () => open('edit'), disabled }] : []),
     { label: 'Export release', icon: Download, run: () => exportRelease(release), disabled },
     ...(props.hasDraft === false
-      ? [{ label: 'Create draft from release', icon: FilePenLine, run: () => seedDraft(release), disabled }]
+      ? [{ label: 'Create draft from release', icon: FilePenLine, run: () => open('create'), disabled }]
       : []),
     deprecated
       ? { label: 'Delete release', icon: Trash2, run: () => deleteRelease(release), disabled, destructive: true }

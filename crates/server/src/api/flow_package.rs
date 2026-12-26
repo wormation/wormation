@@ -296,6 +296,7 @@ impl FlowPackageService for FlowPackageApi {
                     entry_count: item.entry_count as u32,
                     all_releases_deprecated: item.all_releases_deprecated,
                     has_draft: item.has_draft,
+                    latest_available: item.latest_available.map(release),
                 })
                 .collect(),
             next_offset,
@@ -321,6 +322,7 @@ impl FlowPackageService for FlowPackageApi {
                     title: item.title,
                     description: item.description,
                     has_installed_release: item.has_installed_release,
+                    latest_available: item.latest_available.map(release),
                 })
                 .collect(),
             next_offset,

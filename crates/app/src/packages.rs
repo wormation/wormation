@@ -19,7 +19,10 @@ use wormation_db::{
 };
 use wormation_engine::{FlowDefinition, Node};
 use wormation_nodes::Registry;
-use wormation_triggers::{package::Reference, subflow};
+use wormation_triggers::{
+    package::{Reference, Release},
+    subflow,
+};
 
 use crate::{Error, Result, bundles, environments, flows};
 pub use format::{Artifact, Contract, Draft, Entry, Summary};
@@ -99,6 +102,9 @@ pub struct LibraryPackage {
     pub all_releases_deprecated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub has_draft: Option<bool>,
+    #[sqlx(json(nullable))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest_available: Option<Release>,
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -107,6 +113,21 @@ pub struct LibraryDraft {
     pub title: String,
     pub description: String,
     pub has_installed_release: bool,
+    #[sqlx(json(nullable))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest_available: Option<Release>,
+}
+
+// Both Library views use the same release ordering. Keep the newest deprecated
+// row for history when no version can be edited.
+macro_rules! featured_release {
+    () => {
+        "LATERAL (
+           SELECT version, summary, deprecated FROM flow_package_releases
+           WHERE tenant_id = $1 AND name = p.name AND NOT is_test AND NOT removed AND deployment_of IS NULL
+           ORDER BY deprecated, major DESC, minor DESC, patch DESC LIMIT 1
+         ) featured"
+    };
 }
 
 fn validate_search(search: &str) -> Result<()> {
@@ -126,7 +147,7 @@ pub async fn library_packages(
 ) -> Result<Vec<LibraryPackage>> {
     validate_search(search)?;
     // Page matching names first so older title matches do not change the featured release.
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as(concat!(
         "WITH names AS (
            SELECT DISTINCT name FROM flow_package_releases
             WHERE tenant_id = $1 AND NOT is_test AND NOT removed AND deployment_of IS NULL
@@ -135,23 +156,20 @@ pub async fn library_packages(
                           OR strpos(lower(summary->>'title'), lower($2)) > 0)
            ORDER BY name LIMIT 51 OFFSET $4
          )
-         SELECT names.name AS package_name, featured.version,
+         SELECT p.name AS package_name, featured.version,
+                CASE WHEN NOT featured.deprecated THEN featured.summary->'release' END AS latest_available,
                 featured.summary->>'title' AS title,
                 COALESCE(featured.summary->>'description', '') AS description,
                 (featured.summary->>'member_count')::int AS member_count,
                 (SELECT count(*)::int FROM jsonb_object_keys(featured.summary->'entries')) AS entry_count,
                 featured.deprecated AS all_releases_deprecated,
                 CASE WHEN $5 THEN EXISTS (
-                  SELECT FROM flow_packages WHERE tenant_id = $1 AND name = names.name
+                  SELECT FROM flow_packages WHERE tenant_id = $1 AND name = p.name
                 ) END AS has_draft
-         FROM names
-         CROSS JOIN LATERAL (
-           SELECT version, summary, deprecated FROM flow_package_releases
-           WHERE tenant_id = $1 AND name = names.name AND NOT is_test AND NOT removed AND deployment_of IS NULL
-           ORDER BY deprecated, major DESC, minor DESC, patch DESC LIMIT 1
-         ) featured
-         ORDER BY names.name",
-    )
+         FROM names p CROSS JOIN ",
+        featured_release!(),
+        " ORDER BY p.name",
+    ))
     .bind(tenant)
     .bind(search)
     .bind(package_name)
@@ -168,18 +186,19 @@ pub async fn library_drafts(
     offset: u32,
 ) -> Result<Vec<LibraryDraft>> {
     validate_search(search)?;
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as(concat!(
         "SELECT p.name AS package_name, p.draft->>'title' AS title,
                 COALESCE(p.draft->>'description', '') AS description,
-                EXISTS (SELECT FROM flow_package_releases r
-                        WHERE r.tenant_id = $1 AND r.name = p.name
-                          AND NOT r.is_test AND NOT r.removed AND r.deployment_of IS NULL) AS has_installed_release
-         FROM flow_packages p
+                featured.version IS NOT NULL AS has_installed_release,
+                CASE WHEN NOT featured.deprecated THEN featured.summary->'release' END AS latest_available
+         FROM flow_packages p LEFT JOIN ",
+        featured_release!(),
+        " ON true
          WHERE p.tenant_id = $1
            AND ($2 = '' OR strpos(lower(p.name), lower($2)) > 0
                         OR strpos(lower(p.draft->>'title'), lower($2)) > 0)
          ORDER BY p.name LIMIT 51 OFFSET $3",
-    )
+    ))
     .bind(tenant)
     .bind(search)
     .bind(i64::from(offset))

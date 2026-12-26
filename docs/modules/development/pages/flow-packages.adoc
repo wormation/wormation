@@ -75,8 +75,10 @@ can call another installed package using *Call Package Entry*.
 
 == Update or restore a deployment
 
-. Expand the package and select *Edit deployed version* beside the exact
-  non-deprecated release. This opens the shared draft or creates one from
+. Choose *Edit deployed version* on the *Packages* or *Drafts* row to target
+  the latest non-deprecated release. To target an older release, expand the
+  package and choose the same action from that version's menu.
+  This opens the shared draft or creates one from
   the current deployment. A draft can already contain edits for another
   version. If prompted, choose *Compare this draft* and check the differences.
 . Save the member and draft, then choose *Release options → Review release*.

@@ -86,6 +86,8 @@ message LibraryPackageSummary {
   bool all_releases_deprecated = 7;
   // Only present for callers allowed to read package drafts.
   optional bool has_draft = 8;
+  // Exact key of the latest non-deprecated installed release, if any.
+  PackageReleaseKey latest_available = 9;
 }
 message ListLibraryPackagesRequest {
   string search = 1;
@@ -102,6 +104,8 @@ message LibraryDraftSummary {
   string title = 2;
   string description = 3;
   bool has_installed_release = 4;
+  // Exact key of the latest non-deprecated installed release, if any.
+  PackageReleaseKey latest_available = 5;
 }
 message ListLibraryDraftsRequest {
   string search = 1;

@@ -9,6 +9,7 @@ import { toast } from 'vue-sonner'
 import { errorMessage, packageClient } from '@/api/client'
 import SkillImport from '@/components/ai/SkillImport.vue'
 import { notifyError } from '@/lib/errorNotifications'
+import LibraryDraftActions from '@/components/LibraryDraftActions.vue'
 import LibraryReleaseHistory from '@/components/LibraryReleaseHistory.vue'
 import PackageBindingsForm from '@/components/PackageBindingsForm.vue'
 import { Button } from '@/components/ui/button'
@@ -578,16 +579,12 @@ async function createDraft() {
                     </div>
                     <span class="text-muted-foreground">{{ packageContentsLabel(item.memberCount, item.entryCount) }}</span>
                   </div>
-                  <Button
-                    v-if="auth.editor && item.hasDraft"
-                    size="sm"
-                    variant="outline"
-                    as-child
-                  >
-                    <RouterLink :to="{ name: 'package-draft', params: { name: item.packageName }, query: { hideUnused: route.query.hideUnused } }">
-                      Open draft
-                    </RouterLink>
-                  </Button>
+                  <LibraryDraftActions
+                    v-if="auth.editor"
+                    :package-name="item.packageName"
+                    :has-draft="!!item.hasDraft"
+                    :latest="item.latestAvailable"
+                  />
                 </div>
               </div>
               <p
@@ -647,15 +644,11 @@ async function createDraft() {
                   v-else
                   class="text-xs text-muted-foreground"
                 >No installed release</span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  as-child
-                >
-                  <RouterLink :to="{ name: 'package-draft', params: { name: item.packageName }, query: { hideUnused: route.query.hideUnused } }">
-                    Open draft
-                  </RouterLink>
-                </Button>
+                <LibraryDraftActions
+                  :package-name="item.packageName"
+                  has-draft
+                  :latest="item.latestAvailable"
+                />
               </div>
             </div>
           </li>
