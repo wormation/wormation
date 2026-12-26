@@ -14,5 +14,9 @@ just dev-urls   # lists the URLs of all local services
 Open http://localhost:5173 and select *Create administrator* after entering your email and confirming your password. Sign in to continue.
 If you run `just server`, `just worker` and `just ui` separately after `just dev-deps`, the server defaults to browser setup off.
 
+To enable the JavaScript Code node, run `rustup target add wasm32-wasip2` once and set `WORMATION_CODE_COMPONENT=target/code.wasm` in `.env`.
+`just dev` builds this file if it is missing, including after `just clean-rust`.
+Run `just plugin-code` to refresh it after source changes or to build it before starting the server and worker separately.
+
 If another process already uses port 5432, set `WORMATION_POSTGRES_PORT` to a free port in `.env` and use the same port in `DATABASE_URL`.
 See xref:ROOT:quick-start.adoc#_first_login[first login] for provisioning alternatives and xref:tutorials:first-flow.adoc[] for a walkthrough.

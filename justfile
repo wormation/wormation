@@ -57,6 +57,16 @@ dev: target-check
       status "$app" "built in $((SECONDS - started))s"
     }
 
+    # A clean target directory also removes the optional local Code runtime.
+    case "${WORMATION_CODE_COMPONENT:-}" in
+      target/code.wasm|./target/code.wasm|"$PWD/target/code.wasm")
+        if [[ ! -e target/code.wasm && ! -L target/code.wasm ]]; then
+          status code "building missing target/code.wasm (requires rustup target add wasm32-wasip2)"
+          just plugin-code
+        fi
+        ;;
+    esac
+
     just dev-deps
     trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
     build server -p wormation-server --features plugin-dev-links
