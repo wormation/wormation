@@ -11,5 +11,6 @@ Trace a run in code or investigate a deployment.
 == System Architecture
 
 * xref:system/index.adoc[]
+* xref:system/state-management.adoc[]
 * xref:system/performance.adoc[]
 * xref:setup:queue-backends.adoc[]

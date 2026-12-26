@@ -1,0 +1,16 @@
+.A run keeps its ID through waits and worker changes
+[mermaid]
+----
+stateDiagram-v2
+  [*] --> queued: Enqueue
+  queued --> running: Claim
+  running --> queued: Worker lost
+  running --> waiting: Suspend
+  waiting --> running: Resume
+  waiting --> queued: Continue at breakpoint
+  running --> succeeded: Flow complete
+  running --> failed: Error or attempt limit
+  queued --> cancelled: Stop
+  running --> cancelled: Stop requested
+  waiting --> cancelled: Stop
+----

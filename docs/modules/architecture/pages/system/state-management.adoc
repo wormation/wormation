@@ -1,0 +1,145 @@
+= State management
+
+PostgreSQL holds the state that server and worker replicas share. Once the
+server queues a run, closing the editor leaves the run in progress. If a
+worker stops, another worker can use the same run ID to resume from the
+last committed checkpoints.
+
+== Run state machine
+
+include::partial$run-lifecycle.adoc[]
+
+Only runs in the `running` state occupy worker slots. A `waiting` run can
+resume on another worker when a timer expires or an approval arrives.
+Continuing from a debug breakpoint puts the run back in the queue.
+
+`succeeded`, `failed` and `cancelled` are terminal states. Retrying a
+finished execution creates a new run with its own ID.
+
+== What survives a restart?
+
+[cols="1,2,2",options="header"]
+|===
+|State |Where it lives |What survives
+
+|Editor session
+|The Vue editor holds the canvas, selection and undo history. Pinia shares
+the flow catalog and current run status across components.
+|Reloading the page can lose unsaved edits. The editor can fetch saved
+versions and reconnect to a run by ID.
+
+|Flow configuration
+|PostgreSQL stores saved revisions, the published version and active trigger
+registrations for each tenant.
+|Server replicas use the same publication and trigger registrations after
+a restart.
+
+|Run snapshot
+|The server records the selected graph in `runs.definition` and captures
+the environment values available as `$vars` when it queues the run.
+|A queued or waiting run keeps its original graph and environment even
+if someone publishes a new version.
+
+|Execution progress
+|PostgreSQL records the claim and wait conditions in `runs`, node statuses
+and item counts in `node_runs`, and outputs by port in `node_run_outputs`.
+|A replacement worker reuses completed nodes and loads the predecessor
+outputs needed by the next nodes.
+|===
+
+The server checks access in the caller's tenant. Workers use the tenant
+recorded on the job. A run ID alone grants no access to the run or its data.
+
+== From an edit to a running workflow
+
+*Save draft* creates an immutable revision. An editor test can run the
+unsaved canvas, a manual run without a canvas uses the saved draft, and
+production triggers use the published revision.
+
+For example, an order starts on version 7 and waits for approval. The worker
+records the wait in PostgreSQL and releases its execution slot. An editor
+publishes version 8 while the order is waiting. When approval arrives, any
+eligible worker can continue the order on version 7. The next production
+order starts on version 8. See xref:development:versioning.adoc[].
+
+[#worker-recovery]
+== How workers coordinate and recover
+
+PostgreSQL dispatches runs by default. With Redis, Valkey or Kafka,
+PostgreSQL adds a record to the dispatch outbox in the same transaction
+that queues or resumes the run. A relay delivers it to the broker. Delivery
+can repeat, so a worker must still claim the run in PostgreSQL before starting work.
+If PostgreSQL is unavailable, a broker message alone cannot start a run.
+
+Each claim increments an attempt number. In this example, worker A saves
+the result of validating an order, then loses its connection while sending
+the order. Worker B detects the missed heartbeats and recovers the run.
+
+.Worker B reuses the validation result. Only the current attempt can save the next result.
+[mermaid]
+----
+sequenceDiagram
+  autonumber
+  participant A as Worker A
+  participant P as PostgreSQL
+  participant B as Worker B
+  A->>P: Claim run (attempt 1)
+  A->>P: Save validated order
+  Note over A: Heartbeats stop
+  B->>P: Requeue stale run
+  B->>P: Claim run (attempt 2)
+  P-->>B: Validated order
+  A->>P: Save result (attempt 1)
+  P-->>A: Reject stale attempt
+  B->>P: Save result (attempt 2)
+----
+
+IMPORTANT: An external service can accept an order before the worker saves
+the node's result. If the worker crashes in that interval, its replacement
+may send the order again. Use a stable idempotency key such as the source
+order ID when the receiving service supports it.
+
+See xref:setup:deployment.adoc#stale-run-recovery[Stale-run recovery] for
+attempt limits and xref:setup:queue-backends.adoc[] for broker settings.
+
+== How the editor follows a run
+
+`WatchRun` streams the run status, node statuses and item counts over
+gRPC-Web. Internal status notifications carry only a run ID. The server
+reads the latest state from PostgreSQL when it receives a matching event
+and periodically checks for missed changes. A reconnecting client receives
+the current state without replaying every transition.
+
+Selecting a node requests pages of input or output through `GetNodeData`.
+This keeps large payloads out of the status stream. The worker likewise
+loads inputs for active nodes and releases outputs after checkpointing.
+
+== Which values carry over to another run?
+
+[cols="1,2",options="header"]
+|===
+|Mechanism |Scope and lifetime
+
+|xref:nodes:nodes.adoc#variable-stack[Stack]
+|Temporary JSON for one run. It survives waits and worker changes and is
+cleared on success, failure or cancellation.
+
+|xref:nodes:nodes.adoc#variable-stack[Variable]
+|A value such as a polling cursor persists across revisions of one flow
+or across flows in a tenant. Manual and triggered runs use separate values.
+Each change commits with the node output. A later failure leaves it in place.
+
+|xref:nodes:nodes.adoc#_remove_duplicates_across_runs[Remove Duplicates]
+|Persistent keys or comparison values belong to a flow, node, run mode and
+state generation. Clearing execution history leaves them intact.
+
+|xref:development:internal-tables.adoc[Internal tables]
+|Structured rows belong to the tenant. Flows in different environments
+of that tenant share the same tables.
+|===
+
+All retention policies protect checkpoints while a run is queued, running
+or waiting. After completion, the policy can discard node payloads while
+keeping statuses and counts. Automatic history expiry preserves aggregate
+statistics. Saved revisions have separate retention limits.
+See xref:development:execution-data.adoc[].

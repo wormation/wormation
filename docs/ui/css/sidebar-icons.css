@@ -119,6 +119,10 @@
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 16V4m-5 5 5-5 5 5M4 15v5h16v-5'/%3E%3C/svg%3E");
 }
 
+.nav-menu a.nav-link:is([href="state-management.html"], [href$="/state-management.html"])::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m12 2 10 5-10 5L2 7ZM2 12l10 5 10-5M2 17l10 5 10-5'/%3E%3C/svg%3E");
+}
+
 .nav-menu a.nav-link:is([href="performance.html"], [href$="/performance.html"])::before {
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 18a9 9 0 1 1 16 0H4Zm8-4 5-5M6 12h1m5-5v1'/%3E%3C/svg%3E");
 }

@@ -21,6 +21,9 @@ flowchart LR
   B -. run ID .-> W
 ----
 
+See xref:system/state-management.adoc[] for what survives a restart, how
+workers resume a run and which values carry over to the next execution.
+
 == Investigate a stalled run
 
 . Check whether the run is waiting for a deadline or an approval. Check queue

@@ -38,27 +38,11 @@ A run is stored as one row in `runs`. Its status shows where it is in the
 lifecycle. A run that waits for a deadline or an answer does not hold a worker:
 it returns to the database and any worker can continue it later.
 
-.Statuses of a run
-[mermaid]
-----
-stateDiagram-v2
-  [*] --> queued: Trigger fires
-  queued --> running: A worker claims it
-  running --> waiting: Wait, backoff,<br/>Approval or breakpoint
-  waiting --> running: Deadline reached or<br/>answer received
-  running --> queued: Worker lost
-  running --> succeeded
-  running --> failed: Node error or<br/>too many attempts
-  queued --> cancelled: Stop
-  waiting --> cancelled: Stop
-  running --> cancelled: Stop before<br/>the next node
-  succeeded --> [*]
-  failed --> [*]
-  cancelled --> [*]
-----
+include::partial$run-lifecycle.adoc[]
 
 When a worker reclaims a run, it skips nodes that have already completed and
-continues with the rest. Retrying a finished run creates a new run.
+continues with the rest. Retrying a finished run creates a new run. See
+xref:system/state-management.adoc#worker-recovery[how workers recover from a lost claim].
 
 == Flows
 
