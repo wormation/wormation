@@ -6,6 +6,17 @@ on:
       - main
     tags:
       - "v*"
+    # Files the site is built from. GitHub ignores this filter for tags.
+    paths:
+      - "docs/**"
+      - "examples/node-smoke-tests/**"
+      - "admin-ui/public/favicon.svg"
+      - "admin-ui/src/assets/brand/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "justfile"
+      - ".github/workflows/docs_publish.yml"
   workflow_dispatch:
 
 # Every run publishes the full versioned site to the same destination.
