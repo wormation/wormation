@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.69.0] - 2026-12-26
+
 ### Added
 
 - **Format code** in the Code node formats the whole JavaScript draft locally
@@ -15,9 +17,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   a package or draft row to target the latest available release.
   Review and restore earlier deployments from release details, and hide
   unused older versions in release history.
-  Upgrade all servers and workers together before using local updates.
+  Stop dispatch and drain workers before upgrading all servers and workers
+  together. See the [upgrade instructions](https://github.com/wormation/wormation/blob/v0.69.0/docker/migrations/v0.69.0.md).
 - Package review preselects saved credentials for local releases and tests.
   Deployment overrides remain separate from draft test credentials.
+
+### Fixed
+
+- `just dev` rebuilds `target/code.wasm` when that runtime is configured
+  and a clean build has removed it.
 
 ## [0.68.0] - 2026-12-26
 
@@ -1570,7 +1578,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.68.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.69.0...main
+[0.69.0]: https://github.com/wormation/wormation/compare/v0.68.0...v0.69.0
 [0.68.0]: https://github.com/wormation/wormation/compare/v0.67.1...v0.68.0
 [0.67.1]: https://github.com/wormation/wormation/compare/v0.67.0...v0.67.1
 [0.67.0]: https://github.com/wormation/wormation/compare/v0.66.0...v0.67.0
