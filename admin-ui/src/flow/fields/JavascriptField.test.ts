@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { undo } from '@codemirror/commands'
+import { redo, undo, undoDepth } from '@codemirror/commands'
 import { forEachDiagnostic, forceLinting } from '@codemirror/lint'
 import { EditorView } from '@codemirror/view'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { nextTick, shallowRef } from 'vue'
 import { expressionInputPage, type InputPage } from '../dataMapping'
 import { insertExample } from './javascriptEditor'
+import * as formatter from './javascriptFormat'
 import JavascriptField from './JavascriptField.vue'
 
 enableAutoUnmount(afterEach)
@@ -25,7 +26,12 @@ async function field(patch: Partial<InstanceType<typeof JavascriptField>['$props
   await vi.waitFor(() => { expect(wrapper.find('.cm-editor').exists()).toBe(true) })
   const view = EditorView.findFromDOM(wrapper.get<HTMLElement>('.cm-editor').element)
   if (!view) throw Error('Missing editor')
-  return { wrapper, view }
+  function formatButton() {
+    const button = wrapper.findAll('button').find(b => b.text() === 'Format code')
+    if (!button) throw Error('Missing Format code button')
+    return button
+  }
+  return { wrapper, view, formatButton }
 }
 
 async function problems(view: EditorView) {
@@ -113,6 +119,68 @@ it('lists the names of the mode in the reference', async () => {
   expect(reference.text()).toContain('$json')
 })
 
+it('formats the whole script in one edit and maps the selection head to the new text', async () => {
+  const source = 'return {...$json,position:$index+1}'
+  const expected = 'return { ...$json, position: $index + 1 };'
+  const { wrapper, view, formatButton } = await field({ mode: 'each', modelValue: source })
+  view.dispatch({ selection: { anchor: 10, head: source.indexOf('sition') } })
+  await formatButton().trigger('click')
+  await vi.waitFor(() => expect(view.state.doc.toString()).toBe(expected))
+  expect(view.state.selection.main.head).toBe(expected.indexOf('sition'))
+  await formatButton().trigger('click')
+  await vi.waitFor(() => expect(formatButton().attributes('aria-busy')).toBe('false'))
+  expect(wrapper.emitted('update:modelValue')).toEqual([[expected]])
+  expect(undoDepth(view.state)).toBe(1)
+  expect(undo(view)).toBe(true)
+  expect(view.state.doc.toString()).toBe(source)
+  expect(redo(view)).toBe(true)
+  expect(view.state.doc.toString()).toBe(expected)
+})
+
+it('shows a parse location without changing history and clears it on edit', async () => {
+  const source = 'const first=1;\nreturn ( ;'
+  const { wrapper, view, formatButton } = await field({ mode: 'dynamic', modelValue: source })
+  await formatButton().trigger('click')
+  await vi.waitFor(() => expect(wrapper.get('[role="alert"]').text()).toContain('line 2, column 10'))
+  expect(view.state.doc.toString()).toBe(source)
+  expect(undoDepth(view.state)).toBe(0)
+  expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+  view.dispatch({ changes: { from: 0, to: source.length, insert: 'return items' } })
+  await nextTick()
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  await formatButton().trigger('click')
+  await vi.waitFor(() => expect(view.state.doc.toString()).toBe('return items;'))
+  expect(wrapper.emitted('switch-mode')).toBeUndefined()
+})
+
+it.each(['edit', 'node', 'mode', 'readonly', 'close'])('ignores a pending format after %s', async change => {
+  const { wrapper, view, formatButton } = await field()
+  let finish: () => void = () => { throw Error('Missing format request') }
+  const spy = vi.spyOn(formatter, 'formatJavascript').mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve(change === 'node' ? { error: 'Stale error' } : { source: 'stale', cursor: 0 })
+  }))
+  try {
+    await formatButton().trigger('click')
+    expect(formatButton().attributes('disabled')).toBeDefined()
+    if (change === 'edit') view.dispatch({ changes: { from: 0, insert: '// new\n' } })
+    if (change === 'node') await wrapper.setProps({ nodeId: 'other' })
+    if (change === 'mode') await wrapper.setProps({ mode: 'each' })
+    if (change === 'readonly') await wrapper.setProps({ readonly: true })
+    if (change === 'close') wrapper.unmount()
+    finish()
+    await flushPromises()
+    expect(view.state.doc.toString()).toBe(change === 'edit' ? '// new\nreturn items;' : props.modelValue)
+    if (change !== 'close') expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  } finally {
+    spy.mockRestore()
+  }
+})
+
+it('disables formatting for whitespace', async () => {
+  const { formatButton } = await field({ modelValue: ' \n  ' })
+  expect(formatButton().attributes('disabled')).toBeDefined()
+})
+
 it('shows the size near the limit', async () => {
   const { wrapper } = await field()
   expect(wrapper.text()).not.toContain('KiB')
@@ -130,6 +198,7 @@ it('focuses a requested line once', async () => {
 it('keeps read-only sources immutable but navigable', async () => {
   const { wrapper, view } = await field({ mode: 'each', readonly: true })
   expect(wrapper.text()).not.toContain('Examples')
+  expect(wrapper.text()).not.toContain('Format code')
   expect(wrapper.get('.cm-content').attributes()).toMatchObject({ contenteditable: 'false', tabindex: '0' })
   expect(wrapper.find('.cm-lineNumbers').exists()).toBe(true)
   expect(await problems(view)).toEqual([])

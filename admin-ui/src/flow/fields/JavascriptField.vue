@@ -9,6 +9,8 @@ import { guideHref } from '@/help/topics'
 import { dataFields, expressionInputPage } from '../dataMapping'
 import contract from './codeContract.json'
 import type { CodeMode } from './codeScope'
+import { formatJavascript } from './javascriptFormat'
+import { MAX_SOURCE_BYTES, sourceBytes } from './javascriptSource'
 
 const CodeAssistant = defineAsyncComponent(() => import('./CodeAssistant.vue'))
 const props = defineProps<{
@@ -40,8 +42,32 @@ const names = computed(() => [
   { name: 'fetch(url)', text: 'GET request to an allowed host. Returns { status, body } directly, without await.' },
   { name: 'expr(name, ...args)', text: 'Calls a Wormation expression function.' },
 ])
-const MAX_BYTES = 64 * 1024
-const bytes = computed(() => new TextEncoder().encode(model.value).length)
+const bytes = computed(() => sourceBytes(model.value))
+const formatting = ref(false)
+const formatError = ref('')
+let formatRequest = 0
+
+function resetFormat() {
+  formatRequest++
+  formatting.value = false
+  formatError.value = ''
+}
+
+async function formatCode() {
+  const view = editor.value
+  if (!view || props.readonly || formatting.value) return
+  const source = view.state.doc.toString()
+  if (!source.trim()) return
+  const request = ++formatRequest
+  formatting.value = true
+  formatError.value = ''
+  const result = await formatJavascript(source, view.state.selection.main.head)
+  if (request !== formatRequest) return
+  formatting.value = false
+  if ('error' in result) formatError.value = result.error
+  else if (result.source === source) view.focus()
+  else tools.value?.replaceScript(view, result.source, result.cursor)
+}
 
 function useStarter() {
   const example = examples.value[0]
@@ -82,7 +108,10 @@ onMounted(async () => {
       expanded: !!props.expanded,
       context: () => ({ mode: props.mode, fields: fields.value }),
       actions: { switchMode: mode => { emit('switch-mode', mode) }, useStarter },
-      change: (source) => { model.value = source },
+      change: (source) => {
+        resetFormat()
+        model.value = source
+      },
     })
     if (props.expanded) editor.value.focus()
     showLine()
@@ -93,9 +122,13 @@ onMounted(async () => {
 // Reloading the same input must not close open suggestions.
 const fieldKey = computed(() => JSON.stringify(fields.value.map(({ path, type }) => [path, type])))
 watch([() => props.mode, () => props.nodeId, fieldKey], () => { if (editor.value) tools.value?.refreshContext(editor.value) }, { flush: 'post' })
+watch([model, () => props.nodeId, () => props.mode, () => props.readonly], resetFormat, { flush: 'sync' })
 watch(model, (source) => { if (editor.value) tools.value?.setSource(editor.value, source) })
 watch(() => props.line, showLine)
-onBeforeUnmount(() => editor.value?.destroy())
+onBeforeUnmount(() => {
+  resetFormat()
+  editor.value?.destroy()
+})
 </script>
 
 <template>
@@ -149,6 +182,17 @@ onBeforeUnmount(() => editor.value?.destroy())
         </DropdownMenuPortal>
       </DropdownMenuRoot>
       <Button
+        v-if="!readonly && !failed"
+        type="button"
+        size="sm"
+        variant="outline"
+        :disabled="!editor || !model.trim() || formatting"
+        :aria-busy="formatting"
+        @click="formatCode"
+      >
+        Format code
+      </Button>
+      <Button
         v-if="!readonly"
         type="button"
         size="sm"
@@ -171,6 +215,14 @@ onBeforeUnmount(() => editor.value?.destroy())
       </Button>
     </div>
   </div>
+  <p
+    v-if="formatError"
+    role="alert"
+    class="text-xs text-destructive"
+    :class="{ 'mx-3 mb-2': expanded }"
+  >
+    {{ formatError }}
+  </p>
   <div
     v-if="reference"
     :id="`${inputId}-reference`"
@@ -240,8 +292,8 @@ onBeforeUnmount(() => editor.value?.destroy())
     <span v-if="sample">Fields from {{ sample.label }}</span>
     <span v-else>Load input to get field suggestions.</span>
     <span
-      v-if="bytes > MAX_BYTES * 0.9"
-      :class="{ 'text-destructive': bytes > MAX_BYTES }"
+      v-if="bytes > MAX_SOURCE_BYTES * 0.9"
+      :class="{ 'text-destructive': bytes > MAX_SOURCE_BYTES }"
     >{{ (bytes / 1024).toFixed(1) }} of 64 KiB</span>
   </p>
 </template>

@@ -97,9 +97,9 @@ export function setSource(view: EditorView, source: string) {
 }
 
 /** Replace the script as one undo step. */
-export function replaceScript(view: EditorView, source: string) {
+export function replaceScript(view: EditorView, source: string, anchor = 0) {
   view.dispatch({
-    changes: { from: 0, to: view.state.doc.length, insert: source }, selection: { anchor: 0 }, scrollIntoView: true,
+    changes: { from: 0, to: view.state.doc.length, insert: source }, selection: { anchor }, scrollIntoView: true,
     userEvent: 'input', annotations: isolateHistory.of('full'),
   })
   view.focus()

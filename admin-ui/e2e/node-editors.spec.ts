@@ -909,21 +909,35 @@ test('Code help, completion and checks follow the mode', async ({ page, browser,
   await expect(page.getByRole('button', { name: 'Go to line 2' })).toHaveCount(0)
 
   // A diagnostic switches the mode and keeps the script.
-  await write(inline, 'return { label: $json.customer, position: $index + 1 };')
+  const format = page.getByRole('button', { name: 'Format code', exact: true })
+  const calls: string[] = []
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (/\/(StartRun|Chat|SaveFlow)$/.test(path)) calls.push(path)
+  })
+  const each = 'return { label: $json.customer, position: $index + 1 };'
+  await write(inline, 'return {label:$json.customer,position:$index+1}')
+  await format.press('Enter')
+  await expect(inline).toHaveText(each)
+  await expect(inline).toBeFocused()
   await expect(page.locator('.cm-lint-marker').first()).toBeVisible()
   await inline.press('F8')
   await page.getByRole('button', { name: /Switch to Each item/ }).first().click()
   await expect(mode).toHaveText('Each item')
-  await expect(inline).toHaveText('return { label: $json.customer, position: $index + 1 };')
+  await expect(inline).toHaveText(each)
   await expect(inline).toHaveAccessibleDescription(/^Runs once per item/)
   await expect(page.locator('.cm-lint-marker')).toHaveCount(0)
 
   // The expanded draft holds mode and script until Apply.
   const opener = page.getByRole('button', { name: 'Expand editor' })
+  const all = 'return [{ count: items.length }];'
   for (const action of ['Cancel', 'Apply']) {
     await opener.click()
     await dialog.getByRole('button', { name: 'All items' }).click()
-    await write(expanded, 'return [{ count: items.length }];')
+    await write(expanded, 'return [{count:items.length}]')
+    await dialog.getByRole('button', { name: 'Format code' }).click()
+    await expect(expanded).toHaveText(all)
+    await expect(expanded).toBeFocused()
     await expanded.press('Home')
     await expanded.press('Tab')
     await expect(expanded).toHaveText(/^\s+return/)
@@ -933,8 +947,11 @@ test('Code help, completion and checks follow the mode', async ({ page, browser,
     await page.keyboard.press('Escape')
     await expect(dialog.locator('.cm-search')).toHaveCount(0)
     await dialog.getByRole('button', { name: action, exact: true }).click()
+    await expect(expanded).toHaveCount(0)
     await expect(mode).toHaveText(action === 'Apply' ? 'All items' : 'Each item')
+    await expect(inline).toHaveText(action === 'Apply' ? all : each)
   }
+  expect(calls).toEqual([])
   await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
 
@@ -950,6 +967,7 @@ test('Code help, completion and checks follow the mode', async ({ page, browser,
     await expect(source).not.toBeEditable()
     await expect(viewer.locator('.cm-lineNumbers')).toBeVisible()
     await expect(viewer.getByRole('button', { name: 'Examples' })).toHaveCount(0)
+    await expect(viewer.getByRole('button', { name: 'Format code' })).toHaveCount(0)
     await source.press('ControlOrMeta+f')
     await expect(viewer.locator('.cm-search')).toBeVisible()
   } finally {
@@ -959,20 +977,27 @@ test('Code help, completion and checks follow the mode', async ({ page, browser,
   // Choose an example with the keyboard, then check a narrow page and both themes.
   await page.reload()
   await page.locator('.rm-node').filter({ hasText: 'Code' }).locator('.node-tile').dblclick()
+  await expect(inline).toHaveText(all)
   await page.getByRole('button', { name: 'Examples' }).press('Enter')
   await page.getByRole('menuitem', { name: /Remove empty items/ }).press('Enter')
   await expect(inline).toBeFocused()
   await expect(inline).toContainText('// Remove empty items:')
   await page.getByRole('button', { name: 'Reference' }).click()
   await expect(page.getByRole('region', { name: 'Code reference' })).toBeVisible()
+  await page.getByRole('button', { name: 'Collapse node palette' }).click()
+  await page.getByRole('button', { name: 'Hide input', exact: true }).click()
   await page.setViewportSize({ width: 390, height: 844 })
   await expect.poll(() => inline.evaluate(e => e.getBoundingClientRect().right <= innerWidth)).toBe(true)
+  await format.click()
+  await expect(inline).toBeFocused()
   await page.setViewportSize({ width: 1280, height: 900 })
   const background = () => page.locator('.cm-gutters').evaluate(e => getComputedStyle(e).backgroundColor)
   await page.emulateMedia({ colorScheme: 'light' })
+  await expect(format).toBeVisible()
   const light = await background()
   await page.emulateMedia({ colorScheme: 'dark' })
   await expect.poll(background).not.toBe(light)
+  await expect(format).toBeVisible()
   await testNode.click()
   await expect(page.getByRole('tabpanel', { name: 'Output', exact: true })).toContainText('count')
 })

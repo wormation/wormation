@@ -16,6 +16,17 @@ must return. *Examples* offers scripts for the mode: an example replaces an unto
 script and is added to an edited one as a comment. *Reference* lists the available names,
 limits and keyboard shortcuts. Switching modes keeps your script.
 
+Choose *Format code* beside *Examples* in the inspector or expanded editor.
+It formats the entire script locally with two-space indentation and semicolons,
+even if you select only a few lines. It never runs the script. Undo restores
+the original in one step. In the expanded editor, choose *Apply* to keep the
+change or *Cancel* to discard it.
+
+If formatting fails, the script stays unchanged. Check the indicated line and
+column for syntax errors. Both the original and the formatted script must fit
+within 64 KiB in UTF-8. If the formatter cannot load, retry or reload the page
+after saving your draft.
+
 Choose *Load input* to get field suggestions while typing, for example after `items[0].`,
 `$json.` or `item.` inside `items.map(item => ...)`. Press Ctrl+Space to open them.
 Suggestions use keys from the visible page; the script receives the full input batch.

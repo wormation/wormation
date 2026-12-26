@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Format code** in the Code node formats the whole JavaScript draft locally
+  in the inspector or expanded editor. One undo restores the original script.
 - Library authors can update a deployed flow package without a new release
   when its entry points stay unchanged. Choose **Edit deployed version** on
   a package or draft row to target the latest available release.

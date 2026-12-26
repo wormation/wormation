@@ -4,15 +4,12 @@ import type { EditorState } from '@codemirror/state'
 
 import contract from './codeContract.json'
 import { declaration, insideFunction, unwrap, type CodeMode, type SyntaxNode } from './codeScope'
+import { MAX_SOURCE_BYTES, sourceBytes } from './javascriptSource'
 
-export const MAX_SOURCE_BYTES = 64 * 1024
 export type CodeActions = { switchMode: (mode: 'all' | 'each') => void; useStarter: () => void }
 
 const unavailable = new Set(contract.unavailable)
 const starters = new Set(contract.examples.filter(({ label }) => label === 'Pass through').map(({ code }) => code))
-const encoder = new TextEncoder()
-
-export const sourceBytes = (source: string) => encoder.encode(source).length
 export const isStarter = (source: string) => !source.trim() || starters.has(source.trim())
 
 /** Advice only. The script never runs here and saving stays possible. */
