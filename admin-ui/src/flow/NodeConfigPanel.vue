@@ -38,6 +38,7 @@ import DatabaseSelectField from './fields/DatabaseSelectField.vue'
 import DatabaseWriteField from './fields/DatabaseWriteField.vue'
 import CredentialPicker from '@/components/CredentialPicker.vue'
 import { type Config, type Field, changeChoice, editorFields, fields, filteredField, inputPorts, isPlugin, isVisible, missingValue, needsPluginApproval, parameterExpression, setParameterExpression } from './schema'
+import { hasPluginSelections, updatePluginSelections } from './pluginSelections'
 import { conversationSessionKey } from './workflowChat'
 import PluginChoices from './fields/PluginChoices.vue'
 import { linkRole } from './links'
@@ -113,30 +114,13 @@ defineExpose({ validateForTest })
 const scheduleZone = computed(() => props.nodeType?.type === 'trigger.cron' ? all.value.find(f => f.widget === 'timezone') : undefined)
 const graphql = computed(() => props.nodeType?.type === 'integration.graphql' && !props.readonly && parameterExpression(props.config, 'body') === undefined)
 const credentialRevision = ref(0)
-// Keep provenance local to the inspector. Only the chosen string enters a draft.
-const picked = new Set<string>()
-watch(() => props.nodeId, () => picked.clear())
 function updatePlugin(next: Config, edited: string, fromPicker = false) {
-  for (const field of all.value) {
-    if (!field.lookupVariants) continue
-    if (edited === field.name) {
-      if (fromPicker) picked.add(field.name)
-      else picked.delete(field.name)
-      continue
-    }
-    if (!picked.has(field.name)) continue
-    if (edited === 'credential' || field.lookupVariants.some(v => v.parents.some(p =>
-      p.name === edited || next[p.name] !== props.config[p.name]))) {
-      picked.delete(field.name)
-      if (parameterExpression(next, field.name) === undefined) delete next[field.name]
-    }
-  }
-  emit('update:config', next)
+  emit('update:config', updatePluginSelections(all.value, props.config, next, edited, fromPicker))
 }
 
 function editedCredential() {
   credentialRevision.value++
-  if (picked.size) updatePlugin({ ...props.config }, 'credential')
+  if (hasPluginSelections(props.config)) updatePlugin({ ...props.config }, 'credential')
 }
 const isMerge = computed(() => props.nodeType?.type === 'core.merge')
 const visibilityConfig = computed(() => isMerge.value
