@@ -6,6 +6,15 @@ Clippy, protobuf, ESLint, icons and Vue types. CI also checks browser flows
 (`just test-e2e`), licenses and secrets. Keep `.github/workflows/ci.yml`
 and the local recipes in sync.
 
+CI runs for pull requests, including drafts, and for pushes to `main`. For a
+branch without a pull request, start the CI workflow manually.
+
+CI skips jobs whose inputs did not change. For example, a change to most docs
+pages runs only the docs build and the secret scan. Preview the selection for
+your commits with `bash scripts/ci-changes.sh origin/main`. The path rules are in
+that script. Update them when a job starts to read files from another area.
+Unknown paths run every job, and so does starting the CI workflow manually.
+
 == Test the coding agents
 
 OpenCode, Mistral Vibe, Antigravity CLI and Claude Code are supported MCP

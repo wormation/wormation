@@ -1,9 +1,10 @@
 name: CI
 
 on:
+  # Other branches run through their pull request, or manually.
   push:
     branches:
-      - "**"
+      - main
   pull_request:
   workflow_dispatch:
 
@@ -27,6 +28,45 @@ env:
   RUSTFLAGS: "-C debuginfo=0"
 
 jobs:
+  # Skips jobs whose inputs did not change. The path rules are in scripts/ci-changes.sh.
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      rust: ${{ steps.detect.outputs.rust }}
+      ui: ${{ steps.detect.outputs.ui }}
+      browser: ${{ steps.detect.outputs.browser }}
+      licenses: ${{ steps.detect.outputs.licenses }}
+      installer: ${{ steps.detect.outputs.installer }}
+      docs: ${{ steps.detect.outputs.docs }}
+      benchmark: ${{ steps.detect.outputs.benchmark }}
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # On main, compare with the last successful run: a cancelled or failed run
+      # must not hide its changes from the next push. Manual runs check everything.
+      - name: Select jobs
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            pull_request:*) base="origin/$BASE_REF" ;;
+            push:refs/heads/main)
+              base=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch main --event push \
+                --status success --limit 1 --json headSha --jq '.[0].headSha // ""') || base= ;;
+            *) base= ;;
+          esac
+          bash scripts/ci-changes.sh "$base" | tee -a "$GITHUB_OUTPUT"
+
   gitleaks:
     name: Gitleaks (Git history)
     runs-on: ubuntu-latest
@@ -55,6 +95,8 @@ jobs:
 
   rust:
     name: Rust (PostgreSQL ${{ matrix.postgres }})
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -138,6 +180,8 @@ jobs:
 
   ui:
     name: Admin UI (proto, lint, types, tests, build)
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -188,6 +232,8 @@ jobs:
 
   browser-smoke:
     name: Browser smoke (Playwright)
+    needs: changes
+    if: needs.changes.outputs.browser == 'true'
     runs-on: ubuntu-latest
     cache-mode: read
     steps:
@@ -243,6 +289,8 @@ jobs:
 
   licenses:
     name: Licenses (free software only)
+    needs: changes
+    if: needs.changes.outputs.licenses == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -290,6 +338,8 @@ jobs:
 
   installer:
     name: Installer (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.installer == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -310,6 +360,8 @@ jobs:
 
   docs:
     name: Docs (Antora, all versions)
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
     runs-on: ubuntu-latest
     steps:
       # Antora needs main, stable version tags and the checked-out worktree.
@@ -339,6 +391,8 @@ jobs:
 
   benchmark-smoke:
     name: Benchmark smoke (50 webhook runs)
+    needs: changes
+    if: needs.changes.outputs.benchmark == 'true'
     runs-on: ubuntu-latest
     cache-mode: read
     steps:

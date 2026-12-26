@@ -101,7 +101,7 @@ All tasks go through `just` (run `just` to list recipes). Binaries and `just` re
 | Docs site (all versions) | `just docs` (output in `docs/build/site`); CI: `just docs-ci` |
 | Full Docker stack | `just stack` (UI on :8000, API on :8080) |
 | List local URLs | `just dev-urls` |
-| CI (GitHub Actions) | `.github/workflows/ci.yml` mirrors `just lint`, `just test-db`, `just licenses`, `just gitleaks`, `just installer-check`, `just docs-ci`; keep both in sync |
+| CI (GitHub Actions) | `.github/workflows/ci.yml` mirrors `just lint`, `just test-db`, `just licenses`, `just gitleaks`, `just installer-check`, `just docs-ci`; keep both in sync. `scripts/ci-changes.sh` skips jobs by changed path; update its rules when a job reads new files |
 | License check (free software only) | `just licenses` (needs `cargo install --locked cargo-deny`) |
 | Scan Git history for secrets | `just gitleaks` (needs Gitleaks) |
 | Check the quick start installer | `just installer-check` (needs ShellCheck) |
