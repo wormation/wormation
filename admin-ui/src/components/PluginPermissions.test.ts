@@ -33,6 +33,19 @@ function fixture(declarations: Record<string, unknown>[], connections: (string |
   })
 }
 
+it('reviews scoped GET alternatives and bracketed paging separately', () => {
+  const route = { target: 'sku', connection: 'paas', when: { operation: ['product.get'] },
+    path: '/rest/{store}/V1/products', scope: 'store', inherit: 'store_code', items: '/items',
+    page: { param: 'searchCriteria[currentPage]', size: 'searchCriteria[pageSize]' }, label: ['/name'], value: '/sku' }
+  const { inherit, ...cloud } = route
+  const rows = permissionRows(fixture([{ shop: route, cloud: { ...cloud, connection: 'saas', path: '/V1/products' } }])).lookups
+  expect(rows).toHaveLength(2)
+  const text = JSON.stringify(rows)
+  for (const part of [inherit, 'product.get', 'paas', 'saas', 'searchCriteria[currentPage]', 'searchCriteria[pageSize]', '/sku']) {
+    expect(text).toContain(part)
+  }
+})
+
 function render(plugin: PluginVersion) {
   const initial = new Set(plugin.operations.filter(op => op.approved).map(operationKey))
   const wrapper = mount(PluginPermissions, {

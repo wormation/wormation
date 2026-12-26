@@ -34,7 +34,7 @@ export function plainLabel(value: string) {
 // Render only declarations we can explain in full. The host validates the
 // descriptor at installation; a newer server may know options this UI doesn't.
 function describe(d: unknown, label: (name: string) => string): string | undefined {
-  if (!only(d, ['path', 'query', 'search', 'page', 'items', 'within', 'label', 'value', 'detail'])
+  if (!only(d, ['path', 'query', 'search', 'page', 'items', 'within', 'label', 'value', 'detail', 'target', 'connection', 'when', 'scope', 'inherit'])
     || !literal(d.path) || !/^\/(?:[\w.~-]+|\{\w+\})(?:\/(?:[\w.~-]+|\{\w+\}))*$/.test(d.path)
     || d.path.includes('..') || d.path.split('/').includes('.')
     || !pointer(d.items) || !pointer(d.value) || ('detail' in d && !pointer(d.detail))
@@ -42,11 +42,28 @@ function describe(d: unknown, label: (name: string) => string): string | undefin
 
   const params = new Set<string>()
   function param(name: unknown): name is string {
-    if (typeof name !== 'string' || !/^[\w.-]{1,64}$/.test(name) || params.has(name)) return false
+    if (typeof name !== 'string' || name.length > 64 || !/^[\w.-]+(?:\[[\w.-]+\]){0,8}$/.test(name)
+      || [...params].some(p => name === p || name.startsWith(`${p}[`) || p.startsWith(`${name}[`))) return false
     params.add(name)
     return params.size <= 8
   }
   const sends: string[] = []
+  const conditions: string[] = []
+  if ('target' in d) {
+    if (!field(d.target) || !field(d.connection) || !record(d.when) || !Object.keys(d.when).length) return
+    conditions.push(`connection type ${d.connection}`)
+    for (const [k, values] of Object.entries(d.when)) {
+      if (!field(k) || !Array.isArray(values) || !values.length || !values.every(literal)) return
+      conditions.push(`${label(k)}: ${values.map(v => JSON.stringify(v)).join(' or ')}`)
+    }
+    if ('scope' in d) {
+      if (!field(d.scope)) return
+      if ('inherit' in d) {
+        if (!field(d.inherit) || !d.path.split('/').includes(`{${d.scope}}`)) return
+        conditions.push(`${label(d.scope)}: blank uses connection field ${d.inherit}, / omits the segment`)
+      } else conditions.push(`${label(d.scope)} must be blank`)
+    } else if ('inherit' in d) return
+  } else if (['connection', 'when', 'scope', 'inherit'].some(k => k in d)) return
   for (const [, name] of d.path.matchAll(/\{(\w+)\}/g)) {
     if (!field(name)) return
     sends.push(label(name))
@@ -77,7 +94,7 @@ function describe(d: unknown, label: (name: string) => string): string | undefin
       sends.push(`${d.page.cursor}=cursor from ${d.page.next || 'root'}`)
     } else return
   }
-  const parts = [`GET ${d.path}`]
+  const parts = [...conditions, `GET ${d.path}`]
   if (sends.length) parts.push(`sends ${sends.join(', ')}`)
   parts.push(`reads ${d.items || 'root array'}`)
   if ('within' in d) {
@@ -114,8 +131,9 @@ export function lookupReviews(plugin: PluginVersion): Map<string, LookupReview> 
       if (!field(name)) continue
       const description = describe(route, label)
       if (!description) continue
+      const target = record(route) && field(route.target) ? route.target : name
       const review: LookupReview = {
-        title: `Look up ${label(name)}`,
+        title: `Look up ${label(target)}`,
         description: `${description} · ${scope ? plainLabel(scope.label) : 'Selected node connection'}`,
       }
       if (scope) {

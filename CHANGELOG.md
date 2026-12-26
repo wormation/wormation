@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.67.0] - 2026-12-26
+
+### Added
+
+- Plugin fields can offer different lookups by connection, operation and
+  identifier format. Review each route separately. Store scope and bracketed
+  paging keys are supported after updating the server and all workers.
+
 ## [0.66.0] - 2026-12-25
 
 ### Added
@@ -1532,7 +1540,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.66.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.67.0...main
+[0.67.0]: https://github.com/wormation/wormation/compare/v0.66.0...v0.67.0
 [0.66.0]: https://github.com/wormation/wormation/compare/v0.65.0...v0.66.0
 [0.65.0]: https://github.com/wormation/wormation/compare/v0.64.1...v0.65.0
 [0.64.1]: https://github.com/wormation/wormation/compare/v0.64.0...v0.64.1

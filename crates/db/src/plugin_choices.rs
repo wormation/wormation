@@ -62,7 +62,8 @@ pub async fn begin(pool: &PgPool, caller: Caller, selection: Selection<'_>) -> R
           $3,$4,$5,v.installation,v.digest,$6,op,$9,$10,coalesce(prev.choice_page+1,1),v.revision,prev.choice_next_cursor
          FROM plugin_access v
          JOIN credentials c ON c.tenant_id=v.tenant_id AND c.id=$7
-         CROSS JOIN LATERAL jsonb_array_elements_text(v.operation_requests->$6::text) op
+          CROSS JOIN LATERAL jsonb_array_elements_text(v.operation_requests->$6::text) op
+          CROSS JOIN LATERAL (SELECT v.lookups->$6::text->'routes'->split_part(op,':',2) AS route) r
          LEFT JOIN credential_jobs prev ON prev.tenant_id=$2 AND prev.choice_next=$11
            AND prev.status='succeeded' AND prev.expires_at>now() AND prev.choice_page<1000
            AND prev.choice_user=$3 AND prev.choice_token IS NOT DISTINCT FROM $4
@@ -71,7 +72,15 @@ pub async fn begin(pool: &PgPool, caller: Caller, selection: Selection<'_>) -> R
            AND prev.choice_revision IS NOT DISTINCT FROM v.revision
            AND prev.credential_version=c.updated_at AND prev.choice_parents=$9 AND prev.choice_search=$10
          WHERE v.tenant_id=$2 AND $6=ANY(v.kinds) AND (starts_with($6,'tenantpkg.') OR v.dev)
-           AND (op='choices:' || $8 OR (starts_with(op,'lookup:') AND split_part(op,':',3)=$8
+            AND ((starts_with(op,'choices:') AND
+              coalesce(route->>'target',split_part(op,':',2))=$8 AND
+              (NOT (route ? 'target') OR (
+                EXISTS (SELECT FROM active_plugin_credentials a
+                  WHERE a.tenant_id=v.tenant_id AND a.id=c.id AND a.installation=v.installation
+                  AND v.credential_recipes->a.recipe->'definition'->>'id'=route->>'connection')
+                AND NOT EXISTS (SELECT FROM jsonb_each(route->'when') s
+                  WHERE (s.value ? ($9::jsonb->>s.key)) IS NOT TRUE))))
+            OR (starts_with(op,'lookup:') AND split_part(op,':',3)=$8
            AND (($9='{}' AND split_part(op,':',4)='') OR
                 ($9<>'{}' AND $9::jsonb ? split_part(op,':',4) AND
                  $9::jsonb - split_part(op,':',4)='{}'))))
@@ -92,12 +101,31 @@ pub async fn begin(pool: &PgPool, caller: Caller, selection: Selection<'_>) -> R
         return Ok(Admission::Denied);
     }
     // Keep the insert invisible to workers until the fleet check passes.
-    if sqlx::query_scalar::<_, bool>(
-        "SELECT starts_with(choice_operation,'choices:') FROM credential_jobs WHERE tenant_id=$1 AND id=$2"
-    ).bind(caller.tenant).bind(id).fetch_one(&mut *tx).await?
-        && !crate::workers::supports(&mut *tx, crate::workers::PLUGIN_CHOICES).await?
+    if let Some(route) = sqlx::query_scalar::<_, Option<Value>>(
+        "SELECT declaration FROM authorized_plugin_choices WHERE tenant_id=$1 AND id=$2
+         AND starts_with(choice_operation,'choices:')",
+    )
+    .bind(caller.tenant)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .flatten()
     {
-        return Ok(Admission::Upgrade);
+        let nested = |v: &Value| v.as_str().is_some_and(|s| s.contains('['));
+        let scoped = route.get("target").is_some()
+            || nested(&route["search"])
+            || ["param", "size", "cursor"]
+                .iter()
+                .any(|k| nested(&route["page"][k]))
+            || route["query"]
+                .as_object()
+                .is_some_and(|q| q.keys().any(|k| k.contains('[')));
+        if !crate::workers::supports(&mut *tx, crate::workers::PLUGIN_CHOICES).await?
+            || (scoped
+                && !crate::workers::supports(&mut *tx, crate::workers::SCOPED_CHOICES).await?)
+        {
+            return Ok(Admission::Upgrade);
+        }
     }
     tx.commit().await?;
     Ok(Admission::Queued(id))

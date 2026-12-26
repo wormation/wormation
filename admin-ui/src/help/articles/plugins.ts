@@ -35,6 +35,7 @@ export default {
       'After installation or under Installed → Manage capabilities, check the version and the types of access requested. Review hosts, credential types and saved accounts separately.',
       'Choose Accept all node permissions to select all available operations, including any file transfers, callbacks and protected operations. Accept all lookups selects only optional field searches. Leave lookups off to enter values manually.',
       'Check the request and what editors can see. Select a shared lookup once or expand its node count to choose individual nodes. Undo restores the selection before the last bulk action until you make another edit.',
+      'A field can have separate requests for each connection type, operation or ID format. Check each GET and its store scope before granting it. Choose the connection and operation first, then use Look up. Changing the scope closes the list. Choose again after a change. For expressions or unavailable requests, enter the value directly.',
       'Choose Enable or Save capabilities to apply the selection. Not now leaves a newly installed version disabled. Existing versions keep their permissions.',
     ] },
     { title: 'Upgrade a plugin across flows', steps: [

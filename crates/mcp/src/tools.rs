@@ -5144,7 +5144,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Ask before fetching private field choices with the selected connection and approved GET. Supply the literal lookupParents from node discovery. Returns label, detail, value, skipped count and opaque continuation. Narrow the search when truncated. Manual entry remains available.",
+        description = "Ask before fetching private field choices with the selected connection and approved GET. Supply literal lookupParents or the matching lookupVariants parents (including when selectors) from node discovery. Use the target field, never a route ID. Returns label, detail, value, skipped count and opaque continuation. Narrow the search when truncated. Manual entry remains available.",
         annotations(read_only_hint = true, open_world_hint = true)
     )]
     async fn lookup_plugin_choices(

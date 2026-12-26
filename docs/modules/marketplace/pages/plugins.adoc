@@ -272,7 +272,18 @@ lookups. Manual entry and expressions remain available.
   optional. Omit empty optional inputs. Remove expressions from parents
   before looking up a value. Use at most eight distinct query names,
   including search and paging. The form allows 16 lookups including profiles,
-  one per string field, and 32 KiB total. Paths and JSON Pointers allow 256 bytes each.
+  and 32 KiB total. Paths and JSON Pointers allow 256 bytes each.
+* From 0.67, parameter names can include up to eight nonempty bracketed parts
+  within 64 ASCII bytes, such as `searchCriteria[currentPage]`. Use literal
+  names. The worker encodes them once. Do not mix scalar and nested keys.
+* For a scoped GET, use a unique lookup key and `choices:<key>` grant per
+  alternative. Add `target` (string field), `connection` (bound credential
+  type ID) and `when` (for example `{"operation":["product.get"]}`).
+  Alternatives for one connection must be disjoint. A preceding string
+  `scope` can name a whole segment such as `\{store}`. Set `inherit` to
+  a public connection field for blank values. A slash omits the segment.
+  Without the segment and `inherit`, the scope must be blank. MCP callers
+  supply the matching `lookupVariants` parents and request the target field.
 * `items` points to the list (`""` for a root array). For nested lists add
   `within: {"match":"/id","field":"collection","items":"/entries"}` to select
   one row and read its entries. Use one or two label pointers in priority

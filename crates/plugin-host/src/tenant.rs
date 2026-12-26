@@ -234,6 +234,43 @@ impl Manifest {
             "manifest kinds do not match the component exports"
         );
         for d in descriptors {
+            for route in d.config_schema["lookups"]
+                .as_object()
+                .into_iter()
+                .flat_map(|r| r.values())
+            {
+                let Some(id) = route["connection"].as_str() else {
+                    continue;
+                };
+                use wormation_credentials::plugin::Auth;
+                let definition = self
+                    .credential_types
+                    .iter()
+                    .find(|t| t.id == id)
+                    .context("lookup connection type is missing")?;
+                ensure!(
+                    matches!(
+                        definition.auth,
+                        Auth::Bearer { .. }
+                            | Auth::Header { .. }
+                            | Auth::Basic { .. }
+                            | Auth::OAuth2ClientCredentials { .. }
+                    ) && self
+                        .credential_bindings
+                        .iter()
+                        .any(|b| b.local_id == id && b.kinds.iter().any(|k| k == &*d.kind)),
+                    "lookup connection must be bound to this kind"
+                );
+                if let Some(name) = route["inherit"].as_str() {
+                    ensure!(
+                        definition
+                            .fields
+                            .iter()
+                            .any(|f| f.name == name && !f.secret),
+                        "lookup scope requires a public connection field"
+                    );
+                }
+            }
             if d.config_schema.get("protectedHttp").is_some() {
                 ensure!(
                     self.http_credential && self.credential_bindings.is_empty(),

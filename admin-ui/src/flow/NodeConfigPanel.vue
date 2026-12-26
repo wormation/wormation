@@ -113,6 +113,31 @@ defineExpose({ validateForTest })
 const scheduleZone = computed(() => props.nodeType?.type === 'trigger.cron' ? all.value.find(f => f.widget === 'timezone') : undefined)
 const graphql = computed(() => props.nodeType?.type === 'integration.graphql' && !props.readonly && parameterExpression(props.config, 'body') === undefined)
 const credentialRevision = ref(0)
+// Keep provenance local to the inspector. Only the chosen string enters a draft.
+const picked = new Set<string>()
+watch(() => props.nodeId, () => picked.clear())
+function updatePlugin(next: Config, edited: string, fromPicker = false) {
+  for (const field of all.value) {
+    if (!field.lookupVariants) continue
+    if (edited === field.name) {
+      if (fromPicker) picked.add(field.name)
+      else picked.delete(field.name)
+      continue
+    }
+    if (!picked.has(field.name)) continue
+    if (edited === 'credential' || field.lookupVariants.some(v => v.parents.some(p =>
+      p.name === edited || next[p.name] !== props.config[p.name]))) {
+      picked.delete(field.name)
+      if (parameterExpression(next, field.name) === undefined) delete next[field.name]
+    }
+  }
+  emit('update:config', next)
+}
+
+function editedCredential() {
+  credentialRevision.value++
+  if (picked.size) updatePlugin({ ...props.config }, 'credential')
+}
 const isMerge = computed(() => props.nodeType?.type === 'core.merge')
 const visibilityConfig = computed(() => isMerge.value
   ? { ...props.config, combineInputCount: inputPorts(props.nodeType, props.config).length }
@@ -175,7 +200,11 @@ function set(name: string, v: unknown) {
     for (const field of all.value) {
       if (field.dependsOn && next[field.name] === null) touched.value.add(field.name)
     }
-    emit('update:config', next)
+    updatePlugin(next, name)
+    return
+  }
+  if (plugin.value && v !== value(name)) {
+    updatePlugin({ ...props.config, [name]: v }, name)
     return
   }
   if (loopV2.value && name === 'mode' && v !== value(name)) {
@@ -279,7 +308,9 @@ function isSubflowInputSchema(field: Field) {
 }
 
 function setBinding(name: string, expression?: string) {
-  emit('update:config', setParameterExpression(props.config, name, expression))
+  const next = setParameterExpression(props.config, name, expression)
+  if (plugin.value) updatePlugin(next, name)
+  else emit('update:config', next)
 }
 
 function setMappedPath(name: string, path: string) {
@@ -601,7 +632,7 @@ function applyExpanded() {
             :base-url="stringValue('baseUrl')"
             @picked="setCredential(field.name, $event)"
             @resolved="resolveDatabase(field.name, $event)"
-            @edited="credentialRevision++"
+            @edited="editedCredential"
           />
           <SubflowField
             v-else-if="field.type === 'subflow'"
@@ -913,7 +944,7 @@ function applyExpanded() {
             :config="config"
             :visible-fields="visible"
             :revision="credentialRevision"
-            @pick="set(field.name, $event)"
+            @pick="updatePlugin({ ...config, [field.name]: $event }, field.name, true)"
           />
           <p
             v-if="nodeType?.type === 'core.executeFlow' && field.name === 'mode' && config.mode === 'perItem'"

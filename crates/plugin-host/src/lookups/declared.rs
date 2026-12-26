@@ -10,9 +10,10 @@ pub(crate) fn describe(schema: &mut Value) {
         return;
     };
     let mut metadata = json!({});
+    let mut variants = json!({});
     for (name, d) in routes {
         let Some(parents) = parents(d) else { continue };
-        metadata[name] = Value::Array(
+        let info = Value::Array(
             parents
                 .iter()
                 .map(|(key, optional)| {
@@ -25,8 +26,22 @@ pub(crate) fn describe(schema: &mut Value) {
                 })
                 .collect(),
         );
+        if let Some(target) = d["target"].as_str() {
+            let entry = json!({"when":d["when"],"parents":info,"connection":d["connection"]});
+            if let Some(list) = variants[target].as_array_mut() {
+                list.push(entry);
+            } else {
+                variants[target] = json!([entry]);
+            }
+        } else {
+            metadata[name] = info;
+        }
     }
     for field in schema["fields"].as_array_mut().into_iter().flatten() {
+        if let Some(info) = field["name"].as_str().and_then(|name| variants.get(name)) {
+            field["lookup"] = json!("declared");
+            field["lookupVariants"] = info.clone();
+        }
         if let Some(info) = field["name"].as_str().and_then(|name| metadata.get(name)) {
             field["lookup"] = json!("declared");
             field["lookupParents"] = info.clone();
@@ -43,6 +58,17 @@ pub(super) fn literal(s: &str) -> bool {
 
 pub(super) fn validate_parents(d: &Value, values: &Value) -> Option<()> {
     let expected = parents(d)?;
+    for (name, allowed) in d["when"].as_object().into_iter().flatten() {
+        if !allowed.as_array()?.contains(&values[name]) {
+            return None;
+        }
+    }
+    if let Some(scope) = d["scope"].as_str()
+        && d.get("inherit").is_none()
+        && values[scope].as_str().is_some_and(|v| !v.trim().is_empty())
+    {
+        return None;
+    }
     for (k, v) in values.as_object()? {
         if !expected.contains_key(k) || !literal(v.as_str()?) {
             return None;
@@ -62,6 +88,13 @@ pub(super) async fn connection(
     hosts: &mut Vec<String>,
 ) -> Result<Option<Resolved>, &'static str> {
     let Some(id) = &task.recipe else {
+        if task
+            .declaration
+            .as_ref()
+            .is_some_and(|d| d.get("connection").is_some())
+        {
+            return Err(DENIED);
+        }
         if task.declaration.is_some()
             && !matches!(
                 source.kind.as_str(),
@@ -87,6 +120,21 @@ pub(super) async fn connection(
         .http(source, grant.destinations())
         .map_err(|_| DENIED)?;
     let base = definition.service_path(source).map_err(|_| DENIED)?;
+    if let Some(d) = &task.declaration
+        && let Some(connection) = d["connection"].as_str()
+    {
+        if definition.id != connection {
+            return Err(DENIED);
+        }
+        if let Some(k) = d["inherit"].as_str() {
+            if !definition.fields.iter().any(|f| f.name == k && !f.secret) {
+                return Err(DENIED);
+            }
+            if let Some(value) = source.public.get(k) {
+                http.public.insert("lookupScope".into(), value.clone());
+            }
+        }
+    }
     if !base.is_empty() {
         http.public.insert(SERVICE_PATH_FIELD.into(), base.into());
     }
@@ -112,6 +160,29 @@ pub(super) fn url(d: &Value, task: &Work, auth: &Resolved) -> Option<Url> {
         path.pop_if_empty();
         for segment in d["path"].as_str()?.strip_prefix('/')?.split('/') {
             if let Some(key) = segment.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+                if d["scope"] == key {
+                    let requested = task.parents[key].as_str().unwrap_or_default().trim();
+                    if requested == "/" {
+                        continue;
+                    }
+                    let value = if requested.is_empty() {
+                        auth.public.get("lookupScope").map_or("", |v| v.trim())
+                    } else {
+                        requested
+                    };
+                    if value.is_empty() {
+                        continue;
+                    }
+                    if value.len() > 512
+                        || !value
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    {
+                        return None;
+                    }
+                    path.push(value);
+                    continue;
+                }
                 let value = task.parents[key].as_str()?;
                 if !literal(value)
                     || value.contains(['\\', ';', '%'])
@@ -306,6 +377,62 @@ mod tests {
         let mut schema = form(valid);
         schema["lookups"]["id"]["path"] = json!("/a/{scope}/{group}/{b}/{c}");
         assert!(parents(&schema["lookups"]["id"]).is_none());
+    }
+
+    #[test]
+    fn scoped_routes_bind_selection_and_page_to_the_service_path() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../../fixtures/declared-lookups.json")).unwrap();
+        let paas = &cases["valid"][1];
+        let saas = &cases["valid"][2];
+        let mut schema = json!({"fields":cases["fields"],"lookups":{"shop":paas,"instance":saas}});
+        let mut grants = ["http".to_owned()].into();
+        requirements(&schema, &mut grants).unwrap();
+        assert!(grants.contains("choices:shop") && grants.contains("choices:instance"));
+        let mut conflict = schema.clone();
+        conflict["lookups"]["other"] = paas.clone();
+        assert!(requirements(&conflict, &mut grants).is_err());
+        describe(&mut schema);
+        assert_eq!(
+            schema["fields"][2]["lookupVariants"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let auth = Resolved {
+            kind: "httpBearer".into(),
+            secrets: Default::default(),
+            public: [
+                ("origin".into(), "https://service.example".into()),
+                (SERVICE_PATH_FIELD.into(), "/base".into()),
+                ("lookupScope".into(), "default".into()),
+            ]
+            .into(),
+        };
+        let mut job = task();
+        job.page = 2;
+        job.parents = json!({"group":"all"});
+        assert!(validate_parents(paas, &job.parents).is_some());
+        assert_eq!(
+            url(paas, &job, &auth).unwrap().as_str(),
+            "https://service.example/base/rest/default/V1/products?searchCriteria%5BcurrentPage%5D=2&searchCriteria%5BpageSize%5D=25"
+        );
+        assert_eq!(url(saas, &job, &auth).unwrap().path(), "/base/V1/products");
+        for (code, expected) in [
+            ("/", "/base/rest/V1/products"),
+            ("all", "/base/rest/all/V1/products"),
+            ("de", "/base/rest/de/V1/products"),
+        ] {
+            job.parents["scope"] = json!(code);
+            assert!(validate_parents(saas, &job.parents).is_none());
+            assert_eq!(url(paas, &job, &auth).unwrap().path(), expected);
+        }
+        for bad in ["../path", "%2f", "store/view", "{sku}", "a?b"] {
+            job.parents["scope"] = json!(bad);
+            assert!(url(paas, &job, &auth).is_none());
+        }
+        assert!(validate_parents(paas, &json!({"group":"other"})).is_none());
     }
 
     #[test]

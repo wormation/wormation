@@ -25,7 +25,14 @@ const search = ref('')
 const credential = computed(() => typeof props.config.credential === 'string' ? props.config.credential : '')
 const parents = computed(() => {
   const legacy = props.field.lookupParent
-  const declarations = props.field.lookup === 'declared' ? props.field.lookupParents ?? []
+  const variants = props.field.lookupVariants
+  const variant = variants?.find(v => Object.entries(v.when).every(([name, choices]) => {
+    const field = props.visibleFields.find(f => f.name === name)
+    const value = props.config[name] ?? field?.default
+    return field && typeof value === 'string' && choices.includes(value)
+  }))
+  if (variants && !variant) return { values: {}, reason: 'Enter a value manually for this operation.' }
+  const declarations = props.field.lookup === 'declared' ? variant?.parents ?? props.field.lookupParents ?? []
     : legacy ? [{ name: legacy, label: legacy, optional: false }] : []
   const values: Record<string, string> = {}
   for (const { name, label, optional } of declarations) {

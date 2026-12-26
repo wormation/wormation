@@ -67,6 +67,7 @@ export type Field = {
   lookup?: string
   lookupParent?: string
   lookupParents?: { name: string; label: string; optional: boolean }[]
+  lookupVariants?: { connection: string; when: Record<string, string[]>; parents: { name: string; label: string; optional: boolean }[] }[]
   dependsOn?: string
   confirmationFor?: string
   operators?: WorkflowOperator[]

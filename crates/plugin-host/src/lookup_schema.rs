@@ -28,12 +28,44 @@ fn pointer(v: &Value) -> bool {
     })
 }
 
+fn parameter(name: &str, seen: &BTreeSet<String>) -> bool {
+    let mut parts = name.split('[');
+    let atom = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+    };
+    name.len() <= 64
+        && atom(parts.next().unwrap())
+        && parts
+            .enumerate()
+            .all(|(i, part)| i < 8 && part.strip_suffix(']').is_some_and(atom))
+        && !seen.iter().any(|other| {
+            other == name
+                || other.strip_prefix(name).is_some_and(|s| s.starts_with('['))
+                || name.strip_prefix(other).is_some_and(|s| s.starts_with('['))
+        })
+}
+
 /// Return each parent and whether it may be omitted. A required use wins.
 pub(crate) fn parents(d: &Value) -> Option<BTreeMap<String, bool>> {
     if !only(
         d,
         &[
-            "path", "query", "search", "page", "items", "within", "label", "value", "detail",
+            "path",
+            "query",
+            "search",
+            "page",
+            "items",
+            "within",
+            "label",
+            "value",
+            "detail",
+            "target",
+            "connection",
+            "when",
+            "scope",
+            "inherit",
         ],
     ) || !pointer(&d["items"])
         || !pointer(&d["value"])
@@ -61,14 +93,50 @@ pub(crate) fn parents(d: &Value) -> Option<BTreeMap<String, bool>> {
             return None;
         }
     }
+    if d.get("target").is_some() {
+        if !key(d["target"].as_str()?) || !key(d["connection"].as_str()?) {
+            return None;
+        }
+        let selectors = d["when"].as_object()?;
+        if selectors.is_empty() {
+            return None;
+        }
+        for (k, options) in selectors {
+            let values = options.as_array()?;
+            if values.is_empty()
+                || !values.iter().all(|v| {
+                    v.as_str()
+                        .is_some_and(|s| !s.trim().is_empty() && literal(s))
+                })
+            {
+                return None;
+            }
+            result.insert(k.clone(), false);
+        }
+        if let Some(scope) = d.get("scope") {
+            let k = scope.as_str()?;
+            let count = path.split('/').filter(|s| *s == format!("{{{k}}}")).count();
+            if selectors.contains_key(k)
+                || count > 1
+                || (count == 1) != d.get("inherit").is_some()
+                || d.get("inherit")
+                    .is_some_and(|v| !v.as_str().is_some_and(key))
+            {
+                return None;
+            }
+            result.insert(k.to_owned(), true);
+        } else if d.get("inherit").is_some() {
+            return None;
+        }
+    } else if ["connection", "when", "scope", "inherit"]
+        .iter()
+        .any(|k| d.get(k).is_some())
+    {
+        return None;
+    }
     let mut params = BTreeSet::new();
     let mut add = |name: &str| {
-        (1..=64).contains(&name.len())
-            && name
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
-            && params.insert(name.to_owned())
-            && params.len() <= 8
+        parameter(name, &params) && params.insert(name.to_owned()) && params.len() <= 8
     };
     if let Some(query) = d.get("query") {
         for (name, spec) in query.as_object()? {
@@ -146,9 +214,11 @@ pub(crate) fn validate(schema: &Value) -> Result<(), String> {
         let first = matches.next()?;
         matches.next().is_none().then_some(first)
     };
+    let mut prior = Vec::<(&str, &Value)>::new();
     for (name, d) in declared {
         let invalid = || format!("lookups.{name}: invalid declaration, target or parent");
-        let (i, field) = index(name).ok_or_else(invalid)?;
+        let target = d["target"].as_str().unwrap_or(name);
+        let (i, field) = index(target).ok_or_else(invalid)?;
         if !key(name)
             || field["type"] != "string"
             || field.get("lookup").is_some()
@@ -161,7 +231,39 @@ pub(crate) fn validate(schema: &Value) -> Result<(), String> {
             if j >= i || !matches!(f["type"].as_str(), Some("string" | "select")) {
                 return Err(invalid());
             }
+            if let Some(options) = d["when"][parent].as_array()
+                && (f["type"] != "select"
+                    || !options.iter().all(|v| {
+                        f["options"]
+                            .as_array()
+                            .is_some_and(|a| a.iter().any(|o| o["value"] == *v))
+                    }))
+            {
+                return Err(invalid());
+            }
+            if d["scope"] == *parent && f["type"] != "string" {
+                return Err(invalid());
+            }
         }
+        for &(t, old) in &prior {
+            if t != target {
+                continue;
+            }
+            let disjoint = d["when"].as_object().is_some_and(|when| {
+                when.iter().any(|(k, values)| {
+                    old["when"][k]
+                        .as_array()
+                        .is_some_and(|a| values.as_array().unwrap().iter().all(|v| !a.contains(v)))
+                })
+            });
+            if old.get("target").is_none()
+                || d.get("target").is_none()
+                || (d["connection"] == old["connection"] && !disjoint)
+            {
+                return Err(invalid());
+            }
+        }
+        prior.push((target, d));
     }
     Ok(())
 }
