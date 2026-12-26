@@ -201,7 +201,7 @@ function pick({ label, value }: PluginChoice) {
               class="text-muted-foreground"
             > · {{ choice.detail }}</span>
             <span
-              v-if="choice.label !== choice.value"
+              v-if="choice.label !== choice.value && choice.detail !== choice.value"
               class="text-muted-foreground"
             > · {{ choice.value }}</span>
           </button>

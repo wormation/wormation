@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Fixed
+
+- Closing and reopening node details on the same canvas now preserves which
+  IDs came from scoped pickers. Changing the store or connection clears
+  those selections. The picker shows each SKU only once.
+
 ## [0.67.0] - 2026-12-26
 
 ### Added

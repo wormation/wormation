@@ -290,6 +290,10 @@ lookups. Manual entry and expressions remain available.
   order. The optional detail and the ID help distinguish identical titles.
   Only the ID is saved, as a string of up to 512 bytes. Whole numbers are
   converted to strings. Missing or unsafe rows count toward `skipped`.
+  While editing the same canvas, changing a parent or connection clears
+  scoped selections and preserves manual entries. After loading a saved
+  draft, recheck IDs when switching stores, operations or connections.
+  The saved strings do not record how they were entered.
 * Without `search`, filtering uses labels and details on the current page.
   Omit `page` for up to 100 matches; narrow the search if `truncated` is true.
   Page numbers start at one; `size` is optional and requests 25 rows.
