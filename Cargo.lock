@@ -9623,7 +9623,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-ai"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -9641,7 +9641,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-api-proto"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "prost",
  "protox",
@@ -9652,7 +9652,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-app"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -9690,7 +9690,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-assistant"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -9708,7 +9708,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-auth"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "anyhow",
  "argon2",
@@ -9731,7 +9731,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-bench"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -9748,7 +9748,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-cli"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "axum",
  "bytes",
@@ -9774,7 +9774,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-code-plugin"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "boa_engine",
  "chrono",
@@ -9785,7 +9785,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-credentials"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "async-trait",
  "aws-config",
@@ -9808,7 +9808,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-dashboards"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -9822,7 +9822,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-db"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -9851,7 +9851,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-engine"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "regex",
  "schemars 1.2.3",
@@ -9864,7 +9864,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-expr"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -9883,7 +9883,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-hello-plugin"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "serde_json",
  "wormation-plugin-sdk",
@@ -9891,7 +9891,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-integrations"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "async-imap",
  "async-stream",
@@ -9958,7 +9958,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-mcp"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -9990,7 +9990,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-nodes"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -10042,7 +10042,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-observability"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -10061,7 +10061,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-plugin-host"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -10115,7 +10115,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-queue"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10141,7 +10141,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-recovery"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "chrono",
  "futures-util",
@@ -10161,7 +10161,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-server"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -10215,7 +10215,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-triggers"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -10232,7 +10232,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-worker"
-version = "0.67.0"
+version = "0.67.1"
 dependencies = [
  "anyhow",
  "async-trait",
