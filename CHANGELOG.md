@@ -6,13 +6,16 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.72.0] - 2026-12-27
+
 ### Changed
 
 - **New credential** now lists service connections from approved plugins and
   credential providers. Removed all 13 built-in service presets and the old
   Telegram Bot and outbound Webhook URL types from creation. Existing accounts
   keep their IDs and settings. Select a compatible account explicitly when
-  moving a flow to a plugin.
+  moving a flow to a plugin. API clients must omit `preset_id` when creating
+  or testing credentials. [Upgrade instructions](https://github.com/wormation/wormation/blob/v0.72.0/docker/migrations/v0.72.0.md).
 
 ## [0.71.0] - 2026-12-27
 
@@ -1626,7 +1629,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.71.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.72.0...main
+[0.72.0]: https://github.com/wormation/wormation/compare/v0.71.0...v0.72.0
 [0.71.0]: https://github.com/wormation/wormation/compare/v0.70.0...v0.71.0
 [0.70.0]: https://github.com/wormation/wormation/compare/v0.69.0...v0.70.0
 [0.69.0]: https://github.com/wormation/wormation/compare/v0.68.0...v0.69.0
