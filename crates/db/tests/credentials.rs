@@ -674,3 +674,78 @@ async fn check_host_key_approval(pool: PgPool, kind: &str) {
     assert_eq!(retry.id, expected_job);
     assert!(credential_jobs::claim(&pool).await.unwrap().is_none());
 }
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn renewed_tokens_keep_running_lookups_valid(pool: PgPool) {
+    let tenant = DEFAULT_TENANT_ID;
+    let user = users::create(&pool, tenant, "renewal@example.invalid", "Test", "unused")
+        .await
+        .unwrap();
+    let address = Address {
+        tenant,
+        credential: Uuid::new_v4(),
+    };
+    let created = credentials::create(
+        &pool,
+        credentials::Create {
+            address,
+            owner: user.id,
+            name: "Shop",
+            kind: "oauth2ClientCredentials",
+            key_id: "fixture",
+            sealed_fields: &Default::default(),
+            public_meta: &BTreeMap::new(),
+            inbound_verifier: None,
+        },
+    )
+    .await
+    .unwrap();
+    let (lookup, test) = (Uuid::new_v4(), Uuid::new_v4());
+    for (id, kind) in [(lookup, "plugin_choices"), (test, "test")] {
+        sqlx::query(
+            "INSERT INTO credential_jobs(id,tenant_id,credential_id,kind,status,credential_version,expires_at)
+             VALUES ($1,$2,$3,$4,'running',$5,now()+interval '1 minute')",
+        )
+        .bind(id)
+        .bind(tenant)
+        .bind(address.credential)
+        .bind(kind)
+        .bind(created.updated_at)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let store = |version| {
+        let pool = pool.clone();
+        async move {
+            credentials::store_tokens(&pool, address, version, "fixture", &Default::default())
+                .await
+                .unwrap()
+        }
+    };
+    let version = |id| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(
+                "SELECT credential_version FROM credential_jobs WHERE id=$1",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    assert!(store(created.updated_at).await);
+    let renewed = credentials::get(&pool, address)
+        .await
+        .unwrap()
+        .unwrap()
+        .updated_at;
+    assert_ne!(renewed, created.updated_at);
+    assert_eq!(version(lookup).await, renewed);
+    assert_eq!(version(test).await, created.updated_at);
+    // A stale worker stores nothing and moves nothing.
+    assert!(!store(created.updated_at).await);
+    assert_eq!(version(lookup).await, renewed);
+}

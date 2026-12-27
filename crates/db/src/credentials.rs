@@ -557,6 +557,8 @@ pub async fn inbound(pool: &PgPool, address: Address) -> Result<Option<Inbound>>
     .await?)
 }
 
+/// Saves renewed tokens. The connection itself stays the same, so its running
+/// lookups and their pages move to the new version instead of being refused.
 pub async fn store_tokens<'e>(
     pool: impl sqlx::PgExecutor<'e>,
     address: Address,
@@ -564,20 +566,28 @@ pub async fn store_tokens<'e>(
     key_id: &str,
     fields: &SealedFields,
 ) -> Result<bool> {
-    let done = sqlx::query(
-        "UPDATE credentials SET key_id = $4, sealed_fields = sealed_fields || $5,
-                                updated_at = clock_timestamp()
-         WHERE tenant_id = $1 AND id = $2 AND updated_at = $3
-           AND NOT protected_only AND (key_id = $4 OR sealed_fields = '{}'::jsonb)",
+    let stored: i64 = sqlx::query_scalar(
+        "WITH stored AS (
+             UPDATE credentials SET key_id = $4, sealed_fields = sealed_fields || $5,
+                                    updated_at = clock_timestamp()
+             WHERE tenant_id = $1 AND id = $2 AND updated_at = $3
+               AND NOT protected_only AND (key_id = $4 OR sealed_fields = '{}'::jsonb)
+             RETURNING updated_at
+         ), choices AS (
+             UPDATE credential_jobs j SET credential_version = stored.updated_at FROM stored
+             WHERE j.tenant_id = $1 AND j.credential_id = $2 AND j.credential_version = $3
+               AND j.kind = 'plugin_choices'
+         )
+         SELECT count(*) FROM stored",
     )
     .bind(address.tenant)
     .bind(address.credential)
     .bind(version)
     .bind(key_id)
     .bind(Json(fields))
-    .execute(pool)
+    .fetch_one(pool)
     .await?;
-    Ok(done.rows_affected() != 0)
+    Ok(stored != 0)
 }
 
 pub enum Delete {

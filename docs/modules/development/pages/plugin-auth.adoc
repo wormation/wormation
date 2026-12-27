@@ -228,6 +228,10 @@ This requires a Wormation version newer than v0.69.0 on the packer, server and
 every worker. Older versions reject the package. The host refuses to approve the
 type while an older worker is online.
 
+Remove these packages before rolling Wormation back. An older version cannot
+load any plugin of a tenant while one of them is installed. If this happens,
+upgrade again. The stored packages and connections stay intact.
+
 === Secret paths, webhooks and approval notifications
 
 These protocol 0.3 strategies require a fixed HTTPS origin, a required

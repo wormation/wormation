@@ -21,7 +21,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Plugins can sign in to self-hosted services that issue their own OAuth tokens.
   Users enter the Service URL, client ID and secret once. Wormation requests and
   renews the token below that address. Upgrade the server and all workers before
-  approving such a credential type. Remove these packages before rolling back.
+  approving such a credential type. Remove these packages before rolling
+  back, or the older version cannot load the tenant's plugins.
+
+### Fixed
+
+- Service lookups no longer fail when the connection's OAuth token is renewed
+  while the lookup runs or between two pages of results.
 
 ## [0.69.0] - 2026-12-26
 

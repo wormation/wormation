@@ -25,7 +25,7 @@ pub enum Error {
     Rejected(u16),
     /// Token requests below a connection's Service URL (plan 456).
     #[error(
-        "the service rejected the sign-in ({0}); check the client ID and secret in the connection"
+        "the service rejected the sign-in ({0}); check the client ID, the secret and the Service URL in the connection"
     )]
     Client(u16),
     #[error(
@@ -233,5 +233,50 @@ mod tests {
         .unwrap();
         assert_eq!(tokens.get("accessToken"), Some("tok-basic"));
         handle.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn unusable_token_answers_are_refused_without_their_content() {
+        let large = format!(
+            r#"{{"access_token":"leaked","token_type":"Bearer","pad":"{}"}}"#,
+            "x".repeat(70 * 1024)
+        );
+        for body in [
+            r#"{"access_token":"leaked","token_type":"mac"}"#.to_owned(),
+            r#"{"access_token":"","token_type":"Bearer"}"#.to_owned(),
+            "<html>leaked</html>".to_owned(),
+            large,
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let handle = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 4096];
+                let _ = socket.read(&mut buf).await.unwrap();
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+                socket.write_all(head.as_bytes()).await.unwrap();
+                // The client may stop reading early.
+                let _ = socket.write_all(body.as_bytes()).await;
+            });
+            let credential = Resolved {
+                kind: CLIENT_CREDENTIALS.into(),
+                public: BTreeMap::from([
+                    ("tokenUrl".into(), format!("http://{addr}/oauth/token")),
+                    ("clientId".into(), "cid".into()),
+                ]),
+                secrets: SecretFields::from_strings(BTreeMap::from([(
+                    "clientSecret".into(),
+                    "secret".into(),
+                )])),
+            };
+            let error = match exchange(&Client::new(), &credential, Grant::ClientCredentials).await
+            {
+                Ok(_) => panic!("accepted an unusable answer"),
+                Err(error) => error,
+            };
+            assert!(matches!(error, Error::Response));
+            assert!(!error.to_string().contains("leaked"));
+            handle.await.unwrap();
+        }
     }
 }
