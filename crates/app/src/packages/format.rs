@@ -11,7 +11,7 @@ use wormation_triggers::{
     subflow::{self, InputSchema},
 };
 
-use crate::{Error, Result, bundles, environments, flows};
+use crate::{Error, Result, bundles, environments};
 
 pub const FORMAT: u32 = 1;
 pub type Path = Vec<String>;
@@ -458,7 +458,8 @@ impl Artifact {
                 .iter()
                 .all(|node| registry.resolve(node).is_some())
             {
-                flows::validate(registry, &member.definition)?;
+                bundles::validate_portable_graph(registry, member)
+                    .map_err(|error| Error::Invalid(format!("member {}: {error}", member.name)))?;
             }
             for reference in references(&member.definition)? {
                 name(&reference.release.package)?;
@@ -553,4 +554,82 @@ pub fn compatible(earlier: &Summary, later: &Summary) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Artifact, Registry, Uuid, Value, bundles};
+    use serde_json::json;
+    use wormation_nodes::{
+        BuiltinOptions, CredentialField, Node, NodeContext, NodeDescriptor, NodeError, NodeResult,
+    };
+
+    struct PluginApi(NodeDescriptor);
+
+    #[async_trait::async_trait]
+    impl Node for PluginApi {
+        fn descriptor(&self) -> NodeDescriptor {
+            self.0.clone()
+        }
+
+        fn check_config(&self, config: &Value) -> Result<(), String> {
+            if !config["credential"]
+                .as_str()
+                .is_some_and(|id| id.parse::<Uuid>().is_ok())
+            {
+                return Err("select a valid plugin credential".into());
+            }
+            Ok(())
+        }
+
+        async fn execute(&self, _: NodeContext<'_>) -> Result<NodeResult, NodeError> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn package_review_validates_plugin_credentials_without_changing_the_artifact() {
+        let mut registry = Registry::with_builtins(&BuiltinOptions::default());
+        registry.register(std::sync::Arc::new(PluginApi(NodeDescriptor {
+            kind: "plugin.example.api".into(),
+            credentials: &[CredentialField {
+                field: "credential",
+                types: &[],
+                required: true,
+            }],
+            config_schema: json!({"pluginCredential": {"type": "exampleApi"}}),
+            ..registry.get("core.noop").unwrap().descriptor()
+        })));
+        let mut artifact = Artifact::decode(
+            include_str!(
+                "../../../../examples/node-smoke-tests/fixtures/48-echo.wormation-package.json"
+            ),
+            &registry,
+        )
+        .unwrap();
+        artifact.node_types.remove("core.set");
+        artifact.node_types.insert("plugin.example.api".into());
+        let member = &mut artifact.members[0];
+        member.credentials.push(bundles::Credential {
+            name: "Bookmarks".into(),
+            kind: "exampleApi".into(),
+        });
+        member.definition.nodes[1].kind = "plugin.example.api".into();
+        for prefix in ["wormation", "rustmation"] {
+            artifact.members[0].definition.nodes[1].config =
+                json!({"credential": format!("{prefix}:credential:0")});
+            let text = artifact.canonical().unwrap();
+            let reviewed = Artifact::decode(&text, &registry).unwrap();
+            assert_eq!(reviewed.canonical().unwrap(), text);
+        }
+        for invalid in [json!("wormation:credential:1"), json!(Uuid::new_v4())] {
+            artifact.members[0].definition.nodes[1].config = json!({"credential": invalid});
+            assert!(artifact.validate(&registry).is_err());
+        }
+        artifact.members[0].definition.nodes[1].config = json!({});
+        let error = artifact.validate(&registry).unwrap_err().to_string();
+        assert!(
+            error.contains("Echo message") && error.contains("select a valid plugin credential")
+        );
+    }
 }

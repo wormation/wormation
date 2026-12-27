@@ -131,6 +131,11 @@ parent that has not dispatched its call yet uses the current deployment.
 Unchanged member keys keep their workflow state. A new numbered release
 starts with separate state. The member execution shows its deployment.
 
+*Test this node* on *Call Package Entry* uses the active deployment of the
+selected version, even when you reuse input from an earlier run. To try saved
+edits before updating that deployment, use *Test draft entry* in the package
+draft. Both tests can perform real actions.
+
 For rollout, stop dispatch and drain old workers, migrate the database and
 upgrade all server and worker replicas together before enabling traffic.
 Older workers cannot safely resolve locally updated releases. To undo an

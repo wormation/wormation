@@ -540,6 +540,38 @@ fn mark_missing(
     Ok(())
 }
 
+fn bind_credential(value: &mut String, choices: &[Uuid]) -> Result<()> {
+    if let Some(index) = placeholder::strip_prefix(value) {
+        let choice = index
+            .parse::<usize>()
+            .ok()
+            .and_then(|index| choices.get(index))
+            .ok_or_else(|| Error::Invalid("invalid credential placeholder".into()))?;
+        *value = choice.to_string();
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_portable_graph(registry: &Registry, workflow: &Workflow) -> Result<()> {
+    if workflow.credentials.is_empty() {
+        return flows::validate(registry, &workflow.definition);
+    }
+    // Plugin config checks expect UUIDs before deployment bindings are chosen.
+    // Only the validation copy sees temporary IDs; the artifact keeps its aliases.
+    let choices: Vec<_> = workflow
+        .credentials
+        .iter()
+        .map(|_| Uuid::new_v4())
+        .collect();
+    let mut definition = workflow.definition.clone();
+    for node in &mut definition.nodes {
+        walk_strings(&mut node.config, &mut |value| {
+            bind_credential(value, &choices)
+        })?;
+    }
+    flows::validate(registry, &definition)
+}
+
 pub(crate) fn prepare_import_with(
     input: Vec<Workflow>,
     environment: Option<&str>,
@@ -575,19 +607,7 @@ pub(crate) fn prepare_import_with(
                 &mut workflow.definition,
                 &mut workflow.settings,
                 &ids,
-                |value| {
-                    if let Some(index) = placeholder::strip_prefix(value) {
-                        let choice = index
-                            .parse::<usize>()
-                            .ok()
-                            .and_then(|index| choices.get(index))
-                            .ok_or_else(|| {
-                                Error::Invalid("invalid credential placeholder".into())
-                            })?;
-                        *value = choice.to_string();
-                    }
-                    Ok(())
-                },
+                |value| bind_credential(value, &choices),
             )?;
             workflow.settings.environment = environment
                 .filter(|environment| *environment != environments::DEFAULT)

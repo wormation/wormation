@@ -1,7 +1,7 @@
 use super::{Outcome, execute, node, save_subflow_test};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-use wormation_app::{Error, flows, packages};
+use wormation_app::{Error, flows, packages, runs};
 use wormation_db::{DEFAULT_TENANT_ID as SOURCE, RunStatus, Uuid, queue, versions};
 use wormation_engine::{Edge, FlowDefinition};
 use wormation_nodes::{BuiltinOptions, Registry};
@@ -541,7 +541,9 @@ async fn update_keeps_dispatched_helpers_and_release_pins(pool: PgPool) {
         .unwrap();
     assert!(initial.unchanged && initial.base_matches);
     let old = execute_parent(&pool, SOURCE, &release, json!({"orderId":1}), true).await;
-    assert_eq!(execute(&pool, claim(&pool).await).await, Outcome::Suspended);
+    let parent = claim(&pool).await;
+    let flow = parent.flow_id;
+    assert_eq!(execute(&pool, parent).await, Outcome::Suspended);
     // Lose the entry worker before it dispatches the private helper.
     let lost = claim(&pool).await;
     set_helper(&pool, &registry, helper, "{{ false }}").await;
@@ -623,7 +625,34 @@ async fn update_keeps_dispatched_helpers_and_release_pins(pool: PgPool) {
     assert_eq!(resume_nested(&pool, old).await, Outcome::Succeeded);
     let fresh = execute_parent(&pool, SOURCE, &release, json!({"orderId":2}), true).await;
     assert_eq!(finish_nested(&pool, fresh).await, Outcome::Succeeded);
-    for (id, valid) in [(old, true), (fresh, false)] {
+    // Test this node reuses the old input, but dispatches a new package call.
+    let retest = runs::start(
+        &pool,
+        &registry,
+        SOURCE,
+        runs::Start {
+            flow,
+            draft: Some(&caller(&release)),
+            historical: Some(runs::HistoricalSource {
+                run: old,
+                node: "entry",
+                mode: runs::HistoricalMode::TestNode,
+            }),
+            trace_detail: false,
+            trigger_node: None,
+            target_node: None,
+            stop_before_target: false,
+            pinned_input: false,
+            reuse_run: None,
+            breakpoint_nodes: &[],
+            settings: None,
+            input: &Value::Null,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(finish_nested(&pool, retest).await, Outcome::Succeeded);
+    for (id, valid) in [(old, true), (fresh, false), (retest, false)] {
         let (children, _) = wormation_db::runs::children(&pool, SOURCE, id, "entry", 1, 0)
             .await
             .unwrap();

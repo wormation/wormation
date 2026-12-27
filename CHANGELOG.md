@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Review release** now accepts valid plugin credentials in package flows.
+  Previously, review could reject a saved connection with “select a valid
+  plugin credential” and block deployment updates.
+
 ## [0.72.0] - 2026-12-27
 
 ### Changed
