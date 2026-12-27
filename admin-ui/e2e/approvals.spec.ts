@@ -39,12 +39,68 @@ test('import the approval smoke flow and close an open confirmation when another
   await expect(dialog).toBeHidden({ timeout: 10000 })
   await expect(page.getByText('Rejected', { exact: true })).toBeVisible()
   await expect(page.getByRole('radio')).toHaveCount(0)
+  await expect(page.getByRole('tab', { name: 'Completed' })).toHaveAttribute('aria-selected', 'true')
+  await page.getByRole('tab', { name: 'Pending' }).click()
+  await expect(page.getByText('No pending approvals.')).toBeVisible()
+  await page.goto(`/approvals?run=${runId}`)
+  await expect(page.getByRole('tab', { name: 'Completed' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByText('Rejected', { exact: true })).toBeVisible()
   await expect.poll(async () => (await runs.getRun({ runId }, caller)).state?.run?.status).toBe('succeeded')
   const output = await runs.getNodeData({ runId, nodeId: 'notify', side: DataSide.OUTPUT }, caller)
   expect(JSON.parse(output.itemsJson)).toEqual([{
     decision: { outcome: 'rejected', answers: { reason: 'Over budget' } },
     items: [{ requestId: 'PR-1044', sku: 'LAP-14-BLK', customerNumber: '000742' }],
   }])
+
+  await test.step('page through 61 completed reviews while keeping the run filter', async () => {
+    const db = process.env.E2E_POSTGRES
+    if (!db || !/^[0-9a-f-]{36}$/.test(runId)) throw Error('Missing isolated test database')
+    execFileSync('docker', ['exec', db, 'psql', '-U', 'wormation', '-v', 'ON_ERROR_STOP=1', '-c', `
+      INSERT INTO run_approvals(tenant_id,run_id,node_id,approver_id,prompt,created_at,expires_at,status,decided_by,decided_at)
+      SELECT tenant_id,run_id,'archive_'||i,approver_id,'Archived request '||i,
+             created_at-i*interval '1 minute',expires_at,'approved',decided_by,decided_at
+        FROM run_approvals CROSS JOIN generate_series(1,60) i WHERE run_id='${runId}'`])
+    await page.reload()
+    const pager = page.getByRole('group', { name: 'Approval pages' })
+    const first = pager.getByRole('button', { name: 'First page' })
+    const prev = pager.getByRole('button', { name: 'Previous page' })
+    const next = pager.getByRole('button', { name: 'Next page' })
+    const rows = page.getByRole('group', { name: 'Requests on this page' }).getByRole('button')
+    await expect(pager).toHaveText('Page 1')
+    await expect(rows).toHaveCount(30)
+    await expect(first).toBeDisabled()
+    await expect(prev).toBeDisabled()
+    await next.click()
+    await expect(pager).toHaveText('Page 2')
+    await expect(rows.first()).toContainText('Archived request 30')
+    await next.click()
+    await expect(pager).toHaveText('Page 3')
+    await expect(rows).toHaveCount(1)
+    await expect(rows.first()).toContainText('Archived request 60')
+    await expect(page.getByRole('heading', { name: 'Archived request 60' })).toBeVisible()
+    await rows.first().click()
+    await expect(page.locator('#current-approval')).toBeFocused()
+    const linked = new URL(page.url())
+    linked.searchParams.delete('offset')
+    await expect(next).toBeDisabled()
+    await prev.click()
+    await expect(pager).toHaveText('Page 2')
+    await first.click()
+    await expect(pager).toHaveText('Page 1')
+    await next.click()
+    await expect(pager).toHaveText('Page 2')
+    await page.getByRole('tab', { name: 'Pending' }).click()
+    await expect(page.getByText('No pending approvals.')).toBeVisible()
+    expect(new URL(page.url()).searchParams.get('run')).toBe(runId)
+    await page.getByRole('tab', { name: 'Completed' }).click()
+    await expect(pager).toHaveText('Page 1')
+    await page.setViewportSize({ width: 375, height: 812 })
+    await page.goto(linked.toString())
+    await expect(page.getByRole('heading', { name: 'Archived request 60' })).toBeVisible()
+    await expect(rows).toHaveCount(30)
+    await expect(pager).toHaveText('Page 1')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
+  })
 })
 
 test('review a weekend purchase on v7 after publishing v8 and editing v9', async ({ baseURL, page, request }) => {
@@ -197,6 +253,11 @@ test('review a weekend purchase on v7 after publishing v8 and editing v9', async
   expect(await checkRoute(first.runId, 'buyer')).toEqual([{ decision: { outcome: 'request_changes', answers: {
     reason: 'Please attach the signed quote.', due_date: '2026-12-18',
   } }, items: [data] }])
+  await expect(page.getByRole('tab', { name: 'Completed' })).toHaveAttribute('aria-selected', 'true')
+  await page.goto(`/approvals?run=${expire.runId}&request=${expire.id}`)
+  await expect(page.getByRole('tab', { name: 'Expired & cancelled' })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByText('Timed out', { exact: true })).toBeVisible()
+  await expect(page.getByRole('radio')).toHaveCount(0)
 })
 
 test('existing Approval preserves v1 until draft upgrade, then exposes context and timeout presets', async ({ baseURL, page }) => {

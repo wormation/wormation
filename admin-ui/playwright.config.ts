@@ -1,9 +1,10 @@
-import { generateKeyPairSync } from 'node:crypto'
+import { generateKeyPairSync, randomBytes } from 'node:crypto'
 
 import { defineConfig, devices } from '@playwright/test'
 
 // The agent checks are long and need no fixture. Own ports let other specs run meanwhile.
 const agents = Boolean(process.env.E2E_MCP_AGENTS)
+const notifications = process.env.E2E_NOTIFICATIONS === '1'
 const api = `http://127.0.0.1:${agents ? 18390 : 18380}`
 const app = `http://127.0.0.1:${agents ? 18391 : 18381}`
 const fixture = 'http://127.0.0.1:18382'
@@ -25,6 +26,8 @@ export default defineConfig({
   workers: 1,
   use: {
     ...devices['Desktop Chrome'],
+    // The headless shell always denies Notifications permission.
+    ...(notifications ? { channel: 'chromium' } : {}),
     baseURL: app,
     viewport: { width: 1920, height: 1080 },
     trace: 'retain-on-failure',
@@ -51,7 +54,16 @@ export default defineConfig({
         `WORMATION_UPDATE_CHECK_URL=${fixture}/CHANGELOG.md`,
         `WORMATION_UPDATE_RELEASES_URL=${fixture}/releases`,
         `WORMATION_TEST_CURATED_URL=${fixture}/curated/`,
-        `WORMATION_PUBLIC_BASE_URL=${process.env.E2E_MCP_OAUTH ? app : api}`,
+        `WORMATION_PUBLIC_BASE_URL=${process.env.E2E_MCP_OAUTH || notifications ? app : api}`,
+        ...(notifications ? [
+          'WORMATION_NOTIFICATION_SMTP_HOST=127.0.0.1',
+          'WORMATION_NOTIFICATION_SMTP_PORT=18596',
+          'WORMATION_NOTIFICATION_SMTP_CAPTURE=true',
+          'WORMATION_NOTIFICATION_SMTP_FROM=wormation@example.test',
+          `WORMATION_NOTIFICATION_VAPID_PRIVATE_KEY=${generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ format: 'jwk' }).d}`,
+          `WORMATION_NOTIFICATION_SUBSCRIPTION_KEY=${randomBytes(32).toString('base64url')}`,
+          'WORMATION_NOTIFICATION_VAPID_CONTACT=mailto:admin@example.test',
+        ] : []),
         ...(process.env.E2E_FIRST_ADMIN ? ['WORMATION_ALLOW_FIRST_ADMIN_SETUP=true'] : [
           'WORMATION_BOOTSTRAP_ADMIN_EMAIL=smoke@example.test',
           'WORMATION_BOOTSTRAP_ADMIN_PASSWORD=browser-smoke-password',
@@ -109,7 +121,7 @@ export default defineConfig({
       env: { WORMATION_API: api },
       url: app,
     },
-    ...(agents ? [] : [{
+    ...(agents || notifications ? [] : [{
       command: 'node e2e/fixture.mjs',
       env: { E2E_FIXTURE_PORT: new URL(fixture).port },
       url: `${fixture}/items`,

@@ -609,6 +609,21 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
     .execute(&pool)
     .await
     .unwrap();
+    // Notification consent and delivery leases are local to the installation.
+    sqlx::query(
+        "WITH d AS (
+        INSERT INTO notification_destinations(tenant_id,user_id,device_id,subscription)
+        VALUES ($1,$2,gen_random_uuid(),'sealed') RETURNING id)
+        INSERT INTO notification_deliveries(tenant_id,approval_id,destination_id,reminder,due_at)
+        SELECT $1,a.id,d.id,false,now() FROM run_approvals a CROSS JOIN d
+        WHERE a.tenant_id=$1 AND a.run_id=$3",
+    )
+    .bind(TENANT)
+    .bind(owner)
+    .bind(run)
+    .execute(&pool)
+    .await
+    .unwrap();
     update_schema(
         &pool,
         TENANT,
@@ -655,6 +670,17 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         .unwrap();
     tx.commit().await.unwrap();
     assert_ne!(TENANT, restored);
+    for (tenant, expected) in [(restored, (0, 0)), (TENANT, (1, 1))] {
+        let counts: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM notification_destinations WHERE tenant_id=$1),
+                    (SELECT count(*) FROM notification_deliveries WHERE tenant_id=$1)",
+        )
+        .bind(tenant)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(counts, expected);
+    }
     let dashboards = wormation_db::dashboards::list(&pool, restored, None)
         .await
         .unwrap();

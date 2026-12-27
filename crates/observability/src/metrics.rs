@@ -10,6 +10,20 @@ use prometheus::{
 };
 use sqlx::PgPool;
 
+pub static NOTIFICATION_AGE: LazyLock<IntGauge> = LazyLock::new(|| {
+    register_int_gauge!(
+        "wormation_notification_oldest_due_seconds",
+        "Seconds overdue for the oldest queued notification"
+    )
+    .unwrap()
+});
+pub static NOTIFICATION_FAILURES: LazyLock<IntGauge> = LazyLock::new(|| {
+    register_int_gauge!(
+        "wormation_notification_failures",
+        "Failed notifications in retained history"
+    )
+    .unwrap()
+});
 pub static OUTBOX_PENDING: LazyLock<IntGauge> = LazyLock::new(|| {
     register_int_gauge!(
         "wormation_queue_outbox_pending",

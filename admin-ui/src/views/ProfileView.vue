@@ -3,6 +3,7 @@ import { Copy, Palette, Ticket } from '@lucide/vue'
 import { ref, watch } from 'vue'
 import { authClient } from '@/api/client'
 import AppearanceDialog from '@/components/AppearanceDialog.vue'
+import NotificationPreferences from '@/components/NotificationPreferences.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { copyMcpUrl } from '@/lib/copyMcpUrl'
@@ -86,6 +87,13 @@ function restoreFocus(event: Event) {
           </p>
         </section>
       </div>
+      <NotificationPreferences
+        v-if="auth.operator && !auth.switchingTenant && !auth.tenantContextStale"
+        :key="`${auth.user.id}:${auth.user.tenantId}`"
+        :identity="`${auth.user.id}:${auth.user.tenantId}`"
+        :email="auth.user.email"
+        :tenant="auth.activeTenant?.name || 'the active tenant'"
+      />
       <section class="space-y-3 py-6">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h2

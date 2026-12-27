@@ -310,7 +310,20 @@ items through exactly one outcome port. An explicit rejection goes to `rejected`
 the approval deadline goes to `timeout`. Cancelling the run closes the request.
 A shorter flow-level deadline still stops the whole run.
 
-Send a link ending in `/approvals?run={{ $run.id }}` from an upstream Discord,
+The *Approvals* count shows requests waiting for you in *Pending*.
+Use *Completed* to review decisions, including rejections and custom outcomes.
+*Expired & cancelled* lists timeouts and requests closed with their runs.
+Each tab shows up to 30 requests per page, newest first. The controls below
+the list take you to the first, previous or next page. Changing tabs returns
+to page one and keeps the current run filter.
+
+Choose *Notification settings* to enable Web Push on this device or verify
+your email address.
+These channels send a link to the exact review for new production requests.
+Manual tests appear only in Wormation. See
+xref:setup:environment-variables.adoc#approval-notifications[Configure approval notifications].
+
+You can also send a link ending in `/approvals?run={{ $run.id }}` from an upstream Discord,
 Slack, SMTP, or notification sub-flow. The approver can also open *Approvals*
 from the navigation. The link still requires signing in to the right tenant
 as the assigned reviewer. If the notification arrives before the run parks,

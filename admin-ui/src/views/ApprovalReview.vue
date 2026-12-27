@@ -17,6 +17,7 @@ const detail = shallowRef<GetApprovalReviewResponse>()
 const row = computed(() => detail.value?.approval ?? props.initial)
 const pending = computed(() => row.value.status === ApprovalStatus.PENDING)
 const choice = ref('')
+defineExpose({ editing: computed(() => pending.value && !!choice.value) })
 const selected = computed(() => detail.value?.outcomes.find(o => o.key === choice.value))
 const answers = ref<Record<string, string | boolean | number>>({})
 function longText(key: string, event: Event) {

@@ -23,6 +23,7 @@ const WATCH_FALLBACK: Duration = Duration::from_secs(2);
 
 pub struct RunApi {
     state: AppState,
+    channels: std::sync::Arc<wormation_notifications::Channels>,
 }
 
 fn execution_summary(stats: runs::ExecutionStats) -> pb::ExecutionSummary {
@@ -72,8 +73,11 @@ fn log_summary(s: wormation_engine::log::LogSummary) -> pb::LogSummary {
 }
 
 impl RunApi {
-    pub fn new(state: AppState) -> Self {
-        Self { state }
+    pub fn new(
+        state: AppState,
+        channels: std::sync::Arc<wormation_notifications::Channels>,
+    ) -> Self {
+        Self { state, channels }
     }
 }
 
@@ -123,6 +127,42 @@ type WatchStream = Pin<Box<dyn Stream<Item = Result<pb::WatchRunResponse, Status
 
 #[tonic::async_trait]
 impl RunService for RunApi {
+    async fn get_my_approval_summary(
+        &self,
+        req: Request<pb::GetMyApprovalSummaryRequest>,
+    ) -> Result<Response<pb::GetMyApprovalSummaryResponse>, Status> {
+        let actor = super::notifications::member(&req)?;
+        let rows = wormation_db::notifications::summary(&self.state.pool, actor.tenant, actor.user)
+            .await
+            .map_err(db_err)?;
+        let summary = rows
+            .first()
+            .map(|row| pb::GetMyApprovalSummaryResponse {
+                pending: rows.len() as u32,
+                approval_id: row.id.to_string(),
+                run_id: row.run_id.to_string(),
+                created_at: row
+                    .created_at
+                    .to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+            })
+            .unwrap_or_default();
+        Ok(Response::new(summary))
+    }
+
+    async fn get_notification_preferences(
+        &self,
+        req: Request<pb::GetNotificationPreferencesRequest>,
+    ) -> Result<Response<pb::GetNotificationPreferencesResponse>, Status> {
+        super::notifications::preferences(&self.state.pool, &self.channels, req).await
+    }
+
+    async fn update_notification_preferences(
+        &self,
+        req: Request<pb::UpdateNotificationPreferencesRequest>,
+    ) -> Result<Response<pb::UpdateNotificationPreferencesResponse>, Status> {
+        super::notifications::update(&self.state.pool, &self.channels, req).await
+    }
+
     async fn list_approvals(
         &self,
         req: Request<pb::ListApprovalsRequest>,
@@ -138,9 +178,22 @@ impl RunService for RunApi {
                 "approval inbox offset exceeds 100,000",
             ));
         }
-        let mut rows = approvals::list(&self.state.pool, tenant, user, run, req.offset)
-            .await
-            .map_err(db_err)?;
+        use approvals::InboxTab;
+        use pb::ApprovalInboxTab;
+        let tab = match ApprovalInboxTab::try_from(req.tab) {
+            Ok(ApprovalInboxTab::Unspecified) => None,
+            Ok(ApprovalInboxTab::Pending) => Some(InboxTab::Pending),
+            Ok(ApprovalInboxTab::Completed) => Some(InboxTab::Completed),
+            Ok(ApprovalInboxTab::Expired) => Some(InboxTab::Expired),
+            Err(_) => return Err(Status::invalid_argument("Unknown approval tab.")),
+        };
+        let mut rows = match tab {
+            Some(tab) => {
+                approvals::list_tab(&self.state.pool, tenant, user, run, req.offset, tab).await
+            }
+            None => approvals::list(&self.state.pool, tenant, user, run, req.offset).await,
+        }
+        .map_err(db_err)?;
         let next_offset = (rows.len() > approvals::PAGE_SIZE)
             .then_some(req.offset + approvals::PAGE_SIZE as u32)
             .filter(|offset| *offset <= 100_000);
@@ -148,6 +201,7 @@ impl RunService for RunApi {
         Ok(Response::new(pb::ListApprovalsResponse {
             approvals: rows.into_iter().map(approval::row).collect(),
             next_offset,
+            tab: req.tab,
         }))
     }
 

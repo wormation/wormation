@@ -145,6 +145,7 @@ pub async fn advance_review(
             let Some(expires_at) = expires_at else {
                 return Ok(Advance::InvalidApprover);
             };
+            crate::notifications::enqueue(&mut tx, tenant, claim.id, node).await?;
             expires_at
         }
     };
@@ -210,8 +211,15 @@ pub struct Review {
 
 pub const PAGE_SIZE: usize = 30;
 
+#[derive(Clone, Copy)]
+pub enum InboxTab {
+    Pending,
+    Completed,
+    Expired,
+}
+
 macro_rules! review_query {
-    ($extra:literal, $filter:literal) => { concat!(
+    ($extra:literal, $filter:expr) => { concat!(
         "SELECT a.id, r.flow_id, coalesce(v.name, f.name) AS flow_name, a.run_id, a.node_id, a.prompt,
                 r.flow_version, f.published_version, coalesce(r.unsaved_draft,false) AS unsaved_draft,
                 r.mode, a.review IS NOT NULL AS extended, a.outcome_key,
@@ -274,6 +282,54 @@ pub async fn list(
     .bind(i64::from(offset))
     .fetch_all(pool)
     .await?)
+}
+
+/// Filter before applying the page boundary. Use the same effective status
+/// as the review, even before a worker has persisted a timeout or closure.
+pub async fn list_tab(
+    pool: &PgPool,
+    tenant: Uuid,
+    user: Uuid,
+    run_id: Option<Uuid>,
+    offset: u32,
+    tab: InboxTab,
+) -> Result<Vec<Review>> {
+    macro_rules! page {
+        ($condition:literal, $statuses:literal) => {
+            concat!(
+                "SELECT * FROM (",
+                review_query!(
+                    "",
+                    concat!(
+                        "($3::uuid IS NULL OR a.run_id=$3) AND r.agent_preview IS NULL AND ",
+                        $condition
+                    )
+                ),
+                ") inbox WHERE status IN (",
+                $statuses,
+                ")
+                 ORDER BY created_at DESC, id DESC LIMIT $4 OFFSET $5"
+            )
+        };
+    }
+    let query = match tab {
+        InboxTab::Pending => page!(
+            "a.status='pending' AND r.status='waiting' AND EXISTS (
+               SELECT FROM node_runs n WHERE n.tenant_id=a.tenant_id AND n.run_id=a.run_id
+                 AND n.node_id=a.node_id AND n.status='waiting')",
+            "'pending'"
+        ),
+        InboxTab::Completed => page!("true", "'approved','rejected','custom'"),
+        InboxTab::Expired => page!("true", "'timeout','closed'"),
+    };
+    Ok(sqlx::query_as(query)
+        .bind(tenant)
+        .bind(user)
+        .bind(run_id)
+        .bind(PAGE_SIZE as i64 + 1)
+        .bind(i64::from(offset))
+        .fetch_all(pool)
+        .await?)
 }
 
 macro_rules! pending {

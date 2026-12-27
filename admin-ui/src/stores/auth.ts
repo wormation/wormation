@@ -3,6 +3,7 @@ import { computed, onScopeDispose, ref } from 'vue'
 
 import { authClient, teamClient } from '@/api/client'
 import { clearSession, csrfToken } from '@/api/session'
+import { forgetPushDevice, pushDevice, reconcilePushAccount } from '@/lib/approvalPush'
 import type { User } from '@/gen/wormation/v1/auth_pb'
 import type { TenantMembership } from '@/gen/wormation/v1/team_pb'
 
@@ -59,6 +60,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function login(email: string, password: string) {
     clearSession()
     const res = await authClient.login({ email, password, browserSession: true })
+    if (res.user) await reconcilePushAccount(res.user.id)
     user.value = res.user
   }
 
@@ -70,6 +72,7 @@ export const useAuthStore = defineStore('auth', () => {
     if (!csrfToken() || user.value) return true
     try {
       user.value = (await authClient.getCurrentUser({})).user
+      if (user.value) await reconcilePushAccount(user.value.id)
       return true
     } catch {
       return !csrfToken()
@@ -78,7 +81,12 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function logout() {
     try {
-      await authClient.logout({})
+      const deviceId = pushDevice()
+      try {
+        await authClient.logout(deviceId ? { deviceId } : {})
+      } finally {
+        if (deviceId) await forgetPushDevice()
+      }
     } finally {
       clear()
     }

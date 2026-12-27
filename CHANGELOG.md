@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Approvals shows a personal pending count and alerts you to new requests.
+  Browse **Pending**, **Completed** and **Expired & cancelled** separately,
+  with 30 assignments per page.
+  Under **My profile → Notifications**, enable Web Push on this device,
+  verified email or both for production approvals and optional reminders.
+  Upgrade the server and workers before configuring external delivery.
 - Library shows the version to edit (for example, **Edit v2**) and asks before
   preparing a new release. Editors can discard a shared package draft without
   affecting installed releases or tests. The `discard_package_draft` MCP tool

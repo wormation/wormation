@@ -861,6 +861,10 @@ async fn serve_with_registry(
         ))
     });
     let pruner = tokio::spawn(prune_execution_history(state.pool.clone()));
+    let channels = Arc::new(wormation_notifications::Channels::configured(
+        state.public_url.as_ref(),
+    ));
+    let notifications = tokio::spawn(channels.clone().run(state.pool.clone()));
     let scheduler = tokio::spawn(schedule_triggers(state.pool.clone()));
     let (health_reporter, health_service) = tonic_health::server::health_reporter();
     health_reporter
@@ -902,7 +906,10 @@ async fn serve_with_registry(
         .add_service(api::AssistantServiceServer::new(api::AssistantApi::new(
             state.clone(),
         )))
-        .add_service(api::RunServiceServer::new(api::RunApi::new(state.clone())))
+        .add_service(api::RunServiceServer::new(api::RunApi::new(
+            state.clone(),
+            channels,
+        )))
         .add_service(api::SearchServiceServer::new(api::SearchApi(state.clone())))
         .add_service(api::WorkflowChatServiceServer::new(api::WorkflowChatApi(
             state.clone(),
@@ -984,6 +991,7 @@ async fn serve_with_registry(
         .with_graceful_shutdown(shutdown)
         .await;
     pruner.abort();
+    notifications.abort();
     if let Some(task) = update_task {
         task.abort();
     }
@@ -1052,6 +1060,14 @@ async fn prune_execution_history(pool: PgPool) {
 }
 
 async fn metrics(State(state): State<AppState>) -> Response {
+    if let Ok((age,failed))=sqlx::query_as::<_,(i64,i64)>(
+        "SELECT coalesce(greatest(0,extract(epoch FROM now()-min(due_at) FILTER(WHERE outcome IS NULL))),0)::bigint,
+                count(*) FILTER(WHERE outcome='failed') FROM notification_deliveries
+         WHERE outcome IS NULL OR outcome='failed'"
+    ).fetch_one(&state.pool).await {
+        observability::metrics::NOTIFICATION_AGE.set(age);
+        observability::metrics::NOTIFICATION_FAILURES.set(failed);
+    }
     if let Ok(pending) = sqlx::query_scalar("SELECT count(*) FROM run_dispatch_outbox")
         .fetch_one(&state.pool)
         .await

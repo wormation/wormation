@@ -120,6 +120,9 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.FlowService/GetWebhookListener"
         | "/wormation.v1.FlowService/CancelWebhookListener"
         | "/wormation.v1.RunService/ListApprovals"
+        | "/wormation.v1.RunService/GetMyApprovalSummary"
+        | "/wormation.v1.RunService/GetNotificationPreferences"
+        | "/wormation.v1.RunService/UpdateNotificationPreferences"
         | "/wormation.v1.RunService/GetApprovalReview"
         | "/wormation.v1.RunService/SubmitApprovalDecision"
         | "/wormation.v1.RunService/DecideApproval"
@@ -957,6 +960,9 @@ mod tests {
             "/wormation.v1.RunService/GetApprovalReview",
             "/wormation.v1.RunService/SubmitApprovalDecision",
             "/wormation.v1.RunService/ListApprovals",
+            "/wormation.v1.RunService/GetMyApprovalSummary",
+            "/wormation.v1.RunService/GetNotificationPreferences",
+            "/wormation.v1.RunService/UpdateNotificationPreferences",
             "/wormation.v1.RunService/DecideApproval",
         ] {
             actor.role = Role::Viewer;

@@ -158,6 +158,64 @@ See xref:ai:ai-agents.adoc[].
 |Public key that verifies Discord interactions. Set it together with the application ID to enable the endpoint.
 |===
 
+[#approval-notifications]
+== Configure approval notifications
+
+The in-app count works without external services. Apply migrations, upgrade
+all workers and servers, then deploy the Admin UI and its `/approval-push.js`
+service worker. Use identical server settings on every replica. Enable
+either channel independently. Users opt in under *My profile → Notifications*
+in each tenant. Only new production assignments generate external alerts.
+Workflow messages, including Discord, continue separately.
+
+=== Web Push
+
+Serve the Admin UI over HTTPS (localhost also works for development).
+Allow Web Push HTTPS traffic to the browser provider and serve the service
+worker from the UI origin as JavaScript. Set `WORMATION_NOTIFICATION_VAPID_CONTACT`
+to a `mailto:` address or HTTPS support URL. Generate two separate keys once
+in a private terminal with Node.js. Store both in your deployment secret
+manager. The server derives the public application key.
+
+[source,shell]
+----
+node -e 'const c=require("node:crypto"); console.log("WORMATION_NOTIFICATION_VAPID_PRIVATE_KEY="+c.generateKeyPairSync("ec",{namedCurve:"prime256v1"}).privateKey.export({format:"jwk"}).d); console.log("WORMATION_NOTIFICATION_SUBSCRIPTION_KEY="+c.randomBytes(32).toString("base64url"))'
+----
+
+`WORMATION_NOTIFICATION_VAPID_PRIVATE_KEY` signs requests to browser providers.
+`WORMATION_NOTIFICATION_SUBSCRIPTION_KEY` protects browser endpoints and
+subscription keys at rest. Keep both keys stable. Before replacing them, turn off existing device subscriptions and
+enroll again after rollout. Select *Send test notification* on the device.
+Provider acceptance does not guarantee display: check OS notification
+settings, site permission and battery restrictions. On supported iPhones
+and iPads launch Wormation from the Home Screen. Explicit sign-out removes
+push for that browser across the account's tenants.
+
+=== Email
+
+Set `WORMATION_PUBLIC_BASE_URL` to the trusted HTTPS Admin UI origin.
+Set `WORMATION_NOTIFICATION_SMTP_HOST`, `WORMATION_NOTIFICATION_SMTP_FROM`
+and optionally `WORMATION_NOTIFICATION_SMTP_PORT` (default `587`). The
+server requires STARTTLS and a trusted certificate. For authenticated SMTP,
+set both `WORMATION_NOTIFICATION_SMTP_USER` and `WORMATION_NOTIFICATION_SMTP_PASSWORD`.
+Users verify their account mailbox with a single-use code valid for ten
+minutes. Five wrong attempts invalidate it. Wait one minute between sends.
+
+For a local capture test with a debug server, run a mail sink on loopback,
+set the host to `127.0.0.1`, port to the sink port, sender to
+`wormation@example.test`, `WORMATION_PUBLIC_BASE_URL` to `http://localhost:5173`
+and `WORMATION_NOTIFICATION_SMTP_CAPTURE=true`. Omit SMTP credentials.
+Release builds always require TLS.
+
+=== Operations
+
+The dispatcher retries transient failures up to five total attempts, checking
+access and expiry each time. Monitor `wormation_notification_oldest_due_seconds`
+and `wormation_notification_failures`. A provider outage cannot hold up an
+approval. Disabling a channel pauses its queue. Tenant exports omit notification
+preferences, subscriptions and queued sends; opt in again after restoration.
+Review links require the assigned member's session even if a notice arrives late.
+
 [#accounts]
 == Accounts and single sign-on
 

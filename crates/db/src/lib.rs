@@ -30,6 +30,7 @@ pub mod marketplace;
 pub mod mcp_oauth;
 pub mod mcp_workflows;
 pub mod node_updates;
+pub mod notifications;
 pub mod oauth_apps;
 pub mod oidc;
 pub mod oidc_settings;

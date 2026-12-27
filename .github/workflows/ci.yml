@@ -280,6 +280,9 @@ jobs:
           test -s "$PWD/target/code.wasm"
           E2E_CODE_COMPONENT="$PWD/target/code.wasm" just test-e2e
 
+      - name: Verify approval notifications with isolated delivery fixtures
+        run: E2E_VERSIONED=1 E2E_NOTIFICATIONS=1 just test-e2e approval-notices.spec.ts
+
       - name: Upload browser diagnostics
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

@@ -61,7 +61,9 @@ function clarification(p) {
   if (p.name === 'cms') return sibling('x509-cert')
   if (/^(base64-simd|uuid-simd|vsimd)$/.test(p.name)) return upstream('simd')
   if (p.repository === 'https://github.com/boa-dev/boa') return upstream('boa')
-  if (/^(cookie-factory|suppaftp|tiktoken-rs)$/.test(p.name)) return upstream(p.name)
+  // Both 0.6 crates declare MIT OR Apache-2.0 without bundling the texts.
+  if (p.repository === 'https://github.com/leotaku/web-push-native' && p.license === 'MIT OR Apache-2.0') return upstream('apache')
+  if (/^(blake2b_simd|cookie-factory|suppaftp|tiktoken-rs)$/.test(p.name)) return upstream(p.name)
   if (/^(opentelemetry|p12-keystore$|rumqttc|russh|stop-token)/.test(p.name)) return upstream('apache')
   throw Error(`Missing license: ${p.name} ${p.version}`)
 }
@@ -113,6 +115,7 @@ for (const [, name] of read('admin-ui/src/style.css').matchAll(/@import\s+['"]([
   bundled.add(realpathSync(`admin-ui/node_modules/${name}`))
 }
 for (const file of readdirSync('admin-ui/public', { recursive: true })) {
+  if (file === 'approval-push.js') continue // First-party service worker, no imports.
   assert(!/\.(woff2?|ttf|otf|js|css|wasm)$/i.test(file), `Review public asset terms before bundling: ${file}`)
 }
 const prod = JSON.parse(run('pnpm', '-C', 'admin-ui', 'licenses', 'list', '--prod', '--json'))

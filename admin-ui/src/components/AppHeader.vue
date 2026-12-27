@@ -25,11 +25,13 @@ import GuideLink from '@/help/GuideLink.vue'
 import { notifyError } from '@/lib/errorNotifications'
 import { adminSettingsPath, navigation, primaryNavigation } from '@/lib/navigation'
 import { useAuthStore } from '@/stores/auth'
+import { useApprovalNotices } from '@/stores/approvalNotices'
 import { useFlowStore } from '@/stores/flows'
 import { toast } from 'vue-sonner'
 import { useUpdatesStore } from '@/stores/updates'
 
 const auth = useAuthStore()
+const approvals = useApprovalNotices()
 const flows = useFlowStore()
 watch(() => auth.user, (user, _, cleanup) => {
   flows.devLinksEnabled = false
@@ -124,7 +126,7 @@ function positionUnderline() {
     : undefined
 }
 
-watch([() => router.currentRoute.value.path, primary], positionUnderline, { flush: 'post' })
+watch([() => router.currentRoute.value.path, primary, () => approvals.badge], positionUnderline, { flush: 'post' })
 useResizeObserver(primaryNav, positionUnderline)
 
 const account = computed(() => navigation.filter((entry) => entry.group === 'account' && entry.visible(auth)))
@@ -183,14 +185,26 @@ async function logout() {
     v-if="auth.user"
     class="flex h-12 shrink-0 flex-nowrap items-center gap-2 border-b bg-[var(--app-header,transparent)] px-3 md:gap-4 md:px-5"
   >
+    <span
+      id="approval-count"
+      class="sr-only"
+      aria-live="polite"
+    >{{ auth.operator && approvals.badge ? approvals.label : '' }}</span>
     <Sheet v-if="!wide">
       <SheetTrigger as-child>
         <Button
           variant="ghost"
           size="icon-sm"
           aria-label="Open navigation"
+          class="relative"
+          :aria-describedby="approvals.badge ? 'approval-count' : undefined"
         >
           <Menu />
+          <span
+            v-if="approvals.badge"
+            aria-hidden="true"
+            class="absolute -end-1 -top-1 rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground"
+          >{{ approvals.badge }}</span>
         </Button>
       </SheetTrigger>
       <SheetContent
@@ -236,6 +250,11 @@ async function logout() {
                     aria-hidden="true"
                   />
                   {{ entry.label }}
+                  <span
+                    v-if="entry.to === '/approvals' && approvals.badge"
+                    class="rounded-full bg-primary px-1.5 text-xs text-primary-foreground"
+                    :title="approvals.label"
+                  >{{ approvals.badge }}</span>
                 </a>
               </SheetClose>
             </RouterLink>
@@ -287,6 +306,11 @@ async function logout() {
               aria-hidden="true"
             />
             {{ entry.label }}
+            <span
+              v-if="entry.to === '/approvals' && approvals.badge"
+              class="rounded-full bg-primary px-1.5 text-xs text-primary-foreground"
+              :title="approvals.label"
+            >{{ approvals.badge }}</span>
           </a>
         </RouterLink>
       </template>

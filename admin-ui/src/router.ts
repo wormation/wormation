@@ -105,6 +105,10 @@ router.beforeEach(async (to) => {
   }
   if (to.meta.settingsAccess && !auth[to.meta.settingsAccess]) return '/flows'
   if (to.meta.editor && !auth.editor) return '/flows'
+  // A notification can belong to a different tenant. Preserve the exact link.
+  if (to.name === 'approvals' && to.query.request && !auth.operator) {
+    return { name: 'select-tenant', query: { redirect: to.fullPath } }
+  }
   // Viewers can open the overview but not its health report.
   if (to.meta.operator && !auth.operator) return to.redirectedFrom?.name === 'flow-overview' ? { name: 'flow-webhooks' } : '/flows'
   return true

@@ -122,7 +122,10 @@ message LoginResponse {
   bool tenant_selection_required = 3;
 }
 
-message LogoutRequest {}
+message LogoutRequest {
+  // Remove this browser's push bindings for the signed-in account.
+  string device_id = 1;
+}
 
 message LogoutResponse {}
 

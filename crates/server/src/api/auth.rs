@@ -197,7 +197,12 @@ impl AuthService for AuthApi {
         &self,
         req: Request<pb::LogoutRequest>,
     ) -> Result<Response<pb::LogoutResponse>, Status> {
-        auth::session_user(&req)?;
+        let user = auth::session_user(&req)?;
+        if let Ok(device) = wormation_db::Uuid::parse_str(&req.get_ref().device_id) {
+            wormation_db::notifications::logout(&self.state.pool, user, device)
+                .await
+                .map_err(super::db_err)?;
+        }
         let headers = req.metadata().clone().into_headers();
         if let Some(token) = auth::session_token(&headers) {
             wormation_auth::logout(&self.state.pool, token)

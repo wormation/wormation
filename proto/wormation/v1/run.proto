@@ -23,6 +23,9 @@ service RunService {
   rpc ListChildRuns(ListChildRunsRequest) returns (ListChildRunsResponse);
   rpc ListAgentSteps(ListAgentStepsRequest) returns (ListAgentStepsResponse);
   rpc ListApprovals(ListApprovalsRequest) returns (ListApprovalsResponse);
+  rpc GetMyApprovalSummary(GetMyApprovalSummaryRequest) returns (GetMyApprovalSummaryResponse);
+  rpc GetNotificationPreferences(GetNotificationPreferencesRequest) returns (GetNotificationPreferencesResponse);
+  rpc UpdateNotificationPreferences(UpdateNotificationPreferencesRequest) returns (UpdateNotificationPreferencesResponse);
   rpc GetApprovalReview(GetApprovalReviewRequest) returns (GetApprovalReviewResponse);
   rpc SubmitApprovalDecision(SubmitApprovalDecisionRequest) returns (SubmitApprovalDecisionResponse);
   rpc ListPendingApprovalRuns(ListPendingApprovalRunsRequest) returns (ListPendingApprovalRunsResponse);
@@ -34,6 +37,45 @@ service RunService {
   rpc DeleteRun(DeleteRunRequest) returns (DeleteRunResponse);
   rpc DeleteRuns(DeleteRunsRequest) returns (DeleteRunsResponse);
 }
+
+message GetMyApprovalSummaryRequest {}
+message GetMyApprovalSummaryResponse {
+  // 100 means 100 or more.
+  uint32 pending = 1;
+  string approval_id = 2;
+  string run_id = 3;
+  string created_at = 4;
+}
+
+message GetNotificationPreferencesRequest {
+  string device_id = 1;
+}
+message GetNotificationPreferencesResponse {
+  bool email_available = 1;
+  bool email_enabled = 2;
+  bool email_reminder = 3;
+  bool verification_pending = 4;
+  string push_public_key = 5;
+  bool push_enabled = 6;
+  bool push_reminder = 7;
+  bool email_failed = 8;
+  bool push_failed = 9;
+  bool device_in_use = 10;
+}
+message UpdateNotificationPreferencesRequest {
+  string device_id = 1;
+  oneof action {
+    bool request_code = 2;
+    string verify_code = 3;
+    bool disable_email = 4;
+    bool email_reminder = 5;
+    string subscribe_json = 6;
+    bool disable_push = 7;
+    bool push_reminder = 8;
+    bool test_push = 9;
+  }
+}
+message UpdateNotificationPreferencesResponse {}
 
 enum ApprovalStatus {
   APPROVAL_STATUS_UNSPECIFIED = 0;
@@ -154,15 +196,26 @@ message ListPendingApprovalRunsResponse {
   optional uint32 next_offset = 2;
 }
 
+enum ApprovalInboxTab {
+  // Keep the original mixed inbox for clients without tabs.
+  APPROVAL_INBOX_TAB_UNSPECIFIED = 0;
+  APPROVAL_INBOX_TAB_PENDING = 1;
+  APPROVAL_INBOX_TAB_COMPLETED = 2;
+  APPROVAL_INBOX_TAB_EXPIRED = 3;
+}
+
 message ListApprovalsRequest {
   // Optional filter matching a link sent by a notification node.
   string run_id = 1;
   uint32 offset = 2;
+  ApprovalInboxTab tab = 3;
 }
 
 message ListApprovalsResponse {
   repeated RunApproval approvals = 1;
   optional uint32 next_offset = 2;
+  // Older servers omit this field and return mixed results.
+  ApprovalInboxTab tab = 3;
 }
 
 message DecideApprovalRequest {

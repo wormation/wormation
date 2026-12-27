@@ -334,7 +334,7 @@ pub async fn login(
 
 pub async fn logout(http: &Http, token: &str) -> Result<()> {
     AuthServiceClient::new(http.grpc())
-        .logout(authorized(pb::LogoutRequest {}, token)?)
+        .logout(authorized(pb::LogoutRequest::default(), token)?)
         .await?;
     Ok(())
 }
