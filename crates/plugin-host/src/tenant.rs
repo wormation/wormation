@@ -239,7 +239,30 @@ impl Manifest {
                 .into_iter()
                 .flat_map(|r| r.values())
             {
+                if let Some(host) = route["publicHost"].as_str() {
+                    ensure!(
+                        self.hosts.contains(host)
+                            && !self.tenant_hosts
+                            && !self.hosts_from_credentials
+                            && !self.http_credential
+                            && self.requires_provider.is_none()
+                            && !self
+                                .credential_bindings
+                                .iter()
+                                .any(|b| b.kinds.iter().any(|k| k == &*d.kind)),
+                        "public lookups require a fixed host and an unbound kind"
+                    );
+                    continue;
+                }
                 let Some(id) = route["connection"].as_str() else {
+                    ensure!(
+                        self.http_credential
+                            || self
+                                .credential_bindings
+                                .iter()
+                                .any(|b| b.kinds.iter().any(|k| k == &*d.kind)),
+                        "declared lookups require a bound HTTP connection"
+                    );
                     continue;
                 };
                 use wormation_credentials::plugin::Auth;
@@ -455,12 +478,22 @@ impl Manifest {
                         .iter()
                         .any(|b| b.local_id == d.id && b.kinds.contains(kind))
                 });
+                // validate_exports verifies the source of each route against the component.
+                let public = !self.http_credential
+                    && !self.tenant_hosts
+                    && !self.hosts_from_credentials
+                    && !self.hosts.is_empty()
+                    && !self
+                        .credential_bindings
+                        .iter()
+                        .any(|b| b.kinds.contains(kind));
                 ensure!(
                     self.requires_provider.is_none()
-                        && policy.requires.contains("http")
                         && policy.forge().is_none()
-                        && (self.http_credential || eligible),
-                    "declared lookups require a bound HTTP connection"
+                        && (public
+                            || policy.requires.contains("http")
+                                && (self.http_credential || eligible)),
+                    "declared lookups require a bound HTTP connection or fixed public host"
                 );
             }
             if policy.requires.iter().any(|op| op.starts_with("lookup:")) {

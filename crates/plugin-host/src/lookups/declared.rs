@@ -6,10 +6,18 @@ use wormation_db::{plugin_choices::Work, plugins};
 
 /// Attach dependency metadata to the same fields used by the editor and MCP.
 pub(crate) fn describe(schema: &mut Value) {
+    // The host alone supplies the public-source marker, including on forms
+    // that contain a built-in authenticated profile and no route table.
+    for field in schema["fields"].as_array_mut().into_iter().flatten() {
+        if let Some(object) = field.as_object_mut() {
+            object.remove("lookupPublicHost");
+        }
+    }
     let Some(routes) = schema["lookups"].as_object() else {
         return;
     };
     let mut metadata = json!({});
+    let mut public = json!({});
     let mut variants = json!({});
     for (name, d) in routes {
         let Some(parents) = parents(d) else { continue };
@@ -35,6 +43,9 @@ pub(crate) fn describe(schema: &mut Value) {
             }
         } else {
             metadata[name] = info;
+            if let Some(host) = d.get("publicHost") {
+                public[name] = host.clone();
+            }
         }
     }
     for field in schema["fields"].as_array_mut().into_iter().flatten() {
@@ -45,6 +56,9 @@ pub(crate) fn describe(schema: &mut Value) {
         if let Some(info) = field["name"].as_str().and_then(|name| metadata.get(name)) {
             field["lookup"] = json!("declared");
             field["lookupParents"] = info.clone();
+            if let Some(host) = field["name"].as_str().and_then(|name| public.get(name)) {
+                field["lookupPublicHost"] = host.clone();
+            }
         }
     }
 }
@@ -155,6 +169,23 @@ pub(super) fn url(d: &Value, task: &Work, auth: &Resolved) -> Option<Url> {
     if let Some(base) = auth.public.get(SERVICE_PATH_FIELD) {
         url.set_path(base);
     }
+    build_url(
+        d,
+        task,
+        url,
+        auth.public.get("lookupScope").map(String::as_str),
+    )
+}
+
+pub(super) fn public_url(d: &Value, task: &Work, host: &str) -> Option<Url> {
+    let origin = Url::parse(&format!("https://{host}/")).ok()?;
+    if origin.host_str()? != host || origin.domain().is_none() {
+        return None;
+    }
+    build_url(d, task, origin, None)
+}
+
+fn build_url(d: &Value, task: &Work, mut url: Url, scope: Option<&str>) -> Option<Url> {
     {
         let mut path = url.path_segments_mut().ok()?;
         path.pop_if_empty();
@@ -166,7 +197,7 @@ pub(super) fn url(d: &Value, task: &Work, auth: &Resolved) -> Option<Url> {
                         continue;
                     }
                     let value = if requested.is_empty() {
-                        auth.public.get("lookupScope").map_or("", |v| v.trim())
+                        scope.map_or("", str::trim)
                     } else {
                         requested
                     };
@@ -262,12 +293,69 @@ fn choice(row: &Value, d: &Value, redactors: &[Redactor<'_>]) -> Option<Choice> 
     })
 }
 
+struct Projection {
+    page: Page,
+    remaining: usize,
+    search: String,
+    limit: usize,
+}
+
+impl Projection {
+    fn new(d: &Value, task: &Work) -> Self {
+        Self {
+            page: Page::default(),
+            // Reserve room for the envelope, continuation and jsonb's whitespace.
+            remaining: 32768 - 192,
+            search: if d.get("search").is_none() {
+                task.search.to_lowercase()
+            } else {
+                String::new()
+            },
+            limit: if d.get("page").is_some() { 25 } else { 100 },
+        }
+    }
+
+    fn push(
+        &mut self,
+        row: &Value,
+        d: &Value,
+        redactors: &[Redactor<'_>],
+    ) -> serde_json::Result<()> {
+        let Some(ch) = choice(row, d, redactors) else {
+            self.page.skipped += 1;
+            return Ok(());
+        };
+        let public = d.get("publicHost").is_some();
+        if !self.search.is_empty()
+            && !ch.label.to_lowercase().contains(&self.search)
+            && !ch.detail.to_lowercase().contains(&self.search)
+            && !(public && ch.value.to_lowercase().contains(&self.search))
+        {
+            return Ok(());
+        }
+        if public && self.page.choices.iter().any(|old| old.value == ch.value) {
+            return Ok(());
+        }
+        let size = serde_json::to_vec(&ch)?.len() + 10;
+        if self.page.choices.len() >= self.limit || size > self.remaining {
+            self.page.truncated = true;
+        } else {
+            self.remaining -= size;
+            self.page.choices.push(ch);
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn project(
     d: &Value,
     task: &Work,
     body: &[u8],
     redactors: &[Redactor<'_>],
 ) -> Option<(Page, Option<String>)> {
+    if d["mapValues"] == true {
+        return project_map(d, task, body).map(|p| (p, None));
+    }
     let json: Value = serde_json::from_slice(body).ok()?;
     let mut rows = json.pointer(d["items"].as_str()?)?.as_array()?;
     if let Some(w) = d.get("within") {
@@ -280,37 +368,82 @@ pub(super) fn project(
         };
         rows = row.pointer(w["items"].as_str()?)?.as_array()?;
     }
-    let mut page = Page::default();
-    let limit = if d.get("page").is_some() { 25 } else { 100 };
-    let search = task.search.to_lowercase();
-    // Reserve room for the envelope, continuation and jsonb's whitespace.
-    let mut remaining = 32768usize - 192;
+    let mut projection = Projection::new(d, task);
     for row in rows {
-        let Some(ch) = choice(row, d, redactors) else {
-            page.skipped += 1;
-            continue;
-        };
-        if d.get("search").is_none()
-            && !search.is_empty()
-            && !ch.label.to_lowercase().contains(&search)
-            && !ch.detail.to_lowercase().contains(&search)
-        {
-            continue;
-        }
-        let size = serde_json::to_vec(&ch).ok()?.len() + 10;
-        if page.choices.len() >= limit || size > remaining {
-            page.truncated = true;
-            continue;
-        }
-        remaining -= size;
-        page.choices.push(ch);
+        projection.push(row, d, redactors).ok()?;
     }
+    let mut page = projection.page;
     let cursor = scalar(&json, &d["page"]["next"])
         .filter(|s| s.len() <= 2048 && clean(s, redactors) && !s.chars().any(char::is_control));
     if cursor.is_some() || (d["page"].get("param").is_some() && rows.len() >= 25) {
         page.continuation = Some(Uuid::new_v4());
     }
     Some((page, cursor))
+}
+
+// Skip unrelated properties and deserialize only one catalog entry at a time.
+// Consume the whole object even after reaching the display limit: a malformed
+// tail must invalidate the result and a late match must remain searchable.
+fn project_map(d: &Value, task: &Work, body: &[u8]) -> Option<Page> {
+    use serde::de::{DeserializeSeed, Deserializer, Error, IgnoredAny, MapAccess, Visitor};
+    struct Rows<'a> {
+        route: &'a Value,
+        task: &'a Work,
+    }
+    impl<'de> DeserializeSeed<'de> for &Rows<'_> {
+        type Value = Page;
+        fn deserialize<D: Deserializer<'de>>(self, de: D) -> Result<Page, D::Error> {
+            de.deserialize_map(self)
+        }
+    }
+    impl<'de> Visitor<'de> for &Rows<'_> {
+        type Value = Page;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a keyed collection")
+        }
+        fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Page, M::Error> {
+            let mut projection = Projection::new(self.route, self.task);
+            while let Some((_, row)) = map.next_entry::<IgnoredAny, Value>()? {
+                projection
+                    .push(&row, self.route, &[])
+                    .map_err(M::Error::custom)?;
+            }
+            Ok(projection.page)
+        }
+    }
+    struct Envelope<'a> {
+        key: &'a str,
+        rows: Rows<'a>,
+    }
+    impl<'de> Visitor<'de> for Envelope<'_> {
+        type Value = Page;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a catalog response")
+        }
+        fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Page, M::Error> {
+            let mut page = None;
+            while let Some(key) = map.next_key::<String>()? {
+                if key == self.key {
+                    if page.is_some() {
+                        return Err(M::Error::custom("duplicate collection"));
+                    }
+                    page = Some(map.next_value_seed(&self.rows)?);
+                } else {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+            page.ok_or_else(|| M::Error::custom("missing collection"))
+        }
+    }
+    let mut de = serde_json::Deserializer::from_slice(body);
+    let page = de
+        .deserialize_map(Envelope {
+            key: d["items"].as_str()?.strip_prefix('/')?,
+            rows: Rows { route: d, task },
+        })
+        .ok()?;
+    de.end().ok()?;
+    Some(page)
 }
 
 #[cfg(test)]
@@ -334,6 +467,57 @@ mod tests {
     }
 
     #[test]
+    fn public_choices_keep_the_host_and_filter_before_the_limit() {
+        let route = json!({"publicHost":"feeds.example","path":"/api/{scope}/entries",
+            "items":"/data","mapValues":true,"bodyMiB":10,"label":["/title"],"value":"/id"});
+        let mut schema = json!({"fields":[{"name":"scope","type":"string"},{"name":"id","type":"string"}],
+            "lookups":{"id":route}});
+        let mut grants = std::collections::BTreeSet::new();
+        assert!(requirements(&schema, &mut grants).is_err());
+        schema["httpBodyMiB"] = json!(10);
+        requirements(&schema, &mut grants).unwrap();
+        assert_eq!(grants, ["choices:id".to_owned()].into());
+        for change in [
+            json!({"publicHost":"https://feeds.example"}),
+            json!({"publicHost":"127.0.0.1"}),
+            json!({"publicHost":"feeds.example:8080"}),
+            json!({"publicHost":"u@feeds.example"}),
+            json!({"page":{"param":"offset"}}),
+            json!({"mapValues":false}),
+            json!({"bodyMiB":20}),
+            json!({"search":"query"}),
+        ] {
+            let mut bad = schema.clone();
+            bad["lookups"]["id"]
+                .as_object_mut()
+                .unwrap()
+                .extend(change.as_object().unwrap().clone());
+            assert!(requirements(&bad, &mut grants).is_err(), "{change}");
+        }
+        describe(&mut schema);
+        assert_eq!(schema["fields"][1]["lookupPublicHost"], "feeds.example");
+        let mut t = task();
+        t.parents = json!({"scope":"a/b"});
+        let url = public_url(&route, &t, "feeds.example").unwrap();
+        assert_eq!(url.as_str(), "https://feeds.example/api/a%2Fb/entries");
+        let mut body = json!({"data":{}});
+        for n in 0..120 {
+            body["data"][format!("k{n:03}")] = json!({"title":"Patch","id":format!("AC-{n}")});
+        }
+        let raw = serde_json::to_vec(&body).unwrap();
+        let page = project_map(&route, &t, &raw).unwrap();
+        assert!(page.truncated && page.choices.len() == 100);
+        t.search = "ac-119".into();
+        let page = project_map(&route, &t, &raw).unwrap();
+        assert_eq!(page.choices[0].value, "AC-119");
+        assert!(!page.truncated);
+        assert!(project_map(&route, &t, br#"{"data":[]}"#).is_none());
+        assert!(project_map(&route, &t, br#"{"data":{},"data":{}}"#).is_none());
+        assert!(project_map(&route, &t, br#"{"data":{}}{}"#).is_none());
+        assert!(project_map(&route, &t, &raw[..raw.len() - 1]).is_none());
+    }
+
+    #[test]
     fn validation_and_discovery() {
         let cases: Value =
             serde_json::from_str(include_str!("../../fixtures/declared-lookups.json")).unwrap();
@@ -346,7 +530,9 @@ mod tests {
         }
         assert!(policy.contains("choices:id"));
         let mut schema = form(valid);
+        schema["fields"][5]["lookupPublicHost"] = json!("spoofed.example");
         describe(&mut schema);
+        assert!(schema["fields"][5].get("lookupPublicHost").is_none());
         assert_eq!(
             schema["fields"][5]["lookupParents"],
             json!([

@@ -12,7 +12,7 @@ pub struct Caller {
 pub struct Selection<'a> {
     pub flow: Uuid,
     pub kind: &'a str,
-    pub credential: Uuid,
+    pub credential: Option<Uuid>,
     pub field: &'a str,
     pub parents: Value,
     pub search: &'a str,
@@ -58,7 +58,35 @@ pub async fn begin(
         return Ok(Admission::Throttled);
     }
     let id = Uuid::new_v4();
-    let inserted = sqlx::query(
+    let inserted = if selection.credential.is_none() {
+        if selection.continuation.is_some() {
+            return Ok(Admission::Denied);
+        }
+        sqlx::query(
+            "INSERT INTO credential_jobs
+              (id,tenant_id,kind,status,expires_at,choice_user,choice_token,choice_flow,
+               choice_installation,choice_digest,choice_kind,choice_operation,choice_parents,
+               choice_search,choice_page,choice_revision)
+             SELECT $1,$2,'plugin_choices','queued',now()+interval '2 minutes',$3,$4,$5,
+                    v.installation,v.digest,$6,'choices:' || $7::text,$8,$9,1,v.revision
+               FROM plugin_access v
+              WHERE v.tenant_id=$2 AND $6=ANY(v.kinds)
+                AND (starts_with($6,'tenantpkg.') OR v.dev)
+                AND v.lookups->$6::text->'routes'->$7::text ? 'publicHost'",
+        )
+        .bind(id)
+        .bind(caller.tenant)
+        .bind(caller.user)
+        .bind(caller.token)
+        .bind(selection.flow)
+        .bind(selection.kind)
+        .bind(selection.field)
+        .bind(&selection.parents)
+        .bind(selection.search)
+        .execute(&mut *tx)
+        .await?
+    } else {
+        sqlx::query(
         "INSERT INTO credential_jobs
          (id,tenant_id,kind,status,credential_id,credential_version,expires_at,
           choice_user,choice_token,choice_flow,choice_installation,choice_digest,choice_kind,
@@ -93,7 +121,8 @@ pub async fn begin(
     ).bind(id).bind(caller.tenant).bind(caller.user).bind(caller.token)
         .bind(selection.flow).bind(selection.kind).bind(selection.credential)
         .bind(selection.field).bind(selection.parents).bind(selection.search)
-        .bind(selection.continuation).execute(&mut *tx).await?;
+    .bind(selection.continuation).execute(&mut *tx).await?
+    };
     if inserted.rows_affected() != 1
         || !sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT FROM authorized_plugin_choices WHERE tenant_id=$1 AND id=$2)",
@@ -131,6 +160,8 @@ pub async fn begin(
                 .as_object()
                 .is_some_and(|q| q.keys().any(|k| k.contains('[')));
         if !crate::workers::supports(&mut *tx, crate::workers::PLUGIN_CHOICES).await?
+            || (route.get("publicHost").is_some()
+                && !crate::workers::supports(&mut *tx, crate::workers::PUBLIC_CHOICES).await?)
             || (count > 3
                 && !crate::workers::supports(&mut *tx, crate::workers::FOUR_PARENT_CHOICES).await?)
             || (scoped

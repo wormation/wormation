@@ -15,14 +15,15 @@ const props = defineProps<{
   revision: number
 }>()
 const emit = defineEmits<{ pick: [value: string] }>()
-type State = { status: 'closed' | 'loading' }
+type State = { status: 'closed' | 'loading' | 'editing' }
   | { status: 'error'; message: string }
   | { status: 'ready'; page: LookupPluginChoicesResponse }
 const state = ref<State>({ status: 'closed' })
 const review = ref(false)
 const selected = ref<Pick<PluginChoice, 'label' | 'value'>>()
 const search = ref('')
-const credential = computed(() => typeof props.config.credential === 'string' ? props.config.credential : '')
+const publicHost = computed(() => props.field.lookup === 'declared' ? props.field.lookupPublicHost : undefined)
+const credential = computed(() => !publicHost.value && typeof props.config.credential === 'string' ? props.config.credential : '')
 const parents = computed(() => {
   const legacy = props.field.lookupParent
   const variants = props.field.lookupVariants
@@ -53,7 +54,7 @@ const parents = computed(() => {
 })
 const reason = computed(() => {
   if (!props.flowId) return 'Save this flow before looking up values.'
-  if (!credential.value) return 'Select a saved connection or enter a value manually.'
+  if (!credential.value && !publicHost.value) return 'Select a saved connection or enter a value manually.'
   if (parents.value.reason) return parents.value.reason
   if (parameterExpression(props.config, props.field.name) !== undefined) return 'Switch to a fixed value to choose from the service.'
   return ''
@@ -70,7 +71,7 @@ function close() {
   search.value = ''
 }
 onBeforeUnmount(cancel)
-watch([credential, () => JSON.stringify(parents.value), reason, () => props.revision, () => props.flowId, () => props.kind], () => {
+watch([credential, publicHost, () => JSON.stringify(parents.value), reason, () => props.revision, () => props.flowId, () => props.kind], () => {
   close()
   selected.value = undefined
   review.value = !!props.config[props.field.name]
@@ -100,6 +101,10 @@ async function load(continuation = '') {
 function filter(text: string | number) {
   cancel()
   search.value = String(text)
+  if (publicHost.value) {
+    state.value = { status: 'editing' }
+    return
+  }
   state.value = { status: 'loading' }
   timer = setTimeout(() => { void load() }, 350)
 }
@@ -116,6 +121,12 @@ function pick({ label, value }: PluginChoice) {
     class="grid gap-1 text-xs"
     @keydown.esc.stop="close"
   >
+    <p
+      v-if="publicHost"
+      class="text-muted-foreground"
+    >
+      Public lookup on {{ publicHost }}. Wormation filters the results without sending your search text to this host.
+    </p>
     <p
       v-if="selected && selected.label !== selected.value"
       class="break-all"
@@ -151,6 +162,7 @@ function pick({ label, value }: PluginChoice) {
           :model-value="search"
           placeholder="Search"
           @update:model-value="filter"
+          @keydown.enter.prevent.stop="load()"
         />
         <Button
           type="button"
@@ -158,7 +170,7 @@ function pick({ label, value }: PluginChoice) {
           variant="outline"
           @click="load()"
         >
-          Refresh
+          {{ publicHost ? 'Search' : 'Refresh' }}
         </Button>
         <Button
           type="button"

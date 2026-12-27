@@ -28,6 +28,22 @@ fn pointer(v: &Value) -> bool {
     })
 }
 
+// Require a canonical DNS name. Numeric final labels can be interpreted as IPs.
+fn public_host(host: &str) -> bool {
+    host.len() <= 253
+        && host
+            .rsplit_once('.')
+            .is_some_and(|(_, tld)| tld.len() >= 2 && tld.bytes().all(|c| c.is_ascii_lowercase()))
+        && host.split('.').all(|part| {
+            (1..=63).contains(&part.len())
+                && !part.starts_with('-')
+                && !part.ends_with('-')
+                && part
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        })
+}
+
 fn parameter(name: &str, seen: &BTreeSet<String>) -> bool {
     let mut parts = name.split('[');
     let atom = |s: &str| {
@@ -66,6 +82,9 @@ pub(crate) fn parents(d: &Value) -> Option<BTreeMap<String, bool>> {
             "when",
             "scope",
             "inherit",
+            "publicHost",
+            "mapValues",
+            "bodyMiB",
         ],
     ) || !pointer(&d["items"])
         || !pointer(&d["value"])
@@ -74,6 +93,26 @@ pub(crate) fn parents(d: &Value) -> Option<BTreeMap<String, bool>> {
             .as_array()
             .is_some_and(|a| (1..=2).contains(&a.len()) && a.iter().all(pointer))
     {
+        return None;
+    }
+    if let Some(host) = d.get("publicHost") {
+        if !public_host(host.as_str()?)
+            || ["target", "page", "search", "within"]
+                .iter()
+                .any(|k| d.get(k).is_some())
+            || d.get("mapValues").is_some_and(|v| v != true)
+            || d.get("bodyMiB")
+                .is_some_and(|v| v != 2 && !(v == 10 && d["mapValues"] == true))
+        {
+            return None;
+        }
+        if d["mapValues"] == true {
+            let name = d["items"].as_str()?.strip_prefix('/')?;
+            if name.is_empty() || name.contains(['/', '~']) {
+                return None;
+            }
+        }
+    } else if d.get("mapValues").is_some() || d.get("bodyMiB").is_some() {
         return None;
     }
     let mut result = BTreeMap::new();
@@ -203,6 +242,17 @@ pub(crate) fn validate(schema: &Value) -> Result<(), String> {
         return Ok(());
     };
     let declared = declared.as_object().ok_or("lookups: expected an object")?;
+    if let Some(host) = declared.values().find_map(|d| d.get("publicHost"))
+        && (profiles != 0
+            || declared.values().any(|d| {
+                d.get("publicHost") != Some(host)
+                    || (d["bodyMiB"] == 10 && schema["httpBodyMiB"] != 10)
+            }))
+    {
+        return Err(
+            "lookups: public choices require one fixed host and an approved body budget".into(),
+        );
+    }
     if profiles + declared.len() > 16
         || schema.get("protectedHttp").is_some()
         || schema.to_string().len() > 32768

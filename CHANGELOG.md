@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Plugins can offer optional ID pickers on a fixed public HTTPS host without a
+  saved credential. Review each route, returned fields and size limit before
+  granting access. Manual values and expressions work without lookup grants.
+
 ## [0.70.0] - 2026-12-27
 
 ### Added

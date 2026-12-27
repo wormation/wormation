@@ -1025,7 +1025,8 @@ struct LookupPluginChoices {
     /// Full installed kind, including the version and component digest.
     kind: String,
     field: String,
-    credential_id: String,
+    /// Omit only for a field with lookupPublicHost in node discovery.
+    credential_id: Option<String>,
     /// Up to four literal parent values keyed by the field names in lookupParents.
     parents: Option<std::collections::BTreeMap<String, String>>,
     search: Option<String>,
@@ -5309,7 +5310,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Ask before fetching private field choices with the selected connection and approved GET. Supply literal lookupParents or the matching lookupVariants parents (including when selectors) from node discovery. Use the target field, never a route ID. Returns label, detail, value, skipped count and opaque continuation. Narrow the search when truncated. Manual entry remains available.",
+        description = "Ask before fetching field choices with an approved GET. Omit credential_id for lookupPublicHost; otherwise use the selected connection. Supply literal lookupParents or matching lookupVariants parents from node discovery. Use the target field, never a route ID. Returns label, detail, value, skipped count and opaque continuation. Narrow the search when truncated. Manual entry remains available.",
         annotations(read_only_hint = true, open_world_hint = true)
     )]
     async fn lookup_plugin_choices(
@@ -5338,7 +5339,7 @@ impl Mcp {
             flow: id(&input.flow_id)?,
             kind: input.kind,
             field: input.field,
-            credential: id(&input.credential_id)?,
+            credential: input.credential_id.as_deref().map(id).transpose()?,
             parents: input.parents.unwrap_or_default(),
             search: input.search.unwrap_or_default(),
             continuation: input.continuation.as_deref().map(id).transpose()?,

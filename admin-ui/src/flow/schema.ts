@@ -65,6 +65,7 @@ export type Field = {
   options?: Choice[]
   searchable?: boolean
   lookup?: string
+  lookupPublicHost?: string
   lookupParent?: string
   lookupParents?: { name: string; label: string; optional: boolean }[]
   lookupVariants?: { connection: string; when: Record<string, string[]>; parents: { name: string; label: string; optional: boolean }[] }[]

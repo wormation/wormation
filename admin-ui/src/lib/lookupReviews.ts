@@ -34,7 +34,7 @@ export function plainLabel(value: string) {
 // Render only declarations we can explain in full. The host validates the
 // descriptor at installation; a newer server may know options this UI doesn't.
 function describe(d: unknown, label: (name: string) => string): string | undefined {
-  if (!only(d, ['path', 'query', 'search', 'page', 'items', 'within', 'label', 'value', 'detail', 'target', 'connection', 'when', 'scope', 'inherit'])
+  if (!only(d, ['path', 'query', 'search', 'page', 'items', 'within', 'label', 'value', 'detail', 'target', 'connection', 'when', 'scope', 'inherit', 'publicHost', 'mapValues', 'bodyMiB'])
     || !literal(d.path) || !/^\/(?:[\w.~-]+|\{\w+\})(?:\/(?:[\w.~-]+|\{\w+\}))*$/.test(d.path)
     || d.path.includes('..') || d.path.split('/').includes('.')
     || !pointer(d.items) || !pointer(d.value) || ('detail' in d && !pointer(d.detail))
@@ -49,6 +49,16 @@ function describe(d: unknown, label: (name: string) => string): string | undefin
   }
   const sends: string[] = []
   const conditions: string[] = []
+  let origin = ''
+  if ('publicHost' in d) {
+    if (!literal(d.publicHost) || d.publicHost.length > 253 || !/\.[a-z]{2,63}$/.test(d.publicHost)
+      || !d.publicHost.split('.').every(s => /^[a-z0-9-]{1,63}$/.test(s) && !s.startsWith('-') && !s.endsWith('-'))
+      || ['target', 'page', 'search', 'within'].some(k => k in d)
+      || ('mapValues' in d && (d.mapValues !== true || !/^\/[^/~]+$/.test(d.items)))
+      || ('bodyMiB' in d && d.bodyMiB !== 2 && !(d.bodyMiB === 10 && d.mapValues === true))) return
+    origin = `https://${d.publicHost}`
+    conditions.push(`Public, no credential · ${d.bodyMiB ?? 2} MiB maximum`)
+  } else if ('bodyMiB' in d || 'mapValues' in d) return
   if ('target' in d) {
     if (!field(d.target) || !field(d.connection) || !record(d.when) || !Object.keys(d.when).length) return
     conditions.push(`connection type ${d.connection}`)
@@ -94,9 +104,9 @@ function describe(d: unknown, label: (name: string) => string): string | undefin
       sends.push(`${d.page.cursor}=cursor from ${d.page.next || 'root'}`)
     } else return
   }
-  const parts = [...conditions, `GET ${d.path}`]
+  const parts = [...conditions, `GET ${origin}${d.path}`]
   if (sends.length) parts.push(`sends ${sends.join(', ')}`)
-  parts.push(`reads ${d.items || 'root array'}`)
+  parts.push(`reads ${d.mapValues ? 'object values at ' : ''}${d.items || 'root array'}`)
   if ('within' in d) {
     if (!only(d.within, ['match', 'field', 'items']) || !field(d.within.field)
       || !pointer(d.within.match) || !pointer(d.within.items)) return
@@ -134,7 +144,8 @@ export function lookupReviews(plugin: PluginVersion): Map<string, LookupReview> 
       const target = record(route) && field(route.target) ? route.target : name
       const review: LookupReview = {
         title: `Look up ${label(target)}`,
-        description: `${description} · ${scope ? plainLabel(scope.label) : 'Selected node connection'}`,
+        description: record(route) && route.publicHost ? description
+          : `${description} · ${scope ? plainLabel(scope.label) : 'Selected node connection'}`,
       }
       if (scope) {
         // Sort object keys recursively. Preserve array order, types and all

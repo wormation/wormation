@@ -200,7 +200,15 @@ Upgrade the packer, verifier, server, workers and editor together. Older
 hosts reject the new requirement. Search alone can use a plain select
 in older editors. The server and worker check each dependent selection.
 
-== Look up a value with a saved connection
+== Look up a field value
+
+In a saved flow, select *Look up* in the sidebar or expanded node details.
+For a public lookup, check the destination shown beside the field. Enter a
+title or ID and press Enter to search. Each submission makes one request.
+The worker sends the declared parameters to that host and filters the
+results locally. Only selecting a result changes the field.
+
+=== Look up a value with a saved connection
 
 Choose a saved connection and open *Look up* beside a text field. For a
 branch or label, enter a literal repository such as `team/tools` first.
@@ -233,7 +241,30 @@ action allows one GET, up to 10 seconds, 2 MiB upstream, 25 choices per page and
 32 KiB of results. Search is limited to 256 UTF-8 bytes. Each user may
 have two requests in flight per tenant and 30 requests per minute.
 
-=== Declare a service lookup
+=== Declare a public lookup
+
+On an unbound protocol 0.3.0 kind, give every lookup the same `publicHost`
+from the manifest's fixed `hosts`. For example, on a string field named `id`:
+
+[source,json]
+----
+{"lookups":{"id":{"publicHost":"feeds.example","path":"/releases",
+ "items":"/data","mapValues":true,"label":["/title","/id"],"value":"/id","detail":"/id"}}}
+----
+
+Request `choices:id` separately. This grants no workflow HTTP access.
+Use `mapValues: true` for a keyed object at a single top-level property;
+omit it for arrays. The worker enforces public HTTPS on port 443, without
+redirects, cookies, credentials or private network exceptions. Each explicit
+search performs one GET and filters locally before returning at most 100
+matches in 32 KiB. No paging, remote search, scoped variants or `within`.
+Responses default to 2 MiB. Only a public map on a kind declaring
+`httpBodyMiB: 10` can opt in to `bodyMiB: 10` on the reviewed route.
+For MCP, use the same tool consent and scopes as for a connection lookup.
+Omit `credential_id` only when discovery shows `lookupPublicHost`.
+Upgrade the server, workers and release tools before using these declarations.
+
+=== Declare a connection-based service lookup
 
 For a protocol 0.3.0 node, add `lookups` to the form and `choices:entryId`
 alongside `http` in the kind's manifest `requires`. Upgrade the packer,

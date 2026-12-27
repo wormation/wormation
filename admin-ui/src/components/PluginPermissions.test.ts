@@ -33,6 +33,16 @@ function fixture(declarations: Record<string, unknown>[], connections: (string |
   })
 }
 
+it('explains the public origin, projection and large response grant without a connection', () => {
+  const route = { publicHost: 'feeds.example', path: '/catalog', items: '/data', mapValues: true,
+    bodyMiB: 10, label: ['/title'], value: '/id' }
+  const rows = permissionRows(fixture([{ entry: route }], [undefined])).lookups
+  expect(rows[0]?.description).toContain('Public, no credential · 10 MiB maximum')
+  expect(rows[0]?.description).toContain('GET https://feeds.example/catalog')
+  expect(rows[0]?.description).toContain('object values at /data')
+  expect(rows[0]?.description).not.toContain('Selected node connection')
+})
+
 it('reviews scoped GET alternatives and bracketed paging separately', () => {
   const route = { target: 'sku', connection: 'paas', when: { operation: ['product.get'] },
     path: '/rest/{store}/V1/products', scope: 'store', inherit: 'store_code', items: '/items',

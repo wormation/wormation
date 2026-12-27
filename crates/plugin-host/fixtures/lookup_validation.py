@@ -3,6 +3,7 @@
 Run after building the server and mock_worker.py. The fixture guest returns
 the form verbatim so these cases reach the host without an SDK pre-check.
 """
+import argparse
 import base64
 import json
 import os
@@ -15,6 +16,9 @@ import integration as api
 
 def invalid_forms(cases):
     fields = cases["fields"]
+    yield dict(fields=fields, lookups={"id": cases["publicMap"]})
+    for change in cases["invalidPublicOverrides"]:
+        yield dict(fields=fields, httpBodyMiB=10, lookups={"id": {**cases["publicMap"], **change}})
     route = cases["valid"][0]
     for change in cases["invalidOverrides"]:
         yield dict(fields=fields, lookups={"id": {**route, **change}})
@@ -33,7 +37,7 @@ def invalid_forms(cases):
     yield dict(fields=extra, lookups={"f5": dict(route, path="/{f0}/{f1}/{f2}/{f3}/{f4}", query={})})
 
 
-def check(work, call, calls):
+def check(work, call, calls, *, validation_only=False):
     fixtures = Path(__file__).parent
     cases = json.loads((fixtures / "declared-lookups.json").read_text())
     guest = (fixtures / "choices/guest.rs").read_text()
@@ -124,6 +128,15 @@ wormation-plugin-sdk = {{ path = "{sdk}", features = ["guest-v3", "forms"] }}
     base = dict(kind=kind, flowId=flow["id"], credentialId=credential)
     parents = dict(scope="team", project="tools", pull="3")
     full = dict(parents, review="42")
+    try:
+        call("PluginService/LookupPluginChoices", kind=kind, flowId=flow["id"], field="id", parents=full)
+    except RuntimeError as err:
+        assert "approval" in str(err) and not calls, err
+    else:
+        raise AssertionError("an omitted credential enabled an authenticated lookup")
+    if validation_only:
+        print("Authenticated lookup rejected the omitted credential")
+        return
     def lookup(field, values):
         return call("PluginService/LookupPluginChoices", **base, field=field, parents=values)
     def denied(field, values, message=""):
@@ -158,10 +171,16 @@ wormation-plugin-sdk = {{ path = "{sdk}", features = ["guest-v3", "forms"] }}
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--validation-only", action="store_true",
+                        help="Check pack, upload and mandatory credentials with a stock worker")
+    args = parser.parse_args()
     calls = []
     def respond(method, path, headers, raw):
         assert method == "GET" and not raw and headers["x-fixture-origin"] == "https://projects.example"
         calls.append(path)
         return 200, [dict(path="src/guide.md", id=73 if path.endswith("/comments") else 42)]
-    with tempfile.TemporaryDirectory() as tmp, api.tenant(respond) as client:
-        check(Path(tmp), client, calls)
+    tenant = (api.tenant(None, worker_binary=api.ROOT / "target/debug/wormation-worker")
+              if args.validation_only else api.tenant(respond))
+    with tempfile.TemporaryDirectory() as tmp, tenant as client:
+        check(Path(tmp), client, calls, validation_only=args.validation_only)

@@ -61,13 +61,13 @@ def build():
     let mut r = wormation_observability::http_client::execute(&client, request.unwrap(), false)"""))
         oauth = work / "crates/credentials/src/oauth.rs"
         text = oauth.read_text()
-        marker = "let mut response = request.send().await.map_err(|_| Error::Transport)?;"
+        marker = "let mut response = request.send().await.map_err(Error::Transport)?;"
         if text.count(marker) != 1:
             raise RuntimeError("Review the OAuth exchange transport")
-        oauth.write_text(text.replace(marker, """let mut request = request.build().map_err(|_| Error::Transport)?;
+        oauth.write_text(text.replace(marker, """let mut request = request.build().map_err(Error::Transport)?;
         use reqwest::Client;
 """ + TRANSPORT + """
-        let mut response = response.map_err(|_| Error::Transport)?;"""))
+        let mut response = response.map_err(Error::Transport)?;"""))
         # Secret injection and literal IP authorization happen before this
         # send. Route only the plugin credential test through the same fixture.
         jobs = work / "crates/worker/src/credential_jobs.rs"

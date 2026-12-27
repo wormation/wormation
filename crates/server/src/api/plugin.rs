@@ -610,7 +610,9 @@ impl PluginService for PluginApi {
             flow: parse_id(&input.flow_id)?,
             kind: input.kind,
             field: input.field,
-            credential: parse_id(&input.credential_id)?,
+            credential: (!input.credential_id.is_empty())
+                .then(|| parse_id(&input.credential_id))
+                .transpose()?,
             parents: input.parents.into_iter().collect(),
             search: input.search,
             continuation: (!input.continuation.is_empty())

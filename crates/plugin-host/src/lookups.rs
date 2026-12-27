@@ -30,7 +30,10 @@ fn key(name: &str) -> bool {
 pub(super) fn requirements(schema: &Value, requires: &mut BTreeSet<String>) -> Result<()> {
     crate::lookup_schema::validate(schema).map_err(anyhow::Error::msg)?;
     if let Some(declared) = schema["lookups"].as_object() {
-        ensure!(requires.contains("http"), "declared lookups require HTTP");
+        ensure!(
+            requires.contains("http") || declared.values().any(|d| d.get("publicHost").is_some()),
+            "connection lookups require HTTP"
+        );
         requires.extend(declared.keys().map(|name| format!("choices:{name}")));
     }
     let Some(fields) = schema["fields"].as_array() else {
@@ -85,7 +88,7 @@ pub struct Request {
     pub flow: Uuid,
     pub kind: String,
     pub field: String,
-    pub credential: Uuid,
+    pub credential: Option<Uuid>,
     #[serde(default)]
     pub parents: std::collections::BTreeMap<String, String>,
     #[serde(default)]
@@ -308,6 +311,43 @@ pub async fn lookup(pool: &PgPool, caller: jobs::Caller, request: Request) -> Re
     .map_err(|_| UNAVAILABLE)?
 }
 
+async fn public_body(response: reqwest::Response, route: &Value) -> Result<Vec<u8>, &'static str> {
+    let limit = if route["mapValues"] == true && route["bodyMiB"] == 10 {
+        10
+    } else {
+        2
+    };
+    Network::read_response(response, None, None, Some(limit * 1024 * 1024))
+        .await
+        .map(|response| response.body)
+        .map_err(|_| UNEXPECTED)
+}
+
+#[tokio::test]
+async fn public_body_limits_are_per_map_and_inclusive() {
+    use serde_json::json;
+    for (route, mib) in [
+        (json!({}), 2),
+        (json!({"mapValues":true}), 2),
+        (json!({"bodyMiB":10}), 2),
+        (json!({"mapValues":true,"bodyMiB":10}), 10),
+    ] {
+        let size = mib * 1024 * 1024;
+        for bytes in [size, size + 1] {
+            let response = ::http::Response::new(vec![b' '; bytes]);
+            let body = public_body(response.into(), &route).await;
+            assert_eq!(
+                body.map(|b| b.len()),
+                if bytes == size {
+                    Ok(size)
+                } else {
+                    Err(UNEXPECTED)
+                }
+            );
+        }
+    }
+}
+
 pub async fn execute(
     pool: &PgPool,
     job: &Job,
@@ -321,7 +361,6 @@ pub async fn execute(
     };
     let fetch = async {
         let task = authorized().await?;
-        let credential = job.credential_id.ok_or(DENIED)?;
         if let Some(d) = &task.declaration {
             declared::validate_parents(d, &task.parents).ok_or(INVALID)?;
         } else if task.parent.as_deref().is_some_and(|s| !repository(s)) {
@@ -331,13 +370,52 @@ pub async fn execute(
             pool,
             job.tenant_id,
             task.installation,
-            Some(credential),
+            job.credential_id,
             task.recipe.as_deref(),
             None,
         )
         .await
         .map_err(|_| UNAVAILABLE)?
         .ok_or(DENIED)?;
+        if let Some(d) = task
+            .declaration
+            .as_ref()
+            .filter(|d| d.get("publicHost").is_some())
+        {
+            if job.credential_id.is_some() || task.recipe.is_some() || task.cursor.is_some() {
+                return Err(DENIED);
+            }
+            let host = d["publicHost"].as_str().ok_or(INVALID)?;
+            let target = declared::public_url(d, &task, host).ok_or(INVALID)?;
+            let request = HttpRequest {
+                method: "GET".into(),
+                url: target.into(),
+                headers: vec![],
+                body: None,
+            };
+            // Public jobs never inherit the tenant's private network exceptions.
+            let prepared = Network::scoped(Vec::new())
+                .prepare(&HashSet::from_iter(hosts), request, None, None)
+                .map_err(|_| DENIED)?;
+            authorized().await?;
+            let (response, _) = Network::dispatch(prepared).await.map_err(|_| UNAVAILABLE)?;
+            match response.status().as_u16() {
+                200 => {}
+                429 => return Err(RATE),
+                404 => return Err("The requested resource was not found at the service."),
+                _ => return Err(UNAVAILABLE),
+            }
+            let body = public_body(response, d).await?;
+            let (page, _) = declared::project(d, &task, &body, &[]).ok_or(UNEXPECTED)?;
+            let payload = serde_json::to_value(page).map_err(|_| UNAVAILABLE)?;
+            if payload.to_string().len() > 32768 {
+                return Err(UNAVAILABLE);
+            }
+            return jobs::complete(pool, job.tenant_id, job.id, payload, None, None)
+                .await
+                .map_err(|_| UNAVAILABLE);
+        }
+        let credential = job.credential_id.ok_or(DENIED)?;
         let source = resolver
             .resolve(credential)
             .await
