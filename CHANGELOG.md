@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.70.0] - 2026-12-27
+
 ### Added
 
 - Library shows the version to edit (for example, **Edit v2**) and asks before
@@ -17,7 +19,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   deadline and connected steps. Publication review counts pending requests.
   Upgrade a draft to Approval v2 for frozen business context, custom decisions
   and typed reviewer inputs. V2 decisions require the signed-in inbox.
-  [Drain and upgrade all replicas together](docker/migrations/approval-v2.md).
+  [Drain and upgrade all replicas together](https://github.com/wormation/wormation/blob/v0.70.0/docker/migrations/approval-v2.md).
 - Plugins can sign in to self-hosted services that issue their own OAuth tokens.
   Users enter the Service URL, client ID and secret once. Wormation requests and
   renews the token below that address. Upgrade the server and all workers before
@@ -1601,7 +1603,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.69.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.70.0...main
+[0.70.0]: https://github.com/wormation/wormation/compare/v0.69.0...v0.70.0
 [0.69.0]: https://github.com/wormation/wormation/compare/v0.68.0...v0.69.0
 [0.68.0]: https://github.com/wormation/wormation/compare/v0.67.1...v0.68.0
 [0.67.1]: https://github.com/wormation/wormation/compare/v0.67.0...v0.67.1
