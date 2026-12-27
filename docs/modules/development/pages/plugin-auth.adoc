@@ -224,9 +224,9 @@ Approving the destination also covers the token request, so `hosts` needs no
 extra entry. The request follows the network rules of plugin requests, including
 the tenant's allowlist, and never follows redirects.
 
-This requires a Wormation version newer than v0.69.0 on the packer, server and
-every worker. Older versions reject the package. The host refuses to approve the
-type while an older worker is online.
+This requires Wormation v0.70.0 or later on the packer, server and every
+worker. Older versions reject the package. The host refuses to approve the type
+while an older worker is online.
 
 Remove these packages before rolling Wormation back. An older version cannot
 load any plugin of a tenant while one of them is installed. If this happens,

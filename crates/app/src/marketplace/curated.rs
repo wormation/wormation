@@ -615,7 +615,18 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
             Ok(Some((parse(&fixture()).unwrap(), Some("\"v1\"".into()))))
         };
-        let (a, b) = tokio::join!(load(&pool, false, ok), load(&pool, false, ok));
+        // The second visit starts while the first one is still fetching.
+        let started = tokio::sync::Notify::new();
+        let slow = |_etag: Option<String>| async {
+            calls.fetch_add(1, SeqCst);
+            started.notify_one();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            Ok(Some((parse(&fixture()).unwrap(), Some("\"v1\"".into()))))
+        };
+        let (a, b) = tokio::join!(load(&pool, false, slow), async {
+            started.notified().await;
+            load(&pool, false, ok).await
+        });
         assert_eq!(a.unwrap().generation, 1);
         assert_eq!(b.unwrap().catalog.plugins[0].package, "demo");
         load(&pool, false, ok).await.unwrap();
