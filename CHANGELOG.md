@@ -6,11 +6,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.71.0] - 2026-12-27
+
 ### Added
 
 - Plugins can offer optional ID pickers on a fixed public HTTPS host without a
   saved credential. Review each route, returned fields and size limit before
   granting access. Manual values and expressions work without lookup grants.
+  [Upgrade the server, workers and Admin UI together](https://github.com/wormation/wormation/blob/v0.71.0/docker/migrations/v0.71.0.md).
 
 ## [0.70.0] - 2026-12-27
 
@@ -1615,7 +1618,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.70.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.71.0...main
+[0.71.0]: https://github.com/wormation/wormation/compare/v0.70.0...v0.71.0
 [0.70.0]: https://github.com/wormation/wormation/compare/v0.69.0...v0.70.0
 [0.69.0]: https://github.com/wormation/wormation/compare/v0.68.0...v0.69.0
 [0.68.0]: https://github.com/wormation/wormation/compare/v0.67.1...v0.68.0
