@@ -24,8 +24,9 @@ impl Policy {
 const UNKNOWN: Policy = Policy::Locked("Create a separate credential for this setting.");
 
 pub fn builtin(kind: &str, name: &str) -> Policy {
-    let Some(field) =
-        descriptor::by_id(kind).and_then(|d| d.fields.iter().find(|f| f.name == name))
+    let Some(field) = descriptor::by_id(kind)
+        .or_else(|| descriptor::saved_only(kind))
+        .and_then(|d| d.fields.iter().find(|f| f.name == name))
     else {
         return UNKNOWN;
     };
@@ -85,10 +86,15 @@ pub fn plugin(auth: &Auth, name: &str, secret: bool) -> Policy {
 }
 
 pub fn fixed(saved: &PublicMeta, name: &str) -> bool {
-    saved
-        .get(presets::PRESET_ID_FIELD)
-        .and_then(|id| presets::by_id(id))
-        .is_some_and(|p| p.fixed_fields.iter().any(|(key, _)| *key == name))
+    match saved.get(presets::PRESET_ID_FIELD).map(String::as_str) {
+        Some("google-calendar" | "google-drive" | "youtube" | "gmail" | "github-oauth") => {
+            matches!(name, "origin" | "authorizationUrl" | "tokenUrl")
+        }
+        Some("todoist" | "capacities" | "telegram-bot") => name == "origin",
+        Some("postiz" | "nocodb") => name == "header",
+        Some("discord-bot") => matches!(name, "origin" | "header"),
+        _ => false,
+    }
 }
 
 pub fn ai_base(kind: &str, value: &str) -> Result<url::Url, Error> {
@@ -155,13 +161,19 @@ mod tests {
                 assert_eq!(policy == Policy::Secret, f.secret);
             }
         }
-        for preset in presets::PRESETS {
-            let saved = [(presets::PRESET_ID_FIELD.into(), preset.id.into())].into();
-            for (name, _) in preset.fixed_fields {
-                assert!(fixed(&saved, name));
-                assert_ne!(builtin(preset.credential_type, name), UNKNOWN);
+        for id in ["telegramBot", "webhookUrl"] {
+            assert!(descriptor::by_id(id).is_none());
+            for field in descriptor::saved_only(id).unwrap().fields {
+                assert_ne!(builtin(id, field.name), UNKNOWN);
             }
         }
+        let saved = |id: &str| [(presets::PRESET_ID_FIELD.into(), id.into())].into();
+        assert!(fixed(&saved("google-calendar"), "tokenUrl"));
+        assert!(fixed(&saved("telegram-bot"), "origin"));
+        assert!(fixed(&saved("nocodb"), "header"));
+        assert!(!fixed(&saved("nocodb"), "origin"));
+        assert!(fixed(&saved("discord-bot"), "header"));
+        assert!(fixed(&saved("discord-bot"), "origin"));
         assert_eq!(builtin("openAiApi", "futureTarget"), UNKNOWN);
     }
 

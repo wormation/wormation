@@ -9,7 +9,7 @@ export default {
       'Choose Edit and review Flow usage. Saving affects all references, including published flows. To move only some flows, create a separate credential.',
       'For an OpenAI-compatible API, edit Base URL, including its path. Clear it to restore https://api.openai.com/v1/. Re-enter the API key for the new endpoint. Changing only the name, model or rates keeps the key.',
       'Changes to the destination or transport require all saved secrets again. Stored in Wormation replaces external references on save. To keep a secret manager or deployment alias, create a separate credential. Anonymous connections need no key.',
-      'Test connection sends a real request. Cancel discards unsaved edits. For SSH and SFTP verify the new fingerprint independently. For OAuth, save and reconnect before testing. Service presets and shared apps control some fields.',
+      'Test connection sends a real request. Cancel discards unsaved edits. For SSH and SFTP verify the new fingerprint independently. For OAuth, save and reconnect before testing. Existing service presets and shared apps control some fields.',
     ] },
     { title: 'Change a Discord Webhook destination', paragraphs: [
       'Edit the Discord plugin’s Webhook credential and replace its encrypted URL with the one copied from the new channel’s Integrations → Webhooks settings. Save to switch every flow using this credential on its next run.',
@@ -70,7 +70,14 @@ export default {
       'Webhook Bearer, Webhook Basic and Webhook Header can use a secret-manager reference for their secret field. A worker checks the value and the server stores only a verifier. Username and header name stay in Wormation.',
       'After rotating the value upstream, the next request refreshes the verifier automatically, or select Recheck. The previous value stops working within about ten seconds. If no worker can verify the secret, incoming requests return 503 and the credential shows Secret unavailable. Switch to Stored in Wormation to roll back.',
     ] },
-    { title: 'Create a credential', steps: ['Select New credential and choose a service preset (such as Google Calendar, Google Drive, YouTube, Todoist, or Home Assistant) or a generic credential type. Creating a credential from a node pre-selects its matching service preset.', 'Enter a recognizable name and the required fields. For OAuth 2 services, copy the displayed callback URL into your provider settings, choose an access scope, and select Save & Connect to authorize inline.', 'For testable types, select Test connection to verify the settings on a worker before closing the dialog.'] },
+    { title: 'Create a credential', steps: [
+      'Select New credential. Under Plugin credentials, choose an approved service such as Telegram, Discord, Home Assistant or NocoDB. For Google services including YouTube, look under Credential providers. For HTTP, databases and Marketplace API credentials, choose Generic & infrastructure.',
+      'Enter a recognizable name and the required fields. For OAuth 2, register the displayed callback URL with the provider and select Save & Authorize.',
+      'If available, select Test connection to verify the settings on a worker before closing the dialog.',
+    ] },
+    { title: 'Use an existing service credential', paragraphs: [
+      'You can still edit credentials created from older service presets. When moving a flow to a plugin, choose the account required by the plugin or create one from the node. Wormation keeps the old credential separate and does not copy its secrets.',
+    ] },
     { title: 'Update or remove a credential', paragraphs: ['Administrators can use the credential’s actions menu to edit, test, authorize, or delete it, depending on the credential type. Before removing it, check where it is used and switch those flows to a replacement. Credentials belong to the current tenant. Use Environments for non-secret workflow variables.', 'Review credential in the plugin removal dialog opens the saved account here, even if its version is disabled. Zero flows does not release the dependency. To keep an embedded account, return to Plugins and approve reuse on another compatible version. A provider still owns its shared accounts.'] },
   ],
 } satisfies GuideArticle

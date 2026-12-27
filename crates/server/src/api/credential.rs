@@ -86,6 +86,20 @@ struct Kind<'a> {
 }
 
 impl<'a> Kind<'a> {
+    async fn lookup_saved(
+        pool: &wormation_db::PgPool,
+        tenant: Uuid,
+        id: &'a str,
+    ) -> Result<Self, Status> {
+        if let Some(b) = descriptor::saved_only(id) {
+            return Ok(Self {
+                id,
+                schema: Schema::Builtin(b),
+            });
+        }
+        Self::lookup(pool, tenant, id).await
+    }
+
     async fn lookup(
         pool: &wormation_db::PgPool,
         tenant: Uuid,
@@ -199,6 +213,49 @@ fn grpc_definition(definition: wormation_integrations::grpc::Definition) -> pb::
             .map(|message| message.to_string())
             .unwrap_or_default(),
     }
+}
+
+fn builtin_type(kind: &descriptor::CredentialType) -> pb::CredentialType {
+    pb::CredentialType {
+        r#type: kind.id.into(),
+        authorization_code: kind.id == oauth::AUTHORIZATION_CODE,
+        display_name: kind.label.into(),
+        testable: kind.testable(),
+        supports_external_fields: kind.allows_external_fields(),
+        supports_managed_fields: kind.allows_managed_fields(),
+        fields: kind
+            .fields
+            .iter()
+            .map(|field| {
+                let (policy, reason) = edit::builtin(kind.id, field.name).wire();
+                pb::CredentialField {
+                    name: field.name.into(),
+                    label: field.label.into(),
+                    edit_policy: policy.into(),
+                    lock_reason: reason.into(),
+                    secret: field.secret,
+                    required: field.required,
+                    ..Default::default()
+                }
+            })
+            .collect(),
+        ..Default::default()
+    }
+}
+
+fn legacy_edit_type(row: &credentials::Metadata) -> Option<pb::CredentialType> {
+    let kind = descriptor::saved_only(&row.kind).or_else(|| {
+        row.public_meta.get(presets::PRESET_ID_FIELD)?;
+        descriptor::by_id(&row.kind)
+    })?;
+    let mut schema = builtin_type(kind);
+    for field in &mut schema.fields {
+        if edit::fixed(&row.public_meta, &field.name) {
+            field.edit_policy = "locked".into();
+            field.lock_reason = "This setting is fixed by the original service preset.".into();
+        }
+    }
+    Some(schema)
 }
 
 #[tonic::async_trait]
@@ -625,31 +682,7 @@ impl CredentialService for CredentialApi {
         req: Request<pb::ListCredentialTypesRequest>,
     ) -> Result<Response<pb::ListCredentialTypesResponse>, Status> {
         let tenant = auth::principal(&req)?.tenant_id;
-        let mut types: Vec<_> = descriptor::TYPES
-            .iter()
-            .map(|kind| pb::CredentialType {
-                r#type: kind.id.into(),
-                authorization_code: kind.id == oauth::AUTHORIZATION_CODE,
-                display_name: kind.label.into(),
-                testable: kind.testable(),
-                supports_external_fields: kind.allows_external_fields(),
-                supports_managed_fields: kind.allows_managed_fields(),
-                fields: kind
-                    .fields
-                    .iter()
-                    .map(|field| pb::CredentialField {
-                        name: field.name.into(),
-                        label: field.label.into(),
-                        edit_policy: edit::builtin(kind.id, field.name).wire().0.into(),
-                        lock_reason: edit::builtin(kind.id, field.name).wire().1.into(),
-                        secret: field.secret,
-                        required: field.required,
-                        ..Default::default()
-                    })
-                    .collect(),
-                ..Default::default()
-            })
-            .collect();
+        let mut types: Vec<_> = descriptor::TYPES.iter().map(builtin_type).collect();
         let mut versions = wormation_db::plugins_dev::runtime_versions(&self.state.pool, tenant)
             .await
             .map_err(db_err)?;
@@ -743,39 +776,6 @@ impl CredentialService for CredentialApi {
                 });
             }
         }
-        let presets = presets::PRESETS
-            .iter()
-            .map(|preset| pb::CredentialPreset {
-                id: preset.id.into(),
-                display_name: preset.display_name.into(),
-                icon: preset.icon.into(),
-                credential_type: preset.credential_type.into(),
-                provider_id: preset.provider_id.unwrap_or_default().into(),
-                // Service presets remain usable for HTTP credentials. Plugin
-                // node bindings come from the installed package's manifest.
-                node_kinds: Vec::new(),
-                fixed_fields: preset
-                    .fixed_fields
-                    .iter()
-                    .map(|(k, v)| ((*k).into(), (*v).into()))
-                    .collect(),
-                default_fields: preset
-                    .default_fields
-                    .iter()
-                    .map(|(k, v)| ((*k).into(), (*v).into()))
-                    .collect(),
-                scope_options: preset
-                    .scope_options
-                    .iter()
-                    .map(|opt| pb::CredentialScopeOption {
-                        value: opt.value.into(),
-                        label: opt.label.into(),
-                        description: opt.description.into(),
-                    })
-                    .collect(),
-                setup_hint: preset.setup_hint.into(),
-            })
-            .collect();
         let oauth_redirect_uri = self
             .state
             .oauth_redirect
@@ -793,7 +793,7 @@ impl CredentialService for CredentialApi {
             .collect();
         Ok(Response::new(pb::ListCredentialTypesResponse {
             types,
-            presets,
+            presets: Vec::new(),
             oauth_redirect_uri,
             oauth_providers,
         }))
@@ -904,6 +904,7 @@ impl CredentialService for CredentialApi {
         if name.is_empty() {
             return Err(Status::invalid_argument("credential name is required"));
         }
+        reject_preset(req.preset_id.as_deref())?;
         let kind = Kind::lookup(&self.state.pool, principal.tenant_id, &req.r#type).await?;
         let key = self.key()?;
         let key_id = key.id();
@@ -941,7 +942,7 @@ impl CredentialService for CredentialApi {
         let references: wormation_credentials::ExternalFields =
             req.external_fields.into_iter().collect();
         let sources = managers::validation_sources(&references, &managed)?;
-        let (mut public_meta, secrets) = kind
+        let (public_meta, secrets) = kind
             .split_with_sources(
                 req.fields.into_iter().collect(),
                 true,
@@ -951,16 +952,6 @@ impl CredentialService for CredentialApi {
                 oauth_app.is_some(),
             )
             .map_err(invalid_field)?;
-        apply_preset_id(&mut public_meta, kind.id, req.preset_id.as_deref())?;
-        validate_preset_secret(&public_meta, &secrets)?;
-        if let Some(app) = &oauth_app
-            && let Some(preset) = public_meta
-                .get(presets::PRESET_ID_FIELD)
-                .and_then(|id| presets::by_id(id))
-            && preset.provider_id != Some(app.provider_id.as_str())
-        {
-            return Err(invalid_field(Error::InvalidOAuthApp));
-        }
         let verifier = inbound_verifier(&kind, &secrets, &public_meta).await?;
         let sealed_fields = key
             .seal_fields(address, &secrets)
@@ -1045,7 +1036,7 @@ impl CredentialService for CredentialApi {
                 "plugin credential link is unavailable",
             ));
         }
-        let kind = Kind::lookup(pool, address.tenant, target).await?;
+        let kind = Kind::lookup_saved(pool, address.tenant, target).await?;
         let name = validate_name(&req.name)?;
         let key = self.key()?;
         let key_id = key.id();
@@ -1063,8 +1054,8 @@ impl CredentialService for CredentialApi {
                 current.oauth_app_id.is_some(),
             )
             .map_err(invalid_field)?;
-        validate_preset_secret(&current.public_meta.0, &secrets)?;
         if let Some(expected) = req.replace_secrets_at {
+            validate_legacy_webhook(&current, &secrets)?;
             if !req.name.is_empty()
                 || !public_meta.is_empty()
                 || !sources.is_empty()
@@ -1244,7 +1235,7 @@ impl CredentialService for CredentialApi {
             .await
             .map_err(db_err)?
             .ok_or_else(|| Status::not_found("credential not found"))?;
-        if !Kind::lookup(pool, address.tenant, &current.kind)
+        if !Kind::lookup_saved(pool, address.tenant, &current.kind)
             .await?
             .testable()
         {
@@ -1297,7 +1288,12 @@ impl CredentialService for CredentialApi {
         managers::admin(&principal)?;
         let tenant = principal.tenant_id;
         let input = req.into_inner();
-        let kind = Kind::lookup(&self.state.pool, tenant, &input.r#type).await?;
+        reject_preset(input.preset_id.as_deref())?;
+        let kind = if input.credential_id.is_some() {
+            Kind::lookup_saved(&self.state.pool, tenant, &input.r#type).await?
+        } else {
+            Kind::lookup(&self.state.pool, tenant, &input.r#type).await?
+        };
         if !kind.testable() {
             return Err(Status::failed_precondition(
                 "this credential type has no connection test",
@@ -1383,11 +1379,8 @@ impl CredentialService for CredentialApi {
                 )
                 .await?
                 .snapshot;
-        } else {
-            if input.expected_updated_at.is_some() || input.draft_host_key.is_some() {
-                return Err(Status::invalid_argument("Expected a saved credential"));
-            }
-            apply_preset_id(&mut public_meta, kind.id, input.preset_id.as_deref())?;
+        } else if input.expected_updated_at.is_some() || input.draft_host_key.is_some() {
+            return Err(Status::invalid_argument("Expected a saved credential"));
         }
         let id = Uuid::new_v4();
         let payload = key
@@ -1555,17 +1548,13 @@ impl CredentialService for CredentialApi {
         if let Some(scope) = public.get("scope").filter(|value| !value.is_empty()) {
             provider.query_pairs_mut().append_pair("scope", scope);
         }
-        if let Some(oauth_provider) = public
-            .get(presets::PRESET_ID_FIELD)
-            .and_then(|id| presets::by_id(id))
-            .and_then(|preset| preset.oauth_provider())
-        {
+        if presets::legacy_google_consent(public) {
             let existing: std::collections::HashSet<String> = provider
                 .query_pairs()
                 .map(|(key, _)| key.into_owned())
                 .collect();
             let mut pairs = provider.query_pairs_mut();
-            for &(key, value) in oauth_provider.extra_auth_params {
+            for (key, value) in [("access_type", "offline"), ("prompt", "consent")] {
                 if !existing.contains(key) {
                     pairs.append_pair(key, value);
                 }
@@ -2279,13 +2268,15 @@ fn invalid_field(err: Error) -> Status {
     Status::invalid_argument(err.to_string())
 }
 
-fn validate_preset_secret(
-    meta: &std::collections::BTreeMap<String, String>,
+fn validate_legacy_webhook(
+    current: &credentials::Metadata,
     secrets: &SecretFields,
 ) -> Result<(), Status> {
-    if meta
-        .get(presets::PRESET_ID_FIELD)
-        .is_some_and(|id| id == "discord-webhook")
+    if current.kind == "webhookUrl"
+        && current
+            .public_meta
+            .get(presets::PRESET_ID_FIELD)
+            .is_some_and(|id| id == "discord-webhook")
         && secrets
             .get("url")
             .is_some_and(|url| presets::discord_webhook(url).is_none())
@@ -2297,21 +2288,12 @@ fn validate_preset_secret(
     Ok(())
 }
 
-fn apply_preset_id(
-    public_meta: &mut credentials::PublicMeta,
-    credential_type: &str,
-    preset_id: Option<&str>,
-) -> Result<(), Status> {
-    let Some(id) = preset_id.map(str::trim).filter(|id| !id.is_empty()) else {
-        return Ok(());
-    };
-    let Some(preset) = presets::by_id(id) else {
-        return Err(invalid_field(Error::InvalidPreset));
-    };
-    if preset.credential_type != credential_type {
-        return Err(invalid_field(Error::InvalidPreset));
+fn reject_preset(preset_id: Option<&str>) -> Result<(), Status> {
+    if preset_id.is_some_and(|id| !id.trim().is_empty()) {
+        return Err(Status::invalid_argument(
+            "Service presets have been retired. Choose a credential from an approved plugin or provider.",
+        ));
     }
-    public_meta.insert(presets::PRESET_ID_FIELD.into(), preset.id.into());
     Ok(())
 }
 
@@ -2417,6 +2399,7 @@ fn to_pb(
         row.has_oauth_refresh_token,
     );
     pb::Credential {
+        edit_type: legacy_edit_type(&row),
         edit_lock_reason: if row.protected_only {
             "This credential is managed by a protected operation. Review its binding in Plugins."
                 .into()
@@ -4864,9 +4847,14 @@ mod tests {
         );
     }
 
+    async fn mark_legacy_calendar(pool: &PgPool, address: Address) {
+        sqlx::query("UPDATE credentials SET public_meta = public_meta || '{\"presetId\":\"google-calendar\"}'::jsonb WHERE tenant_id=$1 AND id=$2")
+            .bind(address.tenant).bind(address.credential).execute(pool).await.unwrap();
+    }
+
     #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
     #[ignore = "needs Postgres (just test-db)"]
-    async fn presets_and_google_oauth_params_are_advertised_and_applied(pool: PgPool) {
+    async fn retired_service_credentials_are_saved_only(pool: PgPool) {
         let tenant_id = DEFAULT_TENANT_ID;
         let user = users::create(
             &pool,
@@ -4920,9 +4908,47 @@ mod tests {
             .unwrap()
             .into_inner();
         assert_eq!(listed.oauth_redirect_uri, redirect.as_str());
-        assert!(listed.presets.iter().any(|p| p.id == "google-calendar"));
+        assert!(listed.presets.is_empty());
+        for id in ["telegramBot", "webhookUrl"] {
+            assert!(!listed.types.iter().any(|t| t.r#type == id));
+            let err = api
+                .create_credential(req(
+                    pb::CreateCredentialRequest {
+                        name: "Old service".into(),
+                        r#type: id.into(),
+                        ..Default::default()
+                    },
+                    &principal,
+                ))
+                .await
+                .unwrap_err();
+            assert_eq!(err.message(), "unknown credential type");
+        }
+        let err = api
+            .test_draft_credential(req(
+                pb::TestDraftCredentialRequest {
+                    r#type: "telegramBot".into(),
+                    ..Default::default()
+                },
+                &principal,
+            ))
+            .await
+            .unwrap_err();
+        assert_eq!(err.message(), "unknown credential type");
+        let err = api
+            .test_draft_credential(req(
+                pb::TestDraftCredentialRequest {
+                    r#type: "httpBearer".into(),
+                    preset_id: Some("home-assistant".into()),
+                    ..Default::default()
+                },
+                &principal,
+            ))
+            .await
+            .unwrap_err();
+        assert!(err.message().contains("retired"));
 
-        // Mismatched preset/type is rejected.
+        // Even a previously valid preset/type combination is rejected.
         let bad = api
             .create_credential(req(
                 pb::CreateCredentialRequest {
@@ -4934,7 +4960,7 @@ mod tests {
                     ]),
                     external_fields: HashMap::new(),
                     managed_fields: Default::default(),
-                    preset_id: Some("google-calendar".into()),
+                    preset_id: Some("home-assistant".into()),
                     oauth_app_id: None,
                 },
                 &principal,
@@ -4943,7 +4969,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(bad.code(), tonic::Code::InvalidArgument);
 
-        // Valid Google Calendar preset credential receives offline + consent params in BeginOAuth.
+        // Simulate an existing credential from before retirement.
         let created = api
             .create_credential(req(
                 pb::CreateCredentialRequest {
@@ -4968,7 +4994,7 @@ mod tests {
                     ]),
                     external_fields: HashMap::new(),
                     managed_fields: Default::default(),
-                    preset_id: Some("google-calendar".into()),
+                    preset_id: None,
                     oauth_app_id: None,
                 },
                 &principal,
@@ -4978,11 +5004,20 @@ mod tests {
             .into_inner()
             .credential
             .unwrap();
-        assert_eq!(
-            created.public_meta.get("presetId").map(String::as_str),
-            Some("google-calendar")
+        assert!(created.edit_type.is_none());
+        let address = Address {
+            tenant: tenant_id,
+            credential: parse_id(&created.id).unwrap(),
+        };
+        mark_legacy_calendar(&pool, address).await;
+        let saved = credentials::get(&pool, address).await.unwrap().unwrap();
+        let schema = to_pb(saved, None, None).edit_type.unwrap();
+        assert!(
+            schema
+                .fields
+                .iter()
+                .any(|f| f.name == "tokenUrl" && f.edit_policy == "locked")
         );
-
         let auth = api
             .begin_o_auth(req(pb::BeginOAuthRequest { id: created.id }, &principal))
             .await
@@ -4998,6 +5033,60 @@ mod tests {
         assert_eq!(
             pairs.get("code_challenge_method").map(String::as_str),
             Some("S256")
+        );
+
+        let address = Address {
+            tenant: tenant_id,
+            credential: Uuid::new_v4(),
+        };
+        let public_meta = BTreeMap::from([
+            ("origin".into(), "https://api.telegram.org".into()),
+            ("presetId".into(), "telegram-bot".into()),
+        ]);
+        let sealed = key
+            .public()
+            .seal_fields(
+                address,
+                &SecretFields::from_strings(BTreeMap::from([("token".into(), "123:old".into())])),
+            )
+            .unwrap();
+        let saved = credentials::create(
+            &pool,
+            credentials::Create {
+                address,
+                owner: user.id,
+                name: "Saved bot",
+                kind: "telegramBot",
+                key_id: &key.public().id(),
+                sealed_fields: &sealed,
+                public_meta: &public_meta,
+                inbound_verifier: None,
+            },
+        )
+        .await
+        .unwrap();
+        let updated = api
+            .update_credential(req(
+                pb::UpdateCredentialRequest {
+                    id: saved.id.to_string(),
+                    expected_updated_at: Some(saved.updated_at.to_rfc3339()),
+                    fields: HashMap::from([("token".into(), "123:new".into())]),
+                    ..Default::default()
+                },
+                &principal,
+            ))
+            .await
+            .unwrap()
+            .into_inner()
+            .credential
+            .unwrap();
+        assert_eq!(updated.id, saved.id.to_string());
+        let edit = updated.edit_type.unwrap();
+        assert!(edit.testable);
+        assert!(
+            edit.fields
+                .iter()
+                .any(|f| f.name == "origin" && f.edit_policy == "locked")
         );
     }
 
@@ -5513,7 +5602,7 @@ mod tests {
                     ]),
                     external_fields: HashMap::new(),
                     managed_fields: Default::default(),
-                    preset_id: Some("google-calendar".into()),
+                    preset_id: None,
                     oauth_app_id: Some(app.id.clone()),
                 },
                 &principal,
@@ -5545,7 +5634,7 @@ mod tests {
                     ]),
                     external_fields: HashMap::new(),
                     managed_fields: Default::default(),
-                    preset_id: Some("google-calendar".into()),
+                    preset_id: None,
                     oauth_app_id: Some(app.id.clone()),
                 },
                 &principal,
@@ -5713,7 +5802,7 @@ mod tests {
                     ]),
                     external_fields: HashMap::new(),
                     managed_fields: Default::default(),
-                    preset_id: Some("google-calendar".into()),
+                    preset_id: None,
                     oauth_app_id: None,
                 },
                 &principal,
@@ -5734,6 +5823,7 @@ mod tests {
             tenant: tenant_id,
             credential: parse_id(&created.id).unwrap(),
         };
+        mark_legacy_calendar(&pool, cred_addr).await;
         let meta = credentials::get(&pool, cred_addr).await.unwrap().unwrap();
         let no_refresh = old_key
             .public()

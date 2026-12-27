@@ -211,7 +211,7 @@ function rowActions(app: OAuthApp): RowAction[] {
           OAuth apps
         </h1>
         <p class="mt-1 text-sm text-muted-foreground">
-          Register an OAuth 2.0 client once per provider so new credentials in this tenant can connect with one click.
+          Register an OAuth 2.0 client to reuse its ID and secret in this tenant’s OAuth 2 Authorization Code credentials.
         </p>
       </div>
       <Button @click="openDialog()">
@@ -331,7 +331,7 @@ function rowActions(app: OAuthApp): RowAction[] {
           v-if="!loading && !loadError && !apps.length"
           :colspan="7"
         >
-          No OAuth apps configured yet. Add one to enable one-click OAuth connections in Credentials.
+          No OAuth apps configured yet. Add one to reuse it in Credentials.
         </TableEmpty>
       </TableBody>
     </Table>

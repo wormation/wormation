@@ -1,12 +1,13 @@
 import { once } from 'node:events'
 import { createServer } from 'node:http'
-import { create, toJsonString } from '@bufbuild/protobuf'
+import { create, toBinary, toJsonString } from '@bufbuild/protobuf'
 import { Code, createClient } from '@connectrpc/connect'
 import { createTestTransport } from './transport'
+import { grpcSuccess } from './grpc'
 import { expect, test, type Page } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
-import { CredentialSchema, CredentialSecretStorage, CredentialService } from '../src/gen/wormation/v1/credential_pb'
+import { CredentialSchema, CredentialSecretStorage, CredentialService, ListCredentialsResponseSchema, ListCredentialTypesResponseSchema } from '../src/gen/wormation/v1/credential_pb'
 import { FlowNodeSchema, FlowService } from '../src/gen/wormation/v1/flow_pb'
 import { GetRunResponseSchema, RunService } from '../src/gen/wormation/v1/run_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
@@ -459,28 +460,56 @@ test('test connections before saving and while editing a credential', async ({ p
   await editDialog.getByRole('button', { name: 'Cancel' }).click()
 })
 
-test('use service presets and complete inline 3-legged OAuth inside the editor', async ({ page, baseURL }) => {
+test('keep legacy edits separate from plugin and provider credential choices', async ({ page }) => {
+  const saved = create(ListCredentialsResponseSchema, { credentials: [{
+    id: 'legacy', name: 'Existing bot', type: 'telegramBot',
+    publicMeta: { origin: 'https://api.telegram.org', presetId: 'telegram-bot' },
+    editType: {
+      type: 'telegramBot', displayName: 'Telegram Bot (legacy)', testable: true,
+      fields: [
+        { name: 'origin', label: 'Allowed origin', editPolicy: 'locked', lockReason: 'Fixed destination' },
+        { name: 'token', label: 'Bot token', secret: true, editPolicy: 'secret' },
+      ],
+    },
+  }] })
+  const catalog = create(ListCredentialTypesResponseSchema, { types: [
+    { type: 'httpBearer', displayName: 'HTTP Bearer' },
+    { type: 'plugin:bot', displayName: 'Telegram Bot · telegram 0.2.0', pluginPackage: 'telegram' },
+    { type: 'plugin:youtube', displayName: 'YouTube · Provider: google 0.1.0', pluginPackage: 'google', credentialProvider: true },
+    { type: 'plugin:blocked', displayName: 'Disabled plugin', pluginPackage: 'disabled', unavailable: true },
+  ] })
+  await page.route('**/wormation.v1.CredentialService/ListCredentials', route => grpcSuccess(route, toBinary(ListCredentialsResponseSchema, saved)))
+  await page.route('**/wormation.v1.CredentialService/ListCredentialTypes', route => grpcSuccess(route, toBinary(ListCredentialTypesResponseSchema, catalog)))
+  await signIn(page)
+  await page.getByRole('button', { name: 'Telegram Bot (legacy)', exact: true }).click()
+  await page.getByRole('button', { name: 'Actions for credential Existing bot' }).click()
+  await page.getByRole('menuitem', { name: 'Edit', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByLabel('Allowed origin')).toBeDisabled()
+  await expect(dialog.getByLabel('Bot token', { exact: true })).toBeEnabled()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'New credential' }).click()
+  await dialog.getByRole('combobox', { name: 'Type' }).click()
+  const list = page.getByRole('listbox')
+  for (const label of ['Plugin credentials', 'Credential providers', 'Generic & infrastructure']) {
+    await expect(list.getByText(label, { exact: true })).toBeVisible()
+  }
+  await expect(list.getByRole('option')).toHaveText(['Telegram Bot · telegram 0.2.0', 'YouTube · Provider: google 0.1.0', 'HTTP Bearer'])
+})
+
+test('omit plugin services on a fresh tenant and complete inline OAuth', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('Expected the Playwright base URL')
   await signIn(page)
   const fixtureOrigin = 'http://127.0.0.1:18382'
 
-  // Verify Google Calendar preset defaults, scope selector, and copyable callback URL.
   await page.getByRole('button', { name: 'New credential' }).click()
   const dialog = page.getByRole('dialog', { name: 'New credential' })
   await dialog.getByRole('combobox', { name: 'Type' }).click()
-  await page.getByRole('option', { name: 'Google Calendar', exact: true }).click()
-  await expect(dialog.getByLabel('OAuth callback URL')).toHaveValue('http://127.0.0.1:18380/oauth/callback')
-  await expect(dialog.getByRole('combobox', { name: 'Access / Scopes' })).toBeVisible()
-  await expect(dialog.getByText('Advanced connection settings')).toBeVisible()
-  await expect(dialog.getByLabel('Test URL or path (optional)')).toBeVisible()
-  await dialog.getByRole('button', { name: 'Cancel' }).click()
-  await expect(dialog).toBeHidden()
-
-  // Complete an end-to-end 3-legged OAuth flow and live connection test right inside the editor.
-  await page.getByRole('button', { name: 'New credential' }).click()
-  await dialog.getByLabel('Name').fill('Inline OAuth mock')
-  await dialog.getByRole('combobox', { name: 'Type' }).click()
+  await expect(page.getByRole('option', { name: 'OAuth 2 Authorization Code', exact: true })).toBeVisible()
+  await expect(page.getByRole('option', { name: /Telegram Bot|Discord|Webhook URL|Home Assistant|NocoDB|YouTube|Google Calendar|Google Drive|Gmail|Todoist|Capacities|Postiz|GitHub \(OAuth\)/ })).toHaveCount(0)
   await page.getByRole('option', { name: 'OAuth 2 Authorization Code', exact: true }).click()
+  await expect(dialog.getByLabel('OAuth callback URL')).toHaveValue('http://127.0.0.1:18380/oauth/callback')
+  await dialog.getByLabel('Name').fill('Inline OAuth mock')
   await dialog.getByLabel('Allowed origin').fill(fixtureOrigin)
   await dialog.getByLabel('Client ID').fill('mock-client-id')
   await dialog.getByLabel('Client secret', { exact: true }).fill('mock-client-secret')
@@ -503,7 +532,7 @@ test('use service presets and complete inline 3-legged OAuth inside the editor',
   await expect(openDialog).toBeHidden()
 })
 
-test('register a reusable tenant OAuth app and connect with one click', async ({ page, baseURL }) => {
+test('register a reusable tenant OAuth app and select it for generic OAuth', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('Expected the Playwright base URL')
   await signIn(page)
   await page.goto('/admin/settings/oauth-apps')
@@ -519,16 +548,19 @@ test('register a reusable tenant OAuth app and connect with one click', async ({
   await expect(appDialog).toBeHidden()
   await expect(page.getByRole('cell', { name: 'Workspace Google', exact: true })).toBeVisible()
 
-  // New Google Calendar credential uses the tenant OAuth app without asking for Client ID/Secret.
   await page.goto('/credentials')
   await page.getByRole('button', { name: 'New credential' }).click()
   const dialog = page.getByRole('dialog', { name: 'New credential' })
   await dialog.getByRole('combobox', { name: 'Type' }).click()
-  await page.getByRole('option', { name: 'Google Calendar', exact: true }).click()
+  await page.getByRole('option', { name: 'OAuth 2 Authorization Code', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Use OAuth app' }).click()
+  await dialog.getByLabel('Allowed origin').fill('https://www.googleapis.com')
+  await dialog.getByLabel('Authorization URL').fill('https://accounts.google.com/o/oauth2/v2/auth')
+  await dialog.getByLabel('Token URL').fill('https://oauth2.googleapis.com/token')
   await expect(dialog.getByText('Workspace Google')).toBeVisible()
   await expect(dialog.getByLabel('Client ID')).toHaveCount(0)
   await expect(dialog.getByLabel('Client secret', { exact: true })).toHaveCount(0)
-  await dialog.getByLabel('Name').fill('One-Click Google Calendar')
+  await dialog.getByLabel('Name').fill('Shared OAuth client')
   await dialog.getByRole('button', { name: 'Save credential' }).click()
   await expect(dialog).toBeHidden()
 
@@ -541,12 +573,12 @@ test('register a reusable tenant OAuth app and connect with one click', async ({
   const table = page.getByRole('table')
   const oauthFolder = table.getByRole('button', { name: 'OAuth 2 Authorization Code', exact: true })
   if (await oauthFolder.getAttribute('aria-expanded') !== 'true') await oauthFolder.click()
-  const unauthorizedRow = table.getByRole('row').filter({ hasText: 'One-Click Google Calendar' })
+  const unauthorizedRow = table.getByRole('row').filter({ hasText: 'Shared OAuth client' })
   const authorizedRow = table.getByRole('row').filter({ hasText: 'Inline OAuth mock' })
   await expect(unauthorizedRow).toContainText('Not connected')
   await expect(authorizedRow).toContainText('Connected')
 
-  await unauthorizedRow.getByRole('button', { name: 'Actions for credential One-Click Google Calendar' }).click()
+  await unauthorizedRow.getByRole('button', { name: 'Actions for credential Shared OAuth client' }).click()
   await page.getByRole('menuitem', { name: 'Edit', exact: true }).click()
   const editUnauthorized = page.getByRole('dialog', { name: 'Edit credential' })
   await expect(editUnauthorized.getByText('Not connected', { exact: true })).toBeVisible()

@@ -5,7 +5,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     Resolved, SecretFields,
-    presets::{PRESET_ID_FIELD, TOKEN_AUTH_METHOD_FIELD, TokenAuthMethod, by_id},
+    presets::{TOKEN_AUTH_METHOD_FIELD, TokenAuthMethod},
 };
 
 pub const CLIENT_CREDENTIALS: &str = "oauth2ClientCredentials";
@@ -84,20 +84,13 @@ pub async fn exchange(
         .secrets
         .get("clientSecret")
         .ok_or(Error::Incomplete)?;
-    let auth_method = match credential
-        .public
-        .get(TOKEN_AUTH_METHOD_FIELD)
-        .filter(|value| !value.is_empty())
-        .map(String::as_str)
-    {
-        Some(value) => TokenAuthMethod::parse(Some(value)).map_err(|_| Error::Incomplete)?,
-        None => credential
+    let auth_method = TokenAuthMethod::parse(
+        credential
             .public
-            .get(PRESET_ID_FIELD)
-            .and_then(|id| by_id(id))
-            .and_then(|preset| preset.oauth_provider())
-            .map_or(TokenAuthMethod::Post, |provider| provider.token_auth_method),
-    };
+            .get(TOKEN_AUTH_METHOD_FIELD)
+            .map(String::as_str),
+    )
+    .map_err(|_| Error::Incomplete)?;
     let mut params = Vec::new();
     if auth_method == TokenAuthMethod::Post {
         params.push(("client_id", client_id));

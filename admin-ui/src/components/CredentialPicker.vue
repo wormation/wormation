@@ -13,7 +13,6 @@ import SimpleSelect from './SimpleSelect.vue'
 const props = defineProps<{
   inputId: string
   types: readonly string[]
-  nodeType?: string
   disabled?: boolean
   anonymous?: boolean
   emptyLabel?: string
@@ -211,7 +210,6 @@ function pick(value?: string) {
     v-model:open="open"
     :credential="editing"
     :allowed-types="types"
-    :node-type="nodeType"
     :initial-base-url="fixedBaseUrl || baseUrl"
     :lock-base-url="!!fixedBaseUrl"
     @close-auto-focus="restoreFocus"

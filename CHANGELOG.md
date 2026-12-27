@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- **New credential** now lists service connections from approved plugins and
+  credential providers. Removed all 13 built-in service presets and the old
+  Telegram Bot and outbound Webhook URL types from creation. Existing accounts
+  keep their IDs and settings. Select a compatible account explicitly when
+  moving a flow to a plugin.
+
 ## [0.71.0] - 2026-12-27
 
 ### Added

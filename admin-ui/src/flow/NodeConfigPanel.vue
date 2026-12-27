@@ -628,7 +628,6 @@ function applyExpanded() {
             :types="nodeType?.credentials.find((entry) => entry.field === field.name)?.types ?? []"
             :empty-label="nodeType?.type === 'integration.ssh' && field.name === 'jumpCredential' ? 'Direct connection' : undefined"
             :anonymous="graphql || nodeType?.type === 'integration.soap' || nodeType?.type === 'trigger.sse' || (plugin && !field.required)"
-            :node-type="nodeType?.type"
             :disabled="readonly"
             :model-value="stringValue(field.name)"
             :base-url="stringValue('baseUrl')"

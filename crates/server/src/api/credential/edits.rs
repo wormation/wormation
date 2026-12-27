@@ -72,7 +72,7 @@ impl Kind<'_> {
             ));
         }
         let saved = &current.public_meta.0;
-        validate_preset_secret(saved, secrets)?;
+        validate_legacy_webhook(current, secrets)?;
         let mut moved = false;
         let mut unchanged_tls = false;
         for (name, value) in public.iter() {
@@ -81,7 +81,7 @@ impl Kind<'_> {
                 unchanged_tls |= name == "tls";
                 continue;
             }
-            if edit::fixed(saved, name) {
+            if matches!(self.schema, Schema::Builtin(_)) && edit::fixed(saved, name) {
                 return Err(Status::invalid_argument(
                     "This setting belongs to the service preset",
                 ));

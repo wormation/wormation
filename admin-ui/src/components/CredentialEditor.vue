@@ -12,11 +12,10 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { formatTime } from '@/flow/runview'
-import { CredentialOAuthStatus, CredentialSecretStorage, type Credential, type CredentialPreset, type CredentialType, type OAuthApp, type SftpHostKeyApproval } from '@/gen/wormation/v1/credential_pb'
-import { nodeIcon } from '@/lib/icons'
-import { forgeDefaults, forgeIcon, forgeProviders } from '@/lib/forgeCredentials'
+import { CredentialOAuthStatus, CredentialSecretStorage, type Credential, type CredentialType, type OAuthApp, type SftpHostKeyApproval } from '@/gen/wormation/v1/credential_pb'
+import { forgeDefaults, forgeIcon } from '@/lib/forgeCredentials'
 import { statusStyle } from '@/lib/status'
 import { httpTestPath } from '@/lib/httpTestPath'
 import { destinationChange, withServicePath } from '@/lib/credentialEdits'
@@ -31,12 +30,9 @@ type AuthStatus =
   | { kind: 'running' | 'waiting' | 'succeeded'; title: string }
   | { kind: 'failed'; title: string; detail: string }
 
-const CUSTOM_SCOPE = '__custom__'
-
 const props = defineProps<{
   credential?: Credential
   allowedTypes?: readonly string[]
-  nodeType?: string
   initialBaseUrl?: string
   lockBaseUrl?: boolean
 }>()
@@ -45,16 +41,13 @@ const emit = defineEmits<{ saved: [credential: Credential]; closeAutoFocus: [eve
 
 const formRef = ref<HTMLFormElement>()
 const types = ref<CredentialType[]>([])
-const presets = ref<CredentialPreset[]>([])
 const oauthApps = ref<OAuthApp[]>([])
 const oauthRedirectUri = ref('')
 const activeCredential = ref<Credential>()
 const name = ref('')
 const typeId = ref<string>()
-const presetId = ref<string>()
 const useOAuthApp = ref(false)
 const oauthAppId = ref<string>()
-const scopeChoice = ref<string>(CUSTOM_SCOPE)
 const values = ref<Record<string, string>>({})
 const managedFields = ref<Record<string, ManagedSecret | undefined>>({})
 const externalFields = ref<Record<string, string>>({})
@@ -113,15 +106,15 @@ const tokenAuthMethods = [
 const available = computed(() => types.value.filter((type) =>
   (!type.unavailable || type.type === activeCredential.value?.type)
   && (!props.allowedTypes || props.allowedTypes.includes(type.type))))
-const availablePresets = computed(() => presets.value.filter((preset) =>
-  !props.allowedTypes || props.allowedTypes.includes(preset.credentialType),
-))
+const typeGroups = computed(() => [
+  { label: 'Plugin credentials', types: available.value.filter(t => t.pluginPackage && !t.credentialProvider) },
+  { label: 'Credential providers', types: available.value.filter(t => t.credentialProvider) },
+  { label: 'Generic & infrastructure', types: available.value.filter(t => !t.pluginPackage && !t.credentialProvider) },
+].filter(group => group.types.length))
 const selected = computed(() => available.value.find((type) => type.type === typeId.value))
 // A consumer's picker lists its approved types, not the provider's management type.
 const providerOwned = computed(() => types.value.some(type =>
   type.credentialProvider && type.type === activeCredential.value?.type))
-const selectedPreset = computed(() => presets.value.find((preset) => preset.id === presetId.value))
-const selectorValue = computed(() => presetId.value ? `preset:${presetId.value}` : typeId.value ? `type:${typeId.value}` : undefined)
 const replacingSecrets = computed(() => activeCredential.value?.encryptionKeyMismatch ?? false)
 const allowsManaged = computed(() => Boolean(selected.value?.supportsManagedFields || selected.value?.supportsExternalFields))
 const sourceOptions = computed(() => [
@@ -148,17 +141,12 @@ const editableFields = computed(() => activeCredential.value?.editLockReason ? [
   if (typeId.value === 'mcpServer' && field.name === 'token' && !mcpBearer.value) return false
   return !replacingSecrets.value || field.secret
 }) ?? [])
-const presetFixedFieldNames = computed(() => new Set(Object.keys(selectedPreset.value?.fixedFields ?? {})))
-const hasPresetScopeOptions = computed(() => Boolean(selectedPreset.value?.scopeOptions.length && !activeCredential.value))
 
 const isOAuthCode = computed(() => !replacingSecrets.value &&
   (typeId.value === 'oauth2AuthorizationCode' || selected.value?.authorizationCode))
 const matchingOAuthApps = computed(() => {
   if (!isOAuthCode.value || selected.value?.pluginPackage) return []
-  const providerId = selectedPreset.value?.providerId
-  return oauthApps.value.filter((app) =>
-    !app.encryptionKeyMismatch && (!providerId || app.providerId === providerId),
-  )
+  return oauthApps.value.filter(app => !app.encryptionKeyMismatch)
 })
 const usingOAuthApp = computed(() =>
   Boolean(activeCredential.value?.oauthAppId || (!activeCredential.value && isOAuthCode.value && useOAuthApp.value && oauthAppId.value)),
@@ -168,18 +156,9 @@ const linkedOAuthApp = computed(() => {
   return id ? oauthApps.value.find((app) => app.id === id) : undefined
 })
 
-const primaryFields = computed(() => {
-  const base = editableFields.value.filter((field) =>
-    !(usingOAuthApp.value && (field.name === 'clientId' || field.name === 'clientSecret')),
-  )
-  if (!selectedPreset.value || replacingSecrets.value) return base
-  return base.filter((field) => {
-    if (presetFixedFieldNames.value.has(field.name)) return false
-    if (field.name === 'tokenAuthMethod') return false
-    if (field.name === 'scope' && hasPresetScopeOptions.value && scopeChoice.value !== CUSTOM_SCOPE) return false
-    return true
-  })
-})
+const primaryFields = computed(() => editableFields.value.filter((field) =>
+  !(usingOAuthApp.value && (field.name === 'clientId' || field.name === 'clientSecret')),
+))
 
 const touched = ref(new Set<string>())
 watch([open, typeId], () => touched.value.clear())
@@ -193,7 +172,6 @@ const movingHost = computed(() => !!changedTarget.value && editableFields.value.
 
 function lockReason(field: CredentialField) {
   if (props.lockBaseUrl && field.name === 'baseUrl') return 'This URL belongs to the selected marketplace. Open Credentials to change it.'
-  if (presetFixedFieldNames.value.has(field.name)) return 'This setting is fixed by the service preset. Use a custom credential for another value.'
   if (!activeCredential.value) return ''
   if (field.editPolicy === 'destination' && usingOAuthApp.value) return 'This connection uses a shared OAuth app. Create a separate credential to change it.'
   if (field.editPolicy === 'locked') return field.lockReason
@@ -251,16 +229,6 @@ function validatePluginFields() {
   return false
 }
 
-const advancedFields = computed(() => {
-  if (!selectedPreset.value || replacingSecrets.value) return []
-  const primary = new Set(primaryFields.value.map((field) => field.name))
-  return editableFields.value.filter((field) => {
-    if (usingOAuthApp.value && (field.name === 'clientId' || field.name === 'clientSecret')) return false
-    if (primary.has(field.name)) return false
-    if (field.name === 'scope' && hasPresetScopeOptions.value && scopeChoice.value !== CUSTOM_SCOPE) return false
-    return true
-  })
-})
 const testing = computed(() => testStatus.value?.kind === 'running')
 const authorizing = computed(() => authStatus.value?.kind === 'running' || authStatus.value?.kind === 'waiting')
 const testAppearance = computed(() => testStatus.value ? statusStyle(testStatus.value.kind) : undefined)
@@ -313,9 +281,7 @@ const savedOAuthStatusBadge = computed(() => {
 const connectButtonLabel = computed(() => {
   if (authorizing.value) return 'Connecting…'
   if (consentChanged.value) return 'Save & Connect'
-  const label = selectedPreset.value?.displayName
-  if (activeCredential.value) return label ? `Reconnect ${label}` : 'Reconnect'
-  return label ? `Save & Connect ${label}` : 'Save & Authorize'
+  return activeCredential.value ? 'Reconnect' : 'Save & Authorize'
 })
 
 function resetTest() {
@@ -385,32 +351,6 @@ async function recheckWebhook() {
 
 onUnmounted(cleanupAll)
 
-function applyPresetDefaults(preset: CredentialPreset) {
-  presetId.value = preset.id
-  typeId.value = preset.credentialType
-  values.value = { ...preset.defaultFields, ...preset.fixedFields }
-  externalFields.value = {}
-  managedFields.value = {}
-  sources.value = {}
-  if (preset.scopeOptions.length) {
-    const initial = preset.defaultFields.scope || preset.scopeOptions[0]?.value || ''
-    scopeChoice.value = preset.scopeOptions.some((opt) => opt.value === initial) ? initial : CUSTOM_SCOPE
-    values.value.scope = initial
-  } else {
-    scopeChoice.value = CUSTOM_SCOPE
-  }
-  const matching = preset.providerId
-    ? oauthApps.value.filter((app) => app.providerId === preset.providerId && !app.encryptionKeyMismatch)
-    : []
-  if (matching.length) {
-    useOAuthApp.value = true
-    oauthAppId.value = matching[0]?.id
-  } else {
-    useOAuthApp.value = false
-    oauthAppId.value = undefined
-  }
-}
-
 watch(open, async (visible, _, cleanup) => {
   cleanupAll()
   draftPin.value = undefined
@@ -423,11 +363,11 @@ watch(open, async (visible, _, cleanup) => {
   }
   const controller = new AbortController()
   cleanup(() => controller.abort())
+  types.value = []
   activeCredential.value = props.credential
   useMcpToken.value = false
   name.value = props.credential?.name ?? ''
   typeId.value = props.credential?.type
-  presetId.value = props.credential?.publicMeta.presetId || undefined
   oauthAppId.value = props.credential?.oauthAppId || undefined
   useOAuthApp.value = Boolean(props.credential?.oauthAppId)
   values.value = withServicePath({ ...props.credential?.publicMeta })
@@ -436,7 +376,6 @@ watch(open, async (visible, _, cleanup) => {
   managedFields.value = { ...props.credential?.managedFields }
   for (const field of Object.keys(managedFields.value)) sources.value[field] = 'managed'
   for (const field of Object.keys(externalFields.value)) sources.value[field] = 'external'
-  scopeChoice.value = CUSTOM_SCOPE
   dirty.value = false
   error.value = ''
   loading.value = true
@@ -446,29 +385,18 @@ watch(open, async (visible, _, cleanup) => {
       credentialClient.listOAuthApps({}, { signal: controller.signal }).catch(() => ({ apps: [] as OAuthApp[] })),
     ])
     if (controller.signal.aborted) return
-    types.value = list.types
+    // A retired type or its saved field restrictions belong only to this edit.
+    types.value = props.credential?.editType ? [props.credential.editType] : list.types
     if (props.credential?.type.startsWith('plugin:')) {
       const links = props.credential.linkedPluginTypes
       const owner = available.value.find(t => t.type === props.credential?.type && t.credentialProvider)
       typeId.value = owner?.type ?? available.value.find(t => links.includes(t.type) && !t.unavailable)?.type ?? props.credential.type
     }
-    presets.value = list.presets
     oauthApps.value = appList.apps
     oauthRedirectUri.value = list.oauthRedirectUri
-    if (!activeCredential.value) {
-      const nodePreset = props.nodeType
-        ? availablePresets.value.find((preset) => preset.nodeKinds.includes(props.nodeType!))
-        : undefined
-      const forge = forgeProviders.find(p => props.nodeType === `integration.${p.value}` && available.value.some(t => t.type === p.type))
-      if (forge) {
-        typeId.value = forge.type
-        values.value = forgeDefaults(forge.type, props.initialBaseUrl)
-      } else if (nodePreset) {
-        applyPresetDefaults(nodePreset)
-      } else if (!typeId.value && available.value.length === 1) {
-        typeId.value = available.value[0]?.type
-        values.value = forgeDefaults(typeId.value ?? '', props.initialBaseUrl)
-      }
+    if (!activeCredential.value && !typeId.value && available.value.length === 1) {
+      typeId.value = available.value[0]?.type
+      values.value = forgeDefaults(typeId.value ?? '', props.initialBaseUrl)
     }
   } catch (err) {
     if (!controller.signal.aborted) error.value = errorMessage(err)
@@ -477,30 +405,19 @@ watch(open, async (visible, _, cleanup) => {
   }
 })
 
-function chooseSelection(selection: string | undefined) {
-  if (!selection) return
+function chooseSelection(selection: unknown) {
+  if (typeof selection !== 'string' || !selection) return
   useMcpToken.value = false
   resetTest()
   resetAuth()
   dirty.value = true
-  if (selection.startsWith('preset:')) {
-    const preset = presets.value.find((entry) => entry.id === selection.slice('preset:'.length))
-    if (preset) {
-      applyPresetDefaults(preset)
-      return
-    }
-  }
-  if (selection.startsWith('type:')) {
-    presetId.value = undefined
-    useOAuthApp.value = false
-    oauthAppId.value = undefined
-    scopeChoice.value = CUSTOM_SCOPE
-    externalFields.value = {}
-    managedFields.value = {}
-    sources.value = {}
-    typeId.value = selection.slice('type:'.length)
-    values.value = forgeDefaults(typeId.value, props.initialBaseUrl)
-  }
+  useOAuthApp.value = false
+  oauthAppId.value = undefined
+  externalFields.value = {}
+  managedFields.value = {}
+  sources.value = {}
+  typeId.value = selection
+  values.value = forgeDefaults(selection, props.initialBaseUrl)
 }
 
 function toggleCustomOAuthClient(custom: boolean) {
@@ -516,16 +433,6 @@ function toggleCustomOAuthClient(custom: boolean) {
     delete values.value.clientSecret
     delete externalFields.value.clientSecret
     delete sources.value.clientSecret
-  }
-}
-
-function chooseScopeOption(choice: string | undefined) {
-  if (!choice) return
-  resetTest()
-  dirty.value = true
-  scopeChoice.value = choice
-  if (choice !== CUSTOM_SCOPE) {
-    values.value.scope = choice
   }
 }
 
@@ -636,7 +543,6 @@ async function persistCredential(): Promise<Credential | undefined> {
         : { id: credential.id, pluginTarget, ...payload })
       : await credentialClient.createCredential({
         type: selected.value.type,
-        presetId: presetId.value,
         oauthAppId: usingOAuthApp.value ? oauthAppId.value : undefined,
         ...payload,
       })
@@ -689,7 +595,6 @@ async function testConnection(approval?: HostKeyApproval) {
         type: selected.value.type,
         ...payload,
         credentialId: credential?.id,
-        presetId: credential ? undefined : presetId.value,
       }, options)).jobId
       if (request.signal.aborted) return
     }
@@ -906,7 +811,6 @@ async function submit() {
             v-model="name"
             required
             maxlength="200"
-            :placeholder="selectedPreset ? selectedPreset.displayName : undefined"
             :disabled="!!activeCredential?.editLockReason"
             @update:model-value="resetTest(); dirty = true"
           />
@@ -920,9 +824,9 @@ async function submit() {
             class="text-sm font-medium"
           >Type</label>
           <Select
-            :model-value="selectorValue"
+            :model-value="typeId"
             :disabled="loading || !!activeCredential"
-            @update:model-value="chooseSelection($event as string)"
+            @update:model-value="chooseSelection"
           >
             <SelectTrigger
               id="credential-editor-type"
@@ -931,44 +835,19 @@ async function submit() {
             >
               <SelectValue
                 class="min-w-0 truncate"
-                placeholder="Select service or credential type…"
+                placeholder="Select credential type…"
               />
             </SelectTrigger>
             <SelectContent>
-              <SelectGroup v-if="availablePresets.length">
-                <SelectLabel>Services</SelectLabel>
+              <SelectGroup
+                v-for="group in typeGroups"
+                :key="group.label"
+              >
+                <SelectLabel>{{ group.label }}</SelectLabel>
                 <SelectItem
-                  v-for="preset in availablePresets"
-                  :key="preset.id"
-                  :value="`preset:${preset.id}`"
-                >
-                  <span class="inline-flex items-center gap-2">
-                    <component
-                      :is="nodeIcon(preset.icon)"
-                      aria-hidden="true"
-                      class="size-4 shrink-0 text-muted-foreground"
-                    />
-                    {{ preset.displayName }}
-                  </span>
-                </SelectItem>
-              </SelectGroup>
-              <SelectSeparator v-if="availablePresets.length && available.length" />
-              <SelectGroup v-if="available.some(t => t.credentialProvider)">
-                <SelectLabel>Credential providers</SelectLabel>
-                <SelectItem
-                  v-for="type in available.filter(t => t.credentialProvider)"
+                  v-for="type in group.types"
                   :key="type.type"
-                  :value="`type:${type.type}`"
-                >
-                  {{ type.displayName }}
-                </SelectItem>
-              </SelectGroup>
-              <SelectGroup>
-                <SelectLabel>Generic &amp; infrastructure</SelectLabel>
-                <SelectItem
-                  v-for="type in available.filter(t => !t.credentialProvider)"
-                  :key="type.type"
-                  :value="`type:${type.type}`"
+                  :value="type.type"
                 >
                   <span class="inline-flex items-center gap-2">
                     <component
@@ -1016,12 +895,6 @@ async function submit() {
             </template>
           </template>
           <span v-if="selected.unavailable">{{ selected.credentialProvider ? 'Approve this type in Manage credential types to edit it.' : 'Enable and approve this type in Manage capabilities to edit it.' }}</span>
-        </p>
-        <p
-          v-if="selectedPreset?.setupHint && !replacingSecrets"
-          class="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
-        >
-          {{ selectedPreset.setupHint }}
         </p>
 
         <div
@@ -1089,7 +962,7 @@ async function submit() {
               </Button>
             </div>
             <p
-              v-else-if="!activeCredential && selectedPreset?.providerId"
+              v-else-if="!activeCredential && !selected?.pluginPackage"
               class="text-xs text-muted-foreground"
             >
               Tip: Register a reusable app once in
@@ -1100,7 +973,7 @@ async function submit() {
               >
                 Admin settings → OAuth apps
               </RouterLink>
-              to connect with one click next time.
+              to reuse its client ID and secret.
             </p>
             <label
               for="credential-oauth-redirect"
@@ -1134,31 +1007,6 @@ async function submit() {
               Register this redirect URI in your OAuth provider's client settings.
             </span>
           </template>
-        </div>
-
-        <div
-          v-if="hasPresetScopeOptions && selectedPreset"
-          class="grid gap-1.5"
-        >
-          <label
-            for="credential-scope-profile"
-            class="text-sm font-medium"
-          >Access / Scopes</label>
-          <SimpleSelect
-            id="credential-scope-profile"
-            :model-value="scopeChoice"
-            :options="[
-              ...selectedPreset.scopeOptions.map((opt) => ({ value: opt.value, label: opt.label })),
-              { value: CUSTOM_SCOPE, label: 'Custom scopes' },
-            ]"
-            @update:model-value="chooseScopeOption"
-          />
-          <span
-            v-if="selectedPreset.scopeOptions.find((opt) => opt.value === scopeChoice)?.description"
-            class="text-xs text-muted-foreground"
-          >
-            {{ selectedPreset.scopeOptions.find((opt) => opt.value === scopeChoice)?.description }}
-          </span>
         </div>
 
         <FormFieldRow
@@ -1297,7 +1145,7 @@ async function submit() {
             class="text-xs font-normal text-muted-foreground"
           >
             Use a GET endpoint that requires authentication, such as {{ values.origin?.replace(/\/$/, '') || 'https://api.example.com' }}/me or /me.
-            Only the path is saved. Leave blank to use {{ selectedPreset ? 'the service default' : '/' }}.
+            Only the path is saved. Leave blank to use {{ activeCredential?.publicMeta.presetId ? 'the original test endpoint' : '/' }}.
           </span>
           <span
             v-else-if="field.name === 'tls' && typeId === 'oracle'"
@@ -1372,46 +1220,6 @@ async function submit() {
             {{ rechecking ? 'Checking…' : 'Recheck' }}
           </Button>
         </div>
-
-        <details
-          v-if="advancedFields.length"
-          class="rounded-md border px-3 py-2"
-        >
-          <summary class="cursor-pointer text-xs font-medium text-muted-foreground">
-            Advanced connection settings
-          </summary>
-          <div class="mt-3 grid gap-3">
-            <div
-              v-for="field in advancedFields"
-              :key="field.name"
-              class="grid gap-1 text-sm font-medium"
-            >
-              <label :for="`credential-${field.name}`">{{ field.label }}</label>
-              <SimpleSelect
-                v-if="field.name === 'tokenAuthMethod'"
-                :id="`credential-${field.name}`"
-                :model-value="values[field.name] || 'post'"
-                :options="tokenAuthMethods"
-                :disabled="!!lockReason(field)"
-                @update:model-value="setFieldValue(field.name, $event ?? 'post')"
-              />
-              <Input
-                v-else
-                :id="`credential-${field.name}`"
-                :model-value="values[field.name] ?? ''"
-                type="text"
-                autocomplete="off"
-                :required="field.required && !activeCredential"
-                :disabled="!!lockReason(field)"
-                @update:model-value="setFieldValue(field.name, String($event))"
-              />
-              <span
-                v-if="lockReason(field)"
-                class="text-xs font-normal text-muted-foreground"
-              >{{ lockReason(field) }}</span>
-            </div>
-          </div>
-        </details>
 
         <div
           v-if="savedOAuthStatusBadge"

@@ -482,6 +482,33 @@ async fn run_connection_test(
         .map_err(|_| "could not record connection test".into())
 }
 
+// Old HTTP credentials stored only the preset ID. Honor the original test
+// destination restrictions when no explicit test path was saved.
+fn legacy_test_endpoint(
+    id: &str,
+    origin: &str,
+) -> Option<(&'static str, &'static [(&'static str, &'static str)])> {
+    match (id, origin.trim_end_matches('/')) {
+        ("google-calendar", "https://www.googleapis.com") => {
+            Some(("/calendar/v3/users/me/calendarList", &[("maxResults", "1")]))
+        }
+        ("google-drive", "https://www.googleapis.com") => {
+            Some(("/drive/v3/about", &[("fields", "user")]))
+        }
+        ("youtube", "https://youtube.googleapis.com") => {
+            Some(("/youtube/v3/channels", &[("part", "id"), ("mine", "true")]))
+        }
+        ("gmail", "https://gmail.googleapis.com") => Some(("/gmail/v1/users/me/profile", &[])),
+        ("github-oauth", "https://api.github.com") => Some(("/user", &[])),
+        ("todoist", "https://api.todoist.com") => Some(("/rest/v2/projects", &[])),
+        ("capacities", "https://api.capacities.io") => Some(("/spaces", &[])),
+        ("postiz", "https://api.postiz.com") => Some(("/public/v1/integrations", &[])),
+        ("home-assistant", _) => Some(("/api/", &[])),
+        ("discord-bot", "https://discord.com") => Some(("/api/v10/users/@me", &[])),
+        _ => None,
+    }
+}
+
 async fn test_http(
     network: &HttpOptions,
     http: &reqwest::Client,
@@ -540,8 +567,7 @@ async fn test_http(
         credential
             .public
             .get(presets::PRESET_ID_FIELD)
-            .and_then(|id| presets::by_id(id))
-            .and_then(|preset| preset.test_endpoint_for_origin(origin))
+            .and_then(|id| legacy_test_endpoint(id, origin))
     } else {
         None
     };
@@ -595,6 +621,23 @@ mod tests {
     use wormation_db::{DEFAULT_TENANT_ID, Uuid, credentials, users};
 
     use super::*;
+
+    #[test]
+    fn legacy_credential_test_endpoints_respect_origin() {
+        assert_eq!(
+            legacy_test_endpoint("youtube", "https://youtube.googleapis.com/"),
+            Some((
+                "/youtube/v3/channels",
+                &[("part", "id"), ("mine", "true")][..]
+            ))
+        );
+        assert!(legacy_test_endpoint("youtube", "https://example.test").is_none());
+        assert!(legacy_test_endpoint("nocodb", "https://app.nocodb.com").is_none());
+        assert_eq!(
+            legacy_test_endpoint("home-assistant", "https://example.test:8123"),
+            Some(("/api/", &[][..]))
+        );
+    }
 
     #[test]
     fn webhook_secret_validation_matches_the_server_limits() {
@@ -1022,7 +1065,9 @@ mod tests {
                 tenant,
                 credential: Uuid::new_v4(),
             };
-            let ty = descriptor::by_id(kind).unwrap();
+            let ty = descriptor::by_id(kind)
+                .or_else(|| descriptor::saved_only(kind))
+                .unwrap();
             let mut input = fields
                 .iter()
                 .copied()

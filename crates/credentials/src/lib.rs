@@ -154,8 +154,6 @@ pub enum Error {
     InvalidOracleDestination,
     #[error("choose OAuth token authentication method post or basic")]
     InvalidTokenAuthMethod,
-    #[error("unknown credential preset or incompatible credential type")]
-    InvalidPreset,
     #[error("select a valid OAuth app for this provider")]
     InvalidOAuthApp,
     #[error("external references must name a supported secret field and use a deployment alias")]

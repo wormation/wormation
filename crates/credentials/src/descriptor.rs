@@ -172,6 +172,24 @@ pub struct CredentialType {
     pub fields: &'static [Field],
 }
 
+// Only for reading, rotating and testing credentials saved before plugin migration.
+const SAVED_ONLY: &[CredentialType] = &[
+    CredentialType {
+        id: "telegramBot",
+        label: "Telegram Bot (legacy)",
+        fields: &[ORIGIN, field("token", "Bot token", true, true)],
+    },
+    CredentialType {
+        id: "webhookUrl",
+        label: "Webhook URL (legacy)",
+        fields: &[field("url", "Webhook URL", true, true)],
+    },
+];
+
+pub fn saved_only(id: &str) -> Option<&'static CredentialType> {
+    SAVED_ONLY.iter().find(|ty| ty.id == id)
+}
+
 pub const TYPES: &[CredentialType] = &[
     CredentialType {
         id: "forgejoActor",
@@ -199,11 +217,6 @@ pub const TYPES: &[CredentialType] = &[
         id: "protectedValue",
         label: "Protected request value",
         fields: &[field("value", "Secret value", true, true)],
-    },
-    CredentialType {
-        id: "webhookUrl",
-        label: "Webhook URL",
-        fields: &[field("url", "Webhook URL", true, true)],
     },
     CredentialType {
         id: "webhookBearer",
@@ -402,11 +415,6 @@ pub const TYPES: &[CredentialType] = &[
             field("database", "Database index", false, false),
             TLS,
         ],
-    },
-    CredentialType {
-        id: "telegramBot",
-        label: "Telegram Bot",
-        fields: &[ORIGIN, field("token", "Bot token", true, true)],
     },
     CredentialType {
         id: "s3",
