@@ -52,8 +52,13 @@ struct Document {
     digest: Option<String>,
 }
 
-/// Removed nodes without a guided replacement, with their plugin.
-const MANUAL: &[(&str, &str)] = &[("trigger.stravaActivity", "strava")];
+/// Historical names, replacement packages and last retired behavior.
+const MANUAL: &[(&str, &str, u32)] = &[
+    ("trigger.stravaActivity", "strava", 1),
+    ("integration.discord", "discord", 2),
+    ("integration.discordWebhook", "discord", 1),
+    ("integration.discordApproval", "discord", 1),
+];
 
 /// Removed built-in kinds with the package that replaces them.
 pub fn retired() -> impl Iterator<Item = (&'static str, &'static str)> {
@@ -63,7 +68,7 @@ pub fn retired() -> impl Iterator<Item = (&'static str, &'static str)> {
             let package = release.target.split('.').nth(1).expect("tenant package");
             (release.native, package)
         })
-        .chain(MANUAL.iter().copied())
+        .chain(MANUAL.iter().map(|&(kind, package, _)| (kind, package)))
 }
 
 pub fn is_retired(kind: &str) -> bool {
@@ -72,7 +77,13 @@ pub fn is_retired(kind: &str) -> bool {
 
 /// Historical identities remain inspectable after their executors are removed.
 pub fn candidate(kind: &str, version: u32) -> bool {
-    is_retired(kind) && (version == 1 || (kind == "integration.discord" && version == 2))
+    match version {
+        0 => false,
+        1 => is_retired(kind),
+        _ => MANUAL
+            .iter()
+            .any(|&(name, _, last)| name == kind && version <= last),
+    }
 }
 
 /// Prevent a directory component from taking over a retired built-in identity.
@@ -147,8 +158,8 @@ impl Document {
                 row.status = "blocked";
                 row.editable = matches!(self.source.as_str(), "draft" | "package-draft");
                 row.action = match self.source.as_str() {
-                    "draft" if MANUAL.iter().any(|(kind, _)| *kind == node.kind) => {
-                        "Add the plugin's node to the draft, copy the settings and reconnect it, then test and publish."
+                    "draft" if MANUAL.iter().any(|(kind, _, _)| *kind == node.kind) => {
+                        "Replace the node manually with a supported action, reconnect it, then test and publish."
                     }
                     "draft" => {
                         "Preview replacement in the saved draft, test, then publish separately."

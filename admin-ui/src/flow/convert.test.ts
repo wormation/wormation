@@ -4,9 +4,22 @@ import { describe, expect, it } from 'vitest'
 import { FlowSchema, NodeSettingsSchema, NodeTypeSchema, OnError } from '@/gen/wormation/v1/flow_pb'
 
 import { fromGraph, nextNodeId, toGraph } from './convert'
-import { bypassPort, defaultConfig, fields, isVisible, outputPorts, portLabel } from './schema'
+import { bypassPort, defaultConfig, fields, isVisible, outputPorts, portLabel, type Field } from './schema'
 
 describe('flow conversion', () => {
+  it('uses the selected resource’s operation and its declared default for compound conditions', () => {
+    const all: Field[] = [
+      { name: 'resource', label: '', type: 'select', default: 'task' },
+      { name: 'operation', label: '', type: 'select', default: 'read', showIf: { resource: ['task'] } },
+      { name: 'teamOperation', label: '', type: 'select', default: 'list', showIf: { resource: ['team'] } },
+    ]
+    const field: Field = { name: 'target', label: '', type: 'string', showIf: { resourceAction: ['task.read', 'team.add'] } }
+    expect(isVisible(field, {}, all)).toBe(true)
+    expect(isVisible(field, { resource: 'team', operation: 'read' }, all)).toBe(false)
+    expect(isVisible(field, { resource: 'team', teamOperation: 'add' }, all)).toBe(true)
+    expect(isVisible(field, {}, [...all, { name: 'resourceAction', label: '', type: 'string' }])).toBe(false)
+  })
+
   it('preserves implicit legacy nodes, explicit versions and qualified artifacts independently', () => {
     const flow = create(FlowSchema, { nodes: [
       { id: 'legacy', type: 'core.log' },

@@ -108,7 +108,7 @@ fn visible(field: &Value, config: &Value, fields: &[Value]) -> Option<bool> {
     let mut known = Some(true);
     for (name, allowed) in conditions {
         // This condition combines several fields. Leave it to the editor.
-        if name == "discordAction" || bound(config, name) {
+        if name == "resourceAction" || bound(config, name) {
             known = None;
             continue;
         }

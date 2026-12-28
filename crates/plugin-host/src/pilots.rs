@@ -103,23 +103,6 @@ pub(super) async fn scoped_request(mut req: reqwest::Request) -> Result<reqwest:
             SCOPED.lock().unwrap().push(json!("upload"));
             vec![]
         }
-        // The Discord plugin from its own project directory.
-        ("POST", "/api/v10/channels/123/messages") => {
-            let auth = req.headers()["authorization"].to_str().unwrap().to_owned();
-            let body: Value =
-                serde_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap();
-            SCOPED
-                .lock()
-                .unwrap()
-                .push(json!({"auth":auth,"body":body}));
-            br#"{"id":"900"}"#.to_vec()
-        }
-        ("POST", "/channels/123/messages") => {
-            assert_eq!(req.headers()["authorization"], TOKEN);
-            let body = serde_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap();
-            SCOPED.lock().unwrap().push(body);
-            TOKEN.as_bytes().to_vec()
-        }
         // The protected and choices fixtures as linked projects.
         ("GET", "/api/v1/user") => {
             assert_eq!(req.headers()["authorization"], format!("token {TOKEN}"));
@@ -228,9 +211,7 @@ impl CredentialResolver for Account {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres and WORMATION_SCOPED_WASM"]
-async fn installed_operations_use_the_claim_and_resume_once(pool: PgPool) {
-    use wormation_db::approvals::{self, Decision, DecisionResult};
-    use wormation_triggers::discord_approval::parse_button_id;
+async fn installed_operations_use_the_claim_and_current_grants(pool: PgPool) {
     let Some(path) = std::env::var_os("WORMATION_SCOPED_WASM") else {
         return;
     };
@@ -245,16 +226,6 @@ async fn installed_operations_use_the_claim_and_resume_once(pool: PgPool) {
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }
-    let email = "reviewer@example.test";
-    let owner = users::create(&pool, TENANT, email, "Reviewer", "fixture")
-        .await
-        .unwrap()
-        .id;
-    assert!(
-        approvals::discord_link(&pool, TENANT, "111", email, "222")
-            .await
-            .unwrap()
-    );
     let catalog = tenant::Catalog::default();
     let manifest = toml::from_str(include_str!("../fixtures/scoped/manifest.toml")).unwrap();
     let package = installer::Package::prepare(&catalog, manifest, std::fs::read(path).unwrap())
@@ -280,10 +251,9 @@ async fn installed_operations_use_the_claim_and_resume_once(pool: PgPool) {
     let plugins::UploadResult::Installed(v) = result else {
         panic!()
     };
-    assert_eq!(v.operation_requests.len(), 3);
+    assert_eq!(v.operation_requests.len(), 2);
     let upload_kind = v.kinds.iter().find(|k| k.contains("test.upload")).unwrap();
     assert_eq!(v.operation_requests[upload_kind].len(), 3);
-    let recipe = v.credential_recipes.keys().next().unwrap();
     plugins::activate(
         &pool,
         TENANT,
@@ -293,7 +263,7 @@ async fn installed_operations_use_the_claim_and_resume_once(pool: PgPool) {
             enabled: true,
             hosts: &v.requested_hosts,
             credential: false,
-            approved_types: std::slice::from_ref(recipe),
+            approved_types: &[],
         },
     )
     .await
@@ -301,30 +271,14 @@ async fn installed_operations_use_the_claim_and_resume_once(pool: PgPool) {
     .unwrap();
     let account = Account {
         id: Uuid::new_v4(),
-        kind: recipe.clone(),
+        kind: String::new(),
         public: Default::default(),
         field: "key",
     };
-    credentials::create(
-        &pool,
-        credentials::Create {
-            address: Address {
-                tenant: TENANT,
-                credential: account.id,
-            },
-            owner,
-            name: "Scoped",
-            kind: recipe,
-            key_id: "fixture",
-            sealed_fields: &Default::default(),
-            public_meta: &account.public,
-            inbound_verifier: None,
-        },
-    )
-    .await
-    .unwrap();
-    let definition=serde_json::from_value(json!({"nodes":[{"id":"start","type":"trigger.start"},{"id":"review","type":"core.approval"}],
-        "edges":[{"from":"start","to":"review"}]})).unwrap();
+    let definition =
+        serde_json::from_value(json!({"nodes":[{"id":"start","type":"trigger.start"}],
+        "edges":[]}))
+        .unwrap();
     let flow = flows::save(
         &pool,
         TENANT,
@@ -389,12 +343,6 @@ async fn installed_operations_use_the_claim_and_resume_once(pool: PgPool) {
             })
             .await
     };
-    let notify = json!({"approvalNodeId":"review","channelId":"123","credential":account.id});
-    assert!(
-        invoke("test.notify", json!({}), notify.clone())
-            .await
-            .is_err()
-    );
     assert!(invoke("test.download", json!({}), json!({})).await.is_err());
     assert!(SCOPED.lock().unwrap().is_empty());
     sqlx::query(
@@ -453,15 +401,7 @@ async fn installed_operations_use_the_claim_and_resume_once(pool: PgPool) {
     }
     sqlx::query("UPDATE plugin_versions SET operation_grants=operation_requests WHERE tenant_id=$1 AND installation=$2")
         .bind(TENANT).bind(v.installation).execute(&pool).await.unwrap();
-    let mut invalid = notify.clone();
-    invalid["approvalNodeId"] = json!("start");
-    assert!(invoke("test.notify", json!({}), invalid).await.is_err());
-    let NodeResult::Output(reply) = invoke("test.notify", json!({}), notify).await.unwrap() else {
-        panic!()
-    };
-    assert_eq!(reply["main"], [json!({"status":200})]);
-    // The provider echoed the authorization value. Check the actual metrics
-    // exposition and the package metadata returned to administrators.
+    // Check the metrics exposition and the package metadata returned to administrators.
     use http_body_util::BodyExt;
     let metrics = wormation_observability::metrics::render(&pool, None, true)
         .into_body()
@@ -477,70 +417,16 @@ async fn installed_operations_use_the_claim_and_resume_once(pool: PgPool) {
         assert!(!surface.contains(&account.id.to_string()));
     }
     let trace = std::mem::take(&mut *SCOPED.lock().unwrap());
-    assert_eq!(trace.len(), 3);
-    let (tenant, button, approve) =
-        parse_button_id(trace[2]["actions"][0].as_str().unwrap()).unwrap();
-    assert!(approve && tenant == TENANT);
-    assert!(!metrics.contains(&button.to_string()));
-    assert!(!summary.contains(&button.to_string()));
-    assert_eq!(
-        parse_button_id(trace[2]["actions"][1].as_str().unwrap()),
-        Some((tenant, button, false))
-    );
-    let decide = |tenant, user| {
-        approvals::decide_from_discord(&pool, tenant, "111", user, button, Decision::Approve)
-    };
-    assert_ne!(
-        decide(TENANT, "222").await.unwrap(),
-        DecisionResult::Recorded
-    );
-    assert_eq!(
-        approvals::advance(
-            &pool,
-            TENANT,
-            claim,
-            "review",
-            approvals::Request {
-                approver_email: email,
-                prompt: "Approve?",
-                timeout_seconds: 90
-            },
-            None
-        )
+    assert_eq!(trace, ["download", "upload"]);
+    // A previously granted package with a retired operation must not load
+    // or make the rest of the tenant catalog unavailable.
+    sqlx::query("UPDATE plugin_versions SET operation_requests=operation_requests || '{\"old\":[\"signed-response\"]}'::jsonb WHERE tenant_id=$1 AND installation=$2")
+        .bind(TENANT).bind(v.installation).execute(&pool).await.unwrap();
+    let registry = catalog
+        .registry(&pool, TENANT, &Registry::default(), None)
         .await
-        .unwrap(),
-        approvals::Advance::Parked
-    );
-    assert_ne!(
-        decide(Uuid::new_v4(), "222").await.unwrap(),
-        DecisionResult::Recorded
-    );
-    assert_ne!(
-        decide(TENANT, "333").await.unwrap(),
-        DecisionResult::Recorded
-    );
-    assert_eq!(
-        decide(TENANT, "222").await.unwrap(),
-        DecisionResult::Recorded
-    );
-    assert_ne!(
-        decide(TENANT, "222").await.unwrap(),
-        DecisionResult::Recorded
-    );
-    assert_eq!(
-        queue::claim_next(&pool, "resume")
-            .await
-            .unwrap()
-            .unwrap()
-            .id,
-        run
-    );
-    assert!(
-        queue::claim_next(&pool, "duplicate")
-            .await
-            .unwrap()
-            .is_none()
-    );
+        .unwrap();
+    assert!(registry.get(upload_kind).is_none());
 }
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]

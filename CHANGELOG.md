@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Protocol 0.3 plugins can request execution metadata to build links to the
+  Admin UI. Set `WORMATION_PUBLIC_BASE_URL` on the server and every worker.
+  Plugins can also read the run time zone and manual-run flag.
+
+### Removed
+
+- Removed Discord interaction callbacks, account links, server and worker
+  settings, approval buttons and signed bot waits. Finish or cancel pending
+  plugin waits before upgrading the fleet. Older packages requiring these
+  operations cannot run. Install Discord 3.1.0, replace pinned actions and
+  send a review link to the built-in Approvals inbox.
+
 ## [0.72.1] - 2026-12-27
 
 ### Fixed

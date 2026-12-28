@@ -232,7 +232,7 @@ Remove these packages before rolling Wormation back. An older version cannot
 load any plugin of a tenant while one of them is installed. If this happens,
 upgrade again. The stored packages and connections stay intact.
 
-=== Secret paths, webhooks and approval notifications
+=== Secret paths and webhooks
 
 These protocol 0.3 strategies require a fixed HTTPS origin, a required
 binding and a secret field. Omit `test_path`. Give each kind only the
@@ -245,9 +245,6 @@ credential it needs. Review the paths in the activation dialog.
   accepts only POST to the origin root. Store the complete webhook URL,
   ending in an ID and token, in `key`. The URL must match the declared
   origin and a listed path. The host appends the fixed query.
-* `auth = { kind = "approval", value = "key", path = "/api/v10/channels/\{channelId}/messages" }`
-  uses the stored Authorization value only with `notify-approval`. Authorize
-  the notification kind separately from ordinary HTTP and webhook nodes.
 
 For secret paths and webhooks, send only `Content-Type` and `Accept`
 headers. Never put a token in the request URL or guest configuration.
@@ -305,17 +302,6 @@ origin before resolution and verifies the grant again before sending.
 Leave the operation unchecked to require a linked provider account.
 The host always checks provider links and OAuth routes for provider accounts;
 the HTTP alternative cannot authorize a missing or revoked link.
-
-For Discord message waits, declare `signedResponse: true` and
-`signed-response` on a non-batched, non-retryable bot with HTTP and
-expressions. Use a required Authorization header credential fixed to
-`https://discord.com`. The operation grant applies only to waits.
-Send a single message request for the configured channel with
-`{"$response":"yes"}` and `{"$response":"no"}` as button IDs, or
-`{"$response":"open"}` for text mode. The host binds the responder,
-deadline, run and node, supplies the nonce and keeps the receipt.
-Suspend until the RFC 3339 `until` value or emit the returned `item`.
-Resuming a wait reads its recorded result without posting again.
 
 [#callback-triggers]
 A tenant plugin can define a trigger node for services that send events to one

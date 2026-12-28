@@ -11,7 +11,6 @@ use address::AddressList;
 
 pub mod address;
 pub mod callback;
-pub mod discord_approval;
 pub mod event;
 pub mod github;
 pub mod input;

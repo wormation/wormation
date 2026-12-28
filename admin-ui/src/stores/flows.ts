@@ -9,6 +9,7 @@ export const useFlowStore = defineStore('flows', () => {
   const flows = ref<Flow[]>([])
   const descriptors = ref<NodeType[]>([])
   const retiredIntegrations = ref<string[]>([])
+  const guidedReplacements = ref<string[]>([])
   const nodeTypes = computed(() => descriptors.value.filter((t) => !t.replacement && (t.insertionDefault || t.behaviorVersion === undefined)))
   const versions = computed(() => new Map(descriptors.value.map((t) => [`${t.type}:${t.behaviorVersion ?? 1}`, t])))
   function resolve(data?: { type: string; behaviorVersion?: number }) {
@@ -43,6 +44,7 @@ export const useFlowStore = defineStore('flows', () => {
       const catalog = await flowClient.listNodeTypes({ includeBehaviorVersions: true })
       descriptors.value = catalog.types
       retiredIntegrations.value = catalog.retiredIntegrations
+      guidedReplacements.value = catalog.guidedReplacements
     }
   }
 
@@ -50,6 +52,7 @@ export const useFlowStore = defineStore('flows', () => {
     flows,
     descriptors,
     retiredIntegrations,
+    guidedReplacements,
     nodeTypes,
     typeMap,
     resolve,

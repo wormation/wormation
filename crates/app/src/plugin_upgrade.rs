@@ -481,6 +481,7 @@ fn releases<'a>(
     let mut found: Vec<_> = catalog
         .iter()
         .filter(|target| target.package == source.package && target.version != source.version)
+        .filter(|target| !target.requires_retired_operation())
         .filter_map(|target| {
             let version = semver::Version::parse(&target.version).ok()?;
             let kind = target.kinds.iter().find(|k| guest(target, k) == export)?;

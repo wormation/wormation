@@ -1,7 +1,7 @@
 id = "scoped"
 version = "1.0.0"
 protocol = "0.3.0"
-kinds = ["test.download", "test.upload", "test.notify"]
+kinds = ["test.download", "test.upload"]
 hosts = ["scoped.example"]
 
 [execution."test.download"]
@@ -11,19 +11,3 @@ requires = ["binary-download"]
 [execution."test.upload"]
 automatic_retry = false
 requires = ["binary-upload", "binary-upload-form-data", "binary-upload-raw"]
-
-[execution."test.notify"]
-automatic_retry = false
-requires = ["approval"]
-
-[[credential_types]]
-id = "notification"
-label = "Notification"
-origin = "https://scoped.example"
-fields = [{ name = "key", label = "Key", secret = true }]
-auth = { kind = "approval", value = "key", path = "/channels/{channelId}/messages" }
-
-[[credential_bindings]]
-type = "notification"
-kinds = ["test.notify"]
-required = true

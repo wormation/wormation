@@ -75,7 +75,7 @@ Linking is enough: a linked project receives all access that its manifest declar
 Development links are off until you enable them on the server, so that setting is the decision to trust linked projects.
 
 Linked builds can use every capability that an installed plugin can use, under the same limits.
-This includes file transfers, approval requests, signed responses, callback triggers, GitHub, GitLab and Forgejo API operations, field lookups and protected HTTP.
+This includes file transfers, callback triggers, GitHub, GitLab and Forgejo API operations, field lookups and protected HTTP.
 A project that needs a capability unknown to this Wormation version is rejected. Upgrade Wormation first.
 
 Every successful rebuild becomes active automatically, even if it changes capabilities, hosts or credential types.
@@ -129,13 +129,12 @@ Each run is bound to the build that was active when it started.
 If the project is rebuilt, unlinked or disabled before a node runs, the node stops with `Development build changed. Start a new run.` and is not retried.
 Earlier steps are never replayed. Requests that were already sent may have completed.
 A file that was still downloading is discarded. Check the destination before you repeat an upload.
-A run that waits for a signed response also stops after a rebuild. Its question stays in the channel, but an answer no longer continues the run.
 Authority is rechecked before each request, including later batch windows.
 Development requests and credential tests follow the tenant network allowlist for private addresses, even if the worker permits private targets.
 Local mocks need an allowlist entry.
 
 Upgrade the server, workers and Admin UI together. Disable links and let affected runs finish first.
-Older workers cannot claim runs that use a protocol 0.3.0 development build, or a build with file transfers, approvals, signed responses, credential providers, HTTP alternatives, forge operations, lookups or protected HTTP if they predate that support.
+Older workers cannot claim runs that use a protocol 0.3.0 development build, or a build with file transfers, credential providers, HTTP alternatives, forge operations, lookups or protected HTTP if they predate that support.
 To roll back, disable links, drain affected runs and unlink protocol 0.3.0 projects before you start older binaries.
 
 The poll interval is `WORMATION_PLUGIN_DEV_POLL_MS` (default 1500 ms, minimum 250).

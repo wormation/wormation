@@ -395,21 +395,6 @@ impl Manifest {
         );
         let mut ids = HashSet::new();
         for d in &self.credential_types {
-            if matches!(d.auth, wormation_credentials::plugin::Auth::Approval { .. }) {
-                ensure!(
-                    self.protocol.is_some()
-                        && self
-                            .credential_bindings
-                            .iter()
-                            .filter(|b| b.local_id == d.id)
-                            .all(|b| b.required
-                                && b.kinds.iter().all(|k| self
-                                    .execution
-                                    .get(k)
-                                    .is_some_and(|p| p.requires.contains("approval")))),
-                    "approval credentials require a dedicated approval binding"
-                );
-            }
             if matches!(
                 d.auth,
                 wormation_credentials::plugin::Auth::SecretPath { .. }
@@ -426,7 +411,6 @@ impl Manifest {
                                     |p| p.requires.contains("http")
                                         && !p.requires.contains("binary-upload")
                                         && !p.requires.contains("binary-download")
-                                        && !p.requires.contains("approval")
                                 ))),
                     "secret URL authentication requires a dedicated protocol 0.3 HTTP binding"
                 );
@@ -517,16 +501,13 @@ impl Manifest {
                             .any(|b| b.kinds.contains(kind))),
                 "a callback trigger cannot use credentials or other operations"
             );
-            if policy.requires.contains("signed-response") {
-                let mut bindings = self
-                    .credential_bindings
+            ensure!(
+                !policy
+                    .requires
                     .iter()
-                    .filter(|b| b.kinds.contains(kind));
-                ensure!(bindings.next().is_some_and(|b| b.required && self.credential_types.iter().any(|d|
-                    d.id == b.local_id && d.origin.as_deref() == Some("https://discord.com")
-                    && matches!(&d.auth, wormation_credentials::plugin::Auth::Header{name,..} if name.eq_ignore_ascii_case("authorization"))))
-                    && bindings.next().is_none(), "signed responses require a fixed Discord bot credential");
-            }
+                    .any(|op| plugins::retired_operation(op)),
+                "plugin requires a retired operation; install a newer version"
+            );
             if policy.requires.contains("http-alternative") {
                 let mut origins = BTreeSet::new();
                 for b in self
@@ -558,22 +539,6 @@ impl Manifest {
                 self.http_credential || !policy.requires.contains("required-http-credential"),
                 "required-http-credential needs http_credential"
             );
-            if policy.requires.contains("approval") {
-                let mut bindings = self
-                    .credential_bindings
-                    .iter()
-                    .filter(|b| b.kinds.contains(kind));
-                ensure!(
-                    bindings.next().is_some_and(|b| b.required
-                        && self.credential_types.iter().any(|d| d.id == b.local_id
-                            && matches!(
-                                d.auth,
-                                wormation_credentials::plugin::Auth::Approval { .. }
-                            )))
-                        && bindings.next().is_none(),
-                    "approval requires exactly one notification-only credential"
-                );
-            }
         }
         let mut required = std::collections::HashMap::new();
         for b in &self.credential_bindings {
@@ -582,7 +547,7 @@ impl Manifest {
                     ensure!(
                         policy.requires.iter().any(|r| matches!(
                             r.as_str(),
-                            "http" | "binary-download" | "binary-upload" | "approval"
+                            "http" | "binary-download" | "binary-upload"
                         )),
                         "credential binding requires a network operation for {kind}"
                     );
@@ -1669,6 +1634,7 @@ impl Catalog {
         versions.retain(|version| {
             // Linked providers have no component to load.
             version.enabled
+                && !version.requires_retired_operation()
                 && !version.kinds.is_empty()
                 && only.is_none_or(|only| {
                     version

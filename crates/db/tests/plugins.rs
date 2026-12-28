@@ -1246,6 +1246,25 @@ async fn plugin_versions_and_grants_are_tenant_scoped(pool: PgPool) {
             .unwrap()
             .is_none()
     );
+    for operation in ["approval", "signed-response"] {
+        sqlx::query("UPDATE plugin_versions SET operation_requests=jsonb_build_object('old',jsonb_build_array($3::text)) WHERE tenant_id=$1 AND installation=$2")
+            .bind(tenant).bind(installation).bind(operation).execute(&pool).await.unwrap();
+        assert!(plugins::list(&pool, tenant).await.unwrap()[0].requires_retired_operation());
+        assert!(
+            plugins::granted_recipe(&pool, tenant, "plugin:account")
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+    sqlx::query(
+        "UPDATE plugin_versions SET operation_requests='{}' WHERE tenant_id=$1 AND installation=$2",
+    )
+    .bind(tenant)
+    .bind(installation)
+    .execute(&pool)
+    .await
+    .unwrap();
     approve(vec![], hosts.to_vec()).await.unwrap();
     assert!(
         plugins::granted_recipe(&pool, tenant, "plugin:account")

@@ -56,8 +56,32 @@ requires = ["clock"]
 
 The host rejects a mismatch at pack time. See
 xref:development:manifest.adoc[manifest capabilities] for batch windows,
-file transfers and Approval notifications. Grants belong to an installation,
+file transfers and expressions. Grants belong to an installation,
 not the SDK or the component.
+
+=== Read execution metadata
+
+For a protocol 0.3 node that links back to Wormation, set
+`executionMetadata: true` on the configuration schema. Declare `expressions`
+in the descriptor and both `expressions` and `execution-metadata` in the
+manifest. Upgrade the packer, server and all workers before enabling the
+package. The metadata requires no separate tenant grant.
+
+Use `guest_v3::execution_metadata(&origin)` in Rust, `executionMetadata(origin)`
+from `@wormation/plugin-sdk/v3/metadata` in JavaScript, or `execution_metadata(origin)`
+from `wormation_plugin_sdk.v3.metadata` in Python with SDK 0.11.0. The helpers
+call `render("$execution", origin)` for an item in the current window.
+The host returns JSON like this:
+
+[source,json]
+----
+{"adminUiUrl":"https://wormation.example","manual":false,"timezone":"Europe/Berlin"}
+----
+
+The worker reads `WORMATION_PUBLIC_BASE_URL`. When it is missing or unsuitable,
+`adminUiUrl` is null. Check for this before sending a link. The execution context
+already includes run and node IDs. For example, append `/approvals?run=` and
+the URL-encoded run ID to the origin. Only the assigned reviewer can decide.
 
 == Build and run the example
 
@@ -377,6 +401,14 @@ types. For example, the following schema shows a prefix only in Custom mode:
 
 Open or reload the editor after enabling the tenant version. Directory components
 require restarting the server and workers. A boolean renders as a switch.
+
+For forms with a `resource` selector and one operation selector per resource,
+use `showIf: {"resourceAction":["task.read","team.add"]}` to show a field
+for specific combinations. Name each operation selector `operation` or end
+its name with `Operation`, and set its `showIf` to the resources it handles,
+for example `{"resource":["team"]}`. The editor uses the first matching
+selector and the declared defaults. A field named `resourceAction` takes
+precedence over the combined condition.
 `keyValue` lets users add name/value rows. Hiding a field does not guarantee its
 value is erased: ignore inactive values and validate active ones in `execute`.
 The WIT interface has no callback for edit events, fetching choices or rendering

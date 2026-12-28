@@ -469,8 +469,8 @@ You cannot change it while a run is active.
 
 The dialog lists the expressions, pagination source and groups that change with
 the ID. Connections follow as well. Fields under *Check these yourself* stay as they
-are: expressions with a syntax error, and values equal to the old ID, such as the
-*Approval node ID* of a Discord node. One *Undo* restores the old ID and all references.
+are: expressions with a syntax error and values equal to the old ID.
+One *Undo* restores the old ID and all references.
 
 Earlier executions and the published version keep the old ID. Data stored for a node
 stays with its old ID and is not moved. After you publish the new ID:

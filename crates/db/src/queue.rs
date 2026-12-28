@@ -1157,11 +1157,10 @@ pub async fn node_delayed(
     if release {
         sqlx::query(
             "UPDATE runs SET status = CASE WHEN cancel_requested THEN 'cancelled'::run_status ELSE 'waiting' END,
-                    run_after = CASE WHEN EXISTS (SELECT 1 FROM discord_waits WHERE tenant_id=$3 AND run_id=$1 AND node_id=$4 AND answered_at IS NOT NULL)
-                                     THEN now() ELSE $2 END,
+                    run_after = $2,
                     worker_id = NULL, finished_at = CASE WHEN cancel_requested THEN now() END
              WHERE id = $1 AND tenant_id=$3",
-        ).bind(claim.id).bind(until).bind(tenant).bind(node_id).execute(&mut *tx).await?;
+        ).bind(claim.id).bind(until).bind(tenant).execute(&mut *tx).await?;
     }
     tx.commit().await?;
     Ok(())

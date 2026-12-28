@@ -691,13 +691,15 @@ impl CredentialService for CredentialApi {
         versions.sort_by_key(|v| v.version == "dev" && !v.kinds.is_empty());
         let mut linked = std::collections::HashSet::new();
         for version in versions {
+            let retired = version.requires_retired_operation();
             for (id, recipe) in version.credential_recipes {
                 if version.version == "dev" && !linked.insert(id.clone()) {
                     continue;
                 }
                 let d = recipe.definition;
                 let credential_provider = version.kinds.is_empty();
-                let unavailable = (!version.enabled && !credential_provider)
+                let unavailable = retired
+                    || (!version.enabled && !credential_provider)
                     || !version.approved_types.contains(&id)
                     || !d.granted(wormation_credentials::plugin::Destinations {
                         hosts: &version.approved_hosts,
@@ -2273,16 +2275,11 @@ fn validate_legacy_webhook(
     secrets: &SecretFields,
 ) -> Result<(), Status> {
     if current.kind == "webhookUrl"
-        && current
-            .public_meta
-            .get(presets::PRESET_ID_FIELD)
-            .is_some_and(|id| id == "discord-webhook")
-        && secrets
-            .get("url")
-            .is_some_and(|url| presets::discord_webhook(url).is_none())
+        && current.public_meta.contains_key(presets::PRESET_ID_FIELD)
+        && secrets.get("url").is_some()
     {
-        return Err(Status::invalid_argument(
-            "Enter a Discord channel webhook URL",
+        return Err(Status::failed_precondition(
+            "Create a plugin credential to change a retired webhook destination.",
         ));
     }
     Ok(())

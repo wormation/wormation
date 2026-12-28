@@ -13,16 +13,13 @@ fn registry(pool: PgPool) -> Registry {
 }
 
 #[tokio::test]
-async fn retired_actions_have_migration_recipes_but_no_executors() {
+async fn retired_actions_remain_reserved_without_executors() {
     let mut registry = registry(
         sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgres://localhost/unused")
             .unwrap(),
     );
-    let packages: BTreeSet<_> = RELEASES
-        .iter()
-        .map(|r| r.target.split('.').nth(1).unwrap())
-        .collect();
+    let packages: BTreeSet<_> = inventory::retired().map(|(_, package)| package).collect();
     let kinds: BTreeSet<_> = inventory::retired().map(|(kind, _)| kind).collect();
     assert!(
         registry
@@ -35,16 +32,16 @@ async fn retired_actions_have_migration_recipes_but_no_executors() {
     let mut keys = vec![];
     for kind in &kinds {
         assert!(registry.unavailable(kind).unwrap().contains("was removed"));
-        for version in 1..=if *kind == "integration.discord" { 2 } else { 1 } {
+        for version in (1..).take_while(|&v| inventory::candidate(kind, v)) {
             assert!(registry.lookup(kind, Some(version)).is_none());
             keys.push(format!("{kind}@{version}"));
         }
     }
-    assert_eq!((packages.len(), kinds.len(), keys.len()), (19, 22, 23));
+    assert_eq!((packages.len(), kinds.len(), keys.len()), (20, 22, 23));
     validate(&keys).unwrap();
     for bad in [
-        "integration.discord",
-        "integration.discord@3",
+        "integration.slack",
+        "integration.slack@3",
         "integration.slack@01",
         "core.http@1",
         RELEASES[0].target,
@@ -73,11 +70,14 @@ async fn explicit_behaviors_and_artifact_pins_never_coalesce(pool: PgPool) {
     let registry = registry(pool.clone());
     // Test listeners accept versioned graphs even on a legacy test database.
     let flow = save(&pool, FIRST, json!([{"id":"start","type":"trigger.start"}])).await;
+    let (versioned, _) = inventory::retired()
+        .find(|(kind, _)| inventory::candidate(kind, 2))
+        .unwrap();
     let graph = json!({"nodes":[
-        {"id":"old","type":"integration.discord"},
-        {"id":"v1","type":"integration.discord","behaviorVersion":1},
-        {"id":"v2","type":"integration.discord","behaviorVersion":2},
-        {"id":"future","type":"integration.discord","behaviorVersion":3},
+        {"id":"old","type":versioned},
+        {"id":"v1","type":versioned,"behaviorVersion":1},
+        {"id":"v2","type":versioned,"behaviorVersion":2},
+        {"id":"future","type":versioned,"behaviorVersion":3},
         {"id":"strava","type":"trigger.stravaActivity"},
         {"id":"pin","type":RELEASES[0].target}
     ]});

@@ -323,17 +323,12 @@ These channels send a link to the exact review for new production requests.
 Manual tests appear only in Wormation. See
 xref:setup:environment-variables.adoc#approval-notifications[Configure approval notifications].
 
-You can also send a link ending in `/approvals?run={{ $run.id }}` from an upstream Discord,
-Slack, SMTP, or notification sub-flow. The approver can also open *Approvals*
+You can also send a xref:nodes:integrations.adoc#review-links[review link]
+from a messaging plugin or SMTP action in the same run. The approver can also open *Approvals*
 from the navigation. The link still requires signing in to the right tenant
 as the assigned reviewer. If the notification arrives before the run parks,
 refresh the page. Copy only the details needed for the decision into the prompt
 or notification, since the prompt remains visible with the review history.
-
-For v1 in-message decisions, use
-xref:nodes:integrations.adoc#discord-approvals[Discord Approval Request] upstream of
-Approval. It requires a configured Discord application and an account linked to
-the assigned reviewer.
 
 The worker releases the run while it waits. Decisions are recorded with their
 actor and time and cannot be submitted twice. Approval nodes cannot be pinned
@@ -348,7 +343,7 @@ leave waiting runs on their original routes.
 === Approval behavior v2
 
 Upgrade the draft explicitly to use v2 on an existing node. A v2 reviewer
-must open the signed-in inbox, including when notified through Discord.
+must open the signed-in inbox to submit a decision.
 Choose an hour, a day, three days, seven days or custom seconds.
 The description, up to 12 labeled details and the descriptions of outcomes
 accept expressions. Expand an expression with a sample selected to preview it.

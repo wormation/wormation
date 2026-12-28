@@ -220,9 +220,7 @@ impl Policy {
                     | super::transfer::FORM
                     | super::transfer::RAW
                     | "binary-download"
-                    | "approval"
                     | "http-alternative"
-                    | "signed-response"
                     | wormation_triggers::callback::REQUIREMENT
             ) || op.starts_with("lookup:")
                 || op.starts_with("choices:")
@@ -285,7 +283,7 @@ pub(super) fn descriptors(
                 Batch => "batch",
                 BinaryDownload => "binary-download",
                 BinaryUpload => "binary-upload",
-                Approval => "approval",
+                Approval => anyhow::bail!("plugin approval notifications are no longer supported"),
             };
             ensure!(requires.insert(name.into()), "duplicate capability {name}");
         }
@@ -302,15 +300,6 @@ pub(super) fn descriptors(
                 || !(requires.contains("binary-upload") || requires.contains("binary-download")),
             "binary transfers require a non-batched kind"
         );
-        ensure!(
-            !requires.contains("approval")
-                || (!d.automatic_retry
-                    && requires.iter().all(|r: &String| matches!(
-                        r.as_str(),
-                        "approval" | "expressions" | "clock"
-                    ))),
-            "approval requires an isolated, non-retryable kind"
-        );
         // The manifest must match this component opt-in exactly. Older
         // adapters derive no such requirement and reject the package.
         let schema = serde_json::from_str::<Value>(&d.config_schema)?;
@@ -324,19 +313,10 @@ pub(super) fn descriptors(
         }
         forge_requirement(&schema, &mut requires)?;
         super::lookups::requirements(&schema, &mut requires)?;
-        if schema["signedResponse"] == true {
-            ensure!(
-                !d.automatic_retry
-                    && d.inputs == ["main"]
-                    && requires.contains("http")
-                    && requires.contains("expressions")
-                    && requires
-                        .iter()
-                        .all(|op| matches!(op.as_str(), "http" | "expressions" | "clock")),
-                "signed responses require non-retryable HTTP and expressions"
-            );
-            requires.insert("signed-response".into());
-        }
+        ensure!(
+            schema["signedResponse"] != true,
+            "signed responses are no longer supported"
+        );
         if schema
             .get(wormation_triggers::callback::SCHEMA_KEY)
             .is_some()
@@ -389,6 +369,13 @@ pub(super) fn descriptors(
                 "pageLimit requires paged reads and must be 100"
             );
             requires.insert("extended-pages".into());
+        }
+        if let Some(enabled) = schema.get("executionMetadata") {
+            ensure!(
+                enabled == true && requires.contains("expressions"),
+                "executionMetadata must be true and requires expressions"
+            );
+            requires.insert("execution-metadata".into());
         }
         if schema["randomHex"] == true {
             ensure!(
@@ -465,8 +452,6 @@ pub(super) struct Execution {
     paging: Option<PageBudget>,
     files: BTreeMap<(String, u32), Uuid>,
     pending: super::transfer::Pending,
-    notification: Option<super::notification::Target>,
-    prompt: Option<super::response::Prompt>,
 }
 
 #[derive(Default)]
@@ -600,42 +585,6 @@ impl host::Host for Call {
                 .map_err(|_| protected::DENIED)?;
             return rx.blocking_recv().map_err(|_| protected::UNCERTAIN)?;
         }
-        if self.require("http")?.prompt.is_some() {
-            let CallMode::Execute {
-                runtime,
-                cancel,
-                access: Some(access),
-                credential: Some(credential),
-                hosts,
-                node_id,
-                ..
-            } = &self.mode
-            else {
-                return Err("signed responses require an installed credential".into());
-            };
-            if self.requests != 0 || self.request_limit == 0 || req.method != "POST" {
-                return Err("expected one response prompt".into());
-            }
-            self.requests += 1;
-            let prompt = self.extended.as_ref().unwrap().prompt.as_ref().unwrap();
-            let timeout = self
-                .deadline
-                .saturating_duration_since(Instant::now())
-                .min(Duration::from_millis(req.timeout_ms.into()));
-            let body = runtime.block_on(async {
-                tokio::select! {
-                    biased;
-                    _=cancel.cancelled()=>Err("response prompt cancelled".to_owned()),
-                    result=tokio::time::timeout(timeout,prompt.send(access,node_id,hosts,credential,&req.url,req.body.as_deref().unwrap_or_default()))=>
-                        result.map_err(|_|"response prompt outcome unknown")?,
-                }
-            })?;
-            return Ok(host::HttpResponse {
-                status: 200,
-                headers: vec![],
-                body: body.to_string().into_bytes(),
-            });
-        }
         if let Some(budget) = &mut self.extended.as_mut().unwrap().paging {
             self.request_limit = budget.limit(req.method == "GET" && req.body.is_none())?;
         }
@@ -684,34 +633,9 @@ impl host::Host for Call {
         }
         self.transfer(req, Some((id, metadata)))
     }
-    fn notify_approval(&mut self, message: String) -> Result<String, String> {
-        self.require("approval")?;
-        let target = self
-            .extended
-            .as_mut()
-            .and_then(|e| e.notification.take())
-            .ok_or("approval notification already attempted")?;
-        let CallMode::Execute {
-            runtime,
-            cancel,
-            access: Some(access),
-            hosts,
-            credential: Some(credential),
-            ..
-        } = &self.mode
-        else {
-            return Err("approval requires an installed plugin and credential".into());
-        };
-        let timeout = self.deadline.saturating_duration_since(Instant::now());
-        self.requests += 1;
-        runtime.block_on(async {
-            tokio::select! {
-                biased;
-                _=cancel.cancelled()=>Err("approval notification cancelled".into()),
-                result=tokio::time::timeout(timeout,target.send(access,hosts,credential,message))=>
-                    result.map_err(|_|"approval notification outcome unknown")?,
-            }
-        })
+    // Required by the published 0.3 WIT, even for guests without the capability.
+    fn notify_approval(&mut self, _: String) -> Result<String, String> {
+        Err("plugin approval notifications are no longer supported".into())
     }
 }
 
@@ -860,7 +784,43 @@ impl Call {
     }
 }
 
-fn render(node: &ComponentNode, ctx: &NodeContext<'_>, request: &Render) -> Result<String, String> {
+/// Only publish an origin. Never forward the configured string or request headers.
+pub(super) fn admin_ui_origin(base: &str) -> Option<String> {
+    let url = reqwest::Url::parse(base.trim()).ok()?;
+    let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    (url.has_host()
+        && (url.scheme() == "https" || (local && url.scheme() == "http"))
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && url.path() == "/")
+        .then(|| url.origin().ascii_serialization())
+}
+
+fn render(
+    node: &ComponentNode,
+    policy: &Policy,
+    ctx: &NodeContext<'_>,
+    request: &Render,
+) -> Result<String, String> {
+    let items = ctx
+        .inputs
+        .get(&request.origin.port)
+        .ok_or("unknown input")?;
+    let index = request.origin.index as usize;
+    let item = items.get(index).ok_or("unknown input item")?;
+    if request.field == "$execution" {
+        if !policy.requires.contains("execution-metadata") {
+            return Err("missing execution-metadata capability".into());
+        }
+        return Ok(serde_json::json!({
+            "adminUiUrl": node.runtime.admin_ui_url,
+            "manual": ctx.run.manual,
+            "timezone": ctx.run.timezone.name(),
+        })
+        .to_string());
+    }
     let field = node.descriptor.config_schema["fields"]
         .as_array()
         .and_then(|fields| {
@@ -904,12 +864,6 @@ fn render(node: &ComponentNode, ctx: &NodeContext<'_>, request: &Render) -> Resu
         }
         default
     };
-    let items = ctx
-        .inputs
-        .get(&request.origin.port)
-        .ok_or("unknown input")?;
-    let index = request.origin.index as usize;
-    let item = items.get(index).ok_or("unknown input item")?;
     let scope = ctx.scope().item(item, items, index);
     let value = wormation_expr::render_bounded_value(template, &scope, MAX_INPUT_BYTES)
         .map_err(|e| e.to_string())?;
@@ -1004,20 +958,8 @@ pub(super) async fn execute(
         }
     }
     let execution = Execution {
-        prompt: if policy.requires.contains("signed-response")
-            && super::response::selected(ctx.config)
-        {
-            Some(super::response::Prompt::new(&ctx, main).map_err(NodeError::Execution)?)
-        } else {
-            None
-        },
         #[cfg(test)]
         clock_ms: TEST_CLOCK_MS.try_with(|ms| *ms).ok(),
-        notification: if policy.requires.contains("approval") {
-            Some(super::notification::Target::new(ctx.config).map_err(NodeError::Config)?)
-        } else {
-            None
-        },
         files,
         pending: Default::default(),
         policy: policy.clone(),
@@ -1196,7 +1138,7 @@ pub(super) async fn execute(
         }
     }
     while let Some(request) = receiver.recv().await {
-        let value = render(node, &ctx, &request);
+        let value = render(node, policy, &ctx, &request);
         let _ = request.reply.send(value);
     }
     let finished = task.await.map_err(trap)?;
@@ -1333,6 +1275,34 @@ fn output(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn admin_ui_origin_only_exposes_a_safe_origin() {
+        for invalid in [
+            "",
+            "relative",
+            "file:///etc",
+            "http://example.org",
+            "http://localhost.example.org",
+            "https://user:password@example.org",
+            "https://example.org?token=secret",
+            "https://example.org/#secret",
+            "https://example.org/private",
+        ] {
+            assert_eq!(admin_ui_origin(invalid), None);
+        }
+        for origin in [
+            "https://example.org",
+            "http://localhost:5173",
+            "http://127.0.0.1:8080",
+            "http://[::1]:8000",
+        ] {
+            assert_eq!(
+                admin_ui_origin(&format!("{origin}/")).as_deref(),
+                Some(origin)
+            );
+        }
+    }
 
     #[test]
     fn upload_formats_require_explicit_nonduplicated_opt_in() {

@@ -60,7 +60,7 @@ schema migration. With `DATABASE_URL` set, run the server binary directly:
 wormation-server node-versions --retirement --tenant default
 wormation-server node-versions --retirement --all-tenants --json
 wormation-server node-versions --retirement --all-tenants \
-  --check integration.discord@1,integration.discord@2
+  --check integration.slack@1,integration.telegram@1
 ----
 
 The original `node-versions --tenant default` worker report remains available.
@@ -83,6 +83,13 @@ Never delete records to pass a check.
 
 === Migrate a saved draft
 
+Check the removed node in the editor. If *Review replacement* is absent,
+add a supported action, select its credential, reconnect it manually and
+remove the old node. Test the draft before publishing. API clients can
+check `guidedReplacements` in `ListNodeTypes` for the actions with recipes.
+
+For a guided replacement:
+
 . Choose *Review replacement* on a draft. Restore archived flows before
   editing. Check the exact package, export, version and digest. The reviewed
   Calendar target is `google-calendar` 0.1.0, `calendar.events`, even if the
@@ -103,7 +110,6 @@ Never delete records to pass a check.
   with `events`, `nextPageToken` and `timeZone` even for an empty calendar.
   Avoid parallel live writes. Move Telegram message fields into the JSON body.
   Drive accepts files up to 5,000,000 bytes and batches of up to 16.
-  Confirm legacy Discord sends. Limit bot batches to 16 items and HTTP bodies to 2 MiB.
   If several removed actions prevent a single replacement from validating,
   replace them all manually on the canvas before saving, or migrate on a compatible build.
   Check paginated workloads against the 1,024-request budget before switching.
@@ -469,10 +475,10 @@ bytes per file and limits replies to 64 KiB, subject to lower request
 limits. Stay within 16 calls per invocation. After a lost reply check for
 the file at the destination before retrying.
 
-`approval` lets a node send buttons for an Approval in the same run.
-Check the notification destination and account separately from ordinary
-bot access. Only the linked approver can decide a pending v1 request.
-For Approval v2, direct the reviewer to the signed-in Approvals page.
+Packages that require `approval` or `signed-response` cannot run. Finish or
+cancel pending plugin waits before upgrading. Replace affected actions with a
+supported plugin version and send a xref:nodes:integrations.adoc#review-links[review link]
+before the built-in Approval node.
 
 Clear a checkbox and save to revoke access. The affected node will fail before
 execution, including in queued runs. Disabling the version clears its file

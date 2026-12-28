@@ -497,9 +497,6 @@ const selectedTriggerPanel = computed(() => {
 })
 const typeOf = (nodeId: string | null | undefined) =>
   store.resolve(nodes.value.find((n) => n.id === nodeId)?.data)
-/** Only removed service actions have a reviewed draft replacement. */
-const guidedReplacement = (type: string) =>
-  type.startsWith('integration.') && store.retiredIntegrations.includes(type)
 const triggerIds = computed(() => nodes.value
   .filter((node) => node.data && store.typeMap.get(node.data.type)?.trigger)
   .map((node) => node.id))
@@ -2071,7 +2068,7 @@ async function upgradeBehavior(pluginType?: string, samples: unknown[] = []) {
   if (data.type === LOOP && version === 2) config = { ...config, mode: 'forEach' }
   let preview = list ? 'Enable Paginate results to preserve the cursor and page output.'
     : data.type === LOOP ? 'Keep For each and all existing batch options.' : ''
-  if (data.type === 'core.approval') preview = 'Keep existing routes and forward the original batch. Reviewers must decide in Approvals. Discord buttons cannot decide v2 requests.'
+  if (data.type === 'core.approval') preview = 'Keep existing routes and forward the original batch. Reviewers must sign in and decide in Approvals.'
   if (data.type === 'core.internal_table' && version >= 3) {
     preview += ' Row Exists becomes available. The selected operation stays the same.'
   }
@@ -4445,10 +4442,13 @@ async function copyLocal() {
           v-if="store.retiredIntegrations.includes(selected.data.type)"
           class="text-xs text-destructive"
         >
-          {{ selected.data.type }} was removed. Replace it with the {{ guidedReplacement(selected.data.type) ? 'Marketplace plugin' : 'plugin’s node' }} in an editable draft.
+          {{ selected.data.type }} was removed.
+          {{ store.guidedReplacements.includes(selected.data.type)
+            ? 'Review its Marketplace replacement in an editable draft.'
+            : 'Add a supported node in an editable draft and reconnect it manually.' }}
         </p>
         <PluginReplacement
-          v-if="!readonly && (guidedReplacement(selected.data.type) || store.resolve(selected.data)?.replacement)"
+          v-if="!readonly && (store.guidedReplacements.includes(selected.data.type) || store.resolve(selected.data)?.replacement)"
           :flow-id="props.id"
           :node-id="selected.id"
           :draft-version="draftVersion"

@@ -99,7 +99,9 @@ def offline_bundle(wordpress):
         native = "integration.wordpress"
         catalog = call("FlowService/ListNodeTypes", includeBehaviorVersions=True)
         retired = set(catalog["retiredIntegrations"])
-        assert len(retired) == 21 and native in retired
+        guided = set(catalog["guidedReplacements"])
+        assert len(retired) == 22 and native in guided and guided < retired
+        assert "integration.discord" in retired - guided
         assert retired.isdisjoint(node["type"] for node in catalog["types"])
         graph = dict(nodes=[dict(id=start["id"], type=start["type"]),
                             dict(id="legacy", type=native, behaviorVersion=1,

@@ -39,11 +39,9 @@ pub mod icon;
 pub mod installer;
 mod lookup_schema;
 pub mod lookups;
-mod notification;
 #[cfg(test)]
 mod pilots;
 pub mod protected;
-mod response;
 mod telemetry;
 pub mod tenant;
 mod transfer;
@@ -82,6 +80,7 @@ pub struct Runtime {
     linker: Linker<Call>,
     execution: Limits,
     http: http::Network,
+    admin_ui_url: Option<String>,
 }
 
 impl Runtime {
@@ -108,6 +107,9 @@ impl Runtime {
             linker,
             execution,
             http: http::Network::new(http_options),
+            admin_ui_url: std::env::var("WORMATION_PUBLIC_BASE_URL")
+                .ok()
+                .and_then(|base| extended::admin_ui_origin(&base)),
         });
         let ticking = Arc::downgrade(&runtime);
         std::thread::Builder::new()
@@ -854,7 +856,6 @@ impl Node for ComponentNode {
                 if operation.starts_with("lookup:")
                     || operation.starts_with("choices:")
                     || operation == "http-alternative"
-                    || (operation == "signed-response" && !response::selected(ctx.config))
                 {
                     continue;
                 }

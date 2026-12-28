@@ -109,8 +109,8 @@ The database driver also reads the standard PostgreSQL variables. Values in `DAT
 
 |`WORMATION_PUBLIC_BASE_URL`
 |Unset
-|Server
-|External URL of the installation, for example `https://wormation.example.com`. Used for webhook URLs, OAuth and single sign-on callbacks, and MCP.
+|Server and workers
+|External URL of the installation, for example `https://wormation.example.com`. Used for webhook URLs, OAuth and single sign-on callbacks, MCP and plugin links. For plugins, configure the same HTTPS Admin UI origin on every worker. HTTP works on `localhost`, `127.0.0.1` and `[::1]` for local tests. Credentials, paths beyond `/`, queries and fragments make the origin unavailable to plugins.
 
 |`WORMATION_TRUSTED_PROXIES`
 |Empty (trust none)
@@ -146,16 +146,6 @@ See xref:ai:ai-agents.adoc[].
 |Unset
 |Server
 |JSON file with existing Strava callbacks. Use `WORMATION_CALLBACK_APPS_FILE` for new applications.
-
-|`WORMATION_DISCORD_APPLICATION_ID`
-|Unset
-|Server, worker
-|Discord application for approval buttons and interaction responses. See xref:nodes:integrations.adoc#discord-approvals[Discord approvals].
-
-|`WORMATION_DISCORD_INTERACTION_PUBLIC_KEY`
-|Unset
-|Server
-|Public key that verifies Discord interactions. Set it together with the application ID to enable the endpoint.
 |===
 
 [#approval-notifications]
@@ -166,7 +156,7 @@ all workers and servers, then deploy the Admin UI and its `/approval-push.js`
 service worker. Use identical server settings on every replica. Enable
 either channel independently. Users opt in under *My profile → Notifications*
 in each tenant. Only new production assignments generate external alerts.
-Workflow messages, including Discord, continue separately.
+Workflow messages are sent separately.
 
 === Web Push
 

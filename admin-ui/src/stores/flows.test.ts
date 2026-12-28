@@ -10,12 +10,16 @@ vi.mock('@/api/client', () => ({ flowClient: { listNodeTypes: vi.fn() } }))
 test('retired integrations are available only for draft replacement', async () => {
   setActivePinia(createPinia())
   const store = useFlowStore()
-  const type = 'integration.discord'
+  const type = 'integration.manual'
+  const guided = 'integration.guided'
   vi.mocked(flowClient.listNodeTypes).mockResolvedValueOnce(create(ListNodeTypesResponseSchema, {
-    retiredIntegrations: [type],
+    retiredIntegrations: [type, guided],
+    guidedReplacements: [guided],
   }))
   await store.loadNodeTypes()
   expect(store.retiredIntegrations).toContain(type)
+  expect(store.guidedReplacements).not.toContain(type)
+  expect(store.guidedReplacements).toContain(guided)
   expect(store.typeMap.has(type)).toBe(false)
   expect(store.resolve({ type, behaviorVersion: 2 })).toBeUndefined()
 })

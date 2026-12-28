@@ -771,15 +771,6 @@ export default {
       ],
     },
     {
-      title: 'Send a Discord message without a bot',
-      steps: [
-        'In Discord, open the target channel’s settings and choose Integrations → Webhooks. Copy the incoming webhook URL.',
-        'Install the Discord plugin, add Discord Webhook and create a plugin webhook credential with that URL. Saving sends nothing.',
-        'Enter Message, for example “Deployment {{ $json.version }} succeeded”. Each item sends one nonblank message of up to 2,000 UTF-16 units. Most emoji count as two. Mentions do not notify anyone.',
-        'Run the flow. Check messageId and channelId in the output. Sending stops at the first failure without retrying. Check the channel before replaying to avoid duplicate posts.',
-      ],
-    },
-    {
       title: 'Review a purchase before placing the order',
       steps: [
         'Add Approval and enter the assigned member’s email and a review prompt. Choose Seven days for a request that can wait over a weekend. An earlier flow deadline still stops the run.',
@@ -790,21 +781,12 @@ export default {
       ],
     },
     {
-      title: 'Send approval buttons to Discord',
-      id: 'discord-approval-request',
+      title: 'Send a review link with a messaging plugin',
+      id: 'approval-review-link',
       steps: [
-        'Ask your administrator to configure the Discord application and link the assigned reviewer’s Discord account.',
-        'Grant the Discord plugin the approval operation. Connect Discord Approval Request before Approval. Set the channel ID, a separate Discord Approval Bot credential, and the Approval node ID shown below that node’s name in its side panel.',
-        'Write the review message and connect the gated action only to Approval’s approved port. For Approval v1 a reviewer can decide in Discord or Approvals. For v2 send a link to /approvals?run={{ $run.id }} on your Wormation host. The reviewer must sign in to decide.',
-      ],
-    },
-    {
-      title: 'Collect a Discord response',
-      steps: [
-        'Add the Discord plugin’s bot action. Choose a resource and operation, select the Discord Bot credential and paste IDs as text. For Get Many, pass nextBefore for messages or nextAfter for members until null.',
-        'Use Channel → Create with Manage Channels. Connect Message → Send and Wait for Response, map the channel ID, and enter a responder ID. Ask your administrator to configure the signed interactions endpoint and application ID on workers.',
-        'Choice returns true or false. Text opens a modal. Check status for timedOut and send only a true response to Member → Role Add. The bot needs Manage Roles and a higher role. A response is not a Wormation approval.',
-        'Check permissions and Guild Members intent for member lists. Message Content restrictions can hide text. Check earlier writes before retrying a failed batch.',
+        'Add a messaging action before Approval. In a message field that accepts expressions, enter “Review: https://wormation.example/approvals?run={{ $run.id }}”. Replace the example origin with your Admin UI address.',
+        'Check the action’s output. If it returns a message receipt, use $run.input or an earlier node’s output for review details. Connect the gated action only to the approved port.',
+        'The assigned reviewer signs in to the correct tenant and decides in Approvals. If the message arrives before the request opens, refresh the page.',
       ],
     },
     {

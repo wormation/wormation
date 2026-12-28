@@ -73,30 +73,10 @@ pub fn legacy_google_consent(saved: &crate::PublicMeta) -> bool {
     )
 }
 
-/// Match the literal input before any URL parser can normalize escapes or traversal.
-pub fn discord_webhook(value: &str) -> Option<(&str, &str)> {
-    let tail = value.strip_prefix("https://discord.com/api/")?;
-    let (id, token) = tail
-        .strip_prefix("v10/")
-        .unwrap_or(tail)
-        .strip_prefix("webhooks/")?
-        .split_once('/')?;
-    (!id.starts_with('0')
-        && id.bytes().all(|b| b.is_ascii_digit())
-        && id.parse::<u64>().is_ok()
-        && !matches!(token, "" | "." | "..")
-        && token
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~')))
-    .then_some((id, token))
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
-    fn webhook_storage_is_generic_but_discord_requires_literal_parts() {
+    fn saved_webhook_url_stays_secret() {
         let kind = crate::descriptor::saved_only("webhookUrl").unwrap();
         assert!(!kind.testable());
         let other = "https://hooks.example.test/service/secret";
@@ -105,33 +85,6 @@ mod tests {
             .unwrap();
         assert!(meta.is_empty());
         assert_eq!(secrets.get("url"), Some(other));
-        assert!(discord_webhook(other).is_none());
         assert!(kind.split(Default::default(), true).is_err());
-        for prefix in ["api", "api/v10"] {
-            assert_eq!(
-                discord_webhook(&format!(
-                    "https://discord.com/{prefix}/webhooks/123/ab-CD_1"
-                )),
-                Some(("123", "ab-CD_1"))
-            );
-        }
-        for part in [
-            "discord.com:443/api/webhooks/1/a",
-            "u@discord.com/api/webhooks/1/a",
-            "discord.com/api/../api/webhooks/1/a",
-            "discord.com/api/v9/webhooks/1/a",
-            "discord.com/api/webhooks/0/a",
-            "discord.com/api/webhooks/+1/a",
-            "discord.com/api/webhooks/18446744073709551616/a",
-            "discord.com/api/webhooks/1/",
-            "discord.com/api/webhooks/1/%61",
-            "discord.com/api/webhooks/1/..",
-            "discord.com/api/webhooks/1/a/",
-            "discord.com/api/webhooks/1/a?wait=true",
-            "discord.com/api/webhooks/1/a#x",
-            "discord.com/api/webhooks/1/a\\b",
-        ] {
-            assert!(discord_webhook(&format!("https://{part}")).is_none());
-        }
     }
 }

@@ -219,13 +219,7 @@ impl Network {
         #[cfg(test)]
         if matches!(
             request.url().host_str(),
-            Some(
-                "scoped.example"
-                    | "discord.com"
-                    | "sheets.googleapis.com"
-                    | "git.example"
-                    | "choices.example"
-            )
+            Some("scoped.example" | "sheets.googleapis.com" | "git.example" | "choices.example")
         ) {
             return Ok((super::pilots::scoped_request(request).await?, encoded));
         }

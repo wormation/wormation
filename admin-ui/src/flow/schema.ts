@@ -240,14 +240,20 @@ export function isVisible(field: Field, config: Config, all: Field[]): boolean {
     ? [[visibility.field, visibility.values]]
     : Object.entries(visibility)
   return conditions.every(([other, values]) => {
-    if (other === 'discordAction' && all.some(f => f.name === 'channelOperation')) {
-      const resource = String(config.resource ?? 'message')
-      const operation = resource === 'member' ? config.memberOperation ?? 'list'
-        : resource === 'channel' ? config.channelOperation ?? 'get' : config.operation ?? 'send'
-      return Array.isArray(values) && values.includes(`${resource}.${String(operation)}`)
-    }
     if (parameterExpression(config, other) !== undefined) return true
     const source = all.find(f => f.name === other)
+    if (other === 'resourceAction' && !source && Array.isArray(values)) {
+      if (parameterExpression(config, 'resource') !== undefined) return true
+      const resource = String(config.resource ?? all.find(f => f.name === 'resource')?.default ?? '')
+      const operation = all.find(f => {
+        if (f.name !== 'operation' && !f.name.endsWith('Operation')) return false
+        const rule = f.showIf
+        return rule && 'resource' in rule && Array.isArray(rule.resource) && rule.resource.includes(resource)
+      })
+      if (!operation) return false
+      if (parameterExpression(config, operation.name) !== undefined) return true
+      return values.includes(`${resource}.${String(config[operation.name] ?? operation.default ?? '')}`)
+    }
     if (source?.dependsOn && config[other] === null) return false
     return Array.isArray(values) && values.includes(String(config[other] ?? source?.default ?? ''))
   })

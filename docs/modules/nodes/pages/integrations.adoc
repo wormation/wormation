@@ -64,9 +64,7 @@ xref:marketplace:plugins.adoc#native-integration-retirement[replace removed nati
 
 |Slack |Send message, list channels.
 |Telegram |Send a message with the <<_telegram,Telegram plugin>>.
-|Discord |Manage channels, messages and members with a Discord Bot credential.
-|Discord Webhook |Send text to one channel using a secret webhook URL.
-|Discord Approval Request |Send Approve and Reject buttons for a downstream Approval v1.
+|Messaging plugins |Send a message or a link to a workflow review. See xref:#review-links[Review links].
 |Notion |Create or get a page, search pages.
 |Airtable |List or create records.
 |WordPress |Read and manage posts.
@@ -316,117 +314,28 @@ To create the node over MCP, call `discover_mcp_tools` with the credential ID an
 tool's `name`, `description` and `schema` into `config.tool`. Tools that ask for more input
 or start a long-running task are not supported.
 
-[#discord-webhook]
-=== Send a Discord message without a bot
-
-Install https://github.com/wormation/plugin-discord[the Discord package]
-from the Marketplace on Wormation v0.34.0 or later with protocol 0.3 active.
-Approve `discord.com` and the webhook type only. Bot access is unnecessary.
-
-. In the target channel, open *Edit Channel → Integrations → Webhooks*.
-  Create or select an incoming webhook and copy its URL.
-. Add *Discord Webhook* after the trigger. Choose *Create credential*,
-  select the plugin's webhook credential type, name it and paste the webhook URL.
-  Saving stores the URL encrypted and sends nothing. Keep it out of flow text.
-. Enter *Message*, for example `Deployment {{ $json.version }} succeeded`.
-  Use nonblank text up to 2,000 UTF-16 units (most emoji count as two).
-  Each input produces one message in order. Mentions do not notify anyone.
-. Run once and check the channel. The output contains `messageId` and
-  `channelId` as strings. To change destinations, replace the URL in the
-  credential. This affects every flow using it.
-
-Only Discord's `https://discord.com/api/webhooks/` and
-`https://discord.com/api/v10/webhooks/` forms with ID and token are accepted.
-Remove query parameters. For a revoked webhook, copy a new URL; for a rate
-limit, respect the suggested delay. Sending stops at the first failing item
-(index starts at zero). After a timeout, server error or missing confirmation,
-check the channel before replaying: earlier messages may already have arrived.
-The node does not retry. Deploy updated workers before enabling this node.
-
-[#discord-actions]
-=== Discord channels, messages and members
-
-Use the Discord package's *Discord Bot* credential. The reviewed 0.1.0
-replacement expects `Bot <token>`. For versions that add the prefix
-automatically, enter the raw token. Approve `signed-response` for message waits. Select
-*Preview plugin replacement* to review a native action. Legacy Send enables
-`legacySend` to retain the HTTP body and result. Limit batches to 16 inputs
-and bodies to 2 MiB. Resolve or cancel native waits before upgrading.
-Copy IDs as decimal strings, never
-as JavaScript numbers. Writes can have lasting effects: on an error, check
-earlier items and any uncertain delivery before running again. A 429 gives
-the retry delay when available. The node never sleeps or retries a write.
-
-* *Channel*: Get and Get Many require channel visibility. Get Many returns
-  `channels` without threads. Create text, voice or category channels,
-  Update or Delete with Manage Channels. To clear a topic or detach from
-  a category leave the field blank and select the corresponding checkbox.
-* *Message*: Grant View Channel and Read Message History for reads,
-  Send Messages for posting, Add Reactions for new reactions and Manage
-  Messages to delete another author's message. Message Content restrictions
-  may leave content empty. Mentions and reply pings are disabled. Use
-  Unicode or `name:id` to react. Pass `nextBefore` to Before for older messages.
-* *Member*: Get Many requires the privileged Guild Members intent. Pass
-  `nextAfter` to After. Both paged resources return 1–100 records per request
-  (default 25), with a null cursor on a short or empty page. Grant Kick
-  Members, Ban Members, Moderate Members or Manage Roles for the corresponding
-  action. Keep the bot role above the target member and assigned role.
-  Timeout lasts 1 second to 28 days; use Clear to remove it. Ban can delete
-  up to seven days of recent messages.
-
-For *Send and Wait for Response*, configure the signed endpoint as below
-and set `WORMATION_DISCORD_APPLICATION_ID` on workers too. Send one item
-with a responder ID. Choice returns boolean Yes or No. Text opens a required
-1–2,000 character modal. The run releases the worker until an answer or
-timeout (1 minute to 7 days, default 24 hours). Branch on `status`:
-`answered` includes `response`, `respondedAt` and `responderId`; `timedOut`
-sets these to null. Both return `channelId` and `messageId`. Only branch to
-Role Add on boolean true. These responses never grant approval rights.
-
+anchor:discord-webhook[]
+anchor:discord-actions[]
 anchor:_review_approvals_in_discord[]
+anchor:discord-approvals[]
 
-[#discord-approvals]
-=== Review approvals in Discord
+[#review-links]
+=== Review links
 
-The buttons can decide *Approval v1* requests. For *Approval v2*, send a
-link to `/approvals?run={{ $run.id }}` on your Wormation host. The assigned
-reviewer signs in to see the stored instructions and submit any required
-answers. Clicking a legacy button leaves a v2 request pending.
+Use any messaging plugin with an expression-enabled text field. Connect its
+send action before xref:nodes:nodes.adoc#approval[Approval]. Replace the
+example address with the public URL of your Admin UI:
 
-Approve the `approval` operation and use a separate *Discord Approval Bot*
-credential. Keep the downstream Approval node ID when replacing a draft.
-
-On the server, set `WORMATION_DISCORD_APPLICATION_ID` and
-`WORMATION_DISCORD_INTERACTION_PUBLIC_KEY` to the application ID and
-public key shown in the Discord Developer Portal. Set the application's
-*Interactions Endpoint URL* to `https://your-wormation-host/discord/interactions`.
-If you use an external reverse proxy, forward that HTTPS path to the API server.
-The bot must belong to this application and be allowed to send messages in the
-selected channel.
-
-An instance administrator verifies who owns the Discord account and links
-its Discord user ID to the approver's tenant membership (Operator or higher):
-
-[source,shell]
+[source,text]
 ----
-wormation-server discord-approval --tenant default link \
-  --email reviewer@example.com --discord-user-id 123456789012345678
+Review this request: https://wormation.example/approvals?run={{ $run.id }}
 ----
 
-Revoke access with `wormation-server discord-approval --tenant default unlink
---discord-user-id 123456789012345678`. Removing the member or changing their
-role to Viewer also removes their ability to decide in Discord.
-
-Enter `Bot <token>` in *Discord Approval Bot*. Connect *Discord Approval Request* before the
-xref:nodes:nodes.adoc#approval[Approval] node. Enter the Discord *Channel ID* and the
-*Approval node ID* shown below the Approval node's name in its side panel.
-Write a message with the information the reviewer needs. The node sends one
-message using the first item for expressions and passes all items through.
-
-The assigned reviewer can click *Approve* or *Reject* once the request is
-pending. If the message arrives first, wait for the run to reach Approval
-and try again. Discord confirms the result privately. The Approvals page
-shows the same decision and actor regardless of where it was recorded.
+The link opens the run's reviews. The assigned reviewer must sign in to the
+correct tenant. If the message arrives before Approval opens, refresh the page.
+Connect the gated action only to the *approved* port. A send action may return
+a receipt and send once per input item. Check the output and use `$run.input`
+or a previous node's output for the original request data.
 
 === WordPress
 

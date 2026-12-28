@@ -2,7 +2,6 @@ mod api;
 mod auth;
 mod callbacks;
 mod changelog;
-mod discord_approvals;
 mod github_webhooks;
 mod mcp_oauth;
 mod oauth_callback;
@@ -91,13 +90,6 @@ enum Command {
     User {
         #[command(subcommand)]
         action: UserCommand,
-    },
-    /// Manage Discord accounts permitted to decide workflow approvals.
-    DiscordApproval {
-        #[arg(long, default_value = "default")]
-        tenant: String,
-        #[command(subcommand)]
-        action: discord_approvals::AccountCommand,
     },
     /// Manage accounts allowed to start flows through a plugin's callback trigger.
     CallbackAccount {
@@ -248,10 +240,6 @@ struct ServeArgs {
     trusted_proxies: wormation_triggers::address::AddressList,
     #[arg(long, env = "WORMATION_GITHUB_WEBHOOK_SECRETS_FILE")]
     github_webhook_secrets_file: Option<PathBuf>,
-    #[arg(long, env = "WORMATION_DISCORD_APPLICATION_ID")]
-    discord_application_id: Option<String>,
-    #[arg(long, env = "WORMATION_DISCORD_INTERACTION_PUBLIC_KEY")]
-    discord_interaction_public_key: Option<String>,
     /// Local JSON file describing the callbacks of plugin triggers.
     #[arg(long, env = "WORMATION_CALLBACK_APPS_FILE")]
     callback_apps_file: Option<PathBuf>,
@@ -442,15 +430,6 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             result
         }
         Some(Command::User { action }) => user_command(&pool, action).await,
-        Some(Command::DiscordApproval { tenant, action }) => {
-            discord_approvals::account_command(
-                &pool,
-                non_empty(&cli.serve.discord_application_id),
-                &tenant,
-                action,
-            )
-            .await
-        }
         Some(Command::StravaAthlete {
             application_id,
             athlete_id,
@@ -764,11 +743,6 @@ async fn serve_with_registry(
         .map(url::Url::parse)
         .transpose()?;
     let oidc = Some(Arc::new(oidc_login::Resolver::new(public_url.as_ref())));
-    let discord = discord_approvals::router(
-        pool.clone(),
-        non_empty(&config.discord_application_id),
-        non_empty(&config.discord_interaction_public_key),
-    )?;
     let callbacks = callbacks::router(
         pool.clone(),
         callbacks::Apps::load(
@@ -980,7 +954,6 @@ async fn serve_with_registry(
         )
         .with_state(state)
         .merge(authoring)
-        .merge(discord)
         .merge(callbacks)
         .layer(middleware::from_fn(observability::trace_request));
 

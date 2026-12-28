@@ -78,6 +78,9 @@ pub async fn apply(
             "start a worker and upgrade all live workers before sharing credentials",
         ));
     }
+    let enabling = activation
+        .as_ref()
+        .is_some_and(|(update, _)| update.enabled);
     let mut tx = pool.begin().await?;
     let version = if let Some((update, grants)) = activation {
         let mut row=plugins::activate_in(&mut *tx, tenant, update).await?
@@ -103,6 +106,13 @@ pub async fn apply(
     .ok_or(Error::Conflict(
         "plugin not installed or capability not requested",
     ))?;
+    if (enabling || review.changes.iter().any(|change| change.grant))
+        && version.requires_retired_operation()
+    {
+        return Err(Error::Conflict(
+            "This version requires a retired operation. Install a newer version.",
+        ));
+    }
     // Older workers cannot read a type with a token path. Rolling back the
     // transaction leaves the previous activation in place.
     if version.approved_types.iter().any(|id| {
@@ -289,4 +299,19 @@ async fn operation_review_is_atomic_and_installation_bound(pool: PgPool) {
                 .is_empty()
         );
     }
+    sqlx::query(
+        "UPDATE plugin_versions SET operation_requests=$3 WHERE tenant_id=$1 AND installation=$2",
+    )
+    .bind(tenant)
+    .bind(id)
+    .bind(sqlx::types::Json(grants(kind, "approval")))
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(matches!(
+        save(tenant, id, true, Default::default()).await,
+        Err(Error::Conflict(message)) if message.contains("retired operation")
+    ));
+    assert!(!plugins::list(&pool, tenant).await.unwrap()[0].enabled);
+    save(tenant, id, false, Default::default()).await.unwrap();
 }

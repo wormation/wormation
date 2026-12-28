@@ -118,7 +118,7 @@ fn requests(recipes: plugins::Recipes) -> Vec<pb::PluginCredentialRequest> {
                 label: d.label,
                 origin: d.origin.unwrap_or_default(),
                 strategy: match d.auth {
-                    Auth::Approval{path,..}=>format!("Approval notification only: POST {path} with Authorization"),
+                    Auth::Retired{..}=>"Unsupported credential type".into(),
                     Auth::SecretPath{prefix,path,..}=>format!("POST /{prefix}•••{path}"),
                     Auth::Webhook{paths,query,..}=>format!("POST stored webhook below {}{}",paths.join(" or "),query.map(|q|format!("?{q}")).unwrap_or_default()),
                     Auth::Bearer { .. } => "Bearer".into(),
@@ -191,7 +191,7 @@ fn operations(
 ) -> Vec<pb::PluginOperation> {
     let mut result = Vec::new();
     for (kind, ops) in requests {
-        for operation in ops {
+        for operation in ops.into_iter().filter(|op| !plugins::retired_operation(op)) {
             result.push(pb::PluginOperation {
                 approved: grants
                     .get(&kind)

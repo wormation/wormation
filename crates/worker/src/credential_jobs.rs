@@ -504,7 +504,6 @@ fn legacy_test_endpoint(
         ("capacities", "https://api.capacities.io") => Some(("/spaces", &[])),
         ("postiz", "https://api.postiz.com") => Some(("/public/v1/integrations", &[])),
         ("home-assistant", _) => Some(("/api/", &[])),
-        ("discord-bot", "https://discord.com") => Some(("/api/v10/users/@me", &[])),
         _ => None,
     }
 }

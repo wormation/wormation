@@ -49,7 +49,6 @@ clap.workspace = true
 rpassword.workspace = true
 tracing.workspace = true
 hex.workspace = true
-ed25519-dalek.workspace = true
 hmac.workspace = true
 rand.workspace = true
 ring.workspace = true

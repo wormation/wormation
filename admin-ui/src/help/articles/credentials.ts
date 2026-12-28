@@ -11,9 +11,6 @@ export default {
       'Changes to the destination or transport require all saved secrets again. Stored in Wormation replaces external references on save. To keep a secret manager or deployment alias, create a separate credential. Anonymous connections need no key.',
       'Test connection sends a real request. Cancel discards unsaved edits. For SSH and SFTP verify the new fingerprint independently. For OAuth, save and reconnect before testing. Existing service presets and shared apps control some fields.',
     ] },
-    { title: 'Change a Discord Webhook destination', paragraphs: [
-      'Edit the Discord plugin’s Webhook credential and replace its encrypted URL with the one copied from the new channel’s Integrations → Webhooks settings. Save to switch every flow using this credential on its next run.',
-    ] },
     { title: 'Create a standalone provider account', steps: [
       'Have an administrator install the credential provider and approve its types and destinations under Admin settings → Plugins → Manage credential types.',
       'Choose New credential. Under Credential providers, select the type with the provider name and version. Enter the connection details and save. You can do this before installing any consuming plugins.',
@@ -71,7 +68,7 @@ export default {
       'After rotating the value upstream, the next request refreshes the verifier automatically, or select Recheck. The previous value stops working within about ten seconds. If no worker can verify the secret, incoming requests return 503 and the credential shows Secret unavailable. Switch to Stored in Wormation to roll back.',
     ] },
     { title: 'Create a credential', steps: [
-      'Select New credential. Under Plugin credentials, choose an approved service such as Telegram, Discord, Home Assistant or NocoDB. For Google services including YouTube, look under Credential providers. For HTTP, databases and Marketplace API credentials, choose Generic & infrastructure.',
+      'Select New credential. Under Plugin credentials, choose an approved service. For Google services including YouTube, look under Credential providers. For HTTP, databases and Marketplace API credentials, choose Generic & infrastructure.',
       'Enter a recognizable name and the required fields. For OAuth 2, register the displayed callback URL with the provider and select Save & Authorize.',
       'If available, select Test connection to verify the settings on a worker before closing the dialog.',
     ] },

@@ -85,9 +85,9 @@ impl Route {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Auth {
-    /// Dedicated notification-only credential. The guest supplies the JSON
-    /// payload, never the target channel, authorization or callback ids.
-    Approval {
+    /// Read historical installation metadata so administrators can remove it.
+    #[serde(rename = "approval")]
+    Retired {
         value: String,
         path: String,
     },
@@ -153,7 +153,7 @@ impl Auth {
             Auth::SecretPath { token, .. } => (token, None),
             Auth::Webhook { url, .. } => (url, None),
             Auth::Bearer { token } => (token, None),
-            Auth::Approval { value, .. } | Auth::Header { value, .. } => (value, None),
+            Auth::Retired { value, .. } | Auth::Header { value, .. } => (value, None),
             Auth::Basic { username, password } => (password, Some(username)),
             Auth::OAuth2AuthorizationCode {
                 client_id,
@@ -429,6 +429,7 @@ impl Definition {
         };
         destination
             && match &self.auth {
+                Auth::Retired { .. } => false,
                 Auth::OAuth2AuthorizationCode {
                     authorization_url, ..
                 } => url::Url::parse(authorization_url).is_ok_and(|url| {
@@ -650,13 +651,8 @@ impl Definition {
             }
             _ => {}
         }
-        if let Auth::Approval { path, .. } = &self.auth
-            && (self.origin.is_none()
-                || self.test_path.is_some()
-                || path.split('/').filter(|s| *s == "{channelId}").count() != 1
-                || !valid_path(&path.replace("{channelId}", "channel")))
-        {
-            return Err("approval requires a fixed origin and one {channelId} path segment");
+        if matches!(self.auth, Auth::Retired { .. }) {
+            return Err("retired credential type; install a newer plugin version");
         }
         if let Auth::Header { name, prefix, .. } = &self.auth {
             if let Some(prefix) = prefix {
@@ -934,11 +930,9 @@ impl Definition {
                 if external.contains_key(&field.name) {
                     return Err(Error::DuplicateSecretSource("plugin secret"));
                 }
-                if matches!(
-                    self.auth,
-                    Auth::Bearer { .. } | Auth::Header { .. } | Auth::Approval { .. }
-                ) && (value.trim().is_empty()
-                    || reqwest::header::HeaderValue::from_str(value).is_err())
+                if matches!(self.auth, Auth::Bearer { .. } | Auth::Header { .. })
+                    && (value.trim().is_empty()
+                        || reqwest::header::HeaderValue::from_str(value).is_err())
                 {
                     return Err(Error::InvalidPluginHeader);
                 }
@@ -1019,11 +1013,7 @@ impl Definition {
                 ("pluginWebhook", "url", url)
             }
             Auth::Bearer { token } => ("httpBearer", "token", token),
-            Auth::Approval { value, path } => {
-                public.insert("approvalPath".into(), path.clone());
-                public.insert("header".into(), "Authorization".into());
-                ("httpHeader", "value", value)
-            }
+            Auth::Retired { .. } => return Err("retired credential type".into()),
             Auth::Header { name, value, .. } => {
                 public.insert("header".into(), name.clone());
                 ("httpHeader", "value", value)

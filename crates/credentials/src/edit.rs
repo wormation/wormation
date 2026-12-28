@@ -76,7 +76,7 @@ pub fn plugin(auth: &Auth, name: &str, secret: bool) -> Policy {
         }
         Auth::OAuth2AuthorizationCode { .. }
         | Auth::OAuth2ClientCredentials { .. }
-        | Auth::Approval { .. }
+        | Auth::Retired { .. }
         | Auth::Webhook { .. }
         | Auth::SecretPath { .. }
         | Auth::Bearer { .. }
@@ -92,7 +92,7 @@ pub fn fixed(saved: &PublicMeta, name: &str) -> bool {
         }
         Some("todoist" | "capacities" | "telegram-bot") => name == "origin",
         Some("postiz" | "nocodb") => name == "header",
-        Some("discord-bot") => matches!(name, "origin" | "header"),
+        Some(_) if saved.contains_key("header") => matches!(name, "origin" | "header"),
         _ => false,
     }
 }
@@ -172,15 +172,17 @@ mod tests {
         assert!(fixed(&saved("telegram-bot"), "origin"));
         assert!(fixed(&saved("nocodb"), "header"));
         assert!(!fixed(&saved("nocodb"), "origin"));
-        assert!(fixed(&saved("discord-bot"), "header"));
-        assert!(fixed(&saved("discord-bot"), "origin"));
+        let mut retired: PublicMeta = saved("retired");
+        retired.insert("header".into(), "Authorization".into());
+        assert!(fixed(&retired, "header"));
+        assert!(fixed(&retired, "origin"));
         assert_eq!(builtin("openAiApi", "futureTarget"), UNKNOWN);
     }
 
     #[test]
     fn classify_plugin_strategies() {
         for auth in [
-            Auth::Approval {
+            Auth::Retired {
                 value: "secret".into(),
                 path: "/".into(),
             },

@@ -332,15 +332,6 @@ async fn approval_v2_freezes_the_review_and_resumes_once(pool: PgPool) {
     let input = json!({"requestId":"PR-1044","sku":"LAP-14-BLK","customerNumber":"000742","qty":0,"new":false});
     let first = start(&pool, definition, input.clone()).await;
     let id = first.id;
-    let button = approvals::discord_button(&pool, tenant, id, "gate")
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(
-        approvals::discord_link(&pool, tenant, "111", "manager@example.test", "222")
-            .await
-            .unwrap()
-    );
     let registry = || Registry::with_builtins(&BuiltinOptions::default());
     assert_eq!(
         run_once(&pool, &registry(), LIMITS, first).await,
@@ -368,19 +359,6 @@ async fn approval_v2_freezes_the_review_and_resumes_once(pool: PgPool) {
     );
     assert_eq!(stored.review.details[0].value, "0");
     assert_eq!(stored.review.details[1].value, "false");
-    assert_eq!(
-        approvals::decide_from_discord(
-            &pool,
-            tenant,
-            "111",
-            "222",
-            button,
-            approvals::Decision::Approve
-        )
-        .await
-        .unwrap(),
-        DecisionResult::RequiresInbox
-    );
     assert!(
         approvals::get(&pool, tenant, Uuid::new_v4(), row.id)
             .await

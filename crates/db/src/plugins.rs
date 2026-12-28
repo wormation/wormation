@@ -5,6 +5,29 @@ pub type Operations = std::collections::BTreeMap<String, std::collections::BTree
 
 const MAX_PACKAGES: i64 = 16;
 
+pub fn retired_operation(operation: &str) -> bool {
+    matches!(operation, "approval" | "signed-response")
+}
+
+impl Version {
+    /// Skip incompatible installations before compilation so they cannot
+    /// prevent other packages in the same tenant from loading.
+    pub fn requires_retired_operation(&self) -> bool {
+        self.operation_requests
+            .values()
+            // Development links put the reviewed policy in operation_grants.
+            .chain(self.operation_grants.values())
+            .flatten()
+            .any(|op| retired_operation(op))
+            || self.credential_recipes.values().any(|r| {
+                matches!(
+                    r.definition.auth,
+                    wormation_credentials::plugin::Auth::Retired { .. }
+                )
+            })
+    }
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Version {
     #[sqlx(default)]
@@ -757,29 +780,40 @@ pub async fn granted_dev_recipe(
     installation: Uuid,
     id: &str,
 ) -> Result<Option<Grant>> {
-    let row: Option<(sqlx::types::Json<Recipe>, Vec<String>, bool)> = sqlx::query_as(concat!(
-        "SELECT r.value, approved_hosts, hosts_from_credentials FROM enabled_dev_plugins,
-                LATERAL (SELECT credential_recipes -> $2::text AS value) r
-         WHERE tenant_id=$1 AND installation=$3 AND $2 = ANY(approved_types) AND ",
-        granted_origin!("approved_hosts")
-    ))
-    .bind(tenant)
-    .bind(id)
-    .bind(installation)
-    .fetch_optional(pool)
-    .await?;
-    Ok(row.map(Grant::from))
+    find_grant(pool, tenant, id, Some(installation)).await
 }
 
 pub async fn granted_recipe(pool: &PgPool, tenant: Uuid, id: &str) -> Result<Option<Grant>> {
+    find_grant(pool, tenant, id, None).await
+}
+
+// plugin_access covers enabled installations and development links. Providers
+// without code can grant types independently of executable activation.
+async fn find_grant(
+    pool: &PgPool,
+    tenant: Uuid,
+    id: &str,
+    dev_installation: Option<Uuid>,
+) -> Result<Option<Grant>> {
     let row: Option<(sqlx::types::Json<Recipe>, Vec<String>, bool)> = sqlx::query_as(concat!(
-        "SELECT r.value, approved_hosts, hosts_from_credentials FROM runtime_plugin_grants,
-                LATERAL (SELECT credential_recipes -> $2::text AS value) r
-         WHERE tenant_id=$1 AND $2 = ANY(approved_types) AND ",
+        "SELECT r.value, approved_hosts, hosts_from_credentials FROM (
+         SELECT credential_recipes, approved_hosts, hosts_from_credentials
+           FROM plugin_access
+          WHERE tenant_id=$1 AND $2 = ANY(approved_types)
+            AND ($3::uuid IS NULL OR (dev AND installation=$3))
+            AND NOT jsonb_path_exists(operation_requests, '$.*[*] ? (@ == \"approval\" || @ == \"signed-response\")')
+         UNION ALL
+         SELECT credential_recipes, approved_hosts, hosts_from_credentials
+           FROM plugin_versions
+          WHERE tenant_id=$1 AND cardinality(kinds)=0 AND $2 = ANY(approved_types) AND $3 IS NULL
+         ) g, LATERAL (SELECT credential_recipes -> $2::text AS value) r
+         WHERE NOT jsonb_path_exists(credential_recipes, '$.*.definition.auth.kind ? (@ == \"approval\")')
+           AND ",
         granted_origin!("approved_hosts")
     ))
     .bind(tenant)
     .bind(id)
+    .bind(dev_installation)
     .fetch_optional(pool)
     .await?;
     Ok(row.map(Grant::from))

@@ -1354,4 +1354,6 @@ message ListNodeTypesResponse {
   repeated NodeType types = 1;
   // Removed built-in nodes that a plugin replaces. Never insertable.
   repeated string retired_integrations = 2;
+  // Subset of retired_integrations with a verified draft replacement recipe.
+  repeated string guided_replacements = 3;
 }

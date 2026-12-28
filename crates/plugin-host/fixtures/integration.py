@@ -71,7 +71,7 @@ def service(respond, tls=None):
 
 
 @contextmanager
-def tenant(respond, *, tls=None, discord_application=None, log=None, trace=False,
+def tenant(respond, *, tls=None, log=None, trace=False,
            worker_binary=None, server_options=None):
     """Run the isolated worker built by mock_worker.py.
 
@@ -99,26 +99,8 @@ def tenant(respond, *, tls=None, discord_application=None, log=None, trace=False
                           WORMATION_BOOTSTRAP_ADMIN_PASSWORD=cutover.PASSWORD,
                           **(server_options or {}))
         worker_env = dict(env, WORMATION_CREDENTIALS_PRIVATE_KEY_FILE=str(key),
+                          WORMATION_PUBLIC_BASE_URL=url,
                           FIXTURE_HTTP_PORT=str(mock))
-        if discord_application:
-            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-            from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-            signing_key = Ed25519PrivateKey.generate()
-            server_env["WORMATION_DISCORD_INTERACTION_PUBLIC_KEY"] = signing_key.public_key().public_bytes(
-                Encoding.Raw, PublicFormat.Raw).hex()
-            worker_env["WORMATION_DISCORD_APPLICATION_ID"] = discord_application
-            server_env["WORMATION_DISCORD_APPLICATION_ID"] = discord_application
-
-            def interact(payload):
-                import time
-                timestamp = str(int(time.time()))
-                body = json.dumps(payload).encode()
-                signature = signing_key.sign(timestamp.encode() + body)
-                request = urllib.request.Request(url + "/discord/interactions", body, {
-                    "X-Signature-Ed25519": signature.hex(), "X-Signature-Timestamp": timestamp,
-                    "Content-Type": "application/json"})
-                with urllib.request.urlopen(request, timeout=5) as response:
-                    return json.load(response)
         if tls:
             worker_env["FIXTURE_TLS_CERT"] = str(tls[0].resolve())
         token = ""
@@ -152,7 +134,7 @@ def tenant(respond, *, tls=None, discord_application=None, log=None, trace=False
             cutover.ready(lambda: urllib.request.urlopen(url + "/healthz", timeout=1).status == 200,
                           child)
 
-        # Released Telegram and Discord fixtures wrap process() to capture
+        # Released plugin fixtures wrap process() to capture
         # diagnostics themselves and accept only its three positional arguments.
         options = {} if log is None else {"log": log}
         with cutover.process(SERVER, server_env, tmp, **options) as server:
@@ -165,8 +147,6 @@ def tenant(respond, *, tls=None, discord_application=None, log=None, trace=False
             call.url = url
             call.database = env["DATABASE_URL"]
             call.sql = sql
-            if discord_application:
-                call.interact = interact
             yield call
 
 
