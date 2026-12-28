@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.75.0] - 2026-12-28
+
 ### Added
 
 - Tenant administrators can clear completed execution snapshots for one flow.
@@ -1683,7 +1685,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.74.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.75.0...main
+[0.75.0]: https://github.com/wormation/wormation/compare/v0.74.0...v0.75.0
 [0.74.0]: https://github.com/wormation/wormation/compare/v0.73.1...v0.74.0
 [0.73.1]: https://github.com/wormation/wormation/compare/v0.73.0...v0.73.1
 [0.73.0]: https://github.com/wormation/wormation/compare/v0.72.1...v0.73.0
