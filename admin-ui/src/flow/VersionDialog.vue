@@ -13,6 +13,7 @@ import type { Flow } from '@/gen/wormation/v1/flow_pb'
 import type { CompareVersionsResponse, VersionEntry } from '@/gen/wormation/v1/version_pb'
 import { formatTime } from './runview'
 import PendingApprovalRuns from './PendingApprovalRuns.vue'
+import RevisionCleanup from './RevisionCleanup.vue'
 
 const props = defineProps<{
   flowId: string
@@ -20,6 +21,7 @@ const props = defineProps<{
   publishedVersion: bigint
   mode: 'history' | 'publish'
   canRestore: boolean
+  canCleanUp?: boolean
 }>()
 const emit = defineEmits<{ restored: [Flow]; published: [Flow] }>()
 const open = defineModel<boolean>('open', { required: true })
@@ -31,6 +33,8 @@ const error = ref('')
 const saving = ref(false)
 const loading = ref(false)
 const comparing = ref(false)
+const reviewing = ref(false)
+const cleanup = computed(() => reviewing.value && props.canCleanUp && props.mode === 'history')
 const target = computed(() => props.mode === 'publish' ? props.draftVersion : BigInt(selected.value ?? '0'))
 const source = computed(() => props.mode === 'publish' ? props.publishedVersion : props.draftVersion)
 const publicationVersion = computed(() => source.value === target.value ? target.value + 1n : target.value)
@@ -74,10 +78,14 @@ async function load(before: bigint, signal?: AbortSignal) {
   }
 }
 
-watch(open, (shown, _, cleanup) => {
-  if (!shown) return
+watch([open, () => props.flowId, () => props.mode], () => {
+  reviewing.value = false
+})
+
+watch([open, cleanup, () => props.flowId, () => props.mode], ([shown, cleaning], _, onCleanup) => {
+  if (!shown || cleaning) return
   const request = new AbortController()
-  cleanup(() => request.abort())
+  onCleanup(() => request.abort())
   selected.value = undefined
   versions.value = []
   nextBefore.value = 0n
@@ -85,12 +93,12 @@ watch(open, (shown, _, cleanup) => {
   if (props.mode === 'history') void load(0n, request.signal)
 })
 
-watch([open, source, target], async ([shown, fromVersion, toVersion], _, cleanup) => {
+watch([open, source, target, cleanup, () => props.flowId], async ([shown, fromVersion, toVersion, cleaning], _, onCleanup) => {
   const request = new AbortController()
-  cleanup(() => request.abort())
+  onCleanup(() => request.abort())
   diff.value = undefined
   comparing.value = false
-  if (!shown || toVersion === 0n) return
+  if (!shown || cleaning || toVersion === 0n) return
   comparing.value = true
   try {
     const value = await versionClient.compareVersions({
@@ -138,22 +146,41 @@ async function apply() {
   <Dialog v-model:open="open">
     <DialogContent class="max-h-[90vh] overflow-auto sm:max-w-3xl">
       <DialogHeader>
-        <DialogTitle>{{ mode === 'publish' ? `Publish version ${publicationVersion}` : 'Version history' }}</DialogTitle>
+        <DialogTitle>{{ cleanup ? 'Clean up revisions' : mode === 'publish' ? `Publish version ${publicationVersion}` : 'Version history' }}</DialogTitle>
         <DialogDescription v-if="mode === 'publish'">
           Review the changes before publishing. Active triggers will use this version immediately.
+        </DialogDescription>
+        <DialogDescription v-else-if="cleanup">
+          Manual cleanup ignores retention settings, including unlimited retention.
+          The draft, published version and revisions needed by active calls stay available.
         </DialogDescription>
         <DialogDescription v-else>
           Compare a saved version with the current draft. Restoring creates a new draft.
         </DialogDescription>
       </DialogHeader>
+      <RevisionCleanup
+        v-if="cleanup && open"
+        :key="flowId"
+        :flow-id="flowId"
+        @back="reviewing = false"
+      />
       <div
-        v-if="mode === 'history'"
+        v-else-if="mode === 'history'"
         class="space-y-2"
       >
         <RetentionPolicy
           :flow-id="flowId"
           compact
         />
+        <Button
+          v-if="canCleanUp"
+          size="sm"
+          variant="outline"
+          :disabled="saving || loading"
+          @click="error = ''; reviewing = true"
+        >
+          Clean up revisions
+        </Button>
         <Button
           v-if="error"
           variant="outline"
@@ -181,20 +208,20 @@ async function apply() {
         </Button>
       </div>
       <p
-        v-if="error"
+        v-if="!cleanup && error"
         role="alert"
         class="text-sm text-destructive"
       >
         {{ error }}
       </p>
       <p
-        v-if="loading || comparing"
+        v-if="!cleanup && (loading || comparing)"
         class="text-sm text-muted-foreground"
       >
         Loading versions…
       </p>
       <section
-        v-if="diff"
+        v-if="!cleanup && diff"
         aria-label="Version diff"
         class="space-y-3 text-sm"
       >
@@ -295,7 +322,7 @@ async function apply() {
           </dl>
         </details>
       </section>
-      <DialogFooter>
+      <DialogFooter v-if="!cleanup">
         <Button
           variant="ghost"
           :disabled="saving"

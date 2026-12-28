@@ -16,6 +16,8 @@ service RunService {
   rpc GetRun(GetRunRequest) returns (GetRunResponse);
   rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
   rpc ListExecutions(ListExecutionsRequest) returns (ListExecutionsResponse);
+  rpc PreviewExecutionCleanup(PreviewExecutionCleanupRequest) returns (PreviewExecutionCleanupResponse);
+  rpc CleanUpExecutions(CleanUpExecutionsRequest) returns (CleanUpExecutionsResponse);
   rpc GetExecutionStatistics(GetExecutionStatisticsRequest) returns (GetExecutionStatisticsResponse);
   rpc ListRunTrace(ListRunTraceRequest) returns (ListRunTraceResponse);
   rpc ListRunLogs(ListRunLogsRequest) returns (ListRunLogsResponse);
@@ -515,6 +517,41 @@ message ContinueRunRequest {
 }
 
 message ContinueRunResponse {}
+
+message PreviewExecutionCleanupRequest {
+  string flow_id = 1;
+}
+
+message ExecutionCleanupEntry {
+  string id = 1;
+  string created_at = 2;
+  string status = 3;
+}
+
+message ExecutionCleanupReview {
+  string flow_id = 1;
+  reserved 2, 4;
+  repeated ExecutionCleanupEntry runs = 3;
+}
+
+message PreviewExecutionCleanupResponse {
+  ExecutionCleanupReview review = 1;
+  string name = 2;
+  bool more = 3;
+  reserved 4;
+}
+
+message CleanUpExecutionsRequest {
+  // Return the entire preview batch unchanged after explicit confirmation.
+  ExecutionCleanupReview review = 1;
+  bool confirm = 2;
+  // Both flags must be true. Manual cleanup overrides scheduled retention.
+  bool ignore_retention = 3;
+}
+
+message CleanUpExecutionsResponse {
+  uint32 deleted = 1;
+}
 
 message DeleteRunRequest {
   string run_id = 1;

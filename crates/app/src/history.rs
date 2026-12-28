@@ -7,6 +7,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use wormation_db::{PgPool, Uuid, maintenance, team};
 
+mod cleanup;
+pub use cleanup::*;
+mod executions;
+pub use executions::*;
+
 pub type Limits = BTreeMap<String, String>;
 
 #[derive(Deserialize, JsonSchema)]
@@ -208,14 +213,24 @@ pub async fn update(
     }
     let row = load(&mut tx, tenant, input.flow_id).await?;
     if row.revision != input.revision {
+        tx.rollback().await?;
         return Err(Error::Conflict("Retention changed. Reload before saving."));
     }
     if row.legacy != input.adopt || (row.legacy && input.flow_id.is_some()) {
+        tx.rollback().await?;
         return Err(Error::Conflict(
             "Adopt split retention at tenant level before editing individual limits.",
         ));
     }
-    let doc = patch(row.overrides, &input.changes, input.flow_id.is_none())?;
+    let doc = match patch(row.overrides, &input.changes, input.flow_id.is_none()) {
+        Ok(doc) => doc,
+        Err(error) => {
+            // Drop queues a rollback. Release the maintenance lock before a
+            // corrected request can arrive on another connection.
+            tx.rollback().await?;
+            return Err(error);
+        }
+    };
     if let Some(id) = input.flow_id {
         if sqlx::query(
             "UPDATE flows SET history_limits=$3,history_revision=history_revision+1

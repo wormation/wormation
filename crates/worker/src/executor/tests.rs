@@ -204,6 +204,44 @@ async fn save_subflow_test(pool: &PgPool, definition: &FlowDefinition) -> Uuid {
     .id
 }
 
+// Put v1 outside the retention window while work from that version is parked.
+async fn publish_second_revision(
+    pool: &PgPool,
+    flow: Uuid,
+) -> wormation_app::history::CleanupPreview {
+    use wormation_app::history::{PreviewCleanup, preview_cleanup};
+    use wormation_db::versions;
+    let tenant = DEFAULT_TENANT_ID;
+    versions::publish(
+        pool,
+        tenant,
+        versions::Publish {
+            flow,
+            draft_version: 2,
+            published_version: Some(1),
+            actor: None,
+            registrations: &[],
+            credentials: &[],
+            table_authority: Default::default(),
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    sqlx::query("UPDATE tenant_settings SET legacy_history=false,history_limits='{\"revisions\":1}' WHERE tenant_id=$1")
+        .bind(tenant).execute(pool).await.unwrap();
+    preview_cleanup(
+        pool,
+        tenant,
+        PreviewCleanup {
+            flow_id: flow,
+            pins_after: 0,
+        },
+    )
+    .await
+    .unwrap()
+}
+
 fn call_definition(child: Uuid, wait: bool) -> FlowDefinition {
     FlowDefinition {
         nodes: vec![

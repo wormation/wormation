@@ -4859,6 +4859,75 @@ impl Mcp {
     }
 
     #[tool(
+        description = "Review up to 100 unprotected saved revisions of one flow, oldest first, ignoring retention even when unlimited. Show review.versions before confirming. Pass next_pins_after as pins_after to page active subflow pins only.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn preview_revision_cleanup(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<wormation_app::history::PreviewCleanup>,
+    ) -> Tool {
+        let id = tenant(&parts, Scope::FlowsRead)?;
+        output(json!(
+            wormation_app::history::preview_cleanup(&self.pool, id, input)
+                .await
+                .map_err(app_error)?
+        ))
+    }
+
+    #[tool(
+        description = "Permanently delete the reviewed restore points regardless of retention. Show the flow, count and versions and obtain explicit confirmation of the override. Pass the unchanged review from preview_revision_cleanup, confirm=true and ignore_retention=true. Preview again for each batch.",
+        annotations(destructive_hint = true, open_world_hint = false)
+    )]
+    async fn clean_up_revisions(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<wormation_app::history::CleanUpRevisions>,
+    ) -> Tool {
+        let id = tenant(&parts, Scope::FlowsWrite)?;
+        let deleted =
+            wormation_app::history::clean_up_revisions(&self.pool, id, actor(&parts), input)
+                .await
+                .map_err(app_error)?;
+        output(json!({"deleted": deleted}))
+    }
+
+    #[tool(
+        description = "Preview up to 40 completed execution snapshots for one flow, oldest first, ignoring retention. Includes recent runs. Show the flow and review.runs to the administrator.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn preview_execution_cleanup(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<wormation_app::history::PreviewExecutionCleanup>,
+    ) -> Tool {
+        let id = tenant(&parts, Scope::RunsRead)?;
+        output(json!(
+            wormation_app::history::preview_execution_cleanup(&self.pool, id, input)
+                .await
+                .map_err(app_error)?
+        ))
+    }
+
+    #[tool(
+        description = "Permanently delete reviewed snapshots and node data regardless of retention, keeping statistics. Obtain explicit confirmation of the flow, count and retention override. Pass the unchanged review from preview_execution_cleanup, confirm=true and ignore_retention=true. Preview again for each batch.",
+        annotations(destructive_hint = true, open_world_hint = false)
+    )]
+    async fn clean_up_executions(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<wormation_app::history::CleanUpExecutions>,
+    ) -> Tool {
+        tenant(&parts, Scope::RunsRead)?;
+        let id = tenant(&parts, Scope::Admin)?;
+        let deleted =
+            wormation_app::history::clean_up_executions(&self.pool, id, actor(&parts), input)
+                .await
+                .map_err(app_error)?;
+        output(json!({"deleted":deleted}))
+    }
+
+    #[tool(
         description = "List available execution snapshots, newest first. Filter by flow, status, run source or creation time. First-page statistics include expired executions and report UTC resolution.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]

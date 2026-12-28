@@ -901,6 +901,17 @@ async fn reclaimed_batch_run_reuses_committed_children_and_keeps_input_order(poo
                     .await
                     .unwrap()
             );
+            // Even after the first child's snapshot expires and v2 goes live,
+            // later batches still need v1.
+            let preview = super::publish_second_revision(&pool, child_flow).await;
+            assert_eq!(preview.pinned_versions, [1]);
+            assert!(preview.review.versions.is_empty());
+            assert_eq!(
+                wormation_db::retention::prune_revisions(&pool)
+                    .await
+                    .unwrap(),
+                Some(0)
+            );
             let abandoned = claim(&pool, "lost-worker").await;
             assert_eq!(abandoned.id, parent);
             let stale = abandoned.claim();

@@ -57,6 +57,7 @@ reviewed_tools! {
         | "list_node_updates"
         | "preview_flow_purge"
         | "get_retention"
+        | "preview_revision_cleanup"
         | "list_workflow_variables"
         | "preview_log"
         | "get_workflow_variable" => ("Flow details and previews", vec![FlowsRead]),
@@ -77,6 +78,7 @@ reviewed_tools! {
         | "list_environments"
         | "list_environment_variables"
         | "suggest_mapping"
+        | "clean_up_revisions"
         | "update_retention" => ("Manage flows", vec![FlowsWrite]),
         "activate_flow" | "deactivate_flow" => ("Production", vec![FlowsWrite]),
         "publish_flow" => ("Production", vec![publish_scope()]),
@@ -88,7 +90,9 @@ reviewed_tools! {
         | "list_runs"
         | "list_executions"
         | "get_execution_statistics"
+        | "preview_execution_cleanup"
         | "get_node_data" => ("Run data", vec![RunsRead]),
+        "clean_up_executions" => ("Run data", vec![RunsRead, Admin]),
         "run_flow" | "retry_run" | "cancel_run" | "continue_run" => ("Run control", vec![RunsExecute]),
         "get_agent_preview" => ("Run data", vec![FlowsWrite, RunsExecute, RunsRead]),
         "decide_agent_tool" => ("Run control", vec![FlowsWrite, RunsExecute]),

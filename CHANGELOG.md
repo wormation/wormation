@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Tenant administrators can clear completed execution snapshots for one flow.
+  Editors can clear unprotected revisions from Version history. Both actions
+  require review and confirmation, override retention for the selected batch
+  and are available through management MCP. Active runs, statistics, the draft,
+  publication and revisions needed by active subflows remain available.
+
+### Fixed
+
+- Scheduled cleanup now protects revisions needed by serial subflow batches
+  after a child execution expires. It can also remove eligible revisions when
+  many older revisions are protected.
+
 ## [0.74.0] - 2026-12-28
 
 ### Added

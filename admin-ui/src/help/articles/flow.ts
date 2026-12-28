@@ -147,7 +147,14 @@ export default {
         'If the draft cannot be saved, the dialog says why and names what was already saved. Choose Keep in draft to close it and keep the settings as unsaved canvas changes, for example to compare them with a newer draft.',
       ],
     },
-    { title: 'Choose how much history to keep', paragraphs: ['Open Flow settings → History → Edit limits. Set days and runs for each outcome, or keep the tenant default. Choose Review changes, then Save limits. Limits save separately from the other settings and the graph. Changes apply to existing history on cleanup. A tenant using combined limits must adopt split limits first.', 'Version history keeps the newest saved revisions plus the current publication. A run can still show an expired revision number. Refresh history if a version disappears while you are comparing it.'] },
+    { title: 'Choose how much history to keep', paragraphs: ['Open Flow settings → History → Edit limits. Set days and runs for each outcome, or keep the tenant default. Choose Review changes, then Save limits. Limits save separately from the other settings and the graph. Changes apply to existing history during scheduled cleanup. A tenant using combined limits must adopt split limits first.', 'Scheduled cleanup keeps the newest saved revisions plus the current publication. A run can still show an expired revision number. Refresh history if a version disappears while you are comparing it.'] },
+    {
+      title: 'Clean up saved revisions',
+      paragraphs: [
+        'In More flow actions (…) → Version history, choose Clean up revisions. Manual cleanup ignores retention settings, even unlimited retention. It keeps the draft, publication and versions needed by active subflow calls.',
+        'Review the listed versions and choose the delete button. Check the flow and count again, then choose Delete permanently or Cancel. Each confirmation removes up to 100 revisions. Deleted versions cannot be compared or restored. Executions, retention settings and local edits stay intact.',
+      ],
+    },
     { title: 'Review a node behavior upgrade', paragraphs: ['After your operator enables versioned nodes, the node panel shows the selected behavior. New nodes use the current version. Older nodes stay on their original behavior, even when copied or restored.', 'For a deprecated version, choose Preview upgrade and review the configuration change. Upgrade the draft and test it before publishing. Use Undo to revert. Upgrading Log to v3 removes Include item contents and stops sending item payloads to worker debug logs.', 'For a plugin node with a credential binding, choose Switch draft to for another enabled version. Ask an administrator to approve reuse of the selected credential first. The switch preserves connections and settings; test before publishing.'] },
     { title: 'Style and resize sticky notes', paragraphs: ['Select a note to choose Note, Info, Tip, Warning, Danger or Todo. The icon and default color follow the type. Choose a swatch to override the background. Edit opens the details panel for a custom hex color, font size and title visibility.', 'Drag an edge or corner, or enter Width and Height in pixels. Reset size restores a width of 200 and fits the content vertically. Select a fixed-size note to scroll its contents.', 'Switch between Rich text and Markdown to format headings, links, lists and checklists. Tick tasks in Rich text. Notes store up to 32 KiB of Markdown. Images do not load. Save the draft to keep your changes.'] },
     {
@@ -1017,6 +1024,7 @@ export default {
       id: 'debug',
       paragraphs: [
         'Use Debug for execution status and trace details. If a node fails, Show node opens the failed step. In Executions, select a past run to inspect its retained data without rerunning the flow.',
+        'Tenant administrators can choose Clean up executions in the Executions drawer. Review the listed runs, including recent ones. Choose Delete permanently to override retention for this batch. Statistics and saved revisions stay available. Deleted snapshots can no longer be inspected or retried.',
         'Use a breakpoint for an interactive run or Test this node in the node panel when you only need to check one step. Use the assistant for drafts and debugging when it is configured for your tenant.',
       ],
     },

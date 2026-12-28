@@ -14,6 +14,7 @@ import { useConfirm } from '@/composables/useConfirm'
 import { RetryFrom, type Run } from '@/gen/wormation/v1/run_pb'
 
 import { dataPolicyLabel } from './dataPolicy'
+import ExecutionCleanup from './ExecutionCleanup.vue'
 import { duration, formatTime } from './runview'
 
 const props = defineProps<{
@@ -21,6 +22,7 @@ const props = defineProps<{
   currentRunId?: string
   debuggedRunId?: string
   canDebug?: boolean
+  canCleanUp?: boolean
 }>()
 const visible = defineModel<boolean>('visible', { required: true })
 const emit = defineEmits<{ open: [runId: string]; copy: [runId: string]; deleted: [runId: string] }>()
@@ -109,6 +111,11 @@ async function deleteExecution(run: Run) {
   }
 }
 
+function cleaned(ids: string[]) {
+  for (const id of ids) emit('deleted', id)
+  page(0)
+}
+
 watch(visible, (open) => open && void load())
 </script>
 
@@ -140,6 +147,12 @@ watch(visible, (open) => open && void load())
             <RefreshCw :class="{ 'animate-spin': loading }" /> Refresh
           </Button>
         </div>
+        <ExecutionCleanup
+          v-if="canCleanUp"
+          :flow-id="flowId"
+          :disabled="loading || deleting || retrying"
+          @deleted="cleaned"
+        />
         <p
           v-if="error"
           class="text-sm text-destructive"

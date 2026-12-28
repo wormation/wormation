@@ -278,6 +278,26 @@ number. To change the draft, ask the agent to read the current revision
 and rename it to Inventory review. A draft edit leaves the published
 version unchanged.
 
+To clean up saved revisions, authorize `preview_revision_cleanup`
+(`flows:read`) and `clean_up_revisions` (`flows:write`) for the connection.
+Preview with `flow_id`. Show the flow name, count and exact `review.versions`.
+Explain that manual cleanup overrides even unlimited retention and ask for
+explicit confirmation. Use `next_pins_after` as `pins_after` to
+page through versions protected by active subflow calls. After confirmation,
+pass the unchanged `review` object, `confirm: true` and `ignore_retention: true`
+to `clean_up_revisions`.
+The result reports `deleted`. Each batch of up to 100 restore points requires
+a fresh preview and confirmation, even when `more` is true. Never retry a
+deletion automatically. Execution data and the retention policy stay intact.
+
+For execution snapshots, authorize `preview_execution_cleanup` (`runs:read`)
+and `clean_up_executions` (`runs:read` and `admin`). Preview one `flow_id` and
+show the administrator the flow name, count and `review.runs`. Explain that
+manual cleanup overrides retention and includes recent runs. After explicit
+confirmation, send the unchanged `review`, `confirm: true` and
+`ignore_retention: true`. Each batch deletes up to 40 completed snapshots
+and keeps aggregate statistics. Preview and confirm each batch separately.
+
 To reset across-run Remove Duplicates state for one node, call the
 `clear_node_dedup_data` MCP tool with `flow_id` and `node_id`. It requires
 `flows:write` and deletes keys and change detection baselines for every state

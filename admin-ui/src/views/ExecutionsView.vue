@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { formatDuration, formatTime } from '@/flow/runview'
+import ExecutionCleanup from '@/flow/ExecutionCleanup.vue'
 import type { Execution, ExecutionSummary, GetExecutionStatisticsResponse, ListExecutionsResponse } from '@/gen/wormation/v1/run_pb'
 import { change, explain, rate, statuses, utc } from './executionStats'
 import type { Flow } from '@/gen/wormation/v1/flow_pb'
@@ -479,9 +480,17 @@ onUnmounted(() => {
       aria-label="Execution results"
     >
       <template v-if="!statistics">
-        <h2 class="mb-2 font-medium">
-          Available snapshots
-        </h2>
+        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h2 class="font-medium">
+            Available snapshots
+          </h2>
+          <ExecutionCleanup
+            v-if="auth.administrator && flowId && flows.some(f => f.id === flowId)"
+            :key="flowId"
+            :flow-id="flowId"
+            @deleted="load()"
+          />
+        </div>
         <RetentionPolicy
           v-if="flowId && flows.some(f => f.id === flowId)"
           :flow-id="flowId"

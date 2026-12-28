@@ -13,6 +13,7 @@ use wormation_nodes::{BuiltinOptions, Registry};
 
 mod approvals;
 mod budget;
+mod cleanup;
 mod internal_tables;
 mod links;
 mod node_updates;
@@ -653,6 +654,12 @@ async fn oauth_management(pool: PgPool) {
         .structured_content
         .unwrap();
     let id = &created["id"];
+    assert!(
+        first
+            .call_tool(tool("preview_revision_cleanup", json!({"flow_id":id})))
+            .await
+            .failed()
+    );
     let patch = || {
         tool(
             "patch_flow",

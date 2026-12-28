@@ -8,6 +8,8 @@ service VersionService {
   rpc ExportAgentDraft(ExportAgentDraftRequest) returns (ExportAgentDraftResponse);
   rpc GetRetention(GetRetentionRequest) returns (GetRetentionResponse);
   rpc UpdateRetention(UpdateRetentionRequest) returns (UpdateRetentionResponse);
+  rpc PreviewRevisionCleanup(PreviewRevisionCleanupRequest) returns (PreviewRevisionCleanupResponse);
+  rpc CleanUpRevisions(CleanUpRevisionsRequest) returns (CleanUpRevisionsResponse);
   rpc ListVersions(ListVersionsRequest) returns (ListVersionsResponse);
   rpc CompareVersions(CompareVersionsRequest) returns (CompareVersionsResponse);
   rpc RestoreVersion(RestoreVersionRequest) returns (RestoreVersionResponse);
@@ -66,6 +68,34 @@ message RetentionPolicy {
 }
 message GetRetentionResponse { RetentionPolicy policy = 1; }
 message UpdateRetentionResponse { RetentionPolicy policy = 1; }
+
+message PreviewRevisionCleanupRequest {
+  string flow_id = 1;
+  // Only advances the list of versions pinned by active subflow calls.
+  int64 pins_after = 2;
+}
+message RevisionCleanupReview {
+  string flow_id = 1;
+  reserved 2;
+  int64 draft_version = 3;
+  int64 published_version = 4;
+  repeated int64 versions = 5;
+}
+message PreviewRevisionCleanupResponse {
+  RevisionCleanupReview review = 1;
+  string name = 2;
+  reserved 3, 4;
+  repeated int64 pinned_versions = 5;
+  int64 next_pins_after = 6;
+  bool more = 7;
+}
+message CleanUpRevisionsRequest {
+  RevisionCleanupReview review = 1;
+  bool confirm = 2;
+  // Both flags must be true. Manual cleanup overrides scheduled retention.
+  bool ignore_retention = 3;
+}
+message CleanUpRevisionsResponse { uint32 deleted = 1; }
 
 message VersionEntry {
   int64 version = 1;

@@ -187,6 +187,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.FlowService/InspectNodeConfigs"
         | "/wormation.v1.FlowService/ListExpressionFunctions"
         | "/wormation.v1.VersionService/GetRetention"
+        | "/wormation.v1.VersionService/PreviewRevisionCleanup"
         | "/wormation.v1.VersionService/ListWorkflowVariables"
         | "/wormation.v1.VersionService/GetWorkflowVariable"
         | "/wormation.v1.VersionService/ListVersions"
@@ -244,6 +245,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.VersionService/DeleteWorkflowVariable"
         | "/wormation.v1.VersionService/ListVariables"
         | "/wormation.v1.VersionService/UpdateRetention"
+        | "/wormation.v1.VersionService/CleanUpRevisions"
         | "/wormation.v1.VersionService/RestoreVersion"
         | "/wormation.v1.VersionService/PublishFlow"
         | "/wormation.v1.VersionService/SetFlowActive"
@@ -280,6 +282,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         "/wormation.v1.RunService/GetRun"
         | "/wormation.v1.RunService/ListRuns"
         | "/wormation.v1.RunService/ListExecutions"
+        | "/wormation.v1.RunService/PreviewExecutionCleanup"
         | "/wormation.v1.RunService/ListPendingApprovalRuns"
         | "/wormation.v1.RunService/GetExecutionStatistics"
         | "/wormation.v1.RunService/ListRunTrace"
@@ -299,6 +302,9 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.FlowService/GetTriggerSample"
         | "/wormation.v1.FlowService/CancelTriggerSample" => {
             scoped(Scope::FlowsWrite) && scoped(Scope::RunsExecute)
+        }
+        "/wormation.v1.RunService/CleanUpExecutions" => {
+            scoped(Scope::Admin) && scoped(Scope::RunsRead)
         }
         "/wormation.v1.RunService/DeleteRun" | "/wormation.v1.RunService/DeleteRuns" => {
             scoped(Scope::Admin)
@@ -889,6 +895,31 @@ mod tests {
     }
 
     #[test]
+    fn revision_cleanup_matches_flow_retention_permissions() {
+        let preview = "/wormation.v1.VersionService/PreviewRevisionCleanup";
+        let cleanup = "/wormation.v1.VersionService/CleanUpRevisions";
+        let mut principal = Principal {
+            user_id: Some(Uuid::new_v4()),
+            tenant_id: Uuid::new_v4(),
+            email: "reader@example.test".into(),
+            display_name: "Reader".into(),
+            api_token: None,
+            role: Role::Viewer,
+            super_admin: false,
+        };
+        assert!(permitted(preview, &principal));
+        assert!(!permitted(cleanup, &principal));
+        principal.role = Role::Editor;
+        assert!(permitted(cleanup, &principal));
+        principal.api_token = Some(ApiToken {
+            id: Uuid::new_v4(),
+            scopes: [Scope::FlowsRead].into(),
+        });
+        assert!(permitted(preview, &principal));
+        assert!(!permitted(cleanup, &principal));
+    }
+
+    #[test]
     fn archived_workflow_purge_requires_its_own_scope() {
         let archive = "/wormation.v1.FlowService/ArchiveFlow";
         let purge = "/wormation.v1.FlowService/PurgeArchivedFlows";
@@ -980,9 +1011,34 @@ mod tests {
     }
 
     #[test]
+    fn execution_cleanup_requires_admin_and_run_access() {
+        let path = "/wormation.v1.RunService/CleanUpExecutions";
+        let mut caller = Principal {
+            user_id: Some(Uuid::new_v4()),
+            tenant_id: Uuid::new_v4(),
+            email: String::new(),
+            display_name: String::new(),
+            api_token: None,
+            role: Role::Editor,
+            super_admin: false,
+        };
+        assert!(!permitted(path, &caller));
+        caller.role = Role::Admin;
+        assert!(permitted(path, &caller));
+        for scope in [Scope::Admin, Scope::RunsRead] {
+            caller.api_token = Some(ApiToken {
+                id: Uuid::new_v4(),
+                scopes: [scope].into(),
+            });
+            assert!(!permitted(path, &caller));
+        }
+    }
+
+    #[test]
     fn execution_overview_requires_runs_read() {
         for path in [
             "/wormation.v1.RunService/ListExecutions",
+            "/wormation.v1.RunService/PreviewExecutionCleanup",
             "/wormation.v1.RunService/ListPendingApprovalRuns",
             "/wormation.v1.RunService/GetExecutionStatistics",
         ] {

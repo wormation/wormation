@@ -342,6 +342,45 @@ async fn approval_v2_freezes_the_review_and_resumes_once(pool: PgPool) {
         .unwrap()
         .remove(0);
     assert_eq!(row.prompt, "Review PR-1044");
+    // The pending review must survive deletion of its original restore point.
+    let updated = FlowDefinition {
+        nodes: vec![node("start", "trigger.start", Value::Null)],
+        edges: vec![],
+    };
+    flows::save(
+        &pool,
+        tenant,
+        flows::Save {
+            id: Some(row.flow_id),
+            name: "Updated",
+            definition: &updated,
+            enabled: true,
+            settings: None,
+            credentials: &[],
+            registrations: &[],
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let preview = super::publish_second_revision(&pool, row.flow_id).await;
+    assert_eq!(preview.review.versions, [1]);
+    use wormation_app::history::{CleanUpRevisions, clean_up_revisions};
+    assert_eq!(
+        clean_up_revisions(
+            &pool,
+            tenant,
+            Some(user),
+            CleanUpRevisions {
+                review: preview.review,
+                confirm: true,
+                ignore_retention: true,
+            }
+        )
+        .await
+        .unwrap(),
+        1
+    );
     assert_eq!(
         approvals::pending_count(&pool, tenant, row.flow_id)
             .await

@@ -171,6 +171,66 @@ impl VersionService for VersionApi {
         }))
     }
 
+    async fn preview_revision_cleanup(
+        &self,
+        req: Request<pb::PreviewRevisionCleanupRequest>,
+    ) -> Result<Response<pb::PreviewRevisionCleanupResponse>, Status> {
+        let tenant = auth::require_scope(&req, Scope::FlowsRead)?.tenant_id;
+        let input = req.into_inner();
+        let preview = history::preview_cleanup(
+            &self.0.pool,
+            tenant,
+            history::PreviewCleanup {
+                flow_id: parse_id(&input.flow_id)?,
+                pins_after: input.pins_after,
+            },
+        )
+        .await
+        .map_err(app_err)?;
+        let review = preview.review;
+        Ok(Response::new(pb::PreviewRevisionCleanupResponse {
+            review: Some(pb::RevisionCleanupReview {
+                flow_id: review.flow_id.to_string(),
+                draft_version: review.draft_version,
+                published_version: review.published_version,
+                versions: review.versions,
+            }),
+            name: preview.name,
+            pinned_versions: preview.pinned_versions,
+            next_pins_after: preview.next_pins_after,
+            more: preview.more,
+        }))
+    }
+
+    async fn clean_up_revisions(
+        &self,
+        req: Request<pb::CleanUpRevisionsRequest>,
+    ) -> Result<Response<pb::CleanUpRevisionsResponse>, Status> {
+        let principal = auth::require_scope(&req, Scope::FlowsWrite)?.clone();
+        let input = req.into_inner();
+        let review = input
+            .review
+            .ok_or_else(|| Status::invalid_argument("Preview cleanup first"))?;
+        let deleted = history::clean_up_revisions(
+            &self.0.pool,
+            principal.tenant_id,
+            principal.user_id,
+            history::CleanUpRevisions {
+                review: history::CleanupReview {
+                    flow_id: parse_id(&review.flow_id)?,
+                    draft_version: review.draft_version,
+                    published_version: review.published_version,
+                    versions: review.versions,
+                },
+                confirm: input.confirm,
+                ignore_retention: input.ignore_retention,
+            },
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::CleanUpRevisionsResponse { deleted }))
+    }
+
     async fn list_versions(
         &self,
         req: Request<pb::ListVersionsRequest>,

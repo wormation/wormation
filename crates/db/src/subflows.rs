@@ -531,7 +531,8 @@ async fn dispatch_at(
     .bind(entry.as_ref().map(|entry| &entry.result_node))
     .bind(entry.as_ref().map(|entry| &entry.result_port))
     .bind(entry.as_ref().map(|entry| entry.release_id))
-    .bind(published.then_some(flow))
+    // A serial batch reuses this target revision even after its child run expires.
+    .bind((published || batch.is_some()).then_some(flow))
     .fetch_all(&mut *tx).await?;
     sqlx::query(
         "UPDATE runs SET has_subflows = true WHERE tenant_id = $1 AND id = $2 AND NOT has_subflows",

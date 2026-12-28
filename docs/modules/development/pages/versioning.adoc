@@ -90,11 +90,37 @@ older server, save manually; version checks still protect the draft.
 == Retention of saved versions
 
 *Version history* shows the effective revision limit. *Flow settings →
-History → Edit limits* changes it independently of the saved graph. The newest revisions,
-the draft and the current publication remain available. Restoring creates a
+History → Edit limits* changes it independently of the saved graph. Scheduled
+cleanup keeps the newest revisions, the draft and the current publication. Restoring creates a
 new draft; version numbers are never reused. Older runs can still display
 the number of an expired revision and execute from their own snapshot.
 See xref:development:execution-data.adoc[Execution data] for inheritance and cleanup.
+
+=== Clean up revisions now
+
+Editors can open *More flow actions → Version history → Clean up revisions*
+on a saved flow. Manual cleanup ignores retention settings, including
+unlimited and legacy retention. Check the flow name and exact versions
+listed for permanent deletion. The preview covers the whole history even
+if you have only loaded the latest page for comparison.
+
+For example, with draft v12, published v4 and a waiting parent that needs
+v7 for a subflow call, manual cleanup offers v1–v3, v5–v6 and v8–v11.
+It includes v10 and v11 even if scheduled cleanup keeps the newest three.
+The publication stays protected even
+when the flow is inactive. After the parent finishes, v7 can qualify.
+
+Older workers can leave a serial batch without a recorded target flow.
+If the child execution has already expired, cleanup conservatively keeps
+the matching version number across the tenant until the parent finishes.
+Upgrade all workers to record the target for new batches.
+
+Choose the delete button and check the flow and count again.
+Choose *Cancel* or *Delete permanently*. Each confirmation permanently
+removes up to 100 restore points, oldest first. You can no longer compare or
+restore them. The saved limit, local edits and executions stay unchanged.
+Normal cleanup continues during review. If the review expires or the result
+is uncertain, refresh history and review again before deleting another batch.
 
 == Node behavior versions
 

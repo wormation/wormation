@@ -8,7 +8,16 @@ export default {
       title: 'Trace a slow request',
       paragraphs: ['If your installation exports OpenTelemetry traces, find the run in your tracing backend. Expand node and execute to compare individual attempts. For a plugin, expand plugin.operation to see outbound requests. An HTTP error can be followed by a successful fallback, so check the node outcome too.'],
     },
-    { title: 'Read the summary after cleanup', paragraphs: ['All matching executions includes expired snapshots. Available snapshots shows only details you can still open. Explicit deletion also removes the run from the summary.', 'Expired history is grouped into complete UTC hours after 30 days and days after 365 days. The displayed time range expands to include whole matching buckets. Select a flow to check its retention limits.'] },
+    {
+      title: 'Clean up executions',
+      steps: [
+        'As a tenant administrator, select one flow. Under Available snapshots choose Clean up executions. The same action is available in the flow’s Executions drawer.',
+        'Check the flow name, dates, outcomes and IDs. Manual cleanup ignores retention settings and list filters. It includes recent completed runs and runs outside the current date range.',
+        'Choose the delete button, then check the flow and count again. Choose Delete permanently or Cancel. Each batch contains up to 40 runs. Review again for another batch or if history changed.',
+      ],
+      paragraphs: ['You lose the selected inputs, outputs, logs and retry options permanently. Active runs, saved flow revisions and execution statistics stay available.'],
+    },
+    { title: 'Read the summary after cleanup', paragraphs: ['All matching executions includes expired snapshots. Available snapshots shows only details you can still open. Deleting an individual run with the trash button also removes it from the summary.', 'Expired history is grouped into complete UTC hours after 30 days and days after 365 days. The displayed time range expands to include whole matching buckets. Select a flow to check its retention limits.'] },
     {
       title: 'Find a run',
       steps: [

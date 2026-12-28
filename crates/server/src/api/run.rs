@@ -5,7 +5,8 @@ use tokio::sync::{broadcast, mpsc};
 use tokio_stream::Stream;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
-use wormation_app::{agent_preview, run_trace, runs as application};
+use wormation_app::{agent_preview, history, run_trace, runs as application};
+use wormation_auth::Scope;
 use wormation_db::{PgPool, Uuid, approvals, flows, queue, runs};
 
 use super::convert::{
@@ -819,6 +820,78 @@ impl RunService for RunApi {
         .map_err(app_err)?;
         self.state.events.wake_relay();
         Ok(Response::new(pb::ContinueRunResponse {}))
+    }
+
+    async fn preview_execution_cleanup(
+        &self,
+        req: Request<pb::PreviewExecutionCleanupRequest>,
+    ) -> Result<Response<pb::PreviewExecutionCleanupResponse>, Status> {
+        let tenant = auth::require_scope(&req, Scope::RunsRead)?.tenant_id;
+        let preview = history::preview_execution_cleanup(
+            &self.state.pool,
+            tenant,
+            history::PreviewExecutionCleanup {
+                flow_id: parse_id(&req.get_ref().flow_id)?,
+            },
+        )
+        .await
+        .map_err(app_err)?;
+        let review = preview.review;
+        Ok(Response::new(pb::PreviewExecutionCleanupResponse {
+            name: preview.name,
+            more: preview.more,
+            review: Some(pb::ExecutionCleanupReview {
+                flow_id: review.flow_id.to_string(),
+                runs: review
+                    .runs
+                    .into_iter()
+                    .map(|r| pb::ExecutionCleanupEntry {
+                        id: r.id.to_string(),
+                        created_at: r.created_at,
+                        status: r.status,
+                    })
+                    .collect(),
+            }),
+        }))
+    }
+
+    async fn clean_up_executions(
+        &self,
+        req: Request<pb::CleanUpExecutionsRequest>,
+    ) -> Result<Response<pb::CleanUpExecutionsResponse>, Status> {
+        auth::require_scope(&req, Scope::RunsRead)?;
+        let caller = auth::require_scope(&req, Scope::Admin)?.clone();
+        let input = req.into_inner();
+        let review = input
+            .review
+            .ok_or_else(|| Status::invalid_argument("review required"))?;
+        let runs = review
+            .runs
+            .into_iter()
+            .map(|r| {
+                Ok(history::ExecutionCleanupEntry {
+                    id: parse_id(&r.id)?,
+                    created_at: r.created_at,
+                    status: r.status,
+                })
+            })
+            .collect::<Result<_, Status>>()?;
+        let deleted = history::clean_up_executions(
+            &self.state.pool,
+            caller.tenant_id,
+            caller.user_id,
+            history::CleanUpExecutions {
+                review: history::ExecutionCleanupReview {
+                    flow_id: parse_id(&review.flow_id)?,
+                    runs,
+                },
+                confirm: input.confirm,
+                ignore_retention: input.ignore_retention,
+            },
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::CleanUpExecutionsResponse { deleted }))
     }
 
     async fn delete_run(

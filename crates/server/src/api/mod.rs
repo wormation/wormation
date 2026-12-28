@@ -9,6 +9,8 @@ mod flow;
 mod flow_health;
 mod flow_package;
 mod flow_watch;
+#[cfg(test)]
+mod history_tests;
 mod node_updates;
 mod notifications;
 mod plugin;

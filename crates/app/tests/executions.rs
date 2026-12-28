@@ -499,6 +499,422 @@ async fn execution_overview_filters_pages_and_summarizes_retained_runs(pool: PgP
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn execution_cleanup_preserves_active_runs_and_statistics(pool: PgPool) {
+    use wormation_app::history::{
+        CleanUpExecutions, PreviewExecutionCleanup, clean_up_executions, preview_execution_cleanup,
+    };
+    let flow = save_flow(&pool, TENANT, "orders").await;
+    let other = save_flow(&pool, TENANT, "other").await;
+    let preview = |tenant| {
+        preview_execution_cleanup(&pool, tenant, PreviewExecutionCleanup { flow_id: flow })
+    };
+    let apply = |review, confirm| {
+        clean_up_executions(
+            &pool,
+            TENANT,
+            None,
+            CleanUpExecutions {
+                review,
+                confirm,
+                ignore_retention: true,
+            },
+        )
+    };
+    assert!(matches!(
+        preview(Uuid::new_v4()).await,
+        Err(Error::NotFound(_))
+    ));
+    let empty = preview(TENANT).await.unwrap();
+    assert!(matches!(
+        apply(empty.review, true).await,
+        Err(Error::Invalid(_))
+    ));
+    sqlx::query("UPDATE tenant_settings SET legacy_history=false,history_limits='{\"successCount\":1,\"failureCount\":2}' WHERE tenant_id=$1")
+        .bind(TENANT).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO runs(tenant_id,flow_id,trigger,definition,status,created_at,started_at,finished_at)
+        SELECT $1,id,'manual','{}',s::run_status,now()-n*interval '1 day',
+            now()-n*interval '1 day',now()-n*interval '1 day'+interval '2 seconds'
+        FROM flows CROSS JOIN (VALUES ('succeeded',1),('succeeded',9),('failed',2),('cancelled',3),('failed',4)) v(s,n)
+        WHERE tenant_id=$1 AND id IN ($2,$3)")
+        .bind(TENANT).bind(flow).bind(other).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO runs(tenant_id,flow_id,trigger,definition,status,created_at)
+        SELECT $1,$2,'test','{}',s::run_status,now()-interval '90 days' FROM unnest(ARRAY['waiting','running','queued']) s")
+        .bind(TENANT).bind(flow).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO runs(tenant_id,flow_id,trigger,definition,status,mode,stop_node,agent_preview,finished_at)
+        VALUES ($1,$2,'test','{}','failed','manual','node','{}',now()-interval '60 days')")
+        .bind(TENANT).bind(flow).execute(&pool).await.unwrap();
+    let reviewed = preview(TENANT).await.unwrap().review;
+    assert_eq!(
+        reviewed
+            .runs
+            .iter()
+            .map(|r| r.status.as_str())
+            .collect::<Vec<_>>(),
+        ["succeeded", "failed", "cancelled", "failed", "succeeded"]
+    );
+    assert!(matches!(
+        apply(reviewed.clone(), false).await,
+        Err(Error::Invalid(_))
+    ));
+    let mut changed = reviewed.clone();
+    changed.runs.reverse();
+    assert!(matches!(
+        apply(changed, true).await,
+        Err(Error::Conflict(_))
+    ));
+    sqlx::query(
+        "UPDATE flows SET history_revision=history_revision+1 WHERE tenant_id=$1 AND id=$2",
+    )
+    .bind(TENANT)
+    .bind(flow)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let fresh = preview(TENANT).await.unwrap().review;
+    assert_eq!(reviewed, fresh);
+    sqlx::query("ALTER TABLE audit_events ADD CONSTRAINT fail_cleanup CHECK (action <> 'executions.cleanup')")
+        .execute(&pool).await.unwrap();
+    assert!(matches!(
+        apply(fresh.clone(), true).await,
+        Err(Error::Database(_))
+    ));
+    assert_eq!(preview(TENANT).await.unwrap().review, fresh);
+    sqlx::query("ALTER TABLE audit_events DROP CONSTRAINT fail_cleanup")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (a, b) = tokio::join!(apply(fresh.clone(), true), apply(fresh.clone(), true));
+    assert!(matches!(
+        (a, b),
+        (Ok(5), Err(Error::Conflict(_))) | (Err(Error::Conflict(_)), Ok(5))
+    ));
+    assert!(matches!(apply(fresh, true).await, Err(Error::Conflict(_))));
+    assert!(preview(TENANT).await.unwrap().review.runs.is_empty());
+    let counts:(i64,i64,i64,i64,i64)=sqlx::query_as(
+        "SELECT (SELECT count(*) FROM runs WHERE tenant_id=$1 AND flow_id=$2),
+                (SELECT count(*) FROM runs WHERE tenant_id=$1 AND flow_id=$3),
+                (SELECT count(*) FROM execution_facts WHERE tenant_id=$1 AND flow_id=$2 AND duration_us=2000000),
+                (SELECT count(*) FROM flow_versions WHERE tenant_id=$1 AND flow_id=$2),
+                (SELECT count(*) FROM audit_events WHERE tenant_id=$1 AND target_id=$2 AND action='executions.cleanup' AND details='{\"deleted\":5,\"ignore_retention\":true}')")
+        .bind(TENANT).bind(flow).bind(other).fetch_one(&pool).await.unwrap();
+    assert_eq!(counts, (4, 5, 5, 1, 1));
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn execution_cleanup_ignores_legacy_limits_and_unmeasured_storage(pool: PgPool) {
+    use wormation_app::history::{
+        CleanUpExecutions, PreviewExecutionCleanup, clean_up_executions, preview_execution_cleanup,
+    };
+    let flow = save_flow(&pool, TENANT, "history").await;
+    let preview =
+        || preview_execution_cleanup(&pool, TENANT, PreviewExecutionCleanup { flow_id: flow });
+    let apply = |review| {
+        clean_up_executions(
+            &pool,
+            TENANT,
+            None,
+            CleanUpExecutions {
+                review,
+                confirm: true,
+                ignore_retention: true,
+            },
+        )
+    };
+    sqlx::query(
+        "UPDATE tenant_settings SET legacy_history=true,max_runs_per_flow=10000 WHERE tenant_id=$1",
+    )
+    .bind(TENANT)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO runs(tenant_id,flow_id,trigger,definition,status,created_at,finished_at)
+        SELECT $1,$2,'manual','{}',CASE WHEN n%2=0 THEN 'succeeded' ELSE 'cancelled' END::run_status,
+            now()-n*interval '1 minute',now()-n*interval '1 minute' FROM generate_series(1,43)n")
+        .bind(TENANT).bind(flow).execute(&pool).await.unwrap();
+    let first = preview().await.unwrap();
+    assert!(first.more);
+    assert_eq!(apply(first.review.clone()).await.unwrap(), 40);
+    assert!(matches!(apply(first.review).await, Err(Error::Conflict(_))));
+    let remaining = preview().await.unwrap().review;
+    assert_eq!(remaining.runs.len(), 3);
+    sqlx::query("UPDATE tenant_settings SET legacy_history=false, history_limits='{\"flowMB\":1}' WHERE tenant_id=$1")
+        .bind(TENANT).execute(&pool).await.unwrap();
+    assert_eq!(preview().await.unwrap().review, remaining);
+    assert_eq!(apply(remaining).await.unwrap(), 3);
+    assert!(preview().await.unwrap().review.runs.is_empty());
+    assert_eq!(retention::prune(&pool).await.unwrap(), Some(0));
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn cleanup_requires_current_review_and_preserves_live_references(pool: PgPool) {
+    use wormation_app::history::{
+        CleanUpRevisions, PreviewCleanup, clean_up_revisions, preview_cleanup,
+    };
+    let flow = save_flow(&pool, TENANT, "orders").await;
+    let preview = |tenant| {
+        preview_cleanup(
+            &pool,
+            tenant,
+            PreviewCleanup {
+                flow_id: flow,
+                pins_after: 0,
+            },
+        )
+    };
+    let apply = |tenant, review, confirm| {
+        clean_up_revisions(
+            &pool,
+            tenant,
+            None,
+            CleanUpRevisions {
+                review,
+                confirm,
+                ignore_retention: true,
+            },
+        )
+    };
+    let other: Uuid =
+        sqlx::query_scalar("INSERT INTO tenants(slug,name) VALUES ('other','Other') RETURNING id")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(matches!(preview(other).await, Err(Error::NotFound(_))));
+    sqlx::query("INSERT INTO flow_versions(tenant_id,flow_id,version,name,definition,settings)
+        SELECT tenant_id,id,n,name,definition,settings FROM flows CROSS JOIN generate_series(2,12)n WHERE tenant_id=$1 AND id=$2")
+        .bind(TENANT).bind(flow).execute(&pool).await.unwrap();
+    sqlx::query(
+        "UPDATE flows SET published_version=4,draft_version=12 WHERE tenant_id=$1 AND id=$2",
+    )
+    .bind(TENANT)
+    .bind(flow)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let legacy = preview(TENANT).await.unwrap();
+    assert_eq!(legacy.review.versions, [1, 2, 3, 5, 6, 7, 8, 9, 10, 11]);
+    sqlx::query("UPDATE tenant_settings SET legacy_history=false,history_limits='{\"revisions\":3}' WHERE tenant_id=$1")
+        .bind(TENANT).execute(&pool).await.unwrap();
+    let initial = preview(TENANT).await.unwrap();
+    assert_eq!(initial.review, legacy.review);
+    let parent: Uuid = sqlx::query_scalar(
+        "INSERT INTO runs(tenant_id,flow_id,trigger,definition,status,flow_version)
+        VALUES ($1,$2,'test','{}','waiting',2) RETURNING id",
+    )
+    .bind(TENANT)
+    .bind(flow)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO subflow_calls(tenant_id,parent_run_id,node_id,attempt,ordinal,child_run_id,wait,target_flow_id,flow_version)
+        VALUES ($1,$2,'child',1,0,gen_random_uuid(),true,$3,7)")
+        .bind(TENANT).bind(parent).bind(flow).execute(&pool).await.unwrap();
+    assert!(matches!(
+        apply(TENANT, initial.review, true).await,
+        Err(Error::Conflict(_))
+    ));
+    let page = preview(TENANT).await.unwrap();
+    assert_eq!(page.pinned_versions, [7]);
+    let review = page.review;
+    assert_eq!(review.versions, [1, 2, 3, 5, 6, 8, 9, 10, 11]);
+    assert!(matches!(
+        apply(other, review.clone(), true).await,
+        Err(Error::NotFound(_))
+    ));
+    assert!(matches!(
+        apply(TENANT, review.clone(), false).await,
+        Err(Error::Invalid(_))
+    ));
+    let mut changed = review.clone();
+    changed.versions.pop();
+    assert!(matches!(
+        apply(TENANT, changed, true).await,
+        Err(Error::Conflict(_))
+    ));
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM flows WHERE tenant_id=$1 AND id=$2 FOR SHARE")
+        .bind(TENANT)
+        .bind(flow)
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    assert!(matches!(
+        apply(TENANT, review.clone(), true).await,
+        Err(Error::Conflict(_))
+    ));
+    lock.rollback().await.unwrap();
+    sqlx::query("ALTER TABLE audit_events ADD CONSTRAINT fail_cleanup CHECK (action <> 'revisions.cleanup')")
+        .execute(&pool).await.unwrap();
+    assert!(matches!(
+        apply(TENANT, review.clone(), true).await,
+        Err(Error::Database(_))
+    ));
+    assert_eq!(preview(TENANT).await.unwrap().review, review);
+    sqlx::query("ALTER TABLE audit_events DROP CONSTRAINT fail_cleanup")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (a, b) = tokio::join!(
+        apply(TENANT, review.clone(), true),
+        apply(TENANT, review, true)
+    );
+    assert!(matches!(
+        (a, b),
+        (Ok(9), Err(Error::Conflict(_))) | (Err(Error::Conflict(_)), Ok(9))
+    ));
+    assert!(preview(TENANT).await.unwrap().review.versions.is_empty());
+    assert_eq!(retention::prune_revisions(&pool).await.unwrap(), Some(0));
+    let version: i64 = sqlx::query_scalar("UPDATE runs SET status='failed',finished_at=now() WHERE tenant_id=$1 AND id=$2 RETURNING flow_version")
+        .bind(TENANT).bind(parent).fetch_one(&pool).await.unwrap();
+    assert_eq!(version, 2);
+    let released = preview(TENANT).await.unwrap().review;
+    assert_eq!(released.versions, [7]);
+    assert_eq!(retention::prune_revisions(&pool).await.unwrap(), Some(0));
+    assert_eq!(apply(TENANT, released, true).await.unwrap(), 1);
+    let kept: Vec<i64> = sqlx::query_scalar(
+        "SELECT version FROM flow_versions WHERE tenant_id=$1 AND flow_id=$2 ORDER BY version",
+    )
+    .bind(TENANT)
+    .bind(flow)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, [4, 12]);
+    use wormation_db::queue;
+    let queue::RetryResult::Queued(retry) = queue::retry(&pool, TENANT, parent, false, false)
+        .await
+        .unwrap()
+    else {
+        panic!("retry should use the snapshot of deleted v2");
+    };
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT flow_version FROM runs WHERE tenant_id=$1 AND id=$2")
+            .bind(TENANT)
+            .bind(retry)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        2
+    );
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn cleanup_batches_are_oldest_first_and_never_advance_on_replay(pool: PgPool) {
+    use wormation_app::history::{
+        CleanUpRevisions, PreviewCleanup, clean_up_revisions, preview_cleanup,
+    };
+    let flow = save_flow(&pool, TENANT, "large").await;
+    let preview = || {
+        preview_cleanup(
+            &pool,
+            TENANT,
+            PreviewCleanup {
+                flow_id: flow,
+                pins_after: 0,
+            },
+        )
+    };
+    let apply = |review| {
+        clean_up_revisions(
+            &pool,
+            TENANT,
+            None,
+            CleanUpRevisions {
+                review,
+                confirm: true,
+                ignore_retention: true,
+            },
+        )
+    };
+    sqlx::query("UPDATE tenant_settings SET legacy_history=false WHERE tenant_id=$1")
+        .bind(TENANT)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO flow_versions(tenant_id,flow_id,version,name,definition,settings)
+        SELECT tenant_id,id,n,name,definition,settings FROM flows CROSS JOIN generate_series(2,105)n WHERE tenant_id=$1 AND id=$2")
+        .bind(TENANT).bind(flow).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE flows SET draft_version=105,published_version=4,history_limits='{\"revisions\":null}' WHERE tenant_id=$1 AND id=$2")
+        .bind(TENANT).bind(flow).execute(&pool).await.unwrap();
+    assert_eq!(retention::prune_revisions(&pool).await.unwrap(), Some(0));
+    let first = preview().await.unwrap();
+    assert!(first.more);
+    assert_eq!(
+        first.review.versions,
+        (1..=101).filter(|v| *v != 4).collect::<Vec<_>>()
+    );
+    sqlx::query(
+        "UPDATE flows SET history_revision=history_revision+1 WHERE tenant_id=$1 AND id=$2",
+    )
+    .bind(TENANT)
+    .bind(flow)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let next = first.review;
+    assert_eq!(apply(next.clone()).await.unwrap(), 100);
+    assert!(matches!(apply(next).await, Err(Error::Conflict(_))));
+    let last = preview().await.unwrap();
+    assert!(!last.more);
+    assert_eq!(last.review.versions, [102, 103, 104]);
+    assert_eq!(apply(last.review).await.unwrap(), 3);
+    assert!(preview().await.unwrap().review.versions.is_empty());
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn cleanup_pages_pins_without_hiding_older_candidates(pool: PgPool) {
+    use wormation_app::history::{PreviewCleanup, preview_cleanup};
+    let flow = save_flow(&pool, TENANT, "serial").await;
+    sqlx::query("UPDATE tenant_settings SET legacy_history=false,history_limits='{\"revisions\":1}' WHERE tenant_id=$1")
+        .bind(TENANT).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO flow_versions(tenant_id,flow_id,version,name,definition,settings)
+        SELECT tenant_id,id,n,name,definition,settings FROM flows CROSS JOIN generate_series(2,1004)n WHERE tenant_id=$1 AND id=$2")
+        .bind(TENANT).bind(flow).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE flows SET draft_version=1004 WHERE tenant_id=$1 AND id=$2")
+        .bind(TENANT)
+        .bind(flow)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let parent: Uuid = sqlx::query_scalar(
+        "INSERT INTO runs(tenant_id,flow_id,trigger,definition,status)
+        VALUES ($1,$2,'test','{}','waiting') RETURNING id",
+    )
+    .bind(TENANT)
+    .bind(flow)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    // v3 models an older worker whose child snapshot has already expired.
+    sqlx::query("INSERT INTO subflow_calls(tenant_id,parent_run_id,node_id,attempt,ordinal,child_run_id,wait,target_flow_id,flow_version)
+        SELECT $1,$2,'child',1,n,gen_random_uuid(),true,CASE WHEN n>3 THEN $3::uuid END,n FROM generate_series(3,1003)n")
+        .bind(TENANT).bind(parent).bind(flow).execute(&pool).await.unwrap();
+    let page = |pins_after| {
+        preview_cleanup(
+            &pool,
+            TENANT,
+            PreviewCleanup {
+                flow_id: flow,
+                pins_after,
+            },
+        )
+    };
+    let first = page(0).await.unwrap();
+    assert_eq!(first.review.versions, [1, 2]);
+    assert_eq!(first.pinned_versions.len(), 100);
+    assert_eq!(first.next_pins_after, 102);
+    let second = page(first.next_pins_after).await.unwrap();
+    assert_eq!(first.review, second.review);
+    assert_eq!(second.pinned_versions[0], 103);
+    assert_eq!(retention::prune_revisions(&pool).await.unwrap(), Some(2));
+    assert!(page(0).await.unwrap().review.versions.is_empty());
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn split_limits_and_revision_expiry_do_not_erase_history(pool: PgPool) {
     use wormation_app::history::{Query, Update, read, update};
     let flow = save_flow(&pool, TENANT, "orders").await;
@@ -548,11 +964,10 @@ async fn split_limits_and_revision_expiry_do_not_erase_history(pool: PgPool) {
         )
     };
     for bad in ["0", "-1", "3651", "1.5", "2147483648"] {
-        assert!(
-            change(None, initial.revision.clone(), true, "failureDays", bad)
-                .await
-                .is_err()
-        );
+        assert!(matches!(
+            change(None, initial.revision.clone(), true, "failureDays", bad).await,
+            Err(Error::Invalid(_))
+        ));
     }
     let adopted = change(None, initial.revision.clone(), true, "revisions", "3")
         .await

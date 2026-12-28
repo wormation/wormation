@@ -105,7 +105,7 @@ recommended limits* or edit and confirm. New tenants start with these defaults:
 The first applicable limit wins. Age is measured from completion; counts
 keep the newest by creation time. *Flow settings → History → Edit limits* can
 override each field separately. *Default* restores inheritance. Changes
-apply at cleanup, including to existing snapshots. Increasing a limit never
+apply at scheduled cleanup, including to existing snapshots. Increasing a limit never
 restores deleted data.
 
 Optional budgets apply after age and count: per flow first, then across the
@@ -117,7 +117,32 @@ coverage. Budgets wait until measurement completes and do not block new runs.
 The server prunes eligible history in batches of 1,000. Queued, running, and waiting runs are not pruned.
 Protecting an active run from pruning does not protect it from deletion of the entire flow.
 
-From the *Executions* drawer, use the delete button on a finished run to remove its history and all associated data.
+=== Clean up executions now
+
+As a tenant administrator, select one flow in *Executions* and choose
+*Clean up executions* under *Available snapshots*, or open the same action
+in the flow's *Executions* drawer. Review the flow name, dates, outcomes and
+run IDs. Manual cleanup ignores retention settings and list filters. It
+includes recent completed runs, even before storage measurement finishes.
+
+Choose the delete button, then check the flow and count again. Choose
+*Delete permanently* or *Cancel*. Each batch removes up to 40 completed
+snapshots, oldest first. You permanently lose
+the listed execution details, including node data, logs and retry inputs.
+Statistics, active runs and saved flow revisions remain available.
+Preview again after each batch or if the selection changed. The saved
+retention settings still apply to scheduled cleanup. Private agent previews
+remain separate.
+
+`RunService.PreviewExecutionCleanup` takes one `flow_id` and requires
+`runs:read`. After confirmation, pass the exact `review`, `confirm: true`
+and `ignore_retention: true` to
+`RunService.CleanUpExecutions` with both `runs:read` and `admin`.
+Deploy the updated servers before the UI.
+
+=== Delete runs directly
+
+From the *Executions* drawer, use the delete button on a finished run to remove its history and all associated data, including its contribution to statistics.
 API clients can call `DeleteRun` for one run or `DeleteRuns` with a flow ID and an RFC 3339 `before` timestamp to delete completed runs created before that timestamp.
 
 == Tenant defaults
@@ -140,6 +165,14 @@ The `VersionService.GetRetention` and `UpdateRetention` RPCs and MCP
 `get_retention` and `update_retention` tools accept an optional flow ID.
 Reads return the revision required for updates. Omit the flow ID for tenant
 administration. Flow writes require editor access.
+
+For xref:development:versioning.adoc#_clean_up_revisions_now[on-demand revision cleanup],
+call `VersionService.PreviewRevisionCleanup` with one `flow_id`.
+Pass its exact `review`, `confirm: true` and `ignore_retention: true`
+to `CleanUpRevisions` only after
+checking the proposed deletions. A conflict requires another preview. This
+operation leaves execution snapshots and statistics intact. Deploy the server
+and its database migration before enabling the Admin UI action.
 
 == Measured storage impact
 
