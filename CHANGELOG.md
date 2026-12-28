@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.73.1] - 2026-12-28
+
 ### Fixed
 
 - New quick start installations set `WORMATION_PUBLIC_BASE_URL` to the local
@@ -1659,7 +1661,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.73.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.73.1...main
+[0.73.1]: https://github.com/wormation/wormation/compare/v0.73.0...v0.73.1
 [0.73.0]: https://github.com/wormation/wormation/compare/v0.72.1...v0.73.0
 [0.72.1]: https://github.com/wormation/wormation/compare/v0.72.0...v0.72.1
 [0.72.0]: https://github.com/wormation/wormation/compare/v0.71.0...v0.72.0
