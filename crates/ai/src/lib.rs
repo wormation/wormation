@@ -12,6 +12,7 @@ pub use runtime::{
 };
 pub use schema::Schema;
 
+pub mod inventory;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -89,6 +90,9 @@ pub struct Tool {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
+    // Keep accounting metadata out of node output, checkpoints and assistant replies.
+    #[serde(skip)]
+    pub detail: Option<inventory::Detail>,
     pub model: String,
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -98,6 +102,18 @@ pub struct Usage {
 
 impl Usage {
     pub fn add(&mut self, usage: Self) {
+        // A node resolves one credential and one requested model for the entire batch.
+        if let Some(detail) = usage.detail {
+            if let Some(total) = &mut self.detail {
+                total.requests += detail.requests;
+                total.priced += detail.priced;
+                total.reported += detail.reported;
+                total.reported_micros =
+                    total.reported_micros.saturating_add(detail.reported_micros);
+            } else {
+                self.detail = Some(detail);
+            }
+        }
         self.model = usage.model;
         self.input_tokens = self.input_tokens.saturating_add(usage.input_tokens);
         self.output_tokens = self.output_tokens.saturating_add(usage.output_tokens);

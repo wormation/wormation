@@ -700,8 +700,8 @@ impl Execution<'_> {
                 ai: Some(&host),
             };
             let timeout = || NodeError::Execution("node exceeded its timeout".into());
-            let budget_ok = pinned
-                || !matches!(
+            let budget_error = if !pinned
+                && matches!(
                     node.kind.as_str(),
                     "ai.chat"
                         | "ai.extract"
@@ -709,8 +709,11 @@ impl Execution<'_> {
                         | "ai.embed"
                         | "ai.yesNo"
                         | "ai.decide"
-                )
-                || wormation_db::ai::within_budget(self.pool, self.tenant).await?;
+                ) {
+                wormation_db::ai::budget_error(self.pool, self.tenant).await?
+            } else {
+                None
+            };
             // Select and map only when scheduling a new call. Expressions may
             // depend on the clock, while a recovered node already owns a child.
             let scheduled_call = if !pinned
@@ -756,8 +759,8 @@ impl Execution<'_> {
                     if pinned {
                         return Ok(NodeResult::Output(node.pin_data.clone()));
                     }
-                    if !budget_ok {
-                        return Err(NodeError::Execution("tenant reached its monthly AI token budget".into()));
+                    if let Some(error) = budget_error {
+                        return Err(NodeError::Execution(error.into()));
                     }
                     if let Some((flow, wait)) = scheduled_call {
                         return Ok(NodeResult::CallFlow {

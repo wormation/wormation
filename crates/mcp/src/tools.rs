@@ -1366,8 +1366,84 @@ pub(super) fn registered_tools() -> Vec<rmcp::model::Tool> {
     Mcp::tool_router().list_all()
 }
 
+use wormation_app::ai_reports::{self, Query as AiQuery, View as AiView};
+
+impl Mcp {
+    async fn ai_report(&self, parts: &Parts, view: AiView, query: AiQuery) -> Tool {
+        let tenant_id = tenant(parts, Scope::FlowsWrite)?;
+        tenant(parts, Scope::FlowsRead)?;
+        tenant(parts, Scope::CredentialsRead)?;
+        let offset = query.offset;
+        let mut report = ai_reports::read(&self.pool, tenant_id, view, query)
+            .await
+            .map_err(app_error)?;
+        if view == AiView::Overview {
+            return output(json!(report));
+        }
+        loop {
+            let mut value = json!(report.activity);
+            let next = offset.saturating_add(report.activity.rows.len() as u32);
+            if next < report.activity.count {
+                value["next_offset"] = json!(next);
+            }
+            if report.activity.rows.len() <= 1 || crate::budget::fits(&value) {
+                return output(value);
+            }
+            report
+                .activity
+                .rows
+                .truncate(report.activity.rows.len().div_ceil(2));
+        }
+    }
+}
+
 #[tool_router]
 impl Mcp {
+    #[tool(
+        description = "Summarize configured AI resources, model retirement warnings, monthly budget and the five busiest requested models.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_ai_overview(&self, Extension(parts): Extension<Parts>) -> Tool {
+        self.ai_report(&parts, AiView::Overview, AiQuery::default())
+            .await
+    }
+
+    #[tool(
+        description = "List configured and historical AI models with recorded requests and lifecycle notices. Continue at next_offset.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_used_models(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(query): Parameters<AiQuery>,
+    ) -> Tool {
+        self.ai_report(&parts, AiView::Models, query).await
+    }
+
+    #[tool(
+        description = "Pass provider and model from list_used_models. Lists credentials; use group_by=node with credential_id to inspect flows, nodes and publication state. Continue at next_offset.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_ai_model_references(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(query): Parameters<AiQuery>,
+    ) -> Tool {
+        self.ai_report(&parts, AiView::References, query).await
+    }
+
+    #[tool(
+        description = "Compare AI activity by model, credential, flow, source or UTC day. Cost is in USD micros. Reported and estimated count priced requests by source; remaining priced requests have unknown source. Continue at next_offset.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_ai_usage_details(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(query): Parameters<AiQuery>,
+    ) -> Tool {
+        self.ai_report(&parts, AiView::Usage, query).await
+    }
+
     #[tool(
         description = "Show the caller, tenant, effective scopes and permitted management tools.",
         annotations(read_only_hint = true, open_world_hint = false)

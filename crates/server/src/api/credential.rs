@@ -1,5 +1,6 @@
 mod edits;
 mod managers;
+mod reports;
 use edits::{Edit, configured_secrets};
 use std::{collections::BTreeMap, time::Duration};
 use wormation_credentials::edit;
@@ -260,6 +261,69 @@ fn legacy_edit_type(row: &credentials::Metadata) -> Option<pb::CredentialType> {
 
 #[tonic::async_trait]
 impl CredentialService for CredentialApi {
+    async fn get_ai_overview(
+        &self,
+        req: Request<pb::GetAiOverviewRequest>,
+    ) -> Result<Response<pb::GetAiOverviewResponse>, Status> {
+        let report = wormation_app::ai_reports::read(
+            &self.state.pool,
+            auth::tenant(&req)?,
+            reports::View::Overview,
+            Default::default(),
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(reports::overview(report)))
+    }
+
+    async fn list_used_models(
+        &self,
+        req: Request<pb::ListUsedModelsRequest>,
+    ) -> Result<Response<pb::ListUsedModelsResponse>, Status> {
+        let page = self
+            .report(
+                auth::tenant(&req)?,
+                reports::View::Models,
+                req.into_inner().query,
+            )
+            .await?;
+        Ok(Response::new(pb::ListUsedModelsResponse {
+            page: Some(page),
+        }))
+    }
+
+    async fn list_ai_model_references(
+        &self,
+        req: Request<pb::ListAiModelReferencesRequest>,
+    ) -> Result<Response<pb::ListAiModelReferencesResponse>, Status> {
+        let page = self
+            .report(
+                auth::tenant(&req)?,
+                reports::View::References,
+                req.into_inner().query,
+            )
+            .await?;
+        Ok(Response::new(pb::ListAiModelReferencesResponse {
+            page: Some(page),
+        }))
+    }
+
+    async fn get_ai_usage_details(
+        &self,
+        req: Request<pb::GetAiUsageDetailsRequest>,
+    ) -> Result<Response<pb::GetAiUsageDetailsResponse>, Status> {
+        let page = self
+            .report(
+                auth::tenant(&req)?,
+                reports::View::Usage,
+                req.into_inner().query,
+            )
+            .await?;
+        Ok(Response::new(pb::GetAiUsageDetailsResponse {
+            page: Some(page),
+        }))
+    }
+
     async fn get_ai_usage(
         &self,
         req: Request<pb::GetAiUsageRequest>,
@@ -270,17 +334,9 @@ impl CredentialService for CredentialApi {
             .map_err(app_err)?;
         Ok(Response::new(pb::GetAiUsageResponse {
             budget: usage.budget,
+            usd_limit_micros: usage.usd_limit_micros,
             more: usage.more,
-            months: usage
-                .months
-                .into_iter()
-                .map(|m| pb::AiUsageMonth {
-                    month: m.month,
-                    input_tokens: m.input_tokens,
-                    output_tokens: m.output_tokens,
-                    cost_micros: m.cost_micros,
-                })
-                .collect(),
+            months: usage.months.into_iter().map(reports::month).collect(),
         }))
     }
 
@@ -289,10 +345,13 @@ impl CredentialService for CredentialApi {
         req: Request<pb::SetAiBudgetRequest>,
     ) -> Result<Response<pb::SetAiBudgetResponse>, Status> {
         use pb::set_ai_budget_request::Change;
+        use wormation_app::ai_usage::Limit;
         let tenant = auth::tenant(&req)?;
         let budget = match req.into_inner().change {
-            Some(Change::Budget(n)) => Some(n),
-            Some(Change::Remove(true)) => None,
+            Some(Change::Budget(n)) => Limit::Tokens(Some(n)),
+            Some(Change::Remove(true)) => Limit::Tokens(None),
+            Some(Change::UsdLimitMicros(n)) => Limit::UsdMicros(Some(n)),
+            Some(Change::RemoveUsdLimit(true)) => Limit::UsdMicros(None),
             _ => {
                 return Err(Status::invalid_argument(
                     "Provide a budget or explicitly remove it",

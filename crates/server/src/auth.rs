@@ -346,7 +346,11 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.PluginService/UploadPlugin"
         | "/wormation.v1.PluginService/SetPluginActivation"
         | "/wormation.v1.PluginService/DeletePlugin" => scoped(Scope::Admin),
-        "/wormation.v1.VersionService/ExportAgentDraft" => {
+        "/wormation.v1.CredentialService/GetAiOverview"
+        | "/wormation.v1.CredentialService/ListUsedModels"
+        | "/wormation.v1.CredentialService/ListAiModelReferences"
+        | "/wormation.v1.CredentialService/GetAiUsageDetails"
+        | "/wormation.v1.VersionService/ExportAgentDraft" => {
             scoped(Scope::FlowsRead) && scoped(Scope::FlowsWrite) && scoped(Scope::CredentialsRead)
         }
         "/wormation.v1.CredentialService/GetAiUsage" => scoped(Scope::FlowsWrite),
@@ -723,6 +727,35 @@ mod tests {
         headers.insert("host", HeaderValue::from_static("example.test"));
         headers.insert("origin", HeaderValue::from_static("https://example.test"));
         assert!(!local_setup_request(&headers));
+    }
+
+    #[test]
+    fn ai_reports_require_all_three_scopes() {
+        let mut caller = Principal {
+            user_id: Some(Uuid::new_v4()),
+            tenant_id: Uuid::new_v4(),
+            email: "editor@example.test".into(),
+            display_name: "Editor".into(),
+            api_token: None,
+            role: Role::Editor,
+            super_admin: false,
+        };
+        let scopes = [Scope::FlowsRead, Scope::FlowsWrite, Scope::CredentialsRead];
+        for missing in scopes.into_iter().map(Some).chain([None]) {
+            caller.api_token = Some(ApiToken {
+                id: Uuid::new_v4(),
+                scopes: scopes.into_iter().filter(|s| Some(*s) != missing).collect(),
+            });
+            for name in [
+                "GetAiOverview",
+                "ListUsedModels",
+                "ListAiModelReferences",
+                "GetAiUsageDetails",
+            ] {
+                let path = format!("/wormation.v1.CredentialService/{name}");
+                assert_eq!(permitted(&path, &caller), missing.is_none(), "{name}");
+            }
+        }
     }
 
     #[test]

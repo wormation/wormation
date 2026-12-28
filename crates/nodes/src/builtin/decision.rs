@@ -388,7 +388,8 @@ impl Node for Decide {
             .await
             .map_err(|e| NodeError::Execution(e.to_string()))?;
         let client = Client::from_credential(self.http.clone(), &credential)
-            .map_err(|e| NodeError::Execution(e.to_string()))?;
+            .map_err(|e| NodeError::Execution(e.to_string()))?
+            .track(id, &credential.kind);
         if !self.network.allows(client.base_url()) {
             return Err(NodeError::Execution(
                 wormation_ai::Error::Blocked.to_string(),

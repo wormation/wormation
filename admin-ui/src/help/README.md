@@ -14,9 +14,11 @@ root with Docker and Playwright Chromium available:
 GUIDE_SCREENSHOTS=1 just test-e2e user-guide.spec.ts --grep 'illustrated guide tasks'
 GUIDE_SCREENSHOTS=1 just test-e2e dashboard-data.spec.ts
 GUIDE_SCREENSHOTS=1 just test-e2e flow-packages.spec.ts
+GUIDE_SCREENSHOT=ai-reports just test-e2e agent-skills.spec.ts
 ```
 
 Set `GUIDE_SCREENSHOT` to a single image filename to refresh just that crop.
+The `ai-reports` option captures Overview, Used Models and Usage together.
 
 The test opens the expression format reference and seeds a sample order flow,
 a failed HTTP Request to the local fixture, a Library draft, and a Requests

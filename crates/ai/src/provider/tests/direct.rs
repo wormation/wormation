@@ -152,6 +152,7 @@ async fn contract(model: &'static str, official: &str) {
     assert_eq!(
         reply.usage,
         Usage {
+            detail: None,
             model: model.into(),
             input_tokens: 12,
             output_tokens: 4,

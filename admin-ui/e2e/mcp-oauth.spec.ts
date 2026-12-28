@@ -167,7 +167,10 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   await page.setViewportSize({ width: 1280, height: 900 })
   await choose('Admin')
   const all = await selected()
-  expect(all).toHaveLength(143)
+  expect(all).toHaveLength(151)
+  expect(all).toEqual(expect.arrayContaining([
+    'get_ai_overview', 'list_used_models', 'list_ai_model_references', 'get_ai_usage_details',
+  ]))
   expect(all).toEqual(expect.arrayContaining(['try_mcp_tool', 'check_mcp_bindings', 'decide_agent_tool',
     'discard_package_draft', 'list_package_deployments', 'review_package_update', 'update_package',
     'begin_grpc_reflection', 'get_grpc_reflection', 'list_native_references', 'purge_archived_flows', 'review_plugin_credentials',

@@ -87,5 +87,7 @@ With a gateway credential, this context goes to the gateway and the selected ups
 under their data-handling settings.
 
 The server streams request progress and the completed response. Jobs are tenant- and
-user-scoped, with a record of usage and cost where the provider supplies token counts.
+user-scoped. The assistant shares the tenant's monthly token and USD limits.
+See xref:model-usage.adoc[Model inventory and usage] for recorded usage,
+provider-reported costs and estimates.
 The prompt is removed once the job completes. Results expire after a day.

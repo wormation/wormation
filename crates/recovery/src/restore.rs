@@ -269,6 +269,18 @@ pub async fn apply(
     )
     .execute(&mut **tx)
     .await?;
+    // jsonb_populate_record supplies NULL for columns absent in old archives.
+    // Preserve historical costs without assigning a source retroactively.
+    sqlx::query(
+        r#"UPDATE pg_temp.recovery_rows SET body =
+            '{"reported":0,"estimated":0,"reported_micros":0,"estimated_micros":0}'::jsonb ||
+            CASE WHEN category='ai_usage_monthly' THEN
+              '{"tracked_requests":0,"detail_requests":0,"detail_gap":true}'::jsonb
+            ELSE '{}'::jsonb END || body
+          WHERE category IN ('ai_usage_monthly','ai_usage_daily') AND NOT (body ? 'reported')"#,
+    )
+    .execute(&mut **tx)
+    .await?;
     // Historical calls can point at deployment 1 of a since-updated release.
     // Replaying them must pass the same worker capability fence as dispatch.
     sqlx::query("SET LOCAL wormation.package_deployments = '1'")

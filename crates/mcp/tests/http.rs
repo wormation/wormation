@@ -242,6 +242,30 @@ async fn credential_inventory_tools_keep_usage_scoped(pool: PgPool) {
             json!([{"id":credential,"name":"Orders","type":"httpBearer"}])
         );
 
+        for (name, args) in [
+            ("get_ai_overview", json!({})),
+            ("list_used_models", json!({})),
+            (
+                "list_ai_model_references",
+                json!({"model":"fixture","provider":"OpenAI"}),
+            ),
+            ("get_ai_usage_details", json!({"group_by":"day"})),
+        ] {
+            let report = client.call_tool(tool(name, args)).await;
+            if include_usage {
+                let data = report.unwrap().structured_content.unwrap();
+                assert_eq!(
+                    if name == "get_ai_overview" {
+                        &data["models"]
+                    } else {
+                        &data["count"]
+                    },
+                    0
+                );
+            } else {
+                assert!(report.tool_error().contains("flows:write"));
+            }
+        }
         let flows = client
             .call_tool(tool(
                 "list_credential_flows",
@@ -491,6 +515,7 @@ async fn oauth_management(pool: PgPool) {
     let mut clients = vec![];
     let tools: Vec<String> = [
         "get_management_context",
+        "get_ai_usage_details",
         "manage_package_draft",
         "create_flow",
         "patch_flow",
@@ -503,6 +528,7 @@ async fn oauth_management(pool: PgPool) {
         "flows:read".into(),
         "flows:write".into(),
         "runs:read".into(),
+        "credentials:read".into(),
     ];
     for name in ["first", "second"] {
         let client = mcp_oauth::register(&pool, name, &[redirect.into()])
@@ -584,6 +610,30 @@ async fn oauth_management(pool: PgPool) {
     let replica = connect(urls[1].clone(), secret.clone()).await.unwrap();
     let second = &clients[1].2;
     let advertised = first.list_tools(None).await.unwrap();
+    sqlx::query(
+        "SELECT record_ai_totals($1,NULL,'assistant',$2,'Opper',model,1,1,10,2,100,1,100)
+        FROM (VALUES ('a'),('b')) AS models(model)",
+    )
+    .bind(tenant)
+    .bind(Uuid::new_v4())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let usage = |offset: u32| tool("get_ai_usage_details", json!({"limit":1,"offset":offset}));
+    for (offset, model) in [(0, "a"), (1, "b")] {
+        let report = first
+            .call_tool(usage(offset))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(report["totals"]["requests"], 2);
+        assert_eq!(report["totals"]["reported_micros"], "200");
+        assert_eq!(report["rows"][0]["totals"]["reported_micros"], "100");
+        assert_eq!(report["totals"]["estimated"], 0);
+        assert_eq!(report["rows"][0]["model"], model);
+        assert_eq!(report["next_offset"].as_u64(), (offset == 0).then_some(1));
+    }
     assert!(
         advertised
             .tools
@@ -592,6 +642,9 @@ async fn oauth_management(pool: PgPool) {
     );
     for name in [
         "discard_package_draft",
+        "get_ai_overview",
+        "list_used_models",
+        "list_ai_model_references",
         "get_execution_statistics",
         "preview_internal_table_import",
         "import_internal_table_rows",
@@ -765,6 +818,16 @@ async fn oauth_management(pool: PgPool) {
     let listed = replica.list_all_tools().await.unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].name, "get_flow");
+    assert!(replica.call_tool(usage(0)).await.failed());
+    assert_eq!(
+        second
+            .call_tool(usage(0))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap()["count"],
+        2
+    );
     assert!(replica.call_tool(patch()).await.failed());
     second.call_tool(patch()).await.unwrap();
     sqlx::query("UPDATE memberships SET role='viewer' WHERE tenant_id=$1 AND user_id=$2")

@@ -62,10 +62,103 @@ impl CredentialResolver for TestAiCredential {
             .unwrap();
         Ok(wormation_credentials::Resolved {
             kind: "openAiApi".into(),
-            public: [("baseUrl".into(), self.0.clone())].into(),
+            public: [
+                ("baseUrl".into(), self.0.clone()),
+                ("inputPricePerMillion".into(), "1".into()),
+                ("outputPricePerMillion".into(), "2".into()),
+            ]
+            .into(),
             secrets,
         })
     }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn three_items_and_a_repair_record_four_requests_under_the_requested_model(pool: PgPool) {
+    use axum::{Json, Router, routing::post};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let responses = Arc::new(AtomicUsize::new(0));
+    let api = Router::new().route(
+        "/v1/chat/completions",
+        post({
+            let responses = responses.clone();
+            move |Json(body): Json<Value>| {
+                let first = responses.fetch_add(1, Ordering::Relaxed) == 0;
+                async move {
+                    assert_eq!(body["model"], "local-alias");
+                    let content = if first { "invalid" } else { r#"{"number":8}"# };
+                    Json(
+                        json!({"model":"internal-id","choices":[{"message":{"content":content}}],
+                    "usage":{"prompt_tokens":4,"completion_tokens":2}}),
+                    )
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let resolver = TestAiCredential(format!("http://{}/v1", listener.local_addr().unwrap()));
+    let server = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
+    let definition = FlowDefinition {
+        nodes: vec![
+            node("start", "trigger.start", Value::Null),
+            node(
+                "extract",
+                "ai.extract",
+                json!({
+                    "model":"local-alias","credential":Uuid::new_v4(),"prompt":"Extract the number",
+                    "outputSchema":{"type":"object","properties":{"number":{"type":"integer"}},"required":["number"]}
+                }),
+            ),
+        ],
+        edges: vec![Edge::new("start", "extract")],
+    };
+    use wormation_app::ai_usage::{self, Limit};
+    ai_usage::set(&pool, DEFAULT_TENANT_ID, Limit::UsdMicros(Some(1)))
+        .await
+        .unwrap();
+    let run = start(&pool, definition.clone(), json!([{}, {}, {}])).await;
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    assert_eq!(
+        super::run(&pool, &registry, LIMITS, run, &resolver)
+            .await
+            .unwrap(),
+        Outcome::Succeeded
+    );
+    server.abort();
+    assert_eq!(responses.load(Ordering::Relaxed), 4);
+    let report = wormation_app::ai_reports::read(
+        &pool,
+        DEFAULT_TENANT_ID,
+        wormation_app::ai_reports::View::Overview,
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.activity.rows[0].model, "local-alias");
+    assert_eq!(report.activity.totals.requests, 4);
+    assert_eq!(report.activity.totals.input_tokens, 16);
+    assert_eq!(report.activity.totals.estimated_micros, 32);
+    assert_eq!(report.activity.totals.reported, 0);
+    assert_eq!(report.month.unwrap().output_tokens, "8");
+    // The batch already admitted above can finish. No subsequent model call
+    // should even resolve its credential once the monthly limit is reached.
+    let blocked = start(&pool, definition, json!([{}])).await;
+    let outcome = super::run(&pool, &registry, LIMITS, blocked, &UnexpectedCredential)
+        .await
+        .unwrap();
+    assert!(matches!(outcome,Outcome::Failed(error) if error.contains("spending limit (USD)")));
+    assert_eq!(
+        ai_usage::get(&pool, DEFAULT_TENANT_ID, 0)
+            .await
+            .unwrap()
+            .months[0]
+            .cost_micros,
+        "32"
+    );
 }
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
@@ -166,6 +259,14 @@ async fn agent_recovers_after_a_subflow_tool_and_persists_usage_once(pool: PgPoo
         Outcome::Succeeded
     );
     assert_eq!(requests.load(Ordering::Relaxed), 2);
+    let recorded: (i64, i64) = sqlx::query_as(
+        "SELECT requests,input_tokens::bigint FROM ai_usage_daily WHERE tenant_id=$1 AND model='mock'",
+    )
+    .bind(DEFAULT_TENANT_ID)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(recorded, (2, 8));
     let (_, children) =
         wormation_db::runs::children(&pool, DEFAULT_TENANT_ID, parent, "agent", 10, 0)
             .await

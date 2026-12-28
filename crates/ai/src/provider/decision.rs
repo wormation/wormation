@@ -161,7 +161,7 @@ impl Client {
                 Api::OpenRouter => "models?output_modalities=decisions".into(),
                 _ => "models".into(),
             };
-            let page = self.send(Method::GET, &path, None).await?;
+            let (page, _) = self.send(Method::GET, &path, None).await?;
             let rows = page[if opper { "models" } else { "data" }]
                 .as_array()
                 .ok_or(Error::Response("model list is missing"))?;
@@ -225,7 +225,7 @@ impl DecisionModel for Client {
             serde_json::to_vec(&json!({"model":model,"input":input,"questions":questions}))
         }
         .map_err(|_| Error::RequestSize)?;
-        let response = self
+        let (response, reported) = self
             .send_bytes(Method::POST, path, Some(bytes))
             .await
             .map_err(|e| match e {
@@ -237,12 +237,11 @@ impl DecisionModel for Client {
             })?;
         let raw = &response["usage"];
         let input_tokens = raw["input_tokens"].as_u64().unwrap_or_default();
-        let cost = raw["cost"]
-            .as_f64()
-            .filter(|v| *v >= 0.0 && api == Api::OpenRouter)
-            .map(|usd| usd * 1_000_000.)
-            .or_else(|| self.decision_rate.map(|r| r * input_tokens as f64));
-        let usage = Usage {
+        let estimate = self
+            .input_rate
+            .zip(raw["input_tokens"].as_u64())
+            .map(|(rate, tokens)| rate * tokens as f64);
+        let mut usage = Usage {
             model: response["model"]
                 .as_str()
                 .filter(|m| {
@@ -252,8 +251,9 @@ impl DecisionModel for Client {
                 .into(),
             input_tokens,
             output_tokens: raw["output_tokens"].as_u64().unwrap_or_default(),
-            cost_micros: cost.map(|v| v.round() as u64),
+            ..Usage::default()
         };
+        self.price(&mut usage, model, reported, estimate);
         tracing::Span::current()
             .record("gen_ai.response.model", &usage.model)
             .record("gen_ai.usage.input_tokens", usage.input_tokens)

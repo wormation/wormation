@@ -74,7 +74,7 @@ A declined question has `type: refusal` and a null answer. A routed refusal goes
 to `uncertain` when enabled and otherwise raises an item error. Other answers remain
 available for unrouted refusals. An invalid or truncated reply fails the item.
 A retry repeats the entire node. Up to four calls run concurrently. The tenant
-budget is checked before execution. OpenRouter's reported cost takes precedence;
+budget is checked before execution. A price reported by Opper or OpenRouter takes precedence;
 otherwise the credential's input price applies to every model using that credential.
 
 WARNING: Probabilities do not guarantee correctness. Input text can influence the
@@ -520,11 +520,15 @@ limit it reaches first.
 
 == Review AI usage
 
+See xref:model-usage.adoc[] to trace a model to its credentials, compare
+daily requests and check for upcoming retirements.
+
 Editors can open *AI → Usage* for monthly input and output tokens and
-estimated USD costs, including Preview and the flow assistant. Months start
-at midnight UTC. Costs include only calls with configured prices.
+known USD costs, including Preview and the flow assistant. Months start
+at midnight UTC. See xref:model-usage.adoc[Model inventory and usage] for
+provider-reported amounts, estimates and coverage.
 
 Administrators can select *Save budget* to set a monthly token limit or
-*Remove budget* to clear it. Zero blocks new model requests. Once recorded
-usage reaches the limit, requests already running can still finish and take
-the total above the limit.
+*Remove budget* to clear it. Use *Save limit* and *Remove limit* for the
+independent USD limit. Zero blocks new model work. Unpriced requests do not
+add to recorded spend. Running requests and batches can exceed either limit.

@@ -78,10 +78,14 @@ impl Runtime for Host<'_> {
         Ok(())
     }
 
-    async fn within_budget(&self) -> Result<bool, String> {
-        ai::within_budget(self.pool, self.scope.tenant)
+    async fn check_budget(&self) -> Result<(), String> {
+        match ai::budget_error(self.pool, self.scope.tenant)
             .await
-            .map_err(database)
+            .map_err(database)?
+        {
+            Some(error) => Err(error.into()),
+            None => Ok(()),
+        }
     }
 
     async fn memory(&self, session: &str) -> Result<Vec<Message>, String> {

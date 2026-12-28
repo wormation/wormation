@@ -187,7 +187,9 @@ impl Node for Ai {
             .resolve(id)
             .await
             .map_err(|error| NodeError::Execution(error.to_string()))?;
-        let client = Client::from_credential(self.http.clone(), &credential).map_err(provider)?;
+        let client = Client::from_credential(self.http.clone(), &credential)
+            .map_err(provider)?
+            .track(id, &credential.kind);
         if !self.network.allows(client.base_url()) {
             return Err(provider(wormation_ai::Error::Blocked));
         }
@@ -195,11 +197,14 @@ impl Node for Ai {
             cfg.model.trim()
         } else if let Some(model) = client.default_model() {
             model
-        } else if credential.kind == "anthropicApi" {
+        } else if let Some(model) = wormation_ai::inventory::fallback(
+            &credential.kind,
             match self.kind {
-                Kind::Extract | Kind::Classify => "claude-haiku-5-5",
-                _ => "claude-sonnet-5-5",
-            }
+                Kind::Extract | Kind::Classify => "ai.extract",
+                _ => "ai.chat",
+            },
+        ) {
+            model
         } else {
             return Err(NodeError::Config(
                 "enter a model or set the credential's default model".into(),

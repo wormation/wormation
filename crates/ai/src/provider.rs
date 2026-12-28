@@ -17,6 +17,7 @@ use crate::{
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 const MAX_MODELS: usize = 200;
 pub(crate) mod decision;
+mod pricing;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Provider {
@@ -29,13 +30,14 @@ enum Provider {
 }
 
 pub struct Client {
+    tracking: Option<(uuid::Uuid, &'static str)>,
     http: reqwest::Client,
     provider: Provider,
     base: Url,
     key: Option<Zeroizing<String>>,
     default_model: Option<String>,
-    rates: Option<(f64, f64)>,
-    decision_rate: Option<f64>,
+    input_rate: Option<f64>,
+    output_rate: Option<f64>,
     decision_api: Option<decision::Api>,
 }
 
@@ -82,20 +84,25 @@ impl Client {
             provider
         };
         Ok(Self {
+            tracking: None,
             decision_api: decision::Api::for_endpoint(&credential.kind, &base),
             http,
             provider,
             base,
             key,
-            decision_rate: rate(credential, "inputPricePerMillion"),
+            input_rate: rate(credential, "inputPricePerMillion"),
+            output_rate: rate(credential, "outputPricePerMillion"),
             default_model: credential
                 .public
                 .get("model")
                 .filter(|name| !name.is_empty())
                 .cloned(),
-            rates: rate(credential, "inputPricePerMillion")
-                .zip(rate(credential, "outputPricePerMillion")),
         })
+    }
+
+    pub fn track(mut self, id: uuid::Uuid, kind: &str) -> Self {
+        self.tracking = Some((id, crate::inventory::provider(kind, self.base.as_str())));
+        self
     }
 
     pub fn base_url(&self) -> &Url {
@@ -104,12 +111,6 @@ impl Client {
 
     pub fn default_model(&self) -> Option<&str> {
         self.default_model.as_deref()
-    }
-
-    fn estimate_cost(&self, usage: &mut Usage) {
-        usage.cost_micros = self.rates.map(|(input, output)| {
-            (input * usage.input_tokens as f64 + output * usage.output_tokens as f64).round() as u64
-        });
     }
 
     pub async fn models(&self, purpose: Option<ModelPurpose>) -> Result<Vec<String>, Error> {
@@ -123,7 +124,7 @@ impl Client {
             (Provider::OpenRouter, Some(ModelPurpose::Embedding)) => "embeddings/models",
             _ => "models",
         };
-        let response = self.send(Method::GET, path, None).await?;
+        let (response, _) = self.send(Method::GET, path, None).await?;
         let choices = response["data"]
             .as_array()
             .ok_or(Error::Response("model list is missing"))?;
@@ -181,7 +182,12 @@ impl Client {
         Ok(request)
     }
 
-    async fn send(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value, Error> {
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<(Value, Option<u64>), Error> {
         let body = body.map(|body| serde_json::to_vec(&body).expect("JSON value serializes"));
         self.send_bytes(method, path, body).await
     }
@@ -191,7 +197,7 @@ impl Client {
         method: Method,
         path: &str,
         body: Option<Vec<u8>>,
-    ) -> Result<Value, Error> {
+    ) -> Result<(Value, Option<u64>), Error> {
         if body
             .as_ref()
             .is_some_and(|body| body.len() > MAX_REQUEST_BYTES)
@@ -233,6 +239,11 @@ impl Client {
         if !response.status().is_success() {
             return Err(Error::Http(response.status().as_u16()));
         }
+        let reported = if self.provider == Provider::Opper {
+            pricing::opper_cost(response.headers())
+        } else {
+            None
+        };
         let mut buffer = Vec::new();
         while let Some(bytes) = response.chunk().await.map_err(|_| Error::Transport)? {
             if buffer.len() + bytes.len() > MAX_RESPONSE_BYTES {
@@ -243,6 +254,7 @@ impl Client {
         if matches!(path, "decisions" | "systemone") {
             decision::check_keys(&buffer)?;
         }
+        let body_cost = pricing::take_json_cost(self.provider, path, &mut buffer);
         let value: Value =
             serde_json::from_slice(&buffer).map_err(|_| Error::Response("invalid JSON"))?;
         if let Some(key) = &self.key {
@@ -256,7 +268,7 @@ impl Client {
         {
             return Err(error);
         }
-        Ok(value)
+        Ok((value, reported.or(body_cost)))
     }
 }
 
@@ -409,7 +421,7 @@ impl ChatModel for Client {
         } else {
             "chat/completions"
         };
-        let response = self.send(Method::POST, path, Some(body)).await.map_err(|error| {
+        let (response, reported) = self.send(Method::POST, path, Some(body)).await.map_err(|error| {
             let Error::Http(status @ (400 | 422)) = error else {
                 return error;
             };
@@ -421,8 +433,7 @@ impl ChatModel for Client {
             };
             Error::Rejected(status, hint)
         })?;
-        let mut completion = parse_completion(response, request.model, self.provider)?;
-        self.estimate_cost(&mut completion.usage);
+        let completion = parse_completion(response, request.model, self, reported)?;
         tracing::Span::current()
             .record("gen_ai.usage.input_tokens", completion.usage.input_tokens)
             .record("gen_ai.usage.output_tokens", completion.usage.output_tokens);
@@ -482,7 +493,13 @@ fn compatible_message(message: &Message, provider: Provider) -> Value {
     }
 }
 
-fn parse_completion(response: Value, model: &str, provider: Provider) -> Result<Completion, Error> {
+fn parse_completion(
+    response: Value,
+    model: &str,
+    client: &Client,
+    reported: Option<u64>,
+) -> Result<Completion, Error> {
+    let provider = client.provider;
     let mut text = String::new();
     let mut calls = Vec::new();
     let usage = &response["usage"];
@@ -536,16 +553,21 @@ fn parse_completion(response: Value, model: &str, provider: Provider) -> Result<
     if text.is_empty() && calls.is_empty() {
         return Err(Error::Response("no text or tool calls"));
     }
-    Ok(Completion {
-        text,
-        calls,
-        usage: Usage {
-            model: model.to_owned(),
-            input_tokens: usage[input].as_u64().unwrap_or_default(),
-            output_tokens: usage[output].as_u64().unwrap_or_default(),
-            cost_micros: None,
-        },
-    })
+    let input = usage[input].as_u64();
+    let output = usage[output].as_u64();
+    let estimate = client
+        .input_rate
+        .zip(client.output_rate)
+        .zip(input.zip(output))
+        .map(|((i, o), (a, b))| i * a as f64 + o * b as f64);
+    let mut usage = Usage {
+        model: model.to_owned(),
+        input_tokens: input.unwrap_or_default(),
+        output_tokens: output.unwrap_or_default(),
+        ..Usage::default()
+    };
+    client.price(&mut usage, model, reported, estimate);
+    Ok(Completion { text, calls, usage })
 }
 
 fn tool_string(value: &Value) -> Result<String, Error> {
@@ -572,7 +594,7 @@ struct EmbeddingResponse {
 #[derive(Default, Deserialize)]
 struct EmbeddingUsage {
     #[serde(default)]
-    prompt_tokens: u64,
+    prompt_tokens: Option<u64>,
 }
 
 #[async_trait::async_trait]
@@ -588,7 +610,7 @@ impl EmbeddingModel for Client {
         if matches!(self.provider, Provider::Opper | Provider::OpenRouter) {
             body["encoding_format"] = json!("float");
         }
-        let response = self.send(Method::POST, "embeddings", Some(body)).await?;
+        let (response, reported) = self.send(Method::POST, "embeddings", Some(body)).await?;
         let mut response: EmbeddingResponse = serde_json::from_value(response)
             .map_err(|_| Error::Response("embeddings are missing or invalid"))?;
         response.data.sort_unstable_by_key(|row| row.index);
@@ -605,10 +627,14 @@ impl EmbeddingModel for Client {
         }
         let mut usage = Usage {
             model: model.to_owned(),
-            input_tokens: response.usage.prompt_tokens,
+            input_tokens: response.usage.prompt_tokens.unwrap_or_default(),
             ..Usage::default()
         };
-        self.estimate_cost(&mut usage);
+        let estimate = self
+            .input_rate
+            .zip(response.usage.prompt_tokens)
+            .map(|(rate, tokens)| rate * tokens as f64);
+        self.price(&mut usage, model, reported, estimate);
         tracing::Span::current().record("gen_ai.usage.input_tokens", usage.input_tokens);
         Ok(Embedding {
             vectors: response.data.into_iter().map(|row| row.embedding).collect(),

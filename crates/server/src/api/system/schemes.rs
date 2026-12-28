@@ -142,7 +142,7 @@ pub async fn generate(
                     // Only relay known worker messages, never arbitrary provider errors.
                     let message = status.error.as_deref().filter(|message| matches!(
                         *message,
-                        "tenant reached its monthly AI token budget" | "assistant model request timed out"
+                        "tenant reached its monthly AI token budget" | "tenant reached its monthly AI spending limit (USD)" | "assistant model request timed out"
                     )).unwrap_or("palette generation failed; check the assistant configuration or try another prompt");
                     return Err(Status::failed_precondition(message));
                 }

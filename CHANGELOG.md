@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- AI now opens an overview of model warnings, resources and monthly activity.
+  Used Models links credentials to draft and published flows. Usage compares
+  daily requests, tokens and costs by model, credential, flow and
+  source. The same reports are available over management MCP.
+- AI Usage separates Opper charges and OpenRouter decision costs from
+  credential estimates. Administrators can set a monthly USD limit alongside
+  the token budget. Upgrade all workers before enabling the spending limit.
+
 ### Fixed
 
 - AI Agent and Try tool now accept MCP responses up to 1 MiB and summarize

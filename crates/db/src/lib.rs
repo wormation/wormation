@@ -4,6 +4,7 @@
 
 pub mod agent_skills;
 pub mod ai;
+pub mod ai_reports;
 pub mod api_tokens;
 pub mod appearance;
 pub mod approvals;

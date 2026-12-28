@@ -112,7 +112,7 @@ pub trait Runtime: Send + Sync {
     }
     async fn steps(&self, item: usize) -> Result<Vec<Step>, String>;
     async fn append_step(&self, item: usize, ordinal: usize, step: &Step) -> Result<(), String>;
-    async fn within_budget(&self) -> Result<bool, String>;
+    async fn check_budget(&self) -> Result<(), String>;
     async fn memory(&self, session: &str) -> Result<Vec<Message>, String>;
     async fn remember(
         &self,

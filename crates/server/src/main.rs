@@ -1021,6 +1021,9 @@ async fn prune_execution_history(pool: PgPool) {
                 }
             }
         }
+        if let Err(err) = wormation_db::ai::prune_daily(&pool).await {
+            tracing::warn!(%err, "pruning AI usage failed");
+        }
         match retention::prune_revisions(&pool).await {
             Ok(Some(count)) if count > 0 => tracing::info!(count, "expired flow revisions"),
             Err(err) => tracing::warn!(%err,"pruning flow revisions failed"),

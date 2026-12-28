@@ -95,7 +95,7 @@ async fn fixture(
             reply["answers"][2] = json!({"name":"severity","type":"score","score":0.5});
         }
     }
-    Json(reply).into_response()
+    ([("x-opper-cost", "0.000057")], Json(reply)).into_response()
 }
 
 #[tokio::test]
@@ -164,7 +164,11 @@ async fn decisions_wire_order_models_limits_and_errors() {
         assert_eq!(count.load(Ordering::SeqCst), start + 1);
         assert_eq!(
             d.usage.cost_micros,
-            Some(if kind == OPENROUTER_API { 100 } else { 363 })
+            Some(match kind {
+                OPENROUTER_API => 100,
+                OPPER_API => 57,
+                _ => 363,
+            })
         );
         assert_ne!(d.usage.model, "normal");
         let a = d.answers.unwrap();

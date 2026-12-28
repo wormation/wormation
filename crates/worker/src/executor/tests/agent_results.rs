@@ -489,6 +489,17 @@ async fn structured_agent_results_validate_and_repair_without_reissuing_tools(po
             fixture.calls.lock().unwrap()[mode],
             calls + usize::from(mode == "skill")
         );
+        // The interrupted response has no durable step. A repair does, even
+        // if its result still fails schema validation.
+        let recorded: i64 = sqlx::query_scalar(
+            "SELECT sum(requests)::bigint FROM ai_usage_daily WHERE tenant_id=$1 AND model=$2",
+        )
+        .bind(DEFAULT_TENANT_ID)
+        .bind(mode)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(recorded, calls as i64, "{mode}");
         assert_eq!(fixture.tools.load(Ordering::SeqCst), count_before + 1);
         queue::finish(&pool, claim, RunStatus::Succeeded, None)
             .await

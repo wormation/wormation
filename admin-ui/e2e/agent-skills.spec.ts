@@ -1,4 +1,4 @@
-import { createClient } from '@connectrpc/connect'
+import { Code, createClient } from '@connectrpc/connect'
 import { resolve } from 'node:path'
 import { createTestTransport } from './transport'
 import { expect, test, type Page } from '@playwright/test'
@@ -128,7 +128,10 @@ test('discover an MCP tool, pin a skill and execute the agent', async ({ page, b
     {
       name: 'Skill fixture model',
       type: 'openAiApi',
-      fields: { apiKey: 'fixture-only', baseUrl: 'http://127.0.0.1:18382/v1', model: 'fixture' },
+      fields: {
+        apiKey: 'fixture-only', baseUrl: 'http://127.0.0.1:18382/v1', model: 'fixture',
+        inputPricePerMillion: '1', outputPricePerMillion: '2',
+      },
     },
     caller,
   )
@@ -287,6 +290,13 @@ test('discover an MCP tool, pin a skill and execute the agent', async ({ page, b
   await preview.getByRole('button', { name: 'Run', exact: true }).click()
   await expect(preview.getByRole('status')).toHaveText('succeeded')
   expect(await count()).toBe(initial + 1)
+  const previewReport = await credentials.getAiUsageDetails(
+    { query: { credentialId: credential.id, source: 'preview', groupBy: 'flow' } }, caller,
+  )
+  expect(previewReport.page?.rows).toHaveLength(1)
+  expect(previewReport.page?.rows[0]).toMatchObject({ flowId: '', source: 'preview' })
+  expect(previewReport.page?.totals?.requests).toBe(3n)
+  expect(previewReport.page?.totals?.estimatedMicros).toBe('48')
   const { checkId } = await credentials.discoverMcpTools({ credentialId: server.id }, caller)
   const policy = { credentialId: server.id, checkId, tools: ['lookup'] }
   await credentials.setMcpPolicy({ ...policy, automatic: true }, caller)
@@ -374,6 +384,23 @@ test('discover an MCP tool, pin a skill and execute the agent', async ({ page, b
     return body.result.structuredContent
   }
   try {
+    const usage = await credentials.getAiUsageDetails(
+      { query: { credentialId: credential.id, groupBy: 'source' } }, caller,
+    )
+    const viaMcp = await mcp('get_ai_usage_details', { credential_id: credential.id, group_by: 'source' })
+    expect(viaMcp).toMatchObject({
+      count: usage.page?.count,
+      totals: {
+        requests: Number(usage.page?.totals?.requests),
+        input_tokens: Number(usage.page?.totals?.inputTokens),
+        output_tokens: Number(usage.page?.totals?.outputTokens),
+        estimated_micros: usage.page?.totals?.estimatedMicros,
+        reported_micros: usage.page?.totals?.reportedMicros,
+        estimated: Number(usage.page?.totals?.estimated),
+      },
+      rows: usage.page?.rows.map(row => ({ source: row.source, totals: { requests: Number(row.totals?.requests) } })),
+    })
+    expect(JSON.stringify(viaMcp)).not.toMatch(/fixture-only|127\.0\.0\.1|Check order 8/)
     const config: unknown = JSON.parse(original)
     if (!record(config)) throw new Error('Missing config')
     const published = await mcp('agent_library', { operation: 'history', name: 'order-support' })
@@ -446,6 +473,15 @@ test('a viewer can inspect an agent but cannot change tools or start previews', 
   const email = 'agent-viewer@example.test'
   const invite = await team.invite({ email, role: 'viewer' }, caller)
   await team.redeemInvitation({ token: invite.token, displayName: 'Agent viewer', password })
+  const viewer = await createClient(AuthService, transport).login({ email, password })
+  const budgets = createClient(CredentialService, transport)
+  const before = await budgets.getAiUsage({}, caller)
+  await expect(budgets.setAiBudget(
+    { change: { case: 'usdLimitMicros', value: 0n } },
+    { headers: { Authorization: `Bearer ${viewer.token}` } },
+  )).rejects.toMatchObject({ code: Code.PermissionDenied })
+  const after = await budgets.getAiUsage({}, caller)
+  expect([after.budget, after.usdLimitMicros]).toEqual([before.budget, before.usdLimitMicros])
   const { credential } = await createClient(CredentialService, transport).createCredential({
     name: 'Viewer fixture model', type: 'openAiApi',
     fields: { apiKey: 'fixture-only', baseUrl: 'http://127.0.0.1:18382/v1', model: 'fixture' },
@@ -470,10 +506,90 @@ test('a viewer can inspect an agent but cannot change tools or start previews', 
   await page.locator('.rm-node').filter({ hasText: 'View agent' }).locator('.node-tile').dblclick()
   await expect(page.getByRole('button', { name: 'Expand node details' })).toBeVisible()
   await expect(page.getByRole('button', { name: /^(Preview|Add tool|Add skill|Try draft)$/ })).toHaveCount(0)
-  for (const route of ['skills', 'mcp-servers', 'usage']) {
+  for (const route of ['', 'skills', 'mcp-servers', 'used-models', 'usage']) {
     await page.goto(`/ai/${route}`)
     await expect(page).toHaveURL(/\/flows$/)
   }
+})
+
+function captureReport(filename: string) {
+  return (
+    process.env.GUIDE_SCREENSHOTS ||
+    process.env.GUIDE_SCREENSHOT === 'ai-reports' ||
+    process.env.GUIDE_SCREENSHOT === filename
+  )
+}
+
+test('trace an outdated AI model to an inherited draft node and back', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('Expected the browser smoke stack')
+  const transport = createTestTransport(baseURL)
+  const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
+  const login = await createClient(AuthService, transport).login(account)
+  const caller = { headers: { Authorization: `Bearer ${login.token}` } }
+  const api = createClient(CredentialService, transport)
+  const { credential } = await api.createCredential(
+    { name: 'Support reports', type: 'openAiApi', fields: { apiKey: 'fixture-only', model: 'gpt-4' } },
+    caller,
+  )
+  if (!credential) throw new Error('Expected a model credential')
+  const { flow } = await createClient(FlowService, transport).saveFlow(
+    {
+      flow: {
+        name: 'Model review',
+        nodes: [
+          { id: 'start', type: 'trigger.start' },
+          {
+            id: 'reply',
+            name: 'Reply to ticket',
+            type: 'ai.chat',
+            configJson: JSON.stringify({ credential: credential.id, prompt: 'Reply' }),
+          },
+        ],
+        edges: [{ from: 'start', to: 'reply' }],
+      },
+    },
+    caller,
+  )
+  await page.goto('/ai/')
+  await page.getByLabel('Email', { exact: true }).fill(account.email)
+  await page.getByLabel('Password', { exact: true }).fill(account.password)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'AI overview' })).toBeVisible()
+  const nav = page.getByRole('navigation', { name: 'AI', exact: true })
+  await expect(nav.locator('a svg')).toHaveCount(5)
+  await expect(nav.locator('[aria-current=page]')).toHaveText('Overview')
+  if (captureReport('ai-overview.png')) {
+    await expect(page.getByRole('link', { name: /Deprecated or retired models/ })).toBeVisible()
+    await nav
+      .locator('..')
+      .screenshot({ path: resolve(import.meta.dirname, '../public/help-screenshots/ai-overview.png') })
+  }
+  await page.getByRole('link', { name: /Deprecated or retired models/ }).click()
+  await page
+    .getByRole('button', { name: /gpt-4 OpenAI/ })
+    .first()
+    .press('Enter')
+  await page.getByRole('button', { name: /Support reports/ }).click()
+  await expect(page.getByText(/Draft only.*Credential default/)).toBeVisible()
+  const open = page.getByRole('link', { name: 'Open node' }).first()
+  await expect(open).toHaveAttribute('href', `/flows/${flow?.id}?focusNode=reply`)
+  if (captureReport('used-models.png')) {
+    await nav
+      .locator('..')
+      .screenshot({ path: resolve(import.meta.dirname, '../public/help-screenshots/used-models.png') })
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(nav.locator('[aria-current=page]')).toHaveText('Used Models')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await open.click()
+  await expect(page).toHaveURL(/\/flows\//)
+  await page.goBack()
+  await expect(open).toBeVisible()
+  await page.getByRole('link', { name: 'View usage' }).first().click()
+  await expect(page.getByLabel('Exact model ID')).toHaveValue('gpt-4')
+  await expect(page.getByLabel('Monthly tokens')).toBeVisible()
 })
 
 test('review monthly AI usage and set and remove a budget', async ({ page }) => {
@@ -484,7 +600,16 @@ test('review monthly AI usage and set and remove a budget', async ({ page }) => 
   await page.getByLabel('Monthly tokens').fill('1000000')
   await page.getByRole('button', { name: 'Save budget' }).click()
   await expect(page.getByRole('progressbar', { name: 'Token budget used' })).toHaveAttribute('max', '1000000')
-  if (process.env.GUIDE_SCREENSHOTS || process.env.GUIDE_SCREENSHOT === 'ai-usage.png') {
+  await page.getByLabel('Monthly USD').fill('0.0000001')
+  await expect(page.getByRole('button', { name: 'Save limit' })).toBeDisabled()
+  await page.getByLabel('Monthly USD').fill('25.125')
+  await page.getByRole('button', { name: 'Save limit' }).click()
+  const limit = page.getByRole('progressbar', { name: 'Spending limit used' })
+  await expect(limit).toHaveAttribute('max', '25125000')
+  await expect(page.getByLabel('Monthly tokens')).toHaveValue('1000000')
+  if (captureReport('ai-usage.png')) {
+    await expect(page.getByRole('heading',{name:'Usage details'})).toBeVisible()
+    await expect(page.getByText('Loading AI report…')).toHaveCount(0)
     await page
       .locator('section')
       .filter({ has: page.getByRole('heading', { name: 'AI usage' }) })
@@ -493,6 +618,9 @@ test('review monthly AI usage and set and remove a budget', async ({ page }) => 
   }
   await page.getByRole('button', { name: 'Remove budget' }).click()
   await expect(page.getByText(/No budget set/)).toBeVisible()
+  await expect(limit).toBeVisible()
+  await page.getByRole('button', { name: 'Remove limit' }).click()
+  await expect(limit).toHaveCount(0)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.emulateMedia({ colorScheme: 'dark' })
   await expect(page.getByLabel('Monthly tokens')).toBeVisible()

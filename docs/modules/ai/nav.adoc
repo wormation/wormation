@@ -1,5 +1,6 @@
 * AI
 ** xref:index.adoc[AI overview]
+** xref:model-usage.adoc[]
 ** xref:flow-assistant.adoc[]
 ** xref:ai-nodes.adoc[]
 ** xref:ai-agents.adoc[]

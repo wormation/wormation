@@ -2,6 +2,10 @@
 
 Choose the assistant for drafting, nodes for model calls during execution, or MCP for an external client. Check tenant permissions before granting tools.
 
+== Monitor AI
+
+* xref:model-usage.adoc[]
+
 == In the editor
 
 * xref:flow-assistant.adoc[]

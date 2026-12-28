@@ -129,22 +129,21 @@ pub async fn claim(pool: &PgPool) -> Result<Option<Job>> {
 }
 
 pub async fn complete(pool: &PgPool, job: &Job, value: &Value, usage: &Usage) -> Result<bool> {
-    Ok(sqlx::query(
+    let detail = usage.detail.as_ref();
+    Ok(sqlx::query_scalar::<_, bool>(
         "WITH finished AS (
              UPDATE assistant_jobs SET status = 'succeeded', prompt = '', result = $4, finished_at = now()
               WHERE tenant_id = $1 AND id = $2 AND attempts = $3 AND status = 'running'
-              RETURNING tenant_id
+               RETURNING tenant_id,credential_id
          )
-         INSERT INTO ai_usage_monthly (tenant_id, month, input_tokens, output_tokens, cost_micros)
-         SELECT tenant_id, date_trunc('month', now() AT TIME ZONE 'UTC')::date, $5, $6, $7 FROM finished
-         ON CONFLICT (tenant_id, month) DO UPDATE SET
-           input_tokens = ai_usage_monthly.input_tokens + excluded.input_tokens,
-           output_tokens = ai_usage_monthly.output_tokens + excluded.output_tokens,
-           cost_micros = ai_usage_monthly.cost_micros + excluded.cost_micros",
+         SELECT record_ai_totals(tenant_id,NULL,'assistant',credential_id,$8,$9,$10,$11,$5,$6,$7,$12,$13) FROM finished",
     ).bind(job.tenant_id).bind(job.id).bind(job.attempts).bind(Json(value))
     .bind(as_db_int(usage.input_tokens)).bind(as_db_int(usage.output_tokens))
     .bind(as_db_int(usage.cost_micros.unwrap_or_default()))
-    .execute(pool).await?.rows_affected() != 0)
+    .bind(detail.map(|d| d.provider)).bind(crate::ai::requested(usage))
+    .bind(detail.map_or(0, |d| d.requests)).bind(detail.map_or(0, |d| d.priced))
+    .bind(detail.map(|d| d.reported)).bind(detail.map(|d| as_db_int(d.reported_micros)))
+    .fetch_optional(pool).await?.is_some())
 }
 
 pub async fn fail(pool: &PgPool, job: &Job, error: &str) -> Result<()> {

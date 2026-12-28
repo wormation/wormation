@@ -33,6 +33,12 @@ async fn deleting_table_only_tenant_preserves_identities_and_fails_closed(pool: 
     )
     .await
     .unwrap();
+    sqlx::query("SELECT record_ai_totals($1,NULL,'assistant',$2,'OpenAI','historical',1,0,10,2,0)")
+        .bind(target)
+        .bind(Uuid::new_v4())
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("CREATE VIEW tenant_trial.unexpected AS SELECT 1")
         .execute(&pool)
         .await
@@ -69,6 +75,15 @@ async fn deleting_table_only_tenant_preserves_identities_and_fails_closed(pool: 
         .execute(&pool)
         .await
         .unwrap();
+    assert!(
+        !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM ai_usage_daily WHERE tenant_id=$1)"
+        )
+        .bind(target)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    );
     assert_eq!(
         sqlx::query_scalar::<_, Uuid>("SELECT tenant_id FROM memberships WHERE user_id=$1")
             .bind(user)

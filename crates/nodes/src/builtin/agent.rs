@@ -381,7 +381,9 @@ impl Node for Agent {
             .resolve(id)
             .await
             .map_err(|error| NodeError::Execution(error.to_string()))?;
-        let client = Client::from_credential(self.http.clone(), &credential).map_err(execution)?;
+        let client = Client::from_credential(self.http.clone(), &credential)
+            .map_err(execution)?
+            .track(id, &credential.kind);
         if !self.network.allows(client.base_url()) {
             return Err(execution(wormation_ai::Error::Blocked));
         }
@@ -389,8 +391,9 @@ impl Node for Agent {
             cfg.model.trim()
         } else if let Some(model) = client.default_model() {
             model
-        } else if credential.kind == "anthropicApi" {
-            "claude-opus-5-5"
+        } else if let Some(model) = wormation_ai::inventory::fallback(&credential.kind, "ai.agent")
+        {
+            model
         } else {
             return Err(NodeError::Config(
                 "enter a model or set the credential's default model".into(),
@@ -746,9 +749,7 @@ impl ItemSession<'_> {
         if steps >= self.max_steps || tokens >= self.max_tokens {
             return Err(execution("agent reached its model step or token limit"));
         }
-        if !self.runtime.within_budget().await.map_err(execution)? {
-            return Err(execution("tenant reached its monthly AI token budget"));
-        }
+        self.runtime.check_budget().await.map_err(execution)?;
         Ok((self.max_tokens - tokens).min(2048) as u32)
     }
 

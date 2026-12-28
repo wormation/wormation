@@ -573,6 +573,14 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         VALUES($1,'fixture','1.0.0','fixture',1,0,0,'{}','{}','dev','{}') RETURNING id)
         INSERT INTO flow_package_entries SELECT $1,id,'main',$2,'start','end','out','{}' FROM release")
         .bind(TENANT).bind(flow).execute(&pool).await.unwrap();
+    let historical_key = Uuid::new_v4();
+    sqlx::query("SELECT record_ai_totals($1,$2,'published',$3,'OpenAI','fixture',2,1,16,8,7,1,7)")
+        .bind(TENANT)
+        .bind(flow)
+        .bind(historical_key)
+        .execute(&pool)
+        .await
+        .unwrap();
     let deployment = Uuid::new_v4();
     sqlx::query("INSERT INTO flow_package_releases
         (tenant_id,id,name,version,digest,major,minor,patch,summary,artifact,environment,variables,deployment_of,deployment_number)
@@ -820,6 +828,18 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
     .await
     .unwrap();
     assert_eq!(discarded, 17);
+    let usage: (Uuid, Uuid, i64, i64) = sqlx::query_as(
+        "SELECT a.flow_id,a.credential_id,a.requests,m.input_tokens::bigint
+         FROM ai_usage_daily a JOIN flows f ON f.tenant_id=$1 AND f.id=a.flow_id
+         JOIN ai_usage_monthly m ON m.tenant_id=$1 AND m.month=date_trunc('month',a.day)::date
+         WHERE a.tenant_id=$1 AND a.reported_micros=7 AND m.reported_micros=7 AND m.tracked_requests=2",
+    )
+    .bind(restored)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_ne!(usage.0, flow);
+    assert_eq!((usage.1, usage.2, usage.3), (historical_key, 2, 16));
     // An offline restore can reintroduce a native dependency even when
     // execution is disabled. Preserve the implicit behavior on all copies.
     let sources: Vec<String> = sqlx::query_scalar(
@@ -944,7 +964,7 @@ async fn table_only_snapshot_is_verified_isolated_and_fenced(pool: PgPool) {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
-async fn skills_from_an_archive_without_folders_restore_unfiled(pool: PgPool) {
+async fn older_archive_restores_unfiled_skills_and_unattributed_spend(pool: PgPool) {
     let dir = tempfile::tempdir().unwrap();
     let owner: Uuid = sqlx::query_scalar(
         "INSERT INTO users(tenant_id,email,password_hash,super_admin)
@@ -963,6 +983,8 @@ async fn skills_from_an_archive_without_folders_restore_unfiled(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::query("SELECT record_ai_totals($1,NULL,'assistant',gen_random_uuid(),'Opper','example',1,1,7,2,41)")
+        .bind(TENANT).execute(&pool).await.unwrap();
     let op = recovery::freeze(&pool, TENANT, owner, &[2; 32], false)
         .await
         .unwrap();
@@ -976,7 +998,7 @@ async fn skills_from_an_archive_without_folders_restore_unfiled(pool: PgPool) {
     .await
     .unwrap();
 
-    // Rewrite the archive as a server without skill folders would have written it.
+    // Simulate records that predate skill folders and cost-source tracking.
     let current = std::fs::read(dir.path().join(format!("{op}.wormation-backup"))).unwrap();
     let mut rows = Vec::new();
     let (manifest, _) = verify(&current[..], &[3; 32], |name, data| {
@@ -991,6 +1013,19 @@ async fn skills_from_an_archive_without_folders_restore_unfiled(pool: PgPool) {
     for (name, data) in rows {
         match name.as_str() {
             "agent_skill_folders" => {}
+            "ai_usage_daily" | "ai_usage_monthly" => {
+                let mut row: serde_json::Value = serde_json::from_slice(&data).unwrap();
+                for field in [
+                    "tracked_requests",
+                    "reported",
+                    "estimated",
+                    "reported_micros",
+                    "estimated_micros",
+                ] {
+                    row.as_object_mut().unwrap().remove(field);
+                }
+                older.row(&name, row.to_string().as_bytes()).unwrap();
+            }
             "agent_skills" => {
                 let mut row: serde_json::Value = serde_json::from_slice(&data).unwrap();
                 assert!(row.as_object_mut().unwrap().remove("folder_id").is_some());
@@ -1020,4 +1055,10 @@ async fn skills_from_an_archive_without_folders_restore_unfiled(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(skills, [("refund".into(), None)]);
+    let legacy: (i64,i64,i64,i64) = sqlx::query_as(
+        "SELECT a.cost_micros::bigint,m.cost_micros::bigint,a.reported+m.estimated,m.tracked_requests
+         FROM ai_usage_daily a JOIN ai_usage_monthly m ON m.tenant_id=$1 AND m.month=date_trunc('month',a.day)::date
+         WHERE a.tenant_id=$1")
+        .bind(restored).fetch_one(&pool).await.unwrap();
+    assert_eq!(legacy, (41, 41, 0, 0));
 }

@@ -54,6 +54,16 @@ async fn palette_jobs_share_capacity_and_usage(pool: PgPool) {
         Submission::AtCapacity
     ));
     let usage = wormation_ai::Usage {
+        detail: Some(wormation_ai::inventory::Detail {
+            credential,
+            provider: "OpenAI",
+            requested: "fixture".into(),
+            requests: 1,
+            priced: 1,
+            reported: 1,
+            reported_micros: 42,
+        }),
+        cost_micros: Some(42),
         input_tokens: 8,
         output_tokens: 4,
         ..Default::default()
@@ -66,6 +76,14 @@ async fn palette_jobs_share_capacity_and_usage(pool: PgPool) {
             expected
         );
     }
+    let rows: Vec<(i64, Option<Uuid>)> = sqlx::query_as(
+        "SELECT requests,flow_id FROM ai_usage_daily WHERE tenant_id=$1 AND source='assistant' AND reported=1 AND reported_micros=42",
+    )
+    .bind(tenant)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, [(1, None)]);
     let count: i64 = sqlx::query_scalar(
         "SELECT (input_tokens + output_tokens)::bigint FROM ai_usage_monthly WHERE tenant_id=$1",
     )

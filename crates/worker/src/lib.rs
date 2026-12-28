@@ -414,6 +414,7 @@ async fn run(config: Config, shutdown: CancellationToken) -> anyhow::Result<()> 
     }
 
     tracing::info!(%worker_id, version = env!("CARGO_PKG_VERSION"), build_commit = option_env!("WORMATION_COMPILED_COMMIT"), concurrency = config.concurrency, "worker started");
+    wormation_db::ai::start_reporting(&pool).await?;
     let registration_shutdown = CancellationToken::new();
     let claims = registration::Claims::default();
     let registration = tokio::spawn(registration::report(

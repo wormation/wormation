@@ -152,6 +152,8 @@ pub const TABLES: &[&str] = &[
     "agent_skill_folders",
     "agent_skills",
     "assistant_settings",
+    "ai_usage_monthly",
+    "ai_usage_daily",
     "runs",
     "node_runs",
     "node_run_outputs",

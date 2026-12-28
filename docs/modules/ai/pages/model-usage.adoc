@@ -1,0 +1,116 @@
+= Model inventory and usage
+
+Editors can open *AI → Overview* to check the tenant's monthly limits, busiest
+models, AI resources and retirement warnings. Choose a model to open its
+usage for this UTC month. Monthly limits apply to the whole tenant,
+including assistant jobs and agent previews.
+
+== Find affected flows
+
+. Open *Used Models*. Select *Deprecated or retired* and *Published*,
+  then *Apply filters* to find production dependencies.
+. Expand a model, then a credential. Compare recorded requests and check
+  for inactive flows or disabled nodes. An inherited model can change when
+  the credential default changes.
+. Choose *Open node* to inspect the draft. A published version can still
+  reference an older model after the draft changes. Use *Open flow* to
+  review that difference. Test the draft before publishing.
+. Use *Back* to return to the filtered inventory. Choose *View usage* to
+  check whether the old model still receives calls.
+
+The inventory includes saved drafts, current publications, package drafts,
+active package deployments and the enabled Flow assistant. Unsaved changes,
+earlier revisions, package test snapshots, arbitrary HTTP calls and agent
+tool credentials are excluded. Archived flows are optional. A flow with
+several matching nodes counts once per group. *History only* identifies
+past activity without a matching current reference.
+
+Wormation checks exact model IDs against a bundled selection of
+https://developers.openai.com/api/docs/deprecations/[OpenAI API notices]
+reviewed on 2026-12-28. A deprecated model becomes retired on the shutdown
+date (UTC). *Unknown* means no verified match. Custom endpoints and gateway
+aliases can have independent lifecycles. Opening a report makes no external
+requests and never replaces a model.
+
+== Interpret usage
+
+Choose a UTC month, the last seven or thirty days, or up to 93 inclusive days
+in *Usage*. Filter by provider, model, credential, flow ID or source. Group
+by model, credential, flow or source. Daily bars use separate peak scales
+for tokens, requests and known spend. Expand *Daily values* for the underlying numbers.
+
+A request is a model response recorded by the existing token accounting.
+Three item calls and a repair count as four requests. One embedding batch
+counts once. Tool calls, skipped nodes, budget rejections and replayed steps
+add no requests. The requested ID survives provider alias resolution.
+Preview and assistant totals exclude session details. Percentages use all
+matching requests across pages.
+
+== Understand spending
+
+Select *Known spend (USD)* as the sort order and apply the filters. Choose
+*Flow* to find the most expensive flows, then compare models or credentials.
+*Price coverage* divides priced requests by all recorded requests. The average
+uses only priced requests. A reported zero counts as priced. A dash means
+there were no applicable requests.
+
+* *Reported*: Wormation reads `X-Opper-Cost` from Opper responses for chat,
+  embeddings and decisions. For Opper chat it can also read the response's
+  `cost` field. OpenRouter decisions use `usage.cost`. These amounts take
+  precedence over credential prices.
+* *Estimated*: if the provider price is unavailable, Wormation uses the
+  credential's rates per million tokens and the returned token counts.
+  Embeddings and decisions use the input rate.
+* *Source unknown*: earlier records can have a known amount without a
+  breakdown. That amount contributes once. Changing a rate leaves history intact.
+
+Wormation rounds each amount to the nearest millionth of a US dollar.
+Unpriced requests contribute no amount. Partial sums can therefore understate
+spending. Reports use locally recorded calls. Provider invoices may include
+other applications, fees or calls that Wormation did not record.
+
+== Set monthly limits
+
+Administrators can set *Monthly tokens* with *Save budget* and *Monthly USD*
+with *Save limit*. USD amounts allow up to six decimal places. Zero blocks
+new work immediately. Remove each limit separately to make it unlimited.
+Both reset at midnight UTC on the first of the month. Report filters never
+change the amounts used to enforce either limit.
+
+Workers check both limits before AI nodes, agent model steps and assistant
+jobs. Reaching either limit blocks new work. The USD check includes estimates
+and earlier known amounts. Unpriced calls and work already underway, including
+whole batches, can cause the invoice to exceed the limit.
+
+== Deployment and access
+
+Upgrade all servers and apply migrations before updating workers, then deploy
+the Admin UI. Enable USD limits only after upgrading all workers. Older workers
+enforce only token budgets. The first reporting worker records the start of coverage. Mixed-worker
+months can have gaps. Daily aggregates expire after the current UTC month
+and twelve preceding months. Run cleanup leaves aggregate statistics intact.
+Previous monthly totals remain authoritative for the budget. A tenant restore
+preserves recorded totals and remaps surviving flow IDs.
+
+`CredentialService` exposes `GetAiOverview`, `ListUsedModels`,
+`ListAiModelReferences` and `GetAiUsageDetails`. Management MCP equivalents
+are `get_ai_overview`, `list_used_models`, `list_ai_model_references` and
+`get_ai_usage_details`. Each requires `flows:read`, `flows:write` and
+`credentials:read`. Grant OAuth tools explicitly. Example MCP arguments:
+
+[source,json]
+----
+{"provider":"OpenAI","model":"gpt-4o","group_by":"credential"}
+----
+
+Pass these to `list_ai_model_references`, then supply the returned
+`credential_id` with `group_by` set to `node`. Repeat with `offset` set
+to `next_offset` until absent. Pages default to 50 entries (maximum 100);
+MCP may return fewer to fit the response limit.
+
+For spending, pass `{"group_by":"flow","sort":"cost"}` to `get_ai_usage_details`.
+`reported` and `estimated` count requests. `reported_micros` and `estimated_micros`
+are decimal strings. The difference between `cost_micros` and these two amounts
+is spend with unknown source. Read totals once for the whole result, even when
+you page through the rows. Only an administrator using a signed-in session
+can change either limit.

@@ -5,15 +5,19 @@ use wormation_ai::{DocumentVectors, Message, Step, Usage, VectorInput, VectorMat
 
 use crate::{PgPool, Result, Uuid, queue::Claim};
 
-pub async fn within_budget(pool: &PgPool, tenant: Uuid) -> Result<bool> {
-    Ok(sqlx::query_scalar(
-        "SELECT coalesce((
-             SELECT s.ai_token_budget > coalesce(u.input_tokens + u.output_tokens, 0)
+pub async fn budget_error(pool: &PgPool, tenant: Uuid) -> Result<Option<&'static str>> {
+    let limits: Option<(bool,bool)> = sqlx::query_as(
+        "SELECT coalesce(s.ai_token_budget <= coalesce(u.input_tokens + u.output_tokens, 0), false),
+                coalesce(s.ai_usd_limit_micros <= coalesce(u.cost_micros, 0), false)
                FROM tenant_settings s LEFT JOIN ai_usage_monthly u
                  ON u.tenant_id = s.tenant_id AND u.month = date_trunc('month', now() AT TIME ZONE 'UTC')::date
-              WHERE s.tenant_id = $1
-         ), true)",
-    ).bind(tenant).fetch_one(pool).await?)
+              WHERE s.tenant_id = $1",
+    ).bind(tenant).fetch_optional(pool).await?;
+    Ok(match limits {
+        Some((true, _)) => Some("tenant reached its monthly AI token budget"),
+        Some((_, true)) => Some("tenant reached its monthly AI spending limit (USD)"),
+        _ => None,
+    })
 }
 
 pub async fn record_usage<'e>(
@@ -26,7 +30,8 @@ pub async fn record_usage<'e>(
     if usage.model.is_empty() {
         return Ok(false);
     }
-    let updated = sqlx::query(
+    let detail = usage.detail.as_ref();
+    let updated = sqlx::query_scalar::<_, bool>(
         "WITH recorded AS (
              UPDATE node_runs n SET usage = jsonb_build_object(
                  'model', $5::text,
@@ -38,19 +43,57 @@ pub async fn record_usage<'e>(
              FROM runs r
              WHERE r.tenant_id = $1 AND r.id = $2 AND r.status = 'running' AND r.attempts = $3
                 AND n.tenant_id = $1 AND n.run_id = r.id AND n.node_id = $4
-             RETURNING r.tenant_id
+              RETURNING r.tenant_id, CASE WHEN r.agent_preview IS NULL THEN r.flow_id END AS flow,
+                CASE WHEN r.agent_preview IS NOT NULL THEN 'preview'
+                     WHEN r.mode='trigger' AND r.package_test_entry IS NULL THEN 'published'
+                     ELSE 'draft' END AS source
          )
-         INSERT INTO ai_usage_monthly (tenant_id, month, input_tokens, output_tokens, cost_micros)
-         SELECT tenant_id, date_trunc('month', now() AT TIME ZONE 'UTC')::date, $6, $7, coalesce($8, 0) FROM recorded
-         ON CONFLICT (tenant_id, month) DO UPDATE SET
-           input_tokens = ai_usage_monthly.input_tokens + excluded.input_tokens,
-           output_tokens = ai_usage_monthly.output_tokens + excluded.output_tokens,
-           cost_micros = ai_usage_monthly.cost_micros + excluded.cost_micros",
+          SELECT record_ai_totals(tenant_id,flow,source,$9,$10,$11,$12,$13,$6,$7,$8,$14,$15) FROM recorded",
     )
     .bind(tenant).bind(claim.id).bind(claim.attempt).bind(node).bind(&usage.model)
     .bind(as_db_int(usage.input_tokens)).bind(as_db_int(usage.output_tokens))
-    .bind(usage.cost_micros.map(as_db_int)).execute(pool).await?;
-    Ok(updated.rows_affected() != 0)
+    .bind(usage.cost_micros.map(as_db_int))
+    .bind(detail.map(|d| d.credential))
+    .bind(detail.map(|d| d.provider))
+    .bind(requested(usage))
+    .bind(detail.map_or(0, |d| d.requests))
+    .bind(detail.map_or(0, |d| d.priced))
+    .bind(detail.map(|d| d.reported))
+    .bind(detail.map(|d| as_db_int(d.reported_micros)))
+    .fetch_optional(pool).await?;
+    Ok(updated.is_some())
+}
+
+pub(crate) fn requested(usage: &Usage) -> &str {
+    usage
+        .detail
+        .as_ref()
+        .map(|d| d.requested.as_str())
+        .filter(|m| wormation_ai::inventory::safe_model(m))
+        .unwrap_or("")
+}
+
+pub async fn start_reporting(pool: &PgPool) -> Result<()> {
+    sqlx::query("INSERT INTO ai_reporting_cutover DEFAULT VALUES ON CONFLICT DO NOTHING")
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+pub async fn prune_daily(pool: &PgPool) -> Result<u64> {
+    Ok(sqlx::query(
+        "WITH expired AS (
+        SELECT a.tenant_id,a.tableoid AS part,a.ctid AS tid FROM ai_usage_daily a
+        JOIN recovery_gates g ON g.subject=a.tenant_id
+        WHERE a.day < (date_trunc('month',now() AT TIME ZONE 'UTC')-interval '12 months')::date
+          AND (g.deadline IS NULL OR g.deadline<=now())
+        ORDER BY a.day LIMIT 1000 FOR UPDATE OF a SKIP LOCKED)
+        DELETE FROM ai_usage_daily a USING expired e
+        WHERE a.tenant_id=e.tenant_id AND a.tableoid=e.part AND a.ctid=e.tid",
+    )
+    .execute(pool)
+    .await?
+    .rows_affected())
 }
 
 pub(crate) fn as_db_int(value: u64) -> i64 {

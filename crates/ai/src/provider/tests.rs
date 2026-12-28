@@ -187,6 +187,19 @@ async fn chat(
     bearer(&headers);
     let model = body["model"].as_str().unwrap();
     match model {
+        "vendor/missing-counts" => {
+            return Json(json!({"choices":[{"message":{"content":"Ready"}}]})).into_response();
+        }
+        "vendor/bad-cost" => {
+            return (
+                [("x-opper-cost", "-0.123")],
+                Json(json!({
+                    "choices":[{"message":{"content":"Ready"}}],
+                    "cost":"not a price","usage":{"prompt_tokens":10,"completion_tokens":2}
+                })),
+            )
+                .into_response();
+        }
         "vendor/invalid-key" => {
             return (
                 StatusCode::UNAUTHORIZED,
@@ -241,26 +254,43 @@ async fn chat(
         }
     } else {
         if gateway.attempts.fetch_add(1, Ordering::Relaxed) == 0 {
-            return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "0")]).into_response();
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                [("retry-after", "0"), ("x-opper-cost", "1")],
+            )
+                .into_response();
         }
         json!({"content":"Ready"})
     };
-    Json(json!({
-        "choices":[{"message": message}],
-        "usage":{"prompt_tokens": 10, "completion_tokens": 2}
-    }))
-    .into_response()
+    let price = if needs_parameters {
+        "invalid"
+    } else {
+        "0.000842"
+    };
+    (
+        [("x-opper-cost", price)],
+        Json(json!({
+            "cost":0.000123,
+            "choices":[{"message": message}],
+            "usage":{"prompt_tokens": 10, "completion_tokens": 2}
+        })),
+    )
+        .into_response()
 }
 
-async fn embeddings(headers: HeaderMap, Json(body): Json<Value>) -> Json<Value> {
+async fn embeddings(headers: HeaderMap, Json(body): Json<Value>) -> Response {
     bearer(&headers);
     assert_eq!(body["model"], "vendor/embedding");
     assert_eq!(body["input"], json!(["first", "second"]));
     assert_eq!(body["encoding_format"], "float");
-    Json(json!({
-        "data": [{"index":1,"embedding":[0.0,1.0]},{"index":0,"embedding":[1.0,0.0]}],
-        "usage": {"prompt_tokens":9}
-    }))
+    (
+        [("x-opper-cost", "0")],
+        Json(json!({
+            "data": [{"index":1,"embedding":[0.0,1.0]},{"index":0,"embedding":[1.0,0.0]}],
+            "usage": {"prompt_tokens":9}
+        })),
+    )
+        .into_response()
 }
 
 async fn opper_models(
@@ -317,7 +347,7 @@ async fn gateway_contracts_cover_discovery_chat_tools_schema_and_embeddings() {
                 ),
         ),
     ] {
-        let mut client = client(kind, url);
+        let mut client = client(kind, url).track(uuid::Uuid::new_v4(), kind);
         let attempts = Arc::new(AtomicUsize::new(0));
         let api = Router::new().nest(
             client.base_url().path().trim_end_matches('/'),
@@ -381,8 +411,33 @@ async fn gateway_contracts_cover_discovery_chat_tools_schema_and_embeddings() {
         let reply = client.complete(Chat { ..request }).await.unwrap();
         assert_eq!(reply.text, "Ready");
         assert_eq!(reply.usage.model, "vendor/chat:stable");
-        assert_eq!(reply.usage.cost_micros, Some(14));
+        assert_eq!(
+            reply.usage.cost_micros,
+            Some(if kind == OPPER_API { 842 } else { 14 })
+        );
+        assert_eq!(
+            reply.usage.detail.unwrap().reported,
+            i64::from(kind == OPPER_API)
+        );
         assert_eq!(attempts.load(Ordering::Relaxed), 2);
+        let missing = client
+            .complete(Chat {
+                model: "vendor/missing-counts",
+                ..request
+            })
+            .await
+            .unwrap();
+        assert_eq!(missing.usage.cost_micros, None);
+        assert_eq!(missing.usage.detail.unwrap().priced, 0);
+        let invalid = client
+            .complete(Chat {
+                model: "vendor/bad-cost",
+                ..request
+            })
+            .await
+            .unwrap();
+        assert_eq!(invalid.usage.cost_micros, Some(14));
+        assert_eq!(invalid.usage.detail.unwrap().reported, 0);
 
         let schema = json!({"type":"object","properties":{"label":{"type":"string"}}});
         let reply = client
@@ -393,6 +448,10 @@ async fn gateway_contracts_cover_discovery_chat_tools_schema_and_embeddings() {
             .await
             .unwrap();
         assert_eq!(reply.text, r#"{"label":"order"}"#);
+        assert_eq!(
+            reply.usage.cost_micros,
+            Some(if kind == OPPER_API { 123 } else { 14 })
+        );
 
         let tools = [Tool {
             name: "lookup".into(),
@@ -434,6 +493,11 @@ async fn gateway_contracts_cover_discovery_chat_tools_schema_and_embeddings() {
             .unwrap();
         assert_eq!(result.vectors, [vec![1.0, 0.0], vec![0.0, 1.0]]);
         assert_eq!(result.usage.input_tokens, 9);
+        assert_eq!(
+            result.usage.cost_micros,
+            Some(if kind == OPPER_API { 0 } else { 9 })
+        );
+        assert_eq!(result.usage.detail.unwrap().priced, 1);
 
         let error = client
             .complete(Chat {

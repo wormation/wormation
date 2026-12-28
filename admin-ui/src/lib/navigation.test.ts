@@ -44,7 +44,7 @@ describe('role-aware navigation', () => {
       await router.push(entry.to)
       const [first] = sections
       const destination = entry.to === adminSettingsPath && first ? `${adminSettingsPath}/${first}`
-        : entry.to === '/ai' ? '/ai/skills' : entry.to
+        : entry.to
       expect(router.currentRoute.value.path, entry.to).toBe(entry.visible(auth) ? destination : '/flows')
     }
 

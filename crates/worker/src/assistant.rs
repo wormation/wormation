@@ -58,18 +58,19 @@ async fn execute(
     if model.is_empty() {
         return Err("select a default model in Admin settings → Flow assistant".into());
     }
-    if !wormation_db::ai::within_budget(resolver.pool, job.tenant_id)
+    if let Some(error) = wormation_db::ai::budget_error(resolver.pool, job.tenant_id)
         .await
-        .map_err(|_| "could not check assistant token budget")?
+        .map_err(|_| "could not check assistant budget")?
     {
-        return Err("tenant reached its monthly AI token budget".into());
+        return Err(error.into());
     }
     let credential = resolver
         .resolve(job.credential_id)
         .await
         .map_err(|error| error.to_string())?;
     let client = wormation_ai::Client::from_credential(http.clone(), &credential)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())?
+        .track(job.credential_id, &credential.kind);
     if !network.allows(client.base_url()) {
         return Err("assistant provider is blocked by the network policy".into());
     }

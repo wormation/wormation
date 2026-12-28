@@ -32,8 +32,9 @@ async fn mock_open_ai(
     }
     (
         StatusCode::OK,
-        [("retry-after", "")],
+        [("x-opper-cost", "1000")],
         Json(json!({
+            "cost": 123.4,
             "choices": [{"message": {"content": "Summary"}}],
             "usage": {"prompt_tokens": 10, "completion_tokens": 2},
         })),
@@ -122,14 +123,19 @@ async fn provider_clients_retry_rate_limits_decode_tools_and_preserve_embedding_
         client(&url, "ollama").models(None).await.unwrap(),
         ["test-model"]
     );
-    assert_eq!(
-        openai
-            .embed("test-model", &["first".into(), "second".into()])
-            .await
+    let batch = openai
+        .track(uuid::Uuid::nil(), "openAiApi")
+        .embed("test-model", &["first".into(), "second".into()])
+        .await
+        .unwrap();
+    assert_eq!(batch.usage.detail.as_ref().unwrap().requests, 1);
+    assert!(
+        serde_json::to_value(&batch.usage)
             .unwrap()
-            .vectors,
-        [vec![1.0, 0.0], vec![0.0, 1.0]],
+            .get("detail")
+            .is_none()
     );
+    assert_eq!(batch.vectors, [vec![1.0, 0.0], vec![0.0, 1.0]],);
     let anthropic = client(&url, "anthropicApi");
     let tools = [Tool {
         name: "lookup".into(),

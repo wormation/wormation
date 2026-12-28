@@ -122,6 +122,10 @@ reviewed_tools! {
             vec![CredentialsRead, FlowsWrite, RunsExecute],
         ),
         "check_mcp_bindings"
+        | "get_ai_overview"
+        | "list_used_models"
+        | "list_ai_model_references"
+        | "get_ai_usage_details"
         | "list_credential_flows"
         | "apply_plugin_upgrade"
         | "review_plugin_replacement" =>
