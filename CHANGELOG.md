@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Fixed
+
+- AI Agent and Try tool now accept MCP responses up to 1 MiB and summarize
+  large results within 16 KiB. Large catalogues can return their keys to the
+  model without failing the chat. Size errors identify the tool and limit.
+
 ## [0.75.0] - 2026-12-28
 
 ### Added

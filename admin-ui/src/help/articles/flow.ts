@@ -910,6 +910,7 @@ export default {
         'Select Save draft, then Publish and confirm. In Add skill, find the skill, map each alias to an allowed tool and select Attach revision. Up to eight skills share one of the sixteen tool slots. Save the flow.',
         'Edit opens the same skill editor inside the node. Publishing a skill leaves existing pins alone. Use Review update to compare revisions, check the bindings and select Update pin. Save the flow draft and publish it when ready. Archiving a skill keeps existing pins working.',
         'Run the agent and open its steps to see which skills it loaded. If a remote result is unknown, check the external service before trying the operation again.',
+        'AI Agent and Try tool accept MCP responses up to 1 MiB. Results over 16 KiB appear as partial summaries, such as a list of version numbers. Allow a lookup by ID so the agent can fetch individual details.',
       ],
     },
     {

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use wormation_credentials::Resolved;
 use wormation_expr::{Scope, value_size};
 
-use super::{descriptor, mcp};
+use super::{descriptor, mcp, mcp::MAX_RESULT_BYTES};
 use crate::{
     CredentialField, HttpOptions, Items, JsonTemplate, MAIN, Node, NodeContext, NodeDescriptor,
     NodeError, NodeResult, PortItems, util::schema,
@@ -20,7 +20,6 @@ pub(crate) const KIND: &str = "integration.mcpTool";
 const MAX_ARGUMENT_BYTES: usize = 32 * 1024;
 /// Matches the limit of a server's whole tool list.
 const MAX_SCHEMA_BYTES: usize = 256 * 1024;
-const MAX_RESULT_BYTES: usize = 1024 * 1024;
 const MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 
 pub(super) struct McpToolCall {

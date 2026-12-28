@@ -257,6 +257,16 @@ retried automatically. Check the external service if the outcome is uncertain.
 MCP clients can use `check_mcp_bindings` and `try_mcp_tool` with the returned
 `check_id`. The latter requires explicit confirmation.
 
+*AI Agent* and *Try tool* accept MCP responses up to 1 MiB. The agent stores
+at most 16 KiB per tool result. Larger results carry `truncated: true` and
+the original serialized size. For JSON, the summary can include object keys
+or the first array entries with short scalar fields. For plain text it can
+include the beginning of the first text block. `keys_complete` indicates
+whether all object keys are present. For arrays, compare `total_items`
+with the number of entries in the summary.
+For full details, allow a lookup by ID or use *MCP Tool Call* in a sub-flow
+and return only the fields the model needs.
+
 Administrators set *Ask first* or *Automatic* for individual tools or the
 whole checked list. The policy applies only to Preview. Normal tests and
 published flows call their tools directly. New and changed tools ask first.

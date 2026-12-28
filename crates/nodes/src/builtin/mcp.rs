@@ -21,7 +21,8 @@ use super::http_auth;
 use crate::HttpOptions;
 
 pub(super) const CREDENTIALS: &[&str] = &["mcpServer"];
-/// Fits a model's context. Data steps set their own limit.
+/// Bound the wire response separately from the result saved in the agent trace.
+pub(super) const MAX_RESULT_BYTES: usize = 1024 * 1024;
 pub(super) const AGENT_RESULT_BYTES: usize = 16 * 1024;
 const MAX_ERROR_BYTES: usize = 2 * 1024;
 
@@ -131,15 +132,95 @@ pub(super) async fn agent_call(
     let response = client
         .call_tool(request(tool, arguments)?)
         .await
-        .map_err(|_| "MCP outcome unknown; reconcile before retrying")?;
+        .map_err(|error| {
+            let name = credential.secrets.redact(tool);
+            let detail = size_error(&error)
+                .unwrap_or_else(|| "MCP outcome unknown; reconcile before retrying".into());
+            format!("{}: {detail}", shorten(&name))
+        })?;
     if response.is_error == Some(true) {
         return Ok(json!({"isError":true,"error":"MCP tool reported an error"}));
     }
     let response = serde_json::to_value(response).map_err(|_| "could not read MCP tool result")?;
-    Ok(http_auth::redact_json(
-        &credential.secrets.redactor(&[]),
-        response,
-    ))
+    Ok(agent_result(response, credential))
+}
+
+/// Keep small results intact. For large catalogues give the model an index it can
+/// use to request a specific record, without retaining the catalogue in history.
+fn agent_result(response: Value, credential: &Resolved) -> Value {
+    let redactor = credential.secrets.redactor(&[]);
+    let mut response = http_auth::redact_json(&redactor, response);
+    let bytes = response.to_string().len();
+    // The agent wraps each MCP result in a one-element array.
+    if bytes + 2 <= AGENT_RESULT_BYTES {
+        return response;
+    }
+
+    let mut summary = json!({
+        "truncated": true, "serialized_bytes": bytes,
+        "note": "Partial MCP result (16 KiB limit). Use a narrower lookup for details."
+    });
+    let mut data = response["structuredContent"].take();
+    if data.is_null()
+        && let Some(text) = response["content"][0]["text"].as_str()
+    {
+        // JSON string escapes can hide a credential until after decoding.
+        data = match serde_json::from_str(text) {
+            Ok(value) => http_auth::redact_json(&redactor, value),
+            Err(_) => {
+                summary["text_prefix"] = json!(shorten(text));
+                return summary;
+            }
+        };
+    }
+    // Leave room for metadata and for escaping the tool message in a trace step.
+    let mut remaining = AGENT_RESULT_BYTES - 1024;
+    if data.to_string().len() <= remaining {
+        summary["data"] = data;
+        return summary;
+    }
+    let mut entries = Vec::new();
+    let mut push = |value: Value| {
+        if let Some(left) = remaining.checked_sub(value.to_string().len() + 1) {
+            remaining = left;
+            entries.push(value);
+            true
+        } else {
+            false
+        }
+    };
+    match data {
+        Value::Object(object) => {
+            let total = object.len();
+            summary["total_keys"] = json!(total);
+            for (key, _) in object {
+                if !push(Value::String(key)) {
+                    break;
+                }
+            }
+            summary["keys_complete"] = json!(entries.len() == total);
+            summary["note"] = json!(
+                "Object values omitted (16 KiB limit). The key list is complete if keys_complete is true."
+            );
+            summary["keys"] = Value::Array(entries);
+        }
+        Value::Array(rows) => {
+            summary["total_items"] = json!(rows.len());
+            for mut row in rows {
+                if let Some(fields) = row.as_object_mut() {
+                    fields.retain(|_, v| {
+                        !v.is_array() && !v.is_object() && v.as_str().is_none_or(|s| s.len() <= 160)
+                    });
+                }
+                if !push(row) {
+                    break;
+                }
+            }
+            summary["items"] = Value::Array(entries);
+        }
+        _ => {}
+    }
+    summary
 }
 
 /// A call chosen by the author. Sends exactly one `tools/call` request, so
@@ -196,19 +277,25 @@ fn call_error(error: &ServiceError, credential: &Resolved) -> String {
         let message = credential.secrets.redact(&error.message);
         return format!("MCP server rejected the call: {}", shorten(&message));
     }
+    size_error(error).unwrap_or_else(|| {
+        "MCP call ended without a complete result; its outcome is unknown. Check the server before retrying".into()
+    })
+}
+
+fn size_error(error: &ServiceError) -> Option<String> {
     let mut source: Option<&(dyn Error + 'static)> = Some(error);
     while let Some(current) = source {
         if let Some(StreamableHttpError::ResponseBodyTooLarge { max_size }) =
             current.downcast_ref::<StreamableHttpError<reqwest::Error>>()
         {
-            return format!(
+            return Some(format!(
                 "MCP tool result exceeds {} KiB; the call may have taken effect",
                 max_size / 1024
-            );
+            ));
         }
         source = current.source();
     }
-    "MCP call ended without a complete result; its outcome is unknown. Check the server before retrying".into()
+    None
 }
 
 fn shorten(text: &str) -> &str {
@@ -236,7 +323,7 @@ pub async fn try_mcp_tool(
         return Err("arguments do not match this tool's schema".into());
     }
     let send = async {
-        let client = connect(&http, network, credential, AGENT_RESULT_BYTES).await?;
+        let client = connect(&http, network, credential, MAX_RESULT_BYTES).await?;
         agent_call(&client, credential, name, args).await
     };
     tokio::time::timeout(Duration::from_secs(10), send)
@@ -300,4 +387,74 @@ pub async fn inspect_mcp_server(
     tokio::time::timeout(Duration::from_secs(10), discover)
         .await
         .map_err(|_| "MCP discovery timed out")?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wormation_credentials::SecretFields;
+
+    fn compact(response: Value) -> Value {
+        let credential = Resolved {
+            kind: "mcpServer".into(),
+            public: Default::default(),
+            secrets: SecretFields::from_strings([("token".into(), "fixture-secret".into())].into()),
+        };
+        let result = agent_result(response, &credential);
+        assert!(json!([result]).to_string().len() <= AGENT_RESULT_BYTES);
+        assert!(!result.to_string().contains("fixture-secret"));
+        result
+    }
+
+    #[test]
+    fn agent_preserves_small_results_and_counts_array_delimiters() {
+        let mut response = json!({"content":[{"type":"text","text":""}]});
+        let available = AGENT_RESULT_BYTES - 2 - response.to_string().len();
+        response["content"][0]["text"] = json!("x".repeat(available));
+        assert_eq!(compact(response.clone()), response);
+        response["content"][0]["text"] = json!("x".repeat(available + 1));
+        assert_eq!(compact(response)["truncated"], true);
+    }
+
+    #[test]
+    fn agent_indexes_json_text_and_redacts_decoded_fields() {
+        let rows = vec![
+            json!({
+                "id":"fixture-secret", "published":"2026-07-28",
+                "description":"x".repeat(1500), "nested":{"details":true}
+            });
+            18
+        ];
+        let text = json!(rows)
+            .to_string()
+            .replace("fixture-", r"fixture\u002d");
+        let result = compact(json!({"content":[{"type":"text","text":text}]}));
+        assert_eq!(result["total_items"], 18);
+        assert_eq!(
+            result["items"][17],
+            json!({"id":"[redacted]","published":"2026-07-28"})
+        );
+    }
+
+    #[test]
+    fn agent_bounds_structured_rows_and_multibyte_text() {
+        let keys: serde_json::Map<_, _> = (0..4000)
+            .map(|n| (format!("key-{n}"), Value::Null))
+            .collect();
+        let result = compact(json!({"structuredContent":keys}));
+        assert_eq!(result["keys_complete"], false);
+        assert_eq!(result["total_keys"], 4000);
+        let rows = vec![json!({"id":"\"".repeat(150)}); 500];
+        let result = compact(json!({"structuredContent":rows, "content":[]}));
+        assert_eq!(result["total_items"], 500);
+        assert!((1..500).contains(&result["items"].as_array().unwrap().len()));
+        let text = format!("fixture-secret{}", "界".repeat(6000));
+        let result = compact(json!({"content":[{"type":"text","text":text}]}));
+        assert!(
+            result["text_prefix"]
+                .as_str()
+                .unwrap()
+                .starts_with("[redacted]界")
+        );
+    }
 }

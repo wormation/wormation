@@ -167,6 +167,32 @@ fn item(id: u32, mode: &str) -> Value {
 }
 
 #[tokio::test]
+async fn agent_handles_large_responses_without_replaying_calls() {
+    let (server, log) = server().await;
+    let credential = server.resolve(uuid::Uuid::nil()).await.unwrap();
+    let network = HttpOptions::default();
+    let call = |mode: &str| {
+        json!({
+            "name":"lookup", "schema":{"type":"object"}, "arguments":{"mode":mode}
+        })
+    };
+    let result = mcp::try_mcp_tool(&network, &credential, &call("wide"))
+        .await
+        .unwrap();
+    assert_eq!(result["keys"], json!(["text"]));
+    for (mode, expected) in [
+        ("large", "lookup: MCP tool result exceeds 1024 KiB"),
+        ("dropped", "lookup: MCP outcome unknown"),
+    ] {
+        let error = mcp::try_mcp_tool(&network, &credential, &call(mode))
+            .await
+            .unwrap_err();
+        assert!(error.contains(expected), "{error}");
+    }
+    assert_eq!(log.lock().unwrap().calls.len(), 3);
+}
+
+#[tokio::test]
 async fn calls_once_per_item_in_order_over_one_connection() {
     let (server, log) = server().await;
     let items = (1..=3).map(|id| item(id, "object")).collect();

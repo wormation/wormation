@@ -977,7 +977,7 @@ impl ItemSession<'_> {
                         self.checked[index].get_or_try_init(check).await?;
                     }
                 }
-                let client = self.owner.mcp_client(&credential, MAX_TOOL_BYTES).await?;
+                let client = self.owner.mcp_client(&credential).await?;
                 trace["protocol"] = json!(client.peer_info().map(|p| p.protocol_version.clone()));
                 self.runtime
                     .reserve_remote(item, ordinal)
@@ -1090,12 +1090,8 @@ impl Agent {
         Ok(json!({"status":status,"body":body}))
     }
 
-    async fn mcp_client(
-        &self,
-        credential: &Resolved,
-        limit: usize,
-    ) -> Result<mcp::Client, NodeError> {
-        mcp::connect(&self.http, &self.network, credential, limit)
+    async fn mcp_client(&self, credential: &Resolved) -> Result<mcp::Client, NodeError> {
+        mcp::connect(&self.http, &self.network, credential, mcp::MAX_RESULT_BYTES)
             .await
             .map_err(execution)
     }
@@ -1151,6 +1147,12 @@ mod tests {
             "tools/list" => json!({"tools":[{
                 "name":"lookup","description":"fixture-secret","inputSchema":{"type":"object"}
             }]}),
+            "tools/call" if body["params"]["name"] == "versions" => {
+                let versions: serde_json::Map<_, _> = (0..112)
+                    .map(|n| (format!("2.4.{n}"), json!({"details":"x".repeat(1200)})))
+                    .collect();
+                json!({"content":[{"type":"text","text":Value::Object(versions).to_string()}]})
+            }
             "tools/call" => {
                 assert_eq!(body["params"]["name"], "lookup");
                 json!({"content":[{"type":"text","text":"found"}]})
@@ -1251,7 +1253,7 @@ mod tests {
                 http: network.authenticated_client(),
                 network,
             };
-            let client = agent.mcp_client(&credential, MAX_TOOL_BYTES).await.unwrap();
+            let client = agent.mcp_client(&credential).await.unwrap();
             assert_eq!(
                 client.peer_info().unwrap().protocol_version.as_str(),
                 version
@@ -1261,6 +1263,18 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(result["content"][0]["text"], "found");
+            let client = agent.mcp_client(&credential).await.unwrap();
+            let result = agent
+                .mcp_tool(client, &credential, "versions", &json!({}))
+                .await
+                .unwrap();
+            assert_eq!(result["truncated"], true);
+            assert_eq!(result["total_keys"], 112);
+            assert_eq!(result["keys_complete"], true);
+            let keys = result["keys"].as_array().unwrap();
+            assert_eq!(keys.len(), 112);
+            assert!(keys.contains(&json!("2.4.111")));
+            assert!(json!([result]).to_string().len() <= MAX_TOOL_BYTES);
             if version == "2026-07-28" {
                 let base = credential.public["baseUrl"].clone();
                 for path in ["loop", "oversize"] {
