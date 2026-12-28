@@ -181,6 +181,7 @@ class InstallTests(unittest.TestCase):
         self.assertRegex(settings["POSTGRES_PASSWORD"], "^[0-9a-f]{64}$")
         for key, value in dict(COMPOSE_PROJECT_NAME="wormation-quickstart", WORMATION_HTTP_BIND="127.0.0.1",
                                WORMATION_HTTP_PORT="8000", WORMATION_ALLOW_FIRST_ADMIN_SETUP="true",
+                               WORMATION_PUBLIC_BASE_URL="http://127.0.0.1:8000",
                                WORMATION_BOOTSTRAP_ADMIN_EMAIL="", WORMATION_BOOTSTRAP_ADMIN_PASSWORD="",
                                WORMATION_CREDENTIALS_PUBLIC_KEY=PUBLIC, WORMATION_CREDENTIALS_PRIVATE_KEY=PRIVATE,
                                WORMATION_OIDC_KEY_DIRECTORY="./oidc").items():
@@ -209,6 +210,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.calls(), "")
         self.install("--port", "8123", saved=True)
         self.assertEqual(self.settings()["WORMATION_HTTP_PORT"], "8123")
+        self.assertEqual(self.settings()["WORMATION_PUBLIC_BASE_URL"], "http://127.0.0.1:8123")
 
     def test_truncated_script_does_nothing(self):
         script = SCRIPT.read_text().rstrip("\n")
@@ -309,8 +311,30 @@ class InstallTests(unittest.TestCase):
         self.assertIn("settings and data remain", error)
         settings = self.settings()
         self.install("--port", "8001")
-        self.assertEqual(self.settings(), {**settings, "WORMATION_HTTP_PORT": "8001"})
+        self.assertEqual(self.settings(), {**settings, "WORMATION_HTTP_PORT": "8001",
+                                           "WORMATION_PUBLIC_BASE_URL": "http://127.0.0.1:8001"})
         self.assertIn("already uses port 8001", self.install("--port", "8002", code=1).stderr)
+
+    def test_port_retry_preserves_custom_origin(self):
+        self.set(bindfail="8123")
+        self.install("--port", "8123", code=1)
+        env = self.dir / ".env"
+        origin = "https://ui.example.org:8123"
+        env.write_text(env.read_text().replace("http://127.0.0.1:8123", origin))
+        self.install("--port", "8124")
+        self.assertEqual(self.settings()["WORMATION_PUBLIC_BASE_URL"], origin)
+        before = self.snapshot()
+        self.install()
+        self.assertEqual(self.snapshot(), before)
+
+    def test_rerun_preserves_older_settings_without_origin(self):
+        self.install()
+        env = self.dir / ".env"
+        env.write_text("".join(line for line in env.read_text().splitlines(keepends=True)
+                               if not line.startswith("WORMATION_PUBLIC_BASE_URL=")))
+        before = self.snapshot()
+        self.install()
+        self.assertEqual(self.snapshot(), before)
 
     def test_failed_start_resumes_with_the_same_settings(self):
         self.set(unhealthy="yes")

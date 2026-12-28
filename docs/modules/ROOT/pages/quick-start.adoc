@@ -32,6 +32,13 @@ curl -fsSL https://wormation.com/install.sh | sh -s -- --version vX.Y.Z --port 8
 
 The oldest supported version is v0.64.0. Without `--version` you get the latest stable release.
 
+=== Review links
+
+For new installations, the installer sets `WORMATION_PUBLIC_BASE_URL` in `~/.wormation/quickstart/.env` to the printed address, including your chosen port.
+Review links open on this computer only. For reviewers on other devices, follow xref:setup:install-docker.adoc#_expose_the_installation_with_tls[Expose the installation with TLS] and use the public HTTPS address.
+
+Running the installer again keeps existing settings. If your v0.73.0 quick start has no `WORMATION_PUBLIC_BASE_URL`, add `WORMATION_PUBLIC_BASE_URL=http://127.0.0.1:8000` to `.env`, using your own port, and run `docker compose up -d --wait` in the quick start folder.
+
 === Inspect the script first
 
 The command runs code from wormation.com. To read it before you run it:

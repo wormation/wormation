@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Fixed
+
+- New quick start installations set `WORMATION_PUBLIC_BASE_URL` to the local
+  Admin UI address so plugins can generate review links. The address follows
+  `--port`, including retries after a port conflict. Custom URLs are preserved.
+
 ## [0.73.0] - 2026-12-28
 
 ### Added

@@ -312,7 +312,15 @@ settings_sha() {
 env_port() { sed -n 's/^WORMATION_HTTP_PORT=//p' "$DIR/.env"; }
 
 write_port() {
-  sed "s/^WORMATION_HTTP_PORT=.*/WORMATION_HTTP_PORT=$PORT/" "$DIR/.env" > "$DIR/.env.new" &&
+  # A retry may follow an interrupted state write. Match the old port in
+  # .env and only move the URL if it still has the generated value.
+  valid_port "$1" || fail 'WORMATION_HTTP_PORT in .env is missing or invalid.'
+  awk -v old="$1" -v port="$PORT" '
+    BEGIN { base = "WORMATION_PUBLIC_BASE_URL=http://127.0.0.1:" }
+    /^WORMATION_HTTP_PORT=/ { $0 = "WORMATION_HTTP_PORT=" port }
+    $0 == (base old) { $0 = base port }
+    { print }
+  ' "$DIR/.env" > "$DIR/.env.new" &&
     mv -f "$DIR/.env.new" "$DIR/.env" || fail 'The port cannot be saved.' 'Check free disk space and try again.'
 }
 
@@ -400,9 +408,10 @@ load_installation() {
     PORT=$REQUESTED_PORT
     record "$PHASE"
   fi
-  if [ "$(env_port)" != "$PORT" ]; then
+  saved_port=$(env_port)
+  if [ "$saved_port" != "$PORT" ]; then
     [ "$PHASE" != ready ] || fail 'WORMATION_HTTP_PORT in .env was changed.' "Set it back to $PORT, or manage the stack directly with docker compose."
-    write_port
+    write_port "$saved_port"
   fi
 
   if [ "$PHASE" = prepared ]; then
@@ -529,6 +538,8 @@ WORMATION_CREDENTIALS_PRIVATE_KEY=$private
 WORMATION_OIDC_KEY_DIRECTORY=./oidc
 WORMATION_HTTP_BIND=127.0.0.1
 WORMATION_HTTP_PORT=$PORT
+# Local links work only on this computer. For remote reviewers, use the HTTPS Admin UI origin.
+WORMATION_PUBLIC_BASE_URL=http://127.0.0.1:$PORT
 WORMATION_BOOTSTRAP_ADMIN_EMAIL=
 WORMATION_BOOTSTRAP_ADMIN_PASSWORD=
 # Set to false before you allow access from other computers.
