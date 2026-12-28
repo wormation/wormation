@@ -4,10 +4,11 @@ import { createPinia } from 'pinia'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { flowClient, pluginClient } from '@/api/client'
 import { ListNodeTypesResponseSchema } from '@/gen/wormation/v1/flow_pb'
+import { useAuthStore } from '@/stores/auth'
 import {
   FetchPluginResponseSchema, GetCuratedImageResponseSchema, GetPluginFetchResponseSchema, InstallPluginResponseSchema,
-  ListCuratedPluginsResponseSchema, ListPluginsResponseSchema, ListPluginSourcesResponseSchema, PluginQuality,
-  PluginVersionSchema, QualityCheckStatus, SearchPluginsResponseSchema, type PluginVersion,
+  LinkPluginSourceResponseSchema, ListCuratedPluginsResponseSchema, ListPluginsResponseSchema, ListPluginSourcesResponseSchema, PluginDisposition, PluginQuality,
+  PluginOriginSchema, PluginVersionSchema, QualityCheckStatus, SearchPluginsResponseSchema, type PluginVersion,
 } from '@/gen/wormation/v1/plugin_pb'
 import PluginsView from '@/views/PluginsView.vue'
 
@@ -17,7 +18,7 @@ vi.mock('@/api/client', () => ({
   errorMessage: (error: Error) => error.message,
   pluginClient: {
     listPlugins: vi.fn(), listPluginSources: vi.fn(), listCuratedPlugins: vi.fn(), getCuratedImage: vi.fn(),
-    fetchPlugin: vi.fn(), getPluginFetch: vi.fn(), installPlugin: vi.fn(), setPluginActivation: vi.fn(),
+    fetchPlugin: vi.fn(), getPluginFetch: vi.fn(), installPlugin: vi.fn(), linkPluginSource: vi.fn(), setPluginActivation: vi.fn(),
     listPluginCredentials: vi.fn(async () => ({ candidates: [] })), searchPlugins: vi.fn(),
     browseGithub: vi.fn(async () => ({ results: { repositories: [] } })),
   },
@@ -58,7 +59,7 @@ beforeEach(() => {
   URL.createObjectURL = vi.fn(() => 'blob:fixture')
   URL.revokeObjectURL = vi.fn()
   vi.mocked(flowClient.listNodeTypes).mockResolvedValue(create(ListNodeTypesResponseSchema))
-  vi.mocked(pluginClient.listPlugins).mockImplementation(() => Promise.resolve(create(ListPluginsResponseSchema, { plugins: installed })))
+  vi.mocked(pluginClient.listPlugins).mockImplementation(() => Promise.resolve(create(ListPluginsResponseSchema, { plugins: installed, supportsSourceLink: true })))
   vi.mocked(pluginClient.listPluginSources).mockResolvedValue(create(ListPluginSourcesResponseSchema, {
     curatedEnabled: true, discoveryEnabled: true, githubListEnabled: true,
   }))
@@ -184,6 +185,183 @@ it('stops at a mismatch and asks before replacing a package from another source'
     button('Install from this source')?.click()
     await flushPromises()
     expect(vi.mocked(pluginClient.installPlugin).mock.lastCall?.[0]).toEqual({ previewId: 'notes', acceptSourceChange: true })
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})
+
+it.each(['Installed', 'Plugin catalog'])('links from %s only after explicit review and acknowledgement', async tab => {
+  vi.useFakeTimers()
+  installed = [version('notes', 7n, { origin: undefined, nodeCount: 12n, flowCount: 10n })]
+  vi.mocked(pluginClient.fetchPlugin).mockResolvedValue(create(FetchPluginResponseSchema, { id: 'preview' }))
+  vi.mocked(pluginClient.getPluginFetch).mockResolvedValue(create(GetPluginFetchResponseSchema, {
+    ready: true, sourceChange: true, preview: version('notes', 7n),
+    comparison: { installation: 'notes', disposition: PluginDisposition.LINKABLE,
+      checks: [{ label: 'Canonical manifest', passed: true }],
+      conflictingSources: [{ repository: 'another/notes', tag: 'v1.0.0' }] },
+  }))
+  vi.mocked(pluginClient.linkPluginSource).mockImplementation(async () => {
+    const plugin = version('notes', 7n)
+    installed = [plugin]
+    return create(LinkPluginSourceResponseSchema, { plugin })
+  })
+  const view = await open(tab)
+  try {
+    if (tab === 'Installed') {
+      await view.findAll('button').find(b => b.text() === 'Link to Marketplace')?.trigger('click')
+      expect(pluginClient.fetchPlugin).not.toHaveBeenCalled()
+      expect(dialog()?.textContent).toContain('Checks the tested bundle digest')
+      button('Verify release')?.click()
+    } else {
+      await view.get('button[aria-label="Install Notes v1.2.0"]').trigger('click')
+    }
+    await vi.advanceTimersByTimeAsync(1500)
+    await flushPromises()
+    if (tab === 'Plugin catalog') {
+      expect(button('Link source')).toBeUndefined()
+      button('Link existing installation')?.click()
+      await flushPromises()
+    }
+    expect(dialog()?.textContent).toContain('12 nodes in 10 flows')
+    expect(dialog()?.textContent).toContain('another/notes')
+    expect(button('Link source')?.disabled).toBe(true)
+    expect(pluginClient.linkPluginSource).not.toHaveBeenCalled()
+    dialog()?.querySelector<HTMLInputElement>('input[type=checkbox]')?.click()
+    await flushPromises()
+    button('Link source')?.click()
+    await flushPromises()
+    expect(pluginClient.fetchPlugin).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(pluginClient.fetchPlugin).mock.calls[0]?.[0].target).toMatchObject({
+      case: 'curated', value: { package: 'notes', generation: 4n },
+    })
+    expect(pluginClient.linkPluginSource).toHaveBeenCalledWith({
+      previewId: 'preview', expectedInstallation: 'notes', acceptSourceChange: true,
+    }, expect.anything())
+    expect(pluginClient.installPlugin).not.toHaveBeenCalled()
+    expect(pluginClient.setPluginActivation).not.toHaveBeenCalled()
+    expect(view.find('button[aria-label^="Check for updates"]').exists()).toBe(true)
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})
+
+it('uses a different catalog tag only to locate the repository and blocks missing evidence', async () => {
+  vi.useFakeTimers()
+  installed = [version('accounts', 8n, { version: '1.0.0', origin: undefined, credentialProvider: true })]
+  vi.mocked(pluginClient.fetchPlugin).mockResolvedValue(create(FetchPluginResponseSchema, { id: 'job' }))
+  vi.mocked(pluginClient.getPluginFetch)
+    .mockResolvedValueOnce(create(GetPluginFetchResponseSchema, { ready: true, releases: [
+      { package: 'accounts', tag: 'v1.2.0' }, { package: 'accounts', tag: 'v1.0.0' },
+    ] }))
+    .mockResolvedValueOnce(create(GetPluginFetchResponseSchema, {
+      ready: true, preview: version('accounts', 8n, { version: '1.0.0' }),
+      comparison: { installation: 'accounts', disposition: PluginDisposition.BLOCKED,
+        checks: [{ label: 'Canonical manifest', reason: 'Installed manifest hash unavailable' }] },
+    }))
+  const view = await open('Installed')
+  try {
+    await view.findAll('button').find(b => b.text() === 'Link to Marketplace')?.trigger('click')
+    button('Verify release')?.click()
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(vi.mocked(pluginClient.fetchPlugin).mock.calls.map(([r]) => r.target)).toMatchObject([
+      { case: 'github', value: { id: 8n } }, { case: 'preview', value: { listingId: 'job', index: 1 } },
+    ])
+    expect(dialog()?.textContent).toContain('Installed manifest hash unavailable')
+    expect(button('Link source')).toBeUndefined()
+    button('Change source')?.click()
+    await flushPromises()
+    expect(dialog()?.textContent).not.toContain('Installed manifest hash unavailable')
+    expect(pluginClient.searchPlugins).not.toHaveBeenCalled()
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})
+
+it('reloads after an uncertain link result and never replays the preview', async () => {
+  vi.useFakeTimers()
+  installed = [version('accounts', 8n, { origin: undefined, credentialProvider: true })]
+  vi.mocked(pluginClient.fetchPlugin).mockResolvedValue(create(FetchPluginResponseSchema, { id: 'preview' }))
+  vi.mocked(pluginClient.getPluginFetch).mockResolvedValue(create(GetPluginFetchResponseSchema, {
+    ready: true, preview: version('accounts', 8n),
+    comparison: { installation: 'accounts', disposition: PluginDisposition.LINKABLE,
+      checks: [{ label: 'Provider contract digest', passed: true }] },
+  }))
+  vi.mocked(pluginClient.linkPluginSource).mockImplementationOnce(async () => {
+    installed = [version('accounts', 8n, { credentialProvider: true })]
+    throw new Error('Connection closed')
+  })
+  const view = await open('Installed')
+  try {
+    await view.findAll('button').find(b => b.text() === 'Link to Marketplace')?.trigger('click')
+    button('Verify release')?.click()
+    await vi.advanceTimersByTimeAsync(1500)
+    button('Link source')?.click()
+    await flushPromises()
+    expect(dialog()?.textContent).toContain('Check the refreshed Installed list')
+    expect(button('Link source')).toBeUndefined()
+    expect(view.find('button[aria-label^="Check for updates"]').exists()).toBe(true)
+    expect(pluginClient.linkPluginSource).toHaveBeenCalledTimes(1)
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})
+
+it('hides linking when the server does not advertise support', async () => {
+  installed = [version('notes', 7n, { origin: undefined })]
+  vi.mocked(pluginClient.listPlugins).mockResolvedValueOnce(create(ListPluginsResponseSchema, { plugins: installed }))
+  const view = await open('Installed')
+  try {
+    expect(view.text()).toContain('Uploaded package')
+    expect(view.text()).not.toContain('Link to Marketplace')
+  } finally {
+    view.unmount()
+  }
+})
+
+it('drops an in-flight verification when the active tenant changes', async () => {
+  vi.useFakeTimers()
+  installed = [version('notes', 7n, { origin: undefined })]
+  vi.mocked(pluginClient.fetchPlugin).mockResolvedValue(create(FetchPluginResponseSchema, { id: 'preview' }))
+  const view = await open('Installed')
+  try {
+    await view.findAll('button').find(b => b.text() === 'Link to Marketplace')?.trigger('click')
+    button('Verify release')?.click()
+    await flushPromises()
+    expect(pluginClient.fetchPlugin).toHaveBeenCalledOnce()
+    useAuthStore().switchingTenant = 'other'
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(dialog()).toBeNull()
+    expect(pluginClient.getPluginFetch).not.toHaveBeenCalled()
+    expect(pluginClient.linkPluginSource).not.toHaveBeenCalled()
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})
+
+it('shows both release identities on catalog drift and never offers to overwrite', async () => {
+  vi.useFakeTimers()
+  const recorded = create(PluginOriginSchema, { repository: 'original/notes', tag: 'v1.2.0', bundleDigest: 'old' })
+  installed = [version('notes', 7n, { origin: recorded })]
+  vi.mocked(pluginClient.fetchPlugin).mockResolvedValue(create(FetchPluginResponseSchema, { id: 'preview' }))
+  vi.mocked(pluginClient.getPluginFetch).mockResolvedValue(create(GetPluginFetchResponseSchema, {
+    ready: true, preview: version('notes', 7n),
+    comparison: { installation: 'notes', disposition: PluginDisposition.DRIFT, recorded },
+  }))
+  const view = await open()
+  try {
+    await view.get('button[aria-label="Install Notes v1.2.0"]').trigger('click')
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(dialog()?.textContent).toContain('original/notes')
+    expect(dialog()?.textContent).toContain('wormation/notes')
+    expect(dialog()?.textContent).toContain('cannot overwrite')
+    expect(button('Link source')).toBeUndefined()
+    expect(button('Link existing installation')).toBeUndefined()
+    expect(pluginClient.installPlugin).not.toHaveBeenCalled()
   } finally {
     view.unmount()
     vi.useRealTimers()

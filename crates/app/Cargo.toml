@@ -11,6 +11,7 @@ prometheus.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 wormation-db.workspace = true
+wormation-plugin-host.workspace = true
 wormation-queue.workspace = true
 wormation-credentials = { workspace = true, features = ["external"] }
 wormation-dashboards.workspace = true
@@ -41,4 +42,3 @@ hex.workspace = true
 [dev-dependencies]
 async-trait.workspace = true
 wormation-db = { workspace = true, features = ["claim-fixtures"] }
-wormation-plugin-host.workspace = true

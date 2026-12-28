@@ -7,7 +7,7 @@ mod component {
 
     impl guest::exports::wormation::node::node::Guest for Hello {
         fn descriptors() -> Vec<Descriptor> {
-            vec![Descriptor {
+            let hello = Descriptor {
                 kind: "example.hello".into(),
                 display_name: "Hello Plugin".into(),
                 category: "Examples".into(),
@@ -17,7 +17,16 @@ mod component {
                 outputs: vec!["main".into()],
                 dynamic_outputs: true,
                 config_schema: json!({ "fields": fields() }).to_string(),
-            }]
+            };
+            vec![
+                #[cfg(feature = "multi-export-fixture")]
+                Descriptor {
+                    kind: "example.greeting".into(),
+                    display_name: "Another greeting".into(),
+                    ..hello.clone()
+                },
+                hello,
+            ]
         }
 
         fn output_ports(_: String, config: String) -> Vec<String> {

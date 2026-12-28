@@ -760,6 +760,43 @@ reports activity every 25 seconds. The log excludes guest output and raw errors.
 The limits are 33 MiB per bundle, 96 KiB per manifest, 24 MiB per component, two concurrent fetches,
 four staged previews and 16 installed versions per tenant. Manual upload works offline.
 
+=== Link an uploaded version for update checks
+
+As a tenant administrator, open *Installed* and choose *Link to Marketplace*
+beside *Uploaded package*. This also works for disabled versions and credential
+providers. Select a catalog suggestion, enter a public GitHub `owner/repository`,
+search an enabled instance or choose a registered Git source. Suggestions use
+the catalog already available to the tenant. Wormation sends no package names
+to a public search when you open the dialog.
+
+Choose *Verify release*. Wormation looks for the exact installed version.
+A catalog rating applies only to its tested tag and bundle digest. If you
+started from a Marketplace preview or the plugin catalog, choose
+*Link existing installation* when the release matches.
+
+Check the publisher, tag, resolved commit, bundle digest and signature.
+Matching files alone cannot establish trust in a publisher. If another version
+uses a different source, acknowledge that choice separately. Choose
+*Link source* to record the first origin. *Cancel* leaves the upload unchanged.
+The installed code, enabled state, grants, credentials and workflow pins stay
+in place. *Check for updates* now uses this source on demand. Linking works
+even at the 16-version limit and never installs an update.
+
+If the tag is absent, try another source or install a different version
+separately. For a different manifest, component, signer or missing verification
+evidence, keep the current upload and check with the publisher. A recorded
+origin cannot be replaced. If a tag moves or a release asset changes, compare
+the recorded and incoming details before trusting any new version.
+After a timeout, refresh *Installed* first. If the upload still has no source,
+verify again. Expired previews and changed source credentials require a fresh
+preview.
+
+For a rolling upgrade, update the Marketplace workers and server before the
+Admin UI. The UI shows *Link to Marketplace* when the server advertises
+support. Verify signed packages and packages with callback triggers again
+if an older worker staged the preview without the required evidence.
+Upgrading leaves existing uploads unlinked.
+
 == Kinds of plugins
 
 Install a reusable custom node as a directory plugin or a tenant package.

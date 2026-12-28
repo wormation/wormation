@@ -368,19 +368,45 @@ pub async fn consume(
     id: Uuid,
     result: &Value,
     hash: &[u8],
+    curated_enabled: bool,
 ) -> Result<bool> {
     // Same lock order as credential rotation: source before preview.
+    sqlx::query("SELECT s.tenant_id FROM github_search_settings s JOIN plugin_fetches j ON s.tenant_id=j.tenant_id
+        WHERE j.tenant_id=$1 AND j.id=$2 AND j.actor_id=$3 AND j.instance_id IS NULL AND j.source_id IS NULL FOR SHARE OF s")
+        .bind(tenant).bind(id).bind(actor).execute(&mut *db).await?;
     sqlx::query("SELECT s.id FROM plugin_marketplace_instances s JOIN plugin_fetches j ON s.tenant_id=j.tenant_id AND s.id=j.instance_id
         WHERE j.tenant_id=$1 AND j.id=$2 AND j.actor_id=$3 FOR SHARE OF s")
         .bind(tenant).bind(id).bind(actor).execute(&mut *db).await?;
     sqlx::query("SELECT s.id FROM plugin_sources s JOIN plugin_fetches j ON s.tenant_id=j.tenant_id AND s.id=j.source_id
         WHERE j.tenant_id=$1 AND j.id=$2 AND j.actor_id=$3 FOR SHARE OF s")
         .bind(tenant).bind(id).bind(actor).execute(&mut *db).await?;
+    // A Git or named forge credential can also be edited in place without
+    // changing the registration. Lock its current revision through commit.
     Ok(sqlx::query("DELETE FROM plugin_fetches j WHERE tenant_id=$1 AND actor_id=$2 AND id=$3
         AND result=$4 AND sha256(bundle)=$5 AND expires_at>clock_timestamp()
+        AND EXISTS (SELECT FROM memberships m WHERE m.tenant_id=j.tenant_id AND m.user_id=j.actor_id
+                    AND m.role IN ('owner','admin') FOR SHARE)
+        AND (result->>'source') IS NOT DISTINCT FROM source_id::text
+        AND (result#>>'{instance,id}') IS NOT DISTINCT FROM instance_id::text
+        AND (source_id IS NOT NULL OR instance_id IS NOT NULL OR result->>'transport'='github')
+        AND (instance_id IS NOT NULL OR source_id IS NOT NULL OR
+             coalesce(release_revision,0)=coalesce((SELECT s.release_revision FROM github_search_settings s WHERE s.tenant_id=j.tenant_id),0))
+        AND (request->'Preview'=result->'release' OR ($6 AND request ? 'Curated'
+            AND request#>>'{Curated,sha256}'=result->>'bundle'
+            AND request#>>'{Curated,tag}'=result#>>'{release,tag}'
+            AND request#>>'{Curated,package}'=result#>>'{release,package}'
+            AND request#>>'{Curated,repository}'=result#>>'{release,repository}'
+            AND request#>>'{Curated,id}'=result#>>'{release,repository_id}'))
         AND (instance_id IS NULL OR EXISTS (SELECT FROM plugin_marketplace_instances i
-            WHERE i.tenant_id=j.tenant_id AND i.id=j.instance_id AND i.revision=j.instance_revision AND i.enabled))
+            WHERE i.tenant_id=j.tenant_id AND i.id=j.instance_id AND i.revision=j.instance_revision AND i.enabled
+              AND (i.credential_id IS NULL OR EXISTS (SELECT FROM credentials c WHERE c.tenant_id=j.tenant_id
+                   AND c.id=i.credential_id AND c.updated_at<=j.created_at FOR SHARE))
+              AND i.provider=j.result->>'transport' AND i.base_url=j.result#>>'{instance,base_url}'))
         AND (source_id IS NULL OR EXISTS (
-          SELECT FROM plugin_sources s WHERE s.tenant_id=j.tenant_id AND s.id=j.source_id AND s.revision=j.source_revision))")
-        .bind(tenant).bind(actor).bind(id).bind(result).bind(hash).execute(db).await?.rows_affected()>0)
+          SELECT FROM plugin_sources s WHERE s.tenant_id=j.tenant_id AND s.id=j.source_id AND s.revision=j.source_revision
+              AND (s.credential_id IS NULL OR EXISTS (SELECT FROM credentials c WHERE c.tenant_id=j.tenant_id
+                   AND c.id=s.credential_id AND c.updated_at<=j.created_at FOR SHARE))
+              AND j.result->>'transport'='git' AND s.package=j.result#>>'{release,package}'
+              AND s.repository=j.result#>>'{release,repository}'))")
+        .bind(tenant).bind(actor).bind(id).bind(result).bind(hash).bind(curated_enabled).execute(db).await?.rows_affected()>0)
 }

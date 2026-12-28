@@ -30,7 +30,7 @@ pub async fn bind_releases(
         WHERE github_search_settings.release_revision=$3
         RETURNING release_revision").bind(tenant).bind(credential).bind(expected).fetch_optional(&mut *tx).await?;
     if let Some(revision) = revision {
-        sqlx::query("DELETE FROM plugin_fetches WHERE tenant_id=$1 AND source_id IS NULL AND instance_id IS NULL AND (request ? 'Github' OR request ? 'Preview')")
+        sqlx::query("DELETE FROM plugin_fetches WHERE tenant_id=$1 AND source_id IS NULL AND instance_id IS NULL AND (request ? 'Github' OR request ? 'Preview' OR request ? 'Curated')")
             .bind(tenant).execute(&mut *tx).await?;
         team::audit(
             &mut *tx,

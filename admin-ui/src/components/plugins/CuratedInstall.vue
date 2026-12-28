@@ -5,17 +5,19 @@ import { errorMessage, pluginClient } from '@/api/client'
 import PluginProgress from '@/components/PluginProgress.vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { usePluginRetry } from '@/composables/usePluginRetry'
 import { CuratedSelectionSchema, PluginFetchPhase, type CuratedPlugin, type PluginVersion } from '@/gen/wormation/v1/plugin_pb'
-import { pollPlugin } from '@/lib/pluginFetch'
+import { existingInstallation, pollPlugin, type PluginJob } from '@/lib/pluginFetch'
 
 // Installs the queue in order: credential providers first, then the plugin.
 // New versions stay disabled, so nothing gets access before the approval step.
 const props = defineProps<{ queue: CuratedPlugin[]; generation: bigint }>()
-const emit = defineEmits<{ installed: [plugins: PluginVersion[]]; close: []; refresh: [] }>()
+const emit = defineEmits<{ existing: [job: PluginJob]; installed: [plugins: PluginVersion[]]; close: []; refresh: [] }>()
 const index = ref(0)
 const phase = ref<'Queue' | 'Download' | 'Validate' | 'Review' | 'Install'>('Queue')
 const log = ref<string[]>([])
 const error = ref('')
+const { retry, delay } = usePluginRetry()
 const sourceChange = ref('')
 const done: PluginVersion[] = []
 const controller = new AbortController()
@@ -30,6 +32,7 @@ async function install(previewId: string, acceptSourceChange: boolean) {
   index.value++
 }
 async function run() {
+  if (retry.value) return
   error.value = ''
   try {
     while (plugin.value) {
@@ -39,9 +42,14 @@ async function run() {
         package: plugin.value.package, generation: props.generation,
       }) }, 0, false, controller.signal, () => !controller.signal.aborted, job => {
         log.value = job.validationLog
+        delay(job.retrySeconds)
         phase.value = job.phase === PluginFetchPhase.VALIDATING ? 'Validate'
           : job.phase === PluginFetchPhase.DOWNLOADING ? 'Download' : 'Queue'
       })
+      if (existingInstallation(data)) {
+        emit('existing', { id, data })
+        return
+      }
       if (data.sourceChange) {
         phase.value = 'Review'
         sourceChange.value = id
@@ -155,9 +163,10 @@ onUnmounted(() => controller.abort())
           </Button>
           <Button
             v-else
+            :disabled="retry > 0"
             @click="run"
           >
-            Try again
+            {{ retry ? `Retry in ${retry}s` : 'Try again' }}
           </Button>
         </template>
       </DialogFooter>

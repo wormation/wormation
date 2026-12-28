@@ -1,12 +1,17 @@
 import { create } from '@bufbuild/protobuf'
 import { pluginClient } from '@/api/client'
 import {
-  MarketplaceQuerySchema, PluginRepositorySchema, type FetchPluginRequest,
+  MarketplaceQuerySchema, PluginDisposition, PluginRepositorySchema, type FetchPluginRequest,
   type GetPluginFetchResponse, type MarketplaceInstance, type PluginOrigin, type PluginRepository,
 } from '@/gen/wormation/v1/plugin_pb'
 
 export type Target = FetchPluginRequest['target']
 export type Remote = Extract<Target, { case: 'github' | 'sourceId' | 'marketplace' }>
+export type PluginJob = { id: string; data: GetPluginFetchResponse }
+
+export function existingInstallation(data: GetPluginFetchResponse) {
+  return data.comparison !== undefined && data.comparison.disposition !== PluginDisposition.NEW
+}
 
 export function repositoryTarget(repo: PluginRepository, instance?: MarketplaceInstance): Remote {
   if (!instance) return { case: 'github', value: repo }

@@ -19,13 +19,14 @@ type Row = {
   nodes: { kind: string; id: string; descriptor?: NodeType }[]
   update: { reasons: string; warning?: string }
 }
-const props = defineProps<{ rows: Row[]; curated: Map<string, CuratedPlugin>; busy: boolean; reportsSize: boolean }>()
+const props = defineProps<{ rows: Row[]; curated: Map<string, CuratedPlugin>; busy: boolean; reportsSize: boolean; supportsLink?: boolean }>()
 const emit = defineEmits<{
   open: [plugin: PluginVersion]
   remove: [plugin: PluginVersion]
   upgrade: [plugin: PluginVersion]
   updates: [origin: PluginOrigin]
   install: [plugin: CuratedPlugin]
+  link: [plugin: PluginVersion]
 }>()
 const auth = useAuthStore()
 const query = ref('')
@@ -79,7 +80,9 @@ function quality(plugin: PluginVersion) {
     >
       <li
         v-for="{ plugin, nodes, update } in shown"
+        :id="`installation-${plugin.installation}`"
         :key="`${plugin.package}@${plugin.version}`"
+        tabindex="-1"
         class="min-w-0 rounded-2xl border bg-card p-4 text-card-foreground shadow-sm transition-colors hover:border-primary/40 sm:p-5"
       >
         <div class="flex flex-wrap items-center justify-between gap-4">
@@ -140,8 +143,18 @@ function quality(plugin: PluginVersion) {
                 {{ update.warning }} · Use Check for updates to refresh.
               </p>
               <p class="text-sm text-muted-foreground [overflow-wrap:anywhere]">
-                <span v-if="plugin.origin?.instanceName">{{ plugin.origin.instanceName }} · </span>
+                <span v-if="plugin.origin">{{ plugin.origin.instanceName || (plugin.origin.sourceId ? 'Git' : 'GitHub') }} · </span>
                 {{ plugin.origin?.repository || 'Uploaded package' }}
+                <span v-if="plugin.origin?.tag"> · {{ plugin.origin.tag }}</span>
+                <Button
+                  v-if="supportsLink && plugin.installation && !plugin.origin"
+                  size="sm"
+                  variant="link"
+                  :disabled="busy"
+                  @click="emit('link', plugin)"
+                >
+                  Link to Marketplace
+                </Button>
               </p>
             </div>
           </div>

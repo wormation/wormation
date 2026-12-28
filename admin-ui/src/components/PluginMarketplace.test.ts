@@ -10,7 +10,7 @@ import type { GetPluginFetchResponse } from '@/gen/wormation/v1/plugin_pb'
 import { BrowseGithubResponseSchema, FetchPluginResponseSchema, GetPluginFetchResponseSchema, ListPluginSourcesResponseSchema, PluginFetchPhase, SearchPluginsResponseSchema } from '@/gen/wormation/v1/plugin_pb'
 import PluginMarketplace from './PluginMarketplace.vue'
 import MarketplaceRepository from './MarketplaceRepository.vue'
-import { GithubLimitReason, MarketplaceInstanceSchema, PluginOriginSchema } from '@/gen/wormation/v1/plugin_pb'
+import { GithubLimitReason, MarketplaceInstanceSchema, PluginDisposition, PluginOriginSchema } from '@/gen/wormation/v1/plugin_pb'
 
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ administrator: true }) }))
 vi.mock('@/api/client', () => ({
@@ -616,6 +616,36 @@ it('derives a new instance URL from its API credential and clears it when switch
   expect(view.get<HTMLInputElement>('input[type="url"]').element.value).toBe('')
   expect(view.getComponent(SimpleSelect).props('modelValue')).toBe('anonymous')
   view.unmount()
+})
+
+it('hands a duplicate to the source review without offering installation', async () => {
+  vi.useFakeTimers()
+  vi.mocked(pluginClient.listPluginSources).mockResolvedValue(create(ListPluginSourcesResponseSchema, {
+    sources: [{ id: 'private', name: 'Private' }],
+  }))
+  vi.mocked(pluginClient.getPluginFetch)
+    .mockResolvedValueOnce(create(GetPluginFetchResponseSchema, {
+      ready: true, releases: [{ package: 'example', tag: 'v1.0.0' }],
+    }))
+    .mockResolvedValueOnce(create(GetPluginFetchResponseSchema, {
+      ready: true, preview: { package: 'example', version: '1.0.0', origin: { sourceId: 'private' } },
+      comparison: { installation: 'installed', disposition: PluginDisposition.LINKABLE },
+    }))
+  const view = mount(PluginMarketplace, { props: { installed: [], modelValue: 'Private sources' } })
+  try {
+    await flushPromises()
+    await view.findAll('button').find(b => b.text() === 'Refresh versions')?.trigger('click')
+    await vi.advanceTimersByTimeAsync(1000)
+    await view.findAll('button').find(b => b.text() === 'Preview')?.trigger('click')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(view.emitted('existing')).toMatchObject([[{ id: 'job', data: { comparison: { installation: 'installed' } } }]])
+    expect(view.text()).not.toContain('Install version')
+    expect(pluginClient.searchPlugins).not.toHaveBeenCalled()
+    expect(pluginClient.browseGithub).not.toHaveBeenCalled()
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
 })
 
 it('keeps waiting through a long validation and pauses for explicit review', async () => {

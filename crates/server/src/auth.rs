@@ -329,6 +329,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.PluginService/RemovePluginSource"
         | "/wormation.v1.PluginService/FetchPlugin"
         | "/wormation.v1.PluginService/GetPluginFetch"
+        | "/wormation.v1.PluginService/LinkPluginSource"
         | "/wormation.v1.PluginService/InstallPlugin" => session && scoped(Scope::Admin),
         "/wormation.v1.PluginService/ListPluginCredentials"
         | "/wormation.v1.PluginService/ListPluginRemovalCredentials" => {
@@ -1112,6 +1113,7 @@ mod tests {
             "/wormation.v1.PluginService/FetchPlugin",
             "/wormation.v1.PluginService/GetPluginFetch",
             "/wormation.v1.PluginService/InstallPlugin",
+            "/wormation.v1.PluginService/LinkPluginSource",
             "/wormation.v1.TeamService/UpdateTenantProfile",
             "/wormation.v1.TeamService/SetTenantLogo",
             "/wormation.v1.TeamService/ListTenantIconChoices",

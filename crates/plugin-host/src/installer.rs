@@ -115,6 +115,12 @@ impl Package {
             "tenant_hosts":self.prepared.manifest.tenant_hosts,
             "hosts_from_credentials":self.prepared.manifest.hosts_from_credentials,
             "icon":self.icon(),"icons":self.icons});
+        if let Some(signer) = &self.prepared.signer {
+            summary["signer"] = json!(signer);
+        }
+        if !self.prepared.callback_triggers.is_empty() {
+            summary["callbacks"] = json!(self.prepared.callback_triggers);
+        }
         if let Some(protocol) = &self.prepared.manifest.protocol {
             summary["protocol"] = json!(protocol);
             summary["execution"] = json!(self.prepared.manifest.execution);

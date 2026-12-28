@@ -35,6 +35,7 @@ service PluginService {
   rpc FetchPlugin(FetchPluginRequest) returns (FetchPluginResponse);
   rpc GetPluginFetch(GetPluginFetchRequest) returns (GetPluginFetchResponse);
   rpc InstallPlugin(InstallPluginRequest) returns (InstallPluginResponse);
+  rpc LinkPluginSource(LinkPluginSourceRequest) returns (LinkPluginSourceResponse);
   rpc ListPlugins(ListPluginsRequest) returns (ListPluginsResponse);
   rpc UploadPlugin(UploadPluginRequest) returns (UploadPluginResponse);
   rpc SetPluginActivation(SetPluginActivationRequest) returns (SetPluginActivationResponse);
@@ -569,7 +570,38 @@ message GetPluginFetchResponse {
   GithubUpdate github_update = 15;
   GithubLimitReason limit_reason = 16;
   bool truncated = 17;
+  // Present for verified previews on servers that support source linking.
+  PluginComparison comparison = 18;
 }
+enum PluginDisposition {
+  PLUGIN_DISPOSITION_UNSPECIFIED = 0;
+  PLUGIN_DISPOSITION_NEW = 1;
+  PLUGIN_DISPOSITION_LINKABLE = 2;
+  PLUGIN_DISPOSITION_BLOCKED = 3;
+  PLUGIN_DISPOSITION_ALREADY_LINKED = 4;
+  PLUGIN_DISPOSITION_DRIFT = 5;
+}
+message PluginVerification {
+  string label = 1;
+  bool passed = 2;
+  string reason = 3;
+}
+message PluginComparison {
+  PluginDisposition disposition = 1;
+  string installation = 2;
+  repeated PluginVerification checks = 3;
+  string manifest_digest = 4;
+  string installed_manifest_digest = 5;
+  string installed_digest = 6;
+  PluginOrigin recorded = 7;
+  repeated PluginOrigin conflicting_sources = 8;
+}
+message LinkPluginSourceRequest {
+  string preview_id = 1;
+  string expected_installation = 2;
+  bool accept_source_change = 3;
+}
+message LinkPluginSourceResponse { PluginVersion plugin = 1; }
 enum GithubLimitReason {
   GITHUB_LIMIT_REASON_UNSPECIFIED = 0;
   GITHUB_LIMIT_REASON_SEARCH = 1;
@@ -588,6 +620,7 @@ message ListPluginsResponse {
   repeated PluginVersion plugins = 1;
   // Set by servers that report compiled_size_bytes.
   bool reports_compiled_size = 2;
+  bool supports_source_link = 3;
 }
 
 message UploadPluginRequest {

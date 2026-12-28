@@ -8,6 +8,7 @@ import SimpleSelect from '@/components/SimpleSelect.vue'
 import type { useCuratedPlugins } from '@/composables/useCuratedPlugins'
 import type { CuratedPlugin, PluginVersion } from '@/gen/wormation/v1/plugin_pb'
 import { installState, qualityLevels } from '@/lib/pluginQuality'
+import type { PluginJob } from '@/lib/pluginFetch'
 import CuratedDetails from './CuratedDetails.vue'
 import CuratedIcon from './CuratedIcon.vue'
 import CuratedImage from './CuratedImage.vue'
@@ -17,6 +18,7 @@ import QualityChecks from './QualityChecks.vue'
 
 const props = defineProps<{ curated: ReturnType<typeof useCuratedPlugins>; installed: PluginVersion[]; visible: boolean }>()
 const emit = defineEmits<{
+  existing: [job: PluginJob]
   installed: [plugins: PluginVersion[]]
   versions: [plugin: CuratedPlugin]
   manage: [plugin: PluginVersion]
@@ -58,6 +60,7 @@ const age = computed(() => {
 })
 /** Curated credential providers that this tenant still needs. */
 function missingProviders(plugin: CuratedPlugin) {
+  if (props.installed.some(v => v.package === plugin.package && `v${v.version}` === plugin.tag)) return []
   return plugin.requires.flatMap(name => {
     const provider = byPackage.value.get(name)
     const present = provider && props.installed.some(version =>
@@ -361,6 +364,7 @@ defineExpose({ install })
     v-if="queue.length && list"
     :queue="queue"
     :generation="list.generation"
+    @existing="queue = []; emit('existing', $event)"
     @installed="finished"
     @close="queue = []"
     @refresh="queue = []; load(true)"

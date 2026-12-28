@@ -15,6 +15,7 @@ pub mod discovery;
 pub mod forge;
 #[cfg(test)]
 mod github_tests;
+pub mod installation;
 mod versions;
 
 pub const BUNDLE: usize = 33 * 1024 * 1024;

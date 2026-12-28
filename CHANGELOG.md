@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Tenant administrators can link an uploaded plugin or credential provider
+  to a matching Marketplace release for update checks. Linking preserves the
+  installed version, permissions, credential links and pinned workflows.
+
 ## [0.73.1] - 2026-12-28
 
 ### Fixed

@@ -19,7 +19,7 @@ import PluginProgress from '@/components/PluginProgress.vue'
 import PluginDevelopment from '@/components/PluginDevelopment.vue'
 import MarketplaceInstances from '@/components/MarketplaceInstances.vue'
 import { useConfirm } from '@/composables/useConfirm'
-import { originTarget, pollPlugin, repositoryTarget, type Remote, type Target } from '@/lib/pluginFetch'
+import { existingInstallation, originTarget, pollPlugin, repositoryTarget, type PluginJob as Job, type Remote, type Target } from '@/lib/pluginFetch'
 import {
   PluginSourceSchema,
   MarketplaceQuerySchema,
@@ -35,7 +35,6 @@ import {
   type ListPluginSourcesResponse,
   PluginFetchPhase,
   PluginSelectionSchema,
-  type GetPluginFetchResponse,
   type PluginVersion,
   type CuratedPlugin,
   type PluginOrigin,
@@ -46,7 +45,7 @@ import {
 
 const tab = defineModel<string>({ required: true })
 const props = defineProps<{ installed: PluginVersion[]; curated?: Map<string, CuratedPlugin> }>()
-const emit = defineEmits<{ installed: [plugin: PluginVersion | undefined]; catalog: [data: ListPluginSourcesResponse | null]; githubUpdate: [instance: string, update: GithubUpdate]; installCurated: [plugin: CuratedPlugin] }>()
+const emit = defineEmits<{ existing: [job: Job]; installed: [plugin: PluginVersion | undefined]; catalog: [data: ListPluginSourcesResponse | null]; githubUpdate: [instance: string, update: GithubUpdate]; installCurated: [plugin: CuratedPlugin] }>()
 const confirm = useConfirm()
 // Assume the default until the settings arrive, so the tabs do not change place.
 const curatedEnabled = ref(true)
@@ -182,7 +181,6 @@ function startClock() {
 const remote = ref<Remote>()
 const prerelease = ref(false)
 const page = ref(0)
-type Job = { id: string; data: GetPluginFetchResponse }
 const listing = ref<Job>()
 const review = ref<Job>()
 const accepted = ref(false)
@@ -579,7 +577,9 @@ function inspect(listingId: string, index: number) {
     selection.value = `${release.package} ${release.tag}`
     accepted.value = false
     review.value = undefined
-    review.value = await fetchJob({ case: 'preview', value: create(PluginSelectionSchema, { listingId, index }) })
+    const job = await fetchJob({ case: 'preview', value: create(PluginSelectionSchema, { listingId, index }) })
+    if (existingInstallation(job.data)) emit('existing', job)
+    else review.value = job
   })
 }
 function install(previewId: string) {

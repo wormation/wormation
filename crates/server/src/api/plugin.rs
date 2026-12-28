@@ -1,7 +1,7 @@
 use super::parse_id;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use tonic::{Request, Response, Status};
+use wormation_app::marketplace::installation::{self, Confirmation, Disposition, Selection};
 use wormation_app::marketplace::{self, Listing, Release, Task};
 use wormation_app::plugin_credentials::{self, Change, Preview, Review};
 use wormation_auth::Scope;
@@ -451,12 +451,44 @@ async fn source(
     })
 }
 
-fn changed(previous: &Value, next: &Value) -> bool {
-    let a = &previous["release"];
-    let b = &next["release"];
-    previous["instance"]["id"] != next["instance"]["id"]
-        || a["repository"] != b["repository"]
-        || a["repository_id"] != b["repository_id"]
+fn comparison(result: installation::Comparison, data: &Value) -> pb::PluginComparison {
+    let installed = result.installed.as_ref();
+    pb::PluginComparison {
+        disposition: match result.disposition {
+            Disposition::New => pb::PluginDisposition::New,
+            Disposition::Linkable => pb::PluginDisposition::Linkable,
+            Disposition::Blocked => pb::PluginDisposition::Blocked,
+            Disposition::AlreadyLinked => pb::PluginDisposition::AlreadyLinked,
+            Disposition::Drift => pb::PluginDisposition::Drift,
+        } as i32,
+        installation: installed
+            .map(|e| e.row.installation.to_string())
+            .unwrap_or_default(),
+        checks: result
+            .checks
+            .into_iter()
+            .map(|(label, failure)| pb::PluginVerification {
+                label: label.into(),
+                passed: failure.is_none(),
+                reason: failure.unwrap_or_default().into(),
+            })
+            .collect(),
+        manifest_digest: data["package"]["manifest"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+        installed_manifest_digest: installed
+            .and_then(|e| e.manifest_hash.as_ref())
+            .map(hex::encode)
+            .unwrap_or_default(),
+        installed_digest: installed
+            .map(|e| hex::encode(&e.row.digest))
+            .unwrap_or_default(),
+        recorded: installed
+            .and_then(|e| e.row.provenance.as_ref())
+            .map(origin),
+        conflicting_sources: result.conflicts.iter().map(origin).collect(),
+    }
 }
 
 async fn instance(
@@ -560,7 +592,7 @@ fn preview(value: &Value) -> Result<pb::PluginVersion, Status> {
             None => Default::default(),
         }),
         package: r.package,
-        version: r.tag[1..].into(),
+        version: r.tag.strip_prefix('v').ok_or_else(missing)?.into(),
         digest: package["component"].as_str().ok_or_else(missing)?.into(),
         kinds: serde_json::from_value(package["kinds"].clone()).map_err(|_| missing())?,
         requested_hosts: serde_json::from_value(package["hosts"].clone()).map_err(|_| missing())?,
@@ -1527,12 +1559,16 @@ impl PluginService for PluginApi {
                         "The curated list has changed. Refresh it and try again.",
                     )
                 })?;
-                release_revision = Some(
-                    jobs::github::releases(&self.0.pool, tenant)
-                        .await
-                        .map_err(db_err)?
-                        .1,
-                );
+                let (_, revision) = jobs::github::releases(&self.0.pool, tenant)
+                    .await
+                    .map_err(db_err)?;
+                if input
+                    .expected_release_revision
+                    .is_some_and(|r| r != revision)
+                {
+                    return Err(refresh_releases());
+                }
+                release_revision = Some(revision);
                 (
                     None,
                     Task::Curated {
@@ -1715,14 +1751,12 @@ impl PluginService for PluginApi {
                 response.search = Some(self.search_response(tenant, page, job.instance_id).await?);
             } else if data.get("release").is_some() {
                 let version = preview(&data)?;
-                response.source_change = plugins::list(&self.0.pool, tenant)
+                let mut db = self.0.pool.acquire().await.map_err(super::database_error)?;
+                let result = installation::compare(&mut db, tenant, &data, false)
                     .await
-                    .map_err(db_err)?
-                    .iter()
-                    .any(|v| {
-                        v.package == version.package
-                            && v.provenance.as_ref().is_some_and(|old| changed(old, &data))
-                    });
+                    .map_err(super::app_err)?;
+                response.source_change = !result.conflicts.is_empty();
+                response.comparison = Some(comparison(result, &data));
                 response.preview = Some(version);
             } else if data["tested"] != true {
                 if let Some(summary) = data.get("github_update") {
@@ -1754,57 +1788,50 @@ impl PluginService for PluginApi {
         Ok(Response::new(response))
     }
 
+    async fn link_plugin_source(
+        &self,
+        req: Request<pb::LinkPluginSourceRequest>,
+    ) -> Result<Response<pb::LinkPluginSourceResponse>, Status> {
+        let (tenant, actor) = caller(&req)?;
+        let input = req.into_inner();
+        let row = Selection {
+            tenant,
+            actor,
+            preview: parse_id(&input.preview_id)?,
+            accept_source_change: input.accept_source_change,
+        }
+        .link(
+            &self.0.pool,
+            &self.0.plugins,
+            parse_id(&input.expected_installation)?,
+        )
+        .await
+        .map_err(super::app_err)?;
+        Ok(Response::new(pb::LinkPluginSourceResponse {
+            plugin: Some(to_pb(row)),
+        }))
+    }
+
     async fn install_plugin(
         &self,
         req: Request<pb::InstallPluginRequest>,
     ) -> Result<Response<pb::InstallPluginResponse>, Status> {
         let (tenant, actor) = caller(&req)?;
         let id = parse_id(&req.get_ref().preview_id)?;
-        let (mut data, bytes) = jobs::staged(&self.0.pool, tenant, actor, id)
-            .await
-            .map_err(db_err)?
-            .ok_or_else(missing)?;
-        let hash = Sha256::digest(&bytes);
-        let r: Release = serde_json::from_value(data["release"].clone()).map_err(|_| missing())?;
-        if (data["transport"] != "git" && !marketplace::public_enabled())
-            || data["bundle"] != hex::encode(hash)
-        {
-            return Err(missing());
+        let Confirmation {
+            mut tx,
+            data,
+            release: r,
+            package,
+        } = Selection {
+            tenant,
+            actor,
+            preview: id,
+            accept_source_change: req.get_ref().accept_source_change,
         }
-        let package = Package::from_bundle(&self.0.plugins, &bytes, &r.package, &r.tag)
-            .await
-            .map_err(|_| {
-                Status::failed_precondition("Signature policy or validation changed; preview again")
-            })?;
-        package
-            .check_protocol(&self.0.pool)
-            .await
-            .map_err(|e| Status::failed_precondition(e.to_string()))?;
-        if package.summary() != data["package"] {
-            return Err(missing());
-        }
-        let mut tx = self.0.pool.begin().await.map_err(super::database_error)?;
-        sqlx::query("SELECT id FROM tenants WHERE id=$1 FOR NO KEY UPDATE")
-            .bind(tenant)
-            .execute(&mut *tx)
-            .await
-            .map_err(super::database_error)?;
-        if !jobs::consume(&mut tx, tenant, actor, id, &data, hash.as_slice())
-            .await
-            .map_err(db_err)?
-        {
-            return Err(missing());
-        }
-        if let Some(fields) = data.as_object_mut() {
-            fields.remove("quota");
-        }
-        let previous:Vec<Value>=sqlx::query_scalar("SELECT provenance FROM plugin_versions WHERE tenant_id=$1 AND package=$2 AND provenance IS NOT NULL")
-            .bind(tenant).bind(&r.package).fetch_all(&mut *tx).await.map_err(super::database_error)?;
-        if !req.get_ref().accept_source_change && previous.iter().any(|old| changed(old, &data)) {
-            return Err(Status::failed_precondition(
-                "Confirm the package source change explicitly",
-            ));
-        }
+        .confirm(&self.0.pool, &self.0.plugins)
+        .await
+        .map_err(super::app_err)?;
         let mut result = plugins::install(
             &mut tx,
             tenant,
@@ -1910,6 +1937,7 @@ impl PluginService for PluginApi {
             }
         }
         Ok(Response::new(pb::ListPluginsResponse {
+            supports_source_link: true,
             reports_compiled_size: true,
             plugins: plugins
                 .into_iter()
@@ -2266,6 +2294,44 @@ impl PluginService for PluginApi {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    #[test]
+    fn link_requires_an_admin_user_session() {
+        use super::{Scope, Uuid, caller, pb};
+        use wormation_auth::{ApiToken, Principal, Role};
+
+        let mut req = tonic::Request::new(pb::LinkPluginSourceRequest::default());
+        let mut principal = Principal {
+            tenant_id: Uuid::new_v4(),
+            user_id: Some(Uuid::new_v4()),
+            role: Role::Editor,
+            api_token: None,
+            email: String::new(),
+            display_name: String::new(),
+            super_admin: false,
+        };
+        req.extensions_mut().insert(principal.clone());
+        assert_eq!(
+            caller(&req).unwrap_err().code(),
+            tonic::Code::PermissionDenied
+        );
+        principal.role = Role::Admin;
+        principal.api_token = Some(ApiToken {
+            id: Uuid::new_v4(),
+            scopes: [Scope::Admin].into(),
+        });
+        req.extensions_mut().insert(principal.clone());
+        assert_eq!(
+            caller(&req).unwrap_err().code(),
+            tonic::Code::PermissionDenied
+        );
+        principal.api_token = None;
+        req.extensions_mut().insert(principal.clone());
+        assert_eq!(
+            caller(&req).unwrap(),
+            (principal.tenant_id, principal.user_id.unwrap())
+        );
+    }
 
     #[test]
     fn lookup_review_requires_one_unambiguous_binding() {

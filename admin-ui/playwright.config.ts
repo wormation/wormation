@@ -7,7 +7,7 @@ const agents = Boolean(process.env.E2E_MCP_AGENTS)
 const notifications = process.env.E2E_NOTIFICATIONS === '1'
 const api = `http://127.0.0.1:${agents ? 18390 : 18380}`
 const app = `http://127.0.0.1:${agents ? 18391 : 18381}`
-const fixture = 'http://127.0.0.1:18382'
+const fixture = `http://127.0.0.1:${process.env.E2E_PLUGIN_LINK ? 18392 : 18382}`
 const keys = generateKeyPairSync('x25519')
 const credentialPrivateKey = keys.privateKey
   .export({ type: 'pkcs8', format: 'der' })
@@ -15,7 +15,7 @@ const credentialPrivateKey = keys.privateKey
   .toString('hex')
 const credentialPublicKey = keys.publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('hex')
 // The rotation drill starts and stops its two isolated workers itself.
-const externalWorker = process.env.E2E_CONNECT_DRILL || process.env.E2E_PLUGIN_NETWORK || process.env.E2E_LOOP_DRILL
+const externalWorker = process.env.E2E_CONNECT_DRILL || process.env.E2E_PLUGIN_NETWORK || process.env.E2E_LOOP_DRILL || process.env.E2E_PLUGIN_LINK
 if (externalWorker) process.env.E2E_DRILL_KEY ??= credentialPrivateKey
 
 export default defineConfig({

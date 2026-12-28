@@ -1121,9 +1121,17 @@ async fn marketplace_fences_leases_previews_and_rotation(pool: PgPool) {
     }
     let mut tx = pool.begin().await.unwrap();
     assert!(
-        !consume(&mut tx, t, actor, a.id, &json!({"ok":true}), &[0; 32])
-            .await
-            .unwrap()
+        !consume(
+            &mut tx,
+            t,
+            actor,
+            a.id,
+            &json!({"ok":true}),
+            &[0; 32],
+            false
+        )
+        .await
+        .unwrap()
     );
     tx.rollback().await.unwrap();
     sqlx::query("UPDATE plugin_fetches SET expires_at=now() WHERE tenant_id=$1 AND id=$2")

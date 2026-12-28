@@ -115,6 +115,83 @@ pub async fn list(pool: &PgPool, tenant: Uuid) -> Result<Vec<Version>> {
     .await?)
 }
 
+/// Recompute the component hash in Postgres, including for disabled installs.
+/// A data-only provider stores the contract digest and an empty component.
+#[derive(sqlx::FromRow)]
+pub struct Evidence {
+    #[sqlx(flatten)]
+    pub row: Version,
+    pub manifest_hash: Option<Vec<u8>>,
+    pub component_valid: bool,
+    pub dependency_valid: bool,
+    pub callbacks: serde_json::Value,
+}
+
+pub async fn evidence(
+    db: &mut sqlx::PgConnection,
+    tenant: Uuid,
+    package: &str,
+    version: &str,
+    lock: bool,
+) -> Result<Option<Evidence>> {
+    macro_rules! select {
+        ($lock:literal) => {
+            concat!("SELECT ", columns!(), ", manifest_hash,
+                CASE WHEN cardinality(kinds)=0 THEN octet_length(component)=0
+                     ELSE sha256(component)=digest END AS component_valid,
+                CASE WHEN provider_pin IS NULL OR cardinality(kinds)=0 THEN provider_installation IS NULL
+                     ELSE EXISTS (SELECT FROM plugin_versions p WHERE p.tenant_id=v.tenant_id
+                          AND p.installation=v.provider_installation AND cardinality(p.kinds)=0
+                          AND p.provider_pin=v.provider_pin AND p.signer IS NOT DISTINCT FROM v.signer)
+                END AS dependency_valid, coalesce(callback_triggers,'{}') AS callbacks
+                FROM plugin_versions v WHERE tenant_id=$1 AND package=$2 AND version=$3", $lock)
+        };
+    }
+    Ok(sqlx::query_as(if lock {
+        select!(" FOR UPDATE")
+    } else {
+        select!("")
+    })
+    .bind(tenant)
+    .bind(package)
+    .bind(version)
+    .fetch_optional(db)
+    .await?)
+}
+
+pub async fn origins(
+    db: &mut sqlx::PgConnection,
+    tenant: Uuid,
+    package: &str,
+) -> Result<Vec<serde_json::Value>> {
+    Ok(sqlx::query_scalar(
+        "SELECT provenance FROM plugin_versions
+        WHERE tenant_id=$1 AND package=$2 AND provenance IS NOT NULL",
+    )
+    .bind(tenant)
+    .bind(package)
+    .fetch_all(db)
+    .await?)
+}
+
+pub async fn link_source(
+    db: &mut sqlx::PgConnection,
+    tenant: Uuid,
+    installation: Uuid,
+    origin: &serde_json::Value,
+) -> Result<Option<Version>> {
+    Ok(sqlx::query_as(concat!(
+        "UPDATE plugin_versions SET provenance=$3
+         WHERE tenant_id=$1 AND installation=$2 AND provenance IS NULL RETURNING ",
+        columns!()
+    ))
+    .bind(tenant)
+    .bind(installation)
+    .bind(origin)
+    .fetch_optional(db)
+    .await?)
+}
+
 pub async fn review_catalog(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     tenant: Uuid,

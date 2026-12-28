@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { PackageOpen, Sparkles, Upload } from '@lucide/vue'
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { usePluginUpdates } from '@/composables/usePluginUpdates'
 import { useRoute, useRouter } from 'vue-router'
@@ -17,6 +17,8 @@ import { create } from '@bufbuild/protobuf'
 import { useCuratedPlugins } from '@/composables/useCuratedPlugins'
 import CuratedPlugins from '@/components/plugins/CuratedPlugins.vue'
 import InstalledPlugins from '@/components/plugins/InstalledPlugins.vue'
+import LinkPluginSource from '@/components/plugins/LinkPluginSource.vue'
+import type { PluginJob } from '@/lib/pluginFetch'
 import { PluginOriginSchema, type CuratedPlugin, type ListPluginSourcesResponse, type PluginCredentialCandidate, type PluginCredentialRequest, type PluginVersion } from '@/gen/wormation/v1/plugin_pb'
 import PluginPermissions from '@/components/PluginPermissions.vue'
 import { operationKey } from '@/lib/lookupReviews'
@@ -158,6 +160,26 @@ const installed = computed(() => plugins.value.map(plugin => {
 }))
 
 const reportsSize = ref(false)
+const supportsLink = ref(false)
+const linking = shallowRef<{ plugin: PluginVersion; job?: PluginJob }>()
+function existing(job: PluginJob) {
+  const plugin = plugins.value.find(v => v.installation === job.data.comparison?.installation)
+  if (plugin) linking.value = { plugin, job }
+  else {
+    error.value = 'Installed versions changed. Check the refreshed list and preview again.'
+    void load()
+  }
+}
+async function linked(installation: string) {
+  const current = tenant.value
+  linking.value = undefined
+  tab.value = 'Installed'
+  await load()
+  await nextTick()
+  if (current !== tenant.value) return
+  document.getElementById(`installation-${installation}`)?.focus()
+  toast.success('Marketplace source linked.')
+}
 let listGeneration = 0
 let sizeTimer: number | undefined
 onUnmounted(() => {
@@ -191,6 +213,7 @@ async function load() {
     if (generation !== listGeneration) return
     plugins.value = response.plugins
     reportsSize.value = response.reportsCompiledSize
+    supportsLink.value = response.supportsSourceLink
     pollSizes(generation)
     if (plugins.value.some(plugin => plugin.enabled)) {
       // The installed IDs remain useful even if the editor catalog is unavailable.
@@ -204,6 +227,8 @@ async function load() {
 }
 
 watch(tenant, () => {
+  linking.value = undefined
+  supportsLink.value = false
   review++
   editOpen.value = false
   editing.value = undefined
@@ -406,6 +431,7 @@ async function reloadPlugins(removed: boolean) {
       :installed="plugins"
       :curated="curated.byRepository.value"
       @install-curated="curatedView?.install($event)"
+      @existing="existing"
       @catalog="configure"
       @github-update="remember"
       @installed="promptActivation($event); flowStore.descriptors = []; load()"
@@ -429,6 +455,7 @@ async function reloadPlugins(removed: boolean) {
       :installed="plugins"
       :visible="tab === 'Curated'"
       @installed="installedCurated"
+      @existing="existing"
       @versions="curatedVersions"
       @manage="open($event)"
       @marketplace="marketplace?.find($event)"
@@ -465,11 +492,22 @@ async function reloadPlugins(removed: boolean) {
       :curated="curated.byRepository.value"
       :busy="busy"
       :reports-size="reportsSize"
+      :supports-link="supportsLink && !!catalog"
+      @link="linking = { plugin: $event }"
       @open="open"
       @remove="remove"
       @upgrade="upgrading = $event"
       @updates="marketplace?.updates($event)"
       @install="curatedView?.install($event)"
+    />
+    <LinkPluginSource
+      v-if="linking && catalog"
+      v-bind="linking"
+      :catalog="catalog"
+      :curated="curated.list.value"
+      @close="linking = undefined"
+      @refresh="load"
+      @linked="linked"
     />
     <PluginUpgradeAssistant
       v-if="upgrading"

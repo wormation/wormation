@@ -567,12 +567,18 @@ impl Manifest {
         Ok(())
     }
 
-    fn verify(&mut self, digest: Fingerprint) -> Result<Option<String>> {
-        let trusted = std::env::var("WORMATION_PLUGIN_SIGNING_KEY")
+    /// Public signing identity required by this host, also used to flag stale previews.
+    pub fn trusted_signer() -> Option<String> {
+        std::env::var("WORMATION_PLUGIN_SIGNING_KEY")
             .ok()
-            .filter(|key| !key.is_empty());
+            .filter(|key| !key.is_empty())
+            .map(|key| key.to_ascii_lowercase())
+    }
+
+    fn verify(&mut self, digest: Fingerprint) -> Result<Option<String>> {
+        let trusted = Self::trusted_signer();
         self.verify_with_key(digest, trusted.clone())?;
-        Ok(trusted.map(|key| key.to_ascii_lowercase()))
+        Ok(trusted)
     }
 
     fn verify_with_key(&mut self, digest: Fingerprint, trusted: Option<String>) -> Result<()> {
