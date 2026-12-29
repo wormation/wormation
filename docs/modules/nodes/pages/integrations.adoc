@@ -156,19 +156,28 @@ succeed even if a later input fails. Check the result before retrying.
 
 * *Create spreadsheet* takes a title and returns `{{ $json.spreadsheetId }}`.
   *Create sheet* adds a titled tab to an existing spreadsheet.
-* For *Append row in sheet* and *Append or update row in sheet*, choose
-  *Map each column manually*, select the tab and click *Load columns*.
+* For *Append row in sheet*, *Update row in sheet* and *Append or update row in sheet*,
+  choose *Map each column manually*, select the tab and click *Load columns*
+  under *Values to send*.
   Approve `choices:columns` separately for the installed version.
   Use a single table starting in A1 with up to 100 unique, nonempty
   column names in row 1. Drag fields onto the matching columns or enter
   text or expressions. A blank field skips that cell. Each input writes
   one row as `RAW`. After changing headers, *Refresh columns* and review
   any moves or missing names before running again.
+* Click the trash icon beside a column to remove its mapping. This leaves
+  the spreadsheet and the other mappings unchanged. Use *Add column* to
+  restore an empty field. After reopening the node, load or refresh columns
+  to see all headers again. If you remove the match column, choose another
+  column and map its value before running *Append or update row in sheet*.
 * Existing nodes keep *JSON (advanced)*. In this mode, append takes an A1
   range and a body such as `{"values":[["ID-7","Ada",2]]}`. It defaults
   to `valueInputOption=RAW` and supports multiple rows per request.
-* *Update row in sheet* takes a tab, absolute row number and an array such as
-  `["ID-7","Ada",2]`. Values start in column A. Use `null` to skip a cell.
+* For *Update row in sheet*, enter the absolute *Row number* or map
+  `{{ $json.row_number }}` from a read with *Include row number* enabled.
+  Column mapping reserves row 1 for headers. Only mapped cells in the
+  specified row change. In JSON mode, enter an array such as `["ID-7","Ada",2]`.
+  Values start in column A. Use `null` to skip a cell.
 * For *Append or update row in sheet*, select *Column to match on* by name.
   JSON mode uses the same array as Update and a match column letter.
   With `A`, this example updates the row with key `ID-7` or appends

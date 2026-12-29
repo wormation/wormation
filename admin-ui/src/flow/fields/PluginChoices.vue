@@ -20,6 +20,7 @@ type State = { status: 'closed' | 'loading' | 'editing' }
   | { status: 'ready'; page: LookupPluginChoicesResponse }
 const state = ref<State>({ status: 'closed' })
 const review = ref(false)
+const columnContext = ref(0)
 const selected = ref<Pick<PluginChoice, 'label' | 'value'>>()
 const search = ref('')
 const publicHost = computed(() => props.field.lookup === 'declared' ? props.field.lookupPublicHost : undefined)
@@ -73,6 +74,7 @@ function close() {
 onBeforeUnmount(cancel)
 watch([credential, publicHost, () => JSON.stringify(parents.value), reason, () => props.revision, () => props.flowId, () => props.kind], () => {
   close()
+  columnContext.value++
   selected.value = undefined
   review.value = !!props.config[props.field.name]
 }, { flush: 'sync' })
@@ -119,6 +121,7 @@ function pick({ label, value }: PluginChoice) {
 <template>
   <slot
     v-if="$slots.columns"
+    :key="columnContext"
     name="columns"
     :load="() => load()"
     :reason="reason"

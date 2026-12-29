@@ -11,6 +11,7 @@ import { CredentialOAuthStatus, ListCredentialsResponseSchema } from '@/gen/worm
 import { NodeTypeSchema } from '@/gen/wormation/v1/flow_pb'
 import { LookupPluginChoicesResponseSchema } from '@/gen/wormation/v1/plugin_pb'
 import NodeConfigPanel from './NodeConfigPanel.vue'
+import { mappingTarget } from './dataMapping'
 import { mappingContext } from './fields/mapping'
 import { defaultConfig, editorFields, isCallbackTrigger, isVisible, missingValue, type Field } from './schema'
 
@@ -46,12 +47,12 @@ const columnFields = [
     options: [{ label: 'Map each column manually', value: 'columns' }, { label: 'JSON (advanced)', value: 'json' }] },
   { ...query, name: 'columns', label: 'Values to send', widget: 'columnMapping', matchOperation: 'upsert',
     lookup: 'declared', lookupParents: [{ name: 'spreadsheet' }, { name: 'tab' }],
-    required: true, showIf: { mappingMode: ['columns'], operation: ['append', 'upsert'] } },
+    required: true, showIf: { mappingMode: ['columns'], operation: ['append', 'upsert', 'update'] } },
   { name: 'range', label: 'Range', type: 'string', showIf: { operation: ['read', 'append'] },
     hideIf: { operation: ['append'], mappingMode: ['columns'] } },
   { ...body, showIf: { operation: ['append'], mappingMode: ['json'] } },
 ]
-const columnGlobal = { ...global, provide: { [mappingContext]: ref({ flowId: 'flow' }) } }
+const columnGlobal = { ...global, provide: { [mappingContext]: ref({ flowId: 'flow' }), [mappingTarget]: vi.fn() } }
 function headerPage(...names: string[]) {
   return create(LookupPluginChoicesResponseSchema, { choices: names.map(value => ({ value, label: value })) })
 }
@@ -94,6 +95,82 @@ it('loads named columns explicitly, maps values and keeps saved JSON mode', asyn
   expect(view.find('#n-columns').exists()).toBe(false)
   expect(view.text()).toContain('JSON payload')
   expect(view.find('#n-range').exists()).toBe(true)
+})
+
+it.each(['append', 'update', 'upsert'])('removes and restores columns by name in %s without shifting values', async operation => {
+  const nodeType = descriptor(columnFields, [])
+  const id = { name: 'ID', position: 0, value: '7', match: true }
+  const qty = { name: 'Qty', position: 2, value: '{{ $json.qty }}' }
+  const config = { ...defaultConfig(nodeType), operation, credential: 'account', spreadsheet: 'book', tab: 'Sales',
+    columns: [id, qty] }
+  const lookup = vi.mocked(pluginClient.lookupPluginChoices).mockClear().mockResolvedValueOnce(headerPage('ID', 'Name', 'Qty'))
+  const view = mount(NodeConfigPanel, { props: { nodeId: 'n', nodeType, config },
+    global: { ...columnGlobal, stubs: { ...global.stubs, ExpressionEditor: true } } })
+  await view.get('#n-columns').trigger('click')
+  await flushPromises()
+  await view.get('[aria-label="Remove Name from mapping"]').trigger('click')
+  expect(view.find('#n-columns-1').exists()).toBe(false)
+  expect(view.emitted('update:config')).toBeUndefined()
+  await view.get('[aria-label="Remove ID from mapping"]').trigger('click')
+  expect(view.emitted('update:config')?.at(-1)).toEqual([{ ...config, columns: [qty] }])
+  await view.setProps({ config: { ...config, columns: [qty] } })
+  expect(await view.vm.validateForTest()).toBe(operation !== 'upsert')
+  expect(view.find('[aria-label="Remove Qty from mapping"]').exists()).toBe(true)
+  await view.get('[aria-label="Remove Qty from mapping"]').trigger('click')
+  expect(view.emitted('update:config')?.at(-1)).toEqual([{ ...config, columns: [] }])
+  await view.setProps({ config: { ...config, columns: [] } })
+  expect(await view.vm.validateForTest()).toBe(false)
+  const add = view.findAllComponents(SimpleSelect).find(s => s.props('placeholder') === 'Add column')
+  if (!add) throw new Error('Missing Add column control')
+  add.vm.$emit('update:modelValue', 'Qty')
+  await flushPromises()
+  expect(view.get<HTMLInputElement>('#n-columns-2').element.value).toBe('')
+  await view.get('#n-columns-2').setValue('12')
+  expect(view.emitted('update:config')?.at(-1)).toEqual([{ ...config, columns: [{ ...qty, value: '12' }] }])
+  expect(lookup).toHaveBeenCalledTimes(1)
+  await view.setProps({ config: { ...config, columns: [], tab: 'Other' } })
+  expect(view.find('[aria-label="Add column"]').exists()).toBe(false)
+})
+
+it('allows removal from a saved mapping offline and hides editing controls in read-only mode', async () => {
+  const nodeType = descriptor(columnFields, [])
+  const config = { ...defaultConfig(nodeType), operation: 'append', columns: [{ name: 'Name', position: 3, value: 'Ada' }] }
+  const lookup = vi.mocked(pluginClient.lookupPluginChoices).mockClear()
+  const view = mount(NodeConfigPanel, { props: { nodeId: 'n', nodeType, config, readonly: true }, global: columnGlobal })
+  expect(view.find('[aria-label="Remove Name from mapping"]').exists()).toBe(false)
+  await view.setProps({ readonly: false })
+  await view.get('[aria-label="Remove Name from mapping"]').trigger('click')
+  expect(view.emitted('update:config')?.at(-1)).toEqual([{ ...config, columns: [] }])
+  await view.setProps({ config: { ...config, columns: [] } })
+  const add = view.findAllComponents(SimpleSelect).find(s => s.props('placeholder') === 'Add column')
+  if (!add) throw new Error('Missing Add column control')
+  add.vm.$emit('update:modelValue', 'Name')
+  await flushPromises()
+  expect(view.get<HTMLInputElement>('#n-columns-3').element.value).toBe('')
+  expect(lookup).not.toHaveBeenCalled()
+})
+
+it('uses refreshed positions for removed columns and drops names that no longer exist', async () => {
+  const nodeType = descriptor(columnFields, [])
+  const config = { ...defaultConfig(nodeType), operation: 'append', credential: 'account', spreadsheet: 'book', tab: 'Sales' }
+  vi.mocked(pluginClient.lookupPluginChoices)
+    .mockResolvedValueOnce(headerPage('Name', 'ID', 'Old'))
+    .mockResolvedValueOnce(headerPage('ID', 'Name'))
+  const view = mount(NodeConfigPanel, { props: { nodeId: 'n', nodeType, config }, global: columnGlobal })
+  await view.get('#n-columns').trigger('click')
+  await flushPromises()
+  await view.get('[aria-label="Remove Name from mapping"]').trigger('click')
+  await view.get('[aria-label="Remove Old from mapping"]').trigger('click')
+  await view.get('#n-columns').trigger('click')
+  await flushPromises()
+  const add = view.findAllComponents(SimpleSelect).find(s => s.props('placeholder') === 'Add column')
+  if (!add) throw new Error('Missing Add column control')
+  expect(add.props('options')).toEqual([{ value: 'Name', label: 'Name' }])
+  add.vm.$emit('update:modelValue', 'Name')
+  await flushPromises()
+  expect(view.emitted('update:config')).toBeUndefined()
+  await view.get('#n-columns-1').setValue('Ada')
+  expect(view.emitted('update:config')?.at(-1)).toEqual([{ ...config, columns: [{ name: 'Name', position: 1, value: 'Ada' }] }])
 })
 
 it('keeps saved column expressions and ignores stale or ambiguous headers', async () => {

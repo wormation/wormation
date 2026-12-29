@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { RefreshCw } from '@lucide/vue'
+import { computed, ref, watch } from 'vue'
+import { RefreshCw, Trash2 } from '@lucide/vue'
 import SimpleSelect from '@/components/SimpleSelect.vue'
 import { Button } from '@/components/ui/button'
 import type { LookupPluginChoicesResponse } from '@/gen/wormation/v1/plugin_pb'
@@ -36,10 +36,36 @@ const headers = computed(() => {
     || new Set(names).size !== names.length || names.some(n => !n.trim() || n.includes('{{'))) return
   return names
 })
-// Discovery stays local. Only explicitly mapped cells belong in the draft.
-const rows = computed(() => headers.value?.map((name, position) => ({
-  name, value: '', ...entries.value.find(r => r.name === name), position,
-})) ?? entries.value)
+// Retain only names and positions locally so a saved mapping can be
+// restored as an empty editor without fetching headers or changing the draft.
+const removed = ref(new Map<string, number>())
+const restored = ref(new Map<string, number>())
+watch(entries, current => {
+  for (const { name } of current) {
+    removed.value.delete(name)
+    restored.value.delete(name)
+  }
+})
+watch(headers, names => {
+  if (!names) return
+  restored.value.clear()
+  for (const name of removed.value.keys()) {
+    const position = names.indexOf(name)
+    if (position < 0) removed.value.delete(name)
+    else removed.value.set(name, position)
+  }
+})
+const rows = computed<Mapping[]>(() => {
+  if (headers.value) {
+    return headers.value.map((name, position) => ({
+      name, value: '', ...entries.value.find(r => r.name === name), position,
+    })).filter(r => !removed.value.has(r.name))
+  }
+  if (!restored.value.size) return entries.value
+  const extra = Array.from(restored.value, ([name, position]) => ({ name, position, value: '' }))
+  return [...entries.value, ...extra].sort((a, b) => a.position - b.position)
+})
+const available = computed(() => Array.from(removed.value.keys(), name => ({ value: name, label: name })))
 const missing = computed(() => entries.value.filter(r => headers.value && !headers.value.includes(r.name)))
 const moved = computed(() => entries.value.some(r =>
   headers.value?.includes(r.name) && headers.value[r.position] !== r.name))
@@ -52,6 +78,20 @@ function setValue(name: string, value: unknown) {
 }
 function setMatch(name?: string) {
   if (name) save(rows.value.map(r => ({ ...r, match: r.name === name })))
+}
+function remove(row: Mapping) {
+  if (props.readonly) return
+  restored.value.delete(row.name)
+  removed.value.set(row.name, row.position)
+  const next = entries.value.filter(r => r.name !== row.name)
+  if (next.length !== entries.value.length) model.value = next
+}
+function add(name?: string) {
+  if (props.readonly || !name) return
+  const position = removed.value.get(name)
+  if (position === undefined) return
+  if (!headers.value) restored.value.set(name, position)
+  removed.value.delete(name)
 }
 </script>
 
@@ -128,9 +168,9 @@ function setMatch(name?: string) {
         {{ missing.length ? 'Remove missing mappings and apply order' : 'Apply new column order' }}
       </Button>
     </div>
-    <template v-else-if="rows.length">
+    <template v-else>
       <div
-        v-if="match"
+        v-if="match && rows.length"
         class="grid gap-1"
       >
         <label
@@ -151,16 +191,30 @@ function setMatch(name?: string) {
         :key="row.name"
         class="grid min-w-0 gap-1 border-t pt-2"
       >
-        <label
-          class="font-medium break-words"
-          :for="`${inputId}-${row.position}`"
-        >
-          {{ row.name }}
-          <span
-            v-if="match && row.match"
-            class="text-muted-foreground"
-          > · Match value</span>
-        </label>
+        <div class="flex min-w-0 items-center gap-1">
+          <Button
+            v-if="!readonly"
+            variant="ghost"
+            size="icon-xs"
+            type="button"
+            class="text-muted-foreground hover:text-destructive"
+            :aria-label="`Remove ${row.name} from mapping`"
+            title="Remove from mapping"
+            @click="remove(row)"
+          >
+            <Trash2 class="size-4" />
+          </Button>
+          <label
+            class="min-w-0 font-medium break-words"
+            :for="`${inputId}-${row.position}`"
+          >
+            {{ row.name }}
+            <span
+              v-if="match && row.match"
+              class="text-muted-foreground"
+            > · Match value</span>
+          </label>
+        </div>
         <ExpressionModeField
           :input-id="`${inputId}-${row.position}`"
           :label="row.name"
@@ -172,6 +226,14 @@ function setMatch(name?: string) {
           @update:model-value="setValue(row.name, $event)"
         />
       </div>
+      <SimpleSelect
+        v-if="!readonly && available.length"
+        :key="available.length"
+        aria-label="Add column"
+        placeholder="Add column"
+        :options="available"
+        @update:model-value="add"
+      />
     </template>
   </div>
 </template>

@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- In Google Sheets **Values to send**, you can remove individual mappings
+  and add columns back with empty fields. Spreadsheet data stays intact.
+- Google Sheets **Update row in sheet** now offers **Values to send** for
+  mapping individual columns by name. The row number selects the target.
 - Plugin forms can load column names, map values to columns and let you
   choose which column to match on. They can also offer column filters and
   group optional settings under **Add option**.
