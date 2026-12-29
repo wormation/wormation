@@ -43,7 +43,7 @@ pub async fn callback(
     let (title, message, script) = if accepted {
         (
             "Authorization received",
-            "Authorization received. You can close this window and return to Wormation.",
+            "You can close this window and return to Wormation.",
             "<script>if (window.opener && !window.opener.closed) { window.close(); }</script>",
         )
     } else {
@@ -57,10 +57,10 @@ pub async fn callback(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
          <title>{title} · Wormation</title>\
-         <style>body{{font-family:system-ui,-apple-system,sans-serif;margin:0;padding:2rem;display:grid;place-items:center;min-height:100vh;box-sizing:border-box;background:#fafafa;color:#18181b}}\
-         @media(prefers-color-scheme:dark){{body{{background:#09090b;color:#f4f4f5}}main{{background:#18181b;border-color:#27272a}}}}\
+         <style>:root{{color-scheme:light dark}}body{{font-family:system-ui,-apple-system,sans-serif;margin:0;padding:2rem;display:grid;place-items:center;min-height:100vh;box-sizing:border-box;background:#fafafa;color:#18181b}}\
          main{{max-width:28rem;padding:1.5rem;border:1px solid #e4e4e7;border-radius:.75rem;background:#fff}}\
-         h1{{margin:0 0 .5rem;font-size:1.125rem}}p{{margin:0;line-height:1.5;font-size:.9375rem}}</style>\
+         h1{{margin:0 0 .5rem;font-size:1.125rem}}p{{margin:0;line-height:1.5;font-size:.9375rem}}\
+         @media(prefers-color-scheme:dark){{body{{background:#09090b;color:#f4f4f5}}main{{background:#18181b;border-color:#27272a}}}}</style>\
          </head><body><main><h1>{title}</h1><p>{message}</p></main>{script}</body></html>"
     );
     (

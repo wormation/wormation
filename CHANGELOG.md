@@ -14,6 +14,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - A plugin lookup can serve several connection types that use the same path.
   Administrators approve it once.
 
+### Fixed
+
+- The page shown after an OAuth sign-in is readable in dark mode.
+
 ## [0.77.0] - 2026-12-29
 
 ### Added
