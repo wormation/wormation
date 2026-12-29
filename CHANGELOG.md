@@ -6,11 +6,28 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Plugin credentials now show automatic refresh status and a shortcut to
+  reconnect.
+- Provider consumers can now request a smaller set of hosts.
+
 ### Changed
 
 - Library, Executions, Approvals, Chat, Dashboards, AI and Environments now
   use the full page width like Flows, Tables and Credentials. Content no longer
   shifts when you switch between these pages or the AI tabs.
+
+### Fixed
+
+- Node details now show an informational message while a run waits for a
+  WebAssembly plugin to compile. Only failed attempts show a retry error.
+- Drag the divider between Input and Parameters in expanded node details
+  or in the sidebar, even when the sidebar is at its maximum width.
+  Each view remembers its own split.
+- Plugin query parameters now let you edit expressions in each name and
+  value. Use **Remove invalid entries** to clear blank rows created by
+  applying an expression to the entire list. Valid rows stay in order.
 
 ## [0.76.0] - 2026-12-28
 
