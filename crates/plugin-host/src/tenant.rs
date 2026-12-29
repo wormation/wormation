@@ -301,7 +301,7 @@ impl Manifest {
                     );
                     continue;
                 }
-                let Some(id) = route["connection"].as_str() else {
+                if route.get("connection").is_none() {
                     ensure!(
                         self.http_credential
                             || self
@@ -311,34 +311,32 @@ impl Manifest {
                         "declared lookups require a bound HTTP connection"
                     );
                     continue;
-                };
-                use wormation_credentials::plugin::Auth;
-                let definition = self
-                    .credential_types
-                    .iter()
-                    .find(|t| t.id == id)
-                    .context("lookup connection type is missing")?;
-                ensure!(
-                    matches!(
-                        definition.auth,
-                        Auth::Bearer { .. }
-                            | Auth::Header { .. }
-                            | Auth::Basic { .. }
-                            | Auth::OAuth2ClientCredentials { .. }
-                    ) && self
-                        .credential_bindings
+                }
+                let ids = super::lookup_schema::connections(route)
+                    .context("invalid lookup connection types")?;
+                for id in ids {
+                    let definition = self
+                        .credential_types
                         .iter()
-                        .any(|b| b.local_id == id && b.kinds.iter().any(|k| k == &*d.kind)),
-                    "lookup connection must be bound to this kind"
-                );
-                if let Some(name) = route["inherit"].as_str() {
+                        .find(|t| t.id == id)
+                        .context("lookup connection type is missing")?;
                     ensure!(
-                        definition
-                            .fields
-                            .iter()
-                            .any(|f| f.name == name && !f.secret),
-                        "lookup scope requires a public connection field"
+                        definition.auth.supports_choices()
+                            && self
+                                .credential_bindings
+                                .iter()
+                                .any(|b| b.local_id == id && b.kinds.iter().any(|k| k == &*d.kind)),
+                        "lookup connection must be bound to this kind"
                     );
+                    if let Some(name) = route["inherit"].as_str() {
+                        ensure!(
+                            definition
+                                .fields
+                                .iter()
+                                .any(|f| f.name == name && !f.secret),
+                            "lookup scope requires a public connection field"
+                        );
+                    }
                 }
             }
             if d.config_schema.get("protectedHttp").is_some() {
@@ -515,18 +513,11 @@ impl Manifest {
         let mut bound = HashSet::new();
         for (kind, policy) in &self.execution {
             if policy.requires.iter().any(|op| op.starts_with("choices:")) {
-                use wormation_credentials::plugin::Auth;
                 let eligible = self.credential_types.iter().any(|d| {
                     let supported = if self.requires_provider.is_some() || d.requires_consent() {
                         d.auth.lookup().is_some()
                     } else {
-                        matches!(
-                            d.auth,
-                            Auth::Bearer { .. }
-                                | Auth::Header { .. }
-                                | Auth::Basic { .. }
-                                | Auth::OAuth2ClientCredentials { .. }
-                        )
+                        d.auth.supports_choices()
                     };
                     supported
                         && self

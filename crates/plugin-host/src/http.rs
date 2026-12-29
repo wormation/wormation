@@ -278,7 +278,9 @@ impl Network {
             body.extend_from_slice(&chunk);
         }
         if let (Some(credential), Some(encoded)) = (credential, encoded.as_ref()) {
-            let redactor = credential.secrets.redactor(&[encoded.as_str()]);
+            let redactor = credential
+                .secrets
+                .redactor(&encoded.split('\n').collect::<Vec<_>>());
             let text = std::str::from_utf8(&body)
                 .map_err(|_| "authenticated plugin responses must be UTF-8")?;
             body = redactor.redact(text).into_bytes();
@@ -573,6 +575,78 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test]
+    async fn oauth1_signs_only_the_connection_and_hides_reflections() {
+        let credential = Resolved {
+            kind: wormation_credentials::plugin::OAUTH1.into(),
+            public: [
+                ("origin", "https://shop.example.org"),
+                ("service_path", "/sub"),
+                ("consumerKey", "ck"),
+                ("signatureMethod", "HMAC-SHA256"),
+            ]
+            .map(|(k, v)| (k.into(), v.into()))
+            .into(),
+            secrets: SecretFields::from_strings(
+                [
+                    ("consumerSecret", "SENTINEL-1"),
+                    ("token", "SENTINEL/2"),
+                    ("tokenSecret", "SENTINEL-3"),
+                ]
+                .map(|(k, v)| (k.into(), v.into()))
+                .into(),
+            ),
+        };
+        let network = Network::new(HttpOptions::default());
+        let hosts = ["shop.example.org".into(), "other.example.org".into()].into();
+        let prepare = |url: &str, headers: Vec<(String, String)>| {
+            let request = HttpRequest {
+                method: "GET".into(),
+                url: url.into(),
+                headers,
+                body: None,
+            };
+            network.prepare(&hosts, request, Some(&credential), None)
+        };
+        for url in [
+            "https://other.example.org/sub/x",
+            "https://shop.example.org/x",
+            "https://shop.example.org/subother",
+            "https://shop.example.org/sub/x?oauth_nonce=1",
+        ] {
+            assert!(prepare(url, vec![]).is_err(), "{url}");
+        }
+        let url = "https://shop.example.org/sub/x";
+        assert!(prepare(url, vec![("Authorization".into(), "x".into())]).is_err());
+        let ready = prepare(url, vec![]).ok().unwrap();
+        let header = ready.request.headers()["authorization"]
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let encoded = ready.encoded.unwrap();
+        let signature = encoded.split('\n').next().unwrap().to_owned();
+        assert!(header.contains("SENTINEL%2F2"));
+        let response = ::http::Response::builder()
+            .header("X-Echo", &header)
+            .body(format!(
+                "{header} {signature} SENTINEL-1 SENTINEL/2 SENTINEL-3"
+            ))
+            .unwrap();
+        let reply = Network::read_response(response.into(), Some(&credential), Some(encoded), None)
+            .await
+            .unwrap();
+        let text = format!(
+            "{:?} {}",
+            reply.headers,
+            String::from_utf8(reply.body).unwrap()
+        );
+        assert!(
+            !text.contains("SENTINEL") && !text.contains(&signature),
+            "{text}"
+        );
+        assert!(text.contains("oauth_signature=") && text.contains("[redacted]"));
     }
 
     #[tokio::test]

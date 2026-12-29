@@ -353,6 +353,11 @@ async fn candidate(
         "Start a worker and upgrade all live workers before linking a credential type that signs in at its Service URL."
     );
     ensure!(
+        !m.requested_types().any(|d| d.auth.signs_requests())
+            || wormation_db::workers::supports(pool, wormation_db::workers::OAUTH1_SIGNING).await?,
+        "Start a worker and upgrade all live workers before linking a credential type that signs requests with OAuth 1.0a."
+    );
+    ensure!(
         !m.requested_types()
             .any(|d| d.auth.selectable_access()
                 || m.provider_pin().is_none() && d.requires_consent())

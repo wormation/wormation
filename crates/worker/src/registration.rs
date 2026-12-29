@@ -45,6 +45,8 @@ pub async fn report(
     capabilities.push(workers::FOUR_PARENT_CHOICES.into());
     capabilities.push(workers::PUBLIC_CHOICES.into());
     capabilities.push(workers::CONNECTION_TOKEN.into());
+    capabilities.push(workers::OAUTH1_SIGNING.into());
+    capabilities.push(workers::SHARED_CHOICES.into());
     // Older servers still check this capability during a rolling upgrade.
     capabilities.push("host:plugin-oauth-permissions-v3".into());
     capabilities.push(workers::OAUTH_PERMISSIONS.into());

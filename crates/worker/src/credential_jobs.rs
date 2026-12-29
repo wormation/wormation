@@ -432,6 +432,9 @@ async fn run_connection_test(
             .await
             .map_err(HttpOptions::plugin_error)?
             .status();
+        if status == reqwest::StatusCode::UNAUTHORIZED && definition.auth.signs_requests() {
+            return Err("The service rejected the signed request (HTTP 401). Check the four OAuth values, the signature method, whether the integration is active, and the clocks of the worker and the service. A proxy that changes the scheme, host or path also invalidates the signature.".into());
+        }
         if !status.is_success() {
             return Err(format!(
                 "plugin connection test returned HTTP {}",
@@ -2450,5 +2453,260 @@ mod tests {
                 .is_err(),
             "no connection reached the blocked address"
         );
+    }
+
+    /// Plan 483: approval waits for capable workers, and one lookup route
+    /// serves the connection types it lists.
+    #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+    #[ignore = "needs Postgres (just test-db)"]
+    async fn oauth1_connections_share_lookups_after_the_worker_upgrade(pool: PgPool) {
+        use wormation_app::plugin_credentials::{Review, apply};
+        use wormation_db::{plugin_choices, plugins, workers};
+
+        let tenant = DEFAULT_TENANT_ID;
+        let kind = "tenantpkg.shop.shop.api@1.0.0:fixture".to_owned();
+        let bindings = |id: &str| json!([{"type":id,"kinds":["shop.api"]}]);
+        let bearer = |id: &str| {
+            json!({"definition":{"id":id,"label":id,
+                "fields":[{"name":"token","label":"Token","secret":true}],
+                "auth":{"kind":"bearer","token":"token"}},"bindings":bindings(id)})
+        };
+        let oauth1 = json!({"definition":{"id":"oauth1","label":"Integration",
+            "fields":[{"name":"consumer_key","label":"Key","secret":false},
+                {"name":"consumer_secret","label":"Secret","secret":true},
+                {"name":"token","label":"Token","secret":true},
+                {"name":"token_secret","label":"Token secret","secret":true},
+                {"name":"method","label":"Method","secret":false,"default":"HMAC-SHA256",
+                 "options":[{"value":"HMAC-SHA256","label":"SHA-256"}]}],
+            "auth":{"kind":"oauth1","consumer_key":"consumer_key","consumer_secret":"consumer_secret",
+                "token":"token","token_secret":"token_secret","signature_method":"method"}},
+            "bindings":bindings("oauth1")});
+        let types: Vec<String> = ["paas", "oauth1", "other"]
+            .map(|t| format!("plugin:{t}"))
+            .into();
+        let recipes = [bearer("paas"), oauth1, bearer("other")];
+        let uploaded = plugins::upload(
+            &pool,
+            tenant,
+            plugins::Upload {
+                package: "shop",
+                version: "1.0.0",
+                digest: &[5; 32],
+                kinds: std::slice::from_ref(&kind),
+                hosts: &[],
+                tenant_hosts: false,
+                hosts_from_credentials: true,
+                credential: false,
+                component: b"fixture",
+                recipes: types
+                    .iter()
+                    .cloned()
+                    .zip(recipes.map(|r| serde_json::from_value(r).unwrap()))
+                    .collect(),
+                icon: "",
+                icons: json!({}),
+            },
+        )
+        .await
+        .unwrap();
+        let plugins::UploadResult::Installed(version) = uploaded else {
+            panic!("installation failed")
+        };
+        let grants = json!({(&kind):["http","dependent-choices","choices:entries"]});
+        sqlx::query(
+            "UPDATE plugin_versions SET operation_requests=$2,lookups=$3 WHERE installation=$1",
+        )
+        .bind(version.installation)
+        .bind(&grants)
+        .bind(
+            json!({(&kind):{"kind":"shop.api","labels":{},"routes":{"entries":{
+                "target":"entry","connection":["paas","oauth1"],"when":{"operation":["get"]},
+                "path":"/entries","items":"","label":["/name"],"value":"/id"}}}}),
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let activate = async |types: &[String]| {
+            let review = Review {
+                installation: version.installation.to_string(),
+                acknowledge_unsigned: true,
+                changes: vec![],
+            };
+            let activation = plugins::Activation {
+                package: "shop",
+                version: "1.0.0",
+                enabled: true,
+                hosts: &[],
+                credential: false,
+                approved_types: types,
+            };
+            let grants = serde_json::from_value(grants.clone()).unwrap();
+            apply(&pool, tenant, None, review, Some((activation, grants))).await
+        };
+        // A worker reports its capabilities once, so each upgrade is a new one.
+        let report = async |capabilities: &[&str]| {
+            sqlx::query("UPDATE worker_registrations SET stopped=true")
+                .execute(&pool)
+                .await
+                .unwrap();
+            let worker = Uuid::new_v4();
+            workers::heartbeat(&pool, worker, &worker.to_string(), "test", None, "", None)
+                .await
+                .unwrap();
+            let capabilities: Vec<_> = capabilities.iter().map(|c| (*c).to_owned()).collect();
+            workers::report_capabilities(&pool, worker, &capabilities)
+                .await
+                .unwrap();
+        };
+        report(&[workers::SHARED_CHOICES]).await;
+        let error = activate(&types).await.err().unwrap().to_string();
+        assert!(error.contains("OAuth 1.0a"), "{error}");
+        report(&[workers::OAUTH1_SIGNING]).await;
+        let error = activate(&types).await.err().unwrap().to_string();
+        assert!(error.contains("several connection types"), "{error}");
+        let old = [
+            workers::PLUGIN_CHOICES,
+            workers::SCOPED_CHOICES,
+            workers::OAUTH1_SIGNING,
+        ];
+        let current = [old[0], old[1], old[2], workers::SHARED_CHOICES];
+        report(&current).await;
+        activate(&types).await.unwrap();
+
+        let user = users::create(&pool, tenant, "oauth1@example.invalid", "User", "unused")
+            .await
+            .unwrap();
+        sqlx::query("UPDATE memberships SET role='editor' WHERE tenant_id=$1 AND user_id=$2")
+            .bind(tenant)
+            .bind(user.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let definition = serde_json::from_value(
+            json!({"nodes":[{"id":"start","type":"trigger.start"}],"edges":[]}),
+        )
+        .unwrap();
+        let flow = wormation_db::flows::save(
+            &pool,
+            tenant,
+            wormation_db::flows::Save {
+                id: None,
+                name: "Shop",
+                definition: &definition,
+                enabled: false,
+                settings: None,
+                credentials: &[],
+                registrations: &[],
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .id;
+        let key = OpenKey::generate();
+        let public = key.public();
+        let secrets = || {
+            SecretFields::from_strings(
+                ["consumer_secret", "token", "token_secret"]
+                    .map(|name| (name.to_owned(), format!("SENTINEL-{name}")))
+                    .into(),
+            )
+        };
+        let mut accounts = Vec::new();
+        for id in &types {
+            let address = Address {
+                tenant,
+                credential: Uuid::new_v4(),
+            };
+            credentials::create(
+                &pool,
+                credentials::Create {
+                    address,
+                    owner: user.id,
+                    name: id,
+                    kind: id,
+                    key_id: &public.id(),
+                    sealed_fields: &public.seal_fields(address, &secrets()).unwrap(),
+                    public_meta: &[
+                        ("origin", "https://shop.example"),
+                        ("consumer_key", "ck"),
+                        ("method", "HMAC-SHA256"),
+                    ]
+                    .map(|(k, v)| (k.into(), v.into()))
+                    .into(),
+                    inbound_verifier: None,
+                },
+            )
+            .await
+            .unwrap();
+            accounts.push(address.credential);
+        }
+        let begin = async |credential: Uuid| {
+            let caller = plugin_choices::Caller {
+                tenant,
+                user: user.id,
+                token: None,
+            };
+            let selection = plugin_choices::Selection {
+                flow,
+                kind: &kind,
+                credential: Some(credential),
+                field: "entry",
+                parents: json!({"operation":"get"}),
+                search: "",
+                continuation: None,
+            };
+            plugin_choices::begin(&pool, caller, selection, |_| Some(1))
+                .await
+                .unwrap()
+        };
+        for account in &accounts[..2] {
+            assert!(matches!(
+                begin(*account).await,
+                plugin_choices::Admission::Queued(_)
+            ));
+            sqlx::query("DELETE FROM credential_jobs WHERE kind='plugin_choices'")
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        assert!(
+            matches!(begin(accounts[2]).await, plugin_choices::Admission::Denied),
+            "type not listed by the route"
+        );
+        report(&old).await;
+        assert!(matches!(
+            begin(accounts[1]).await,
+            plugin_choices::Admission::Upgrade
+        ));
+
+        let services = Services::new(HttpOptions::default(), Default::default());
+        let resolver = Resolver {
+            pool: &pool,
+            tenant,
+            key: Some(&key),
+            services: &services,
+        };
+        let resolved = resolver.resolve(accounts[1]).await.unwrap();
+        let grant = plugins::granted_recipe(&pool, tenant, &types[1])
+            .await
+            .unwrap()
+            .unwrap();
+        let http = grant
+            .recipe
+            .definition
+            .http(&resolved, grant.destinations())
+            .unwrap();
+        let mut request = reqwest::Client::new()
+            .get("https://shop.example/rest")
+            .build()
+            .unwrap();
+        apply_http_credential(&mut request, &http).unwrap();
+        let header = request.headers()["authorization"].to_str().unwrap();
+        assert!(
+            header.contains("oauth_token=\"SENTINEL-token\""),
+            "{header}"
+        );
+        assert!(!header.contains("_secret"), "{header}");
     }
 }

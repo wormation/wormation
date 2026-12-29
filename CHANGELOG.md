@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Plugin credentials can sign requests with OAuth 1.0a, using HMAC-SHA256 or
+  HMAC-SHA1. The worker signs each request, so plugins never see the secrets.
+  Upgrade all workers before approving such a credential type.
+- A plugin lookup can serve several connection types that use the same path.
+  Administrators approve it once.
+
 ## [0.77.0] - 2026-12-29
 
 ### Added

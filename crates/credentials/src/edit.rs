@@ -79,8 +79,10 @@ pub fn plugin(auth: &Auth, name: &str, secret: bool) -> Policy {
         {
             Policy::Destination
         }
+        Auth::OAuth1 { consumer_key, .. } if name == consumer_key => Policy::Destination,
         Auth::OAuth2AuthorizationCode { .. }
         | Auth::OAuth2ClientCredentials { .. }
+        | Auth::OAuth1 { .. }
         | Auth::Retired { .. }
         | Auth::Webhook { .. }
         | Auth::SecretPath { .. }
@@ -213,6 +215,13 @@ mod tests {
                 username: "user".into(),
                 password: "secret".into(),
             },
+            Auth::OAuth1 {
+                consumer_key: "client".into(),
+                consumer_secret: "secret".into(),
+                token: "token".into(),
+                token_secret: "token_secret".into(),
+                signature_method: "method".into(),
+            },
             Auth::OAuth2ClientCredentials {
                 client_id: "client".into(),
                 client_secret: "secret".into(),
@@ -239,7 +248,9 @@ mod tests {
                 plugin(&auth, "client", false),
                 if matches!(
                     auth,
-                    Auth::OAuth2ClientCredentials { .. } | Auth::OAuth2AuthorizationCode { .. }
+                    Auth::OAuth1 { .. }
+                        | Auth::OAuth2ClientCredentials { .. }
+                        | Auth::OAuth2AuthorizationCode { .. }
                 ) {
                     Policy::Destination
                 } else {

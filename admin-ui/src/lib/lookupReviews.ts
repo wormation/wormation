@@ -60,8 +60,10 @@ function describe(d: unknown, label: (name: string) => string): string | undefin
     conditions.push(`Public, no credential · ${d.bodyMiB ?? 2} MiB maximum`)
   } else if ('bodyMiB' in d || 'mapValues' in d) return
   if ('target' in d) {
-    if (!field(d.target) || !field(d.connection) || !record(d.when) || !Object.keys(d.when).length) return
-    conditions.push(`connection type ${d.connection}`)
+    const connections: unknown[] = Array.isArray(d.connection) ? d.connection : [d.connection]
+    if (!field(d.target) || !connections.length || !connections.every(field)
+      || !record(d.when) || !Object.keys(d.when).length) return
+    conditions.push(`connection type ${connections.join(' or ')}`)
     for (const [k, values] of Object.entries(d.when)) {
       if (!field(k) || !Array.isArray(values) || !values.length || !values.every(literal)) return
       conditions.push(`${label(k)}: ${values.map(v => JSON.stringify(v)).join(' or ')}`)

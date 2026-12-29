@@ -63,6 +63,19 @@ fn parameter(name: &str, seen: &BTreeSet<String>) -> bool {
         })
 }
 
+/// The connection types a scoped route applies to: one ID or a list of
+/// distinct IDs that share the route.
+pub(crate) fn connections(d: &Value) -> Option<Vec<&str>> {
+    let ids = match &d["connection"] {
+        Value::Array(list) if (2..=16).contains(&list.len()) => {
+            list.iter().map(Value::as_str).collect::<Option<Vec<_>>>()?
+        }
+        value => vec![value.as_str()?],
+    };
+    let distinct = ids.iter().collect::<BTreeSet<_>>().len() == ids.len();
+    (distinct && ids.iter().all(|id| key(id))).then_some(ids)
+}
+
 /// Return each parent and whether it may be omitted. A required use wins.
 pub(crate) fn parents(d: &Value) -> Option<BTreeMap<String, bool>> {
     if !only(
@@ -133,9 +146,10 @@ pub(crate) fn parents(d: &Value) -> Option<BTreeMap<String, bool>> {
         }
     }
     if d.get("target").is_some() {
-        if !key(d["target"].as_str()?) || !key(d["connection"].as_str()?) {
+        if !key(d["target"].as_str()?) {
             return None;
         }
+        connections(d)?;
         let selectors = d["when"].as_object()?;
         if selectors.is_empty() {
             return None;
@@ -312,10 +326,10 @@ pub(crate) fn validate(schema: &Value) -> Result<(), String> {
                         .is_some_and(|a| values.as_array().unwrap().iter().all(|v| !a.contains(v)))
                 })
             });
-            if old.get("target").is_none()
-                || d.get("target").is_none()
-                || (d["connection"] == old["connection"] && !disjoint)
-            {
+            let shared = connections(d).is_some_and(|ids| {
+                connections(old).is_some_and(|old| ids.iter().any(|id| old.contains(id)))
+            });
+            if old.get("target").is_none() || d.get("target").is_none() || (shared && !disjoint) {
                 return Err(invalid());
             }
         }

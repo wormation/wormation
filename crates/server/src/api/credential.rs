@@ -4820,6 +4820,146 @@ mod tests {
 
     #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
     #[ignore = "needs Postgres (just test-db)"]
+    async fn oauth1_destination_changes_need_all_three_secrets(pool: PgPool) {
+        use wormation_db::plugins;
+        let (api, p, _key) = draft_api(&pool).await;
+        fn req<T>(body: T, p: &auth::Principal) -> Request<T> {
+            let mut req = Request::new(body);
+            req.extensions_mut().insert(p.clone());
+            req
+        }
+        fn fields(values: &[(&str, &str)]) -> HashMap<String, String> {
+            values
+                .iter()
+                .map(|(k, v)| ((*k).into(), (*v).into()))
+                .collect()
+        }
+        let id = "plugin:oauth1";
+        let recipe = serde_json::from_value(serde_json::json!({
+            "definition":{"id":"oauth1","label":"Shop",
+                "fields":[{"name":"consumer_key","label":"Key","secret":false},
+                    {"name":"consumer_secret","label":"Secret","secret":true},
+                    {"name":"token","label":"Token","secret":true},
+                    {"name":"token_secret","label":"Token secret","secret":true},
+                    {"name":"method","label":"Method","secret":false,"default":"HMAC-SHA256","options":[
+                        {"value":"HMAC-SHA256","label":"SHA-256"},{"value":"HMAC-SHA1","label":"SHA-1"}]}],
+                "auth":{"kind":"oauth1","consumer_key":"consumer_key","consumer_secret":"consumer_secret",
+                    "token":"token","token_secret":"token_secret","signature_method":"method"}},
+            "bindings":[{"type":"oauth1","kinds":["shop.api"]}]
+        }))
+        .unwrap();
+        plugins::upload(
+            &pool,
+            p.tenant_id,
+            plugins::Upload {
+                package: "oauth1",
+                version: "1.0.0",
+                digest: &[7; 32],
+                kinds: &["shop.api".into()],
+                hosts: &[],
+                tenant_hosts: false,
+                hosts_from_credentials: true,
+                credential: false,
+                component: b"fixture",
+                recipes: [(id.to_owned(), recipe)].into(),
+                icon: "",
+                icons: serde_json::json!({}),
+            },
+        )
+        .await
+        .unwrap();
+        plugins::activate(
+            &pool,
+            p.tenant_id,
+            plugins::Activation {
+                package: "oauth1",
+                version: "1.0.0",
+                enabled: true,
+                hosts: &[],
+                credential: false,
+                approved_types: &[id.to_owned()],
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let secrets = [
+            ("consumer_secret", "SENTINEL-1"),
+            ("token", "SENTINEL-2"),
+            ("token_secret", "SENTINEL-3"),
+        ];
+        let create = |values: &[(&str, &str)]| {
+            let mut fields = fields(values);
+            fields.insert("origin".into(), "https://shop.example".into());
+            fields.insert("consumer_key".into(), "ck".into());
+            req(
+                pb::CreateCredentialRequest {
+                    r#type: id.into(),
+                    name: "Shop".into(),
+                    fields,
+                    ..Default::default()
+                },
+                &p,
+            )
+        };
+        assert!(api.create_credential(create(&secrets[..2])).await.is_err());
+        let mut saved = api
+            .create_credential(create(&secrets))
+            .await
+            .unwrap()
+            .into_inner()
+            .credential
+            .unwrap();
+        assert_eq!(saved.public_meta["method"], "HMAC-SHA256");
+        assert!(!format!("{:?}", saved.public_meta).contains("SENTINEL"));
+
+        let update = async |saved: &pb::Credential, values: &[(&str, &str)]| {
+            api.update_credential(req(
+                pb::UpdateCredentialRequest {
+                    id: saved.id.clone(),
+                    fields: fields(values),
+                    expected_updated_at: Some(saved.updated_at.clone()),
+                    ..Default::default()
+                },
+                &p,
+            ))
+            .await
+        };
+        for moved in [
+            ("origin", "https://other.example"),
+            ("consumer_key", "other"),
+        ] {
+            assert!(update(&saved, &[moved]).await.is_err());
+            assert!(
+                update(&saved, &[moved, secrets[0], secrets[1]])
+                    .await
+                    .is_err(),
+                "{} without the token secret",
+                moved.0
+            );
+            saved = update(&saved, &[moved, secrets[0], secrets[1], secrets[2]])
+                .await
+                .unwrap()
+                .into_inner()
+                .credential
+                .unwrap();
+            assert_eq!(saved.public_meta[moved.0], moved.1);
+        }
+        // The method and a single secret can change on their own.
+        for change in [("method", "HMAC-SHA1"), ("token", "SENTINEL-4")] {
+            saved = update(&saved, &[change])
+                .await
+                .unwrap()
+                .into_inner()
+                .credential
+                .unwrap();
+        }
+        assert_eq!(saved.public_meta["method"], "HMAC-SHA1");
+        assert!(update(&saved, &[("method", "PLAINTEXT")]).await.is_err());
+    }
+
+    #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+    #[ignore = "needs Postgres (just test-db)"]
     async fn draft_credential_test_validates_scope_and_enqueues_job(pool: PgPool) {
         let (api, principal, key) = draft_api(&pool).await;
         let tenant_id = principal.tenant_id;

@@ -56,6 +56,17 @@ it('reviews scoped GET alternatives and bracketed paging separately', () => {
   }
 })
 
+it('names every connection type of a shared lookup in one review row', () => {
+  const route = { target: 'sku', connection: ['paas', 'oauth1'], when: { operation: ['product.get'] },
+    path: '/V1/products', items: '/items', label: ['/name'], value: '/sku' }
+  const rows = permissionRows(fixture([{ shop: route }])).lookups
+  expect(rows).toHaveLength(1)
+  expect(JSON.stringify(rows)).toContain('connection type paas or oauth1')
+  for (const connection of [[], ['paas', 1]]) {
+    expect(permissionRows(fixture([{ shop: { ...route, connection } }])).lookups[0]?.description).not.toContain('/V1/products')
+  }
+})
+
 function render(plugin: PluginVersion) {
   const initial = new Set(plugin.operations.filter(op => op.approved).map(operationKey))
   const wrapper = mount(PluginPermissions, {

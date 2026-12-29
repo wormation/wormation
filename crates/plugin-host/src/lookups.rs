@@ -470,10 +470,8 @@ pub async fn execute(
                 .await
                 .map_err(|_| UNEXPECTED)?;
             let extra = encoded.as_ref().map(|s| s.as_str()).unwrap_or_default();
-            let redactors = [
-                auth.secrets.redactor(&[extra]),
-                source.secrets.redactor(&[]),
-            ];
+            let extra: Vec<_> = extra.split('\n').collect();
+            let redactors = [auth.secrets.redactor(&extra), source.secrets.redactor(&[])];
             declared::project(d, &task, &response.body, &redactors).ok_or(UNEXPECTED)?
         } else {
             let response =

@@ -411,6 +411,7 @@ pub(super) async fn register_worker(pool: &PgPool) {
         &[
             workers::OAUTH_PERMISSIONS.into(),
             workers::CONNECTION_TOKEN.into(),
+            workers::OAUTH1_SIGNING.into(),
         ],
     )
     .await
