@@ -2095,6 +2095,9 @@ async function upgradeBehavior(pluginType?: string, samples: unknown[] = []) {
     config = { ...config, useRawData: false }
     preview = 'HTTP Request will return the parsed body directly. Each array element becomes an item. Review downstream expressions and Split Out steps, or enable Raw data (full response) to keep status, headers and body. Binary downloads keep their metadata.'
   }
+  if (version === 2 && data.type === 'core.splitOut') {
+    preview = 'Keep splitting the same array. Object entries becomes available under Split for listings keyed by ID.'
+  }
   if (version === 2 && data.type === 'integration.smtp') {
     preview = 'Keep sending plain text, now with an explicit UTF-8 charset. HTML, Cc, Bcc, Reply-To, attachments and replies become available. The output adds messageId. Message text is limited to 1 MiB and each email to 100 recipients.'
   }

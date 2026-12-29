@@ -321,8 +321,8 @@ files in the current run.
 
 |*Split Out* +
 `core.splitOut`
-|Process each element of an array separately.
-|Expands a selected array field into individual items; configurable output field; can carry over other fields from the original item.
+|Process each element of an array or each entry of an object separately.
+|Expands an array into individual items; v2 also splits the entries of an object and keeps their keys; configurable output field; can carry over other fields from the original item.
 
 |*Stack* +
 `core.stack`

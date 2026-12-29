@@ -197,7 +197,7 @@ async function copy(text: string) {
 
 function mapField(field: DataField) {
   const expression = `{{ ${field.path} }}`
-  if (!props.insertField?.(expression, field.arrayPath)) void copy(expression)
+  if (!props.insertField?.(expression, field)) void copy(expression)
 }
 
 const selectedSource = computed(() => sources.value.find(entry => key(entry) === selectedKey.value))

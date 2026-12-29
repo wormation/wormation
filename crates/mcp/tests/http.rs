@@ -18,6 +18,7 @@ mod internal_tables;
 mod links;
 mod node_updates;
 mod oauth_admin;
+mod object_split;
 mod published_fleet;
 mod run_logs;
 mod tenant_search;

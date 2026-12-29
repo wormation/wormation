@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Split Out** v2 can turn the entries of an object into items, for APIs
+  that return a listing keyed by ID. Choose **Object entries** and leave
+  **Field** empty to split the whole item, or enter a path to a nested
+  object. Each item keeps its key. Existing nodes stay on v1 until you
+  upgrade the draft.
+- The expression functions `entries()` and `fromEntries()` convert objects
+  to arrays and back.
 - Plugin credentials can sign requests with OAuth 1.0a, using HMAC-SHA256 or
   HMAC-SHA1. The worker signs each request, so plugins never see the secrets.
   Upgrade all workers before approving such a credential type.

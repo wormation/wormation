@@ -51,6 +51,8 @@ Run [74 · Random values, ranges and hashes](74-random-values-and-ranges.json) w
 
 Run [76 · Link In and Link Out](76-link-in-and-link-out.json) with no input. Expect **Rejected orders** to hold A-2 and then A-3, and **Notify purchasing** only A-2. Select **Out of stock** to see its two dashed connections. Set every `inStock` and `addressOk` to `true` in **Three orders** and run again: both checks send nothing to their Link Out, so all four link nodes and the steps after them are skipped.
 
+Run [77 · Split a listing keyed by ID](77-split-object-entries.json) with no input. **One item per model** should emit two items: `levanto/sage-v1.4` with name `Sage 1.4`, then `liquid/d1` with name `Liquid d1`. Each has its key in `key`.
+
 ## Variables and stacks
 
 Import [53 · Persistent cursor and temporary stack](53-variable-and-stack.json) as a new flow. Run twice without input. The first Pop finds JSON null at depth zero; the second recovers `1`. The last node reports `variable.value` of `1` then `2`. Open Flow settings → Variables → Test runs to inspect or delete `cursor`. The stack is private to each run.

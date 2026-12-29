@@ -3,9 +3,12 @@ import type { InjectionKey, Ref } from 'vue'
 export const DATA_FIELD = 'application/x-wormation-field'
 export const DATA_FIELD_LABEL = 'application/x-wormation-field-label'
 export const DATA_ARRAY_PATH = 'application/x-wormation-array-path'
+export const DATA_OBJECT_PATH = 'application/x-wormation-object-path'
 
-export type DataField = { path: string; label: string; depth: number; type: string; preview?: string; description?: string; arrayPath?: string }
-export type InsertMapping = (expression: string, arrayPath?: string) => boolean
+/** Dotted path of an array or object, if it can be written as one. */
+export type MappedPath = { arrayPath?: string; objectPath?: string }
+export type DataField = MappedPath & { path: string; label: string; depth: number; type: string; preview?: string; description?: string }
+export type InsertMapping = (expression: string, path?: MappedPath) => boolean
 export type InputPage = {
   runId?: string
   nodeId: string
@@ -64,7 +67,10 @@ export function dataFields(items: unknown[], includePreviews = false, root = '$j
       if (!fields.has(next)) {
         const field: DataField = { path: next, label: name, depth, type }
         if (includePreviews) field.preview = previewValue(child)
-        if (type === 'array' && nextDotPath && nextDotPath.trim() === nextDotPath) field.arrayPath = nextDotPath
+        if (nextDotPath && nextDotPath.trim() === nextDotPath) {
+          if (type === 'array') field.arrayPath = nextDotPath
+          else if (type === 'object') field.objectPath = nextDotPath
+        }
         fields.set(next, field)
       }
       visit(child, next, depth + 1, nextDotPath)
@@ -81,6 +87,7 @@ export function dragDataField(event: { dataTransfer: Pick<DataTransfer, 'effectA
   event.dataTransfer.setData(DATA_FIELD, expression)
   event.dataTransfer.setData(DATA_FIELD_LABEL, field.label)
   if (field.arrayPath) event.dataTransfer.setData(DATA_ARRAY_PATH, field.arrayPath)
+  if (field.objectPath) event.dataTransfer.setData(DATA_OBJECT_PATH, field.objectPath)
   event.dataTransfer.setData('text/plain', expression)
 }
 

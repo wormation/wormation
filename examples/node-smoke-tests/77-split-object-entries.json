@@ -1,0 +1,85 @@
+{
+  "flows": [
+    {
+      "credentials": [],
+      "key": "3b1f0c52-6d0e-4a55-9b0a-0f6f1b7f4841",
+      "name": "77 · Split a listing keyed by ID",
+      "settings": {
+        "tags": [
+          "node-smoke-test"
+        ],
+        "timeout_ms": 45000
+      },
+      "definition": {
+        "nodes": [
+          {
+            "id": "guide",
+            "name": "How to run and what to expect",
+            "type": "core.note",
+            "position": {
+              "x": -20.0,
+              "y": -300.0
+            },
+            "config": {
+              "text": "Run with no input. Expect two items, with keys levanto/sage-v1.4 and liquid/d1 in that order."
+            }
+          },
+          {
+            "id": "start",
+            "name": "Run with synthetic data",
+            "type": "trigger.start",
+            "position": {
+              "x": 0.0,
+              "y": 0.0
+            },
+            "config": {}
+          },
+          {
+            "id": "seed",
+            "name": "Two models keyed by ID",
+            "type": "core.set",
+            "position": {
+              "x": 310.0,
+              "y": 0.0
+            },
+            "config": {
+              "assignments": [
+                {
+                  "name": "data",
+                  "type": "json",
+                  "value": "{\"catalog\": {\"models\": {\"liquid/d1\": {\"name\": \"Liquid d1\"}, \"levanto/sage-v1.4\": {\"name\": \"Sage 1.4\"}}}}"
+                }
+              ]
+            }
+          },
+          {
+            "id": "split",
+            "name": "One item per model",
+            "type": "core.splitOut",
+            "position": {
+              "x": 620.0,
+              "y": 0.0
+            },
+            "config": {
+              "mode": "object",
+              "field": "data.catalog.models"
+            },
+            "behaviorVersion": 2
+          }
+        ],
+        "edges": [
+          {
+            "from": "start",
+            "to": "seed"
+          },
+          {
+            "from": "seed",
+            "to": "split"
+          }
+        ]
+      }
+    }
+  ],
+  "format": 3,
+  "variables": {}
+}

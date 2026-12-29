@@ -39,7 +39,7 @@ import DatabaseCatalogPicker from './fields/DatabaseCatalogPicker.vue'
 import DatabaseSelectField from './fields/DatabaseSelectField.vue'
 import DatabaseWriteField from './fields/DatabaseWriteField.vue'
 import CredentialPicker from '@/components/CredentialPicker.vue'
-import { type Config, type Field, changeChoice, editorFields, fields, filteredField, inputPorts, isPlugin, isPluginOption, isVisible, missingValue, needsPluginApproval, parameterExpression, setParameterExpression } from './schema'
+import { type Config, type Field, changeChoice, editorFields, fields, filteredField, inputPorts, isPlugin, isPluginOption, isVisible, mappedPath, missingValue, needsPluginApproval, parameterExpression, setParameterExpression } from './schema'
 import { hasPluginSelections, updatePluginSelections } from './pluginSelections'
 import { conversationSessionKey } from './workflowChat'
 import PluginChoices from './fields/PluginChoices.vue'
@@ -297,7 +297,7 @@ function setRelation(relation: string | undefined, fromPicker: boolean) {
 }
 
 // Built-in nodes whose field descriptions are written for the form.
-const DESCRIBED = new Set(['core.log', 'integration.smtp', 'integration.rabbitmq', 'trigger.rabbitmq', 'integration.ftp', 'integration.ldap', 'integration.soap', 'integration.oracle', 'trigger.sse', 'trigger.webhook'])
+const DESCRIBED = new Set(['core.log', 'core.splitOut', 'integration.smtp', 'integration.rabbitmq', 'trigger.rabbitmq', 'integration.ftp', 'integration.ldap', 'integration.soap', 'integration.oracle', 'trigger.sse', 'trigger.webhook'])
 const remoteProtocol = computed(() => props.nodeType?.type === 'integration.sftp' ? 'sftp' : props.nodeType?.type === 'integration.ftp' ? 'ftp' : 'ssh')
 
 // JSON with expressions inside its values. Plain mode would save them as literal text.
@@ -819,12 +819,12 @@ function applyExpanded() {
             :model-value="value(field.name)"
             :prefer-expression="(!!dialect && field.name === 'parameters') || (!!nodeType && JSON_TEMPLATES[nodeType.type] === field.name)"
             :runtime-type="field.runtimeType"
-            :map-array-path="field.mapArrayPath"
+            :map-path="mappedPath(field, config, all)"
             :binding="parameterExpression(config, field.name)"
             :readonly="readonly"
             @update:model-value="set(field.name, $event)"
             @update:binding="setBinding(field.name, $event)"
-            @map-array-path="setMappedPath(field.name, $event)"
+            @map-path="setMappedPath(field.name, $event)"
           >
             <template #default="{ value: plainValue, update }">
               <div

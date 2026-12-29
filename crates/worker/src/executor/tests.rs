@@ -27,6 +27,7 @@ mod mcp_tool;
 mod plugin_protocol;
 mod screen_text;
 mod serial_batches;
+mod split_objects;
 mod ssh_command;
 mod trigger_delivery;
 mod workflow_git;

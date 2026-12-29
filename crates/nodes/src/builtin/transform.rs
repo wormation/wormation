@@ -14,7 +14,7 @@ use crate::{
     DedupBatch, MAIN, Node, NodeContext, NodeDescriptor, NodeError, NodeResult, PortItems,
 };
 
-pub struct SplitOut;
+pub struct SplitOut(pub u32);
 pub struct Aggregate;
 pub struct Sort;
 pub struct Limit;
@@ -61,72 +61,258 @@ struct SplitConfig {
     keep_other_fields: bool,
 }
 
+/// Options added in v2. v1 ignores them.
+#[derive(Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct SplitEntries {
+    mode: SplitMode,
+    key_field: String,
+}
+
+impl Default for SplitEntries {
+    fn default() -> Self {
+        Self {
+            mode: SplitMode::Array,
+            key_field: "key".into(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum SplitMode {
+    Array,
+    Object,
+}
+
+fn segments(path: &str) -> Vec<&str> {
+    path.split('.').filter(|part| !part.is_empty()).collect()
+}
+
+impl SplitConfig {
+    /// Where to put each value. `None` makes the value the item itself.
+    fn output(&self, mode: SplitMode) -> Option<&str> {
+        let source = self.field.trim();
+        match self.output_field.trim() {
+            "" if mode == SplitMode::Array => Some(source),
+            "" if self.keep_other_fields && !source.is_empty() => Some(source),
+            "" => None,
+            output => Some(output),
+        }
+    }
+
+    fn check_key(&self, entries: &SplitEntries) -> Result<(), String> {
+        let name = entries.key_field.trim();
+        if entries.mode == SplitMode::Array || name.is_empty() {
+            return Ok(());
+        }
+        let key = segments(name);
+        if key.is_empty() {
+            return Err(format!("`{name}` is not a valid key field"));
+        }
+        if let Some(output) = self.output(entries.mode) {
+            let output = segments(output);
+            if key.iter().zip(&output).all(|(key, output)| key == output) {
+                return Err(format!(
+                    "key field `{name}` overlaps the output field; choose another name"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Writes the entry's key without replacing data.
+fn set_key(item: &mut Map<String, Value>, path: &str, key: &str) -> Result<(), String> {
+    let mut current = Some(&*item);
+    let mut parts = segments(path).into_iter().peekable();
+    while let Some(part) = parts.next() {
+        match current.and_then(|object| object.get(part)) {
+            None => break,
+            Some(Value::Object(child)) if parts.peek().is_some() => current = Some(child),
+            Some(_) => {
+                return Err(format!(
+                    "entry `{key}` already has a value at `{path}`; choose another key field"
+                ));
+            }
+        }
+    }
+    set_path(item, path, key.into());
+    Ok(())
+}
+
+impl SplitOut {
+    fn entries(&self, value: &Value) -> Result<SplitEntries, NodeError> {
+        if self.0 == 1 {
+            Ok(SplitEntries::default())
+        } else {
+            config(value)
+        }
+    }
+
+    fn type_error(&self, mode: SplitMode, source: &str, value: &Value) -> String {
+        let name = if source.is_empty() {
+            "the item".into()
+        } else {
+            format!("`{source}`")
+        };
+        match (mode, value) {
+            (SplitMode::Array, Value::Object(_)) if self.0 > 1 => {
+                format!("{name} is an object, not an array; set Split to Object entries")
+            }
+            (SplitMode::Array, _) => format!("{name} is not an array"),
+            (SplitMode::Object, Value::Array(_)) => {
+                format!("{name} is an array, not an object; set Split to Array items")
+            }
+            (SplitMode::Object, _) => format!("{name} is not an object"),
+        }
+    }
+}
+
 #[async_trait]
 impl Node for SplitOut {
     fn descriptor(&self) -> NodeDescriptor {
+        let field = |label| schema::with(text("field", label, ""), "mapArrayPath", json!(true));
+        let keep = schema::field("keepOtherFields", "Keep other fields", "boolean");
+        let (description, fields) = if self.0 == 1 {
+            (
+                "Turn the values of an array field into separate items.",
+                vec![
+                    field("Array field"),
+                    text(
+                        "outputField",
+                        "Output field (defaults to the array field)",
+                        "",
+                    ),
+                    keep,
+                ],
+            )
+        } else {
+            (
+                "Turn the items of an array or the entries of an object into separate items.",
+                vec![
+                    // The other fields depend on the mode, so it stays static.
+                    schema::with(
+                        schema::select(
+                            "mode",
+                            "Split",
+                            &[("array", "Array items"), ("object", "Object entries")],
+                            "array",
+                        ),
+                        "runtimeExpression",
+                        json!(false),
+                    ),
+                    schema::with(field("Field"), "mapObjectPath", json!({"mode": ["object"]})),
+                    schema::with(
+                        schema::show_if(text("keyField", "Key field", "key"), "mode", &["object"]),
+                        "description",
+                        json!("Receives the key of each entry. Leave empty to omit it."),
+                    ),
+                    schema::with(
+                        text("outputField", "Output field", ""),
+                        "description",
+                        json!(
+                            "Leave empty to use the source field for array items, or to make each object entry its own item. Entries that are not objects then go to a field named value."
+                        ),
+                    ),
+                    keep,
+                ],
+            )
+        };
         descriptor(
             "core.splitOut",
             "Split Out",
             "Data",
-            "Turn the values of an array field into separate items.",
+            description,
             "ungroup",
-            schema::form(vec![
-                schema::with(
-                    text("field", "Array field", ""),
-                    "mapArrayPath",
-                    json!(true),
-                ),
-                text(
-                    "outputField",
-                    "Output field (defaults to the array field)",
-                    "",
-                ),
-                schema::field("keepOtherFields", "Keep other fields", "boolean"),
-            ]),
+            schema::form(fields),
         )
+    }
+
+    fn check_config(&self, value: &Value) -> Result<(), String> {
+        if self.0 == 1 {
+            return Ok(());
+        }
+        let cfg: SplitConfig = config(value).map_err(|error| error.to_string())?;
+        let entries = self.entries(value).map_err(|error| error.to_string())?;
+        cfg.check_key(&entries)
+    }
+
+    fn check_editor_config(&self, value: &Value) -> Result<(), String> {
+        if self.0 > 1
+            && value["mode"] != "object"
+            && value["$expressions"]["field"].is_null()
+            && value["field"]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .is_empty()
+        {
+            return Err("Select an array field.".into());
+        }
+        Ok(())
     }
 
     async fn execute(&self, mut ctx: NodeContext<'_>) -> Result<NodeResult, NodeError> {
         let cfg: SplitConfig = config(ctx.config)?;
+        let entries = self.entries(ctx.config)?;
+        let mode = entries.mode;
         let source = cfg.field.trim();
-        if source.is_empty() {
+        if source.is_empty() && mode == SplitMode::Array {
             return Err(NodeError::Config("select an array field".into()));
         }
-        let output = if cfg.output_field.trim().is_empty() {
-            source
-        } else {
-            cfg.output_field.trim()
-        };
+        cfg.check_key(&entries).map_err(NodeError::Config)?;
+        let output = cfg.output(mode);
+        let key_field = entries.key_field.trim();
         let mut items = Vec::new();
         let mut errors = Vec::new();
         let mut bytes = 0usize;
         let mut sources = ctx.output_sources();
         for (index, item) in ctx.take_main().into_iter().enumerate() {
-            let Some(values) = field(&item, source).as_array() else {
-                ctx.item_error(
-                    &mut errors,
-                    index,
-                    &item,
-                    format!("`{source}` is not an array"),
-                )?;
-                continue;
+            let selected = field(&item, source);
+            let values: Vec<(Option<&str>, &Value)> = match (mode, selected) {
+                (SplitMode::Array, Value::Array(values)) => {
+                    values.iter().map(|value| (None, value)).collect()
+                }
+                (SplitMode::Object, Value::Object(values)) => values
+                    .iter()
+                    .map(|(key, value)| (Some(key.as_str()), value))
+                    .collect(),
+                _ => {
+                    let error = self.type_error(mode, source, selected);
+                    ctx.item_error(&mut errors, index, &item, error)?;
+                    continue;
+                }
             };
             if items.len().saturating_add(values.len()) > 100_000 {
                 return Err(NodeError::Execution(
                     "Split Out is limited to 100,000 output items".into(),
                 ));
             }
-            let mut other = if cfg.keep_other_fields {
+            let mut other = if cfg.keep_other_fields && !source.is_empty() {
                 item.as_object().cloned().unwrap_or_default()
             } else {
                 Map::new()
             };
-            if cfg.keep_other_fields {
-                remove_field(&mut other, source);
-            }
-            for value in values {
-                let mut result = other.clone();
-                set_path(&mut result, output, value.clone());
+            remove_field(&mut other, source);
+            // An invalid entry rejects its whole input item, without partial output.
+            let (start, start_bytes) = (items.len(), bytes);
+            let mut failed = None;
+            for (key, value) in values {
+                let mut result = match (output, value) {
+                    (None, Value::Object(value)) => value.clone(),
+                    (output, value) => {
+                        let mut result = other.clone();
+                        set_path(&mut result, output.unwrap_or("value"), value.clone());
+                        result
+                    }
+                };
+                if let Some(key) = key.filter(|_| !key_field.is_empty())
+                    && let Err(error) = set_key(&mut result, key_field, key)
+                {
+                    failed = Some(error);
+                    break;
+                }
                 let result = Value::Object(result);
                 bytes += result.to_string().len();
                 if bytes > MAX_SPLIT_OUTPUT_BYTES {
@@ -135,6 +321,14 @@ impl Node for SplitOut {
                     ));
                 }
                 items.push(result);
+            }
+            if let Some(error) = failed {
+                items.truncate(start);
+                bytes = start_bytes;
+                ctx.item_error(&mut errors, index, &item, error)?;
+                continue;
+            }
+            for _ in start..items.len() {
                 sources.record(MAIN, (0, index), None);
             }
         }
@@ -702,9 +896,199 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn split_versions_agree_on_arrays() {
+        for config in [
+            json!({"field": "data.values"}),
+            json!({"field": "data.values", "keepOtherFields": true}),
+            json!({"field": " data.values ", "outputField": "a.b", "keepOtherFields": true}),
+            json!({"field": "data.values", "outputField": "data"}),
+        ] {
+            let items = vec![
+                json!({"id": 1, "data": {"values": [1, null, {"x": 2}, [3]], "count": 4}}),
+                json!({"id": 2, "data": {"values": []}}),
+            ];
+            let old = apply(&SplitOut(1), config.clone(), items.clone()).await;
+            assert_eq!(old.len(), 4);
+            let mut upgraded = config.clone();
+            assert_eq!(apply(&SplitOut(2), config, items.clone()).await, old);
+            upgraded["mode"] = json!("array");
+            assert_eq!(apply(&SplitOut(2), upgraded, items).await, old);
+        }
+        // v1 never learned the new options, even if they are present.
+        let config = json!({"field": "x", "mode": "object", "keyField": "x"});
+        assert!(SplitOut(1).check_config(&config).is_ok());
+        assert_eq!(
+            apply(&SplitOut(1), config, vec![json!({"x": [1]})]).await,
+            [json!({"x": 1})]
+        );
+        for (value, v1, v2) in [
+            (
+                json!({}),
+                "`x` is not an array",
+                "set Split to Object entries",
+            ),
+            (json!(1), "`x` is not an array", "`x` is not an array"),
+        ] {
+            for (version, message) in [(1, v1), (2, v2)] {
+                let config = json!({"field": "x"});
+                let error = SplitOut(version)
+                    .execute(ctx(&config, vec![json!({"x": value})]))
+                    .await
+                    .unwrap_err()
+                    .to_string();
+                assert!(error.contains(message), "v{version}: {error}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn splits_object_entries_at_any_depth() {
+        let models = json!({
+            "liquid/d1": {"id": "liquid/d1", "limit": {"output": 0}},
+            "levanto/sage-v1.4": {"id": "levanto/sage-v1.4"},
+        });
+        let expected = [
+            json!({"id": "levanto/sage-v1.4", "key": "levanto/sage-v1.4"}),
+            json!({"id": "liquid/d1", "limit": {"output": 0}, "key": "liquid/d1"}),
+        ];
+        let nested = json!({"page": 1, "data": {"catalog": {"models": models}, "count": 2}});
+        let split = |config: Value, item: &Value| {
+            let mut config = config;
+            config["mode"] = json!("object");
+            let items = vec![item.clone()];
+            async move { apply(&SplitOut(2), config, items).await }
+        };
+        assert_eq!(split(json!({}), &models).await, expected);
+        // There are no other fields when the whole item is split.
+        assert_eq!(
+            split(json!({"keepOtherFields": true}), &models).await,
+            expected
+        );
+        let path = "data.catalog.models";
+        assert_eq!(split(json!({"field": path}), &nested).await, expected);
+        assert_eq!(
+            split(json!({"field": path, "keepOtherFields": true}), &nested).await[1],
+            json!({
+                "page": 1, "key": "liquid/d1",
+                "data": {"count": 2, "catalog": {"models": {"id": "liquid/d1", "limit": {"output": 0}}}},
+            })
+        );
+        assert_eq!(
+            split(
+                json!({"field": path, "outputField": "model", "keyField": "meta.slug"}),
+                &nested
+            )
+            .await[0],
+            json!({"model": {"id": "levanto/sage-v1.4"}, "meta": {"slug": "levanto/sage-v1.4"}})
+        );
+        assert_eq!(
+            split(json!({"field": path, "keyField": ""}), &nested).await[0],
+            json!({"id": "levanto/sage-v1.4"})
+        );
+        // Other values use `value`. Keys sort as text.
+        assert_eq!(
+            split(json!({}), &json!({"9": 1.08, "10": null, "a": [1]})).await,
+            [
+                json!({"key": "10", "value": null}),
+                json!({"key": "9", "value": 1.08}),
+                json!({"key": "a", "value": [1]}),
+            ]
+        );
+        assert!(split(json!({}), &json!({})).await.is_empty());
+        assert!(
+            split(json!({"field": "x"}), &json!({"x": {}}))
+                .await
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_entries_without_partial_output() {
+        let run = |config: Value, items: Items| async move {
+            let mut context = ctx(&config, items);
+            context.collect_item_errors = true;
+            let NodeResult::OutputWithErrors { output, errors } =
+                SplitOut(2).execute(context).await.unwrap()
+            else {
+                panic!("expected item errors")
+            };
+            (output, errors)
+        };
+        let config = json!({"mode": "object", "field": "x"});
+        let (output, errors) = run(
+            config.clone(),
+            vec![
+                json!({"x": {"a": {"id": 1}, "b": {"key": "taken"}}}),
+                json!({"x": [1]}),
+                json!({}),
+                json!({"x": {"c": {"id": 3}}}),
+            ],
+        )
+        .await;
+        assert_eq!(output[MAIN], [json!({"id": 3, "key": "c"})]);
+        assert_eq!(errors.len(), 3);
+        for (failed, message) in errors.iter().zip([
+            "entry `b` already has a value at `key`",
+            "set Split to Array items",
+            "`x` is not an object",
+        ]) {
+            assert!(failed.error.contains(message), "{}", failed.error);
+        }
+        // Never write through a value that is not an object.
+        let nested = json!({"mode": "object", "keyField": "id.key"});
+        let error = SplitOut(2)
+            .execute(ctx(&nested, vec![json!({"a": {"id": 1}})]))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("choose another key field"));
+
+        let large: Map<_, _> = (0..100_001).map(|id| (id.to_string(), json!(1))).collect();
+        let error = SplitOut(2)
+            .execute(ctx(&config, vec![json!({"x": large})]))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("100,000"));
+        let key = "k".repeat(MAX_SPLIT_OUTPUT_BYTES);
+        let error = SplitOut(2)
+            .execute(ctx(&config, vec![json!({"x": {key: 1}})]))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("16 MiB"));
+    }
+
+    #[test]
+    fn checks_split_configuration() {
+        let check = |config: Value| SplitOut(2).check_config(&config);
+        for config in [
+            json!({}),
+            json!({"mode": "object"}),
+            json!({"mode": "object", "outputField": "keys"}),
+            json!({"mode": "object", "field": "key"}),
+            json!({"mode": "object", "outputField": "key", "keyField": ""}),
+            json!({"field": "key", "outputField": "key"}),
+        ] {
+            assert!(check(config.clone()).is_ok(), "{config}");
+        }
+        for config in [
+            json!({"mode": "auto"}),
+            json!({"mode": "object", "keyField": "."}),
+            json!({"mode": "object", "outputField": "key"}),
+            json!({"mode": "object", "outputField": "a", "keyField": "a.b"}),
+            json!({"mode": "object", "outputField": "a.b", "keyField": "a"}),
+            json!({"mode": "object", "field": "key", "keepOtherFields": true}),
+        ] {
+            assert!(check(config.clone()).is_err(), "{config}");
+        }
+        let editor = |config: Value| SplitOut(2).check_editor_config(&config);
+        assert!(editor(json!({"field": " "})).is_err());
+        assert!(editor(json!({"mode": "object"})).is_ok());
+        assert!(editor(json!({"$expressions": {"field": "{{ $json.path }}"}})).is_ok());
+    }
+
+    #[tokio::test]
     async fn splits_sorts_deduplicates_limits_and_aggregates() {
         let items = apply(
-            &SplitOut,
+            &SplitOut(1),
             json!({"field": "data.values", "outputField": "key", "keepOtherFields": true}),
             vec![json!({"origin": "first", "data": {"values": [3, 1, 3, 2], "count": 4}})],
         )

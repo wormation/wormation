@@ -424,3 +424,29 @@ async fn large_flows_page_their_nodes(pool: PgPool) {
             .is_err()
     );
 }
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn object_split_waits_for_every_worker(pool: PgPool) {
+    use wormation_app::flows::{require_capabilities, supports_current};
+    let current = registry().capabilities();
+    let older: Vec<_> = current
+        .iter()
+        .filter(|key| *key != "core.splitOut@2")
+        .cloned()
+        .collect();
+    let split = |version: u32| {
+        definition(json!([
+            {"id": "start", "type": "trigger.start"},
+            {"id": "split", "type": "core.splitOut", "behaviorVersion": version, "config": {"mode": "object"}}
+        ]))
+    };
+    worker(&pool, &current).await;
+    let older = worker(&pool, &older).await;
+    assert!(!supports_current(&pool, "core.splitOut").await.unwrap());
+    assert!(require_capabilities(&pool, &split(2)).await.is_err());
+    require_capabilities(&pool, &split(1)).await.unwrap();
+    workers::stop(&pool, older).await.unwrap();
+    assert!(supports_current(&pool, "core.splitOut").await.unwrap());
+    require_capabilities(&pool, &split(2)).await.unwrap();
+}

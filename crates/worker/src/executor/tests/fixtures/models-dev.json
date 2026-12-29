@@ -1,0 +1,58 @@
+{
+  "levanto/levanto-sage-v1.4": {
+    "id": "levanto/levanto-sage-v1.4",
+    "type": "decision",
+    "name": "Sage 1.4",
+    "release_date": "2026-10-04",
+    "modalities": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    },
+    "limit": {
+      "context": 32768,
+      "output": 0
+    }
+  },
+  "liquid/d1": {
+    "id": "liquid/d1",
+    "type": "decision",
+    "name": "Liquid d1",
+    "release_date": "2026-09-29",
+    "modalities": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ]
+    },
+    "limit": {
+      "context": 65536,
+      "output": 0
+    }
+  },
+  "phocinae/phocinae-largha-150m-v1": {
+    "id": "phocinae/phocinae-largha-150m-v1",
+    "type": "decision",
+    "name": "Phocinae Largha 150M v1",
+    "release_date": "2026-10-08",
+    "modalities": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ]
+    },
+    "limit": {
+      "context": 8192,
+      "output": 0
+    }
+  }
+}

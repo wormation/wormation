@@ -96,7 +96,10 @@ pub fn register(registry: &mut Registry, options: &BuiltinOptions) {
     registry.register(Arc::new(conditional::Switch));
     registry.register(Arc::new(merge::Merge));
     registry.register(Arc::new(compare_datasets::CompareDatasets));
-    registry.register(Arc::new(transform::SplitOut));
+    registry.register(Arc::new(transform::SplitOut(1)));
+    registry
+        .register_version(2, Arc::new(transform::SplitOut(2)))
+        .expect("Split Out v2");
     registry.register(Arc::new(transform::Aggregate));
     registry.register(Arc::new(compute_metrics::ComputeMetrics));
     for node in [

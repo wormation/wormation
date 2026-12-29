@@ -133,6 +133,17 @@ describe('editor commands', () => {
     ])
   })
 
+  it('offers plain paths for objects separately from arrays', () => {
+    const fields = dataFields([{ data: { models: { 'sage-v1.4': { limits: {} } }, list: [] } }])
+    expect(fields.map(({ path, arrayPath, objectPath }) => [path, arrayPath, objectPath])).toEqual([
+      ['$json.data', undefined, 'data'],
+      ['$json.data.models', undefined, 'data.models'],
+      ['$json.data.models["sage-v1.4"]', undefined, undefined],
+      ['$json.data.models["sage-v1.4"].limits', undefined, undefined],
+      ['$json.data.list', 'data.list', undefined],
+    ])
+  })
+
   it('previews the first occurrence of each field on the page without changing its path or type', () => {
     const items = [
       { customer: { active: false, note: '' }, orders: [0] },

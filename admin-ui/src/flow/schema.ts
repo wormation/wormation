@@ -64,7 +64,10 @@ export type Field = {
   clearable?: boolean
   expression?: boolean
   templateKeyValues?: boolean
+  /** Dropping an array writes its dotted path. */
   mapArrayPath?: boolean
+  /** Dropping an object writes its dotted path while another field has one of these values. */
+  mapObjectPath?: Record<string, string[]>
   runtimeType?: RuntimeParameterType
   options?: Choice[]
   searchable?: boolean
@@ -234,6 +237,13 @@ export function missingValue(field: Field, value: unknown, config: Config) {
     if (keys.some(key => parameterExpression(config, key) !== undefined)) return false
   }
   return value == null || (typeof value === 'string' && !value.trim()) || (Array.isArray(value) && !value.length)
+}
+
+/** The kind of value whose dotted path this field accepts from Input. */
+export function mappedPath(field: Field, config: Config, all: Field[]): 'array' | 'object' | undefined {
+  const matches = field.mapObjectPath && Object.entries(field.mapObjectPath).every(([name, values]) =>
+    values.includes(String(config[name] ?? all.find(f => f.name === name)?.default ?? '')))
+  return matches ? 'object' : field.mapArrayPath ? 'array' : undefined
 }
 
 export function isVisible(field: Field, config: Config, all: Field[]): boolean {

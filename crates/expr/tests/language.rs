@@ -293,6 +293,99 @@ fn resolves_bounded_node_outputs_by_id_and_position() {
 }
 
 #[test]
+fn converts_between_objects_and_arrays() {
+    let models = json!({
+        "liquid/d1": {"id": "liquid/d1"},
+        "levanto/sage-v1.4": {"id": "levanto/sage-v1.4", "tags": [1, null]},
+    });
+    let json = json!({
+        "models": models,
+        "list": [{"id": "b", "n": 1}, {"id": "a", "n": 2}],
+        "large": "x".repeat(600_000),
+    });
+    let scope = Scope {
+        json: &json,
+        ..Scope::bare("fixture", &Value::Null)
+    };
+    for (expression, expected) in [
+        (
+            "entries({b: null, a: [1]})",
+            json!([{"key": "a", "value": [1]}, {"key": "b", "value": null}]),
+        ),
+        ("{a: 1}.entries()", json!([{"key": "a", "value": 1}])),
+        ("entries({})", json!([])),
+        ("fromEntries([])", json!({})),
+        (
+            r#"[{"key": "a.b", "value": null, "extra": 1}].fromEntries()"#,
+            json!({"a.b": null}),
+        ),
+        (
+            r#"fromEntries([{"key": "a", "value": 1}, {"key": "a", "value": 2}])"#,
+            json!({"a": 2}),
+        ),
+        ("fromEntries(entries($json.models))", models.clone()),
+        // Recipes from the documentation.
+        (
+            "$json.models.values()",
+            json!([{"id": "levanto/sage-v1.4", "tags": [1, null]}, {"id": "liquid/d1"}]),
+        ),
+        (
+            r#"mapBy(entries($json.models), merge($value.value, {"key": $value.key}))"#,
+            json!([
+                {"id": "levanto/sage-v1.4", "tags": [1, null], "key": "levanto/sage-v1.4"},
+                {"id": "liquid/d1", "key": "liquid/d1"},
+            ]),
+        ),
+        (
+            r#"fromEntries(mapBy($json.list, {"key": $value.id, "value": $value}))"#,
+            json!({"a": {"id": "a", "n": 2}, "b": {"id": "b", "n": 1}}),
+        ),
+    ] {
+        assert_eq!(
+            evaluate(expression, &scope).unwrap_or_else(|error| panic!("{expression}: {error}")),
+            expected,
+            "{expression}"
+        );
+    }
+    for expression in [
+        "entries([1])",
+        "entries(null)",
+        "fromEntries({a: 1})",
+        "fromEntries([1])",
+        r#"fromEntries([{"key": 1, "value": 1}])"#,
+        r#"fromEntries([{"key": "a"}])"#,
+        r#"fromEntries([{"value": 1}])"#,
+    ] {
+        assert!(
+            matches!(evaluate(expression, &scope), Err(ExprError::Evaluation(_))),
+            "{expression}"
+        );
+    }
+    let keys = |count: usize| -> Value {
+        (0..count)
+            .map(|id| (id.to_string(), Value::Null))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    };
+    for (count, ok) in [(10_000, true), (10_001, false)] {
+        let json = json!({"many": keys(count)});
+        let scope = Scope {
+            json: &json,
+            ..Scope::bare("fixture", &Value::Null)
+        };
+        let result = evaluate("entries($json.many)", &scope);
+        assert_eq!(result.is_ok(), ok, "{count}: {:?}", result.err());
+    }
+    assert!(matches!(
+        evaluate(
+            "fromEntries([{key: 'a', value: $json.large}, {key: 'b', value: $json.large}])",
+            &scope
+        ),
+        Err(ExprError::Limit(_))
+    ));
+}
+
+#[test]
 fn ranges_include_a_reached_end_and_fail_before_allocating() {
     let scope = Scope::bare("fixture", &Value::Null);
     for (expression, expected) in [

@@ -46,6 +46,8 @@
 |Arrays |`range(start, end, step?)` → array |List up to 10,000 integers from start to end. Includes the end when the step reaches it. Use a negative step to count down. |`+range(0, 300, 100)+`
 |Objects |`keys(object)` → array |List object keys. |`+keys({"a":1})+`
 |Objects |`values(object)` → array |List object values. |`+values({"a":1})+`
+|Objects |`entries(object)` → array |List key and value pairs as objects, in key order. |`+entries({"a":1})+`
+|Objects |`fromEntries(array)` → object |Build an object from key and value pairs. For duplicate keys, the last value wins. |`+fromEntries([{"key":"a","value":1}])+`
 |Objects |`merge(objects…)` → object |Combine objects; later keys overwrite earlier keys. |`+merge({"a":1}, {"b":2})+`
 |Objects |`pick(object, keys)` → object |Keep the named keys. |`+pick({"a":1}, ["a"])+`
 |Objects |`omit(object, keys)` → object |Remove the named keys. |`+omit({"a":1}, ["a"])+`

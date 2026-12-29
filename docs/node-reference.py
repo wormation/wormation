@@ -38,6 +38,7 @@ details = {
     'core.stack': 'See xref:nodes:nodes.adoc#variable-stack[run lifetime and stack limits].',
     'core.if': 'The true and false branches partition input items. Empty conditions match every item. See xref:nodes:nodes.adoc#_conditions[typed comparisons and regex limits].',
     'core.filter': 'Only matches pass. See xref:nodes:nodes.adoc#_conditions[comparison rules].',
+    'core.splitOut': 'Behavior v2 adds *Object entries* for listings keyed by ID. Unversioned and v1 nodes split arrays only. See xref:nodes:nodes.adoc#split-objects[Split an object into items].',
     'core.switch': 'Each rule adds a zero-based numbered port. Enable fallback for unmatched items. See xref:nodes:nodes.adoc#_conditions[conditions].',
     'core.linkOut': 'Connects only to Link In nodes in the same flow. See xref:development:editor-tools.adoc#link-nodes[Replace a long connection].',
     'core.linkIn': 'Accepts only Link Out nodes in the same flow and combines their items in the order of the connections. See xref:development:editor-tools.adoc#link-nodes[Replace a long connection].',

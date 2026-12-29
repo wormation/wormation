@@ -52,7 +52,7 @@ impl Function {
             }
             "length" | "sum" | "toUnix" | "diff" | "randomInt" => "number",
             "avg" => "number or null",
-            "keys" | "values" | "split" => "array",
+            "keys" | "values" | "entries" | "split" => "array",
             "first" | "last" | "findBy" | "defaultIfEmpty" | "parseJson" => "JSON",
             "slice" => "text or array",
             "format" | "join" => "text",
@@ -103,6 +103,7 @@ impl Function {
             "flatten" => "[[1], [2]]",
             "pick" | "omit" => "{\"a\":1}, [\"a\"]",
             "merge" => "{\"a\":1}, {\"b\":2}",
+            "fromEntries" => "[{\"key\":\"a\",\"value\":1}]",
             "parseJson" => "\"[1,2]\"",
             "isNumber" => "42",
             _ => match self.group {

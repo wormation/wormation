@@ -99,7 +99,7 @@ xref:development:editor-tools.adoc#_watch_log_nodes[Debug → Logs] and executio
 
 |Split Out (`core.splitOut`)
 |`main` → `main`
-|Expands an array field into separate items, optionally copying the other fields. The output field defaults to the input array field.
+|Expands an array field into separate items, optionally copying the other fields. The output field defaults to the input array field. In v2, *Object entries* splits an object instead. See xref:nodes:nodes.adoc#split-objects[Split an object into items].
 
 |Aggregate (`core.aggregate`)
 |`main` → `main`
@@ -443,6 +443,58 @@ Unversioned and v1 nodes keep the full response. Once all live workers support
 v2, choose *Preview upgrade* to update a draft. Review `$json.body` references
 and *Split Out* steps before publishing, especially if downstream actions
 write data.
+
+[#split-objects]
+== Split an object into items
+
+Some APIs return a listing as an object keyed by ID. For example,
+https://models.dev/models.json?type=decision[models.dev] returns:
+
+[source,json]
+----
+{
+  "liquid/d1": {"id": "liquid/d1", "name": "Liquid d1"},
+  "levanto/levanto-sage-v1.4": {"id": "levanto/levanto-sage-v1.4", "name": "Sage 1.4"}
+}
+----
+
+HTTP Request emits this as one item. Connect *Split Out* v2 and set *Split* to
+*Object entries*. Leave *Field* empty to split the whole item. You get one item
+per model, with its key in `key`:
+
+[source,json]
+----
+[
+  {"id": "levanto/levanto-sage-v1.4", "name": "Sage 1.4", "key": "levanto/levanto-sage-v1.4"},
+  {"id": "liquid/d1", "name": "Liquid d1", "key": "liquid/d1"}
+]
+----
+
+* For a nested object, set *Field* to its path, such as `data.catalog.models`,
+  or drag the object from *Input → Fields*. The items have the same shape.
+  A path cannot pass through a name that contains a dot. In that case, first
+  copy the object to a field with Edit Fields and `{{ $json["v1.4"].models }}`.
+* A value that is not an object goes to `value`: `{"EUR": 1.08}` becomes
+  `{"key": "EUR", "value": 1.08}`.
+* *Output field* puts each value in a field instead. *Keep other fields* copies
+  the rest of the item. If *Output field* is empty, the entry of a nested object
+  then stays under its original path.
+* Items are in key order, compared as text, so `10` comes before `9`. The order
+  of keys in the response is not kept. Add *Sort* for another order.
+* If an entry already has a value at *Key field*, the input item fails. Choose
+  another name, or leave *Key field* empty to omit the key.
+
+*Split* does not detect the type. An API or XML document can return an object
+for one record and an array for several, and splitting that object would give you
+one item per field. If the type does not match, the input item fails and the
+error names the mode to choose.
+
+Both modes are limited to 100,000 items and 16 MiB per node execution. To convert
+an object inside a field, use
+xref:development:expressions.adoc#convert-objects[`entries` and `fromEntries`].
+
+Unversioned and v1 nodes split arrays only. Once all live workers support v2,
+choose *Preview upgrade* to update a draft. The output of existing nodes does not change.
 
 == HTTP pagination
 
@@ -976,8 +1028,8 @@ For example, a sitemap with two `url` elements and one alternate link yields:
 }
 ----
 
-To emit one item per URL, connect *Split Out* and enter `urlset.url` in *Array field* in *Plain* mode.
-You can also load the node's input and drag the `url` array from *Input → Fields* into *Array field* to insert its path.
+To emit one item per URL, connect *Split Out* and enter `urlset.url` in *Field* in *Plain* mode (*Array field* in v1).
+You can also load the node's input and drag the `url` array from *Input → Fields* into the same field to insert its path.
 Set *Output field* to `url` to read each location as `{{ $json.url.loc }}` downstream.
 In an expression, use bracket notation for a key that contains a colon, for example `{{ $json.urlset.url[0]["xhtml:link"].href }}`.
 

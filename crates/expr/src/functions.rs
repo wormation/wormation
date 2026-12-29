@@ -6,7 +6,7 @@ use base64::{
 };
 use chrono::{DateTime, Days, NaiveDate, NaiveDateTime, TimeZone, Utc, format::Item};
 use chrono_tz::Tz;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256, Sha384, Sha512};
 
 use crate::{ExprError, random, to_text};
@@ -114,6 +114,8 @@ catalog! {
     "Objects" => {
         keys(1) => "keys(object)", "List object keys.";
         values(1) => "values(object)", "List object values.";
+        entries(1) => "entries(object)", "List key and value pairs as objects, in key order.";
+        fromEntries(1) => "fromEntries(array)", "Build an object from key and value pairs. For duplicate keys, the last value wins.";
         merge(2, 32) => "merge(objects…)", "Combine objects; later keys overwrite earlier keys.";
         pick(2) => "pick(object, keys)", "Keep the named keys.";
         omit(2) => "omit(object, keys)", "Remove the named keys.";
@@ -757,6 +759,35 @@ pub fn call_in_zone(
         "includes" => array(first)?.contains(&args[1]).into(),
         "keys" => Value::Array(object(first)?.keys().cloned().map(Value::from).collect()),
         "values" => Value::Array(object(first)?.values().cloned().collect()),
+        "entries" => {
+            let object = object(first)?;
+            // Each pair adds a wrapper, so check the size before cloning.
+            const PAIR: usize = r#"{"key":"","value":}"#.len();
+            if value_size(first)? + PAIR * object.len() > MAX_BYTES {
+                return Err(ExprError::Limit("collection size"));
+            }
+            Value::Array(
+                object
+                    .iter()
+                    .map(|(key, value)| json!({"key": key, "value": value}))
+                    .collect(),
+            )
+        }
+        "fromEntries" => Value::Object(
+            array(first)?
+                .iter()
+                .enumerate()
+                .map(|(index, entry)| {
+                    let key = entry.get("key").and_then(Value::as_str);
+                    match (key, entry.get("value")) {
+                        (Some(key), Some(value)) => Ok((key.to_owned(), value.clone())),
+                        _ => Err(invalid(format!(
+                            "`fromEntries` needs a text `key` and a `value` in element {index}"
+                        ))),
+                    }
+                })
+                .collect::<Result<_, _>>()?,
+        ),
         "merge" => {
             let mut values = Map::new();
             for arg in args {

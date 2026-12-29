@@ -343,6 +343,17 @@ export default {
       ],
     },
     {
+      title: 'Split a listing keyed by ID',
+      id: 'split-object-entries',
+      steps: [
+        'Some APIs return an object such as {"liquid/d1":{"name":"Liquid d1"}} instead of an array, so HTTP Request gives you one row. Add Split Out and set Split to Object entries.',
+        'Leave Field empty to split the whole item. For a nested object, choose Load input and drag it from Input → Fields into Field, or enter a path such as data.catalog.models.',
+        'Each entry becomes an item with its key in key. Values that are not objects go to value. If a record already uses key, enter another name under Key field.',
+        'Items are sorted by key. Add Sort for another order. If Split is not available, choose Preview upgrade to v2 and then Upgrade draft.',
+        'To convert inside a field, use {{ entries($json.models) }} for an array of keys and values and {{ fromEntries($json.pairs) }} for the way back.',
+      ],
+    },
+    {
       title: 'Limit how many items reach the next step',
       id: 'limit-items',
       steps: [
@@ -442,7 +453,7 @@ export default {
       steps: [
         'In HTTP Request, choose Text as the response format. Connect Format Parser, choose XML and Values, and set Text to {{ $json.value }}. For v1 or Raw data (full response), use {{ $json.body }}.',
         'Inspect Output for urlset and its xmlns declarations. Repeated url elements become an array. Inside a url, one xhtml:link is an object and repeated links are an array in document order. If there are no links, the key is absent.',
-        'Connect Split Out and choose Load input. Drag url from Input → Fields into Array field, or enter urlset.url in Plain mode. Set Output field to url to read the location of each emitted item as $json.url.loc.',
+        'Connect Split Out and choose Load input. Drag url from Input → Fields into Field (Array field in v1), or enter urlset.url in Plain mode. Set Output field to url to read the location of each emitted item as $json.url.loc.',
         'Read rel, hreflang, and href directly on each link. Use bracket notation for names with a colon, such as ["xhtml:link"]. If you need to write the XML back with its attributes and element order, select DOM tree in both Format Parser and Write Document.',
       ],
     },
@@ -997,7 +1008,7 @@ export default {
         'Add HTTP Request, enter the URL and choose Execute. Open Output. In v2 a JSON object such as {"value":125} gives you one row. Read the measurement in the next step with {{ $json.value }}.',
         'Under Query parameters or Headers, add a row. Choose Plain or Expression separately for Name and Value. Drag a field from Input or focus a cell and press Enter on the input field. For example, X-Region-{{ $json.region }} with order-{{ $json.id }} sends X-Region-EU: order-42 for region EU and id 42.',
         'Use Preview with to select a sample and expand a cell expression to check it without sending a request. Cells run per item. Expression above the list returns the entire array from the first input item. Its strings stay literal. Choose Plain above the list to restore your saved rows.',
-        'A top-level array of ten records gives you ten rows. An empty array gives you none. Follow next page links also returns individual records. Use Split Out for an array inside a field, such as results.',
+        'A top-level array of ten records gives you ten rows. An empty array gives you none. Follow next page links also returns individual records. Use Split Out for an array inside a field, such as results, or for a listing keyed by ID.',
         'Select Raw data (full response) to keep status, headers and body together in one row per request. Read the same measurement with {{ $json.body.value }}. Binary downloads always keep their metadata and file reference.',
         'Existing HTTP Request nodes keep the full response. Choose Preview upgrade to switch a draft to v2. Check field mappings and remove any redundant Split Out step before publishing.',
         'If you see “destination blocked by network policy”, ask an installation administrator to check HTTP Request access under Admin settings → Network access. Adding a plugin range will not unblock this node.',

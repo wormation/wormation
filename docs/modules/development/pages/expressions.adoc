@@ -243,6 +243,29 @@ booleans. Use a transformation node if the collection exceeds the expression wor
 {{ $json.contacts.findBy($value.email == $json.owner).name }}
 ----
 
+[#convert-objects]
+== Convert objects and arrays
+
+[cols="2,3",options="header"]
+|===
+|Task |Expression
+|Object to array, without keys
+|`+{{ $json.models.values() }}+`
+|Object to array of `key` and `value` pairs
+|`+{{ entries($json.models) }}+`
+|Object to array, with the key added to each record
+|`+{{ mapBy(entries($json.models), merge($value.value, {"key": $value.key})) }}+`
+|Array to object, keyed by ID
+|`+{{ fromEntries(mapBy($json.models, {"key": $value.id, "value": $value})) }}+`
+|===
+
+`entries` returns pairs in key order, compared as text. `fromEntries` needs a text
+`key` and a `value` in every element. For duplicate keys, the last value wins.
+
+Expressions handle up to 10,000 elements and 1 MiB per value. To get one item per
+entry, or for larger listings, use
+xref:nodes:nodes.adoc#split-objects[Split Out with Object entries].
+
 == Referencing earlier nodes
 
 `$('prices').all()` returns the items from the completed `prices` node in the same execution. It uses `main` if populated, otherwise the first populated output port.

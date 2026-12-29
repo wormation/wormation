@@ -31,6 +31,7 @@ const local = [
   ['Recipes', 'One-time code', 'randomString(6, "digits")', 'Six random digits as text. Save the code in a field before using it twice, because every call returns a new value.'],
   ['Recipes', 'Sample 10% of items', 'randomInt(1, 100) <= 10', 'True for about one in ten items. For several branches, save randomInt(1, 100) in a field first and compare that field.'],
   ['Recipes', 'Page offsets', 'range(0, $json.total - 1, 100)', 'Returns 0, 100, 200 and so on. Requires a total above zero. Use Split Out to get one item per page.'],
+  ['Recipes', 'Object to array with keys', 'mapBy(entries($json.models), merge($value.value, {"key": $value.key}))', 'Adds each key to its record. Use values($json.models) if you do not need the keys, or Split Out to get one item per entry.'],
   ['Variables', '$json', '$json', 'Current item. Use $json.name to read a field.'],
   ['Variables', '$now', '$now', 'The current date and time with the flow’s UTC offset. Use $now.toIso() for UTC. In an Internal Table date or time field, $now takes the format of that column.'],
   ['Variables', '$input', '$input', 'Input items.'],

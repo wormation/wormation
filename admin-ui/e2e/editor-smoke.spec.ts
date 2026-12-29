@@ -43,6 +43,11 @@ async function inspectOutput(page: Page) {
   await expect(page.getByRole('cell', { name: 'fixture-row-25', exact: true })).toBeVisible()
 }
 
+// The palette inserts Split Out v2 where behavior versions are active.
+const legacySplit = process.env.E2E_VERSIONED === '0'
+const splitField = legacySplit ? 'Array field' : 'Field'
+const splitOutput = legacySplit ? 'Output field (defaults to the array field)' : 'Output field'
+
 test('HTTP Request returns one Worms measurement row and can retain the full response', async ({ page }) => {
   test.skip(process.env.E2E_VERSIONED === '0', 'Requires behavior versions')
   await page.goto('/')
@@ -124,7 +129,7 @@ test('build, run, stop and inspect an unsaved workflow', async ({ page }) => {
   await page.getByLabel('URL', { exact: true }).fill(fixtureUrl)
   await useFullResponse(page)
   await addAfter(page, 'HTTP Request', 'Split Out')
-  await page.getByLabel('Array field', { exact: true }).fill('body')
+  await page.getByLabel(splitField, { exact: true }).fill('body')
   await addAfter(page, 'Split Out', 'If')
   await addAfter(page, 'If', 'Wait', 'true')
   await page.getByLabel('Amount', { exact: true }).fill('120')
@@ -190,8 +195,8 @@ test('dragging a field into Edit Fields saves a per-item expression', async ({ p
   await page.getByLabel('URL', { exact: true }).fill('http://127.0.0.1:18382/prices')
   await useFullResponse(page)
   await addAfter(page, 'HTTP Request', 'Split Out')
-  await page.getByLabel('Array field', { exact: true }).fill('body')
-  await page.getByLabel('Output field (defaults to the array field)', { exact: true }).fill('items')
+  await page.getByLabel(splitField, { exact: true }).fill('body')
+  await page.getByLabel(splitOutput, { exact: true }).fill('items')
   await addAfter(page, 'Split Out', 'Edit Fields')
   await page.getByRole('button', { name: 'Load input', exact: true }).click()
   const path = '$json.items[0]["unit.price"]'
@@ -225,6 +230,49 @@ test('dragging a field into Edit Fields saves a per-item expression', async ({ p
   }
 })
 
+test('dragging a nested object into Split Out gives one item per entry', async ({ page }) => {
+  test.skip(process.env.E2E_VERSIONED === '0', 'Requires behavior versions')
+  await page.goto('/')
+  await page.getByLabel('Email', { exact: true }).fill('smoke@example.test')
+  await page.getByLabel('Password', { exact: true }).fill('browser-smoke-password')
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await page.getByRole('button', { name: 'New flow', exact: true }).click()
+  await addAfter(page, 'Start', 'Format Parser')
+  await page.getByRole('button', { name: 'Edit as JSON', exact: true }).click()
+  await page.getByLabel('Node configuration JSON').fill(JSON.stringify({
+    format: 'json',
+    text: '{"data":{"list":[1],"models":{"liquid/d1":{"name":"Liquid"},"sage-v1.4":{"name":"Sage"}}}}',
+  }))
+  await page.getByRole('button', { name: 'Back to form', exact: true }).click()
+  await addAfter(page, 'Format Parser', 'Split Out')
+  await page.getByRole('button', { name: 'Expand node details' }).click()
+  await page.getByRole('button', { name: 'Load input', exact: true }).click()
+  const input = page.getByRole('region', { name: 'Input', exact: true })
+  const object = input.getByTitle('Insert, drag or copy $json.data.models', { exact: true })
+  const array = input.getByTitle('Insert, drag or copy $json.data.list', { exact: true })
+  const path = page.getByLabel('Field', { exact: true })
+
+  await expect(page.getByLabel('Key field', { exact: true })).toBeHidden()
+  await object.dragTo(path)
+  await expect(page.getByText('Choose an array from Input')).toBeVisible()
+  await expect(path).toHaveValue('')
+  await page.getByLabel('Split', { exact: true }).click()
+  await page.getByRole('option', { name: 'Object entries', exact: true }).click()
+  await expect(page.getByText('Choose an array from Input')).toBeHidden()
+  await expect(page.getByLabel('Key field', { exact: true })).toHaveValue('key')
+  await array.dragTo(path)
+  await expect(page.getByText('Choose an object from Input')).toBeVisible()
+  await object.dragTo(path)
+  await expect(path).toHaveValue('data.models')
+
+  await page.getByRole('button', { name: 'Test this node', exact: true }).click()
+  const output = page.getByRole('tabpanel', { name: 'Output', exact: true })
+  await expect(output.getByText('main (2 items)', { exact: true })).toBeVisible()
+  for (const cell of ['liquid/d1', 'Liquid', 'sage-v1.4', 'Sage']) {
+    await expect(output.getByRole('cell', { name: cell, exact: true })).toBeVisible()
+  }
+})
+
 test('dragging a sitemap array into Split Out sets its plain path', async ({ page }) => {
   await page.goto('/')
   await page.getByLabel('Email', { exact: true }).fill('smoke@example.test')
@@ -246,21 +294,21 @@ test('dragging a sitemap array into Split Out sets its plain path', async ({ pag
   await page.getByRole('button', { name: 'Load input', exact: true }).click()
   const input = page.getByRole('region', { name: 'Input', exact: true })
   const array = input.getByTitle('Insert, drag or copy $json.urlset.url', { exact: true })
-  const mode = page.getByRole('group', { name: 'Array field value mode' })
+  const mode = page.getByRole('group', { name: `${splitField} value mode`, exact: true })
   await mode.getByRole('button', { name: 'Expression', exact: true }).click()
-  const editor = page.locator('.cm-content[aria-label="Array field"]')
+  const editor = page.locator(`.cm-content[aria-label="${splitField}"]`)
   await editor.fill('{{ $json.urlset.url }}')
   await array.dragTo(editor)
   await expect(mode.getByRole('button', { name: 'Plain', exact: true })).toHaveAttribute('aria-pressed', 'true')
 
-  const path = page.getByLabel('Array field', { exact: true })
+  const path = page.getByLabel(splitField, { exact: true })
   await expect(path).toHaveValue('urlset.url')
   await path.fill('')
   await path.focus()
   await array.click()
   await expect(path).toHaveValue('urlset.url')
 
-  await page.getByLabel('Output field (defaults to the array field)', { exact: true }).fill('url')
+  await page.getByLabel(splitOutput, { exact: true }).fill('url')
   await page.getByRole('button', { name: 'Test this node', exact: true }).click()
   const output = page.getByRole('tabpanel', { name: 'Output', exact: true })
   await expect(output.getByText('main (2 items)', { exact: true })).toBeVisible()
