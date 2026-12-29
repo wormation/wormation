@@ -35,7 +35,7 @@ defineExpose({ focusRow })
     ref="directory"
     class="p-5"
   >
-    <AiNavigation class="mb-4" />
+    <AiNavigation class="mb-5" />
     <header class="mb-4 flex flex-wrap items-center justify-between gap-3">
       <h1
         ref="heading"

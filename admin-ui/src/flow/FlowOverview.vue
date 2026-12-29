@@ -18,7 +18,7 @@ const tabs = computed(() => [
 
 <template>
   <div class="h-full overflow-auto">
-    <section class="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-8">
+    <section class="space-y-5 p-5">
       <header class="flex flex-wrap items-center justify-between gap-4">
         <h1 class="text-2xl font-semibold">
           Flow overview

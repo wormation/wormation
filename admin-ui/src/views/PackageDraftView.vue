@@ -568,7 +568,7 @@ function complete(test: boolean) {
 </script>
 
 <template>
-  <main class="mx-auto w-full max-w-6xl space-y-6 p-4 md:p-8">
+  <main class="space-y-6 p-5">
     <header class="space-y-2 border-b pb-4">
       <RouterLink
         :to="{ name: 'library', query: { hideUnused: route.query.hideUnused } }"

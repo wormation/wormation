@@ -117,7 +117,7 @@ onMounted(() => { void load() })
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-6xl flex-col gap-6 p-6">
+  <div class="flex flex-col gap-6 p-5">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 class="flex items-center gap-2 text-2xl font-semibold tracking-tight">
@@ -207,7 +207,7 @@ onMounted(() => { void load() })
 
     <div
       v-else-if="viewMode === 'grid'"
-      class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+      class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4"
     >
       <article
         v-for="item in dashboards"

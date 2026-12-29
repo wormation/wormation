@@ -275,7 +275,7 @@ async function createDraft() {
 <template>
   <section
     aria-labelledby="library-title"
-    class="mx-auto w-full max-w-6xl space-y-6 p-4 md:p-8 motion-reduce:[&_*]:transition-none"
+    class="space-y-6 p-5 motion-reduce:[&_*]:transition-none"
   >
     <header class="flex flex-wrap items-end justify-between gap-4">
       <div class="space-y-1">

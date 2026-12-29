@@ -63,7 +63,7 @@ const trail = computed(() => (folderTrail(editor.value?.folderId ?? '', folders.
       :key="`${auth.user?.tenantId}:${id}`"
       ref="editor"
       :folder="origin"
-      class="mx-auto max-w-6xl p-4 sm:p-6"
+      class="p-5"
       @created="router.replace({ name: 'skill-editor', params: { id: $event }, query: route.query })"
     />
   </section>

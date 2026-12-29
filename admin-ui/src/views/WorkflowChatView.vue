@@ -227,7 +227,7 @@ function sendFromShortcut(event: KeyboardEvent) {
 </script>
 
 <template>
-  <main class="mx-auto w-full max-w-6xl px-4 py-6 sm:px-8">
+  <main class="p-5">
     <header class="mb-6">
       <h1 class="text-2xl font-semibold">
         Workflow Chat

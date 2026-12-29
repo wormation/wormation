@@ -98,7 +98,7 @@ function importBundle() {
 <template>
   <div class="h-full overflow-auto">
     <SkillImport ref="skillImport" />
-    <div class="mx-auto max-w-5xl space-y-8 p-6">
+    <div class="space-y-8 p-5">
       <h1 class="text-2xl font-semibold">
         Environments
       </h1>

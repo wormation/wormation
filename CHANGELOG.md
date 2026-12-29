@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- Library, Executions, Approvals, Chat, Dashboards, AI and Environments now
+  use the full page width like Flows, Tables and Credentials. Content no longer
+  shifts when you switch between these pages or the AI tabs.
+
 ## [0.76.0] - 2026-12-28
 
 ### Added

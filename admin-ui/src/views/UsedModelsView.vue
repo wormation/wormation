@@ -38,7 +38,7 @@ function toggle(row: AiReportRow) {
 }
 </script>
 <template>
-  <section class="mx-auto max-w-6xl space-y-5 p-4 sm:p-6">
+  <section class="space-y-5 p-5">
     <AiNavigation />
     <header class="flex items-center justify-between">
       <h1 class="text-2xl font-semibold">

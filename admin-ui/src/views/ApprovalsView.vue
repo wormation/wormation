@@ -130,7 +130,7 @@ watch([runId, offset, refresh, () => auth.user?.tenantId, () => auth.operator, (
 </script>
 
 <template>
-  <main class="mx-auto w-full max-w-6xl px-4 py-6 sm:px-8">
+  <main class="p-5">
     <header class="flex flex-wrap items-center gap-3 pb-4">
       <h1 class="text-2xl font-semibold">
         Approvals
