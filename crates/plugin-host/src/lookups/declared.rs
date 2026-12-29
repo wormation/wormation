@@ -1,5 +1,5 @@
 use super::{Choice, DENIED, Page, PgPool, Resolved, UNAVAILABLE, Url, Uuid, Value};
-use crate::lookup_schema::parents;
+use crate::lookup_schema::{connections, parents};
 use serde_json::json;
 use wormation_credentials::{Redactor, plugin::SERVICE_PATH_FIELD};
 use wormation_db::{plugin_choices::Work, plugins};
@@ -35,11 +35,14 @@ pub(crate) fn describe(schema: &mut Value) {
                 .collect(),
         );
         if let Some(target) = d["target"].as_str() {
-            let entry = json!({"when":d["when"],"parents":info,"connection":d["connection"]});
-            if let Some(list) = variants[target].as_array_mut() {
-                list.push(entry);
-            } else {
-                variants[target] = json!([entry]);
+            // The editor and MCP see one variant per connection type.
+            for id in connections(d).unwrap_or_default() {
+                let entry = json!({"when":d["when"],"parents":info,"connection":id});
+                if let Some(list) = variants[target].as_array_mut() {
+                    list.push(entry);
+                } else {
+                    variants[target] = json!([entry]);
+                }
             }
         } else {
             metadata[name] = info;
@@ -161,9 +164,9 @@ pub(super) async fn connection(
         .map_err(|_| DENIED)?;
     let base = definition.service_path(source).map_err(|_| DENIED)?;
     if let Some(d) = &task.declaration
-        && let Some(connection) = d["connection"].as_str()
+        && d.get("connection").is_some()
     {
-        if definition.id != connection {
+        if !connections(d).is_some_and(|ids| ids.contains(&definition.id.as_str())) {
             return Err(DENIED);
         }
         if let Some(k) = d["inherit"].as_str() {
@@ -644,6 +647,30 @@ mod tests {
         let mut conflict = schema.clone();
         conflict["lookups"]["other"] = paas.clone();
         assert!(requirements(&conflict, &mut grants).is_err());
+        // One route may serve several types. The editor sees each separately.
+        let mut shared = schema.clone();
+        shared["lookups"]["shop"]["connection"] = json!(["paas", "oauth1"]);
+        requirements(&shared, &mut grants).unwrap();
+        describe(&mut shared);
+        let types: Vec<_> = shared["fields"][5]["lookupVariants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["connection"].as_str().unwrap())
+            .collect();
+        assert_eq!(types, ["saas", "paas", "oauth1"]);
+        for bad in [
+            json!([]),
+            json!(["paas"]),
+            json!(["paas", "paas"]),
+            json!(["paas", 1]),
+            json!(["paas", "a-b"]),
+            json!(["paas", "saas"]),
+        ] {
+            let mut invalid = schema.clone();
+            invalid["lookups"]["shop"]["connection"] = bad.clone();
+            assert!(requirements(&invalid, &mut grants).is_err(), "{bad}");
+        }
         describe(&mut schema);
         assert_eq!(
             schema["fields"][5]["lookupVariants"]

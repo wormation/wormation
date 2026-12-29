@@ -23,6 +23,8 @@ pub const fn forge_types(kind: &'static str) -> [&'static str; HTTP_CREDENTIALS.
     types
 }
 
+/// Sign plugin requests here, after all destination checks. The returned text
+/// lists encoded secret forms for redaction, one per line.
 pub fn apply(request: &mut Request, credential: &Resolved) -> Result<Zeroizing<String>, String> {
     if !wormation_credentials::plugin::permits_request(credential, request) {
         return Err("request outside approved OAuth routes".into());
@@ -75,6 +77,18 @@ pub fn apply(request: &mut Request, credential: &Resolved) -> Result<Zeroizing<S
         "pluginSecretPath" | "pluginWebhook" => {
             wormation_credentials::plugin::apply_secret_path(credential, request)?;
             return Ok(Zeroizing::new(String::new()));
+        }
+        wormation_credentials::plugin::OAUTH1 => {
+            return super::oauth1::sign(
+                request,
+                &super::oauth1::Keys {
+                    consumer_key: public("consumerKey")?,
+                    consumer_secret: secret("consumerSecret")?,
+                    token: secret("token")?,
+                    token_secret: secret("tokenSecret")?,
+                    method: public("signatureMethod")?,
+                },
+            );
         }
         "httpBearer" | oauth::CLIENT_CREDENTIALS | oauth::AUTHORIZATION_CODE => {
             let field = if credential.kind == "httpBearer" {

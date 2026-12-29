@@ -13,6 +13,10 @@ pub const FOUR_PARENT_CHOICES: &str = "host:plugin-four-parent-choices-v1";
 pub const PUBLIC_CHOICES: &str = "host:plugin-public-choices-v1";
 /// OAuth token requests below a credential's Service URL (plan 456).
 pub const CONNECTION_TOKEN: &str = "host:plugin-connection-token-v1";
+/// OAuth 1.0a request signing for plugin credentials (plan 483).
+pub const OAUTH1_SIGNING: &str = "host:plugin-oauth1-v1";
+/// Lookup declarations shared by several connection types (plan 483).
+pub const SHARED_CHOICES: &str = "host:plugin-shared-choices-v1";
 pub const OAUTH_PERMISSIONS: &str = "host:plugin-oauth-permissions-v4";
 pub const PROTECTED_HTTP: &str = "host:protected-http-v1";
 pub const PROTECTED_FORGEJO: &str = "host:protected-forgejo-v2";

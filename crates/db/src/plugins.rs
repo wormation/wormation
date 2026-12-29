@@ -21,6 +21,17 @@ impl Version {
             || legacy_google_pin(self.provider_pin.as_deref())
     }
 
+    /// Whether a lookup names several connection types.
+    pub fn shares_lookups(&self) -> bool {
+        self.lookups
+            .as_object()
+            .into_iter()
+            .flat_map(|kinds| kinds.values())
+            .filter_map(|kind| kind["routes"].as_object())
+            .flat_map(|routes| routes.values())
+            .any(|route| route["connection"].is_array())
+    }
+
     /// Skip incompatible installations before compilation so they cannot
     /// prevent other packages in the same tenant from loading.
     pub fn requires_retired_operation(&self) -> bool {

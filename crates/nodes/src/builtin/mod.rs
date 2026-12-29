@@ -25,6 +25,7 @@ pub(crate) mod mcp;
 mod mcp_tool;
 mod merge;
 pub(crate) mod network;
+mod oauth1;
 pub(crate) mod parsers;
 mod screen_text;
 mod set;

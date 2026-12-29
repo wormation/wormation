@@ -110,7 +110,7 @@ pub async fn begin(
               (NOT (route ? 'target') OR (
                 EXISTS (SELECT FROM active_plugin_credentials a
                   WHERE a.tenant_id=v.tenant_id AND a.id=c.id AND a.installation=v.installation
-                  AND v.credential_recipes->a.recipe->'definition'->>'id'=route->>'connection')
+                  AND route->'connection' @> (v.credential_recipes->a.recipe->'definition'->'id'))
                 AND NOT EXISTS (SELECT FROM jsonb_each(route->'when') s
                   WHERE (s.value ? ($9::jsonb->>s.key)) IS NOT TRUE))))
             OR (starts_with(op,'lookup:') AND split_part(op,':',3)=$8
@@ -170,6 +170,8 @@ pub async fn begin(
                 && !crate::workers::supports(&mut *tx, crate::workers::OAUTH_PERMISSIONS).await?)
             || (route.get("publicHost").is_some()
                 && !crate::workers::supports(&mut *tx, crate::workers::PUBLIC_CHOICES).await?)
+            || (route["connection"].is_array()
+                && !crate::workers::supports(&mut *tx, crate::workers::SHARED_CHOICES).await?)
             || (count > 3
                 && !crate::workers::supports(&mut *tx, crate::workers::FOUR_PARENT_CHOICES).await?)
             || (scoped

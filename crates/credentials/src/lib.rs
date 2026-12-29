@@ -114,6 +114,8 @@ pub enum Error {
     UnknownField,
     #[error("invalid plugin authentication header value")]
     InvalidPluginHeader,
+    #[error("OAuth 1.0a keys and secrets cannot contain spaces or line breaks")]
+    InvalidOAuth1Secret,
     #[error(
         "use an https:// origin with the approved host and port, without path, query or user information"
     )]

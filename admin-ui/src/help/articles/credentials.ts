@@ -31,6 +31,15 @@ export default {
         'Select Test connection. For OAuth 2 Authorization Code, authorize the account first. If a self-hosted service rejects the sign-in, check the client ID, the secret and the Service URL. If it has no token endpoint, check the Service URL and its path.',
       ],
     },
+    {
+      title: 'Connect with OAuth 1.0a',
+      steps: [
+        'If the plugin offers an OAuth 1.0a credential, enter the consumer key, consumer secret, access token and access token secret from the service. In Magento, activate the integration under System → Integrations to see all four values.',
+        'Keep the recommended signature method HMAC-SHA256. Choose HMAC-SHA1 only if an older service requires it.',
+        'If the test reports HTTP 400 or 401, check the four values, the signature method and whether the integration is active. Also check the clocks of the worker and the service, and whether a proxy changes the scheme, host or path.',
+        'To change the service URL or the consumer key, enter all three secrets again.',
+      ],
+    },
     { title: 'Create a plugin credential', steps: ['Choose the service marked with its plugin package and version. Check the HTTPS destination before entering the requested fields. A public field such as a username is visible to users who can read the credential.', 'Choose Test connection if the plugin offers a test endpoint. Save the credential and select it on a matching node. To rotate a secret, edit the credential; blank secrets keep their current values.', 'If the type is unavailable, ask an administrator to enable that version and approve its host and credential type. Compatible versions can use the same account through Plugins → Manage capabilities → Reuse existing credentials. Rotation affects every linked version.'] },
     {
       title: 'Connect GitHub, GitLab or Forgejo',

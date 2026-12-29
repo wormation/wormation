@@ -127,6 +127,25 @@ pub async fn apply(
         ));
     }
     if version.approved_types.iter().any(|id| {
+        version
+            .credential_recipes
+            .get(id)
+            .is_some_and(|r| r.definition.auth.signs_requests())
+    }) && !workers::supports(&mut *tx, workers::OAUTH1_SIGNING).await?
+    {
+        return Err(Error::Conflict(
+            "start a worker and upgrade all live workers before approving a credential type that signs requests with OAuth 1.0a",
+        ));
+    }
+    if enabling
+        && version.shares_lookups()
+        && !workers::supports(&mut *tx, workers::SHARED_CHOICES).await?
+    {
+        return Err(Error::Conflict(
+            "start a worker and upgrade all live workers before enabling lookups shared by several connection types",
+        ));
+    }
+    if version.approved_types.iter().any(|id| {
         version.credential_recipes.get(id).is_some_and(|r| {
             r.definition.auth.selectable_access()
                 || version.provider_pin.is_none() && r.definition.requires_consent()

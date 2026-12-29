@@ -26,6 +26,8 @@ htmd.workspace = true
 quick-xml.workspace = true
 rand = { workspace = true, features = ["chacha"] }
 regex.workspace = true
+ring.workspace = true
+percent-encoding.workspace = true
 reqwest = { workspace = true, features = ["stream"] }
 rmcp = { workspace = true, features = ["transport-streamable-http-client-reqwest"] }
 roxmltree.workspace = true

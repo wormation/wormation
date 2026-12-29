@@ -124,6 +124,15 @@ fn requests(recipes: plugins::Recipes) -> Vec<pb::PluginCredentialRequest> {
                     Auth::Webhook{paths,query,..}=>format!("POST stored webhook below {}{}",paths.join(" or "),query.map(|q|format!("?{q}")).unwrap_or_default()),
                     Auth::Bearer { .. } => "Bearer".into(),
                     Auth::Basic { .. } => "Basic".into(),
+                    Auth::OAuth1 { signature_method, .. } => {
+                        let methods: Vec<_> = d
+                            .fields
+                            .iter()
+                            .filter(|f| f.name == signature_method)
+                            .flat_map(|f| f.options.iter().map(|o| o.value.as_str()))
+                            .collect();
+                        format!("OAuth 1.0a, {}", methods.join(" or "))
+                    }
                     Auth::Header { name, .. } => format!("Header: {name}"),
                     Auth::OAuth2AuthorizationCode{authorization_url,token_url,scope,routes,permissions,lookup,..}=>{
                         let describe = |scope: &str, routes: &[wormation_credentials::plugin::Route]| {

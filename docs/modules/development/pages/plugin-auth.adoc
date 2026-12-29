@@ -103,6 +103,8 @@ client_secret = "client_secret", token_url = "https://auth.example.com/token",
 scope = "read" }` uses a public `client_id` and secret `client_secret`. For a
 service that issues its own tokens, replace `token_url` with
 `token_path = "/oauth/token"`. See <<connection-credentials>>.
+* `auth = { kind = "oauth1", … }` signs each request with four values from an
+existing OAuth 1.0a integration. See <<oauth1>>.
 
 For example, replace the `fields` and `auth` lines inside `[[credential_types]]`
 with the following pair for Basic authentication:
@@ -231,6 +233,59 @@ while an older worker is online.
 Remove these packages before rolling Wormation back. An older version cannot
 load any plugin of a tenant while one of them is installed. If this happens,
 upgrade again. The stored packages and connections stay intact.
+
+[#oauth1]
+=== OAuth 1.0a request signing
+
+Some services, such as Magento integrations, issue a consumer key, a consumer
+secret, an access token and a token secret. Declare the `oauth1` strategy to let
+the worker sign every request:
+
+[source,toml]
+----
+[[credential_types]]
+id = "integration"
+label = "Shop integration (OAuth 1.0a)"
+test_path = "/rest/V1/store/storeViews"
+service_url = { label = "Shop URL", path = true }
+fields = [
+  { name = "consumer_key", label = "Consumer key", secret = false },
+  { name = "consumer_secret", label = "Consumer secret", secret = true },
+  { name = "access_token", label = "Access token", secret = true },
+  { name = "token_secret", label = "Access token secret", secret = true },
+  { name = "signature_method", label = "Signature method", secret = false,
+    default = "HMAC-SHA256", options = [
+      { value = "HMAC-SHA256", label = "HMAC-SHA256 (recommended)" },
+      { value = "HMAC-SHA1", label = "HMAC-SHA1 (older services)" } ] },
+]
+auth = { kind = "oauth1", consumer_key = "consumer_key",
+         consumer_secret = "consumer_secret", token = "access_token",
+         token_secret = "token_secret", signature_method = "signature_method" }
+----
+
+The consumer key and signature method are public. The other three fields are
+secret. The signature method must be a required field with a default. It may
+offer `HMAC-SHA256`, `HMAC-SHA1` or both. Offer SHA-1 only if the service needs
+it. The worker never switches methods by itself.
+
+The worker signs the final URL of each request with a new nonce and sends the
+result in the `Authorization` header. It normalizes the query encoding first,
+for example `+` becomes `%20`. The guest never sees the secrets or the signature.
+Requests with `oauth_` query parameters or form-encoded bodies are refused. JSON
+bodies are allowed, but OAuth 1.0a does not sign them. The user authorization
+steps of OAuth 1.0a are not supported.
+
+To change the Service URL or the consumer key, users must enter all three
+secrets again.
+
+*Shared lookups.* A lookup with `target` can serve several connection types that
+use the same path. List them in `connection`, for example
+`"connection": ["paas", "oauth1"]`. The administrator approves one route for all
+listed types. It counts once against the limit of 16 lookups per node kind.
+
+Both features require a Wormation version newer than v0.77.0 on the packer,
+server and every worker. The host refuses to approve them while an older worker
+is online. Remove these packages before rolling Wormation back.
 
 === Secret paths and webhooks
 

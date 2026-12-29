@@ -245,6 +245,17 @@ pub enum Auth {
         username: String,
         password: String,
     },
+    /// The worker signs every request with existing tokens (RFC 5849). Guests
+    /// see neither the secrets nor the signature. `signature_method` names a
+    /// public selection field.
+    #[serde(rename = "oauth1")]
+    OAuth1 {
+        consumer_key: String,
+        consumer_secret: String,
+        token: String,
+        token_secret: String,
+        signature_method: String,
+    },
     /// The worker exchanges the client credentials and applies the access
     /// token as a Bearer token. The token endpoint is either the publisher's
     /// fixed `token_url` or `token_path` below each credential's Service URL.
@@ -318,14 +329,40 @@ impl Auth {
         Some((&choice.scope, &choice.routes))
     }
 
+    pub fn signs_requests(&self) -> bool {
+        matches!(self, Self::OAuth1 { .. })
+    }
+
+    /// Whether a declared lookup may use this strategy without its own route.
+    pub fn supports_choices(&self) -> bool {
+        matches!(
+            self,
+            Self::Bearer { .. }
+                | Self::Header { .. }
+                | Self::Basic { .. }
+                | Self::OAuth1 { .. }
+                | Self::OAuth2ClientCredentials { .. }
+        )
+    }
+
     /// The (secret, public) field names the strategy reads.
-    fn fields(&self) -> (&str, Option<&str>) {
+    fn fields(&self) -> (Vec<&str>, Option<&str>) {
         match self {
-            Auth::SecretPath { token, .. } => (token, None),
-            Auth::Webhook { url, .. } => (url, None),
-            Auth::Bearer { token } => (token, None),
-            Auth::Retired { value, .. } | Auth::Header { value, .. } => (value, None),
-            Auth::Basic { username, password } => (password, Some(username)),
+            Auth::SecretPath { token, .. } => (vec![token], None),
+            Auth::Webhook { url, .. } => (vec![url], None),
+            Auth::Bearer { token } => (vec![token], None),
+            Auth::Retired { value, .. } | Auth::Header { value, .. } => (vec![value], None),
+            Auth::Basic { username, password } => (vec![password], Some(username)),
+            Auth::OAuth1 {
+                consumer_key,
+                consumer_secret,
+                token,
+                token_secret,
+                ..
+            } => (
+                vec![consumer_secret, token, token_secret],
+                Some(consumer_key),
+            ),
             Auth::OAuth2AuthorizationCode {
                 client_id,
                 client_secret,
@@ -335,7 +372,7 @@ impl Auth {
                 client_id,
                 client_secret,
                 ..
-            } => (client_secret, Some(client_id)),
+            } => (vec![client_secret], Some(client_id)),
         }
     }
 
@@ -378,6 +415,11 @@ fn is_true(value: &bool) -> bool {
 fn is_false(value: &bool) -> bool {
     !value
 }
+
+/// OAuth 1.0a signature methods the worker can apply.
+pub const SIGNATURE_METHODS: [&str; 2] = ["HMAC-SHA256", "HMAC-SHA1"];
+/// Resolved kind of an OAuth 1.0a connection. Only plugin requests use it.
+pub const OAUTH1: &str = "pluginOAuth1";
 
 /// Maximum number of connection fields beyond the auth fields.
 pub const MAX_CONNECTION_FIELDS: usize = 8;
@@ -988,6 +1030,24 @@ impl Definition {
                 return Err("invalid OAuth scope");
             }
         }
+        if let Auth::OAuth1 {
+            signature_method, ..
+        } = &self.auth
+            && !self.fields.iter().any(|f| {
+                f.name == *signature_method
+                    && f.required
+                    && !f.secret
+                    && f.default.is_some()
+                    && !f.options.is_empty()
+                    && f.options
+                        .iter()
+                        .all(|o| SIGNATURE_METHODS.contains(&o.value.as_str()))
+            })
+        {
+            return Err(
+                "oauth1 needs a required public signature method field with a default and only HMAC-SHA256 or HMAC-SHA1 as options",
+            );
+        }
         if let Some(token_url) = self.auth.token_url() {
             let url = url::Url::parse(token_url).map_err(|_| "invalid OAuth token URL")?;
             let host = self.auth.token_host().unwrap_or_default();
@@ -1017,11 +1077,12 @@ impl Definition {
         {
             return Err("field descriptions and placeholders must be short plain texts");
         }
-        let (secret, public) = self.auth.fields();
+        let (secrets, public) = self.auth.fields();
         let mut names = BTreeSet::new();
         let mut connection = 0;
         for f in &self.fields {
-            let auth = f.name == secret || public == Some(f.name.as_str());
+            let secret = secrets.contains(&f.name.as_str());
+            let auth = secret || public == Some(f.name.as_str());
             if !identifier(&f.name)
                 || !label(&f.label)
                 || !names.insert(f.name.as_str())
@@ -1043,7 +1104,7 @@ impl Definition {
                         | "expiresat"
                         | "service_path"
                 )
-                || f.secret != (f.name == secret)
+                || f.secret != secret
                 || (auth && (!f.required || f.default.is_some() || !f.options.is_empty()))
             {
                 return Err("credential fields must match authentication names and secrecy");
@@ -1068,9 +1129,9 @@ impl Definition {
             }
         }
         if connection > MAX_CONNECTION_FIELDS
-            || !names.contains(secret)
-            || public.is_some_and(|p| !names.contains(p))
-            || public == Some(secret)
+            || secrets.iter().any(|s| !names.contains(s))
+            || secrets.iter().collect::<BTreeSet<_>>().len() != secrets.len()
+            || public.is_some_and(|p| !names.contains(p) || secrets.contains(&p))
         {
             return Err("credential fields must match authentication names and secrecy");
         }
@@ -1198,6 +1259,12 @@ impl Definition {
                 {
                     return Err(Error::InvalidPluginHeader);
                 }
+                // A pasted space or line break would only fail as a rejected signature.
+                if matches!(self.auth, Auth::OAuth1 { .. })
+                    && value.contains(|c: char| c.is_whitespace() || c.is_control())
+                {
+                    return Err(Error::InvalidOAuth1Secret);
+                }
                 secrets.insert(field.name.clone(), value);
             } else {
                 if value.trim().is_empty()
@@ -1282,6 +1349,43 @@ impl Definition {
             );
         }
         let (kind, key, source_key) = match &self.auth {
+            Auth::OAuth1 {
+                consumer_key,
+                consumer_secret,
+                token,
+                token_secret,
+                signature_method,
+            } => {
+                for (key, name) in [
+                    ("consumerKey", consumer_key),
+                    ("signatureMethod", signature_method),
+                ] {
+                    let value = source
+                        .public
+                        .get(name)
+                        .filter(|v| !v.is_empty())
+                        .ok_or("missing OAuth 1.0a connection field")?;
+                    public.insert(key.into(), value.clone());
+                }
+                let mut secrets = SecretFields::default();
+                for (key, name) in [
+                    ("consumerSecret", consumer_secret),
+                    ("token", token),
+                    ("tokenSecret", token_secret),
+                ] {
+                    let value = source
+                        .secrets
+                        .get(name)
+                        .filter(|v| !v.is_empty())
+                        .ok_or("missing plugin secret")?;
+                    secrets.insert(key.into(), value);
+                }
+                return Ok(Resolved {
+                    kind: OAUTH1.into(),
+                    public,
+                    secrets,
+                });
+            }
             Auth::SecretPath {
                 token,
                 prefix,
@@ -2358,4 +2462,114 @@ fn token_paths_follow_the_service_url() {
     let mut broken = account("https://one.example/api");
     broken.public.insert("service_path".into(), "/../x".into());
     assert!(d.token_request(&broken, open).is_none());
+}
+
+#[test]
+fn oauth1_needs_three_secrets_and_a_listed_signature_method() {
+    use serde_json::json;
+    let data = json!({"id":"oauth1","label":"Shop","expose":true,"service_url":{"path":true},
+        "fields":[
+            {"name":"consumer_key","label":"Key","secret":false},
+            {"name":"consumer_secret","label":"Secret","secret":true},
+            {"name":"access_token","label":"Token","secret":true},
+            {"name":"token_secret","label":"Token secret","secret":true},
+            {"name":"method","label":"Method","secret":false,"default":"HMAC-SHA256","options":[
+                {"value":"HMAC-SHA256","label":"SHA-256"},{"value":"HMAC-SHA1","label":"SHA-1"}]}],
+        "auth":{"kind":"oauth1","consumer_key":"consumer_key","consumer_secret":"consumer_secret",
+            "token":"access_token","token_secret":"token_secret","signature_method":"method"}});
+    let check = |change: &dyn Fn(&mut serde_json::Value)| {
+        let mut data = data.clone();
+        change(&mut data);
+        serde_json::from_value::<Definition>(data)
+            .is_ok_and(|d| d.validate(&BTreeSet::new(), true).is_ok())
+    };
+    assert!(check(&|_| {}));
+    let one = json!([{"value":"HMAC-SHA1","label":"SHA-1"}]);
+    assert!(check(&|d| {
+        d["fields"][4]["options"] = one.clone();
+        d["fields"][4]["default"] = json!("HMAC-SHA1");
+    }));
+    assert!(
+        !check(&|d| d["fields"][4]["options"] = one.clone()),
+        "default not offered"
+    );
+    for (field, key, value) in [
+        (0, "secret", json!(true)),
+        (1, "secret", json!(false)),
+        (2, "secret", json!(false)),
+        (3, "required", json!(false)),
+        (3, "name", json!("other")),
+        (4, "secret", json!(true)),
+        (4, "required", json!(false)),
+        (4, "default", json!(null)),
+        (4, "options", json!([])),
+        (
+            4,
+            "options",
+            json!([{"value":"HMAC-SHA256","label":"A"},{"value":"PLAINTEXT","label":"B"}]),
+        ),
+    ] {
+        assert!(
+            !check(&|d| d["fields"][field][key] = value.clone()),
+            "{field} {key} {value}"
+        );
+    }
+    for (key, value) in [
+        ("token", "token_secret"),
+        ("token", "consumer_key"),
+        ("consumer_key", "method"),
+        ("signature_method", "consumer_key"),
+        ("signature_method", "missing"),
+        ("extra", "x"),
+    ] {
+        assert!(!check(&|d| d["auth"][key] = json!(value)), "{key}={value}");
+    }
+    assert!(!check(&|d| {
+        d["auth"].as_object_mut().unwrap().remove("token_secret");
+    }));
+
+    let d: Definition = serde_json::from_value(data.clone()).unwrap();
+    let open = Destinations {
+        hosts: &[],
+        from_credentials: true,
+    };
+    let input = |token: &str| {
+        PublicMeta::from(
+            [
+                ("origin", "https://shop.example/sub"),
+                ("consumer_key", "ck"),
+                ("consumer_secret", "SENTINEL-1"),
+                ("access_token", token),
+                ("token_secret", "SENTINEL-3"),
+            ]
+            .map(|(k, v)| (k.into(), v.into())),
+        )
+    };
+    for bad in ["", "SENTINEL 2", "SENTINEL-2\n"] {
+        let error = d
+            .split(input(bad), true, &ExternalFields::new(), open)
+            .err()
+            .unwrap();
+        assert!(!error.to_string().contains("SENTINEL"));
+    }
+    let (public, secrets) = d
+        .split(input("SENTINEL-2"), true, &ExternalFields::new(), open)
+        .unwrap();
+    let mut source = Resolved {
+        kind: "plugin:x".into(),
+        public,
+        secrets,
+    };
+    assert!(
+        !d.projection(&source, "https://shop.example")
+            .to_string()
+            .contains("SENTINEL")
+    );
+    let http = d.http(&source, open).unwrap();
+    assert_eq!(http.kind, OAUTH1);
+    assert_eq!(http.public["signatureMethod"], "HMAC-SHA256");
+    assert_eq!(http.secrets.get("token"), Some("SENTINEL-2"));
+    assert!(!format!("{:?}", http.public).contains("SENTINEL"));
+    source.public.remove("method");
+    assert!(d.http(&source, open).is_err(), "never guess the method");
 }
