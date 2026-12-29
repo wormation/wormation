@@ -202,6 +202,34 @@ latest values between scans are visible. A scan supports 2,000 data rows,
 executions for delivery failures. Remove the timer and unlink the account
 to stop sending events.
 
+[#gmail-inbox]
+== Gmail Inbox
+
+The https://github.com/wormation/plugin-gmail[Gmail plugin] 0.4.0
+candidate includes *On message received*. Its private Google Apps Script
+checks new Inbox mail every five minutes.
+
+. Follow <<plugin-callbacks>> with package `gmail`, kind
+  `gmail.messageReceived`, an application ID such as `mail` and a fixed
+  subscription ID such as `inbox`. Link one mailbox alias such as `support`.
+. Set the application ID and alias on the trigger. Connect *Gmail → Get
+  message* with `{{ $json.id }}` and a read credential for that mailbox.
+  Publish and activate the flow.
+. Copy `MessageEvents.gs` and `appsscript.json` from the plugin into a
+  private Apps Script project. The manifest enables the advanced Gmail
+  service with metadata access. Set `CALLBACK_URL`,
+  `SUBSCRIPTION_ID` and `ACCOUNT_ID` in Script Properties. Keep the URL
+  private. Run `installMessageEvents` as the mailbox owner. The first
+  scan sets a baseline without delivering old mail.
+. Check Apps Script executions for errors. Each scan handles up to four
+  pages and 25 deliveries. Reconcile missed mail if Gmail history expires
+  before clearing `cursor` and starting a new baseline. Remove the timer
+  and unlink the alias to stop delivery.
+
+Events contain `id`, `threadId`, `applicationId`, `accountId` and
+`verified: false`. A callback is unsigned. Verify sender and mailbox
+conditions on the authenticated Get result before acting on a message.
+
 [#_strava_activity_trigger]
 == Strava
 

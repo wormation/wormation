@@ -144,10 +144,12 @@ fn requests(recipes: plugins::Recipes) -> Vec<pb::PluginCredentialRequest> {
                             permissions.iter().map(|p| format!("{}: {}",p.value,describe(&p.scope,&p.routes))).collect::<Vec<_>>().join(" or ")
                         };
                         let picker = lookup.map(|l| {
-                            let permission = if !l.scope.is_empty() { format!("scope {}",l.scope) }
-                                else if l.access.is_empty() { "existing scope".into() }
-                                else { format!("access: {}", l.access.join(", ")) };
-                            format!("; lookup only: GET {} ({permission})", l.path)
+                            l.paths().map(|(path, choices)| {
+                                let permission = if !l.scope.is_empty() { format!("scope {}",l.scope) }
+                                    else if choices.is_empty() { "existing scope".into() }
+                                    else { format!("access: {}", choices.join(", ")) };
+                                format!("; lookup only: GET {path} ({permission})")
+                            }).collect::<String>()
                         }).unwrap_or_default();
                         format!("OAuth 2 consent via {authorization_url}, exchange via {token_url} {access}{picker}")
                     },

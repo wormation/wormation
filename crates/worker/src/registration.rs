@@ -50,6 +50,7 @@ pub async fn report(
     // Older servers still check this capability during a rolling upgrade.
     capabilities.push("host:plugin-oauth-permissions-v3".into());
     capabilities.push(workers::OAUTH_PERMISSIONS.into());
+    capabilities.push(workers::OAUTH_LOOKUP_PATHS.into());
     capabilities.push(workers::PROTECTED_HTTP.into());
     capabilities.push(workers::PROTECTED_FORGEJO.into());
     capabilities.push(workers::FORGEJO_SIGNING.into());

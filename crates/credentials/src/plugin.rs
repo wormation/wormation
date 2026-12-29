@@ -101,6 +101,17 @@ pub struct Lookup {
     pub access: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id_url_prefix: Option<String>,
+    /// More literal GET paths covered by existing consent. Omit for old pins.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional: Vec<FixedLookup>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FixedLookup {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub access: Vec<String>,
 }
 
 impl Lookup {
@@ -110,6 +121,24 @@ impl Lookup {
     }
 
     fn valid(&self, permissions: &[Permission]) -> bool {
+        if !self.additional.is_empty() {
+            let mut paths = BTreeSet::new();
+            return self.additional.len() < 16
+                && self.scope.is_empty()
+                && self.id_url_prefix.is_none()
+                && self.paths().all(|(path, access)| {
+                    path.len() <= 256
+                        && path.starts_with('/')
+                        && path[1..].split('/').all(valid_segment)
+                        && paths.insert(path)
+                        && access.is_empty() == permissions.is_empty()
+                        && access.len() <= permissions.len()
+                        && access.iter().collect::<BTreeSet<_>>().len() == access.len()
+                        && access
+                            .iter()
+                            .all(|a| permissions.iter().any(|p| &p.value == a))
+                });
+        }
         let base = self.parent().map_or(self.path.as_str(), |(base, _)| base);
         if self.path.len() > 256
             || !base.starts_with('/')
@@ -153,11 +182,19 @@ impl Lookup {
             })
     }
 
-    pub fn allows_access(&self, public: &PublicMeta) -> bool {
-        self.access.is_empty()
-            || public
-                .get("access")
-                .is_some_and(|a| self.access.contains(a))
+    pub fn paths(&self) -> impl Iterator<Item = (&str, &[String])> {
+        std::iter::once((self.path.as_str(), self.access.as_slice())).chain(
+            self.additional
+                .iter()
+                .map(|l| (l.path.as_str(), l.access.as_slice())),
+        )
+    }
+
+    pub fn allows_access(&self, path: &str, public: &PublicMeta) -> bool {
+        self.paths().any(|(p, access)| {
+            p == path
+                && (access.is_empty() || public.get("access").is_some_and(|a| access.contains(a)))
+        })
     }
 
     fn resolve(&self, parents: &serde_json::Value) -> Option<String> {
@@ -296,6 +333,10 @@ impl Auth {
             Self::OAuth2AuthorizationCode { lookup, .. } => lookup.as_ref(),
             _ => None,
         }
+    }
+
+    pub fn multiple_lookup_paths(&self) -> bool {
+        self.lookup().is_some_and(|l| !l.additional.is_empty())
     }
 
     fn consent_scope(&self, scope: &str) -> String {
@@ -1310,9 +1351,13 @@ impl Definition {
         let lookup = self
             .auth
             .lookup()
-            .filter(|l| l.path == path && l.allows_access(&source.public))
+            .filter(|l| l.allows_access(path, &source.public))
             .ok_or("lookup route unavailable")?;
-        let resolved = lookup.resolve(parents).ok_or("invalid lookup ID")?;
+        let resolved = if path == lookup.path {
+            lookup.resolve(parents).ok_or("invalid lookup ID")?
+        } else {
+            path.to_owned()
+        };
         let (scope, _) = self
             .auth
             .permission(&source.public)
@@ -1667,6 +1712,29 @@ fn shared_google_app_requires_known_endpoints_and_origin() {
 }
 
 #[test]
+fn fixed_picker_paths_share_consent_and_are_bounded() {
+    let mut lookup: Lookup = serde_json::from_value(serde_json::json!({
+        "path":"/first",
+        "additional":(1..16).map(|i| serde_json::json!({"path":format!("/items/{i}")})).collect::<Vec<_>>()
+    }))
+    .unwrap();
+    assert!(lookup.valid(&[]));
+    assert!(lookup.allows_access("/items/15", &PublicMeta::new()));
+    assert!(!lookup.allows_access("/items", &PublicMeta::new()));
+    lookup.additional.push(FixedLookup {
+        path: "/extra".into(),
+        access: vec![],
+    });
+    assert!(!lookup.valid(&[]));
+    lookup.additional.pop();
+    lookup.scope = "more.read".into();
+    assert!(!lookup.valid(&[]));
+    lookup.scope.clear();
+    lookup.id_url_prefix = Some("https://example.org/items/".into());
+    assert!(!lookup.valid(&[]));
+}
+
+#[test]
 fn oauth_access_selects_one_immutable_scope_and_its_routes() {
     let data = serde_json::json!({
         "id":"events","label":"Events","origin":"https://shared.example",
@@ -1825,6 +1893,52 @@ fn oauth_access_selects_one_immutable_scope_and_its_routes() {
     }
     source.public.insert("access".into(), "read".into());
     source.secrets.insert("grantedScope".into(), "events.read");
+    let multiple = serde_json::json!({
+        "path":"/labels", "access":["edit"],
+        "additional":[{"path":"/drafts","access":["read","edit"]}]
+    });
+    picker_data["auth"]["lookup"] = multiple.clone();
+    let multi: Definition = serde_json::from_value(picker_data.clone()).unwrap();
+    multi.validate(&requested, false).unwrap();
+    let allowed = multi
+        .lookup_http(&source, destinations, "/drafts", &parents)
+        .unwrap();
+    let url = "https://shared.example/drafts";
+    assert!(permits_request(&allowed, &client.get(url).build().unwrap()));
+    assert!(!permits_request(
+        &allowed,
+        &client.post(url).build().unwrap()
+    ));
+    assert!(!permits_request(
+        &multi.http(&source, destinations).unwrap(),
+        &client.get(url).build().unwrap()
+    ));
+    for path in ["/labels", "/drafts/1", "/other"] {
+        assert!(
+            multi
+                .lookup_http(&source, destinations, path, &parents)
+                .is_err()
+        );
+    }
+    for (pointer, value) in [
+        ("/path", serde_json::json!("/books/{book}")),
+        ("/additional/0/path", serde_json::json!("/labels")),
+        ("/additional/0/path", serde_json::json!("/drafts?extra")),
+        ("/additional/0/access", serde_json::json!([])),
+        ("/additional/0/access", serde_json::json!(["unknown"])),
+        ("/additional/0/access", serde_json::json!(["read", "read"])),
+    ] {
+        let mut bad = multiple.clone();
+        *bad.pointer_mut(pointer).unwrap() = value;
+        assert!(
+            !serde_json::from_value::<Lookup>(bad)
+                .unwrap()
+                .valid(match &multi.auth {
+                    Auth::OAuth2AuthorizationCode { permissions, .. } => permissions,
+                    _ => unreachable!(),
+                })
+        );
+    }
     assert!(
         bound
             .lookup_http(&source, destinations, path, &parents)

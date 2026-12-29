@@ -496,6 +496,30 @@ The path can end in one parent ID, such as `/books/\{book}`. Optionally add
 extracts one ID (ASCII letters, digits, hyphens and underscores) and makes
 the GET on the credential's API origin. The lookup adds no guest routes.
 
+For several pickers on the same account, give each collection its own
+literal GET path. For example, an account limited to drafts can find
+drafts while the other two pickers require mail access:
+
+[source,toml]
+----
+[credential_types.auth.lookup]
+path = "/labels"
+access = ["read", "edit"]
+additional = [
+  { path = "/messages", access = ["read", "edit"] },
+  { path = "/drafts", access = ["read", "edit", "drafts"] },
+]
+----
+
+Use up to 16 distinct paths including the first one. Each path is at most
+256 bytes and uses literal path segments. Each access list is a nonempty
+subset of the credential's options without duplicates. Omit all access
+lists for fixed consent. Additional paths cannot use `scope`, placeholders
+or `id_url_prefix`. Each lookup job permits one exact GET, even if the
+account also has write access. Upgrade all manifest readers, run the server
+migrations and upgrade every worker before approving or linking these types.
+Single-path definitions retain their original format and worker requirement.
+
 Bind exactly one required type to the kind and declare a matching `lookups`
 path and `choices:<field>` operation. The installed plugin needs a separate
 lookup approval. Provider-owned accounts also need a live link.

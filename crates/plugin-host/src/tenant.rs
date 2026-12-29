@@ -281,8 +281,8 @@ impl Manifest {
                         bindings.next().is_none()
                             && route.get("publicHost").is_none()
                             && route.get("connection").is_none()
-                            && route["path"] == lookup.path,
-                        "provider lookup must match the single bound OAuth lookup path"
+                            && lookup.paths().any(|(path, _)| route["path"] == path),
+                        "provider lookup must match a declared path on the bound OAuth credential"
                     );
                     continue;
                 }

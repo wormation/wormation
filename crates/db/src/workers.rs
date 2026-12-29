@@ -18,6 +18,8 @@ pub const OAUTH1_SIGNING: &str = "host:plugin-oauth1-v1";
 /// Lookup declarations shared by several connection types (plan 483).
 pub const SHARED_CHOICES: &str = "host:plugin-shared-choices-v1";
 pub const OAUTH_PERMISSIONS: &str = "host:plugin-oauth-permissions-v4";
+/// Selectable OAuth scopes and per-path picker access (plan 486).
+pub const OAUTH_LOOKUP_PATHS: &str = "host:plugin-oauth-permissions-v5";
 pub const PROTECTED_HTTP: &str = "host:protected-http-v1";
 pub const PROTECTED_FORGEJO: &str = "host:protected-forgejo-v2";
 pub const FORGEJO_SIGNING: &str = "host:forgejo-signing-v1";

@@ -363,27 +363,46 @@ fn compare(old: &Value, new: &Value, config: &Value, d: &mut Diagnostic) {
             Some(prior) if *prior != f => d.changes.push(format!("Changed: {name}")),
             _ => {}
         }
-        let Some(value) = values.get(name) else {
-            let visible = f["showIf"].as_object().is_none_or(|conditions| {
-                let matches = |key: &str, allowed: &Value| {
-                    let value = values
-                        .get(key)
-                        .or_else(|| after.get(key).and_then(|field| field.get("default")));
-                    allowed.as_array().is_none_or(|options| {
-                        value.is_some_and(|v| {
-                            options.contains(v) || v.as_str().is_some_and(|s| s.contains("{{"))
+        // A hidden ID or recipient must not block an unrelated operation.
+        // Require the field if a runtime value makes visibility uncertain.
+        let required = || {
+            let selected = |key: &str| {
+                values
+                    .get(key)
+                    .or_else(|| after.get(key).and_then(|field| field.get("default")))
+            };
+            let hidden = f["hideIf"].as_object().is_some_and(|conditions| {
+                !conditions.is_empty()
+                    && conditions.iter().all(|(key, allowed)| {
+                        selected(key).is_some_and(|v| {
+                            !v.as_str().is_some_and(|s| s.contains("{{"))
+                                && allowed
+                                    .as_array()
+                                    .is_some_and(|options| options.contains(v))
                         })
                     })
-                };
-                if let Some(key) = f["showIf"]["field"].as_str() {
-                    matches(key, &f["showIf"]["values"])
-                } else {
-                    conditions
-                        .iter()
-                        .all(|(key, allowed)| matches(key, allowed))
-                }
             });
-            if visible && f["required"] == true && f["default"].is_null() {
+            f["required"] == true
+                && !hidden
+                && f["showIf"].as_object().is_none_or(|conditions| {
+                    let matches = |key: &str, allowed: &Value| {
+                        allowed.as_array().is_none_or(|options| {
+                            selected(key).is_some_and(|v| {
+                                options.contains(v) || v.as_str().is_some_and(|s| s.contains("{{"))
+                            })
+                        })
+                    };
+                    if let Some(key) = f["showIf"]["field"].as_str() {
+                        matches(key, &f["showIf"]["values"])
+                    } else {
+                        conditions
+                            .iter()
+                            .all(|(key, allowed)| matches(key, allowed))
+                    }
+                })
+        };
+        let Some(value) = values.get(name) else {
+            if f["default"].is_null() && required() {
                 d.reasons.push(format!("Supply {name}"));
             }
             continue;
@@ -416,9 +435,42 @@ fn compare(old: &Value, new: &Value, config: &Value, d: &mut Diagnostic) {
                 }
             }
         };
-        if !valid || (f["required"] == true && value == "") {
+        if !valid || (value == "" && required()) {
             d.reasons.push(format!("Check value or expression: {name}"));
         }
+    }
+}
+
+#[test]
+fn review_respects_conditional_ids_and_raw_mail() {
+    let schema = json!({"fields":[
+        {"name":"operation","type":"string","default":"list","expression":true},
+        {"name":"mode","type":"string","default":"raw"},
+        {"name":"id","type":"string","required":true,"hideIf":{"operation":["list","send"]}},
+        {"name":"to","type":"string","required":true,"showIf":{"operation":["send"]},
+         "hideIf":{"operation":["send"],"mode":["raw"]}}
+    ]});
+    for (config, reasons) in [
+        (json!({}), vec![]),
+        (json!({"operation":"send","to":""}), vec![]),
+        (
+            json!({"operation":"send","mode":"plain"}),
+            vec!["Supply to"],
+        ),
+        (json!({"operation":"get"}), vec!["Supply id"]),
+        (
+            json!({"operation":"{{ $json.op }}"}),
+            vec!["Supply id", "Supply to"],
+        ),
+    ] {
+        let mut d = Diagnostic {
+            node_id: "a".into(),
+            status: String::new(),
+            changes: vec![],
+            reasons: vec![],
+        };
+        compare(&schema, &schema, &config, &mut d);
+        assert_eq!(d.reasons, reasons);
     }
 }
 

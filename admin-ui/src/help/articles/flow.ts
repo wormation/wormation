@@ -741,9 +741,21 @@ export default {
         'Include the headers in your range. For a column named Col2, map {{ $json.Col2 }}. Turn off Use first row as column names to keep every row as a values array.',
         'To include the original sheet row, choose Add option → Output formatting and enable Include row number. Map it with {{ $json.row_number }}. This option is off by default.',
         'Use Add filter to match a column value. Combine filters with AND or OR. Under Add option, set the header and first data rows, choose how to display values and dates, or return all matching rows instead of the first match.',
-        'In Gmail, approve choices:labelId to find labels by name or enter a label ID. Enter a search such as is:unread. Map {{ $json.id }} into Get message to retrieve each match.',
-        'New nodes emit individual results. Combine rows to keep the whole range or combine messages to keep the page and nextPageToken. Older configurations retain combined output.',
+        'In Gmail, select Message, Draft or Thread and choose Get many. Search with is:unread or from: and map {{ $json.id }} into the matching Get operation. A draft uses its own ID.',
+        'To search for IDs, ask an administrator to approve choices:labelId, choices:message, choices:draftId or choices:threadId. Search labels by name. You can also type or map each ID.',
+        'New nodes emit individual results. Choose Combine rows into one item in Sheets to keep the range, or Combine results into one item in Gmail to keep the page and nextPageToken. Older configurations retain combined output.',
         'For Gmail Send, use a credential with send access. Enter a single recipient, subject and message, or supply raw MIME as JSON. Check Sent Mail before retrying.',
+      ],
+    },
+    {
+      title: 'Manage Gmail messages, drafts and threads',
+      id: 'gmail-actions',
+      steps: [
+        'In Gmail 0.4.0, use Manage drafts to create or delete drafts. Choose Read and send for replies. Provide one input to reply to a message or the latest non-draft message in a thread.',
+        'Choose Read, send and modify mail for label, read state and Trash changes. A thread change affects the whole conversation. Use Restore from Trash to undo a move.',
+        'Gmail · Permanent deletion uses a separate credential. Delete only accepts a typed or mapped ID. Delete and find IDs also allows searches. Check the ID before confirming. Permanent deletion and draft deletion take one input and cannot be undone.',
+        'For Send and wait for response (with Approval), enter the reviewer’s address and connect Approval next. Use that same reviewer in Approval. The first input supplies the email for the batch. The run waits at Approval for a signed-in decision or timeout. An email reply does not resume the run.',
+        'For On message received, use the application ID and mailbox alias linked by your administrator. Connect Get message with {{ $json.id }}. Activate the flow before setting up MessageEvents.gs and appsscript.json from the plugin. Verify the sender and labels on the retrieved message before acting.',
       ],
     },
     {

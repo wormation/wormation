@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- Plugin OAuth credentials can serve up to 16 fixed picker paths under
+  existing consent. Administrators review the paths and approve each field.
+  Upgrade the server and workers before enabling these credentials.
+
+### Fixed
+
+- Plugin upgrade review respects hidden required fields. A saved list action
+  can be upgraded without entering an ID needed only by other actions.
+- Pickers show an empty result when a field-masked, paginated API omits
+  both the empty collection and its next token.
+
 ## [0.78.0] - 2026-12-29
 
 ### Added

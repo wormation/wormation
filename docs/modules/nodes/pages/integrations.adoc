@@ -114,7 +114,9 @@ connections are independent. Check for an existing issue before retrying a creat
 
 Upgrade servers and workers to support plugin-owned OAuth and activate protocol
 0.3. Install https://github.com/wormation/plugin-google-sheets[Google Sheets]
-or https://github.com/wormation/plugin-gmail[Gmail] 0.3.0. Approve the API host
+or https://github.com/wormation/plugin-gmail[Gmail]. The Gmail 0.4.0
+candidate requires a server and workers supporting multiple OAuth lookup
+paths. Approve the API host
 (`sheets.googleapis.com` or `gmail.googleapis.com`) and, for consent,
 `accounts.google.com` and `oauth2.googleapis.com`. Authorize the plugin's
 credential. Both default to *Read only*. For Sheets writes choose *Read and write*.
@@ -192,17 +194,40 @@ succeed even if a later input fails. Check the result before retrying.
   input with a file accessible to that app. Confirm permanent removal of all
   tabs. The plugin checks the file ID and spreadsheet type before deletion.
 
-In Gmail, enter a search, label, page size and optional page token. Approve
-`choices:labelId` to search labels with read access. New List nodes emit one
-reference per match on that page. Connect Get with `{{ $json.id }}` or choose
-*Combine messages into one item* for `nextPageToken`. Send accepts one
-recipient, subject and text, or a JSON payload with base64url `raw` MIME.
+==== Gmail
 
-Both pickers use the plugin credential. You can also type or map values.
-Empty results produce no individual items. Older configurations keep combined
-results and raw sending. *Raw data (full response)* always preserves the
-response envelope. If automatic refresh fails, check the OAuth app and
-reconnect the credential. Changing access requires a new credential.
+Select *Message*, *Draft* or *Thread*. Use *Get many* with a Gmail search,
+a page size (1–500) and an optional page token. For messages and threads
+you can also filter by label. New nodes emit one reference per match on
+that page. Map `{{ $json.id }}` into the matching Get action. A draft ID
+differs from `message.id`. Choose *Combine results into one item* to keep
+`nextPageToken`. Older configurations keep combined output. *Raw data
+(full response)* preserves the HTTP response envelope.
+
+Approve `choices:message`, `choices:draftId`, `choices:threadId` and
+`choices:labelId` individually to find IDs with a Gmail credential.
+Search labels by name and other resources with Gmail queries. You can
+also type or map IDs. To change access, create a new credential.
+
+* *Send message* and *Create draft* take one address, subject and plain
+  text, or a JSON payload with base64url `raw` MIME. Older Send nodes
+  default to raw MIME. Choose *Manage drafts* for draft changes alone.
+* *Reply to a message* uses *Read and send* and one input. For a thread,
+  it replies to the last message that is not a draft. Check Sent Mail
+  before retrying an interrupted send or reply.
+* *Send and wait for response (with Approval)* sends one link for the batch.
+  Set `WORMATION_PUBLIC_BASE_URL` to the Admin UI origin on server and
+  workers. Connect *Approval* next and use the same reviewer email. The
+  Approval node pauses the run until a signed-in decision or timeout.
+  Email replies do not resume it.
+* Use *Read, send and modify mail* to change labels, read state or Trash.
+  A thread action affects all its messages. *Gmail · Permanent deletion*
+  requires separate approval and a deletion credential. The default
+  accepts typed or mapped IDs; *Delete and find IDs* adds read access.
+  Verify the ID and confirm irreversible deletion with a single input.
+  Draft deletion also requires confirmation.
+* For new mail, configure the
+  xref:triggers.adoc#gmail-inbox[Gmail Inbox trigger].
 
 === Telegram
 

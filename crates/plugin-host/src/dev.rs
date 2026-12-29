@@ -293,6 +293,8 @@ struct Candidate {
 
 const OAUTH_WORKER_REQUIRED: &str =
     "Start a worker and upgrade all live workers before linking plugin OAuth access.";
+const LOOKUP_WORKER_REQUIRED: &str =
+    "Start a worker and upgrade all live workers before linking multiple OAuth lookup paths.";
 
 async fn candidate(
     catalog: &Catalog,
@@ -356,6 +358,12 @@ async fn candidate(
         !m.requested_types().any(|d| d.auth.signs_requests())
             || wormation_db::workers::supports(pool, wormation_db::workers::OAUTH1_SIGNING).await?,
         "Start a worker and upgrade all live workers before linking a credential type that signs requests with OAuth 1.0a."
+    );
+    ensure!(
+        !m.requested_types().any(|d| d.auth.multiple_lookup_paths())
+            || wormation_db::workers::supports(pool, wormation_db::workers::OAUTH_LOOKUP_PATHS)
+                .await?,
+        LOOKUP_WORKER_REQUIRED
     );
     ensure!(
         !m.requested_types()
@@ -561,9 +569,14 @@ async fn check(
     // `just dev` starts the server first. A worker joining can make the
     // same files usable; retry once it does, without recompiling every tick.
     let mut previous = stamps.get(&old.installation).cloned();
+    let waiting_for = match old.last_error.as_deref() {
+        Some(OAUTH_WORKER_REQUIRED) => Some(wormation_db::workers::OAUTH_PERMISSIONS),
+        Some(LOOKUP_WORKER_REQUIRED) => Some(wormation_db::workers::OAUTH_LOOKUP_PATHS),
+        _ => None,
+    };
     if previous.is_some()
-        && old.last_error.as_deref() == Some(OAUTH_WORKER_REQUIRED)
-        && wormation_db::workers::supports(pool, wormation_db::workers::OAUTH_PERMISSIONS).await?
+        && let Some(capability) = waiting_for
+        && wormation_db::workers::supports(pool, capability).await?
     {
         previous = None;
     }
@@ -722,6 +735,33 @@ async fn retry_unchanged_provider_after_worker_start(pool: PgPool) {
     let current = find(&pool, TENANT, "fixture").await.unwrap();
     assert!(current.last_error.is_none() && current.failed_digest.is_none());
     assert_ne!(current.revision, old.revision);
+
+    // A worker supporting selectable access alone cannot resolve a second path.
+    let updated = format!(
+        "{}\n[credential_types.auth.lookup]\npath = '/labels'\naccess = ['read']\n\
+         additional = [{{ path = '/folders', access = ['read', 'edit'] }}]\n",
+        toml::to_string(&provider).unwrap()
+    );
+    std::fs::write(&manifest, updated).unwrap();
+    check(&catalog, &pool, TENANT, &current, &mut stamps, false)
+        .await
+        .unwrap_err();
+    let blocked = find(&pool, TENANT, "fixture").await.unwrap();
+    assert_eq!(blocked.last_error.as_deref(), Some(LOOKUP_WORKER_REQUIRED));
+    assert_eq!(blocked.revision, current.revision);
+    sqlx::query(
+        "UPDATE worker_registrations SET node_capabilities = array_append(node_capabilities,$1)",
+    )
+    .bind(wormation_db::workers::OAUTH_LOOKUP_PATHS)
+    .execute(&pool)
+    .await
+    .unwrap();
+    check(&catalog, &pool, TENANT, &blocked, &mut stamps, false)
+        .await
+        .unwrap();
+    let linked = find(&pool, TENANT, "fixture").await.unwrap();
+    assert!(linked.last_error.is_none() && linked.failed_digest.is_none());
+    assert_ne!(linked.revision, current.revision);
     std::fs::remove_dir_all(project).unwrap();
 }
 

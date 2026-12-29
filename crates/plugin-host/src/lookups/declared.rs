@@ -139,15 +139,13 @@ pub(super) async fn connection(
             .as_ref()
             .and_then(|d| d["path"].as_str())
             .ok_or(DENIED)?;
-        if !definition.granted(grant.destinations())
-            || !definition.auth.lookup().is_some_and(|l| l.path == path)
-        {
+        if !definition.granted(grant.destinations()) {
             return Err(DENIED);
         }
         if !definition
             .auth
             .lookup()
-            .is_some_and(|l| l.allows_access(&source.public))
+            .is_some_and(|l| l.allows_access(path, &source.public))
         {
             return Err("Choose a credential with read access or enter the ID manually.");
         }
@@ -397,6 +395,19 @@ pub(super) fn project(
         return project_map(d, task, body).map(|p| (p, None));
     }
     let json: Value = serde_json::from_slice(body).ok()?;
+    // Field masks on cursor-based APIs (e.g. Gmail) can omit both an empty
+    // collection and the absent next token. Keep malformed pages as errors.
+    if json.as_object().is_some_and(|o| o.is_empty())
+        && d["query"]["fields"]["value"].is_string()
+        && d["page"]["cursor"].is_string()
+        && d.get("within").is_none()
+        && d["items"]
+            .as_str()?
+            .strip_prefix('/')
+            .is_some_and(|s| !s.is_empty() && !s.contains('/'))
+    {
+        return Some((Page::default(), None));
+    }
     let mut rows = json.pointer(d["items"].as_str()?)?.as_array()?;
     if let Some(w) = d.get("within") {
         let wanted = task.parents[w["field"].as_str()?].as_str()?;
@@ -760,6 +771,17 @@ mod tests {
             .query(),
             Some("after=private%26next")
         );
+    }
+
+    #[test]
+    fn empty_partial_response_is_an_empty_page() {
+        let d = json!({"query":{"fields":{"value":"nextPageToken,messages(id)"}},
+            "page":{"cursor":"pageToken","next":"/nextPageToken"},"items":"/messages"});
+        let (page, next) = project(&d, &task(), b"{}", &[]).unwrap();
+        assert!(page.choices.is_empty() && page.continuation.is_none() && next.is_none());
+        for bad in [r#"{"messages":null}"#, r#"{"error":"unavailable"}"#] {
+            assert!(project(&d, &task(), bad.as_bytes(), &[]).is_none());
+        }
     }
 
     #[test]

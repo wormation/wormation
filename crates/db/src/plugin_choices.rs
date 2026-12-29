@@ -135,8 +135,8 @@ pub async fn begin(
         return Ok(Admission::Denied);
     }
     // Keep the insert invisible to workers until the fleet check passes.
-    if let Some((Some(route), provider_lookup)) = sqlx::query_as::<_, (Option<Value>, bool)>(
-        "SELECT a.declaration, coalesce(v.credential_recipes->a.recipe->'definition'->'auth' ? 'lookup',false)
+    if let Some((Some(route), lookup)) = sqlx::query_as::<_, (Option<Value>, Option<Value>)>(
+        "SELECT a.declaration, v.credential_recipes->a.recipe->'definition'->'auth'->'lookup'
          FROM authorized_plugin_choices a JOIN plugin_access v
            ON (v.tenant_id,v.installation)=(a.tenant_id,a.choice_installation)
          WHERE a.tenant_id=$1 AND a.id=$2 AND starts_with(a.choice_operation,'choices:')",
@@ -166,8 +166,10 @@ pub async fn begin(
         if !crate::workers::supports(&mut *tx, crate::workers::PLUGIN_CHOICES).await?
             || (header
                 && !crate::workers::supports(&mut *tx, crate::workers::A1_HEADER_CHOICES).await?)
-            || (provider_lookup
+            || (lookup.is_some()
                 && !crate::workers::supports(&mut *tx, crate::workers::OAUTH_PERMISSIONS).await?)
+            || (lookup.is_some_and(|l| l.get("additional").is_some())
+                && !crate::workers::supports(&mut *tx, crate::workers::OAUTH_LOOKUP_PATHS).await?)
             || (route.get("publicHost").is_some()
                 && !crate::workers::supports(&mut *tx, crate::workers::PUBLIC_CHOICES).await?)
             || (route["connection"].is_array()
