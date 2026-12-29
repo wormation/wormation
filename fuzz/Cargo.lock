@@ -851,7 +851,7 @@ dependencies = [
 
 [[package]]
 name = "wormation-expr"
-version = "0.77.0"
+version = "0.78.0"
 dependencies = [
  "base64",
  "chrono",
