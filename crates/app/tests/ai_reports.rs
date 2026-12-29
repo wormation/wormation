@@ -1,24 +1,17 @@
 use serde_json::json;
 use wormation_ai::{
     Usage,
-    inventory::{Detail, notice, provider},
+    inventory::{Detail, provider},
 };
 use wormation_app::ai_reports::{Query, View, read};
 use wormation_db::{DEFAULT_TENANT_ID as tenant, PgPool, Uuid, ai, queue::Claim};
 
 #[test]
-fn exact_endpoints_not_aliases_and_shutdown_boundary() {
+fn proxies_are_not_direct_providers() {
     assert_eq!(provider("openAiApi", ""), "OpenAI");
-    let proxy = provider("openAiApi", "https://api.openai.com.example/v1");
-    assert!(notice(proxy, "gpt-4o", "2027-01-14").is_none());
-    assert!(notice("OpenAI", "gpt-4o-alias", "2027-01-14").is_none());
     assert_eq!(
-        notice("OpenAI", "gpt-4o", "2027-01-13").unwrap().status,
-        "Deprecated"
-    );
-    assert_eq!(
-        notice("OpenAI", "gpt-4o", "2027-01-14").unwrap().status,
-        "Retired"
+        provider("openAiApi", "https://api.openai.com.example/v1"),
+        "Custom"
     );
 }
 

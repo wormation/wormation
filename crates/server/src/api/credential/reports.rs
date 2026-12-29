@@ -10,6 +10,13 @@ impl CredentialApi {
         query: Option<pb::AiReportQuery>,
     ) -> Result<pb::AiReportPage, Status> {
         let q = query.unwrap_or_default();
+        // An older client must not mistake the full list for a filtered one.
+        #[allow(deprecated)]
+        if !q.lifecycle.is_empty() {
+            return Err(Status::invalid_argument(
+                "The model lifecycle filter is no longer available",
+            ));
+        }
         let query = Query {
             start: q.start,
             end: q.end,
@@ -19,7 +26,6 @@ impl CredentialApi {
             flow_id: q.flow_id,
             source: q.source,
             search: q.search,
-            lifecycle: q.lifecycle,
             state: q.state,
             group_by: q.group_by,
             sort: q.sort,
@@ -82,14 +88,7 @@ fn page(p: Page) -> pb::AiReportPage {
                 package: r.package,
                 history_only: r.history_only,
                 unresolved: r.unresolved,
-                notice: r.notice.map(|n| pb::AiModelNotice {
-                    status: n.status.into(),
-                    announced: n.announced.into(),
-                    shutdown: n.shutdown.into(),
-                    replacement: n.replacement.into(),
-                    url: n.url.into(),
-                    reviewed: n.reviewed.into(),
-                }),
+                ..Default::default()
             })
             .collect(),
     }
@@ -105,12 +104,11 @@ pub(super) fn overview(o: Overview) -> pb::GetAiOverviewResponse {
         skills: o.skills,
         servers: o.servers,
         assistant_model: o.assistant_model,
-        warnings: o.warnings,
-        affected_flows: o.affected_flows,
         unresolved: o.unresolved,
         budget: o.budget,
         usd_limit_micros: o.usd_limit_micros,
         month: o.month.map(month),
+        ..Default::default()
     }
 }
 

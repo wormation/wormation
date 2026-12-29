@@ -61,7 +61,7 @@ const resources = computed(() => [
     />
     <template v-if="data">
       <div
-        v-if="data.warnings || data.unresolved"
+        v-if="data.unresolved"
         class="space-y-2 border-l-4 border-destructive bg-muted/50 p-4 text-sm"
       >
         <h2 class="flex items-center gap-2 font-semibold">
@@ -71,14 +71,6 @@ const resources = computed(() => [
           /> Review model settings
         </h2>
         <RouterLink
-          v-if="data.warnings"
-          to="/ai/used-models?lifecycle=warning&state=configured"
-          class="block underline underline-offset-4"
-        >
-          Deprecated or retired models: {{ data.warnings }}. Published flows affected: {{ data.affectedFlows }}.
-        </RouterLink>
-        <RouterLink
-          v-if="data.unresolved"
           to="/ai/used-models?state=unresolved"
           class="block underline underline-offset-4"
         >Unresolved model configurations: {{ data.unresolved }}</RouterLink>

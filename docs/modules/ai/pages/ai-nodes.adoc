@@ -520,8 +520,8 @@ limit it reaches first.
 
 == Review AI usage
 
-See xref:model-usage.adoc[] to trace a model to its credentials, compare
-daily requests and check for upcoming retirements.
+See xref:model-usage.adoc[] to trace a model to its credentials and
+compare daily requests.
 
 Editors can open *AI → Usage* for monthly input and output tokens and
 known USD costs, including Preview and the flow assistant. Months start

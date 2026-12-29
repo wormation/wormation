@@ -1,14 +1,14 @@
 = Model inventory and usage
 
 Editors can open *AI → Overview* to check the tenant's monthly limits, busiest
-models, AI resources and retirement warnings. Choose a model to open its
+models and AI resources. Choose a model to open its
 usage for this UTC month. Monthly limits apply to the whole tenant,
 including assistant jobs and agent previews.
 
 == Find affected flows
 
-. Open *Used Models*. Select *Deprecated or retired* and *Published*,
-  then *Apply filters* to find production dependencies.
+. Open *Used Models*. Search for a model, set *Reference* to *Published*
+  and select *Apply filters* to find production dependencies.
 . Expand a model, then a credential. Compare recorded requests and check
   for inactive flows or disabled nodes. An inherited model can change when
   the credential default changes.
@@ -25,12 +25,7 @@ tool credentials are excluded. Archived flows are optional. A flow with
 several matching nodes counts once per group. *History only* identifies
 past activity without a matching current reference.
 
-Wormation checks exact model IDs against a bundled selection of
-https://developers.openai.com/api/docs/deprecations/[OpenAI API notices]
-reviewed on 2026-12-28. A deprecated model becomes retired on the shutdown
-date (UTC). *Unknown* means no verified match. Custom endpoints and gateway
-aliases can have independent lifecycles. Opening a report makes no external
-requests and never replaces a model.
+Opening a report makes no external requests and never replaces a model.
 
 == Interpret usage
 

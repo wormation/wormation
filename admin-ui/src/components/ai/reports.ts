@@ -96,7 +96,6 @@ export function useReportQuery() {
     sort: text('sort'),
     search: text('q'),
     state: text('state'),
-    lifecycle: text('lifecycle'),
     archived: text('archived') === '1',
     offset: Math.min(2147483647, Math.max(0, Math.trunc(Number(text('offset'))) || 0)),
   }))

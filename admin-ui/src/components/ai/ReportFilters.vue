@@ -34,7 +34,6 @@ function fields() {
     source: text('source'),
     sort: text('sort'),
     q: text('q'),
-    lifecycle: text('lifecycle'),
     state: text('state'),
     archived: text('archived') === '1',
   }
@@ -149,13 +148,6 @@ function apply() {
           placeholder="Model, key, flow or node"
           maxlength="200"
         /></label>
-        <label>Lifecycle<select v-model="form.lifecycle">
-          <option value="">All lifecycles</option>
-          <option value="warning">Deprecated or retired</option>
-          <option>Deprecated</option>
-          <option>Retired</option>
-          <option>Unknown</option>
-        </select></label>
         <label>Reference<select v-model="form.state">
           <option value="">All references</option>
           <option value="configured">Configured</option>

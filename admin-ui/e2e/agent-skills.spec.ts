@@ -520,7 +520,7 @@ function captureReport(filename: string) {
   )
 }
 
-test('trace an outdated AI model to an inherited draft node and back', async ({ page, baseURL }) => {
+test('trace an AI model to an inherited draft node and back', async ({ page, baseURL }) => {
   if (!baseURL) throw new Error('Expected the browser smoke stack')
   const transport = createTestTransport(baseURL)
   const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
@@ -559,12 +559,15 @@ test('trace an outdated AI model to an inherited draft node and back', async ({ 
   await expect(nav.locator('a svg')).toHaveCount(5)
   await expect(nav.locator('[aria-current=page]')).toHaveText('Overview')
   if (captureReport('ai-overview.png')) {
-    await expect(page.getByRole('link', { name: /Deprecated or retired models/ })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Configured now' })).toBeVisible()
     await nav
       .locator('..')
       .screenshot({ path: resolve(import.meta.dirname, '../public/help-screenshots/ai-overview.png') })
   }
-  await page.getByRole('link', { name: /Deprecated or retired models/ }).click()
+  await nav.getByRole('link', { name: 'Used Models' }).click()
+  await expect(page.getByLabel('Lifecycle')).toHaveCount(0)
+  await page.getByLabel('Search', { exact: true }).fill('gpt-4')
+  await page.getByRole('button', { name: 'Apply filters' }).click()
   await page
     .getByRole('button', { name: /gpt-4 OpenAI/ })
     .first()

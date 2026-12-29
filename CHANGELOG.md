@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Removed
+
+- AI **Overview** and **Used Models** no longer show model lifecycle notices
+  or retirement warnings. The gRPC lifecycle filter is rejected and its notice
+  fields stay empty. The management MCP reports omit both.
+
 ## [0.77.0] - 2026-12-29
 
 ### Added

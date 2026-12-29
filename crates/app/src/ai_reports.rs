@@ -3,7 +3,7 @@ use crate::{Error, Result, ai_usage};
 use chrono::{Datelike, Months, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use wormation_ai::inventory::{self, Notice};
+use wormation_ai::inventory;
 use wormation_db::{
     PgPool, Uuid,
     ai_reports::{self as store, Binding, Period},
@@ -23,8 +23,6 @@ pub struct Query {
     /// published, draft, preview or assistant
     pub source: String,
     pub search: String,
-    /// Deprecated, Retired, Unknown or warning
-    pub lifecycle: String,
     /// draft, published, assistant, history, unresolved or configured
     pub state: String,
     /// Usage: model, credential, flow, source or day. References: credential or node.
@@ -108,7 +106,6 @@ pub struct Row {
     pub source: String,
     pub day: String,
     pub totals: Totals,
-    pub notice: Option<Notice>,
     pub flows: u32,
     pub node_id: String,
     pub node_name: String,
@@ -143,8 +140,6 @@ pub struct Overview {
     pub skills: u32,
     pub servers: u32,
     pub assistant_model: String,
-    pub warnings: u32,
-    pub affected_flows: u32,
     pub unresolved: u32,
     pub budget: Option<i64>,
     #[serde(serialize_with = "usd_limit")]
@@ -201,10 +196,6 @@ impl Query {
             || !matches!(
                 self.source.as_str(),
                 "" | "published" | "draft" | "preview" | "assistant"
-            )
-            || !matches!(
-                self.lifecycle.as_str(),
-                "" | "Deprecated" | "Retired" | "Unknown" | "warning"
             )
             || !matches!(
                 self.state.as_str(),
@@ -264,13 +255,11 @@ struct Group {
 struct Report<'a> {
     q: &'a Query,
     view: View,
-    today: String,
     search: String,
     credentials: HashMap<Uuid, Credential>,
     groups: BTreeMap<Key, Group>,
     used: HashSet<Uuid>,
     flows: HashSet<Uuid>,
-    affected: HashSet<Uuid>,
 }
 
 // Keep custom endpoints isolated even if two keys use the same local model ID.
@@ -379,9 +368,6 @@ impl Report<'_> {
             if !is_assistant {
                 group.flows.insert(b.flow);
                 self.flows.insert(b.flow);
-                if b.published > 0 && inventory::notice(provider, model, &self.today).is_some() {
-                    self.affected.insert(b.flow);
-                }
             }
         }
         if self.q.group_by != "node" {
@@ -506,7 +492,6 @@ impl Report<'_> {
     fn finish(self, result: &mut Overview) {
         result.flows = self.flows.len() as u32;
         result.used_credentials = self.used.len() as u32;
-        result.affected_flows = self.affected.len() as u32;
         let page = &mut result.activity;
         for (key, mut group) in self.groups {
             let row = &mut group.row;
@@ -525,10 +510,8 @@ impl Report<'_> {
                     row.credential_name = "Unavailable credential".into();
                 }
             }
-            row.notice = inventory::notice(&row.provider, &row.model, &self.today);
             if group.configured {
                 result.models += u32::from(!row.unresolved);
-                result.warnings += u32::from(row.notice.is_some());
                 result.unresolved += u32::from(row.unresolved);
             }
             if self.view == View::Overview && row.totals.requests == 0 {
@@ -544,13 +527,6 @@ impl Report<'_> {
                             .iter()
                             .any(|s| s.to_lowercase().contains(&self.search)))
                 {
-                    continue;
-                }
-                if !match self.q.lifecycle.as_str() {
-                    "" => true,
-                    "warning" => row.notice.is_some(),
-                    status => row.notice.as_ref().map_or("Unknown", |n| n.status) == status,
-                } {
                     continue;
                 }
             }
@@ -638,13 +614,11 @@ pub async fn read(pool: &PgPool, tenant: Uuid, view: View, q: Query) -> Result<O
     let mut report = Report {
         q: &q,
         view,
-        today: today.to_string(),
         search: q.search.to_lowercase(),
         credentials: credentials.into_iter().map(|c| (c.id, c)).collect(),
         groups: Default::default(),
         used: Default::default(),
         flows: Default::default(),
-        affected: Default::default(),
     };
     if view != View::Usage {
         store::bindings(&mut tx, tenant, q.archived, period.credential, |b| {

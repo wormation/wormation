@@ -1400,7 +1400,7 @@ impl Mcp {
 #[tool_router]
 impl Mcp {
     #[tool(
-        description = "Summarize configured AI resources, model retirement warnings, monthly budget and the five busiest requested models.",
+        description = "Summarize configured AI resources, monthly budget and the five busiest requested models.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_ai_overview(&self, Extension(parts): Extension<Parts>) -> Tool {
@@ -1409,7 +1409,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "List configured and historical AI models with recorded requests and lifecycle notices. Continue at next_offset.",
+        description = "List configured and historical AI models with recorded requests. Continue at next_offset.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_used_models(

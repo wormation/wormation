@@ -38,8 +38,7 @@ beforeEach(() => {
   vi.mocked(api.listCredentials).mockResolvedValue(create(ListCredentialsResponseSchema))
   vi.mocked(api.getAiOverview).mockResolvedValue(
     create(GetAiOverviewResponseSchema, {
-      warnings: 1,
-      affectedFlows: 2,
+      unresolved: 1,
       activity,
       budget: 10n,
       month: { inputTokens: '8', outputTokens: '5' },
@@ -80,7 +79,7 @@ it('shows five labeled icons, an exact current tab and monthly model shares', as
   expect(view.get('nav [aria-current=page]').text()).toBe('Overview')
   expect(view.text()).toContain('3 tokens over budget')
   expect(view.text()).toContain('75.0%')
-  expect(view.get('a[href*="lifecycle=warning"]').text()).toContain('Published flows affected: 2')
+  expect(view.get('a[href*="state=unresolved"]').text()).toBe('Unresolved model configurations: 1')
   vi.mocked(api.getAiOverview).mockRejectedValueOnce(new Error())
   auth.user = create(UserSchema, { role: 'editor', tenantId: 'two' })
   await flushPromises()

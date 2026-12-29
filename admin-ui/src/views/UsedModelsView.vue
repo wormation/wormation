@@ -71,9 +71,9 @@ function toggle(row: AiReportRow) {
       class="divide-y border-y text-sm tabular-nums"
     >
       <div
-        class="hidden grid-cols-[2.4fr_1.1fr_0.5fr_0.7fr_0.6fr_1.2fr] gap-3 py-3 text-right text-xs font-medium text-muted-foreground md:grid"
+        class="hidden grid-cols-[2.4fr_0.5fr_0.7fr_0.6fr_1.2fr] gap-3 py-3 text-right text-xs font-medium text-muted-foreground md:grid"
       >
-        <span class="text-left">Model / provider</span><span class="text-left">Lifecycle</span><span>Flows</span><span>Requests</span><span>Share</span><span>Last used (UTC)</span>
+        <span class="text-left">Model / provider</span><span>Flows</span><span>Requests</span><span>Share</span><span>Last used (UTC)</span>
       </div>
       <div
         v-for="row in page.rows"
@@ -81,7 +81,7 @@ function toggle(row: AiReportRow) {
         class="py-3"
       >
         <div
-          class="grid grid-cols-2 items-center gap-3 md:grid-cols-[2.4fr_1.1fr_0.5fr_0.7fr_0.6fr_1.2fr] md:text-right"
+          class="grid grid-cols-2 items-center gap-3 md:grid-cols-[2.4fr_0.5fr_0.7fr_0.6fr_1.2fr] md:text-right"
         >
           <button
             class="col-span-2 flex min-w-0 items-center gap-2 text-left hover:underline md:col-span-1"
@@ -98,34 +98,15 @@ function toggle(row: AiReportRow) {
               }}{{ row.unresolved ? ' · Unresolved' : '' }}</span>
             </span>
           </button>
-          <span
-            class="text-left"
-            :class="row.notice ? 'font-medium text-destructive' : 'text-muted-foreground'"
-          >{{
-            row.notice?.status || 'Unknown'
-          }}</span>
           <span>{{ row.flows }}<span class="md:hidden"> flows</span></span>
           <span>{{ page.unavailable ? '—' : number(row.totals?.requests) }}<span class="md:hidden"> requests</span></span>
           <span>{{ share(row.totals, page.totals) }}<span class="md:hidden"> share</span></span>
-          <span class="col-span-2 text-muted-foreground md:col-span-1"><span class="md:hidden">Last used (UTC): </span>{{ lastUse(row.totals) }}</span>
+          <span class="text-muted-foreground"><span class="md:hidden">Last used (UTC): </span>{{ lastUse(row.totals) }}</span>
         </div>
         <div
           v-if="expanded(row)"
           class="mt-3 space-y-3 rounded-md bg-muted/35 p-3"
         >
-          <p
-            v-if="row.notice"
-            class="wrap-anywhere"
-          >
-            <a
-              class="underline"
-              :href="row.notice.url"
-              target="_blank"
-              rel="noopener noreferrer"
-            >Provider notice</a>
-            ({{ row.notice.announced }}): shutdown {{ row.notice.shutdown }}. Suggested replacement:
-            {{ row.notice.replacement }}.
-          </p>
           <div class="flex flex-wrap gap-3">
             <span v-if="!page.unavailable">{{ number(tokens(row.totals)) }} tokens · {{ price(row.totals) }}</span>
             <span v-if="!page.unavailable">{{ costSources(row.totals).join(' · ') }}</span>
