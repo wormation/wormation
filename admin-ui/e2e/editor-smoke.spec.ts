@@ -783,6 +783,9 @@ test('load upstream input, complete an expression and test just the open node', 
   await expect(editorResize).toHaveAttribute('aria-valuenow', '420')
   await editorResize.press('ArrowLeft')
   await expect(editorResize).toHaveAttribute('aria-valuenow', '436')
+  await expect(inputResize).toHaveAttribute('aria-valuenow', '544')
+  await editorResize.press('ArrowRight')
+  await expect(editorResize).toHaveAttribute('aria-valuenow', '420')
   await expect(inputResize).toHaveAttribute('aria-valuenow', '560')
 
   await views.getByRole('button', { name: 'JSON', exact: true }).click()

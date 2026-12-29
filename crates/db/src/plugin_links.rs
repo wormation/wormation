@@ -123,7 +123,11 @@ impl Source {
             source_version: self.source_version,
             target_type: target.to_owned(),
             linked: self.linked,
-            reason: reason.into(),
+            reason: if version.legacy_google() && !self.linked {
+                crate::plugins::GOOGLE_PROVIDER_RETIRED.into()
+            } else {
+                reason.into()
+            },
             revision: self.revision,
         }
     }

@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import type { AriaAttributes } from 'vue'
+import { computed, type AriaAttributes } from 'vue'
 import SimpleSelect from '@/components/SimpleSelect.vue'
 import SearchableSelect from './SearchableSelect.vue'
 import TimezoneSelect from '@/components/TimezoneSelect.vue'
 import { Input } from '@/components/ui/input'
+import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 
@@ -21,6 +22,17 @@ const timezone = useEditorTimezone()
 // Field values are untyped JSON; each widget narrows what it accepts.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const model = defineModel<any>()
+
+// Older forms could replace the list with a string, then spread it into
+// characters on Add. Keep real rows and only repair the draft on request.
+const repairedRows = computed(() => {
+  const value: unknown = model.value
+  if (props.field.type !== 'keyValue' || value == null) return
+  if (!Array.isArray(value)) return []
+  const entries: unknown[] = value
+  const rows = entries.filter(row => typeof row === 'object' && row !== null && !Array.isArray(row))
+  return rows.length === entries.length ? undefined : rows
+})
 
 function setNumber(v: string | number) {
   const n = typeof v === 'number' ? v : Number.parseFloat(v)
@@ -107,9 +119,33 @@ function setTimezone(value: string) {
     :placeholder="field.placeholder"
     :options="field.options ?? []"
   />
+  <div
+    v-else-if="repairedRows"
+    class="grid justify-items-start gap-2"
+  >
+    <p
+      role="alert"
+      class="text-xs text-destructive"
+    >
+      This field needs a list of name and value pairs. Removing invalid entries keeps any valid rows.
+    </p>
+    <Button
+      v-if="!readonly"
+      :id="inputId"
+      type="button"
+      size="sm"
+      variant="outline"
+      :aria-label="`Remove invalid entries from ${field.label}`"
+      @click="model = repairedRows"
+    >
+      Remove invalid entries
+    </Button>
+  </div>
   <TemplateKeyValueField
     v-else-if="field.type === 'keyValue' && templateKeyValues"
     v-model="model"
+    :column-filters="field.widget === 'columnFilters'"
+    :array-binding="field.runtimeType === 'array'"
     :input-id="inputId"
     :node-id="nodeId"
     :run-id="runId"

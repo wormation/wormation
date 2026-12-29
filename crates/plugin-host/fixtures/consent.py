@@ -50,7 +50,8 @@ class OAuth:
             assert response.status == 202
         jobs = call("CredentialService/WatchCredentialJob", jobId=start["jobId"])
         last = jobs[-1] if isinstance(jobs, list) else jobs
-        assert last["job"]["status"] == ("failed" if granted and granted != scope else "succeeded"), last
+        mismatch = granted and sorted(granted.split(" ")) != sorted(scope.split(" "))
+        assert last["job"]["status"] == ("failed" if mismatch else "succeeded"), last
         assert "refresh-" not in json.dumps(jobs)
 
 

@@ -291,6 +291,9 @@ struct Candidate {
     policy: Option<serde_json::Value>,
 }
 
+const OAUTH_WORKER_REQUIRED: &str =
+    "Start a worker and upgrade all live workers before linking plugin OAuth access.";
+
 async fn candidate(
     catalog: &Catalog,
     pool: &PgPool,
@@ -300,6 +303,17 @@ async fn candidate(
     old: Option<&Link>,
 ) -> Result<Candidate> {
     let mut manifest: Manifest = serde_json::from_value(serde_json::to_value(&files.manifest)?)?;
+    // A watcher may reload a previously reviewed legacy link, but it cannot
+    // turn another project into a new Google provider or pinned consumer.
+    if !old.is_some_and(|link| {
+        link.manifest["credential_provider"]
+            .as_bool()
+            .unwrap_or(false)
+            == manifest.credential_provider
+            && link.manifest["requires_provider"].as_str() == manifest.requires_provider.as_deref()
+    }) {
+        manifest.check_new_install()?;
+    }
     resolve_provider(pool, tenant, &mut manifest, files.provider.as_ref()).await?;
     let prepared = catalog
         .prepare_build(manifest, files.bytes.clone(), true)
@@ -313,7 +327,7 @@ async fn candidate(
         old.is_none_or(|l| l.protocol() == m.protocol.as_deref()),
         "plugin protocol changed; unlink the project and link it again"
     );
-    let mut hosts = m.hosts.clone();
+    let mut hosts = m.requested_hosts().clone();
     let extra = if m.tenant_hosts {
         requested_hosts
     } else {
@@ -333,12 +347,18 @@ async fn candidate(
     );
     // Older workers cannot read a type with a token path.
     ensure!(
-        m.credential_types
-            .iter()
-            .all(|d| d.auth.token_path().is_none())
+        m.requested_types().all(|d| d.auth.token_path().is_none())
             || wormation_db::workers::supports(pool, wormation_db::workers::CONNECTION_TOKEN)
                 .await?,
         "Start a worker and upgrade all live workers before linking a credential type that signs in at its Service URL."
+    );
+    ensure!(
+        !m.requested_types()
+            .any(|d| d.auth.selectable_access()
+                || m.provider_pin().is_none() && d.requires_consent())
+            || wormation_db::workers::supports(pool, wormation_db::workers::OAUTH_PERMISSIONS)
+                .await?,
+        OAUTH_WORKER_REQUIRED
     );
     let policy = (m.protocol.is_some() || m.credential_provider)
         .then(|| crate::dev_policy::canonical(&m, &extra));
@@ -387,18 +407,29 @@ async fn publish(
         .recipes(&c.digest)
         .into_values()
         .map(|r| {
+            // Only the optional lookup can be added to an existing development
+            // connection. Its own scope still requires explicit consent.
+            let mut identity = r.definition.clone();
+            if let wormation_credentials::plugin::Auth::OAuth2AuthorizationCode { lookup, .. } =
+                &mut identity.auth
+            {
+                *lookup = None;
+            }
             let hash = wormation_db::plugin_links::fingerprint(
-                &r.definition,
+                &identity,
                 m.tenant_hosts,
                 m.hosts_from_credentials,
             );
+            let suffix = format!(".{}:{}", r.definition.id, hex::encode(hash));
+            // Preserve a matching account on this exact link when it takes
+            // ownership of its previously bound provider type.
+            let previous = old
+                .filter(|_| m.requires_provider.is_none() && r.definition.requires_consent())
+                .and_then(|l| l.approved_types.iter().find(|id| id.ends_with(&suffix)));
             (
-                format!(
-                    "plugin:devlink.{}.{}:{}",
-                    owner,
-                    r.definition.id,
-                    hex::encode(hash)
-                ),
+                previous
+                    .cloned()
+                    .unwrap_or_else(|| format!("plugin:devlink.{owner}{suffix}")),
                 r,
             )
         })
@@ -471,18 +502,12 @@ pub async fn preview(
                 automatic_retry: m.execution.get(kind).is_none_or(|p| p.automatic_retry),
             })
             .collect(),
-        hosts: m.hosts.iter().cloned().collect(),
+        hosts: m.requested_hosts().iter().cloned().collect(),
         tenant_hosts: c.extra.clone(),
         hosts_from_credentials: m.hosts_from_credentials,
         http_credential: m.http_credential,
         credentials: m
-            .credential_types
-            .iter()
-            // A consumer can only use the provider types that it binds.
-            .filter(|d| {
-                m.requires_provider.is_none()
-                    || m.credential_bindings.iter().any(|b| b.local_id == d.id)
-            })
+            .requested_types()
             .map(|d| {
                 let bound = m
                     .credential_bindings
@@ -528,7 +553,15 @@ async fn check(
     let path = old.path.clone();
     let root = old.root.clone();
     let component = old.component_path.clone();
-    let previous = stamps.get(&old.installation).cloned();
+    // `just dev` starts the server first. A worker joining can make the
+    // same files usable; retry once it does, without recompiling every tick.
+    let mut previous = stamps.get(&old.installation).cloned();
+    if previous.is_some()
+        && old.last_error.as_deref() == Some(OAUTH_WORKER_REQUIRED)
+        && wormation_db::workers::supports(pool, wormation_db::workers::OAUTH_PERMISSIONS).await?
+    {
+        previous = None;
+    }
     let mut digest = None;
     let mut attempted = None;
     let result = async {
@@ -640,6 +673,51 @@ pub async fn poll(catalog: Catalog, pool: PgPool) {
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
     }
+}
+
+#[cfg(test)]
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn retry_unchanged_provider_after_worker_start(pool: PgPool) {
+    use crate::dev_transfers::{database, register_worker};
+    use wormation_db::DEFAULT_TENANT_ID as TENANT;
+    let pool = database(&pool).await;
+    let catalog = Catalog::default();
+    let project = std::env::temp_dir().join(format!("wormation-provider-{}", Uuid::new_v4()));
+    std::fs::create_dir(&project).unwrap();
+    let manifest = project.join("manifest.toml");
+    let original = include_str!("../fixtures/scoped/provider.toml");
+    std::fs::write(&manifest, original).unwrap();
+    let source = Source {
+        path: project.to_str().unwrap().into(),
+        component: String::new(),
+        hosts: vec![],
+        actor: None,
+    };
+    link(&catalog, &pool, TENANT, source).await.unwrap();
+    let old = find(&pool, TENANT, "fixture").await.unwrap();
+    // Replace fixed consent with access choices, which require an upgraded worker.
+    let mut provider: Manifest = toml::from_str(original).unwrap();
+    let selectable: Manifest =
+        toml::from_str(include_str!("../fixtures/scoped/oauth.toml")).unwrap();
+    provider.credential_types = selectable.credential_types;
+    std::fs::write(&manifest, toml::to_string(&provider).unwrap()).unwrap();
+    let mut stamps = HashMap::new();
+    check(&catalog, &pool, TENANT, &old, &mut stamps, false)
+        .await
+        .unwrap_err();
+    let blocked = find(&pool, TENANT, "fixture").await.unwrap();
+    assert_eq!(blocked.last_error.as_deref(), Some(OAUTH_WORKER_REQUIRED));
+    assert_eq!(blocked.revision, old.revision);
+    assert!(stamps.contains_key(&blocked.installation));
+    register_worker(&pool).await;
+    check(&catalog, &pool, TENANT, &blocked, &mut stamps, false)
+        .await
+        .unwrap();
+    let current = find(&pool, TENANT, "fixture").await.unwrap();
+    assert!(current.last_error.is_none() && current.failed_digest.is_none());
+    assert_ne!(current.revision, old.revision);
+    std::fs::remove_dir_all(project).unwrap();
 }
 
 #[test]

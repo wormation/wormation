@@ -70,7 +70,7 @@ xref:marketplace:plugins.adoc#native-integration-retirement[replace removed nati
 |WordPress |Read and manage posts.
 |Google Calendar |List, create or update events.
 |Google Drive |Upload files from the current input.
-|Google Sheets |Read cells or append rows. See <<_google_sheets_and_gmail>>.
+|Google Sheets |Manage spreadsheets, tabs and rows. See <<_google_sheets_and_gmail>> and xref:triggers.adoc#sheets-rows[row triggers].
 |Gmail |List, get, or send messages. See <<_google_sheets_and_gmail>>.
 |GitHub, GitLab, Forgejo |List or create issues; list pull requests or merge requests. Forgejo also reads repository details, pull request details, and individual files. Selecting the matching xref:setup:credentials.adoc#_forge_api_credentials[API credential] fills the base URL. Existing HTTP and OAuth credentials remain supported.
 |Postiz |Schedule one text post on a connected account, optionally after an Approval.
@@ -112,21 +112,88 @@ connections are independent. Check for an existing issue before retrying a creat
 
 === Google Sheets and Gmail
 
-On v0.33.0 or later with protocol 0.3 active, install the pinned Google
-credential provider before https://github.com/wormation/plugin-google-sheets[Google Sheets]
-or https://github.com/wormation/plugin-gmail[Gmail]. Approve the API host
+Upgrade servers and workers to support plugin-owned OAuth and activate protocol
+0.3. Install https://github.com/wormation/plugin-google-sheets[Google Sheets]
+or https://github.com/wormation/plugin-gmail[Gmail] 0.3.0. Approve the API host
 (`sheets.googleapis.com` or `gmail.googleapis.com`) and, for consent,
-`accounts.google.com` and `oauth2.googleapis.com`. Link a read-only account
-for reads, a Sheets write account for append or a Gmail send account for send.
+`accounts.google.com` and `oauth2.googleapis.com`. Authorize the plugin's
+credential. Both default to *Read only*. For Sheets writes choose *Read and write*.
+For Gmail choose *Send only* or *Read and send* when sending mail.
 
 To keep an existing HTTP credential, approve `http-alternative` for that
 node kind and confirm the original account in *Preview plugin replacement*.
 Check the mailbox or spreadsheet before publishing. The preview sends no
 mail and appends no rows. Verify any writes before retrying them.
 
-Use the spreadsheet ID and an A1 range such as `'Sales 2026'!A1:B5`.
-Append defaults to `valueInputOption=RAW` unless you supply another value.
-Gmail preserves query pairs, page tokens and the `raw` message you supply.
+Paste a Sheets link or ID. Approve `choices:tab` to search tabs with either
+Sheets access level. A pasted link identifies the spreadsheet only. Select
+a tab and enter `A1:B5` or leave the tab blank and enter `'Sales 2026'!A1:B5`.
+New *Get row(s) in sheet* nodes use the first row of the range as column names and return
+one item per nonempty data row. For headers `Col1` and `Col2`, map
+`{{ $json.Col2 }}` for the second column. Leave the range blank to read
+the entire selected tab.
+Use *Add filter* to match a column against an exact value or input expression.
+Combine filters with *AND* or *OR*. The first match is returned for each
+input. Without filters, all nonempty data rows are returned.
+
+Under *Add option*, choose:
+
+* *Data location on sheet* to specify the header and first data row by
+  sheet row number. Include both in your range.
+* *Output formatting* to choose typed values, displayed text or formulas,
+  and formatted dates or serial numbers. Numbers and booleans keep their
+  types by default. Dates default to formatted text. Enable *Include row
+  number* to add the original sheet row as `{{ $json.row_number }}`.
+  This is off by default. When enabled, a column named `row_number`
+  becomes `row_number_2`.
+* *When filter has multiple matches* to return all matches in sheet order.
+
+Turn off *Use first row as column names* to return every row as a `values`
+array. Choose *Combine rows into one item* to keep the full range.
+
+For Sheets writes, each input requests one operation. Earlier writes can
+succeed even if a later input fails. Check the result before retrying.
+
+* *Create spreadsheet* takes a title and returns `{{ $json.spreadsheetId }}`.
+  *Create sheet* adds a titled tab to an existing spreadsheet.
+* For *Append row in sheet* and *Append or update row in sheet*, choose
+  *Map each column manually*, select the tab and click *Load columns*.
+  Approve `choices:columns` separately for the installed version.
+  Use a single table starting in A1 with up to 100 unique, nonempty
+  column names in row 1. Drag fields onto the matching columns or enter
+  text or expressions. A blank field skips that cell. Each input writes
+  one row as `RAW`. After changing headers, *Refresh columns* and review
+  any moves or missing names before running again.
+* Existing nodes keep *JSON (advanced)*. In this mode, append takes an A1
+  range and a body such as `{"values":[["ID-7","Ada",2]]}`. It defaults
+  to `valueInputOption=RAW` and supports multiple rows per request.
+* *Update row in sheet* takes a tab, absolute row number and an array such as
+  `["ID-7","Ada",2]`. Values start in column A. Use `null` to skip a cell.
+* For *Append or update row in sheet*, select *Column to match on* by name.
+  JSON mode uses the same array as Update and a match column letter.
+  With `A`, this example updates the row with key `ID-7` or appends
+  a new row. Use a single table with headers in row 1 and unique keys. The
+  node reads the match column once per run (100,000 rows or 2 MiB maximum).
+  Avoid simultaneous writes and sorting during the run.
+* *Clear sheet* removes all values and formulas from a tab, including headers.
+  *Delete sheet* removes a tab by its numeric `gid`. To delete rows or columns,
+  enter the `gid`, first position (1-based) and count. Confirm each operation.
+* *Delete spreadsheet* is a separate node. Enable the Google Drive API, approve
+  `www.googleapis.com` and authorize its `drive.file` credential. Supply one
+  input with a file accessible to that app. Confirm permanent removal of all
+  tabs. The plugin checks the file ID and spreadsheet type before deletion.
+
+In Gmail, enter a search, label, page size and optional page token. Approve
+`choices:labelId` to search labels with read access. New List nodes emit one
+reference per match on that page. Connect Get with `{{ $json.id }}` or choose
+*Combine messages into one item* for `nextPageToken`. Send accepts one
+recipient, subject and text, or a JSON payload with base64url `raw` MIME.
+
+Both pickers use the plugin credential. You can also type or map values.
+Empty results produce no individual items. Older configurations keep combined
+results and raw sending. *Raw data (full response)* always preserves the
+response envelope. If automatic refresh fails, check the OAuth app and
+reconnect the credential. Changing access requires a new credential.
 
 === Telegram
 
@@ -507,15 +574,13 @@ resets its health and delivery history.
 
 === Upload files to Google Drive
 
-On Wormation v0.32.0 or later with protocol 0.3 activated, install
-https://github.com/wormation/credential-provider-google[Google credentials v0.1.0]
-before https://github.com/wormation/plugin-google-drive[Google Drive].
+With plugin-owned OAuth support and protocol 0.3 active, install
+https://github.com/wormation/plugin-google-drive[Google Drive 0.2.0].
 Enable the Drive API for your OAuth client and register Wormation's callback.
 Approve the Drive file upload type and `accounts.google.com`,
-`oauth2.googleapis.com` and `www.googleapis.com` on both installations.
-Approve `binary-upload` for the installed upload node. Authorize the provider
-account and link it to this plugin version under *Manage capabilities →
-Reuse existing credentials*. The `https://www.googleapis.com/auth/drive.file`
+`oauth2.googleapis.com` and `www.googleapis.com`.
+Approve `binary-upload` for the installed upload node. Authorize the plugin's
+credential. The `https://www.googleapis.com/auth/drive.file`
 scope grants access to files and folders
 the app can already access; it does not grant access to every folder in the account.
 
@@ -523,8 +588,9 @@ Connect a file-producing node such as *HTTP Request* with *Binary reference*
 selected as its response format. In *Google Drive*, select the credential, set the
 *File name*, and leave *Binary object ID* at `{{ $json.binary.id }}` when the file
 comes from the preceding item. Optionally enter the source *Media type*
-(default `application/octet-stream`) and a *Parent folder ID* the credential
-can write to. With no parent, Drive uses the account's root.
+(default `application/octet-stream`). Approve `choices:parentId` to search
+app-accessible folders by name, or paste a folder link or ID in *Parent folder*.
+With no parent, Drive uses the account's root.
 
 For native flows, use *Preview plugin replacement* to confirm the account
 and check that the binary ID comes from the current input. The plugin cannot
@@ -676,20 +742,17 @@ Test and publish separately. Check for existing tasks before retrying a write.
 
 === List liked YouTube videos
 
-On Wormation v0.32.0 or later with protocol 0.3 activated, install
-https://github.com/wormation/credential-provider-google[Google credentials v0.1.0]
+With plugin-owned OAuth support and protocol 0.3 active, install
+https://github.com/wormation/plugin-youtube[YouTube 0.2.0]
 from the xref:marketplace:plugins.adoc[Marketplace]. Enable the YouTube Data
 API for your Google Cloud OAuth client and register Wormation's callback.
 Approve *YouTube liked videos* and the hosts `accounts.google.com`,
-`oauth2.googleapis.com` and `youtube.googleapis.com`. Create the provider
+`oauth2.googleapis.com` and `youtube.googleapis.com`. Create the plugin's
 credential and authorize the intended Google account and channel with only
 `https://www.googleapis.com/auth/youtube.readonly`.
 
-Install https://github.com/wormation/plugin-youtube[wormation/plugin-youtube],
-approve the same type and hosts, and link the account under *Manage
-capabilities → Reuse existing credentials*. Import `smoke.json` from the
-repository and select the linked account. Use *Preview plugin replacement* to
-review the page limits and choose the account explicitly. Test before publishing.
+Import `smoke.json` from the repository and select the authorized account.
+Review the page limits and test before publishing.
 
 Select *List Liked Videos* and the credential in the *YouTube* node. It reads
 one page by default, with up to 50 videos per page. You can set the page size
@@ -712,32 +775,43 @@ When creating or updating an event, search the optional time zone by region,
 city or IANA identifier. Clear it to leave it blank or switch to Expression
 for an identifier supplied by a previous step.
 
-On Wormation v0.32.0 or later with protocol 0.3 activated, install
-https://github.com/wormation/credential-provider-google[Google credentials v0.1.0]
-before https://github.com/wormation/plugin-google-calendar[Google Calendar].
+Upgrade the server and all workers to a build supporting plugin-owned OAuth
+access and activate protocol 0.3. Install
+https://github.com/wormation/plugin-google-calendar[Google Calendar v0.2.0].
 Enable the Calendar API for your OAuth client and register Wormation's callback.
 Approve `accounts.google.com`, `oauth2.googleapis.com`, `www.googleapis.com`
-and the required Calendar type on both packages. Create the account on the
-provider. The two consent options are:
+and *Google · Calendar*. Create a credential with *Use OAuth app* for a
+registered Google client, or enter the client ID and secret.
+Choose *Access* before authorizing:
 
-* *Calendar events (read)*: `https://www.googleapis.com/auth/calendar.events.readonly` for lists.
-* *Calendar events (edit)*: `https://www.googleapis.com/auth/calendar.events` for writes.
+* *Read only* (default): `https://www.googleapis.com/auth/calendar.events.readonly` for lists.
+* *Read and write*: `https://www.googleapis.com/auth/calendar.events` for lists, creates and updates.
 
-Authorize the credential and link it to the installed consumer version under
-*Manage capabilities → Reuse existing credentials*. Use the repository's
-`smoke.json` for a read test. For a saved native node, choose *Preview plugin
-replacement*, confirm the calendar and account, and publish the draft separately.
+Both choices request `https://www.googleapis.com/auth/calendar.calendarlist.readonly`
+for calendar discovery. Reconnect an event-only development account to
+grant this permission. Use the repository's
+`smoke.json` for a read test. If migrating from separate read and edit types
+or changing access, authorize a new account and select it in a draft. Keep
+the old package versions and accounts available for pinned workflows and runs.
 
-In *Google Calendar*, choose the linked account and set *Calendar ID*
-to `primary` or the literal ID from Google Calendar's settings. The credential
+Enable the optional *Calendar* lookup on the plugin to search by name.
+The picker filters each page of up to 25 calendars, shows your access role
+and saves the full ID. Reconnect an event-only development account to grant
+calendar discovery. You can always enter `primary` or the full ID from
+Google Calendar's settings, including any
+`@group.calendar.google.com` suffix. The credential
 still needs permission on the selected calendar.
 
-* *List events*: Set *Window start* and *Window end* to RFC 3339 timestamps with
-  offsets. The window includes events that overlap it, and recurring events
-  are expanded into instances. Each input returns `events` in start-time order
-  and `timeZone` when available. The node requests up to 100 events per page;
-  it reads five pages by default (maximum ten). If `nextPageToken` is non-null,
-  use it as *Page token* with the same window and calendar to continue.
+* *List events*: Leave *Window start* and *Window end* blank to list the next
+  seven days from now. For a custom range, set both fields to RFC 3339
+  timestamps with offsets. The window includes events that overlap it, and recurring events
+  are expanded into instances. Each event becomes one row in start-time order.
+  Use `{{ $json.id }}` in the next node. No matches produce zero rows.
+  The node reads up to 100 events per page and five pages by default (maximum ten).
+  Enable *Combine events into one item* for one item per input with `events`,
+  `nextPageToken` and `timeZone`, including when the calendar is empty.
+  To continue in another run, use fixed dates from the first request and pass
+  `nextPageToken` as *Page token* with those same dates and calendar.
 * *Create event*: Enter a title, start, and end, and optionally a description and
   location. For an all-day event, use two `YYYY-MM-DD` dates with an exclusive
   end date and no time zone. For a timed event, use RFC 3339 timestamps with

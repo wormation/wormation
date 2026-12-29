@@ -44,6 +44,7 @@ impl Package {
         manifest: Manifest,
         component: Vec<u8>,
     ) -> Result<Self> {
+        manifest.check_new_install()?;
         let canonical = serde_json::to_vec(&manifest)?;
         ensure!(
             canonical.len() <= MAX_MANIFEST,
@@ -54,7 +55,12 @@ impl Package {
         let manifest_hash = Sha256::digest(canonical).to_vec();
         let component: Arc<[u8]> = component.into();
         let prepared = catalog.prepare(manifest, component.clone()).await?;
-        let hosts = prepared.manifest.hosts.iter().cloned().collect();
+        let hosts = prepared
+            .manifest
+            .requested_hosts()
+            .iter()
+            .cloned()
+            .collect();
         let icons = serde_json::to_value(prepared.manifest.glyphs()?)?;
         Ok(Self {
             provider_pin: prepared.manifest.provider_pin(),

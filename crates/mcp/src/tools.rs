@@ -5272,7 +5272,7 @@ impl Mcp {
                     )
                 });
                 if let Some(status) = credential_inventory::OAuthStatus::from_tokens(
-                    &row.kind,
+                    row.authorization_code,
                     row.has_oauth_access_token,
                     row.has_oauth_refresh_token,
                 ) {

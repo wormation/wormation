@@ -147,6 +147,32 @@ fn icon(value: &str) -> bool {
 }
 
 impl Catalog {
+    // Apply this to cached snapshots too. A removed dependency must not leave
+    // entries that still offer to install it.
+    fn remove_retired(&mut self) {
+        let mut hidden = HashSet::new();
+        for plugin in &self.plugins {
+            if plugin.kind == Kind::CredentialProvider && plugin.package == "google" {
+                hidden.insert(plugin.package.clone());
+            }
+        }
+        if hidden.is_empty() {
+            return;
+        }
+        loop {
+            let before = hidden.len();
+            for plugin in &self.plugins {
+                if plugin.requires.iter().any(|id| hidden.contains(id)) {
+                    hidden.insert(plugin.package.clone());
+                }
+            }
+            if hidden.len() == before {
+                break;
+            }
+        }
+        self.plugins.retain(|p| !hidden.contains(&p.package));
+    }
+
     /// The whole file is accepted or the previous copy stays.
     fn parse(bytes: &[u8]) -> Result<Self> {
         let catalog: Self = serde_json::from_slice(bytes).context("Malformed catalog")?;
@@ -315,8 +341,10 @@ fn usable(s: cache::Snapshot) -> Result<Current> {
         }
         bail!("Curated catalog unavailable");
     };
+    let mut catalog: Catalog = serde_json::from_value(catalog)?;
+    catalog.remove_retired();
     Ok(Current {
-        catalog: serde_json::from_value(catalog)?,
+        catalog,
         generation: s.generation,
         age_seconds: age as u32,
         retry_seconds: (s.retry > 0).then_some(s.retry as u32),
@@ -528,6 +556,29 @@ mod tests {
 
     fn parse(value: &Value) -> Result<Catalog> {
         Catalog::parse(&serde_json::to_vec(value).unwrap())
+    }
+
+    #[test]
+    fn shared_google_is_hidden_without_hiding_other_providers_or_standalone_plugins() {
+        let mut catalog = parse(&fixture()).unwrap();
+        let mut provider = catalog.plugins[0].clone();
+        provider.kind = Kind::CredentialProvider;
+        provider.package = "google".into();
+        let mut old = catalog.plugins[0].clone();
+        old.package = "old-calendar".into();
+        old.requires.push("google".into());
+        catalog.plugins.extend([old, provider.clone()]);
+        provider.package = "adobe-commerce".into();
+        catalog.plugins.push(provider);
+        catalog.remove_retired();
+        assert_eq!(
+            catalog
+                .plugins
+                .iter()
+                .map(|p| p.package.as_str())
+                .collect::<Vec<_>>(),
+            ["demo", "adobe-commerce"]
+        );
     }
 
     #[test]

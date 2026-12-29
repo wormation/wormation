@@ -1,0 +1,30 @@
+id = "fixture"
+version = "1.0.0"
+credential_provider = true
+kinds = []
+hosts = ["auth.example", "scoped.example"]
+
+[[credential_types]]
+id = "records"
+label = "Records"
+origin = "https://scoped.example"
+fields = [
+  { name = "client_id", label = "Client ID", secret = false },
+  { name = "client_secret", label = "Client secret", secret = true },
+]
+[credential_types.auth]
+kind = "oauth2_authorization_code"
+client_id = "client_id"
+client_secret = "client_secret"
+authorization_url = "https://auth.example/authorize"
+token_url = "https://auth.example/token"
+offline = true
+scope = "records.read"
+routes = [{ method = "GET", path = "/records" }]
+
+[[credential_types]]
+id = "unrelated"
+label = "Unrelated"
+origin = "https://scoped.example"
+fields = [{ name = "token", label = "Token", secret = true }]
+auth = { kind = "bearer", token = "token" }

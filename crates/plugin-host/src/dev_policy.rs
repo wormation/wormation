@@ -9,8 +9,7 @@ use crate::tenant::Manifest;
 /// excluded, so routine rebuilds compare equal.
 pub fn canonical(manifest: &Manifest, extra_hosts: &[String]) -> Value {
     let mut types = manifest
-        .credential_types
-        .iter()
+        .requested_types()
         .map(|d| serde_json::to_value(d).expect("serializable credential type"))
         .collect::<Vec<_>>();
     types.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
@@ -26,7 +25,7 @@ pub fn canonical(manifest: &Manifest, extra_hosts: &[String]) -> Value {
     let mut policy = json!({
         "protocol": manifest.protocol,
         "kinds": manifest.execution,
-        "hosts": manifest.hosts,
+        "hosts": manifest.requested_hosts(),
         "extraHosts": extra_hosts.iter().collect::<BTreeSet<_>>(),
         "tenantHosts": manifest.tenant_hosts,
         "hostsFromCredentials": manifest.hosts_from_credentials,

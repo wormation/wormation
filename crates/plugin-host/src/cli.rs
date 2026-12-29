@@ -193,6 +193,7 @@ fn pack(
     key: Option<&Path>,
 ) -> Result<()> {
     let mut manifest = read_manifest(manifest)?;
+    manifest.check_new_install()?;
     if let Some(path) = provider {
         manifest.resolve_provider(read_manifest(path)?)?;
     }

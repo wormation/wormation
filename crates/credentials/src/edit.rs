@@ -68,6 +68,11 @@ pub fn plugin(auth: &Auth, name: &str, secret: bool) -> Policy {
         return Policy::Destination;
     }
     match auth {
+        Auth::OAuth2AuthorizationCode { permissions, .. }
+            if name == "access" && !permissions.is_empty() =>
+        {
+            Policy::Locked("To change access, create and authorize a new credential.")
+        }
         Auth::OAuth2AuthorizationCode { client_id, .. }
         | Auth::OAuth2ClientCredentials { client_id, .. }
             if name == client_id =>
@@ -222,6 +227,8 @@ mod tests {
                 authorization_url: "".into(),
                 scope: "".into(),
                 routes: vec![],
+                permissions: vec![],
+                lookup: None,
                 offline: false,
             },
         ] {

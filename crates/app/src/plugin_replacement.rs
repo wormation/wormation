@@ -493,9 +493,11 @@ pub async fn review(
     .fetch_optional(&mut *tx)
     .await?;
     if installation.is_none() || registry.get(release.target).is_none() {
-        preview.blockers.push(
-            "Install the exact official release and approve its hosts, credential and required operations.".into(),
-        );
+        preview.blockers.push(if google || alternative {
+            "This replacement requires an existing legacy installation. Add the current service plugin and its credential to the draft instead.".into()
+        } else {
+            "Install the exact official release and approve its hosts, credential and required operations.".into()
+        });
     }
     // Lock both approvals and the exact account link. A provider account's
     // type is distinct from the version-specific consumer recipe.
@@ -538,7 +540,7 @@ pub async fn review(
     };
     if !public && !reuse_http && binding.is_none() {
         preview.blockers.push(if google {
-            "Authorize a Google account and link it to this plugin version.".into()
+            "Use an account already linked to this version or add the current Google service plugin to the draft.".into()
         } else {
             "Select a credential created for this release.".into()
         });

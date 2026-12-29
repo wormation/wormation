@@ -355,6 +355,18 @@ Keep the existing WIT world when upgrading. Use Wormation 0.53 or later
 for these controls. For remote choices, declare the lookup permission
 for each field and allow manual entry when the lookup is unavailable.
 
+For a column mapper, declare a `keyValue` field with `widget: "columnMapping"`,
+`templateKeyValues: true` and `expression: true`. Its lookup must return
+unique names in column order. For an A1 range parameter, `{"a1Header":"tab"}`
+quotes the literal `tab` parent and selects row 1. The worker doubles embedded
+apostrophes and encodes the result as one query value. This requires workers
+with `host:plugin-a1-header-choices-v1`.
+Set `matchOperation` to the operation value that requires a match column.
+The editor stores only mapped entries with `name`, zero-based `position`,
+`value` and optional boolean `match`. Validate positions against the current
+headers before writing. Use `hideIf` to hide a legacy field when all its
+conditions match. Keep a manual input mode available.
+
 SDK 0.3.0 and later
 include optional helpers in `wormation_plugin_sdk::forms` (Rust feature `forms`),
 `@wormation/plugin-sdk/forms` and `wormation_plugin_sdk.forms`.
@@ -411,6 +423,14 @@ selector and the declared defaults. A field named `resourceAction` takes
 precedence over the combined condition.
 `keyValue` lets users add name/value rows. Hiding a field does not guarantee its
 value is erased: ignore inactive values and validate active ones in `execute`.
+For column/value filters, set `widget: "columnFilters"`, `templateKeyValues: true`
+and `expression: true` on a `keyValue` field. Render it once per input.
+To group optional static `select`, `number` or `boolean` fields under
+*Add option*, give them the same `optionGroup` label, `showIf` conditions
+and `runtimeExpression: false`. Adding the group writes each field's
+initial value, default or `null` at the top level. Removing it deletes
+the keys. Handle absent fields and blank numeric settings in the guest.
+
 The WIT interface has no callback for edit events, fetching choices or rendering
 arbitrary controls. `output-ports` changes connections, not the form.
 See https://github.com/wormation/wormation/tree/main/examples/plugins/format-greeting[Format greeting]

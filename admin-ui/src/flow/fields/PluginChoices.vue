@@ -117,7 +117,18 @@ function pick({ label, value }: PluginChoice) {
 </script>
 
 <template>
+  <slot
+    v-if="$slots.columns"
+    name="columns"
+    :load="() => load()"
+    :reason="reason"
+    :review="review"
+    :loading="state.status === 'loading'"
+    :error="state.status === 'error' ? state.message : undefined"
+    :page="state.status === 'ready' ? state.page : undefined"
+  />
   <div
+    v-else
     class="grid gap-1 text-xs"
     @keydown.esc.stop="close"
   >
@@ -187,12 +198,15 @@ function pick({ label, value }: PluginChoice) {
       >
         Loading choices…
       </p>
-      <p
-        v-else-if="state.status === 'error'"
-        role="alert"
-      >
-        {{ state.message }}
-      </p>
+      <template v-else-if="state.status === 'error'">
+        <p role="alert">
+          {{ state.message }}
+        </p>
+        <slot
+          v-if="credential"
+          name="credential-error"
+        />
+      </template>
       <template v-else-if="state.status === 'ready'">
         <p role="status">
           {{ state.page.choices.length }} choices on this page

@@ -130,6 +130,32 @@ pub(super) async fn connection(
     .map_err(|_| UNAVAILABLE)?
     .ok_or(DENIED)?;
     let definition = &grant.recipe.definition;
+    if definition.requires_consent() {
+        let path = task
+            .declaration
+            .as_ref()
+            .and_then(|d| d["path"].as_str())
+            .ok_or(DENIED)?;
+        if !definition.granted(grant.destinations())
+            || !definition.auth.lookup().is_some_and(|l| l.path == path)
+        {
+            return Err(DENIED);
+        }
+        if !definition
+            .auth
+            .lookup()
+            .is_some_and(|l| l.allows_access(&source.public))
+        {
+            return Err("Choose a credential with read access or enter the ID manually.");
+        }
+        return definition
+            .lookup_http(source, grant.destinations(), path, &task.parents)
+            .map(Some)
+            .map_err(|error| match error.as_str() {
+                "invalid lookup ID" => "Enter a valid ID or service URL before looking up values.",
+                _ => "Reconnect the account to allow this lookup, or enter the ID manually.",
+            });
+    }
     let mut http = definition
         .http(source, grant.destinations())
         .map_err(|_| DENIED)?;
@@ -168,6 +194,11 @@ pub(super) fn url(d: &Value, task: &Work, auth: &Resolved) -> Option<Url> {
     }
     if let Some(base) = auth.public.get(SERVICE_PATH_FIELD) {
         url.set_path(base);
+    }
+    if let Some(path) = auth.public.get("pluginLookupPath") {
+        let mut resolved = d.clone();
+        resolved["path"] = Value::String(path.clone());
+        return build_url(&resolved, task, url, None);
     }
     build_url(
         d,
@@ -228,6 +259,12 @@ fn build_url(d: &Value, task: &Work, mut url: Url, scope: Option<&str>) -> Optio
         }
     }
     for (key, spec) in d["query"].as_object().into_iter().flatten() {
+        if let Some(parent) = spec["a1Header"].as_str() {
+            let tab = task.parents[parent].as_str()?;
+            let range = format!("'{}'!1:1", tab.replace('\'', "''"));
+            url.query_pairs_mut().append_pair(key, &range);
+            continue;
+        }
         let value = if let Some(v) = spec["value"].as_str() {
             v
         } else {
@@ -464,6 +501,35 @@ mod tests {
             cursor: None,
             page: 1,
         }
+    }
+
+    #[test]
+    fn column_mapping_quotes_the_entire_literal_tab_in_one_query_parameter() {
+        let route = json!({"path":"/book","query":{"ranges":{"a1Header":"tab"}},
+            "items":"/cells","label":["/name"],"value":"/name"});
+        let mut schema = json!({"fields":[{"name":"tab","type":"string"},
+            {"name":"columns","type":"keyValue","widget":"columnMapping","expression":true,
+             "templateKeyValues":true}],"lookups":{"columns":route}});
+        let mut grants = ["http".to_owned()].into();
+        requirements(&schema, &mut grants).unwrap();
+        assert!(grants.contains("choices:columns"));
+        let mut job = task();
+        job.parents = json!({"tab":"Sam's Q1!A2&x=3"});
+        validate_parents(&route, &job.parents).unwrap();
+        let url = build_url(
+            &route,
+            &job,
+            Url::parse("https://example.org").unwrap(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            url.query_pairs().collect::<Vec<_>>(),
+            vec![("ranges".into(), "'Sam''s Q1!A2&x=3'!1:1".into())]
+        );
+        assert!(validate_parents(&route, &json!({"tab":"{{ x }}"})).is_none());
+        schema["lookups"]["columns"]["query"]["ranges"]["optional"] = json!(true);
+        assert!(requirements(&schema, &mut grants).is_err());
     }
 
     #[test]

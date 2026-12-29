@@ -7,7 +7,7 @@ import { grpcSuccess } from './grpc'
 import { expect, test, type Page } from '@playwright/test'
 
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
-import { CredentialSchema, CredentialSecretStorage, CredentialService, ListCredentialsResponseSchema, ListCredentialTypesResponseSchema } from '../src/gen/wormation/v1/credential_pb'
+import { CredentialSchema, CredentialSecretStorage, CredentialService, ListCredentialsResponseSchema, ListCredentialTypesResponseSchema, ListOAuthAppsResponseSchema } from '../src/gen/wormation/v1/credential_pb'
 import { FlowNodeSchema, FlowService } from '../src/gen/wormation/v1/flow_pb'
 import { GetRunResponseSchema, RunService } from '../src/gen/wormation/v1/run_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
@@ -475,7 +475,11 @@ test('keep legacy edits separate from plugin and provider credential choices', a
   const catalog = create(ListCredentialTypesResponseSchema, { types: [
     { type: 'httpBearer', displayName: 'HTTP Bearer' },
     { type: 'plugin:bot', displayName: 'Telegram Bot · telegram 0.2.0', pluginPackage: 'telegram' },
-    { type: 'plugin:youtube', displayName: 'YouTube · Provider: google 0.1.0', pluginPackage: 'google', credentialProvider: true },
+    { type: 'plugin:commerce', displayName: 'Adobe Commerce', pluginPackage: 'adobe-commerce', credentialProvider: true },
+    { type: 'plugin:calendar', displayName: 'Google · Calendar', pluginPackage: 'google-calendar',
+      fields: [{ name: 'access', label: 'Access', required: true, defaultValue: 'read', editPolicy: 'locked',
+        options: [{ value: 'read', label: 'Read only' }, { value: 'edit', label: 'Read and write' }] }] },
+    { type: 'plugin:commerce-consumer', displayName: 'Commerce consumer', pluginPackage: 'commerce', providerType: 'plugin:commerce' },
     { type: 'plugin:blocked', displayName: 'Disabled plugin', pluginPackage: 'disabled', unavailable: true },
   ] })
   await page.route('**/wormation.v1.CredentialService/ListCredentials', route => grpcSuccess(route, toBinary(ListCredentialsResponseSchema, saved)))
@@ -494,7 +498,48 @@ test('keep legacy edits separate from plugin and provider credential choices', a
   for (const label of ['Plugin credentials', 'Credential providers', 'Generic & infrastructure']) {
     await expect(list.getByText(label, { exact: true })).toBeVisible()
   }
-  await expect(list.getByRole('option')).toHaveText(['Telegram Bot · telegram 0.2.0', 'YouTube · Provider: google 0.1.0', 'HTTP Bearer'])
+  await expect(list.getByRole('option')).toHaveText(['Telegram Bot · telegram 0.2.0', 'Google · Calendar', 'Adobe Commerce', 'HTTP Bearer'])
+  await list.getByRole('option', { name: 'Google · Calendar' }).click()
+  const access = dialog.locator('#credential-access')
+  await expect(access).toHaveText('Read only')
+  await access.click()
+  await page.getByRole('option', { name: 'Read and write' }).click()
+  await expect(access).toHaveText('Read and write')
+})
+
+test('Calendar offers only matching Google apps and keeps the selected access', async ({ page }) => {
+  const catalog = create(ListCredentialTypesResponseSchema, {
+    oauthRedirectUri: 'http://127.0.0.1:18380/oauth/callback',
+    types: [{
+      type: 'plugin:calendar', displayName: 'Google · Calendar', pluginPackage: 'google-calendar',
+      pluginOrigin: 'https://www.googleapis.com', authorizationCode: true, oauthAppProvider: 'google',
+      fields: [
+        { name: 'access', label: 'Access', required: true, defaultValue: 'read', editPolicy: 'locked',
+          options: [{ value: 'read', label: 'Read only' }, { value: 'edit', label: 'Read and write' }] },
+        { name: 'client_id', label: 'Client ID', required: true },
+        { name: 'client_secret', label: 'Client secret', secret: true, required: true },
+      ],
+    }],
+  })
+  const apps = create(ListOAuthAppsResponseSchema, { apps: [
+    { id: 'other', providerId: 'custom', name: 'Other client' },
+    { id: 'stale', providerId: 'google', name: 'Old client', encryptionKeyMismatch: true },
+    { id: 'shared', providerId: 'google', name: 'Team Google client' },
+  ] })
+  await page.route('**/wormation.v1.CredentialService/ListOAuthApps', route => grpcSuccess(route, toBinary(ListOAuthAppsResponseSchema, apps)))
+  await page.route('**/wormation.v1.CredentialService/ListCredentialTypes', route => grpcSuccess(route, toBinary(ListCredentialTypesResponseSchema, catalog)))
+  await signIn(page)
+  await page.getByRole('button', { name: 'New credential' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('#credential-access').click()
+  await page.getByRole('option', { name: 'Read and write' }).click()
+  await dialog.locator('#credential-client_id').fill('custom')
+  await dialog.getByRole('button', { name: 'Use OAuth app' }).click()
+  await expect(dialog.getByText('Team Google client', { exact: true })).toBeVisible()
+  await expect(dialog.locator('#credential-client_id, #credential-client_secret')).toHaveCount(0)
+  await expect(dialog.locator('#credential-access')).toHaveText('Read and write')
+  await dialog.getByRole('button', { name: 'Use custom OAuth client' }).click()
+  await expect(dialog.locator('#credential-client_id')).toHaveValue('')
 })
 
 test('omit plugin services on a fresh tenant and complete inline OAuth', async ({ page, baseURL }) => {

@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { useElementSize } from '@vueuse/core'
 import { ref, useTemplateRef, watch } from 'vue'
 import NodeEditorDialog from '@/components/NodeEditorDialog.vue'
 
 defineProps<{ title: string; width: number; horizontal: boolean }>()
 const expanded = ref(false)
 const target = useTemplateRef('target')
+const { width: dialogWidth } = useElementSize(target)
 const panes = useTemplateRef('panes')
 
 // Keep the sidebar's footprint on the canvas. Move its actual controls only
@@ -48,6 +50,7 @@ watch(expanded, open => {
       >
         <slot
           :expanded="expanded"
+          :dialog-width="Math.floor(dialogWidth)"
           :toggle="() => expanded = !expanded"
         />
       </div>

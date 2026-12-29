@@ -173,6 +173,35 @@ With `{}` or `null` as manual input, *Execute* uses the current instant
 for both times and leaves the published schedule unchanged. Supply your own
 event to replay it unchanged. *Generate example* previews the next occurrence.
 
+[#sheets-rows]
+== Google Sheets rows
+
+The https://github.com/wormation/plugin-google-sheets[Google Sheets plugin]
+uses a private Google Apps Script project to scan one tab every five minutes.
+Choose *On row added* (`sheets.rowAdded`), *On row updated* (`sheets.rowUpdated`)
+or *On row added or updated* (`sheets.rowChanged`).
+
+. Follow <<plugin-callbacks>> with package `google-sheets`, the selected kind,
+  a unique application ID such as `orders` and the spreadsheet ID as
+  `subscriptionId`. Keep the callback URL secret.
+. Link the tab's numeric `gid` as the account. For example, run
+  `wormation-server callback-account --package google-sheets --app orders --account 0 link`.
+  Enter `orders` and `0` in the trigger, then publish and activate the flow.
+. Set up `RowEvents.gs` from the plugin repository. Set the script properties
+  `SPREADSHEET_ID`, `SHEET_ID`, `KEY_COLUMN` (exact header) and `CALLBACK_URL`
+  (`https://your-host/callbacks/google-sheets/orders/<callbackToken>`).
+  Run `installRowEvents` to authorize the sender and record the baseline.
+. Add a row, run `scanRows` and check `{{ $json.event.change }}` and
+  `{{ $json.event.row.ID }}` for an `ID` column. Edit a value and scan again.
+  Events are unsigned. Verify the current row before acting on sensitive data.
+
+Use unique headers in row 1 and stable unique keys. Changing a key counts
+as adding a row. Deletions and moves alone do not trigger flows. Only the
+latest values between scans are visible. A scan supports 2,000 data rows,
+100 columns and 25 deliveries of up to 16 KiB each. Check Apps Script
+executions for delivery failures. Remove the timer and unlink the account
+to stop sending events.
+
 [#_strava_activity_trigger]
 == Strava
 

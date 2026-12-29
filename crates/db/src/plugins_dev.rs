@@ -17,6 +17,7 @@ pub struct Link {
     pub component_path: String,
     pub extra_hosts: Vec<String>,
     pub approved_hosts: Vec<String>,
+    pub approved_types: Vec<String>,
     pub digest: Vec<u8>,
     pub manifest: Value,
     pub kinds: Vec<String>,
@@ -71,7 +72,7 @@ pub async fn enabled(pool: &PgPool) -> Result<bool> {
 }
 
 pub async fn list(pool: &PgPool, tenant: Uuid) -> Result<Vec<Link>> {
-    Ok(sqlx::query_as("SELECT installation,package,root,path,component_path,extra_hosts,approved_hosts,digest,manifest,kinds,
+    Ok(sqlx::query_as("SELECT installation,package,root,path,component_path,extra_hosts,approved_hosts,approved_types,digest,manifest,kinds,
         last_built_at,last_checked_at,last_error,failed_digest,revision,approved_policy,icons FROM plugin_dev_links WHERE tenant_id=$1 ORDER BY package")
         .bind(tenant).fetch_all(pool).await?)
 }
@@ -86,11 +87,31 @@ pub async fn revisions(pool: &PgPool, tenant: Uuid) -> Result<Vec<(String, Strin
     .await?)
 }
 
+/// A dev link that now owns its type can retain an earlier provider ID.
+/// Decide by the current declaration, never by the recipe ID prefix.
+pub async fn saved_only_types(pool: &PgPool, tenant: Uuid) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT jsonb_object_keys(credential_recipes) FROM plugin_versions
+         WHERE tenant_id=$1 AND provider_pin LIKE 'google@%'
+         UNION
+         (SELECT jsonb_object_keys(credential_recipes) FROM enabled_dev_plugins
+          WHERE tenant_id=$1 AND ((package='google' AND cardinality(kinds)=0)
+              OR manifest->>'requires_provider' LIKE 'google@%')
+          EXCEPT
+          SELECT jsonb_object_keys(credential_recipes) FROM enabled_dev_plugins
+          WHERE tenant_id=$1 AND cardinality(kinds)>0 AND manifest->>'requires_provider' IS NULL)",
+    )
+    .bind(tenant)
+    .fetch_all(pool)
+    .await?)
+}
+
 pub async fn runtime_versions(pool: &PgPool, tenant: Uuid) -> Result<Vec<Version>> {
     let mut versions = plugins::list(pool, tenant).await?;
     versions.extend(sqlx::query_as::<_,Version>("SELECT installation,NULL::text signer,package,'dev'::text version,digest,kinds,
-        ARRAY(SELECT jsonb_array_elements_text(manifest->'hosts')) requested_hosts,approved_hosts,
+        ARRAY(SELECT jsonb_array_elements_text(coalesce(manifest->'consumer_hosts',manifest->'hosts'))) requested_hosts,approved_hosts,
         allow_credential requests_credential,allow_credential,true enabled,NULL::jsonb provenance,credential_recipes,
+        manifest->>'requires_provider' provider_pin,
         approved_types,(SELECT operation_grants FROM plugin_access a
             WHERE a.tenant_id=$1 AND a.installation=enabled_dev_plugins.installation) operation_grants,
         coalesce((manifest->>'tenant_hosts')::boolean,false) tenant_hosts,hosts_from_credentials,

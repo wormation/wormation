@@ -186,6 +186,8 @@ pub(crate) fn parents(d: &Value) -> Option<BTreeMap<String, bool>> {
                 if !literal(spec["value"].as_str()?) {
                     return None;
                 }
+            } else if only(spec, &["a1Header"]) {
+                result.insert(spec["a1Header"].as_str()?.to_owned(), false);
             } else if only(spec, &["field", "optional"]) {
                 let optional = match spec.get("optional") {
                     Some(v) => v.as_bool()?,
@@ -270,7 +272,11 @@ pub(crate) fn validate(schema: &Value) -> Result<(), String> {
         let target = d["target"].as_str().unwrap_or(name);
         let (i, field) = index(target).ok_or_else(invalid)?;
         if !key(name)
-            || field["type"] != "string"
+            || !(field["type"] == "string"
+                || (field["type"] == "keyValue"
+                    && field["widget"] == "columnMapping"
+                    && field["expression"] == true
+                    && field["templateKeyValues"] == true))
             || field.get("lookup").is_some()
             || field.get("lookupParent").is_some()
         {

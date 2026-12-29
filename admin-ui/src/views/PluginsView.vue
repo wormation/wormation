@@ -117,7 +117,7 @@ async function loadLinks(plugin: PluginVersion) {
     installation.value = page.installation
     signer.value = page.signer
     cursor.value = page.next
-    candidates.value.push(...page.candidates)
+    candidates.value.push(...page.candidates.filter(c => c.linked || !plugin.providerPin.startsWith('google@')))
     selectedIds.value.push(...page.candidates.filter(c => c.linked).map(c => c.id))
   } catch (err) {
     if (review === current) linkError.value = errorMessage(err)
@@ -664,12 +664,17 @@ async function reloadPlugins(removed: boolean) {
               class="space-y-2"
             >
               <h4 class="font-semibold">
-                Reuse existing credentials
+                {{ editing.providerPin.startsWith('google@') ? 'Existing Google links' : 'Reuse existing credentials' }}
               </h4>
               <p class="break-all text-xs">
                 SHA-256: {{ editing.digest }} · {{ signer ? `Signing key: ${signer}` : 'Unsigned plugin' }}
               </p>
-              <p>Edits affect all linked versions. Uncheck a credential to revoke this version’s access when saving. Dependent runs may fail.</p>
+              <p v-if="editing.providerPin.startsWith('google@')">
+                Unchecking an account permanently revokes this link. Dependent flows may stop working.
+              </p>
+              <p v-else>
+                Edits affect all linked versions. Uncheck a credential to revoke this version’s access when saving. Dependent runs may fail.
+              </p>
               <label
                 v-for="candidate in candidates"
                 :key="candidate.id"

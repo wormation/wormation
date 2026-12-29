@@ -7,11 +7,13 @@ const ONLINE_SECONDS: i32 = 30;
 pub const PLUGIN_CREDENTIALS: &str = "host:plugin-credentials-v1";
 pub const PLUGIN_REUSE: &str = "host:plugin-credential-reuse-v1";
 pub const PLUGIN_CHOICES: &str = "host:plugin-declared-choices-v1";
+pub const A1_HEADER_CHOICES: &str = "host:plugin-a1-header-choices-v1";
 pub const SCOPED_CHOICES: &str = "host:plugin-scoped-choices-v1";
 pub const FOUR_PARENT_CHOICES: &str = "host:plugin-four-parent-choices-v1";
 pub const PUBLIC_CHOICES: &str = "host:plugin-public-choices-v1";
 /// OAuth token requests below a credential's Service URL (plan 456).
 pub const CONNECTION_TOKEN: &str = "host:plugin-connection-token-v1";
+pub const OAUTH_PERMISSIONS: &str = "host:plugin-oauth-permissions-v4";
 pub const PROTECTED_HTTP: &str = "host:protected-http-v1";
 pub const PROTECTED_FORGEJO: &str = "host:protected-forgejo-v2";
 pub const FORGEJO_SIGNING: &str = "host:forgejo-signing-v1";

@@ -92,12 +92,15 @@ For a guided replacement:
 
 . Choose *Review replacement* on a draft. Restore archived flows before
   editing. Check the exact package, export, version and digest. The reviewed
-  Calendar target is `google-calendar` 0.1.0, `calendar.events`, even if the
-  Marketplace offers 0.1.1. Keep earlier pins installed and enabled.
+  Calendar target is `google-calendar` 0.1.0, `calendar.events`. Use a
+  provider-based Google target only if already installed and connected.
+  Otherwise add the current service node to the draft, configure its own
+  credential and verify the outputs before removing the old node.
 . Install the reviewed version in this tenant, verify its provenance and
   grant only the needed hosts and operations. Confirm the credential explicitly.
-  For Calendar, install the Google provider first and link a read account for
-  List or an edit account for Create and Update. Self-hosted HTTPS endpoints
+  The shared Google provider is retired. Keep existing versions and links
+  for pinned workflows. Calendar 0.2.0 includes its own credential.
+  Authorize it separately when upgrading. Self-hosted HTTPS endpoints
   must match the authorized host and path. Private destinations also require
   the installation administrator's network approval.
 . Preview the change. MCP clients call `review_plugin_replacement` with
@@ -106,8 +109,9 @@ For a guided replacement:
   the confirmed credential. Supply the returned `review` only to save.
   Preview makes no service calls. Reload and review again after any conflict.
 . Test with mock data or safe reads. Check downstream item counts, order,
-  expressions, error handling and retries. Calendar List returns one item
-  with `events`, `nextPageToken` and `timeZone` even for an empty calendar.
+  expressions, error handling and retries. Calendar 0.2.0 List returns one
+  row per event. Enable *Combine events into one item* to preserve the 0.1.x
+  output with `events`, `nextPageToken` and `timeZone` even for an empty calendar.
   Avoid parallel live writes. Move Telegram message fields into the JSON body.
   Drive accepts files up to 5,000,000 bytes and batches of up to 16.
   If several removed actions prevent a single replacement from validating,
@@ -300,8 +304,11 @@ lookups. Manual entry and expressions remain available.
   service treats the route as read-only and the results are safe for editors.
   Linked development builds use their manifest grants automatically.
 * Use a bound bearer, header, Basic or OAuth client credentials type, or
-  `http_credential = true` for HTTP Bearer, Header or Basic. Shared providers,
-  secret URLs and protected credentials are excluded. The worker appends
+  `http_credential = true` for HTTP Bearer, Header or Basic. Shared providers
+  support a single required authorization-code binding with selectable access
+  and a dedicated `lookup` scope and GET path. Link the account, grant the
+  field lookup and authorize both scopes. Secret URLs and protected credentials
+  are excluded. The worker appends
   `path` below the connection's service URL and checks approved hosts and the
   tenant network allowlist. It never follows redirects.
 * Use up to four earlier string or select fields. Count each distinct field

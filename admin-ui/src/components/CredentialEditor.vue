@@ -103,9 +103,18 @@ const tokenAuthMethods = [
   { value: 'basic', label: 'HTTP Basic header' },
 ]
 
-const available = computed(() => types.value.filter((type) =>
-  (!type.unavailable || type.type === activeCredential.value?.type)
-  && (!props.allowedTypes || props.allowedTypes.includes(type.type))))
+const available = computed(() => {
+  const allowed = types.value.filter(type =>
+    (!type.unavailable || type.type === activeCredential.value?.type)
+    && (!props.allowedTypes || props.allowedTypes.includes(type.type)
+      || (type.type === activeCredential.value?.editType?.type
+        && activeCredential.value.linkedPluginTypes.some(id => props.allowedTypes?.includes(id)))))
+  // The global creation form offers one account per provider type. Node forms
+  // need the consumer ID so that saving also links that particular version.
+  if (props.allowedTypes || activeCredential.value) return allowed
+  const owners = new Set(allowed.filter(type => type.credentialProvider).map(type => type.type))
+  return allowed.filter(type => !owners.has(type.providerType))
+})
 const typeGroups = computed(() => [
   { label: 'Plugin credentials', types: available.value.filter(t => t.pluginPackage && !t.credentialProvider) },
   { label: 'Credential providers', types: available.value.filter(t => t.credentialProvider) },
@@ -145,8 +154,10 @@ const editableFields = computed(() => activeCredential.value?.editLockReason ? [
 const isOAuthCode = computed(() => !replacingSecrets.value &&
   (typeId.value === 'oauth2AuthorizationCode' || selected.value?.authorizationCode))
 const matchingOAuthApps = computed(() => {
-  if (!isOAuthCode.value || selected.value?.pluginPackage) return []
-  return oauthApps.value.filter(app => !app.encryptionKeyMismatch)
+  if (!isOAuthCode.value) return []
+  const type = selected.value
+  return oauthApps.value.filter(app => !app.encryptionKeyMismatch &&
+    (!type?.pluginPackage || (!!type.oauthAppProvider && app.providerId === type.oauthAppProvider)))
 })
 const usingOAuthApp = computed(() =>
   Boolean(activeCredential.value?.oauthAppId || (!activeCredential.value && isOAuthCode.value && useOAuthApp.value && oauthAppId.value)),
@@ -156,9 +167,10 @@ const linkedOAuthApp = computed(() => {
   return id ? oauthApps.value.find((app) => app.id === id) : undefined
 })
 
-const primaryFields = computed(() => editableFields.value.filter((field) =>
-  !(usingOAuthApp.value && (field.name === 'clientId' || field.name === 'clientSecret')),
-))
+function suppliedByApp(name: string) {
+  return usingOAuthApp.value && ['clientId', 'clientSecret', 'client_id', 'client_secret'].includes(name)
+}
+const primaryFields = computed(() => editableFields.value.filter(field => !suppliedByApp(field.name)))
 
 const touched = ref(new Set<string>())
 watch([open, typeId], () => touched.value.clear())
@@ -260,7 +272,7 @@ const savedOAuthStatusBadge = computed(() => {
       return {
         label: 'Connected',
         variant: 'secondary' as const,
-        detail: credential.oauthAuthorizedAt ? `Authorized ${formatTime(credential.oauthAuthorizedAt)}` : 'Authorized with automatic token refresh.',
+        detail: credential.oauthAuthorizedAt ? `Authorized ${formatTime(credential.oauthAuthorizedAt)}. Tokens refresh automatically when used.` : 'Authorized with automatic token refresh.',
       }
     case CredentialOAuthStatus.NOT_AUTHORIZED:
       return {
@@ -429,10 +441,12 @@ function toggleCustomOAuthClient(custom: boolean) {
   } else if (matchingOAuthApps.value.length) {
     useOAuthApp.value = true
     oauthAppId.value = matchingOAuthApps.value[0]?.id
-    delete values.value.clientId
-    delete values.value.clientSecret
-    delete externalFields.value.clientSecret
-    delete sources.value.clientSecret
+    for (const name of ['clientId', 'clientSecret', 'client_id', 'client_secret']) {
+      delete values.value[name]
+      delete externalFields.value[name]
+      delete managedFields.value[name]
+      delete sources.value[name]
+    }
   }
 }
 
@@ -501,7 +515,7 @@ function buildDraftPayload() {
   }
   const previous = withServicePath(credential?.publicMeta ?? {})
   const fields = Object.fromEntries(editableFields.value.flatMap((field) => {
-    if (usingOAuthApp.value && (field.name === 'clientId' || field.name === 'clientSecret')) return []
+    if (suppliedByApp(field.name)) return []
     if (credential && (lockReason(field) || (!field.secret && previous[field.name] === values.value[field.name]))) return []
     if (sources.value[field.name] === 'external' || sources.value[field.name] === 'managed') return []
     const value = values.value[field.name]
@@ -514,13 +528,13 @@ function buildDraftPayload() {
   }))
   const references = Object.fromEntries(Object.entries(externalFields.value)
     .filter(([field, alias]) =>
-      !(usingOAuthApp.value && field === 'clientSecret')
+      !suppliedByApp(field)
       && sources.value[field] === 'external'
       && alias !== credential?.externalFields[field],
     ))
   const bindings: Record<string, ManagedSecret> = {}
   for (const [field, source] of Object.entries(sources.value)) {
-    if (source !== 'managed' || (usingOAuthApp.value && field === 'clientSecret')) continue
+    if (source !== 'managed' || suppliedByApp(field)) continue
     const r = managedFields.value[field]
     if (!r) throw new Error('Choose a saved secret or check a new key first.')
     if (r.id !== credential?.managedFields[field]?.id || !r.id) bindings[field] = r
@@ -869,13 +883,19 @@ async function submit() {
           class="rounded-md border bg-muted/40 px-3 py-2 text-sm"
         >
           <span
-            v-if="activeCredential && activeCredential.linkedPluginTypes.length > (providerOwned ? 0 : 1)"
+            v-if="activeCredential && !activeCredential.editType && activeCredential.linkedPluginTypes.length > (providerOwned ? 0 : 1)"
             class="block font-medium"
           >
             Used by {{ types.filter(t => activeCredential?.linkedPluginTypes.includes(t.type)).map(t => `${t.pluginPackage} ${t.pluginVersion}`).join(', ') }}. Edits affect all linked plugins.
           </span>
           <span
-            v-if="selected.credentialProvider || providerOwned"
+            v-if="activeCredential?.editType?.pluginPackage"
+            class="block"
+          >
+            Legacy account. Edits affect existing linked flows. For a new connection, use the service plugin’s own credential.
+          </span>
+          <span
+            v-else-if="selected.credentialProvider || providerOwned"
             class="block"
           >
             Provider-owned account. Grant each plugin access under Plugins → Manage capabilities.
@@ -962,7 +982,7 @@ async function submit() {
               </Button>
             </div>
             <p
-              v-else-if="!activeCredential && !selected?.pluginPackage"
+              v-else-if="!activeCredential && (!selected?.pluginPackage || selected.oauthAppProvider)"
               class="text-xs text-muted-foreground"
             >
               Tip: Register a reusable app once in

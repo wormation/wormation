@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Maximize2, TriangleAlert } from '@lucide/vue'
-import { computed, defineAsyncComponent, inject, nextTick, provide,ref, watch } from 'vue'
+import { Info, Maximize2, TriangleAlert } from '@lucide/vue'
+import { computed, defineAsyncComponent, inject, nextTick, provide, ref, useTemplateRef, watch } from 'vue'
 import { agentPreview } from './preview'
 import { toast } from 'vue-sonner'
 import FormFieldRow from '@/components/FormFieldRow.vue'
@@ -21,6 +21,7 @@ import type { NodeType } from '@/gen/wormation/v1/flow_pb'
 import InternalTableNodeConfig from '@/tables/InternalTableNodeConfig.vue'
 
 import FieldInput from './fields/FieldInput.vue'
+import PluginOptions from './fields/PluginOptions.vue'
 import RemotePathField from './fields/RemotePathField.vue'
 import ScheduleField from './fields/ScheduleField.vue'
 import MergeFields from './fields/MergeFields.vue'
@@ -38,10 +39,11 @@ import DatabaseCatalogPicker from './fields/DatabaseCatalogPicker.vue'
 import DatabaseSelectField from './fields/DatabaseSelectField.vue'
 import DatabaseWriteField from './fields/DatabaseWriteField.vue'
 import CredentialPicker from '@/components/CredentialPicker.vue'
-import { type Config, type Field, changeChoice, editorFields, fields, filteredField, inputPorts, isPlugin, isVisible, missingValue, needsPluginApproval, parameterExpression, setParameterExpression } from './schema'
+import { type Config, type Field, changeChoice, editorFields, fields, filteredField, inputPorts, isPlugin, isPluginOption, isVisible, missingValue, needsPluginApproval, parameterExpression, setParameterExpression } from './schema'
 import { hasPluginSelections, updatePluginSelections } from './pluginSelections'
 import { conversationSessionKey } from './workflowChat'
 import PluginChoices from './fields/PluginChoices.vue'
+import PluginColumnMapping from './fields/PluginColumnMapping.vue'
 import { linkRole } from './links'
 
 const JavascriptField = defineAsyncComponent(() => import('./fields/JavascriptField.vue'))
@@ -99,6 +101,13 @@ watch([() => props.nodeId, () => props.nodeType?.type], () => touched.value.clea
 
 function fieldError(field: Field) {
   const selection = value(field.name)
+  if (plugin.value && field.widget === 'columnMapping' && touched.value.has(field.name)
+    && field.matchOperation && field.matchOperation === props.config.operation
+    && (!Array.isArray(selection) || !selection.some((row: unknown) =>
+      row && typeof row === 'object' && 'match' in row && row.match === true
+      && 'value' in row && typeof row.value === 'string' && row.value.trim()))) {
+    return 'Choose a column to match on and map its value.'
+  }
   if (plugin.value && (field.dependsOn || all.value.some(f => f.dependsOn === field.name))
     && selection != null && !field.options?.some(o => !o.disabled && o.value === selection)) {
     return `Saved ${field.label} is unavailable. Choose a valid option.`
@@ -123,6 +132,9 @@ defineExpose({ validateForTest })
 const scheduleZone = computed(() => props.nodeType?.type === 'trigger.cron' ? all.value.find(f => f.widget === 'timezone') : undefined)
 const graphql = computed(() => props.nodeType?.type === 'integration.graphql' && !props.readonly && parameterExpression(props.config, 'body') === undefined)
 const credentialRevision = ref(0)
+const pickers = useTemplateRef<InstanceType<typeof CredentialPicker>[]>('pickers')
+const lookupPicker = computed(() => pickers.value?.find(picker =>
+  picker.editableOAuthId && picker.editableOAuthId === props.config.credential))
 function updatePlugin(next: Config, edited: string, fromPicker = false) {
   emit('update:config', updatePluginSelections(all.value, props.config, next, edited, fromPicker))
 }
@@ -144,6 +156,8 @@ const visible = computed(() => all.value
   .map((field) => isMerge.value && field.name === 'branch'
     ? { ...field, options: field.options?.slice(0, inputPorts(props.nodeType, props.config).length) }
     : plugin.value ? filteredField(field, props.config, all.value) : field))
+const optionFields = computed(() => plugin.value ? visible.value.filter(isPluginOption) : [])
+const regularFields = computed(() => optionFields.value.length ? visible.value.filter(f => !isPluginOption(f)) : visible.value)
 
 function value(name: string) {
   if (props.nodeType?.type === 'core.network' && name === 'port' && props.config.operation === 'tls') {
@@ -423,8 +437,12 @@ function applyExpanded() {
     >
       {{ nodeType.description }}
     </p>
-    <Alert v-if="!nodeType">
-      <TriangleAlert />
+    <Alert
+      v-if="!nodeType"
+      :role="compiling ? 'status' : 'alert'"
+    >
+      <Info v-if="compiling" />
+      <TriangleAlert v-else />
       <AlertDescription>
         {{ compiling ? 'Plugin is compiling in the background. This node will be available shortly.' : 'Unknown or disabled node type.' }}
       </AlertDescription>
@@ -523,7 +541,7 @@ function applyExpanded() {
           One operation per batch in this run only. Push uses the first item. Depth reports the size after the operation. Peek and Pop also return found and value. Order operations with edges.
         </p>
         <FormFieldRow
-          v-for="field in visible"
+          v-for="field in regularFields"
           :key="field.name"
           v-slot="{ control }"
           class="field"
@@ -622,6 +640,7 @@ function applyExpanded() {
           />
           <CredentialPicker
             v-else-if="field.type === 'credential'"
+            ref="pickers"
             :control="control"
             :needs-approval="needsApproval"
             :input-id="`${nodeId}-${field.name}`"
@@ -900,8 +919,42 @@ function applyExpanded() {
               Enter a JSON object or leave this blank.
             </small>
           </template>
+          <PluginChoices
+            v-else-if="plugin && nodeType && field.type === 'keyValue' && field.widget === 'columnMapping' && field.lookup === 'declared'"
+            :key="`${nodeId}:${field.name}`"
+            :flow-id="context?.flowId ?? ''"
+            :kind="nodeType.type"
+            :field="field"
+            :config="config"
+            :visible-fields="visible"
+            :revision="credentialRevision"
+          >
+            <template #columns="lookup">
+              <PluginColumnMapping
+                v-bind="lookup"
+                :input-id="`${nodeId}-${field.name}`"
+                :node-id="nodeId"
+                :run-id="runId"
+                :readonly="readonly"
+                :match="!!field.matchOperation && config.operation === field.matchOperation"
+                :model-value="value(field.name)"
+                @update:model-value="set(field.name, $event)"
+              >
+                <Button
+                  v-if="lookupPicker"
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  @click="lookupPicker.openEdit()"
+                >
+                  Edit credential
+                </Button>
+              </PluginColumnMapping>
+            </template>
+          </PluginChoices>
           <FieldInput
             v-else
+            :template-key-values="plugin && field.expression && field.templateKeyValues"
             :control="control"
             :inherit-timezone="nodeType?.type === 'core.dateTime'"
             :field="field"
@@ -990,7 +1043,19 @@ function applyExpanded() {
             :visible-fields="visible"
             :revision="credentialRevision"
             @pick="updatePlugin({ ...config, [field.name]: $event }, field.name, true)"
-          />
+          >
+            <template #credential-error>
+              <Button
+                v-if="lookupPicker"
+                type="button"
+                size="sm"
+                variant="outline"
+                @click="lookupPicker.openEdit()"
+              >
+                Edit credential
+              </Button>
+            </template>
+          </PluginChoices>
           <p
             v-if="nodeType?.type === 'core.executeFlow' && field.name === 'mode' && config.mode === 'perItem'"
             class="text-xs text-muted-foreground"
@@ -1043,7 +1108,7 @@ function applyExpanded() {
             </Button>
           </div>
           <ExpressionButton
-            v-if="!readonly && field.expression && !hasValueMode(field)"
+            v-if="!readonly && field.expression && field.type !== 'keyValue' && !hasValueMode(field)"
             class="self-end"
             :value="stringValue(field.name)"
             :node-id="nodeId"
@@ -1051,6 +1116,14 @@ function applyExpanded() {
             @apply="set(field.name, $event)"
           />
         </FormFieldRow>
+        <PluginOptions
+          v-if="optionFields.length"
+          :fields="optionFields"
+          :config="config"
+          :node-id="nodeId"
+          :readonly="readonly"
+          @change="updatePlugin"
+        />
         <LogPreview
           v-if="!readonly && nodeType?.type === 'core.log' && nodeType.behaviorVersion === 3"
           :config="config"

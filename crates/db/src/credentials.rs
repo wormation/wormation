@@ -19,6 +19,7 @@ pub struct Metadata {
     pub has_sealed_fields: bool,
     pub sealed_names: Vec<String>,
     pub protected_only: bool,
+    pub authorization_code: bool,
     pub has_oauth_access_token: bool,
     pub has_oauth_refresh_token: bool,
     pub oauth_authorized_at: Option<DateTime<Utc>>,
@@ -36,14 +37,28 @@ pub struct Encrypted {
     pub sealed_fields: Json<SealedFields>,
 }
 
-macro_rules! meta_columns {
+macro_rules! oauth_columns {
     () => {
-        "id, name, type AS kind, public_meta, key_id, created_at, updated_at,
-         external_fields, managed_fields, oauth_app_id, oauth_authorized_at,
-         sealed_fields <> '{}'::jsonb AS has_sealed_fields,
-         ARRAY(SELECT jsonb_object_keys(sealed_fields)) AS sealed_names, protected_only,
+        "CASE WHEN type='oauth2AuthorizationCode' THEN true
+         WHEN type LIKE 'plugin:devlink.%' THEN EXISTS (
+           SELECT FROM enabled_dev_plugins d WHERE d.tenant_id=credentials.tenant_id
+           AND d.credential_recipes->credentials.type->'definition'->'auth'->>'kind'='oauth2_authorization_code'
+         ) ELSE coalesce(plugin_contract->'definition'->'auth'->>'kind'='oauth2_authorization_code',false)
+         END AS authorization_code,
          sealed_fields ? 'accessToken' AS has_oauth_access_token,
          sealed_fields ? 'refreshToken' AS has_oauth_refresh_token"
+    };
+}
+
+macro_rules! meta_columns {
+    () => {
+        concat!(
+            "id, name, type AS kind, public_meta, key_id, created_at, updated_at,
+         external_fields, managed_fields, oauth_app_id, oauth_authorized_at,
+         sealed_fields <> '{}'::jsonb AS has_sealed_fields,
+         ARRAY(SELECT jsonb_object_keys(sealed_fields)) AS sealed_names, protected_only, ",
+            oauth_columns!()
+        )
     };
 }
 
@@ -90,22 +105,22 @@ pub struct Brief {
     pub kind: String,
     pub has_sealed_fields: bool,
     pub has_external_fields: bool,
+    pub authorization_code: bool,
     pub has_oauth_access_token: bool,
     pub has_oauth_refresh_token: bool,
     pub preset_id: Option<String>,
 }
 
 pub async fn list_page(pool: &PgPool, tenant: Uuid, offset: i64, limit: i64) -> Result<Vec<Brief>> {
-    Ok(sqlx::query_as(
+    Ok(sqlx::query_as(concat!(
         "SELECT id, name, type AS kind,
                 sealed_fields <> '{}'::jsonb AS has_sealed_fields,
-                (external_fields <> '{}'::jsonb OR managed_fields <> '{}'::jsonb) AS has_external_fields,
-                sealed_fields ? 'accessToken' AS has_oauth_access_token,
-                sealed_fields ? 'refreshToken' AS has_oauth_refresh_token,
-                NULLIF(public_meta->>'presetId', '') AS preset_id
+                (external_fields <> '{}'::jsonb OR managed_fields <> '{}'::jsonb) AS has_external_fields, ",
+                oauth_columns!(),
+                ", NULLIF(public_meta->>'presetId', '') AS preset_id
          FROM credentials WHERE tenant_id = $1
-         ORDER BY lower(name), id LIMIT $3 OFFSET $2",
-    )
+         ORDER BY lower(name), id LIMIT $3 OFFSET $2"
+    ))
     .bind(tenant)
     .bind(offset)
     .bind(limit)

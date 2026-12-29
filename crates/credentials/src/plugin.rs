@@ -82,6 +82,133 @@ impl Route {
     }
 }
 
+/// One publisher-defined choice for the public `access` field.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Permission {
+    pub value: String,
+    pub scope: String,
+    pub routes: Vec<Route>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lookup {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub scope: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub access: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_url_prefix: Option<String>,
+}
+
+impl Lookup {
+    fn parent(&self) -> Option<(&str, &str)> {
+        let (base, segment) = self.path.rsplit_once('/')?;
+        Some((base, segment.strip_prefix('{')?.strip_suffix('}')?))
+    }
+
+    fn valid(&self, permissions: &[Permission]) -> bool {
+        let base = self.parent().map_or(self.path.as_str(), |(base, _)| base);
+        if self.path.len() > 256
+            || !base.starts_with('/')
+            || !base[1..].split('/').all(valid_segment)
+        {
+            return false;
+        }
+        if !self.scope.is_empty() {
+            return !permissions.is_empty()
+                && self.access.is_empty()
+                && self.parent().is_none()
+                && self.id_url_prefix.is_none()
+                && valid_scope(&self.scope)
+                && permissions.iter().all(|p| {
+                    valid_scope(&p.scope)
+                        && p.scope != self.scope
+                        && p.scope.len() + 1 + self.scope.len() <= MAX_PUBLIC_VALUE
+                        && !p.routes.iter().any(|r| r.allows("GET", &self.path))
+                });
+        }
+        // Existing consent: explicitly list the eligible access choices.
+        self.access.is_empty() == permissions.is_empty()
+            && self.access.len() <= permissions.len()
+            && self
+                .access
+                .iter()
+                .all(|a| permissions.iter().any(|p| &p.value == a))
+            && self.parent().is_none_or(|(_, name)| identifier(name))
+            && self.id_url_prefix.as_ref().is_none_or(|prefix| {
+                self.parent().is_some()
+                    && prefix.len() <= 256
+                    && prefix.ends_with('/')
+                    && url::Url::parse(prefix).is_ok_and(|url| {
+                        url.scheme() == "https"
+                            && url.username().is_empty()
+                            && url.password().is_none()
+                            && url.query().is_none()
+                            && url.fragment().is_none()
+                            && url.as_str() == prefix
+                    })
+            })
+    }
+
+    pub fn allows_access(&self, public: &PublicMeta) -> bool {
+        self.access.is_empty()
+            || public
+                .get("access")
+                .is_some_and(|a| self.access.contains(a))
+    }
+
+    fn resolve(&self, parents: &serde_json::Value) -> Option<String> {
+        let Some((base, name)) = self.parent() else {
+            return Some(self.path.clone());
+        };
+        let raw = parents[name].as_str()?.trim();
+        let id = self
+            .id_url_prefix
+            .as_ref()
+            .and_then(|prefix| raw.strip_prefix(prefix))
+            .map_or(raw, |rest| {
+                rest.split(['/', '?', '#']).next().unwrap_or_default()
+            });
+        (!id.is_empty()
+            && id.len() <= 256
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+        .then(|| format!("{base}/{id}"))
+    }
+}
+
+fn valid_scope(scope: &str) -> bool {
+    !scope.is_empty()
+        && scope.len() <= MAX_PUBLIC_VALUE
+        && scope
+            .bytes()
+            .all(|b| matches!(b,0x21|0x23..=0x5b|0x5d..=0x7e))
+}
+
+fn valid_permission(scope: &str, routes: &[Route], test_path: Option<&str>) -> bool {
+    (valid_scope(scope)
+        || scope.split_once(' ').is_some_and(|(first, second)| {
+            first < second
+                && valid_scope(first)
+                && valid_scope(second)
+                && scope.len() <= MAX_PUBLIC_VALUE
+        }))
+        && (1..=32).contains(&routes.len())
+        && routes.iter().all(|r| {
+            matches!(
+                r.method.as_str(),
+                "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
+            ) && r.path.len() <= 512
+                && r.path.starts_with('/')
+                && r.path[1..].split('/').all(valid_segment)
+        })
+        && test_path.is_none_or(|path| routes.iter().any(|r| r.allows("GET", path)))
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Auth {
@@ -139,14 +266,58 @@ pub enum Auth {
         client_secret: String,
         authorization_url: String,
         token_url: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         scope: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         routes: Vec<Route>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        permissions: Vec<Permission>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lookup: Option<Lookup>,
         #[serde(default, skip_serializing_if = "is_false")]
         offline: bool,
     },
 }
 
 impl Auth {
+    pub fn lookup(&self) -> Option<&Lookup> {
+        match self {
+            Self::OAuth2AuthorizationCode { lookup, .. } => lookup.as_ref(),
+            _ => None,
+        }
+    }
+
+    fn consent_scope(&self, scope: &str) -> String {
+        match self.lookup() {
+            Some(lookup) if !lookup.scope.is_empty() => format!("{scope} {}", lookup.scope),
+            _ => scope.to_owned(),
+        }
+    }
+
+    pub fn selectable_access(&self) -> bool {
+        matches!(self, Self::OAuth2AuthorizationCode { permissions, .. } if !permissions.is_empty())
+    }
+
+    /// Use the same selection for consent, exchange, refresh and HTTP.
+    /// Defaults apply only at creation; never guess a missing stored choice.
+    fn permission(&self, public: &PublicMeta) -> Option<(&String, &[Route])> {
+        let Self::OAuth2AuthorizationCode {
+            scope,
+            routes,
+            permissions,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if permissions.is_empty() {
+            return Some((scope, routes));
+        }
+        let access = public.get("access")?;
+        let choice = permissions.iter().find(|p| &p.value == access)?;
+        Some((&choice.scope, &choice.routes))
+    }
+
     /// The (secret, public) field names the strategy reads.
     fn fields(&self) -> (&str, Option<&str>) {
         match self {
@@ -456,29 +627,63 @@ impl Definition {
         matches!(self.auth, Auth::OAuth2AuthorizationCode { .. })
     }
 
-    /// Only immutable provider data can select consent endpoints and scopes.
+    /// Only known Google endpoints may receive a tenant Google app's secret or token.
+    pub fn oauth_app_provider(&self) -> Option<&'static str> {
+        let Auth::OAuth2AuthorizationCode {
+            client_id,
+            client_secret,
+            authorization_url,
+            token_url,
+            ..
+        } = &self.auth
+        else {
+            return None;
+        };
+        let google = crate::presets::provider_by_id("google")?;
+        (client_id == "client_id"
+            && client_secret == "client_secret"
+            && authorization_url == google.authorization_url
+            && token_url == google.token_url
+            && matches!(
+                self.origin.as_deref(),
+                Some(
+                    "https://www.googleapis.com"
+                        | "https://gmail.googleapis.com"
+                        | "https://sheets.googleapis.com"
+                        | "https://youtube.googleapis.com"
+                )
+            ))
+        .then_some(google.id)
+    }
+
+    /// Only immutable package data can select consent endpoints and scopes.
     pub fn consent(&self, public: &PublicMeta) -> Option<PublicMeta> {
         let Auth::OAuth2AuthorizationCode {
             client_id,
             authorization_url,
-            scope,
             offline,
             ..
         } = &self.auth
         else {
             return None;
         };
+        let (scope, _) = self.auth.permission(public)?;
         let mut endpoint = url::Url::parse(authorization_url).ok()?;
         if *offline {
             endpoint
                 .query_pairs_mut()
                 .extend_pairs([("access_type", "offline"), ("prompt", "consent")]);
         }
-        Some(PublicMeta::from([
+        let mut consent = PublicMeta::from([
             ("authorizationUrl".into(), endpoint.into()),
-            ("clientId".into(), public.get(client_id)?.clone()),
-            ("scope".into(), scope.clone()),
-        ]))
+            ("scope".into(), self.auth.consent_scope(scope)),
+        ]);
+        if let Some(id) = public.get(client_id) {
+            consent.insert("clientId".into(), id.clone());
+        } else {
+            self.oauth_app_provider()?;
+        }
+        Some(consent)
     }
 
     /// The generic OAuth 2 client credentials form of a stored plugin
@@ -496,9 +701,12 @@ impl Definition {
             Auth::OAuth2AuthorizationCode {
                 client_id,
                 client_secret,
-                scope,
                 ..
-            } => (client_id, client_secret, Some(scope)),
+            } => (
+                client_id,
+                client_secret,
+                Some(self.auth.permission(&source.public)?.0),
+            ),
             _ => return None,
         };
         let token_url = match self.auth.token_path() {
@@ -509,6 +717,12 @@ impl Definition {
             }
             None => self.auth.token_url()?.to_owned(),
         };
+        let (client_id, client_secret) =
+            if self.oauth_app_provider().is_some() && source.public.contains_key("clientId") {
+                ("clientId", "clientSecret")
+            } else {
+                (client_id.as_str(), client_secret.as_str())
+            };
         let mut public = PublicMeta::from([
             ("tokenUrl".into(), token_url),
             ("clientId".into(), source.public.get(client_id)?.clone()),
@@ -519,8 +733,19 @@ impl Definition {
         let mut secrets = SecretFields::default();
         secrets.insert("clientSecret".into(), source.secrets.get(client_secret)?);
         if self.requires_consent() {
-            public.insert("requiredScope".into(), scope?.clone());
+            let base = scope?;
+            let requested = self.auth.consent_scope(base);
+            public.insert("scope".into(), requested.clone());
+            public.insert("requiredScope".into(), requested);
             if let Some(value) = source.secrets.get("grantedScope") {
+                // A development account may predate the optional picker.
+                // Never expand its grant on refresh or downgrade new consent.
+                if self.auth.lookup().is_some()
+                    && source.kind.starts_with("plugin:devlink.")
+                    && value == base
+                {
+                    public.insert("refreshScope".into(), base.clone());
+                }
                 secrets.insert("grantedScope".into(), value);
             }
         }
@@ -687,6 +912,8 @@ impl Definition {
             token_url,
             scope,
             routes,
+            permissions,
+            lookup,
             ..
         } = &self.auth
         {
@@ -700,28 +927,41 @@ impl Definition {
                 || endpoint.fragment().is_some()
                 || endpoint.host_str().is_none_or(|h| !hosts.contains(h))
                 || token_url.contains('?')
-                || scope.is_empty()
-                || scope.len() > MAX_PUBLIC_VALUE
-                || !scope
-                    .bytes()
-                    .all(|b| matches!(b,0x21|0x23..=0x5b|0x5d..=0x7e))
-                || !(1..=32).contains(&routes.len())
-                || routes.iter().any(|r| {
-                    !matches!(
-                        r.method.as_str(),
-                        "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
-                    ) || r.path.len() > 512
-                        || !r.path.starts_with('/')
-                        || !r.path[1..].split('/').all(valid_segment)
-                })
-                || self
-                    .test_path
-                    .as_ref()
-                    .is_some_and(|path| !routes.iter().any(|r| r.allows("GET", path)))
+                || (permissions.is_empty()
+                    && (!valid_scope(scope)
+                        || !valid_permission(scope, routes, self.test_path.as_deref())))
             {
-                return Err(
-                    "authorization code requires fixed HTTPS endpoints, one scope and scoped routes",
-                );
+                return Err("authorization code requires fixed HTTPS endpoints and scoped routes");
+            }
+            if let Some(lookup) = lookup
+                && !lookup.valid(permissions)
+            {
+                return Err("invalid OAuth lookup path, scope or access choices");
+            }
+            if !permissions.is_empty() {
+                let mut values = BTreeSet::new();
+                let mut scopes = BTreeSet::new();
+                if !scope.is_empty()
+                    || !routes.is_empty()
+                    || !(2..=32).contains(&permissions.len())
+                    || permissions.iter().any(|p| {
+                        !identifier(&p.value)
+                            || !values.insert(&p.value)
+                            || !scopes.insert(&p.scope)
+                            || !valid_permission(&p.scope, &p.routes, self.test_path.as_deref())
+                    })
+                    || !self.fields.iter().any(|f| {
+                        f.name == "access"
+                            && f.required
+                            && !f.secret
+                            && f.options.len() == permissions.len()
+                            && f.options.iter().map(|o| &o.value).collect::<BTreeSet<_>>() == values
+                    })
+                {
+                    return Err(
+                        "OAuth permissions require a matching access selector and distinct scoped routes",
+                    );
+                }
             }
         }
         if let Auth::OAuth2ClientCredentials {
@@ -841,11 +1081,30 @@ impl Definition {
     /// grant, used for a credential-supplied origin.
     pub fn split(
         &self,
-        mut fields: PublicMeta,
+        fields: PublicMeta,
         creating: bool,
         external: &ExternalFields,
         destinations: Destinations,
     ) -> Result<(PublicMeta, SecretFields), Error> {
+        self.split_with_app(fields, creating, external, destinations, false)
+    }
+
+    pub fn split_with_app(
+        &self,
+        mut fields: PublicMeta,
+        creating: bool,
+        external: &ExternalFields,
+        destinations: Destinations,
+        app: bool,
+    ) -> Result<(PublicMeta, SecretFields), Error> {
+        if app
+            && (self.oauth_app_provider().is_none()
+                || fields.contains_key("client_id")
+                || fields.contains_key("client_secret")
+                || external.contains_key("client_secret"))
+        {
+            return Err(Error::InvalidOAuthApp);
+        }
         let allow_path = self.service_url.as_ref().is_some_and(|u| u.path);
         let origin = if self.credential_origin() {
             match fields.remove(ORIGIN_FIELD) {
@@ -886,6 +1145,9 @@ impl Definition {
         }
         let mut secrets = SecretFields::default();
         for field in &self.fields {
+            if app && matches!(field.name.as_str(), "client_id" | "client_secret") {
+                continue;
+            }
             let value = fields
                 .get(&field.name)
                 .map(|v| v.as_str())
@@ -969,13 +1231,49 @@ impl Definition {
         Ok(path)
     }
 
+    /// Only a separately authorized picker may use this fixed path. Never
+    /// add it to the routes available to guest requests.
+    pub fn lookup_http(
+        &self,
+        source: &Resolved,
+        destinations: Destinations,
+        path: &str,
+        parents: &serde_json::Value,
+    ) -> Result<Resolved, String> {
+        let lookup = self
+            .auth
+            .lookup()
+            .filter(|l| l.path == path && l.allows_access(&source.public))
+            .ok_or("lookup route unavailable")?;
+        let resolved = lookup.resolve(parents).ok_or("invalid lookup ID")?;
+        let (scope, _) = self
+            .auth
+            .permission(&source.public)
+            .ok_or("invalid OAuth access selection")?;
+        if source.secrets.get("grantedScope") != Some(self.auth.consent_scope(scope).as_str()) {
+            return Err("reconnect to authorize lookup access".into());
+        }
+        let mut credential = self.http(source, destinations)?;
+        credential
+            .public
+            .insert("pluginLookupPath".into(), resolved);
+        Ok(credential)
+    }
+
     /// Convert only after the caller has checked the exact granted type.
     /// `destinations` is the version's current grant.
     pub fn http(&self, source: &Resolved, destinations: Destinations) -> Result<Resolved, String> {
         let origin = self.destination(source, destinations)?;
         let mut public = PublicMeta::from([("origin".into(), origin)]);
-        if let Auth::OAuth2AuthorizationCode { scope, routes, .. } = &self.auth {
-            if source.secrets.get("grantedScope") != Some(scope.as_str()) {
+        if self.requires_consent() {
+            let (scope, routes) = self
+                .auth
+                .permission(&source.public)
+                .ok_or("invalid OAuth access selection")?;
+            let granted = source.secrets.get("grantedScope");
+            let legacy_dev =
+                source.kind.starts_with("plugin:devlink.") && granted == Some(scope.as_str());
+            if !legacy_dev && granted != Some(self.auth.consent_scope(scope).as_str()) {
                 return Err("authorize the exact scope requested by this credential".into());
             }
             public.insert(
@@ -1232,11 +1530,238 @@ pub fn permits_request(credential: &Resolved, request: &reqwest::Request) -> boo
                     | "user-agent"
             )
         })
-        && serde_json::from_str::<Vec<Route>>(routes).is_ok_and(|rules| {
-            rules
-                .iter()
-                .any(|r| r.allows(request.method().as_str(), path))
-        })
+        && if let Some(exact) = credential.public.get("pluginLookupPath") {
+            request.method() == reqwest::Method::GET && exact == path
+        } else {
+            serde_json::from_str::<Vec<Route>>(routes).is_ok_and(|rules| {
+                rules
+                    .iter()
+                    .any(|r| r.allows(request.method().as_str(), path))
+            })
+        }
+}
+
+#[test]
+fn shared_google_app_requires_known_endpoints_and_origin() {
+    let data = serde_json::json!({
+        "id":"videos","label":"Videos","origin":"https://youtube.googleapis.com",
+        "fields":[{"name":"client_id","label":"Client ID","secret":false},
+                  {"name":"client_secret","label":"Client secret","secret":true}],
+        "auth":{"kind":"oauth2_authorization_code","client_id":"client_id","client_secret":"client_secret",
+            "authorization_url":"https://accounts.google.com/o/oauth2/v2/auth",
+            "token_url":"https://oauth2.googleapis.com/token",
+            "scope":"read","routes":[{"method":"GET","path":"/videos"}]}
+    });
+    let definition: Definition = serde_json::from_value(data.clone()).unwrap();
+    assert_eq!(definition.oauth_app_provider(), Some("google"));
+    for path in ["/origin", "/auth/authorization_url", "/auth/token_url"] {
+        let mut changed = data.clone();
+        *changed.pointer_mut(path).unwrap() = serde_json::json!("https://other.example");
+        let other: Definition = serde_json::from_value(changed).unwrap();
+        assert_eq!(other.oauth_app_provider(), None);
+    }
+}
+
+#[test]
+fn oauth_access_selects_one_immutable_scope_and_its_routes() {
+    let data = serde_json::json!({
+        "id":"events","label":"Events","origin":"https://shared.example",
+        "fields":[{"name":"client_id","label":"Client ID","secret":false},
+            {"name":"client_secret","label":"Client secret","secret":true},
+            {"name":"access","label":"Access","secret":false,"default":"read",
+             "options":[{"value":"read","label":"Read"},{"value":"edit","label":"Edit"}]}],
+        "auth":{"kind":"oauth2_authorization_code","authorization_url":"https://auth.example/authorize",
+            "token_url":"https://auth.example/token","client_id":"client_id","client_secret":"client_secret",
+            "permissions":[
+                {"value":"read","scope":"events.read","routes":[{"method":"GET","path":"/events"}]},
+                {"value":"edit","scope":"events","routes":[{"method":"GET","path":"/events"},{"method":"POST","path":"/events"}]}
+            ]}
+    });
+    let definition: Definition = serde_json::from_value(data.clone()).unwrap();
+    let hosts = ["shared.example".to_owned(), "auth.example".to_owned()];
+    let requested = hosts.iter().cloned().collect();
+    let destinations = Destinations::hosts(&hosts);
+    definition.validate(&requested, false).unwrap();
+    assert!(matches!(
+        crate::edit::plugin(&definition.auth, "access", false),
+        crate::edit::Policy::Locked(_)
+    ));
+    let (public, secrets) = definition
+        .split(
+            [
+                ("client_id".into(), "fixture".into()),
+                ("client_secret".into(), "test".into()),
+            ]
+            .into(),
+            true,
+            &ExternalFields::new(),
+            destinations,
+        )
+        .unwrap();
+    assert_eq!(public["access"], "read");
+    let mut source = Resolved {
+        kind: "plugin:events".into(),
+        public,
+        secrets,
+    };
+    source.secrets.insert("accessToken".into(), "fixture");
+    let client = reqwest::Client::new();
+    for (access, scope) in [("read", "events.read"), ("edit", "events")] {
+        source.public.insert("access".into(), access.into());
+        assert_eq!(definition.consent(&source.public).unwrap()["scope"], scope);
+        let token = definition.token_request(&source, destinations).unwrap();
+        assert_eq!(token.public["requiredScope"], scope);
+        assert_eq!(token.public["scope"], scope);
+        assert!(definition.http(&source, destinations).is_err());
+        source.secrets.insert("grantedScope".into(), scope);
+        let http = definition.http(&source, destinations).unwrap();
+        let url = "https://shared.example/events/primary";
+        assert!(permits_request(&http, &client.get(url).build().unwrap()));
+        assert_eq!(
+            permits_request(&http, &client.post(url).build().unwrap()),
+            access == "edit"
+        );
+    }
+    let mut picker_data = data.clone();
+    picker_data["auth"]["lookup"] = serde_json::json!({"scope":"list.read","path":"/list"});
+    let picker: Definition = serde_json::from_value(picker_data.clone()).unwrap();
+    picker.validate(&requested, false).unwrap();
+    assert_eq!(
+        picker.consent(&source.public).unwrap()["scope"],
+        "events list.read"
+    );
+    assert!(picker.http(&source, destinations).is_err());
+    source.kind = "plugin:devlink.provider.events:test".into();
+    assert!(picker.http(&source, destinations).is_ok());
+    assert!(
+        picker
+            .lookup_http(&source, destinations, "/list", &serde_json::Value::Null)
+            .is_err()
+    );
+    let token = picker.token_request(&source, destinations).unwrap();
+    assert_eq!(token.public["refreshScope"], "events");
+    assert_eq!(token.public["requiredScope"], "events list.read");
+    source
+        .secrets
+        .insert("grantedScope".into(), "events list.read");
+    let lookup = picker
+        .lookup_http(&source, destinations, "/list", &serde_json::Value::Null)
+        .unwrap();
+    let guest = picker.http(&source, destinations).unwrap();
+    let url = "https://shared.example/list";
+    let get = client.get(url).build().unwrap();
+    assert!(!permits_request(&guest, &get));
+    assert!(permits_request(&lookup, &get));
+    assert!(!permits_request(
+        &lookup,
+        &client.post(url).build().unwrap()
+    ));
+    assert!(!permits_request(
+        &lookup,
+        &client.get(format!("{url}/other")).build().unwrap()
+    ));
+    assert!(
+        picker
+            .lookup_http(&source, destinations, "/other", &serde_json::Value::Null)
+            .is_err()
+    );
+    for (scope, path) in [
+        ("events", "/list"),
+        ("list.read", "/events/extra"),
+        ("a b", "/list"),
+    ] {
+        picker_data["auth"]["lookup"] = serde_json::json!({"scope":scope,"path":path});
+        let invalid: Definition = serde_json::from_value(picker_data.clone()).unwrap();
+        assert!(invalid.validate(&requested, false).is_err());
+    }
+    let path = "/books/{book}";
+    picker_data["auth"]["lookup"] = serde_json::json!({
+        "path":path, "access":["edit"], "id_url_prefix":"https://docs.example/books/"
+    });
+    let bound: Definition = serde_json::from_value(picker_data.clone()).unwrap();
+    bound.validate(&requested, false).unwrap();
+    source.secrets.insert("grantedScope".into(), "events");
+    assert_eq!(bound.consent(&source.public).unwrap()["scope"], "events");
+    let parents = serde_json::json!({"book":"https://docs.example/books/a-B_1/edit?gid=7"});
+    let resolved = bound
+        .lookup_http(&source, destinations, path, &parents)
+        .unwrap();
+    let exact = "https://shared.example/books/a-B_1";
+    let get = client.get(exact).build().unwrap();
+    assert!(permits_request(&resolved, &get));
+    assert!(!permits_request(
+        &bound.http(&source, destinations).unwrap(),
+        &get
+    ));
+    assert!(!permits_request(
+        &resolved,
+        &client.post(exact).build().unwrap()
+    ));
+    assert!(!permits_request(
+        &resolved,
+        &client.get(format!("{exact}/other")).build().unwrap()
+    ));
+    for bad in [
+        "..",
+        "a/b",
+        "a%2fb",
+        "https://other.example/books/id",
+        "{{ $json.id }}",
+    ] {
+        assert!(
+            bound
+                .lookup_http(
+                    &source,
+                    destinations,
+                    path,
+                    &serde_json::json!({"book":bad})
+                )
+                .is_err()
+        );
+    }
+    source.public.insert("access".into(), "read".into());
+    source.secrets.insert("grantedScope".into(), "events.read");
+    assert!(
+        bound
+            .lookup_http(&source, destinations, path, &parents)
+            .is_err()
+    );
+    for invalid in [None, Some("admin")] {
+        source.public.remove("access");
+        if let Some(value) = invalid {
+            source.public.insert("access".into(), value.into());
+        }
+        assert!(definition.consent(&source.public).is_none());
+        assert!(definition.token_request(&source, destinations).is_none());
+        assert!(definition.http(&source, destinations).is_err());
+    }
+    for (pointer, value) in [
+        ("/fields/2/required", serde_json::json!(false)),
+        ("/fields/2/options/0/value", serde_json::json!("edit")),
+        ("/auth/permissions/0/scope", serde_json::json!("events")),
+        (
+            "/auth/permissions/1/scope",
+            serde_json::json!("events events"),
+        ),
+        (
+            "/auth/permissions/1/routes/0/path",
+            serde_json::json!("/../mail"),
+        ),
+    ] {
+        let mut bad = data.clone();
+        if pointer == "/fields/2/required" {
+            bad["fields"][2]["required"] = value;
+        } else {
+            *bad.pointer_mut(pointer).unwrap() = value;
+        }
+        assert!(
+            serde_json::from_value::<Definition>(bad)
+                .unwrap()
+                .validate(&requested, false)
+                .is_err(),
+            "{pointer}"
+        );
+    }
 }
 
 #[test]

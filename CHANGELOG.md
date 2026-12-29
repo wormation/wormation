@@ -8,9 +8,18 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
-- Plugin credentials now show automatic refresh status and a shortcut to
-  reconnect.
-- Provider consumers can now request a smaller set of hosts.
+- Plugin forms can load column names, map values to columns and let you
+  choose which column to match on. They can also offer column filters and
+  group optional settings under **Add option**.
+- Plugins can offer a choice of OAuth access levels when you create a
+  credential. Changing the access level requires a new credential. Upgrade
+  all workers before approving credential types that offer this choice.
+- Plugin field lookups can use OAuth credentials from the plugin or a shared
+  provider. Administrators approve each lookup separately.
+- Plugin OAuth credentials now show automatic refresh status and a shortcut
+  to reconnect.
+- Plugins that use a shared credential provider can request access to just
+  the hosts they need.
 
 ### Changed
 

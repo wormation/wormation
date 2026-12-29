@@ -213,7 +213,11 @@ function quality(plugin: PluginVersion) {
           v-if="plugin.providerPin"
           class="mt-2 break-all text-xs sm:ml-14"
         >
-          <template v-if="plugin.credentialProvider">
+          <template v-if="plugin.providerPin.startsWith('google@')">
+            Legacy Google connection. Keep this version for existing flows. Use the current service plugin for new accounts.
+            <br>
+          </template>
+          <template v-else-if="plugin.credentialProvider">
             {{ plugin.approvedTypes.length }} of {{ plugin.credentialRequests.length }} types approved.
             <RouterLink
               v-if="plugin.approvedTypes.length"

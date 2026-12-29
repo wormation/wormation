@@ -78,11 +78,10 @@ pub(super) async fn scoped_request(mut req: reqwest::Request) -> Result<reqwest:
             SCOPED.lock().unwrap().push(json!("gitlab"));
             data.to_vec()
         }
-        // The Google Sheets plugin with either kind of account.
-        ("GET", "/v4/spreadsheets/book/values/A1") => {
+        ("GET", "/records") => {
             assert_eq!(req.headers()["authorization"], format!("Bearer {TOKEN}"));
-            SCOPED.lock().unwrap().push(json!("sheets"));
-            br#"{"values":[["ok"]]}"#.to_vec()
+            SCOPED.lock().unwrap().push(json!("records"));
+            br#"{"id":42}"#.to_vec()
         }
         ("POST", "/file") => {
             assert!(

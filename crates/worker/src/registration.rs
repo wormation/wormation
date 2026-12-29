@@ -40,10 +40,14 @@ pub async fn report(
     capabilities.push(workers::PLUGIN_CREDENTIALS.into());
     capabilities.push(workers::PLUGIN_REUSE.into());
     capabilities.push(workers::PLUGIN_CHOICES.into());
+    capabilities.push(workers::A1_HEADER_CHOICES.into());
     capabilities.push(workers::SCOPED_CHOICES.into());
     capabilities.push(workers::FOUR_PARENT_CHOICES.into());
     capabilities.push(workers::PUBLIC_CHOICES.into());
     capabilities.push(workers::CONNECTION_TOKEN.into());
+    // Older servers still check this capability during a rolling upgrade.
+    capabilities.push("host:plugin-oauth-permissions-v3".into());
+    capabilities.push(workers::OAUTH_PERMISSIONS.into());
     capabilities.push(workers::PROTECTED_HTTP.into());
     capabilities.push(workers::PROTECTED_FORGEJO.into());
     capabilities.push(workers::FORGEJO_SIGNING.into());

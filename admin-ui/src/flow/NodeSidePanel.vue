@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Activity, Copy, LogIn, LogOut, Maximize2, Minimize2, PinOff, Play, Settings, SkipForward, SlidersHorizontal, StepForward, Trash2, X } from '@lucide/vue'
+import { Activity, Copy, Info, LogIn, LogOut, Maximize2, Minimize2, PinOff, Play, Settings, SkipForward, SlidersHorizontal, StepForward, Trash2, X } from '@lucide/vue'
 import { useStorage } from '@vueuse/core'
 import { computed, inject, nextTick, provide, ref, shallowRef, useId, useTemplateRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
@@ -8,6 +8,7 @@ import NodeIcon from '@/components/NodeIcon.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import SimpleSelect, { type Option } from '@/components/SimpleSelect.vue'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -133,9 +134,13 @@ function focusToggle(event: PointerEvent) {
 }
 const note = computed(() => props.nodeType?.type === 'core.note' ? stickyNote(props.config) : undefined)
 const errorPanel = useTemplateRef<InstanceType<typeof ExecutionError>>('errorPanel')
-const nodeError = computed(() => nodeState.value?.error.trim() ? nodeState.value.error : props.runError ?? '')
+// The worker uses the retry fields for compilation waits, even before the node runs.
+const compilationWait = computed(() => nodeState.value?.status === 'waiting'
+  && /^Waiting for plugin .+ to compile:/.test(nodeState.value.error))
+const retryingFailure = computed(() => !compilationWait.value && !!nodeState.value?.retryAt)
+const nodeError = computed(() => !compilationWait.value && nodeState.value?.error.trim() ? nodeState.value.error : props.runError ?? '')
 const errorTitle = computed(() => {
-  if (nodeState.value?.retryAt) return 'Last attempt failed'
+  if (retryingFailure.value) return 'Last attempt failed'
   if (nodeState.value?.status === 'failed') return 'Node failed'
   return 'Node error'
 })
@@ -262,7 +267,28 @@ const mappingWidth = computed(() => {
   const preferred = Number.isFinite(preferredMappingWidth.value) ? preferredMappingWidth.value : DEFAULT_MAPPING_WIDTH
   return Math.round(Math.min(maxMappingWidth.value, Math.max(MIN_MAPPING_WIDTH, preferred)))
 })
-const maxEditorWidth = computed(() => Math.min(MAX_EDITOR_WIDTH, props.maxWidth - mappingWidth.value))
+const sidebarWidth = computed(() => editorWidth.value + mappingWidth.value)
+const maxEditorWidth = computed(() => sideBySide.value
+  ? Math.min(MAX_EDITOR_WIDTH, sidebarWidth.value - MIN_MAPPING_WIDTH)
+  : editorWidthLimit.value)
+
+// The inner divider redistributes the visible width, even at the canvas limit.
+// Without a side-by-side input pane this handle is the sidebar's outer edge.
+function resizeEditor(width: number) {
+  if (sideBySide.value) {
+    width = Math.min(width, maxEditorWidth.value)
+    preferredMappingWidth.value = sidebarWidth.value - width
+  }
+  preferredEditorWidth.value = width
+}
+
+// In the dialog the two panes share a fixed width. Zero restores the responsive default.
+const preferredExpandedWidth = useStorage('rustmation.node-panel.expanded-input-width', 0)
+function expandedInputWidth(dialogWidth: number) {
+  const preferred = preferredExpandedWidth.value
+  const width = Number.isFinite(preferred) && preferred > 0 ? preferred : Math.min(576, Math.round(dialogWidth * 0.32))
+  return Math.max(MIN_MAPPING_WIDTH, Math.min(dialogWidth - MIN_EDITOR_WIDTH, width))
+}
 
 async function toggleMapping(event: MouseEvent) {
   showMapping.value = !showMapping.value
@@ -309,9 +335,9 @@ const usage = computed(() => {
 <template>
   <NodeDetailsLayout
     :key="panelKey ?? nodeId"
-    v-slot="{ expanded, toggle }"
+    v-slot="{ expanded, dialogWidth, toggle }"
     :title="name || nodeType?.displayName || nodeId"
-    :width="editorWidth + mappingWidth"
+    :width="sidebarWidth"
     :horizontal="!!mappingWidth"
   >
     <PanelResizeHandle
@@ -330,8 +356,8 @@ const usage = computed(() => {
       :id="mappingPaneId"
       :aria-labelledby="`${mappingPaneId}-title`"
       class="min-w-0 shrink-0 overflow-auto overscroll-contain border-l bg-card px-4 py-3"
-      :class="expanded ? 'max-h-[33%] border-b sm:max-h-none sm:w-[clamp(15rem,32%,36rem)] sm:border-b-0' : { 'max-h-[min(33%,15rem)] border-b': !mappingWidth }"
-      :style="{ width: !expanded && mappingWidth ? `${mappingWidth}px` : undefined }"
+      :class="expanded ? 'max-h-[33%] border-b sm:max-h-none sm:w-(--input-width) sm:border-b-0' : { 'max-h-[min(33%,15rem)] border-b': !mappingWidth }"
+      :style="expanded ? { '--input-width': `${expandedInputWidth(dialogWidth)}px` } : { width: mappingWidth ? `${mappingWidth}px` : undefined }"
     >
       <h2
         :id="`${mappingPaneId}-title`"
@@ -457,6 +483,21 @@ const usage = computed(() => {
         @sample="inputPage = $event"
       />
     </section>
+    <div
+      v-if="expanded && paneVisible && dialogWidth >= MIN_MAPPING_WIDTH + MIN_EDITOR_WIDTH"
+      class="relative z-20 hidden sm:block"
+    >
+      <PanelResizeHandle
+        side="right"
+        aria-label="Resize input pane"
+        :aria-controls="mappingPaneId"
+        :width="expandedInputWidth(dialogWidth)"
+        :min-width="MIN_MAPPING_WIDTH"
+        :max-width="dialogWidth - MIN_EDITOR_WIDTH"
+        @resize="preferredExpandedWidth = $event"
+        @reset="preferredExpandedWidth = 0"
+      />
+    </div>
     <PanelResizeHandle
       v-if="!expanded"
       side="left"
@@ -466,8 +507,8 @@ const usage = computed(() => {
       :min-width="minEditorWidth"
       :max-width="maxEditorWidth"
       :style="{ marginLeft: `${mappingWidth}px` }"
-      @resize="preferredEditorWidth = $event"
-      @reset="preferredEditorWidth = DEFAULT_EDITOR_WIDTH"
+      @resize="resizeEditor"
+      @reset="resizeEditor(DEFAULT_EDITOR_WIDTH)"
     />
     <aside
       :id="editorId"
@@ -585,7 +626,7 @@ const usage = computed(() => {
         </template>
       </p>
       <p
-        v-if="nodeState?.retryAt"
+        v-if="nodeState && retryingFailure"
         class="mx-4 text-xs text-muted-foreground"
       >
         Attempt {{ nodeState.attempts }} failed. Retrying at {{ formatTime(nodeState.retryAt) }}.
@@ -623,6 +664,16 @@ const usage = computed(() => {
           </Button>
         </template>
       </ExecutionError>
+      <Alert
+        v-else-if="compilationWait"
+        role="status"
+        class="mx-4 mt-2 w-auto shrink-0 border-info/35 bg-info/5 py-2 text-info"
+      >
+        <Info aria-hidden="true" />
+        <AlertDescription class="text-foreground wrap-anywhere">
+          {{ nodeState?.error }}
+        </AlertDescription>
+      </Alert>
       <ChildRuns
         v-if="resultRunId && (nodeType?.type === 'core.executeFlow' || nodeType?.type === 'ai.agent' || nodeType?.type === 'core.loop')"
         :iteration="nodeType?.type === 'core.loop' && nodeType.behaviorVersion === 2 && (config.mode === 'condition' || config.mode === 'pagination')"

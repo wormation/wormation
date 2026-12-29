@@ -55,7 +55,11 @@ export type Field = {
   description?: string
   placeholder?: string
   purpose?: 'decision'
-  widget?: 'timezone' | 'checkbox' | 'agentTools' | 'agentSkills' | 'agentLimits' | 'agentLimit' | 'agentResult' | 'agentRepair' | 'mcpTool' | 'grpcDefinition' | 'grpcMethod' | 'extractResult' | 'decisionRoute' | 'decisionUncertain' | 'decisionMinimum' | 'decisionField'
+  widget?: 'timezone' | 'checkbox' | 'columnFilters' | 'columnMapping' | 'agentTools' | 'agentSkills' | 'agentLimits' | 'agentLimit' | 'agentResult' | 'agentRepair' | 'mcpTool' | 'grpcDefinition' | 'grpcMethod' | 'extractResult' | 'decisionRoute' | 'decisionUncertain' | 'decisionMinimum' | 'decisionField'
+  matchOperation?: string
+  hideIf?: Record<string, string[]>
+  optionGroup?: string
+  runtimeExpression?: boolean
   httpCredentials?: string[]
   clearable?: boolean
   expression?: boolean
@@ -234,6 +238,9 @@ export function missingValue(field: Field, value: unknown, config: Config) {
 
 export function isVisible(field: Field, config: Config, all: Field[]): boolean {
   if (field.type === 'hidden') return false
+  if (field.hideIf && Object.entries(field.hideIf).every(([key, options]) =>
+    parameterExpression(config, key) === undefined && Array.isArray(options)
+    && options.includes(String(config[key] ?? all.find(f => f.name === key)?.default ?? '')))) return false
   if (!field.showIf) return true
   const visibility = field.showIf
   const conditions: [string, unknown][] = typeof visibility.field === 'string'
@@ -259,10 +266,21 @@ export function isVisible(field: Field, config: Config, all: Field[]): boolean {
   })
 }
 
+export type PluginOption = Field & { optionGroup: string }
+
+/** Optional static controls only. Required inputs and bindings stay in the main form. */
+export function isPluginOption(f: Field): f is PluginOption {
+  return typeof f.optionGroup === 'string' && !!f.optionGroup.trim()
+    && f.runtimeExpression === false && !f.required && !f.runtimeType && !f.expression
+    && !f.dependsOn && !f.confirmationFor && !f.lookup && !f.lookupVariants
+    && (f.type === 'select' || f.type === 'number' || f.type === 'boolean')
+}
+
 /** Defaults for a newly placed node. */
 export function defaultConfig(type: NodeType | undefined): Config {
   const config: Config = {}
   for (const f of fields(type)) {
+    if (isPlugin(type) && isPluginOption(f)) continue
     const value = f.initial ?? f.default
     if (value !== undefined) config[f.name] = value
   }

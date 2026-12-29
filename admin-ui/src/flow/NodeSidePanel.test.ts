@@ -7,6 +7,7 @@ import { NodeTypeSchema } from '@/gen/wormation/v1/flow_pb'
 import { NodeRunStateSchema } from '@/gen/wormation/v1/run_pb'
 import { expressionRunFields } from './dataMapping'
 import { mappingContext } from './fields/mapping'
+import ExecutionError from './ExecutionError.vue'
 import NodeSidePanel from './NodeSidePanel.vue'
 import RunDataPanel from './RunDataPanel.vue'
 
@@ -73,6 +74,38 @@ it('keeps inspection available when editing is revoked', async () => {
   await wrapper.get('[data-toggle-details]').trigger('click')
   await wrapper.get('[data-toggle-details]').trigger('click')
   expect(wrapper.get('[role=dialog]').find('[aria-label="Delete node"]').exists()).toBe(false)
+})
+
+it('shows plugin compilation as a status and preserves a subsequent run failure', async () => {
+  const wrapper = panel()
+  const error = 'Waiting for plugin shop to compile: Compiling the component with Wasmtime and loading node descriptors.'
+  const state = create(NodeRunStateSchema, {
+    nodeId: 'original', status: 'waiting', retryAt: '2026-12-29T10:00:00Z', error,
+  })
+  await wrapper.setProps({
+    nodeType: create(NodeTypeSchema, { type: 'devlink.shop.lookup' }),
+    runId: 'run', outputs: [{ value: 'latest', label: 'Test', runId: 'run', version: 'run', state }],
+  })
+  expect(wrapper.get('[data-slot="alert"][role="status"]').text()).toBe(error)
+  expect(wrapper.text()).not.toContain('failed')
+  expect(wrapper.findComponent(ExecutionError).exists()).toBe(false)
+
+  await wrapper.setProps({ runError: 'Failed to compile plugin shop' })
+  expect(wrapper.getComponent(ExecutionError).text()).toContain('Failed to compile plugin shop')
+  expect(wrapper.text()).not.toContain('Last attempt failed')
+  expect(wrapper.text()).not.toContain(error)
+})
+
+it('still reports a failed attempt while waiting to retry', async () => {
+  const wrapper = panel()
+  const state = create(NodeRunStateSchema, {
+    nodeId: 'original', status: 'waiting', attempts: 1, retryAt: '2026-12-29T10:00:00Z', error: 'Request timed out',
+  })
+  await wrapper.setProps({
+    outputs: [{ value: 'latest', label: 'Test', runId: 'run', version: 'run', state }],
+  })
+  expect(wrapper.text()).toContain('Attempt 1 failed. Retrying at')
+  expect(wrapper.getComponent(ExecutionError).text()).toContain('Request timed out')
 })
 
 it('links a failed Code test to its line until the script changes', async () => {

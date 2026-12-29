@@ -34,8 +34,12 @@ pub enum OAuthStatus {
 }
 
 impl OAuthStatus {
-    pub fn from_tokens(kind: &str, has_access: bool, has_refresh: bool) -> Option<Self> {
-        if kind != wormation_credentials::oauth::AUTHORIZATION_CODE {
+    pub fn from_tokens(
+        authorization_code: bool,
+        has_access: bool,
+        has_refresh: bool,
+    ) -> Option<Self> {
+        if !authorization_code {
             return None;
         }
         Some(match (has_access, has_refresh) {

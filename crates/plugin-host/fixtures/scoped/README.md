@@ -25,6 +25,37 @@ is intercepted after credential application. For the two integration pilots
 build both sibling plugins and set `WORMATION_PILOT_DIR="$PWD/../_plugins"`
 when running `just test-db`.
 
+## OAuth isolation
+
+The OAuth tests use a synthetic provider, two node kinds and a loopback
+transport. They require no service checkouts, real credentials or external
+accounts. From the core root with the same prerequisites:
+
+```sh
+just target-check
+cargo build --locked --manifest-path crates/plugin-host/fixtures/scoped/Cargo.toml \
+  --example oauth --target-dir target/scoped --target wasm32-unknown-unknown --release
+wasm-tools component new target/scoped/wasm32-unknown-unknown/release/examples/oauth.wasm \
+  -o target/scoped/oauth.wasm
+just target-check
+WORMATION_SCOPED_OAUTH_WASM="$PWD/target/scoped/oauth.wasm" \
+  cargo test --locked -p wormation-plugin-host --features plugin-dev-links --lib -- \
+  --include-ignored linked_projects_share_only_bound_provider_accounts retry_unchanged_provider_after_worker_start
+```
+
+For installed plugin checks, use the local debug server and the loopback
+worker built by `mock_worker.py`. Pack the unsigned test component once.
+The test gives two packages identical endpoints and client credentials and
+verifies that only the expired grant refreshes.
+
+```sh
+target/debug/wormation-server plugin pack --manifest crates/plugin-host/fixtures/scoped/oauth.toml \
+  --component target/scoped/oauth.wasm --output target/scoped/oauth.wormation-plugin
+python3 -B crates/plugin-host/fixtures/oauth_grants.py
+```
+
+## Uploads and private TLS
+
 To check the wire format, build the debug server, the component above and
 the test worker from the same **committed** source. From the core root run:
 

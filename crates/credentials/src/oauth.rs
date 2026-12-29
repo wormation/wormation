@@ -23,6 +23,10 @@ pub enum Error {
     NetworkPolicy,
     #[error("the OAuth provider rejected the token request ({0})")]
     Rejected(u16),
+    #[error(
+        "OAuth refresh was rejected ({0}). Check the OAuth app and reconnect the credential before retrying."
+    )]
+    RefreshRejected(u16),
     /// Token requests below a connection's Service URL (plan 456).
     #[error(
         "the service rejected the sign-in ({0}); check the client ID, the secret and the Service URL in the connection"
@@ -132,6 +136,9 @@ pub async fn exchange(
     }
     let mut response = request.send().await.map_err(Error::Transport)?;
     if !response.status().is_success() {
+        if saved_refresh.is_some() && matches!(response.status().as_u16(), 400 | 401) {
+            return Err(Error::RefreshRejected(response.status().as_u16()));
+        }
         return Err(Error::Rejected(response.status().as_u16()));
     }
     let mut clear = Zeroizing::new(Vec::new());
@@ -151,11 +158,21 @@ pub async fn exchange(
     let expiry = Utc::now() + chrono::Duration::seconds(seconds);
     let mut tokens = SecretFields::default();
     if let Some(required) = credential.public.get("requiredScope") {
+        let required = saved_refresh
+            .and_then(|_| credential.public.get("refreshScope"))
+            .unwrap_or(required);
         let actual = response
             .scope
             .as_deref()
             .or_else(|| saved_refresh.and_then(|_| credential.secrets.get("grantedScope")));
-        if actual != Some(required.as_str()) {
+        // Providers may return the two requested scopes in either order.
+        // Store the manifest order and reject duplicates, omissions and extras.
+        if !actual.is_some_and(|actual| {
+            actual == required
+                || required
+                    .split_once(' ')
+                    .is_some_and(|(base, lookup)| actual.split_once(' ') == Some((lookup, base)))
+        }) {
             return Err(Error::Response);
         }
         tokens.insert("grantedScope".into(), required);

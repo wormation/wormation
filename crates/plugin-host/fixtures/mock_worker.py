@@ -3,6 +3,8 @@
 Run from the core root. Only a disposable source tree and a separate Cargo
 target are used. The production worker has no transport override.
 """
+import argparse
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -35,7 +37,7 @@ TRANSPORT = """        let endpoint = std::env::var("FIXTURE_HTTP_PORT").unwrap(
             .build().unwrap().execute(request).await;"""
 
 
-def build():
+def build(working_tree=False):
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     TARGET.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TARGET) as folder:
@@ -44,6 +46,22 @@ def build():
         subprocess.run(["git", "archive", revision, "-o", archive], check=True)
         with tarfile.open(archive) as source:
             source.extractall(work, filter="data")
+        if working_tree:
+            # Include local host changes and new migrations in the disposable worker only.
+            diff = subprocess.check_output(["git", "diff", "--binary", revision, "--", "crates", "proto"])
+            for path in subprocess.check_output(
+                    ["git", "ls-files", "--others", "--exclude-standard", "-z", "--", "crates/db/migrations/*.sql"]
+            ).decode().split("\0"):
+                if path:
+                    patch = subprocess.run(["git", "diff", "--no-index", "--", "/dev/null", path],
+                                           stdout=subprocess.PIPE)
+                    if patch.returncode != 1:
+                        raise RuntimeError(f"Could not include migration {path}")
+                    diff += patch.stdout
+            if diff:
+                subprocess.run(["git", "apply", "--no-index", "-"], cwd=work, input=diff, check=True,
+                               env=dict(os.environ, GIT_CEILING_DIRECTORIES=str(TARGET)))
+                revision += "+local." + hashlib.sha256(diff).hexdigest()[:12]
         http = work / "crates/observability/src/http_client.rs"
         text = http.read_text()
         if text.count(MARKER) != 1:
@@ -87,4 +105,6 @@ def build():
 
 
 if __name__ == "__main__":
-    build()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--working-tree", action="store_true", help="include tracked changes in crates and proto and new SQL migrations")
+    build(parser.parse_args().working_tree)

@@ -7,10 +7,10 @@ import { expressionInputPage } from '../dataMapping'
 import ExpressionModeField from './ExpressionModeField.vue'
 
 type Pair = { name: string; value: string }
-const props = defineProps<{ inputId: string; nodeId: string; runId?: string; label: string; readonly?: boolean; control?: AriaAttributes }>()
+const props = defineProps<{ inputId: string; nodeId: string; runId?: string; label: string; readonly?: boolean; control?: AriaAttributes; columnFilters?: boolean; arrayBinding?: boolean }>()
 const model = defineModel<Pair[]>()
 const rows = computed(() => model.value ?? [])
-const columns = [{ key: 'name', label: 'Name' }, { key: 'value', label: 'Value' }] as const
+const columns = computed(() => [{ key: 'name', label: props.columnFilters ? 'Column' : 'Name' }, { key: 'value', label: 'Value' }] as const)
 const input = inject(expressionInputPage)
 const page = computed(() => {
   const sample = input?.value
@@ -57,7 +57,10 @@ function remove(index: number) {
     @dragover.stop
     @drop.stop
   >
-    <p class="text-xs text-muted-foreground">
+    <p
+      v-if="arrayBinding"
+      class="text-xs text-muted-foreground"
+    >
       Each name and value is evaluated per item. Expression above the list uses the first item for the entire array.
     </p>
     <div
@@ -115,10 +118,10 @@ function remove(index: number) {
       variant="ghost"
       size="sm"
       class="justify-self-start text-primary-text"
-      :aria-label="`Add ${label}`"
+      :aria-label="columnFilters ? 'Add filter' : `Add ${label}`"
       @click="model = [...rows, { name: '', value: '' }]"
     >
-      <Plus /> Add
+      <Plus /> {{ columnFilters ? 'Add filter' : 'Add' }}
     </Button>
   </div>
 </template>

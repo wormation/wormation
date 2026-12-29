@@ -16,6 +16,13 @@ export default {
       'Choose New credential. Under Credential providers, select the type with the provider name and version. Enter the connection details and save. You can do this before installing any consuming plugins.',
       'Grant access separately for each consumer in Plugins → Manage capabilities → Reuse existing credentials. Editing an account changes it for every linked plugin. Removing a plugin leaves the provider account available.',
     ] },
+    { title: 'Connect Google services', paragraphs: [
+      'Install Calendar, Drive or YouTube 0.2.0, or Sheets or Gmail 0.3.0, and approve the plugin’s credential and hosts. Create the credential from the node or under Plugin credentials. Register a Google client once in Admin settings → OAuth apps and select Use OAuth app, or enter your client details. Authorize each service separately.',
+      'Calendar and Sheets default to Read only. Choose Read and write for Calendar changes or to append rows in Sheets. Gmail offers Read only, Send only, or Read and send. Drive requests file access and YouTube reads liked videos.',
+      'Connected shows the stored authorization. Wormation refreshes expiring tokens when used. If Google rejects refresh or no refresh token was issued, an administrator can check the OAuth app and reconnect the same credential.',
+      'The shared Google provider is retired. You can edit and reconnect existing accounts. Keep their versions and links for pinned flows. Revoked links cannot be recreated. To migrate or change permissions, authorize a new service credential and select it in a draft.',
+      'Reconnect an event-only Calendar development account to enable calendar search.',
+    ] },
     {
       title: 'Test an HTTP Request credential',
       steps: [
@@ -68,7 +75,7 @@ export default {
       'After rotating the value upstream, the next request refreshes the verifier automatically, or select Recheck. The previous value stops working within about ten seconds. If no worker can verify the secret, incoming requests return 503 and the credential shows Secret unavailable. Switch to Stored in Wormation to roll back.',
     ] },
     { title: 'Create a credential', steps: [
-      'Select New credential. Under Plugin credentials, choose an approved service. For Google services including YouTube, look under Credential providers. For HTTP, databases and Marketplace API credentials, choose Generic & infrastructure.',
+      'Select New credential. Under Plugin credentials, choose an approved service. Shared connections such as Adobe Commerce appear under Credential providers. For HTTP, databases and Marketplace API credentials, choose Generic & infrastructure.',
       'Enter a recognizable name and the required fields. For OAuth 2, register the displayed callback URL with the provider and select Save & Authorize.',
       'If available, select Test connection to verify the settings on a worker before closing the dialog.',
     ] },

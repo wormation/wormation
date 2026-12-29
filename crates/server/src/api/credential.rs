@@ -98,10 +98,29 @@ impl<'a> Kind<'a> {
                 schema: Schema::Builtin(b),
             });
         }
-        Self::lookup(pool, tenant, id).await
+        Self::resolve(pool, tenant, id).await
     }
 
     async fn lookup(
+        pool: &wormation_db::PgPool,
+        tenant: Uuid,
+        id: &'a str,
+    ) -> Result<Self, Status> {
+        if id.starts_with("plugin:")
+            && wormation_db::plugins_dev::saved_only_types(pool, tenant)
+                .await
+                .map_err(db_err)?
+                .iter()
+                .any(|ty| ty == id)
+        {
+            return Err(Status::failed_precondition(
+                wormation_db::plugins::GOOGLE_PROVIDER_RETIRED,
+            ));
+        }
+        Self::resolve(pool, tenant, id).await
+    }
+
+    async fn resolve(
         pool: &wormation_db::PgPool,
         tenant: Uuid,
         id: &'a str,
@@ -168,7 +187,7 @@ impl<'a> Kind<'a> {
             Schema::Plugin(g) => {
                 g.recipe
                     .definition
-                    .split(fields, creating, sources, g.destinations())
+                    .split_with_app(fields, creating, sources, g.destinations(), app)
             }
         }
     }
@@ -242,6 +261,132 @@ fn builtin_type(kind: &descriptor::CredentialType) -> pb::CredentialType {
             .collect(),
         ..Default::default()
     }
+}
+
+fn plugin_types(
+    mut versions: Vec<wormation_db::plugins::Version>,
+    saved_only: bool,
+) -> Vec<pb::CredentialType> {
+    let mut types = Vec::new();
+    versions.retain(|version| version.legacy_google() == saved_only);
+    // Linked consumers share the types of their provider. List each type
+    // once, from the provider if it is linked too.
+    versions.sort_by_key(|v| v.version == "dev" && !v.kinds.is_empty());
+    let mut provider_types = std::collections::HashMap::new();
+    for version in &versions {
+        if version.kinds.is_empty()
+            && version.version != "dev"
+            && let Some(pin) = &version.provider_pin
+        {
+            for (id, recipe) in &version.credential_recipes {
+                if recipe.definition.auth.selectable_access() {
+                    provider_types.insert((pin.clone(), recipe.definition.id.clone()), id.clone());
+                }
+            }
+        }
+    }
+    let mut linked = std::collections::HashSet::new();
+    for version in versions {
+        let retired = version.requires_retired_operation();
+        for (id, recipe) in version.credential_recipes {
+            if version.version == "dev" && !linked.insert(id.clone()) {
+                continue;
+            }
+            let d = recipe.definition;
+            let credential_provider = version.kinds.is_empty();
+            let unavailable = retired
+                || (!version.enabled && !credential_provider)
+                || !version.approved_types.contains(&id)
+                || !d.granted(wormation_credentials::plugin::Destinations {
+                    hosts: &version.approved_hosts,
+                    from_credentials: version.hosts_from_credentials,
+                });
+            types.push(pb::CredentialType {
+                oauth_app_provider: d.oauth_app_provider().unwrap_or_default().into(),
+                provider_type: version
+                    .provider_pin
+                    .as_ref()
+                    .filter(|_| !credential_provider && version.version != "dev")
+                    .and_then(|pin| provider_types.get(&(pin.clone(), d.id.clone())))
+                    .cloned()
+                    .unwrap_or_default(),
+                authorization_code: d.requires_consent() && !unavailable,
+                credential_provider,
+                r#type: id,
+                display_name: format!(
+                    "{} · {}{} {}{}",
+                    d.label,
+                    if credential_provider {
+                        "Provider: "
+                    } else {
+                        ""
+                    },
+                    version.package,
+                    version.version,
+                    if unavailable {
+                        " (unavailable)"
+                    } else if saved_only {
+                        " (legacy)"
+                    } else {
+                        ""
+                    }
+                ),
+                fields: d
+                    .credential_origin()
+                    .then(|| {
+                        let url = d.service_url.clone().unwrap_or_default();
+                        pb::CredentialField {
+                            name: wormation_credentials::plugin::ORIGIN_FIELD.into(),
+                            edit_policy: edit::Policy::Destination.wire().0.into(),
+                            label: url.label.unwrap_or_else(|| "Service URL".into()),
+                            secret: false,
+                            required: true,
+                            description: url.description.unwrap_or_default(),
+                            placeholder: url.placeholder.unwrap_or_default(),
+                            ..Default::default()
+                        }
+                    })
+                    .into_iter()
+                    .chain(d.fields.iter().map(|f| {
+                        let (policy, reason) = edit::plugin(&d.auth, &f.name, f.secret).wire();
+                        pb::CredentialField {
+                            name: f.name.clone(),
+                            label: f.label.clone(),
+                            edit_policy: policy.into(),
+                            lock_reason: reason.into(),
+                            secret: f.secret,
+                            required: f.required,
+                            options: f
+                                .options
+                                .iter()
+                                .map(|o| pb::CredentialFieldOption {
+                                    value: o.value.clone(),
+                                    label: o.label.clone(),
+                                })
+                                .collect(),
+                            default_value: f.default.clone().unwrap_or_default(),
+                            description: f.description.clone().unwrap_or_default(),
+                            placeholder: f.placeholder.clone().unwrap_or_default(),
+                        }
+                    }))
+                    .collect(),
+                testable: !unavailable && d.test_path.is_some(),
+                supports_external_fields: true,
+                supports_managed_fields: true,
+                plugin_package: version.package.clone(),
+                plugin_version: version.version.clone(),
+                plugin_hosts: if d.credential_origin() {
+                    version.approved_hosts.clone()
+                } else {
+                    Vec::new()
+                },
+                plugin_any_host: d.credential_origin() && version.hosts_from_credentials,
+                plugin_origin: d.origin.unwrap_or_default(),
+                unavailable,
+            });
+        }
+    }
+    types
 }
 
 fn legacy_edit_type(row: &credentials::Metadata) -> Option<pb::CredentialType> {
@@ -742,101 +887,10 @@ impl CredentialService for CredentialApi {
     ) -> Result<Response<pb::ListCredentialTypesResponse>, Status> {
         let tenant = auth::principal(&req)?.tenant_id;
         let mut types: Vec<_> = descriptor::TYPES.iter().map(builtin_type).collect();
-        let mut versions = wormation_db::plugins_dev::runtime_versions(&self.state.pool, tenant)
+        let versions = wormation_db::plugins_dev::runtime_versions(&self.state.pool, tenant)
             .await
             .map_err(db_err)?;
-        // Linked consumers share the types of their provider. List each type
-        // once, from the provider if it is linked too.
-        versions.sort_by_key(|v| v.version == "dev" && !v.kinds.is_empty());
-        let mut linked = std::collections::HashSet::new();
-        for version in versions {
-            let retired = version.requires_retired_operation();
-            for (id, recipe) in version.credential_recipes {
-                if version.version == "dev" && !linked.insert(id.clone()) {
-                    continue;
-                }
-                let d = recipe.definition;
-                let credential_provider = version.kinds.is_empty();
-                let unavailable = retired
-                    || (!version.enabled && !credential_provider)
-                    || !version.approved_types.contains(&id)
-                    || !d.granted(wormation_credentials::plugin::Destinations {
-                        hosts: &version.approved_hosts,
-                        from_credentials: version.hosts_from_credentials,
-                    });
-                types.push(pb::CredentialType {
-                    authorization_code: d.requires_consent() && !unavailable,
-                    credential_provider,
-                    r#type: id,
-                    display_name: format!(
-                        "{} · {}{} {}{}",
-                        d.label,
-                        if credential_provider {
-                            "Provider: "
-                        } else {
-                            ""
-                        },
-                        version.package,
-                        version.version,
-                        if unavailable { " (unavailable)" } else { "" }
-                    ),
-                    fields: d
-                        .credential_origin()
-                        .then(|| {
-                            let url = d.service_url.clone().unwrap_or_default();
-                            pb::CredentialField {
-                                name: wormation_credentials::plugin::ORIGIN_FIELD.into(),
-                                edit_policy: edit::Policy::Destination.wire().0.into(),
-                                label: url.label.unwrap_or_else(|| "Service URL".into()),
-                                secret: false,
-                                required: true,
-                                description: url.description.unwrap_or_default(),
-                                placeholder: url.placeholder.unwrap_or_default(),
-                                ..Default::default()
-                            }
-                        })
-                        .into_iter()
-                        .chain(d.fields.iter().map(|f| {
-                            pb::CredentialField {
-                                name: f.name.clone(),
-                                label: f.label.clone(),
-                                edit_policy: edit::plugin(&d.auth, &f.name, f.secret)
-                                    .wire()
-                                    .0
-                                    .into(),
-                                lock_reason: String::new(),
-                                secret: f.secret,
-                                required: f.required,
-                                options: f
-                                    .options
-                                    .iter()
-                                    .map(|o| pb::CredentialFieldOption {
-                                        value: o.value.clone(),
-                                        label: o.label.clone(),
-                                    })
-                                    .collect(),
-                                default_value: f.default.clone().unwrap_or_default(),
-                                description: f.description.clone().unwrap_or_default(),
-                                placeholder: f.placeholder.clone().unwrap_or_default(),
-                            }
-                        }))
-                        .collect(),
-                    testable: !unavailable && d.test_path.is_some(),
-                    supports_external_fields: true,
-                    supports_managed_fields: true,
-                    plugin_package: version.package.clone(),
-                    plugin_version: version.version.clone(),
-                    plugin_hosts: if d.credential_origin() {
-                        version.approved_hosts.clone()
-                    } else {
-                        Vec::new()
-                    },
-                    plugin_any_host: d.credential_origin() && version.hosts_from_credentials,
-                    plugin_origin: d.origin.unwrap_or_default(),
-                    unavailable,
-                });
-            }
-        }
+        types.extend(plugin_types(versions, false));
         let oauth_redirect_uri = self
             .state
             .oauth_redirect
@@ -873,6 +927,24 @@ impl CredentialService for CredentialApi {
         let rows = credentials::list(&self.state.pool, tenant)
             .await
             .map_err(db_err)?;
+        let saved_only_plugin_types =
+            wormation_db::plugins_dev::saved_only_types(&self.state.pool, tenant)
+                .await
+                .map_err(db_err)?;
+        let legacy = if rows
+            .iter()
+            .any(|r| saved_only_plugin_types.contains(&r.kind))
+        {
+            let versions = wormation_db::plugins_dev::runtime_versions(&self.state.pool, tenant)
+                .await
+                .map_err(db_err)?;
+            plugin_types(versions, true)
+                .into_iter()
+                .filter(|t| saved_only_plugin_types.contains(&t.r#type))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let plugin_ids: Vec<_> = rows
             .iter()
             .filter(|r| r.kind.starts_with("plugin:"))
@@ -895,6 +967,7 @@ impl CredentialService for CredentialApi {
             .map_err(db_err)?;
         let key_id = self.state.credential_key.as_deref().map(SealKey::id);
         Ok(Response::new(pb::ListCredentialsResponse {
+            saved_only_plugin_types,
             credentials: rows
                 .into_iter()
                 .map(|row| {
@@ -902,11 +975,15 @@ impl CredentialService for CredentialApi {
                         .as_ref()
                         .map(|counts| counts.get(&row.id).copied().unwrap_or_default() as u64);
                     let verification = webhook_verification(&row, verifiers.get(&row.id));
-                    pb::Credential {
+                    let mut credential = pb::Credential {
                         linked_plugin_types: active.remove(&row.id).unwrap_or_default(),
                         flow_count,
                         ..to_pb(row, key_id.as_deref(), verification)
+                    };
+                    if let Some(schema) = legacy.iter().find(|t| t.r#type == credential.r#type) {
+                        credential.edit_type = Some(schema.clone());
                     }
+                    credential
                 })
                 .collect(),
         }))
@@ -976,9 +1053,6 @@ impl CredentialService for CredentialApi {
             .filter(|id| !id.is_empty())
         {
             Some(app_id) => {
-                if kind.id != oauth::AUTHORIZATION_CODE {
-                    return Err(invalid_field(Error::InvalidOAuthApp));
-                }
                 let app_uuid = parse_id(app_id)?;
                 let app = oauth_apps::get(
                     &self.state.pool,
@@ -990,6 +1064,12 @@ impl CredentialService for CredentialApi {
                 .await
                 .map_err(db_err)?
                 .ok_or_else(|| Status::not_found("OAuth app not found"))?;
+                if kind.id != oauth::AUTHORIZATION_CODE
+                    && !matches!(&kind.schema, Schema::Plugin(grant)
+                        if grant.recipe.definition.oauth_app_provider() == Some(app.provider_id.as_str()))
+                {
+                    return Err(invalid_field(Error::InvalidOAuthApp));
+                }
                 if app.has_sealed_fields && app.key_id != key_id {
                     return Err(Status::failed_precondition(
                         "This OAuth app was saved under a different encryption key. Update its secret in Admin settings → OAuth apps.",
@@ -2375,6 +2455,18 @@ async fn saved_credential(
     let verification = webhook_verification(&row, snapshot.as_ref());
     let mut credential = to_pb(row, Some(key_id), verification);
     if credential.r#type.starts_with("plugin:") {
+        if wormation_db::plugins_dev::saved_only_types(pool, address.tenant)
+            .await
+            .map_err(db_err)?
+            .contains(&credential.r#type)
+        {
+            let versions = wormation_db::plugins_dev::runtime_versions(pool, address.tenant)
+                .await
+                .map_err(db_err)?;
+            credential.edit_type = plugin_types(versions, true)
+                .into_iter()
+                .find(|ty| ty.r#type == credential.r#type);
+        }
         credential.linked_plugin_types =
             wormation_db::plugin_links::active(pool, address.tenant, &[address.credential])
                 .await
@@ -2450,7 +2542,7 @@ fn to_pb(
         !row.external_fields.0.is_empty() || !row.managed_fields.0.is_empty(),
     );
     let oauth_status = OAuthStatus::from_tokens(
-        &row.kind,
+        row.authorization_code,
         row.has_oauth_access_token,
         row.has_oauth_refresh_token,
     );

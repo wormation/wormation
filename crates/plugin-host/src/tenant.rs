@@ -53,6 +53,9 @@ pub struct Manifest {
     /// is signed with the consumer and rehashed during installation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires_provider: Option<String>,
+    /// Optional restriction on a provider's fixed hosts, signed by the consumer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consumer_hosts: Option<BTreeSet<String>>,
     #[serde(default)]
     pub hosts: BTreeSet<String>,
     #[serde(default)]
@@ -111,6 +114,10 @@ pub struct Prepared {
 }
 
 impl Manifest {
+    pub(crate) fn requested_hosts(&self) -> &BTreeSet<String> {
+        self.consumer_hosts.as_ref().unwrap_or(&self.hosts)
+    }
+
     pub(crate) fn contract_digest(&self) -> Fingerprint {
         let bytes = serde_json::to_vec(&(
             "wormation-provider-v1",
@@ -121,6 +128,16 @@ impl Manifest {
         ))
         .expect("serializable credential contract");
         Sha256::digest(bytes).into()
+    }
+
+    /// Apply only at admission. Installed versions still validate and execute.
+    pub(crate) fn check_new_install(&self) -> Result<()> {
+        ensure!(
+            !(self.credential_provider && self.id == "google")
+                && !plugins::legacy_google_pin(self.requires_provider.as_deref()),
+            plugins::GOOGLE_PROVIDER_RETIRED
+        );
+        Ok(())
     }
 
     pub fn provider_pin(&self) -> Option<String> {
@@ -166,18 +183,20 @@ impl Manifest {
         Ok(())
     }
 
+    /// Only bound provider types belong in a consumer's permissions or preview.
+    /// The full contract remains part of the verified pin and recipe hash.
+    pub(crate) fn requested_types(&self) -> impl Iterator<Item = &Definition> {
+        self.credential_types.iter().filter(|definition| {
+            self.requires_provider.is_none()
+                || self
+                    .credential_bindings
+                    .iter()
+                    .any(|b| b.local_id == definition.id)
+        })
+    }
+
     pub fn recipes(&self, digest: &Fingerprint) -> plugins::Recipes {
-        self.credential_types
-            .iter()
-            // Keep the entire provider contract in the pin and recipe hash.
-            // Only bound types may be offered, approved or linked by consumers.
-            .filter(|definition| {
-                self.requires_provider.is_none()
-                    || self
-                        .credential_bindings
-                        .iter()
-                        .any(|b| b.local_id == definition.id)
-            })
+        self.requested_types()
             .map(|definition| {
                 let bytes = serde_json::to_vec(&(
                     &self.id,
@@ -239,6 +258,34 @@ impl Manifest {
                 .into_iter()
                 .flat_map(|r| r.values())
             {
+                if self.requires_provider.is_some()
+                    || self.credential_bindings.iter().any(|b| {
+                        b.kinds.iter().any(|k| k == &*d.kind)
+                            && self
+                                .credential_types
+                                .iter()
+                                .any(|t| t.id == b.local_id && t.requires_consent())
+                    })
+                {
+                    let mut bindings = self
+                        .credential_bindings
+                        .iter()
+                        .filter(|b| b.kinds.iter().any(|k| k == &*d.kind));
+                    let lookup = bindings
+                        .next()
+                        .filter(|b| b.required)
+                        .and_then(|b| self.credential_types.iter().find(|t| t.id == b.local_id))
+                        .and_then(|t| t.auth.lookup())
+                        .context("provider lookup needs a required OAuth lookup binding")?;
+                    ensure!(
+                        bindings.next().is_none()
+                            && route.get("publicHost").is_none()
+                            && route.get("connection").is_none()
+                            && route["path"] == lookup.path,
+                        "provider lookup must match the single bound OAuth lookup path"
+                    );
+                    continue;
+                }
                 if let Some(host) = route["publicHost"].as_str() {
                     ensure!(
                         self.hosts.contains(host)
@@ -374,6 +421,23 @@ impl Manifest {
                 "invalid provider identity or credential contract digest"
             );
         }
+        if let Some(subset) = &self.consumer_hosts {
+            let hosts = subset.iter().cloned().collect::<Vec<_>>();
+            ensure!(
+                self.requires_provider.is_some()
+                    && !self.tenant_hosts
+                    && !self.hosts_from_credentials
+                    && !subset.is_empty()
+                    && subset.is_subset(&self.hosts)
+                    && self
+                        .credential_types
+                        .iter()
+                        .filter(|d| { self.credential_bindings.iter().any(|b| b.local_id == d.id) })
+                        .all(|d| d
+                            .granted(wormation_credentials::plugin::Destinations::hosts(&hosts))),
+                "consumer_hosts must be a fixed provider subset covering all bound credentials"
+            );
+        }
         ensure!(
             self.hosts.len() <= MAX_HOSTS,
             "plugin may request up to 32 HTTP hosts"
@@ -418,8 +482,10 @@ impl Manifest {
             if d.requires_consent() {
                 ensure!(
                     self.credential_provider
-                        || (self.requires_provider.is_some() && self.protocol.is_some()),
-                    "authorization code requires a standalone provider and protocol 0.3.0 consumers"
+                        || (self.protocol.is_some()
+                            && !self.tenant_hosts
+                            && !self.hosts_from_credentials),
+                    "authorization code requires a provider or a fixed-host protocol 0.3.0 plugin"
                 );
             }
             d.validate(
@@ -451,16 +517,22 @@ impl Manifest {
             if policy.requires.iter().any(|op| op.starts_with("choices:")) {
                 use wormation_credentials::plugin::Auth;
                 let eligible = self.credential_types.iter().any(|d| {
-                    matches!(
-                        d.auth,
-                        Auth::Bearer { .. }
-                            | Auth::Header { .. }
-                            | Auth::Basic { .. }
-                            | Auth::OAuth2ClientCredentials { .. }
-                    ) && self
-                        .credential_bindings
-                        .iter()
-                        .any(|b| b.local_id == d.id && b.kinds.contains(kind))
+                    let supported = if self.requires_provider.is_some() || d.requires_consent() {
+                        d.auth.lookup().is_some()
+                    } else {
+                        matches!(
+                            d.auth,
+                            Auth::Bearer { .. }
+                                | Auth::Header { .. }
+                                | Auth::Basic { .. }
+                                | Auth::OAuth2ClientCredentials { .. }
+                        )
+                    };
+                    supported
+                        && self
+                            .credential_bindings
+                            .iter()
+                            .any(|b| b.local_id == d.id && b.kinds.contains(kind))
                 });
                 // validate_exports verifies the source of each route against the component.
                 let public = !self.http_credential
@@ -472,9 +544,10 @@ impl Manifest {
                         .iter()
                         .any(|b| b.kinds.contains(kind));
                 ensure!(
-                    self.requires_provider.is_none()
-                        && policy.forge().is_none()
+                    policy.forge().is_none()
+                        && (self.requires_provider.is_none() || eligible)
                         && (public
+                            || policy.requires.contains("binary-upload") && eligible
                             || policy.requires.contains("http")
                                 && (self.http_credential || eligible)),
                     "declared lookups require a bound HTTP connection or fixed public host"
@@ -531,8 +604,8 @@ impl Manifest {
                     );
                 }
                 ensure!(
-                    self.requires_provider.is_some() && origins.len() == 1,
-                    "HTTP alternatives require one fixed provider origin"
+                    origins.len() == 1,
+                    "HTTP alternatives require one fixed OAuth origin"
                 );
             }
             ensure!(
@@ -667,6 +740,51 @@ impl Manifest {
         signed.extend_from_slice(&digest);
         Ok(signed)
     }
+}
+
+#[test]
+fn consumer_host_subset_keeps_the_full_pin() {
+    let provider: Manifest = toml::from_str(
+        r#"
+        id = "shared"
+        version = "1.0.0"
+        credential_provider = true
+        kinds = []
+        hosts = ["api.example", "other.example"]
+        [[credential_types]]
+        id = "account"
+        label = "Account"
+        origin = "https://api.example"
+        fields = [{ name = "token", label = "Token", secret = true }]
+        auth = { kind = "bearer", token = "token" }
+    "#,
+    )
+    .unwrap();
+    let mut consumer: Manifest = toml::from_str(
+        r#"
+        id = "reader"
+        version = "1.0.0"
+        kinds = ["reader.list"]
+        requires_provider = "shared@1.0.0"
+        consumer_hosts = ["api.example"]
+        [[credential_bindings]]
+        type = "account"
+        kinds = ["reader.list"]
+    "#,
+    )
+    .unwrap();
+    let pin = provider.provider_pin();
+    consumer.resolve_provider(provider).unwrap();
+    consumer.validate().unwrap();
+    assert_eq!(consumer.provider_pin(), pin);
+    assert_eq!(consumer.requested_hosts().len(), 1);
+    for host in ["other.example", "foreign.example"] {
+        consumer.consumer_hosts = Some([host.to_owned()].into());
+        assert!(consumer.validate().is_err());
+    }
+    consumer.consumer_hosts = None;
+    consumer.validate().unwrap();
+    assert_eq!(consumer.requested_hosts().len(), 2);
 }
 
 #[test]

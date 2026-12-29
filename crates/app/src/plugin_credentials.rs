@@ -126,6 +126,17 @@ pub async fn apply(
             "start a worker and upgrade all live workers before approving a credential type that signs in at its Service URL",
         ));
     }
+    if version.approved_types.iter().any(|id| {
+        version.credential_recipes.get(id).is_some_and(|r| {
+            r.definition.auth.selectable_access()
+                || version.provider_pin.is_none() && r.definition.requires_consent()
+        })
+    }) && !workers::supports(&mut *tx, workers::OAUTH_PERMISSIONS).await?
+    {
+        return Err(Error::Conflict(
+            "start a worker and upgrade all live workers before approving plugin OAuth access",
+        ));
+    }
     if !review.changes.is_empty() && review.installation != version.installation.to_string() {
         return Err(Error::Conflict("installation changed; reload capabilities"));
     }

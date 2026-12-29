@@ -118,7 +118,7 @@ fn requests() -> Vec<Value> {
 }
 
 /// The session settings of current replicas, protocol 0.3.0 and links enabled.
-async fn database(pool: &PgPool) -> PgPool {
+pub(super) async fn database(pool: &PgPool) -> PgPool {
     let pool = wormation_db::pool_options(5)
         .connect_with((*pool.connect_options()).clone())
         .await
@@ -399,40 +399,68 @@ async fn link(catalog: &tenant::Catalog, pool: &PgPool, project: &std::path::Pat
     preview
 }
 
-/// The unchanged Google projects: a data-only provider and its consumers
-/// share accounts, and each consumer keeps its own reviewed access.
+pub(super) async fn register_worker(pool: &PgPool) {
+    use wormation_db::workers;
+    let worker = Uuid::new_v4();
+    workers::heartbeat(pool, worker, "plugin-dev", "test", None, "test", None)
+        .await
+        .unwrap();
+    workers::report_capabilities(
+        pool,
+        worker,
+        &[
+            workers::OAUTH_PERMISSIONS.into(),
+            workers::CONNECTION_TOKEN.into(),
+        ],
+    )
+    .await
+    .unwrap();
+}
+
+/// A consumer shares only bound accounts. A standalone package with the same
+/// local type and origin has independent grants.
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
-#[ignore = "needs Postgres and WORMATION_PILOT_DIR"]
-async fn linked_google_projects_share_provider_accounts(pool: PgPool) {
-    let Some(plugins) = std::env::var_os("WORMATION_PILOT_DIR")
-        .map(std::path::PathBuf::from)
-        .filter(|dir| dir.join("plugin-google-sheets/plugin.wasm").is_file())
-    else {
+#[ignore = "needs Postgres and WORMATION_SCOPED_OAUTH_WASM"]
+async fn linked_projects_share_only_bound_provider_accounts(pool: PgPool) {
+    let Some(component) = std::env::var_os("WORMATION_SCOPED_OAUTH_WASM") else {
         return;
     };
     let _serial = SCOPED_TEST.lock().await;
     let pool = database(&pool).await;
     let catalog = tenant::Catalog::default();
-    let project = std::env::temp_dir().join(format!("wormation-sheets-{}", Uuid::new_v4()));
+    let project = std::env::temp_dir().join(format!("wormation-consumer-{}", Uuid::new_v4()));
     std::fs::create_dir(&project).unwrap();
-    for file in ["manifest.toml", "plugin.wasm"] {
-        let from = plugins.join("plugin-google-sheets").join(file);
-        std::fs::copy(from, project.join(file)).unwrap();
-    }
-
+    std::fs::copy(&component, project.join("plugin.wasm")).unwrap();
+    let pinned = project.join("provider");
+    std::fs::create_dir(&pinned).unwrap();
+    let contract = include_str!("../fixtures/scoped/provider.toml");
+    let standalone = include_str!("../fixtures/scoped/oauth.toml");
+    let mut consumer: tenant::Manifest = toml::from_str(standalone).unwrap();
+    consumer.id = "consumer".into();
+    consumer.hosts.clear();
+    consumer.credential_types.clear();
+    consumer.requires_provider = toml::from_str::<tenant::Manifest>(contract)
+        .unwrap()
+        .provider_pin();
+    std::fs::write(
+        project.join("manifest.toml"),
+        toml::to_string(&consumer).unwrap(),
+    )
+    .unwrap();
     // Without provider.toml the project needs a linked provider.
     let missing = dev::preview(&catalog, &pool, TENANT, source(&project, &[]))
         .await
         .unwrap_err()
         .to_string();
     assert!(
-        missing.contains("google@0.1.0") && missing.contains("provider.toml"),
+        missing.contains("fixture@1.0.0") && missing.contains("provider.toml"),
         "{missing}"
     );
 
-    let provider = link(&catalog, &pool, &plugins.join("credential-provider-google")).await;
+    std::fs::write(pinned.join("manifest.toml"), contract).unwrap();
+    let provider = link(&catalog, &pool, &pinned).await;
     assert!(provider.kinds.is_empty());
-    assert_eq!(provider.credentials.len(), 8);
+    assert_eq!(provider.credentials.len(), 2);
     // A provider has no nodes or component, so it never waits for a compiler.
     assert!(
         plugins_dev::revisions(&pool, TENANT)
@@ -441,40 +469,45 @@ async fn linked_google_projects_share_provider_accounts(pool: PgPool) {
             .is_empty()
     );
 
-    let sheets = link(&catalog, &pool, &project).await;
-    let mut types = sheets
-        .credentials
-        .iter()
-        .map(|c| &*c.id)
-        .collect::<Vec<_>>();
-    types.sort_unstable();
-    assert_eq!(types, ["sheets", "sheets_read"]);
-    // The other consumers bring their own provider.toml.
-    for name in ["google-drive", "google-calendar", "gmail", "youtube"] {
-        link(&catalog, &pool, &plugins.join(format!("plugin-{name}"))).await;
-    }
+    let linked = link(&catalog, &pool, &project).await;
+    assert_eq!(linked.credentials.len(), 1);
+    assert_eq!(linked.credentials[0].id, "records");
+    register_worker(&pool).await;
+    let independent = project.join("standalone");
+    std::fs::create_dir(&independent).unwrap();
+    std::fs::copy(component, independent.join("plugin.wasm")).unwrap();
+    std::fs::write(independent.join("manifest.toml"), standalone).unwrap();
+    let preview = link(&catalog, &pool, &independent).await;
+    assert_eq!(preview.credentials.len(), 1);
+    assert_eq!(preview.hosts.len(), 2);
 
     let versions = plugins_dev::runtime_versions(&pool, TENANT).await.unwrap();
     let version = |package: &str| versions.iter().find(|v| v.package == package).unwrap();
+    let standalone = version("standalone");
+    let types = &standalone.dev_policy.as_ref().unwrap()["credentialTypes"];
+    assert_eq!(types.as_array().unwrap().len(), 1);
+    assert_eq!(types[0]["id"], "records");
+    assert_eq!(standalone.credential_recipes.len(), 1);
     let recipe = |package: &str, id: &str| {
         version(package)
             .credential_recipes
             .keys()
-            .find(|key| key.starts_with(&format!("plugin:devlink.google.{id}:")))
+            .find(|key| key.starts_with(&format!("plugin:devlink.fixture.{id}:")))
             .cloned()
     };
-    let read = recipe("google-sheets", "sheets_read").unwrap();
-    assert_eq!(recipe("google", "sheets_read").as_ref(), Some(&read));
-    assert!(recipe("google-drive", "sheets_read").is_none());
-    let scope = "https://www.googleapis.com/auth/spreadsheets.readonly";
+    let read = recipe("consumer", "records").unwrap();
+    assert_eq!(recipe("fixture", "records").as_ref(), Some(&read));
+    assert!(recipe("consumer", "unrelated").is_none());
+    assert!(recipe("standalone", "records").is_none());
+    let scope = "records.read";
     let granted = [("scope".into(), scope.into())].into();
     let oauth = account(&pool, &read, granted, "accessToken").await;
-    let origin = [("origin".into(), "https://sheets.googleapis.com".into())].into();
+    let origin = [("origin".into(), "https://scoped.example".into())].into();
     let http = account(&pool, "httpBearer", origin, "token").await;
     let elsewhere = [("origin".into(), "https://elsewhere.example".into())].into();
     let other = account(&pool, "httpBearer", elsewhere, "token").await;
 
-    let kind = "devlink.google-sheets.sheets.values";
+    let kind = "devlink.consumer.test.records";
     let flow = save(&pool, &[kind]).await;
     let run = enqueue(&pool, flow).await;
     let level: i32 = sqlx::query_scalar(
@@ -486,50 +519,49 @@ async fn linked_google_projects_share_provider_accounts(pool: PgPool) {
     .unwrap();
     assert_eq!(level, 4);
     let (_, registry) = start(&catalog, &pool, run).await;
-    let config = |id: Uuid| json!({"credential":id,"spreadsheet":"book","range":"A1"});
+    let config = |id: Uuid| json!({"credential":id});
     requests();
     for account in [&oauth, &http] {
         let item = invoke(&registry, run, kind, config(account.id), json!({}), account)
             .await
             .unwrap();
-        assert_eq!(item["values"][0][0], "ok");
+        assert_eq!(item["id"], 42);
     }
-    assert_eq!(requests(), ["sheets", "sheets"]);
+    assert_eq!(requests(), ["records", "records"]);
     // An HTTP credential must match the origin, and only the reviewed kind of
     // the reviewed link may use one.
     invoke(&registry, run, kind, config(other.id), json!({}), &other)
         .await
         .unwrap_err();
     assert!(requests().is_empty());
-    let drive = version("google-drive");
+    let private = "devlink.standalone.test.private";
+    assert!(standalone.kinds.iter().any(|k| k == private));
     let denied = plugins_dev::for_request(
         &pool,
         TENANT,
-        drive.installation,
-        drive.dev_revision.unwrap(),
+        standalone.installation,
+        standalone.dev_revision.unwrap(),
         Some(http.id),
         None,
-        Some(&drive.kinds[0]),
+        Some(private),
     );
     assert!(denied.await.unwrap().is_none());
 
     // The reviewed consumer contains the contract and works without the
     // linked provider. A different contract never replaces it.
-    assert!(plugins_dev::unlink(&pool, TENANT, "google").await.unwrap());
+    assert!(plugins_dev::unlink(&pool, TENANT, "fixture").await.unwrap());
     invoke(&registry, run, kind, config(oauth.id), json!({}), &oauth)
         .await
         .unwrap();
-    let contract =
-        std::fs::read_to_string(plugins.join("credential-provider-google/manifest.toml")).unwrap();
-    let changed = contract.replacen("\"accounts.google.com\", ", "", 1);
+    let changed = contract.replace("records.read", "records.other");
     assert_ne!(contract, changed);
     std::fs::write(project.join("provider.toml"), changed).unwrap();
-    let error = dev::reload(&catalog, &pool, TENANT, "google-sheets")
+    let error = dev::reload(&catalog, &pool, TENANT, "consumer")
         .await
         .unwrap_err()
         .to_string();
     assert!(
-        error.contains("but provider.toml is `google@0.1.0#"),
+        error.contains("but provider.toml is `fixture@1.0.0#"),
         "{error}"
     );
     invoke(&registry, run, kind, config(oauth.id), json!({}), &oauth)
@@ -537,14 +569,14 @@ async fn linked_google_projects_share_provider_accounts(pool: PgPool) {
         .unwrap();
     // The matching contract is the same build, so the run continues.
     std::fs::write(project.join("provider.toml"), contract).unwrap();
-    dev::reload(&catalog, &pool, TENANT, "google-sheets")
+    dev::reload(&catalog, &pool, TENANT, "consumer")
         .await
         .unwrap();
     invoke(&registry, run, kind, config(oauth.id), json!({}), &oauth)
         .await
         .unwrap();
 
-    assert_eq!(requests(), ["sheets"; 3]);
+    assert_eq!(requests(), ["records"; 3]);
 
     // Without any link that approves the type, the account is unavailable.
     assert!(
@@ -552,7 +584,7 @@ async fn linked_google_projects_share_provider_accounts(pool: PgPool) {
             .await
             .unwrap()
     );
-    plugins_dev::unlink(&pool, TENANT, "google-sheets")
+    plugins_dev::unlink(&pool, TENANT, "consumer")
         .await
         .unwrap();
     assert!(
@@ -563,7 +595,7 @@ async fn linked_google_projects_share_provider_accounts(pool: PgPool) {
     std::fs::remove_dir_all(project).unwrap();
 }
 
-/// Every built plugin and provider checkout passes the checks for linking.
+/// Check preview for local projects, including denial of retired contracts.
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres and WORMATION_PILOT_DIR"]
 async fn all_plugin_checkouts_can_be_linked(pool: PgPool) {
@@ -571,6 +603,7 @@ async fn all_plugin_checkouts_can_be_linked(pool: PgPool) {
         return;
     };
     let pool = database(&pool).await;
+    register_worker(&pool).await;
     let catalog = tenant::Catalog::default();
     let mut checked = 0;
     let mut failed = Vec::new();
@@ -586,7 +619,17 @@ async fn all_plugin_checkouts_can_be_linked(pool: PgPool) {
             continue;
         }
         checked += 1;
-        if let Err(error) = dev::preview(&catalog, &pool, TENANT, source(&project, &[])).await {
+        let result = dev::preview(&catalog, &pool, TENANT, source(&project, &[])).await;
+        if let Ok(parsed) = toml::from_str::<tenant::Manifest>(&manifest)
+            && let Err(reason) = parsed.check_new_install()
+        {
+            let reason = reason.to_string();
+            assert!(result.unwrap_err().to_string().contains(&reason));
+            let error = dev::link(&catalog, &pool, TENANT, source(&project, &[]))
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains(&reason));
+        } else if let Err(error) = result {
             failed.push(format!("{}: {error:#}", project.display()));
         }
     }

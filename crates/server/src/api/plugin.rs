@@ -87,6 +87,7 @@ impl PluginApi {
             repositories: page
                 .repos
                 .into_iter()
+                .filter(|(_, name, _)| instance.is_some() || !retired_repository(name))
                 .map(|(id, name, description)| pb::PluginRepository {
                     id,
                     name,
@@ -124,10 +125,23 @@ fn requests(recipes: plugins::Recipes) -> Vec<pb::PluginCredentialRequest> {
                     Auth::Bearer { .. } => "Bearer".into(),
                     Auth::Basic { .. } => "Basic".into(),
                     Auth::Header { name, .. } => format!("Header: {name}"),
-                    Auth::OAuth2AuthorizationCode{authorization_url,token_url,scope,routes,..}=>format!(
-                        "OAuth 2 consent via {authorization_url}, exchange via {token_url} (scope {scope}); {}",
-                        routes.iter().map(|r|format!("{} {}",r.method,r.path)).collect::<Vec<_>>().join(", ")
-                    ),
+                    Auth::OAuth2AuthorizationCode{authorization_url,token_url,scope,routes,permissions,lookup,..}=>{
+                        let describe = |scope: &str, routes: &[wormation_credentials::plugin::Route]| {
+                            format!("(scope {scope}); {}", routes.iter().map(|r|format!("{} {}",r.method,r.path)).collect::<Vec<_>>().join(", "))
+                        };
+                        let access = if permissions.is_empty() {
+                            describe(&scope, &routes)
+                        } else {
+                            permissions.iter().map(|p| format!("{}: {}",p.value,describe(&p.scope,&p.routes))).collect::<Vec<_>>().join(" or ")
+                        };
+                        let picker = lookup.map(|l| {
+                            let permission = if !l.scope.is_empty() { format!("scope {}",l.scope) }
+                                else if l.access.is_empty() { "existing scope".into() }
+                                else { format!("access: {}", l.access.join(", ")) };
+                            format!("; lookup only: GET {} ({permission})", l.path)
+                        }).unwrap_or_default();
+                        format!("OAuth 2 consent via {authorization_url}, exchange via {token_url} {access}{picker}")
+                    },
                     Auth::OAuth2ClientCredentials {
                         token_url,
                         token_path,
@@ -296,6 +310,10 @@ fn caller<T>(req: &Request<T>) -> Result<(Uuid, Uuid), Status> {
 fn missing() -> Status {
     Status::not_found("Source or preview missing, changed or expired. Refresh versions.")
 }
+fn retired_repository(name: &str) -> bool {
+    name.eq_ignore_ascii_case("wormation/credential-provider-google")
+}
+
 fn curated(p: marketplace::curated::Plugin) -> pb::CuratedPlugin {
     use marketplace::curated::{Kind, Status as Check};
     pb::CuratedPlugin {
@@ -569,6 +587,11 @@ async fn instance(
 fn preview(value: &Value) -> Result<pb::PluginVersion, Status> {
     let r: Release = serde_json::from_value(value["release"].clone()).map_err(|_| missing())?;
     let package = &value["package"];
+    if plugins::legacy_google_pin(package["provider_pin"].as_str()) {
+        return Err(Status::failed_precondition(
+            plugins::GOOGLE_PROVIDER_RETIRED,
+        ));
+    }
     let icon = package_icon(
         package["icon"].as_str().unwrap_or_default(),
         &package["icons"],
@@ -1375,6 +1398,11 @@ impl PluginService for PluginApi {
         let mut release_revision = None;
         let (src, task) = match input.target.ok_or_else(missing)? {
             Target::OpenGithubRepository(repo) => {
+                if retired_repository(&repo) {
+                    return Err(Status::failed_precondition(
+                        plugins::GOOGLE_PROVIDER_RETIRED,
+                    ));
+                }
                 if page != 0 || !marketplace::repo_name(&repo) {
                     return Err(Status::invalid_argument("Enter owner/repository"));
                 }
@@ -1515,6 +1543,11 @@ impl PluginService for PluginApi {
                 (None, task)
             }
             Target::Github(repo) => {
+                if retired_repository(&repo.name) {
+                    return Err(Status::failed_precondition(
+                        plugins::GOOGLE_PROVIDER_RETIRED,
+                    ));
+                }
                 if !marketplace::public_enabled()
                     || !marketplace::repo_name(&repo.name)
                     || repo.id == 0

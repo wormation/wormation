@@ -29,6 +29,8 @@ const emit = defineEmits<{
 const model = defineModel<string>()
 const auth = useAuthStore()
 const credentials = ref<Credential[]>([])
+const savedOnly = ref<string[]>([])
+const creationTypes = computed(() => props.types.filter(type => !savedOnly.value.includes(type)))
 const error = ref('')
 const open = ref(false)
 const editing = ref<Credential>()
@@ -53,6 +55,8 @@ const options = computed(() => {
 const selected = computed(() => credentials.value.find((item) => item.id === model.value))
 watch(selected, credential => emit('resolved', credential))
 const missing = computed(() => !loading.value && !error.value && !!model.value && !options.value.some((item) => item.value === model.value))
+const canEdit = computed(() => auth.administrator && !!selected.value && !missing.value && !props.disabled)
+const editableOAuthId = computed(() => canEdit.value && selected.value?.oauthAuthorizedAt ? selected.value.id : undefined)
 const selection = computed(() => {
   if (loading.value) return 'loading'
   if (missing.value) return undefined
@@ -60,6 +64,9 @@ const selection = computed(() => {
 })
 const accessHint = computed(() => {
   if (loading.value || error.value || props.disabled) return undefined
+  if (props.types.length && !creationTypes.value.length) {
+    return 'This version uses existing accounts only. To connect a new account, upgrade to the service plugin with its own credential.'
+  }
   if (props.needsApproval || !props.types.length) {
     return 'Ask an administrator to approve the destination and credential type under Plugins → Manage capabilities.'
   }
@@ -91,12 +98,21 @@ const oauthNotice = computed(() => {
       destructive: false,
     }
   }
+  if (selected.value.type.startsWith('plugin:') && selected.value.oauthStatus === CredentialOAuthStatus.AUTHORIZED) {
+    return {
+      text: 'Connected · Automatic token refresh',
+      action: 'Reconnect',
+      destructive: false,
+    }
+  }
   return undefined
 })
 
 onMounted(async () => {
   try {
-    credentials.value = (await credentialClient.listCredentials({})).credentials
+    const result = await credentialClient.listCredentials({})
+    credentials.value = result.credentials
+    savedOnly.value = result.savedOnlyPluginTypes ?? []
   } catch (err) {
     error.value = errorMessage(err)
   } finally {
@@ -110,10 +126,11 @@ function openCreate() {
 }
 
 function openEdit() {
-  if (!selected.value) return
+  if (!canEdit.value) return
   editing.value = selected.value
   open.value = true
 }
+defineExpose({ editableOAuthId, openEdit })
 
 function onSaved(credential: Credential) {
   const index = credentials.value.findIndex((item) => item.id === credential.id)
@@ -151,7 +168,7 @@ function pick(value?: string) {
       </template>
     </SimpleSelect>
     <Button
-      v-if="auth.administrator && selected && !missing && !disabled"
+      v-if="canEdit && selected"
       type="button"
       variant="outline"
       size="icon-sm"
@@ -162,7 +179,7 @@ function pick(value?: string) {
       <Pencil />
     </Button>
     <Button
-      v-if="auth.administrator && !disabled && !needsApproval && types.length"
+      v-if="auth.administrator && !disabled && !needsApproval && creationTypes.length"
       type="button"
       variant="outline"
       size="icon-sm"
@@ -209,7 +226,7 @@ function pick(value?: string) {
   <CredentialEditor
     v-model:open="open"
     :credential="editing"
-    :allowed-types="types"
+    :allowed-types="editing ? types : creationTypes"
     :initial-base-url="fixedBaseUrl || baseUrl"
     :lock-base-url="!!fixedBaseUrl"
     @close-auto-focus="restoreFocus"

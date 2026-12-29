@@ -31,7 +31,9 @@ pub(super) fn requirements(schema: &Value, requires: &mut BTreeSet<String>) -> R
     crate::lookup_schema::validate(schema).map_err(anyhow::Error::msg)?;
     if let Some(declared) = schema["lookups"].as_object() {
         ensure!(
-            requires.contains("http") || declared.values().any(|d| d.get("publicHost").is_some()),
+            requires.contains("http")
+                || requires.contains("binary-upload")
+                || declared.values().any(|d| d.get("publicHost").is_some()),
             "connection lookups require HTTP"
         );
         requires.extend(declared.keys().map(|name| format!("choices:{name}")));
@@ -419,7 +421,14 @@ pub async fn execute(
         let source = resolver
             .resolve(credential)
             .await
-            .map_err(|_| "Connection unavailable. Check or reconnect the account.")?;
+            .map_err(|error| match error {
+                wormation_credentials::ResolveError::OAuth(
+                    wormation_credentials::oauth::Error::RefreshRejected(_),
+                ) => {
+                    "OAuth refresh was rejected. Check the OAuth app and reconnect the credential."
+                }
+                _ => "Connection unavailable. Check or reconnect the account.",
+            })?;
         let converted =
             declared::connection(pool, job.tenant_id, &task, &source, &mut hosts).await?;
         let auth = converted.as_ref().unwrap_or(&source);

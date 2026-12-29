@@ -5,11 +5,22 @@ pub type Operations = std::collections::BTreeMap<String, std::collections::BTree
 
 const MAX_PACKAGES: i64 = 16;
 
+pub const GOOGLE_PROVIDER_RETIRED: &str = "The shared Google provider is retired. Install the service plugin with its own Google credential.";
+
+pub fn legacy_google_pin(pin: Option<&str>) -> bool {
+    pin.is_some_and(|p| p.starts_with("google@"))
+}
+
 pub fn retired_operation(operation: &str) -> bool {
     matches!(operation, "approval" | "signed-response")
 }
 
 impl Version {
+    pub fn legacy_google(&self) -> bool {
+        (self.kinds.is_empty() && self.package == "google")
+            || legacy_google_pin(self.provider_pin.as_deref())
+    }
+
     /// Skip incompatible installations before compilation so they cannot
     /// prevent other packages in the same tenant from loading.
     pub fn requires_retired_operation(&self) -> bool {

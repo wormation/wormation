@@ -1,5 +1,5 @@
 """Disposable tenant API and local provider for integration plugin parity tests."""
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import hashlib
@@ -72,11 +72,19 @@ def service(respond, tls=None):
 
 @contextmanager
 def tenant(respond, *, tls=None, log=None, trace=False,
-           worker_binary=None, server_options=None):
+           worker_binary=None, server_options=None, upgrade=False):
     """Run the isolated worker built by mock_worker.py.
 
     Only plugins without HTTP access may pass another worker_binary.
+    For upgrade tests, seed the tenant on WORMATION_PREVIOUS_SERVER and
+    call call.upgrade() before exercising the current server.
     """
+    initial = SERVER
+    if upgrade:
+        if not os.environ.get("WORMATION_PREVIOUS_SERVER"):
+            raise RuntimeError("Set WORMATION_PREVIOUS_SERVER to the server binary from before provider retirement")
+        initial = Path(os.environ["WORMATION_PREVIOUS_SERVER"]).resolve(strict=True)
+        assert not initial.samefile(SERVER)
     if worker_binary is None:
         revision = (WORKER.parents[1] / "revision").read_text().strip()
         print("Mock transport worker built from", revision)
@@ -137,17 +145,24 @@ def tenant(respond, *, tls=None, log=None, trace=False,
         # Released plugin fixtures wrap process() to capture
         # diagnostics themselves and accept only its three positional arguments.
         options = {} if log is None else {"log": log}
-        with cutover.process(SERVER, server_env, tmp, **options) as server:
+        with cutover.process(initial, server_env, tmp, **options) as server:
             wait(server)
         assert sql("SELECT EXISTS (SELECT FROM plugin_protocol_epoch)") == "t"
-        with cutover.process(SERVER, server_env, tmp, **options) as server, cutover.process(worker_binary, worker_env, tmp, **options) as worker:
-            wait(server)
+        with ExitStack() as servers, cutover.process(worker_binary, worker_env, tmp, **options) as worker:
+            wait(servers.enter_context(cutover.process(initial, server_env, tmp, **options)))
+            if upgrade:
+                def switch():
+                    servers.close()
+                    wait(servers.enter_context(cutover.process(SERVER, server_env, tmp, **options)))
+                    del call.upgrade
+                call.upgrade = switch
             cutover.ready(lambda: sql("SELECT EXISTS (SELECT FROM worker_registrations WHERE NOT stopped)") == "t", worker)
             token = call("AuthService/Login", email=cutover.EMAIL, password=cutover.PASSWORD)["token"]
             call.url = url
             call.database = env["DATABASE_URL"]
             call.sql = sql
             yield call
+            assert not hasattr(call, "upgrade"), "upgrade fixture never switched to the current server"
 
 
 def install(call, bundle, repository=None):
@@ -307,7 +322,8 @@ def migration(call, accounts, config, activation, *, expected_note=None):
                     draftVersion=version, credentialId=credential, **options)
 
     publish(original, saved.get("publishedVersion", "0"))
-    alternative = native in ("integration.sheets", "integration.gmail")
+    alternative = any(op["operation"] == "http-alternative" and op["kind"] == target
+                      for op in activation.get("operations", []))
     assert editor(original, old if old != new and not alternative else "unexpected")["blockers"]
     preview = editor(original)
     remote = mcp(original)

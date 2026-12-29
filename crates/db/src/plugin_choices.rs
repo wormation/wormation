@@ -135,15 +135,16 @@ pub async fn begin(
         return Ok(Admission::Denied);
     }
     // Keep the insert invisible to workers until the fleet check passes.
-    if let Some(route) = sqlx::query_scalar::<_, Option<Value>>(
-        "SELECT declaration FROM authorized_plugin_choices WHERE tenant_id=$1 AND id=$2
-         AND starts_with(choice_operation,'choices:')",
+    if let Some((Some(route), provider_lookup)) = sqlx::query_as::<_, (Option<Value>, bool)>(
+        "SELECT a.declaration, coalesce(v.credential_recipes->a.recipe->'definition'->'auth' ? 'lookup',false)
+         FROM authorized_plugin_choices a JOIN plugin_access v
+           ON (v.tenant_id,v.installation)=(a.tenant_id,a.choice_installation)
+         WHERE a.tenant_id=$1 AND a.id=$2 AND starts_with(a.choice_operation,'choices:')",
     )
     .bind(caller.tenant)
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?
-    .flatten()
     {
         // Use the host validator on the authorized declaration. Counting request
         // values would miss optional parents omitted by the caller.
@@ -159,7 +160,14 @@ pub async fn begin(
             || route["query"]
                 .as_object()
                 .is_some_and(|q| q.keys().any(|k| k.contains('[')));
+        let header = route["query"]
+            .as_object()
+            .is_some_and(|q| q.values().any(|spec| spec.get("a1Header").is_some()));
         if !crate::workers::supports(&mut *tx, crate::workers::PLUGIN_CHOICES).await?
+            || (header
+                && !crate::workers::supports(&mut *tx, crate::workers::A1_HEADER_CHOICES).await?)
+            || (provider_lookup
+                && !crate::workers::supports(&mut *tx, crate::workers::OAUTH_PERMISSIONS).await?)
             || (route.get("publicHost").is_some()
                 && !crate::workers::supports(&mut *tx, crate::workers::PUBLIC_CHOICES).await?)
             || (count > 3

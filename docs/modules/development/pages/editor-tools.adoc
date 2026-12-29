@@ -152,7 +152,10 @@ To move a pair into a loop, select both ends and choose *Wrap in loop*.
 
 Double-click a node and choose *Expand node details* beside *Close*.
 You can edit parameters and settings, test the node and inspect its output
-in the same window. On narrow screens, Input appears above the form.
+in the same window. Drag the divider between *Input* and *Parameters* or
+focus it and use the Left and Right arrow keys. Double-click the divider
+to reset the split. The sidebar keeps its own widths.
+On narrow screens, Input appears above the form.
 Use *Hide input* to give the form more space.
 
 Choose *Restore sidebar* or press Escape to return to the same tab.
@@ -168,9 +171,10 @@ newest data available for the node and names its source. Click *Load input* if t
 color-coded type labels. Click *JSON* or *Table* to inspect the same data in another
 view. The pane and form scroll independently.
 
-When the panes are side by side, drag the panel's outer left edge to make more room
-for Input while keeping the Parameters pane the same width. With the handle focused,
-use Left or Right Arrow to resize. Double-click it to restore the default Input width.
+When the panes are side by side, drag the divider to give one pane more space
+and the other less. In the sidebar, drag the outer left edge to resize Input
+while keeping Parameters the same width. Focus either handle and use Left or
+Right Arrow to resize, or double-click it to reset.
 
 Drag a field into an expression-enabled parameter to insert a `$json` expression, including
 bracket notation for field names with spaces. You can also focus a parameter and then

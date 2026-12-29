@@ -293,13 +293,13 @@ policy requirement return `{status, headers, binary: {id, size}}` from
 `download` instead of `{id, size}`. The host rejects partial replies and
 redacts reflected credentials in the headers. The bytes stay in run storage.
 
-An HTTP node with required authorization-code bindings from one pinned
-provider at a single fixed origin can also declare `httpAlternative: true`
+An HTTP node with required authorization-code bindings at a single fixed
+origin can also declare `httpAlternative: true`
 and `http-alternative` in its execution requirements. Leave `http_credential`
 off. Approving this operation for the installed kind permits selection of
 an existing HTTP credential at that origin. The host checks its type and
 origin before resolution and verifies the grant again before sending.
-Leave the operation unchecked to require a linked provider account.
+Leave the operation unchecked to require an approved OAuth account.
 The host always checks provider links and OAuth routes for provider accounts;
 the HTTP alternative cannot authorize a missing or revoked link.
 
@@ -357,11 +357,13 @@ For an expression-enabled `code` field, `jsonTemplate: true` asks the host
 to parse a saved JSON string before evaluating nested expressions. A direct
 expression keeps its result type. A null value uses the restricted field default.
 
-=== Authorization code with a standalone provider
+=== Authorization code with a plugin or shared provider
 
-Use one credential type per service and scope. Consumers must use protocol
-0.3.0 and pin the provider. The provider requests the consent, token and API
-hosts. Review all three before approving a type. For example:
+Use protocol 0.3.0 and declare the type, binding and fixed hosts in the plugin
+manifest. For shared accounts, pin a provider instead. Review the consent,
+token and API hosts before approving a type. A Google app can supply
+`client_id` and `client_secret` when the host verifies the Google endpoints
+and API origin. The credential retains its own grant. For example:
 
 [source,toml]
 ----
@@ -395,6 +397,58 @@ configuration.
 On hosts newer than v0.31.0, bind only the provider types the consumer
 needs. The complete contract, including unused types, stays in the provider
 pin. Only bound types appear for consumer approval and account linking.
+
+*Selectable access.* To let an administrator choose the permission when
+creating an account, add this required public field to `fields`:
+
+[source,toml]
+----
+{ name = "access", label = "Access", secret = false, default = "read", options = [{ value = "read", label = "Read only" }, { value = "edit", label = "Read and write" }] }
+----
+
+Replace `scope` and `routes` in `[credential_types.auth]` with:
+
+[source,toml]
+----
+permissions = [
+  { value = "read", scope = "files.read", routes = [{ method = "GET", path = "/files/v1" }] },
+  { value = "edit", scope = "files.edit", routes = [{ method = "GET", path = "/files/v1" }, { method = "POST", path = "/files/v1" }] }
+]
+----
+
+Declare 2 to 32 distinct options with unique scope sets. Each option has
+one scope or two distinct scopes in lexical order separated by one space.
+An option with a separate picker scope must have one base scope.
+Every option must permit the connection test, if configured. Approval covers
+all options. The saved choice fixes the scope and permitted routes; changing
+access requires a new credential and consent. Upgrade all workers before
+approving the type. Keep separate types if administrators need to approve
+the permission levels independently.
+
+If a picker needs extra consent, add a separate scope and a fixed GET path under
+`[credential_types.auth]`, for example
+`lookup = { scope = "folders.read", path = "/folders" }`.
+Both access options request the additional scope. The token response must
+match the selected pair in either order. The worker checks the same grant
+on refresh. The picker path must fall outside the guest's GET routes.
+
+If existing consent covers the picker, omit `scope` from `lookup`. For a
+fixed scope use `lookup = { path = "/folders" }`. For selectable access,
+list eligible choices, for example
+`lookup = { path = "/labels", access = ["read", "both"] }`.
+The path can end in one parent ID, such as `/books/\{book}`. Optionally add
+`id_url_prefix = "https://example.org/books/"` to accept a link. The worker
+extracts one ID (ASCII letters, digits, hyphens and underscores) and makes
+the GET on the credential's API origin. The lookup adds no guest routes.
+
+Bind exactly one required type to the kind and declare a matching `lookups`
+path and `choices:<field>` operation. The installed plugin needs a separate
+lookup approval. Provider-owned accounts also need a live link.
+
+A consumer of a fixed-host provider can set `consumer_hosts` at the top
+level to request a subset of the pinned hosts. Include all API, consent and
+token hosts required by its bindings. The full provider contract stays in
+the bundle for verification. Omitting the list requests every provider host.
 
 *Several connection types per node.* Bind a kind to more than one type, with one
 `[[credential_bindings]]` entry per type and the same `required` flag, to offer
@@ -542,6 +596,10 @@ credential read scopes. MCP cannot expand the target's capabilities.
 
 [#shared-provider]
 === Share credentials between independent packages
+
+The `google` provider is retired. New packages and development links cannot
+declare it or depend on it. For Google services, declare a credential in the
+plugin and let the tenant choose a reusable Google OAuth app.
 
 Use Wormation v0.23.0 or later for the packer, servers, workers and Admin UI.
 See xref:setup:credentials.adoc#embedded-and-shared[Embedded or shared?] to compare
