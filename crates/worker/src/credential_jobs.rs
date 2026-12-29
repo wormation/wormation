@@ -432,8 +432,12 @@ async fn run_connection_test(
             .await
             .map_err(HttpOptions::plugin_error)?
             .status();
-        if status == reqwest::StatusCode::UNAUTHORIZED && definition.auth.signs_requests() {
-            return Err("The service rejected the signed request (HTTP 401). Check the four OAuth values, the signature method, whether the integration is active, and the clocks of the worker and the service. A proxy that changes the scheme, host or path also invalidates the signature.".into());
+        // Magento answers 400 for a signature method it does not support.
+        if matches!(status.as_u16(), 400 | 401) && definition.auth.signs_requests() {
+            return Err(format!(
+                "The service rejected the signed request (HTTP {}). Check the four OAuth values, the signature method, whether the integration is active, and the clocks of the worker and the service. A proxy that changes the scheme, host or path also invalidates the signature.",
+                status.as_u16()
+            ));
         }
         if !status.is_success() {
             return Err(format!(

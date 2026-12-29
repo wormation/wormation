@@ -36,7 +36,7 @@ export default {
       steps: [
         'If the plugin offers an OAuth 1.0a credential, enter the consumer key, consumer secret, access token and access token secret from the service. In Magento, activate the integration under System → Integrations to see all four values.',
         'Keep the recommended signature method HMAC-SHA256. Choose HMAC-SHA1 only if an older service requires it.',
-        'If the test reports HTTP 401, check the four values, the signature method and whether the integration is active. Also check the clocks of the worker and the service, and whether a proxy changes the scheme, host or path.',
+        'If the test reports HTTP 400 or 401, check the four values, the signature method and whether the integration is active. Also check the clocks of the worker and the service, and whether a proxy changes the scheme, host or path.',
         'To change the service URL or the consumer key, enter all three secrets again.',
       ],
     },
