@@ -41,3 +41,11 @@ commits = ["0ac7ae241949ea89df0dfe9330af219c58c6f92a"]
 paths = ['''^admin-ui/e2e/editor-smoke\.spec\.ts$''']
 regexTarget = "line"
 regexes = ['''^\s*key: '911d81fe-1f5b-4bfc-ac4d-61159f1af472',\s*$''']
+
+[[allowlists]]
+description = "Published example credentials from OAuth Core 1.0, appendix A"
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["672201f81a1c07771ab41e81c4543c38e854ab53"]
+paths = ['''^crates/nodes/src/builtin/oauth1\.rs$''']
+regexes = ['''^(nnch734d00sl2jdk|pfkkdhi9sl3r4s00)$''']
