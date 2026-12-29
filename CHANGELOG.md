@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.77.0] - 2026-12-29
+
 ### Added
 
 - In Google Sheets **Values to send**, you can remove individual mappings
@@ -30,6 +32,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - Library, Executions, Approvals, Chat, Dashboards, AI and Environments now
   use the full page width like Flows, Tables and Credentials. Content no longer
   shifts when you switch between these pages or the AI tabs.
+- The shared Google credential provider is retired. Existing accounts and
+  links keep working and can be reconnected, but new ones cannot be created.
+  Current Google plugins include their own credentials.
 
 ### Fixed
 
@@ -1739,7 +1744,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.76.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.77.0...main
+[0.77.0]: https://github.com/wormation/wormation/compare/v0.76.0...v0.77.0
 [0.76.0]: https://github.com/wormation/wormation/compare/v0.75.0...v0.76.0
 [0.75.0]: https://github.com/wormation/wormation/compare/v0.74.0...v0.75.0
 [0.74.0]: https://github.com/wormation/wormation/compare/v0.73.1...v0.74.0
