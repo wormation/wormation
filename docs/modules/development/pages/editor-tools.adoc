@@ -155,10 +155,14 @@ You can edit parameters and settings, test the node and inspect its output
 in the same window. Drag the divider between *Input* and *Parameters* or
 focus it and use the Left and Right arrow keys. Double-click the divider
 to reset the split. The sidebar keeps its own widths.
-On narrow screens, Input appears above the form.
-Use *Hide input* to give the form more space.
 
-Choose *Restore sidebar* or press Escape to return to the same tab.
+On phones and when the sidebar is too narrow, node details open expanded
+automatically. On a connected step, choose *Show input* to inspect incoming
+data. On phones it appears above the form. Choose *Hide input* to give
+the form more space. To rename a node on a phone, expand *Display name and
+node ID* under *Parameters*. *Close* or Escape returns to the canvas.
+
+When the sidebar fits, choose *Restore sidebar* or press Escape to return to the same tab.
 Escape closes an open field editor first. *Close* dismisses node details
 entirely. Changing the layout keeps your edits in the current draft.
 Use *Save draft* to save them.

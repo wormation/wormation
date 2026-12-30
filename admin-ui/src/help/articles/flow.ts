@@ -283,7 +283,7 @@ export default {
       title: 'Change a node ID',
       id: 'node-id',
       steps: [
-        "Double-click a node. Display name changes its label. Node ID is the name that expressions use, as in {{ $('http1').item.id }}.",
+        "Double-click a node. On phones, expand Display name and node ID under Parameters. Display name changes its label. Node ID is the name that expressions use, as in {{ $('http1').item.id }}.",
         'Choose Change… beside Node ID and enter a new ID. Start with a letter and use letters, digits, _ and -.',
         'Review the fields that will change. Update the fields under Check these yourself by hand. They may use the old ID and stay as they are.',
         'Read the notes under When you publish. Stored data such as Remove Duplicates keys and AI memory stays with the old ID. Choose Change ID. Undo restores the old ID and its references.',
@@ -297,6 +297,7 @@ export default {
         'A plugin with several nodes appears as one row in its category, for example Forgejo. Click the row to show its nodes. Wormation keeps it open in this browser until you close it. Search always lists matching nodes directly.',
         'To hide the Recently used nodes in the palette, click the Recently used heading. It stays collapsed in this browser until you open it again.',
         'Double-click a node on the canvas or select it and press Enter. Use Parameters to set its inputs. Where a field offers an Expression mode, switch to it to use incoming data or values from earlier nodes.',
+        'On phones, node details open full screen. For a connected step, tap Show input to see incoming data above the form. Tap Hide input to give the fields more room. Close returns to the canvas.',
         'When Input and Parameters are side by side, drag the divider to give either pane more room. Drag the outer left edge to resize the sidebar. You can also focus a divider and use the Left and Right arrow keys, or double-click it to reset.',
         'Choose Expand node details beside Close for more space. The expanded view remembers its own divider position.',
         'Choose Restore sidebar or press Escape to return with your edits and sidebar widths intact. If a field editor is open, Escape closes that editor first.',

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Activity, Copy, Info, LogIn, LogOut, Maximize2, Minimize2, PinOff, Play, Settings, SkipForward, SlidersHorizontal, StepForward, Trash2, X } from '@lucide/vue'
-import { useStorage } from '@vueuse/core'
+import { useMediaQuery, useStorage } from '@vueuse/core'
 import { computed, inject, nextTick, provide, ref, shallowRef, useId, useTemplateRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 
@@ -133,6 +133,7 @@ function focusToggle(event: PointerEvent) {
   if (event.currentTarget instanceof HTMLElement) event.currentTarget.focus()
 }
 const note = computed(() => props.nodeType?.type === 'core.note' ? stickyNote(props.config) : undefined)
+const nodeTitle = computed(() => props.name || note.value?.type.title || props.nodeType?.displayName)
 const errorPanel = useTemplateRef<InstanceType<typeof ExecutionError>>('errorPanel')
 // The worker uses the retry fields for compilation waits, even before the node runs.
 const compilationWait = computed(() => nodeState.value?.status === 'waiting'
@@ -207,7 +208,10 @@ function openParameters() {
 defineExpose({ openOutput, openInput, openParameters, focusError, validateForTest })
 
 const assistant = inject(editorAssistant)
-const showMapping = ref(true)
+const MIN_EDITOR_WIDTH = 320
+const narrowScreen = useMediaQuery('(width < 40rem)')
+const compact = computed(() => narrowScreen.value || props.maxWidth < MIN_EDITOR_WIDTH)
+const showMapping = ref<boolean>()
 const inputPage = shallowRef<InputPage>()
 const insertField = shallowRef<InsertMapping>()
 provide(mappingTarget, (insert) => { insertField.value = insert })
@@ -230,7 +234,7 @@ const mappingPaneId = useId()
 const mappingHeading = useTemplateRef<HTMLHeadingElement>('mappingHeading')
 const editorId = useId()
 const canMap = computed(() => !note.value && !props.readonly && !props.nodeType?.trigger && !!props.inputSources.length)
-const paneVisible = computed(() => tab.value === 'params' && showMapping.value && canMap.value)
+const paneVisible = computed(() => tab.value === 'params' && (showMapping.value ?? !compact.value) && canMap.value)
 const mappingRunId = computed(() => paneVisible.value ? input.value?.runId : undefined)
 watch([mappingRunId, inputItems], () => { inputPage.value = undefined })
 const loadsInput = computed(() => !input.value || !!input.value.stale)
@@ -247,7 +251,6 @@ async function insertTriggerField(path: string) {
 }
 
 const DEFAULT_EDITOR_WIDTH = 420
-const MIN_EDITOR_WIDTH = 320
 const MAX_EDITOR_WIDTH = 900
 const DEFAULT_MAPPING_WIDTH = 280
 const MIN_MAPPING_WIDTH = 240
@@ -291,7 +294,7 @@ function expandedInputWidth(dialogWidth: number) {
 }
 
 async function toggleMapping(event: MouseEvent) {
-  showMapping.value = !showMapping.value
+  showMapping.value = !paneVisible.value
   if (showMapping.value && event.detail === 0) {
     await nextTick()
     mappingHeading.value?.focus()
@@ -336,9 +339,11 @@ const usage = computed(() => {
   <NodeDetailsLayout
     :key="panelKey ?? nodeId"
     v-slot="{ expanded, dialogWidth, toggle }"
-    :title="name || nodeType?.displayName || nodeId"
+    :title="nodeTitle || nodeId"
     :width="sidebarWidth"
     :horizontal="!!mappingWidth"
+    :compact="compact"
+    @close="emit('close')"
   >
     <PanelResizeHandle
       v-if="mappingWidth && !expanded"
@@ -515,7 +520,7 @@ const usage = computed(() => {
       class="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto border-l bg-card"
     >
       <header
-        class="flex items-center gap-2 px-4 pt-3 pb-1 wrap-anywhere"
+        class="flex items-center gap-2 px-4 pt-3 pb-1 wrap-anywhere max-sm:flex-wrap"
         :class="{ 'sticky top-0 z-10 shrink-0 border-b bg-card pb-3': expanded }"
       >
         <component
@@ -532,7 +537,10 @@ const usage = computed(() => {
           :style="{ color: nodeType ? categoryStyle(nodeType.category).accent : 'var(--primary)' }"
         />
         <div class="flex min-w-0 flex-1 flex-col">
-          <strong>{{ name || note?.type.title || nodeType?.displayName || 'Unknown node' }}</strong>
+          <strong
+            class="max-sm:line-clamp-2"
+            :title="nodeTitle"
+          >{{ nodeTitle || 'Unknown node' }}</strong>
           <small class="text-xs text-muted-foreground">
             {{ nodeId }}
             <template v-if="nodeType?.behaviorVersion"> · Behavior v{{ nodeType.behaviorVersion }}{{ nodeType.deprecated ? ' (deprecated)' : '' }}</template>
@@ -562,14 +570,18 @@ const usage = computed(() => {
             </Button>
           </template>
         </div>
-        <StatusBadge
-          v-if="!note && nodeState"
-          :status="nodeState.status === 'succeeded' && nodeState.errorCount ? 'succeeded_with_errors' : nodeState.status"
-        />
-        <span
-          v-else-if="!note && input && !nodeType?.trigger"
-          class="text-xs text-muted-foreground"
-        >Not run</span>
+        <div
+          v-if="!note && (nodeState || (input && !nodeType?.trigger))"
+          class="flex items-center text-xs text-muted-foreground max-sm:order-last max-sm:basis-full max-sm:pl-7"
+        >
+          <StatusBadge
+            v-if="nodeState"
+            :status="nodeState.status === 'succeeded' && nodeState.errorCount ? 'succeeded_with_errors' : nodeState.status"
+          />
+          <template v-else>
+            Not run
+          </template>
+        </div>
         <Button
           v-if="!readonly && !protectFromDelete"
           title="Delete node"
@@ -583,6 +595,7 @@ const usage = computed(() => {
         </Button>
         <Button
           v-if="!note"
+          v-show="!compact"
           data-toggle-details
           variant="ghost"
           size="icon-sm"
@@ -595,6 +608,7 @@ const usage = computed(() => {
           <Maximize2 v-else />
         </Button>
         <Button
+          data-close-details
           variant="ghost"
           size="icon-sm"
           aria-label="Close"
@@ -741,7 +755,7 @@ const usage = computed(() => {
       >
         <TabsList
           v-if="!note"
-          class="h-auto w-full shrink-0 flex-wrap [&>[role=tab]]:h-auto"
+          class="h-auto w-full shrink-0 flex-wrap [&>[role=tab]]:h-auto max-sm:[&_svg]:hidden"
         >
           <TabsTrigger value="params">
             <SlidersHorizontal aria-hidden="true" />
@@ -772,66 +786,71 @@ const usage = computed(() => {
         </TabsList>
         <slot name="route-preview" />
         <TabsContent value="params">
-          <div
+          <details
             v-if="!readonly"
-            class="mb-3 space-y-1"
+            :open="!narrowScreen"
+            class="mb-3 space-y-3"
           >
-            <label
-              :for="`display-name-${nodeId}`"
-              class="text-sm font-medium"
-            >Display name</label>
-            <Input
-              :id="`display-name-${nodeId}`"
-              :model-value="name ?? ''"
-              :placeholder="note?.type.title ?? nodeType?.displayName"
-              maxlength="120"
-              @update:model-value="emit('update:name', String($event))"
-            />
-          </div>
-          <div
-            v-if="!readonly"
-            role="group"
-            :aria-labelledby="`${editorId}-node-id`"
-            class="mb-3 space-y-1 text-sm"
-          >
-            <span
-              :id="`${editorId}-node-id`"
-              class="font-medium"
-            >Node ID</span>
-            <div class="flex items-center gap-1">
-              <code class="min-w-0 flex-1 wrap-anywhere">{{ nodeId }}</code>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Copy node ID"
-                title="Copy node ID"
-                @click="copyId"
-              >
-                <Copy />
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                aria-label="Change node ID…"
-                :disabled="!!idProblem"
-                :aria-describedby="`${editorId}-node-id-help`"
-                @click="emit('change-id')"
-              >
-                Change…
-              </Button>
+            <summary class="cursor-pointer py-2 text-sm font-medium sm:hidden">
+              Display name and node ID
+            </summary>
+            <div class="space-y-1">
+              <label
+                :for="`display-name-${nodeId}`"
+                class="text-sm font-medium"
+              >Display name</label>
+              <Input
+                :id="`display-name-${nodeId}`"
+                :model-value="name ?? ''"
+                :placeholder="note?.type.title ?? nodeType?.displayName"
+                maxlength="120"
+                @update:model-value="emit('update:name', String($event))"
+              />
             </div>
-            <p
-              :id="`${editorId}-node-id-help`"
-              class="text-xs text-muted-foreground wrap-anywhere"
+            <div
+              role="group"
+              :aria-labelledby="`${editorId}-node-id`"
+              class="space-y-1 text-sm"
             >
-              <template v-if="idProblem">
-                {{ idProblem }}
-              </template>
-              <template v-else>
-                Used in expressions, such as <code>$('{{ nodeId }}')</code>.
-              </template>
-            </p>
-          </div>
+              <span
+                :id="`${editorId}-node-id`"
+                class="font-medium"
+              >Node ID</span>
+              <div class="flex items-center gap-1">
+                <code class="min-w-0 flex-1 wrap-anywhere">{{ nodeId }}</code>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Copy node ID"
+                  title="Copy node ID"
+                  @click="copyId"
+                >
+                  <Copy />
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label="Change node ID…"
+                  :disabled="!!idProblem"
+                  :aria-describedby="`${editorId}-node-id-help`"
+                  @click="emit('change-id')"
+                >
+                  Change…
+                </Button>
+              </div>
+              <p
+                :id="`${editorId}-node-id-help`"
+                class="text-xs text-muted-foreground wrap-anywhere"
+              >
+                <template v-if="idProblem">
+                  {{ idProblem }}
+                </template>
+                <template v-else>
+                  Used in expressions, such as <code>$('{{ nodeId }}')</code>.
+                </template>
+              </p>
+            </div>
+          </details>
           <Button
             v-if="canMap"
             class="mb-3"

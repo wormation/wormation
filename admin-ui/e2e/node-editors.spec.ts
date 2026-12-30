@@ -21,14 +21,14 @@ import bookmarkBundle from '../../examples/node-smoke-tests/fixtures/62-code-boo
 
 const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
 
-async function open(page: Page, baseUrl: string | undefined, type: string, name: string, config: object) {
+async function open(page: Page, baseUrl: string | undefined, type: string, name: string, config: object, displayName?: string) {
   if (!baseUrl) throw new Error('Missing fixture URL')
   const transport = createTestTransport(baseUrl)
   const { token } = await createClient(AuthService, transport).login(account)
   const { flow } = await createClient(FlowService, transport).saveFlow({ flow: {
     name: `Expanded ${name}`, nodes: [
       { id: 'start', type: 'trigger.start', configJson: '{}' },
-      { id: 'edit', type, x: 300, configJson: JSON.stringify(config) },
+      { id: 'edit', type, name: displayName, x: 300, configJson: JSON.stringify(config) },
     ], edges: [{ from: 'start', to: 'edit' }],
   } }, { headers: { Authorization: `Bearer ${token}` } })
   if (!flow) throw new Error('Missing flow')
@@ -36,10 +36,38 @@ async function open(page: Page, baseUrl: string | undefined, type: string, name:
   await page.getByLabel('Email', { exact: true }).fill(account.email)
   await page.getByLabel('Password', { exact: true }).fill(account.password)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  const node = page.locator('.rm-node').filter({ hasText: name }).locator('.node-tile')
+  const node = page.locator('.rm-node').filter({ hasText: displayName ?? name }).locator('.node-tile')
   await node.dblclick()
   return node
 }
+
+test('phone editor keeps long node names compact and parameters in view', async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const name = 'Split order lines for downstream processing and customer notifications'
+  await open(page, baseURL, 'core.splitOut', 'Split Out', { field: 'items' }, name)
+  const editor = page.getByRole('dialog', { name })
+  const title = editor.locator('header strong')
+  await expect(title).toHaveText(name)
+  await expect(title).toBeInViewport({ ratio: 1 })
+  const field = editor.getByLabel('Array field', { exact: true })
+  await expect(field).toBeInViewport({ ratio: 1 })
+  await page.setViewportSize({ width: 320, height: 568 })
+  await expect(editor).toHaveCSS('width', '320px')
+  await expect(title).toBeInViewport({ ratio: 1 })
+  expect(await title.evaluate(el => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight))).toBeLessThanOrEqual(2)
+  expect(await editor.locator('aside').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await expect(field).toBeInViewport({ ratio: 1 })
+  await field.fill('products')
+  await editor.getByRole('button', { name: 'Show input' }).click()
+  await expect(editor.getByRole('region', { name: 'Input', exact: true })).toBeInViewport()
+  await editor.getByRole('button', { name: 'Hide input' }).click()
+  await expect(field).toHaveValue('products')
+  await editor.getByText('Display name and node ID').click()
+  await expect(editor.getByLabel('Display name', { exact: true })).toHaveValue(name)
+  await expect(editor.getByRole('button', { name: 'Copy node ID' })).toBeVisible()
+  await editor.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(editor).toBeHidden()
+})
 
 test('expand node details, edit nested JSON and restore the sidebar', async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 1280, height: 720 })
@@ -65,14 +93,14 @@ test('expand node details, edit nested JSON and restore the sidebar', async ({ p
   await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
   await expand.press('Enter')
   await page.setViewportSize({ width: 390, height: 844 })
-  await expect(restore).toBeInViewport()
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true })).toBeInViewport()
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   await opener.press('Enter')
   await page.getByLabel(/Expanded.*JSON/i).fill('{"field":"saved"}')
   await page.getByRole('button', { name: 'Apply', exact: true }).press('Enter')
   await expect(opener).toBeFocused()
-  await restore.press('Enter')
   await page.setViewportSize({ width: 1280, height: 720 })
+  await restore.press('Enter')
   await expect(expand).toBeFocused()
   await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
@@ -793,7 +821,7 @@ test('scroll, resize, preview and map sixty fields without dragging', async ({ p
   const rules = sources.slice(0, 50).map(({ path }) => ({ from: path, to: path }))
   await open(page, baseURL, 'core.mapFields', 'Map Fields', { version: 1, sources, targets: sources, rules })
   await page.getByText('Edit field mapping').click()
-  const dialog = page.getByRole('dialog', { name: 'Map Fields' })
+  const dialog = page.getByRole('dialog', { name: 'Map Fields' }).filter({ hasText: 'Apply mapping' })
   const apply = dialog.getByText('Apply mapping')
   const source = dialog.getByLabel('Search source')
   const target = dialog.getByLabel('Search target')
@@ -839,7 +867,10 @@ test('scroll, resize, preview and map sixty fields without dragging', async ({ p
   await expect(apply).toBeInViewport()
   await apply.click()
   await expect(dialog).toBeHidden()
-  await expect(page.getByText('Edit field mapping')).toBeFocused()
+  const details = page.getByRole('dialog', { name: 'Map Fields' })
+  await expect(details.getByText('Edit field mapping')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(details).toBeHidden()
 })
 
 function requireCode() {

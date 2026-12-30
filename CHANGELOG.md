@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Fixed
+
+- On phones, node details open full screen so the title no longer wraps
+  one letter per line and pushes the parameter fields out of view.
+
 ## [0.79.0] - 2026-12-29
 
 ### Added
