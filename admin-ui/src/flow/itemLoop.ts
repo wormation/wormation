@@ -89,25 +89,44 @@ export function inlineSubflow(parent: Flow, id: string, child: Flow, loop: NodeT
   return parent
 }
 
+/** Finds the first step of a linear chain, or names what keeps it out of a loop. */
+function chainStart(flow: Flow, selected: Flow['nodes'], incoming: Flow['edges'], inner: Flow['edges'], exiting: Flow['edges']) {
+  const label = (id: string) => `“${flow.nodes.find(n => n.id === id)?.name || id}”`
+  const excluded = selected.find(n => n.type.startsWith('trigger.') || n.type === 'core.note' || n.type === 'core.group')
+  if (excluded) throw new Error(`Deselect ${label(excluded.id)}. A loop cannot contain triggers, notes or groups.`)
+  for (const e of [...inner, ...exiting]) {
+    if (e.fromPort === 'body') throw new Error(`Select ${label(e.from)} without the steps inside it.`)
+    if ((e.fromPort || 'main') !== 'main') {
+      throw new Error(`${label(e.from)} connects to ${label(e.to)} through its “${e.fromPort}” output. Steps in a loop can only use the main output.`)
+    }
+  }
+  for (const e of [...incoming, ...inner]) {
+    if ((e.toPort || 'main') !== 'main') {
+      throw new Error(`${label(e.from)} connects to the “${e.toPort}” input of ${label(e.to)}. Steps in a loop can only use the main input.`)
+    }
+  }
+  for (const n of selected) {
+    if ([...inner, ...exiting].filter(e => e.from === n.id).length > 1) {
+      throw new Error(`${label(n.id)} connects to several steps. Steps in a loop can have only one outgoing connection.`)
+    }
+    if ([...incoming, ...inner].filter(e => e.to === n.id).length > 1) {
+      throw new Error(`${label(n.id)} has several incoming connections. Steps in a loop can have only one.`)
+    }
+  }
+  // With at most one edge in and out per step, each start is a separate chain.
+  const [first, second] = selected.filter(n => !inner.some(e => e.to === n.id))
+  if (!first) throw new Error('Select one linear chain of steps.')
+  if (second) throw new Error(`${label(first.id)} and ${label(second.id)} are not connected within the selection. Select one continuous chain.`)
+  return first
+}
+
 export function wrapLoop(parent: Flow, ids: Set<string>, loop: NodeType): Flow {
   keepLinksTogether(parent, ids)
   const selected = parent.nodes.filter(n => ids.has(n.id))
   const incoming = parent.edges.filter(e => !ids.has(e.from) && ids.has(e.to))
   const exiting = parent.edges.filter(e => ids.has(e.from) && !ids.has(e.to) && e.fromPort !== 'body')
   const inner = parent.edges.filter(e => ids.has(e.from) && ids.has(e.to))
-  const first = selected.find(n => !inner.some(e => e.to === n.id))
-  const fail = new Error('Select one linear chain of steps, without triggers, branches or shared inputs.')
-  if (!first || selected.some(n => n.type.startsWith('trigger.') || n.type === 'core.note' || n.type === 'core.group')
-    || incoming.length > 1 || exiting.length > 1 || inner.length !== selected.length - 1
-    || (incoming[0] && (incoming[0].to !== first.id || (incoming[0].toPort || 'main') !== 'main'))
-    || inner.some(e => (e.fromPort || 'main') !== 'main' || (e.toPort || 'main') !== 'main')) throw fail
-  let last = first.id
-  for (let i = 0; i < inner.length; i++) {
-    const next = inner.find(e => e.from === last)
-    if (!next) throw fail
-    last = next.to
-  }
-  if (exiting[0] && (exiting[0].from !== last || (exiting[0].fromPort || 'main') !== 'main')) throw fail
+  const first = chainStart(parent, selected, incoming, inner, exiting)
   const id = nextNodeId(LOOP, parent.nodes.map(n => n.id))
   return create(FlowSchema, {
     id: parent.id, name: parent.name, settings: parent.settings, enabled: parent.enabled,

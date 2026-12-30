@@ -36,6 +36,27 @@ describe('Loop over items', () => {
     }
   })
 
+  it('names the step or connection that cannot be wrapped', () => {
+    const loop = create(NodeTypeSchema, { type: 'core.loop' })
+    const wrap = (selection: string[], edges: { from: string; to: string; fromPort?: string; toPort?: string }[] = []) => {
+      const flow = fixture()
+      flow.nodes.forEach(n => { if (n.id === 'check') n.name = 'Check price' })
+      flow.edges.push(...create(FlowSchema, { edges }).edges)
+      return () => wrapLoop(flow, new Set(selection), loop)
+    }
+    expect(wrap(['start', 'request'])).toThrow('Deselect “start”')
+    expect(wrap(['request', 'check'], [{ from: 'check', to: 'end', fromPort: 'false' }]))
+      .toThrow('“Check price” connects to “end” through its “false” output')
+    expect(wrap(['request', 'check'], [{ from: 'request', to: 'check', toPort: 'input2' }]))
+      .toThrow('“request” connects to the “input2” input of “Check price”')
+    expect(wrap(['request', 'check'], [{ from: 'request', to: 'end' }])).toThrow('“request” connects to several steps')
+    expect(wrap(['request', 'check'], [{ from: 'start', to: 'check' }])).toThrow('“Check price” has several incoming')
+    expect(wrap(['request', 'end'])).toThrow('“request” and “end” are not connected')
+    expect(wrap(['request', 'check'], [{ from: 'request', to: 'start', fromPort: 'body' }])).not.toThrow()
+    expect(wrap(['request', 'check'], [{ from: 'request', to: 'check', fromPort: 'body' }])).toThrow('Select “request” without')
+    expect(wrap(['request', 'check', 'end'])).not.toThrow()
+  })
+
   it('limits targets to query inputs and nested GraphQL variables', () => {
     const data = { disabled: false, type: 'core.http', config: { query: [{ name: 'after', value: '' }], credential: 'hidden' } }
     expect(preset('request', data, ['main'])?.targets).toEqual(['query.after'])
