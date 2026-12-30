@@ -26,7 +26,14 @@ test('a push event reaches the service worker with the application tab closed', 
   await page.goto('/login')
   await page.evaluate(async () => {
     await navigator.serviceWorker.register('/approval-push.js')
-    await navigator.serviceWorker.ready
+    const { active } = await navigator.serviceWorker.ready
+    if (!active) throw Error('Service worker is not active')
+    // `ready` can resolve while the worker is still activating.
+    await new Promise<void>(resolve => {
+      const check = () => { if (active.state === 'activated') resolve() }
+      active.addEventListener('statechange', check)
+      check()
+    })
   })
   await expect.poll(() => registrationId).not.toBe('')
   await page.close()
@@ -36,10 +43,11 @@ test('a push event reaches the service worker with the application tab closed', 
   const approval = crypto.randomUUID()
   await cdp.send('ServiceWorker.deliverPushMessage', { origin: baseURL, registrationId, data: JSON.stringify({ run, approval }) })
   const notifications = () => worker.evaluate(async () => {
-    if (!('registration' in self) || !(self.registration instanceof ServiceWorkerRegistration)) return []
+    if (!('registration' in self) || !(self.registration instanceof ServiceWorkerRegistration)) throw Error('Service worker registration missing')
     return (await self.registration.getNotifications()).map(n => [n.title, n.body, n.tag])
   })
-  await expect.poll(notifications).toEqual([['Wormation', 'An approval needs your review.', `/approvals?run=${run}&request=${approval}`]])
+  // Allow for a cold browser on slow CI runners.
+  await expect.poll(notifications, { timeout: 15_000 }).toEqual([['Wormation', 'An approval needs your review.', `/approvals?run=${run}&request=${approval}`]])
   await cdp.send('ServiceWorker.deliverPushMessage', { origin: baseURL, registrationId, data: '{"test":true}' })
   await expect.poll(notifications).toContainEqual(['Wormation', 'Test notification received.', '/profile#notifications'])
   await cdp.send('ServiceWorker.deliverPushMessage', { origin: baseURL, registrationId, data: '{"run":"//external.example","reminder":true}' })
