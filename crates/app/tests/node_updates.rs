@@ -450,3 +450,63 @@ async fn object_split_waits_for_every_worker(pool: PgPool) {
     assert!(supports_current(&pool, "core.splitOut").await.unwrap());
     require_capabilities(&pool, &split(2)).await.unwrap();
 }
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn row_exists_filter_waits_for_every_worker(pool: PgPool) {
+    use wormation_app::flows::{Patch, apply_for_workers, require_capabilities, supports_current};
+    let registry = registry();
+    let kinds = [
+        ("core.internal_table", 4),
+        ("integration.postgres", 3),
+        ("integration.mysql", 3),
+        ("integration.mariadb", 3),
+        ("integration.mssql", 2),
+        ("integration.oracle", 2),
+    ];
+    // The database nodes are registered by the binaries, not in this crate.
+    let mut current = registry.capabilities();
+    for (kind, version) in &kinds[1..] {
+        current.extend((1..=*version).map(|version| format!("{kind}@{version}")));
+    }
+    let older: Vec<_> = current
+        .iter()
+        .filter(|key| {
+            !kinds
+                .iter()
+                .any(|(kind, version)| **key == format!("{kind}@{version}"))
+        })
+        .cloned()
+        .collect();
+    assert_eq!(current.len() - older.len(), kinds.len());
+    worker(&pool, &current).await;
+    let older = worker(&pool, &older).await;
+    let inserted = async |kind: &str| {
+        let mut draft = definition(json!([{"id": "start", "type": "trigger.start"}]));
+        let add: Patch =
+            serde_json::from_value(json!({"op": "add_node", "type": kind, "id": "check"})).unwrap();
+        apply_for_workers(&pool, &registry, &mut "Flow".into(), &mut draft, vec![add])
+            .await
+            .unwrap();
+        draft.node("check").unwrap().behavior_version
+    };
+    let node = |kind: &str, version: u32| {
+        definition(json!([{"id": "check", "type": kind, "behaviorVersion": version}]))
+    };
+    for (kind, version) in kinds {
+        assert!(!supports_current(&pool, kind).await.unwrap(), "{kind}");
+        let latest = require_capabilities(&pool, &node(kind, version)).await;
+        assert!(latest.is_err(), "{kind}");
+        require_capabilities(&pool, &node(kind, version - 1))
+            .await
+            .unwrap();
+    }
+    assert_eq!(inserted("core.internal_table").await, Some(3));
+    workers::stop(&pool, older).await.unwrap();
+    for (kind, version) in kinds {
+        require_capabilities(&pool, &node(kind, version))
+            .await
+            .unwrap();
+    }
+    assert_eq!(inserted("core.internal_table").await, Some(4));
+}

@@ -168,4 +168,15 @@ describe('node schema helpers', () => {
     expect(outputPorts(database, { operation: 'exists', pagination: true })).toEqual(['true', 'false'])
     expect(outputPorts(database, { operation: 'select', pagination: true })).toEqual(['main', 'page'])
   })
+
+  it.each([
+    ['integration.postgres', 3], ['integration.mysql', 3], ['integration.mariadb', 3],
+    ['integration.mssql', 2], ['integration.oracle', 2],
+  ])('gives the Row Exists filter one output on %s v%i', (type, version) => {
+    const database = create(NodeTypeSchema, { type, behaviorVersion: version, outputs: ['main'], dynamicOutputs: true })
+    expect(outputPorts(database, { operation: 'exists' })).toEqual(['true', 'false'])
+    expect(outputPorts(database, { operation: 'exists', existsOutput: 'filter' })).toEqual(['main'])
+    database.behaviorVersion = version - 1
+    expect(outputPorts(database, { operation: 'exists', existsOutput: 'filter' })).toEqual(['true', 'false'])
+  })
 })

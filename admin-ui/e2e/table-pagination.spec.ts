@@ -39,7 +39,7 @@ for (const pinnedOnly of [false, true]) {
     const toggle = page.getByRole('switch', { name: 'Paginate results' })
     await expect(toggle).toBeChecked()
     await expect(toggle).toBeDisabled()
-    const upgrade = page.getByText('Preview upgrade to v3')
+    const upgrade = page.getByText('Preview upgrade to v4')
     if (legacy) {
       await expect(upgrade).toHaveCount(0)
       await expect(page.getByText(/only legacy operations/)).toBeVisible()
@@ -69,7 +69,7 @@ for (const pinnedOnly of [false, true]) {
     await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
     const saved = (await flows.getFlow({ id: flow.id }, auth)).flow
     const read = saved?.nodes.find(n => n.id === 'read')
-    expect(read?.behaviorVersion).toBe(3)
+    expect(read?.behaviorVersion).toBe(4)
     expect(JSON.parse(read?.pinDataJson ?? '{}')).toHaveProperty('page')
     expect(saved?.edges).toHaveLength(2)
     await page.reload()

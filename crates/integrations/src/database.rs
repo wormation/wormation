@@ -192,11 +192,18 @@ pub fn register(registry: &mut Registry) {
     for db in [Database::Postgres, Database::Mysql, Database::Mariadb] {
         registry.register(Arc::new(db));
         registry
-            .register_version(2, Arc::new(extended::Extended(db)))
+            .register_version(2, Arc::new(extended::Extended(db, false)))
+            .expect("unique database behavior");
+        registry
+            .register_version(3, Arc::new(extended::Extended(db, true)))
             .expect("unique database behavior");
     }
-    registry.register(Arc::new(extended::Extended(Database::Mssql)));
-    registry.register(Arc::new(extended::Extended(Database::Oracle)));
+    for db in [Database::Mssql, Database::Oracle] {
+        registry.register(Arc::new(extended::Extended(db, false)));
+        registry
+            .register_version(2, Arc::new(extended::Extended(db, true)))
+            .expect("unique database behavior");
+    }
 }
 
 pub async fn test(credential: &Resolved) -> Result<(), String> {

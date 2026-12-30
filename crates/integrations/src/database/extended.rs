@@ -1,7 +1,19 @@
 use super::*;
 use select::Selection;
+use wormation_engine::row_exists::{self, Output as Routing};
 
-pub(super) struct Extended(pub Database);
+/// The second field is false for the version before Row Exists got a filter output.
+pub(super) struct Extended(pub Database, pub bool);
+
+impl Extended {
+    fn exists_output(&self, config: &Value) -> Result<Routing, String> {
+        if self.1 {
+            Routing::parse(config)
+        } else {
+            Routing::parse_legacy(config, &format!("integration.{}", self.0.kind()))
+        }
+    }
+}
 
 fn legacy(config: &Value) -> bool {
     matches!(
@@ -95,6 +107,19 @@ impl Node for Extended {
             "operation":"exists","namespace":self.0.namespace(),
             "relation":"customers","filters":[{"column":"customer_id","operator":"eq","value":"{{ $json.id }}"}]
         }));
+        if self.1 {
+            schema["examples"].as_array_mut().unwrap().push(json!({
+                "operation":"exists","existsOutput":"filter","passWhen":"notExists",
+                "namespace":self.0.namespace(),"relation":"customers",
+                "filters":[{"column":"customer_id","operator":"eq","value":"{{ $json.id }}"}]
+            }));
+            let fields = schema["fields"].as_array_mut().unwrap();
+            let next = 1 + fields
+                .iter()
+                .position(|f| f["name"] == "operation")
+                .unwrap();
+            fields.splice(next..next, row_exists::fields());
+        }
         let pg = matches!(self.0, Database::Postgres);
         let namespace = self.0.namespace();
         let schemas = pg || matches!(self.0, Database::Mssql | Database::Oracle);
@@ -125,7 +150,11 @@ impl Node for Extended {
 
     fn output_ports(&self, config: &Value) -> Vec<String> {
         if operation(config) == "exists" {
-            vec!["true".into(), "false".into()]
+            if self.1 {
+                Routing::ports(config)
+            } else {
+                vec!["true".into(), "false".into()]
+            }
         } else {
             self.0.output_ports(config)
         }
@@ -133,7 +162,11 @@ impl Node for Extended {
 
     fn check_config(&self, config: &Value) -> Result<(), String> {
         match operation(config) {
-            "exists" | "count" | "delete" => Selection::target(self.0, config).map(drop),
+            "exists" => {
+                self.exists_output(config)?;
+                Selection::target(self.0, config).map(drop)
+            }
+            "count" | "delete" => Selection::target(self.0, config).map(drop),
             "update" => {
                 Selection::target(self.0, config)?;
                 write_fields(self.0, &json!({"writeFields":config["writeFields"]}), None).map(drop)
@@ -183,8 +216,12 @@ impl Node for Extended {
         let items = ctx.take_main();
         let mut output = Output::default();
         let mut sources = ctx.output_sources();
-        let mut yes = Vec::new();
-        let mut no = Vec::new();
+        let routing = if op == "exists" {
+            self.exists_output(config).map_err(NodeError::Config)?
+        } else {
+            Routing::default()
+        };
+        let mut routed: wormation_nodes::PortItems = BTreeMap::new();
         if !items.is_empty() {
             let credential = crate::credential(&ctx, self.0.credential_kind()).await?;
             let scope = ctx.scope();
@@ -262,8 +299,10 @@ impl Node for Extended {
                     .map_err(|_| NodeError::Execution("database operation timed out".into()))??,
             };
             for (index, (item, hit)) in items.into_iter().zip(decisions).enumerate() {
-                sources.record(if hit { "true" } else { "false" }, (0, index), None);
-                if hit { yes.push(item) } else { no.push(item) }
+                if let Some(port) = routing.port(hit) {
+                    sources.record(port, (0, index), None);
+                    routed.entry(port.into()).or_default().push(item);
+                }
             }
             ctx.record_sources(sources);
         }
@@ -273,9 +312,9 @@ impl Node for Extended {
                 output.rows,
             )])));
         }
-        Ok(NodeResult::Output(BTreeMap::from([
-            ("true".into(), yes),
-            ("false".into(), no),
-        ])))
+        for port in Routing::ports(config) {
+            routed.entry(port).or_default();
+        }
+        Ok(NodeResult::Output(routed))
     }
 }

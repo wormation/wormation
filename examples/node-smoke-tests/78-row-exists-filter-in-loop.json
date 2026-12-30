@@ -1,0 +1,26 @@
+{
+  "format": 3,
+  "variables": {},
+  "flows": [{
+    "key": "5d0f3a5e-3f0e-4c55-9a55-7f6f6a0b4900",
+    "name": "78 · Row Exists — Import new orders in a loop",
+    "credentials": [],
+    "settings": {"data_policy":"full","tags":["node-smoke-test"],"timeout_ms":45000},
+    "definition": {
+      "nodes": [
+        {"id":"guide","type":"core.note","position":{"x":0,"y":-340},"config":{"text":"Create an internal table Imported orders with Order (Text). Select it in Not imported yet and add the filter Order equals {{ $json.id }}. Select it in Remember order and set Order to {{ $json.id }}. Run with [{\"id\":\"A\"},{\"id\":\"B\"},{\"id\":\"A\"}]. Expect A and B in Imported. The second A is dropped. Run again and expect no items."}},
+        {"id":"start","type":"trigger.start","position":{"x":0,"y":100},"config":{}},
+        {"id":"each","type":"core.loop","behaviorVersion":2,"name":"Each order","position":{"x":260,"y":60},"config":{"mode":"forEach","batchSize":1,"execution":"sequential"}},
+        {"id":"check","type":"core.internal_table","behaviorVersion":4,"name":"Not imported yet","position":{"x":310,"y":126},"config":{"operation":"exists","existsOutput":"filter","passWhen":"notExists"}},
+        {"id":"save","type":"core.internal_table","behaviorVersion":4,"name":"Remember order","position":{"x":492,"y":126},"config":{"operation":"create"}},
+        {"id":"done","type":"core.noop","name":"Imported","position":{"x":860,"y":100},"config":{}}
+      ],
+      "edges": [
+        {"from":"start","to":"each"},
+        {"from":"each","from_port":"body","to":"check"},
+        {"from":"check","to":"save"},
+        {"from":"each","to":"done"}
+      ]
+    }
+  }]
+}

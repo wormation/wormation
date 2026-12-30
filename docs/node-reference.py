@@ -43,7 +43,7 @@ details = {
     'core.linkOut': 'Connects only to Link In nodes in the same flow. See xref:development:editor-tools.adoc#link-nodes[Replace a long connection].',
     'core.linkIn': 'Accepts only Link Out nodes in the same flow and combines their items in the order of the connections. See xref:development:editor-tools.adoc#link-nodes[Replace a long connection].',
     'core.merge': 'Input count determines the numbered inputs. See xref:nodes:nodes.adoc#merge-inputs[merge strategies].',
-    'core.internal_table': 'Row Exists (v3) sends each input unchanged to `true` or `false`. Select Rows retrieves matching rows on `main`. Enable Paginate results in v2 or later for `page` metadata. Legacy reads always paginate. Supply URL, Email, Phone number, External ID, UUID, IP address, Decimal, Percentage (points) and Duration (milliseconds) as strings. Supply Multi-select keys and Tags as arrays of strings. Filter them with Contains any, Contains all or Contains none. A unique conflict rolls back the batch. See xref:development:internal-tables.adoc[].',
+    'core.internal_table': 'Row Exists (v3) sends each input unchanged to `true` or `false`. From v4, set *Output* to *Filter* to pass matching or missing items on `main`, for example in a loop. Select Rows retrieves matching rows on `main`. Enable Paginate results in v2 or later for `page` metadata. Legacy reads always paginate. Supply URL, Email, Phone number, External ID, UUID, IP address, Decimal, Percentage (points) and Duration (milliseconds) as strings. Supply Multi-select keys and Tags as arrays of strings. Filter them with Contains any, Contains all or Contains none. A unique conflict rolls back the batch. See xref:development:internal-tables.adoc[].',
     'core.log': 'Version 3 counts matches and shows up to ten examples in xref:development:editor-tools.adoc#_watch_log_nodes[Debug → Logs]. Messages follow output retention. Version 1 writes items to worker debug logs. Version 2 only writes items when enabled. Upgrading a draft to v3 removes that option.',
     'core.deduplicate': 'Across-run keys are scoped by node, generation and execution mode. See xref:nodes:nodes.adoc#_remove_duplicates_across_runs[expiry, quotas and Clear data].',
     'core.note': 'Canvas annotation only. The worker does not execute this node.',
@@ -69,9 +69,9 @@ details = {
     'trigger.kafka': 'Behavior v2 splits a JSON array in `payload` into one item per element, keeping the record metadata. Legacy and v1 nodes keep one item per record.',
 }
 for db in ('postgres', 'mariadb', 'mysql'):
-    details['integration.' + db] = 'Select Rows with pagination adds a `page` output. Version 2 also supports Row Exists with `true` and `false` outputs. See xref:nodes:integrations.adoc#database-nodes[database settings].'
-details['integration.mssql'] = 'Select Rows with pagination adds a `page` output. Row Exists has `true` and `false` outputs. See xref:nodes:integrations.adoc#sql-server[SQL Server settings and data types].'
-details['integration.oracle'] = 'Preview. Select Rows with pagination adds a `page` output. Row Exists has `true` and `false` outputs. See xref:nodes:integrations.adoc#oracle[Oracle Database settings and data types].'
+    details['integration.' + db] = 'Select Rows with pagination adds a `page` output. Version 2 also supports Row Exists with `true` and `false` outputs. From version 3, *Filter* passes items on `main` instead, for example in a loop. See xref:nodes:integrations.adoc#database-nodes[database settings].'
+details['integration.mssql'] = 'Select Rows with pagination adds a `page` output. Row Exists has `true` and `false` outputs. From version 2, *Filter* passes items on `main` instead, for example in a loop. See xref:nodes:integrations.adoc#sql-server[SQL Server settings and data types].'
+details['integration.oracle'] = 'Preview. Select Rows with pagination adds a `page` output. Row Exists has `true` and `false` outputs. From version 2, *Filter* passes items on `main` instead, for example in a loop. See xref:nodes:integrations.adoc#oracle[Oracle Database settings and data types].'
 
 
 def emit(name, content):

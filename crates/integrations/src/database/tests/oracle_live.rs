@@ -3,7 +3,7 @@ use std::time::Duration;
 
 #[test]
 fn oracle_validation() {
-    let node = extended::Extended(Database::Oracle);
+    let node = extended::Extended(Database::Oracle, true);
     for (field, bad) in [
         ("host", "a)(PORT=12"),
         ("serviceName", "x)(SID=y"),
@@ -279,7 +279,7 @@ async fn oracle_rollback_after_error_stop_and_timeout() {
     ] {
         let token = tokio_util::sync::CancellationToken::new();
         let cfg = json!({"credential":Uuid::nil(),"operation":"execute","sql":sql});
-        let node = extended::Extended(Database::Oracle);
+        let node = extended::Extended(Database::Oracle, true);
         let task = f.run_cancellable(&node, cfg, vec![json!({})], token.clone());
         tokio::pin!(task);
         let start = Instant::now();
@@ -430,7 +430,7 @@ async fn run(
     items: Vec<Value>,
 ) -> Result<PortItems, String> {
     config["credential"] = json!(Uuid::nil());
-    f.run_node(&extended::Extended(Database::Oracle), config, items)
+    f.run_node(&extended::Extended(Database::Oracle, true), config, items)
         .await
         .map_err(|e| e.to_string())
 }

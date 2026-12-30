@@ -32,7 +32,7 @@ import AgentTrace from './AgentTrace.vue'
 import { duration, formatTime, totalItems } from './runview'
 import { editorAssistant } from './assistant'
 import { categoryStyle } from './nodeCategories'
-import { type Config, ERROR, legacyDatabase, outputPorts } from './schema'
+import { type Config, ERROR, legacyDatabase, outputPorts, rowExistsFilters } from './schema'
 import { expressionInputPage, expressionNodes, expressionRunFields, mappingTarget, type DataField, type InputPage, type InsertMapping } from './dataMapping'
 
 const props = defineProps<{
@@ -919,6 +919,7 @@ const usage = computed(() => {
           <NodeSettingsPanel
             :settings="settings"
             :can-emit-empty-success="!!nodeType && outputPorts(nodeType, config, undefined, runtimePorts).some((port) => port !== ERROR)"
+            :filters-rows="rowExistsFilters(nodeType?.type, config)"
             :readonly="readonly"
             @update="emit('update:settings', $event)"
           />

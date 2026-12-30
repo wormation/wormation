@@ -6,7 +6,7 @@
 Availability:: Built-in
 Credentials:: `credential` (required): mssql
 Inputs:: `main`
-Outputs:: Configuration-dependent. Select Rows with pagination adds a `page` output. Row Exists has `true` and `false` outputs. See xref:nodes:integrations.adoc#sql-server[SQL Server settings and data types].
+Outputs:: Configuration-dependent. Select Rows with pagination adds a `page` output. Row Exists has `true` and `false` outputs. From version 2, *Filter* passes items on `main` instead, for example in a loop. See xref:nodes:integrations.adoc#sql-server[SQL Server settings and data types].
 
 Parameterized SQL, filtered and paginated row selection, row checks and counts, inserts, updates, deletes, upserts, functions and procedures.
 

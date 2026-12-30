@@ -179,6 +179,9 @@ With versioned writes and Loop v2 workers, import [59 · Process Internal Table 
 With Internal Table v3, import [62 · Row Exists](62-internal-table-row-exists.json).
 Follow the note to test a mixed batch against duplicate active customers.
 
+With Internal Table v4, import [78 · Import new orders in a loop](78-row-exists-filter-in-loop.json).
+The loop skips orders that are already in the table. The second run returns no items.
+
 ### 61 · Calculate shipping and save orders
 
 1. Run the [SQL fixture](fixtures/61-postgres-order-pagination.sql) once in an empty PostgreSQL demo database.

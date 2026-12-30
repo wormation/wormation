@@ -133,6 +133,9 @@ pub fn register(registry: &mut Registry, options: &BuiltinOptions) {
     registry
         .register_version(3, Arc::new(internal_table::InternalTable(3)))
         .expect("Internal Table v3");
+    registry
+        .register_version(4, Arc::new(internal_table::InternalTable(4)))
+        .expect("Internal Table v4");
     registry.register(Arc::new(wait::Wait));
     registry.register(Arc::new(approval::Approval(1)));
     registry

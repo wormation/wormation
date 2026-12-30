@@ -20,6 +20,7 @@ mod node_updates;
 mod oauth_admin;
 mod object_split;
 mod published_fleet;
+mod row_exists_filter;
 mod run_logs;
 mod tenant_search;
 mod trigger_samples;
@@ -1910,6 +1911,22 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     assert!(writer_client.call_tool(tool("describe_node_type",json!({
         "type":"core.internal_table","behavior_version":2,"config":{"operation":"exists"}
     }))).await.failed());
+    let filter = json!({"operation":"exists","existsOutput":"filter","passWhen":"notExists"});
+    let check = discover(
+        "describe_node_type",
+        json!({"type":"core.internal_table","behavior_version":4,"config":filter}),
+    )
+    .await;
+    assert_eq!(check["outputs"], json!(["main"]));
+    assert!(
+        writer_client
+            .call_tool(tool(
+                "describe_node_type",
+                json!({"type":"core.internal_table","behavior_version":3,"config":filter}),
+            ))
+            .await
+            .failed()
+    );
     let descriptor = discover(
         "describe_node_type",
         json!({"type":"core.loop","behavior_version":2}),

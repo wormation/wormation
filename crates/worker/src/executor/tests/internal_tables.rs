@@ -263,6 +263,339 @@ async fn row_exists_routes_original_items_and_linked_indexes_atomically(pool: Pg
     }
 }
 
+/// `imported` has the emails X and Z. Orders use `email`.
+async fn imported(pool: &PgPool) -> (Uuid, Value) {
+    let schema = column(
+        pool,
+        &table(pool, "Imported").await,
+        "Email",
+        Kind::Text,
+        None,
+    )
+    .await;
+    let (id, email) = (schema.table.id, schema.columns[0].id);
+    for address in ["X", "X", "Z"] {
+        wormation_app::internal_tables::edit(
+            pool,
+            TENANT,
+            None,
+            id,
+            RowEdit::Create {
+                cells: CellPatch {
+                    values: [(email, json!(address))].into(),
+                    ..Default::default()
+                },
+            },
+        )
+        .await
+        .unwrap();
+    }
+    let filters = json!([{"column":email,"operator":"equal","value":"{{ $json.email }}"}]);
+    (id, filters)
+}
+
+fn exists_filter(id: &str, table: Uuid, filters: &Value, pass: &str) -> wormation_engine::Node {
+    let mut check = node(
+        id,
+        KIND,
+        json!({"operation":"exists","tableId":table,"filters":filters,
+            "existsOutput":"filter","passWhen":pass}),
+    );
+    check.behavior_version = Some(4);
+    check
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn row_exists_filters_items_on_main(pool: PgPool) {
+    use wormation_engine::OnError;
+    let pool = super::mapping::versioned_pool(pool).await;
+    let (table, filters) = imported(&pool).await;
+    let orders = json!([{"id":"A","email":"X"},{"id":"B","email":"Y"},{"id":"C","email":"X"}]);
+    let missing = json!([{"id":"A","email":"X"},{"id":"B"}]);
+    let nothing = json!([{"column":Uuid::new_v4(),"operator":"empty"}]);
+    let run = async |pass: &str, filters: &Value, input: &Value, on_error, emit| {
+        let mut check = exists_filter("check", table, filters, pass);
+        check.settings.on_error = on_error;
+        check.settings.emit_empty_success = emit;
+        let definition = FlowDefinition {
+            nodes: vec![
+                node("start", "trigger.start", json!({})),
+                check,
+                // Inputs of a failed batch are forwarded without their link.
+                if on_error == OnError::Stop && !emit {
+                    node(
+                        "next",
+                        "core.set",
+                        json!({"assignments":[{"name":"origin","value":"{{ $('start').linked().id }}"}]}),
+                    )
+                } else {
+                    node("next", "core.noop", json!({}))
+                },
+            ],
+            edges: vec![Edge::new("start", "check"), Edge::new("check", "next")],
+        };
+        let flow = super::save_subflow_test(&pool, &definition).await;
+        let run = queue::enqueue(
+            &pool,
+            TENANT,
+            flow,
+            queue::Start {
+                table_authority: Authority {
+                    access: Access::Read,
+                    actor: None,
+                },
+                ..queue::Start::new("manual", queue::RunMode::Manual)
+            },
+            input,
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let claim = queue::claim_next(&pool, "filter").await.unwrap().unwrap();
+        let outcome = execute_parallel(&pool, claim).await;
+        let items = async |node, port| {
+            queue::port_items(&pool, TENANT, run, node, port)
+                .await
+                .unwrap()
+        };
+        (
+            outcome,
+            items("check", MAIN).await,
+            items("check", "error").await,
+            items("next", MAIN).await,
+        )
+    };
+    for (pass, passed) in [("exists", vec![0, 2]), ("notExists", vec![1])] {
+        let expected: Vec<_> = passed.iter().map(|&i: &usize| orders[i].clone()).collect();
+        let (outcome, main, _, next) = run(pass, &filters, &orders, OnError::Stop, false).await;
+        assert_eq!(outcome, Outcome::Succeeded);
+        assert_eq!(main, expected);
+        let origins: Vec<_> = next.iter().map(|item| item["origin"].clone()).collect();
+        let ids: Vec<_> = expected.iter().map(|item| item["id"].clone()).collect();
+        assert_eq!(origins, ids);
+
+        // A failed check stops, forwards or reports the input. It never means "no row".
+        let (outcome, main, ..) = run(pass, &filters, &missing, OnError::Stop, false).await;
+        assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
+        assert!(main.is_empty());
+        let (outcome, main, ..) = run(pass, &nothing, &orders, OnError::Stop, false).await;
+        assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
+        assert!(main.is_empty());
+        let (outcome, main, ..) = run(pass, &filters, &missing, OnError::Continue, false).await;
+        assert_eq!(outcome, Outcome::Succeeded);
+        assert_eq!(json!(main), missing);
+        let (outcome, main, errors, _) =
+            run(pass, &filters, &missing, OnError::ErrorOutput, false).await;
+        assert_eq!(outcome, Outcome::Succeeded);
+        assert!(main.is_empty());
+        assert_eq!(errors.len(), 2);
+    }
+    // The table has rows, so without conditions nothing passes "no row".
+    let (outcome, main, _, next) =
+        run("notExists", &json!([]), &orders, OnError::Stop, false).await;
+    assert_eq!(outcome, Outcome::Succeeded);
+    assert!(main.is_empty() && next.is_empty());
+    let (outcome, main, ..) = run("notExists", &json!([]), &orders, OnError::Stop, true).await;
+    assert_eq!(outcome, Outcome::Succeeded);
+    assert_eq!(main, [json!({})]);
+    let (_, main, ..) = run("exists", &json!([]), &orders, OnError::Stop, true).await;
+    assert_eq!(json!(main), orders);
+}
+
+/// Runs the children of `parent` and the resumed parent, which share a queue.
+async fn drain(pool: &PgPool, parent: Uuid) -> Outcome {
+    for _ in 0..30 {
+        let claim = queue::claim_next(pool, "loop")
+            .await
+            .unwrap()
+            .expect("the parent is still unfinished");
+        let (id, fence) = (claim.id, claim.claim());
+        let outcome = execute_parallel(pool, claim).await;
+        let (status, error) = match &outcome {
+            Outcome::Suspended => continue,
+            Outcome::Succeeded => (RunStatus::Succeeded, None),
+            Outcome::Failed(error) => (RunStatus::Failed, Some(error.as_str())),
+            other => panic!("{other:?}"),
+        };
+        queue::finish(pool, fence, status, error).await.unwrap();
+        if id == parent {
+            return outcome;
+        }
+    }
+    panic!("the loop did not finish");
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn row_exists_filter_can_drop_a_page_but_not_the_result_of_a_condition(pool: PgPool) {
+    let pool = super::mapping::versioned_pool(pool).await;
+    let (table, filters) = imported(&pool).await;
+    let start = async |control: Value, steps: Vec<wormation_engine::Node>| {
+        let mut container = node("loop", "core.loop", control);
+        container.behavior_version = Some(2);
+        let mut edges = vec![
+            Edge::new("start", "loop"),
+            Edge::new("loop", &steps[0].id).ports("body", "main"),
+        ];
+        for pair in steps.windows(2) {
+            edges.push(Edge::new(&pair[0].id, &pair[1].id));
+        }
+        let mut nodes = vec![node("start", "trigger.start", json!({})), container];
+        nodes.extend(steps);
+        let definition = FlowDefinition { nodes, edges };
+        let flow = super::save_subflow_test(&pool, &definition).await;
+        let run = queue::enqueue(
+            &pool,
+            TENANT,
+            flow,
+            queue::Start {
+                table_authority: Authority {
+                    access: Access::Read,
+                    actor: None,
+                },
+                ..queue::Start::new("manual", queue::RunMode::Manual)
+            },
+            &json!({"email":"X"}),
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        (run, drain(&pool, run).await)
+    };
+    let mut tx = pool.begin().await.unwrap();
+    let schema = tables::row_schema(&mut tx, TENANT, table, false)
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    let mut same_row = filters.clone();
+    same_row[0]["value"] = json!(format!("{{{{ $json.{} }}}}", schema.columns[0].key));
+    // Every row is in the table, so no page has an item that passes.
+    let mut read = node(
+        "read",
+        KIND,
+        json!({"operation":"list","tableId":table,"limit":1,"pagination":true}),
+    );
+    read.behavior_version = Some(4);
+    let (run, outcome) = start(
+        json!({"mode":"pagination","source":"read","port":"page","target":"cursor",
+            "condition":"{{ $json.hasMore }}","nextValue":"{{ $json.nextCursor }}"}),
+        vec![
+            read,
+            exists_filter("check", table, &same_row, "notExists"),
+            node("next", "core.noop", json!({})),
+        ],
+    )
+    .await;
+    assert_eq!(outcome, Outcome::Succeeded);
+    let summary = queue::port_items(&pool, TENANT, run, "loop", MAIN)
+        .await
+        .unwrap();
+    assert_eq!(summary[0]["iterations"], 3);
+    assert_eq!(summary[0]["itemsProcessed"], 3);
+
+    let until = json!({"mode":"condition","check":"until","condition":"{{ $json.email == 'X' }}"});
+    for (pass, succeeds) in [("exists", true), ("notExists", false)] {
+        let check = exists_filter("check", table, &filters, pass);
+        let (_, outcome) = start(until.clone(), vec![check]).await;
+        assert_eq!(outcome == Outcome::Succeeded, succeeds);
+        if !succeeds {
+            assert!(
+                matches!(&outcome, Outcome::Failed(error) if error.contains("expected exactly one")),
+                "{outcome:?}"
+            );
+        }
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn row_exists_filter_runs_at_any_position_in_a_loop(pool: PgPool) {
+    let pool = super::mapping::versioned_pool(pool).await;
+    let (table, filters) = imported(&pool).await;
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    let orders: Vec<Value> = ["X", "Y", "Z", "W", "X"]
+        .iter()
+        .enumerate()
+        .map(|(id, email)| json!({"id":id,"email":email}))
+        .collect();
+    let expected = [orders[1].clone(), orders[3].clone()];
+    let start = async |flow, input: &Value| {
+        let options = queue::Start {
+            table_authority: Authority {
+                access: Access::Read,
+                actor: None,
+            },
+            ..queue::Start::new("manual", queue::RunMode::Manual)
+        };
+        queue::enqueue(&pool, TENANT, flow, options, input, None)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    for position in 0..3 {
+        for config in [
+            json!({"batchSize":1}),
+            json!({"batchSize":10}),
+            json!({"batchSize":1,"execution":"parallel","concurrency":2}),
+        ] {
+            let mut steps = vec![
+                node("one", "core.noop", json!({})),
+                node("two", "core.noop", json!({})),
+            ];
+            steps.insert(
+                position,
+                exists_filter("check", table, &filters, "notExists"),
+            );
+            let mut edges = vec![
+                Edge::new("start", "loop"),
+                Edge::new("loop", &steps[0].id).ports("body", "main"),
+            ];
+            for pair in steps.windows(2) {
+                edges.push(Edge::new(&pair[0].id, &pair[1].id));
+            }
+            let mut nodes = vec![
+                node("start", "trigger.start", json!({})),
+                node("loop", "core.loop", config.clone()),
+            ];
+            nodes.extend(steps);
+            let mut definition = FlowDefinition { nodes, edges };
+            registry.enable_versioned_writes();
+            flows::validate(&registry, &definition).unwrap();
+            let flow = super::save_subflow_test(&pool, &definition).await;
+            let run = start(flow, &json!(orders)).await;
+            assert_eq!(
+                drain(&pool, run).await,
+                Outcome::Succeeded,
+                "{config} at {position}"
+            );
+            let done = queue::port_items(&pool, TENANT, run, "loop", MAIN)
+                .await
+                .unwrap();
+            assert_eq!(done, expected, "{config} at {position}");
+
+            // An item without the compared value stops the loop. It is not "no row".
+            let run = start(flow, &json!([orders[1], {"id":9}])).await;
+            let outcome = drain(&pool, run).await;
+            assert!(matches!(outcome, Outcome::Failed(_)), "{outcome:?}");
+
+            definition
+                .nodes
+                .iter_mut()
+                .find(|node| node.id == "check")
+                .unwrap()
+                .config["existsOutput"] = json!("branches");
+            let error = flows::validate(&registry, &definition).unwrap_err();
+            assert!(
+                error.to_string().contains("Set Output to Filter"),
+                "{error}"
+            );
+        }
+    }
+}
+
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
 async fn contact_fields_round_trip_and_unique_batch_failure(pool: PgPool) {

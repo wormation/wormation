@@ -308,6 +308,29 @@ export function legacyDatabase(type: string | undefined, version = 1) {
   return isDatabaseNode(type) && type !== 'integration.mssql' && type !== 'integration.oracle' && version < 2
 }
 
+export const ROW_EXISTS_LOOP_HINT = 'Set Output to Filter to use Row Exists in a loop.'
+
+/** Behavior version that added the filter output to Row Exists; mirrors `row_exists::filter_version`. */
+export function rowExistsFilterVersion(type: string | undefined) {
+  if (type === 'core.internal_table') return 4
+  if (!isDatabaseNode(type)) return undefined
+  return type === 'integration.mssql' || type === 'integration.oracle' ? 2 : 3
+}
+
+export function supportsRowExistsFilter(type: string | undefined, version = 1) {
+  const since = rowExistsFilterVersion(type)
+  return since !== undefined && version >= since
+}
+
+/** Row Exists sends items to `true` and `false`, which a loop body rejects. */
+export function rowExistsBranches(type: string | undefined, config: Config) {
+  return rowExistsFilterVersion(type) !== undefined && config.operation === 'exists' && config.existsOutput !== 'filter'
+}
+
+export function rowExistsFilters(type: string | undefined, config: Config) {
+  return rowExistsFilterVersion(type) !== undefined && config.operation === 'exists' && config.existsOutput === 'filter'
+}
+
 /** Output ports for a node; mirrors the server's `Node::output_ports`. */
 export function hasRuntimePorts(type: NodeType | undefined) {
   return type?.dynamicOutputs && type.type !== 'core.approval' && type.type !== 'ai.classify' && type.type !== 'core.switch' && !isDatabaseNode(type.type)
@@ -330,7 +353,9 @@ export function outputPorts(type: NodeType | undefined, config: Config, settings
     } else if (type?.type === 'ai.classify') {
       ports = [...(cfg.categories ?? []).map((_, i) => String(i)), 'other']
     } else if (isDatabaseNode(type?.type)) {
-      if (config.operation === 'exists' && !legacyDatabase(type.type, type.behaviorVersion)) ports = ['true', 'false']
+      if (config.operation === 'exists' && !legacyDatabase(type.type, type.behaviorVersion)) {
+        ports = config.existsOutput === 'filter' && supportsRowExistsFilter(type.type, type.behaviorVersion) ? [MAIN] : ['true', 'false']
+      }
       else ports = config.operation === 'select' && config.pagination === true ? [MAIN, 'page'] : [MAIN]
     } else {
       ports = (cfg.rules ?? []).map((_, i) => String(i))

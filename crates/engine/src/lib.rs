@@ -17,6 +17,7 @@ pub mod iteration;
 pub mod link;
 pub mod log;
 mod node_settings;
+pub mod row_exists;
 pub mod state;
 pub mod workflow_git;
 pub mod workspace;
@@ -571,6 +572,12 @@ impl FlowDefinition {
                 .or_insert_with(|| catalog.output_ports(from))
                 .contains(&edge.from_port)
             {
+                if edge.from_port == MAIN_PORT && row_exists::branches(from) {
+                    return Err(ValidationError::InvalidType {
+                        node: from.id.clone(),
+                        reason: row_exists::HINT.into(),
+                    });
+                }
                 return Err(ValidationError::UnknownPort {
                     node: from.id.clone(),
                     direction: "output",
@@ -638,7 +645,11 @@ impl FlowDefinition {
                         .iter()
                         .any(|p| p == MAIN_PORT)
                 {
-                    return Err(invalid("A loop step needs a main output.".into()));
+                    return Err(invalid(if row_exists::branches(node) {
+                        row_exists::HINT.into()
+                    } else {
+                        "A loop step needs a main output.".into()
+                    }));
                 }
                 if node.kind == LOOP_KIND && !node.pin_data.is_empty() {
                     return Err(invalid("Pin the step before the loop instead.".into()));
@@ -716,6 +727,12 @@ impl FlowDefinition {
                     .flatten()
                     .filter(|e| step.kind != LOOP_KIND || e.from_port != "body");
                 next = links.next();
+                if row_exists::branches(step) && next.is_some() {
+                    return Err(ValidationError::InvalidType {
+                        node: step.id.clone(),
+                        reason: row_exists::HINT.into(),
+                    });
+                }
                 if next.is_some_and(|e| e.from_port != MAIN_PORT) || links.next().is_some() {
                     return Err(invalid());
                 }
@@ -847,6 +864,17 @@ mod tests {
             graph.edges.push(conflict);
             assert!(graph.loop_bodies().is_err());
             graph.edges.pop();
+        }
+        for kind in ["integration.postgres", internal_table::KIND] {
+            graph.nodes[1].kind = kind.into();
+            graph.nodes[1].config = serde_json::json!({"operation":"exists"});
+            graph.edges.push(edge("step", "done").ports("true", "main"));
+            graph.nodes[2].kind = "core.noop".into();
+            let error = graph.loop_bodies().unwrap_err().to_string();
+            assert!(error.contains(row_exists::HINT), "{error}");
+            graph.edges.pop();
+            graph.nodes[1].config["existsOutput"] = "filter".into();
+            assert_eq!(graph.loop_bodies().unwrap()["loop"].len(), 1);
         }
     }
 

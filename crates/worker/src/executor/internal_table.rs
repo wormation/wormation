@@ -5,6 +5,7 @@ use wormation_db::{Uuid, internal_tables as store, queue};
 use wormation_engine::{
     Node, NodeCatalog,
     internal_table::{Action, Batch, ClockBounds, Edit, FILTER_BYTES, Filters, PAGE},
+    row_exists::Output as RowOutput,
 };
 use wormation_nodes::{ItemParents, MAIN, PortItems, PortParents};
 
@@ -59,7 +60,7 @@ fn resolve_clocks(
     };
     match action {
         Action::List { query, clocks, .. } => resolve(&mut query.filters, clocks)?,
-        Action::Exists(checks) => {
+        Action::Exists { checks, .. } => {
             for (index, check) in checks.iter_mut().enumerate() {
                 resolve(&mut check.filters, &check.clocks)
                     .map_err(|error| store::Error::Invalid(format!("item {index}: {error}")))?;
@@ -115,7 +116,14 @@ impl Execution<'_> {
         let start = trace.begin();
         let mut tx = self.pool.begin().await?;
         let is_list = matches!(batch.action, Action::List { .. });
-        let is_exists = matches!(batch.action, Action::Exists(_));
+        let is_exists = matches!(batch.action, Action::Exists { .. });
+        let branching = matches!(
+            batch.action,
+            Action::Exists {
+                output: RowOutput::Branches,
+                ..
+            }
+        );
         let mut branches = PortParents::new();
         let outcome = tokio::select! {
             biased;
@@ -169,7 +177,7 @@ impl Execution<'_> {
         if queue::cancel_requested(self.pool, self.claim).await? {
             return Ok(Step::Halt(Outcome::Cancelled));
         }
-        if !is_exists && output.values().all(Vec::is_empty) && node.settings.emit_empty_success {
+        if !branching && output.values().all(Vec::is_empty) && node.settings.emit_empty_success {
             output.insert(MAIN.into(), vec![json!({})]);
         }
         self.store_output(
@@ -229,12 +237,17 @@ impl Execution<'_> {
         };
         let mut output = PortItems::new();
         let items: Vec<Value> = match batch.action {
-            Action::Exists(checks) => {
+            Action::Exists {
+                checks,
+                output: routing,
+            } => {
                 for (index, check) in checks.into_iter().enumerate() {
                     let hit = store::row_exists(tx, self.tenant, &schema, &check.filters)
                         .await
                         .map_err(|error| store::Error::Invalid(format!("item {index}: {error}")))?;
-                    let port = if hit { "true" } else { "false" };
+                    let Some(port) = routing.port(hit) else {
+                        continue;
+                    };
                     output.entry(port.into()).or_default().push(check.item);
                     branches
                         .entry(port.into())

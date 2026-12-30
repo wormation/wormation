@@ -907,6 +907,42 @@ the probe checks for any row. Errors fail the check; an empty branch skips its
 consumer. This read does not lock a row across nodes. For concurrent writes use
 a unique constraint and *Upsert row*.
 
+[#row-exists-filter]
+=== Filter items by Row Exists
+
+Set *Output* to *Filter* to get a single `main` output, which a
+xref:development:subflows.adoc[loop] needs. This requires behavior v3 on PostgreSQL,
+MySQL and MariaDB, v2 on SQL Server and Oracle, and v4 on Internal Table.
+
+[cols="1,1,2"]
+|===
+|Pass items when |Matching rows |Result
+
+|*A row exists* (default)
+|One or more
+|The original item continues on `main`. Otherwise it is dropped.
+
+|*No row exists*
+|None
+|The original item continues on `main`. Otherwise it is dropped.
+|===
+
+For example, import only new orders: in a *For each* loop, check
+`imported_orders` for `order_id` equal to `{{ $json.id }}`, choose *No row exists*,
+then insert the order. Two parallel iterations can both find no row, so add
+a unique constraint and use *Upsert row* if duplicates matter.
+
+If nothing passes, the following steps are skipped. A failed check is an error
+and never counts as a missing row. With *On error* set to *Continue on the main
+output*, all items of the failed batch pass the filter without a check. Keep
+*Stop the run* if they must not.
+
+Through the API or MCP, set `existsOutput` to `filter` and `passWhen` to `exists`
+or `notExists`. Existing nodes keep `true` and `false`. Choose *Preview upgrade*
+in a draft to use the filter.
+
+=== Count and change rows
+
 *Count Rows* returns `{"count":0}` on a miss and counts the entire table if
 there are no filters. It can cost more than an existence check. Counts above
 9,007,199,254,740,991 fail instead of rounding.

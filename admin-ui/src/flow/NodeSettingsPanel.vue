@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Backoff, type NodeSettings, NodeSettingsSchema, OnError, type RetrySettings, RetrySettingsSchema } from '@/gen/wormation/v1/flow_pb'
 
-const props = defineProps<{ settings?: NodeSettings; canEmitEmptySuccess: boolean; readonly?: boolean }>()
+const props = defineProps<{ settings?: NodeSettings; canEmitEmptySuccess: boolean; filtersRows?: boolean; readonly?: boolean }>()
 const emit = defineEmits<{ update: [settings: NodeSettings] }>()
 const onError = [
   { value: String(OnError.STOP), label: 'Stop the run', mode: OnError.STOP },
@@ -61,6 +61,13 @@ function chooseBackoff(value: string | undefined) {
         :disabled="readonly"
         @update:model-value="chooseError"
       />
+      <p
+        v-if="filtersRows && settings?.onError === OnError.CONTINUE"
+        role="alert"
+        class="text-xs text-destructive"
+      >
+        If the check fails, all items pass the filter.
+      </p>
     </div>
     <div
       v-if="canEmitEmptySuccess"

@@ -490,6 +490,7 @@ export default {
         'Limit defaults to 50. More rows may match. Enable Paginate results to get one page item even for zero rows. If hasMore is true, pass {{ $json.nextCursor }} from page to Page cursor on another read with the same table and filters. Keep a fixed time cutoff across pages because a changed filter invalidates the cursor.',
         'Legacy and v1 nodes always paginate. Preview the upgrade in an editable draft to keep pagination enabled. Turning it off clears the cursor. Review connections and pins before confirming. Undo restores them together.',
         'In Internal Table v3, choose Row Exists to route up to 100 inputs. With Email equal to {{ $json.email }} and Active set to Is true, orders A/X and C/X go to true if X is active. B/Y goes to false if Y is inactive. Multiple matches still send one unchanged order. No filters checks whether any row exists. Use Select Rows to retrieve records.',
+        'From v4, set Output to Filter to continue on one output. Pass items when A row exists keeps A/X and C/X. No row exists keeps B/Y.',
         'To find requests with priority above 2 that are open or awaiting review, keep All (AND) at the top. Add a Priority condition with Greater than and 2, then choose Add group and set that group to Any (OR).',
         'In the group, add two conditions on Status: Starts with open and Ends with review. These operators ignore case and match the text you enter literally. Use Expression next to a value to read it from the workflow input.',
         'Execute the workflow and open the node’s Output to check the matching rows. If a column is unavailable, choose another column or remove its condition before running again.',
@@ -588,6 +589,9 @@ export default {
         'Check the node header for Behavior v2. On v1, choose Preview upgrade to v2 in a draft. If only legacy operations are available, ask an administrator to check deployment versions and protocol activation in Workers, then reopen the editor.',
         'Choose Row Exists (previously Record Exists), a schema or database and a table. Add a condition such as customer_id equals {{ $json.id }}. With no conditions, any row counts.',
         'Connect true and false separately. Each branch receives the unchanged matching or missing items in order. A failed check is an error. For concurrent writes, use a unique key and Upsert row.',
+        'To continue on a single output, set Output to Filter. Choose A row exists or No row exists under Pass items when. Other items are dropped. This needs version 3, or version 2 on SQL Server and Oracle.',
+        'Inside a loop, choosing Row Exists selects Filter for you. For example, choose No row exists to import only orders that are not in your table yet.',
+        'With On error set to Continue on the main output, items pass the filter if the check fails. Keep Stop the run to prevent this.',
       ],
     },
     {

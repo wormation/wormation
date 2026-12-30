@@ -36,6 +36,18 @@ describe('Loop over items', () => {
     }
   })
 
+  it('explains how to use Row Exists in a loop', () => {
+    const flow = fixture()
+    const check = flow.nodes.find(n => n.id === 'check')
+    if (!check) throw Error('missing step')
+    check.type = 'core.internal_table'
+    const loop = create(NodeTypeSchema, { type: 'core.loop' })
+    check.configJson = JSON.stringify({ operation: 'exists' })
+    expect(() => wrapLoop(flow, ids, loop)).toThrow('Set Output to Filter')
+    check.configJson = JSON.stringify({ operation: 'exists', existsOutput: 'filter' })
+    expect(wrapLoop(flow, ids, loop).nodes[0]?.type).toBe('core.loop')
+  })
+
   it('names the step or connection that cannot be wrapped', () => {
     const loop = create(NodeTypeSchema, { type: 'core.loop' })
     const wrap = (selection: string[], edges: { from: string; to: string; fromPort?: string; toPort?: string }[] = []) => {

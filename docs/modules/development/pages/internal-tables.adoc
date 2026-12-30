@@ -367,6 +367,9 @@ Update reject new assignments of archived keys, including from expressions.
   input and its links. No filters checks for any row. Invalid filters fail
   the batch. Upgrade all workers and servers before selecting v3 in a draft.
   Previewing a v1 upgrade preserves pagination; published versions stay pinned.
+  From v4, set *Output* to *Filter* for a single `main` output, for example in
+  a loop. *Pass items when* keeps orders with a matching record (default) or
+  without one. See xref:nodes:integrations.adoc#row-exists-filter[Filter items by Row Exists].
 * *Select Rows* evaluates expressions on the first input item and returns one
   batch on `main`, one item per row. *Limit* defaults to 50. More rows may
   match, even when the byte limit cuts a batch short. Enable *Paginate results*

@@ -86,7 +86,7 @@ import { type AssistantEntry, editorAssistant, expressionDraft } from './assista
 import { mappingContext, mappingNeighbors } from './fields/mapping'
 import { connectionAvailable, insertionPorts, sameConnection, splitEdge } from './connections'
 import { copyGraph, duplicateGraph, EditorHistory, type IdChange, layoutGraph, layouts, type LayoutAxis, preservesTrigger } from './editorCommands'
-import { type Config, DRAG_TYPE, bypassPort, defaultConfig, hasRuntimePorts, inputPorts, isCallbackTrigger, isDatabaseNode, isPlugin, LINK_IN, LINK_OUT, outputPorts, parameterExpression, setParameterExpression } from './schema'
+import { type Config, DRAG_TYPE, bypassPort, defaultConfig, hasRuntimePorts, inputPorts, isCallbackTrigger, isDatabaseNode, isPlugin, LINK_IN, LINK_OUT, outputPorts, parameterExpression, ROW_EXISTS_LOOP_HINT, rowExistsBranches, rowExistsFilterVersion, setParameterExpression, supportsRowExistsFilter } from './schema'
 import type { PortNeed } from './nodeSearch'
 import { flowPackage } from './packageContext'
 import { type QuickAddLink, type XY, inputPortFree, outputKey, overlaps, placeAtPoint, quickAddConnection, quickAddKey } from './quickAdd'
@@ -957,8 +957,8 @@ function moveIntoFrame(id: string) {
     return
   }
   if (target?.data.type === LOOP && (typeOf(id)?.trigger || node.data.type === 'core.note'
-    || !inputPorts(typeOf(id), node.data.config).includes('main') || !outputPorts(typeOf(id), node.data.config).includes('main'))) {
-    toast.error('Choose a step with a main input and output.')
+    || !inputPorts(typeOf(id), node.data.config).includes('main') || !outputPorts(typeOf(id), node.data.config, undefined, node.data.runtimePorts).includes('main'))) {
+    toast.error(rowExistsBranches(node.data.type, node.data.config) ? ROW_EXISTS_LOOP_HINT : 'Choose a step with a main input and output.')
     arrange()
     return
   }
@@ -1932,20 +1932,30 @@ async function updateConfig(config: Config) {
     }
   }
   const previous = data.config.operation
+  // A loop body has no place for two outputs. Choose the filter in the same edit.
+  if (previous !== 'exists' && loopOwner(id) && rowExistsBranches(data.type, config)) {
+    if (!supportsRowExistsFilter(data.type, data.behaviorVersion)) {
+      toast.error(`Upgrade this node to v${rowExistsFilterVersion(data.type)} to use Row Exists in a loop.`)
+      return
+    }
+    config = { ...config, existsOutput: 'filter' }
+  }
   const table = type?.type === 'core.internal_table'
   const list = (previous ?? 'list') === 'list'
   const leaving = table && list && (config.operation ?? 'list') !== 'list'
+  const reroute = previous === 'exists' && config.operation === 'exists'
+    && (data.config.existsOutput ?? 'branches') !== (config.existsOutput ?? 'branches')
   const toggle = table && (type.behaviorVersion ?? 1) >= 2 && list && data.config.pagination !== config.pagination
   // SQL editors can start with an incomplete table or predicate. Only
   // inspect a SQL transition if it could discard an existing output.
-  const sqlTransition = isDatabaseNode(type?.type) && previous !== config.operation
-    && (previous === 'exists' || config.operation === 'exists')
+  const sqlTransition = isDatabaseNode(type?.type) && (reroute || previous !== config.operation
+    && (previous === 'exists' || config.operation === 'exists'))
   const proposed = sqlTransition ? outputPorts(type, config, data.settings) : []
   const owner = boundLoop(id)
   const losesBinding = owner && !preset(id, { ...data, config }, table
     ? ((data.behaviorVersion ?? 1) === 1 || config.pagination === true ? ['page'] : [])
     : outputPorts(type, config, undefined, data.runtimePorts))?.targets.includes(String(owner.data.config.target))
-  const inspect = losesBinding || table && (toggle || (previous ?? 'list') !== (config.operation ?? 'list'))
+  const inspect = losesBinding || table && (toggle || reroute || (previous ?? 'list') !== (config.operation ?? 'list'))
     || sqlTransition && (edges.value.some(e => e.source === id && !proposed.includes(port(e.sourceHandle)))
       || Object.keys(parseConfig(data.pinData || '{}')).some(key => !proposed.includes(key)))
   if (hasRuntimePorts(type) && !inspect) {
@@ -2069,8 +2079,11 @@ async function upgradeBehavior(pluginType?: string, samples: unknown[] = []) {
   let preview = list ? 'Enable Paginate results to preserve the cursor and page output.'
     : data.type === LOOP ? 'Keep For each and all existing batch options.' : ''
   if (data.type === 'core.approval') preview = 'Keep existing routes and forward the original batch. Reviewers must sign in and decide in Approvals.'
-  if (data.type === 'core.internal_table' && version >= 3) {
+  if (data.type === 'core.internal_table' && version >= 3 && (data.behaviorVersion ?? 1) < 3) {
     preview += ' Row Exists becomes available. The selected operation stays the same.'
+  }
+  if (supportsRowExistsFilter(data.type, version)) {
+    preview = `${preview || 'Keep the current configuration.'} Row Exists can also filter items on one output, for example in a loop.`.trim()
   }
   if (version === 2 && (data.type === 'core.code' || data.type === 'core.set')) {
     const source = data.type === 'core.code' ? 'JavaScript results' : 'Number assignments'

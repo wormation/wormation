@@ -65,7 +65,10 @@ function moveSort(index: number, direction: number) {
       v-if="config.operation === 'exists'"
       class="text-sm"
     >
-      Route each original item to true or false. Without conditions, check whether the table has any rows.
+      {{ config.existsOutput !== 'filter' ? 'Route each original item to true or false.'
+        : config.passWhen === 'notExists' ? 'Pass each original item on main if no row matches. Drop the others.'
+          : 'Pass each original item on main if a row matches. Drop the others.' }}
+      Without conditions, check whether the table has any rows.
     </p>
     <p
       v-else-if="config.operation === 'count'"

@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- **Row Exists** can filter items on a single output, so you can use it inside
+  a loop. Set **Output** to **Filter** and pass items when a row exists or when
+  none exists. Available in PostgreSQL, MySQL and MariaDB v3, SQL Server and
+  Oracle v2, and Internal Table v4. Upgrade the server and all workers first.
+  Existing nodes keep their `true` and `false` outputs. Before downgrading, stop
+  flows that use these versions.
+
 ### Fixed
 
 - On phones, node details open full screen so the title no longer wraps

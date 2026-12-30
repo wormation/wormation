@@ -1364,6 +1364,7 @@ fn probe_is_bounded_and_versioned() {
                 .output_ports(&config),
             ["true", "false"]
         );
+        filter_output_needs_version(&registry, &kind, config.clone(), 3);
         let probe = select::Selection::target(db, &config)
             .unwrap()
             .probe(&Scope::bare("", &Value::Null))
@@ -1379,10 +1380,43 @@ fn probe_is_bounded_and_versioned() {
     }
 }
 
+fn filter_output_needs_version(registry: &Registry, kind: &str, mut config: Value, version: u32) {
+    let [old, new] = [version - 1, version].map(|v| registry.lookup(kind, Some(v)).unwrap());
+    let field = |node: &Arc<dyn Node>, name: &str| {
+        node.descriptor().config_schema["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|field| field["name"] == name)
+    };
+    assert_eq!(new.output_ports(&config), ["true", "false"]);
+    config["existsOutput"] = json!("filter");
+    for name in ["existsOutput", "passWhen"] {
+        assert!(field(&new, name) && !field(&old, name));
+    }
+    assert_eq!(old.output_ports(&config), ["true", "false"]);
+    let error = old.check_config(&config).unwrap_err();
+    assert!(error.contains(&format!("v{version}")), "{error}");
+    assert_eq!(new.output_ports(&config), ["main"]);
+    new.check_config(&config).unwrap();
+    config["passWhen"] = json!("never");
+    assert!(new.check_config(&config).is_err());
+}
+
+#[test]
+fn filter_output_is_versioned_on_sql_server_and_oracle() {
+    let mut registry = Registry::default();
+    register(&mut registry);
+    for kind in ["integration.mssql", "integration.oracle"] {
+        let config = json!({"operation":"exists","namespace":"SHOP","relation":"ORDERS"});
+        filter_output_needs_version(&registry, kind, config, 2);
+    }
+}
+
 impl TestCredential {
     async fn v2(&self, mut config: Value, input: Vec<Value>) -> Result<PortItems, NodeError> {
         config["credential"] = json!(Uuid::nil());
-        self.run_node(&extended::Extended(self.db), config, input)
+        self.run_node(&extended::Extended(self.db, true), config, input)
             .await
     }
 }
@@ -1390,7 +1424,7 @@ impl TestCredential {
 #[test]
 fn guarded_writes_and_routine_modes() {
     for db in [Database::Postgres, Database::Mysql, Database::Mariadb] {
-        let node = extended::Extended(db);
+        let node = extended::Extended(db, true);
         for op in ["update", "delete"] {
             let mut cfg = json!({"operation":op,"namespace":"test","relation":"orders","writeFields":[{"column":"name","literal":"O'Reilly"}]});
             assert!(node.check_config(&cfg).is_err());
@@ -1703,6 +1737,25 @@ async fn live(db: Database, port_var: &str) {
     let result = fixture.v2(probe.clone(), abc.clone()).await.unwrap();
     assert_eq!(result["true"], [&abc[0], &abc[2]].map(Clone::clone));
     assert_eq!(result["false"], [abc[1].clone()]);
+    for (pass, expected) in [
+        ("exists", vec![abc[0].clone(), abc[2].clone()]),
+        ("notExists", vec![abc[1].clone()]),
+    ] {
+        let mut filter = probe.clone();
+        filter["existsOutput"] = json!("filter");
+        filter["passWhen"] = json!(pass);
+        let result = fixture.v2(filter.clone(), abc.clone()).await.unwrap();
+        assert_eq!(result, PortItems::from([("main".into(), expected)]));
+        // A failed check is an error, not a missing row.
+        assert!(
+            fixture
+                .v2(filter.clone(), vec![abc[1].clone(), json!({})])
+                .await
+                .is_err()
+        );
+        filter["relation"] = json!("no such table");
+        assert!(fixture.v2(filter, abc.clone()).await.is_err());
+    }
     assert!(
         fixture
             .v2(probe, vec![abc[0].clone(), json!({})])

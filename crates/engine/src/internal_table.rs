@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::row_exists;
+
 pub const KIND: &str = "core.internal_table";
 pub const BATCH_LIMIT: usize = 100;
 pub const PAGE: &str = "page";
@@ -343,11 +345,10 @@ pub struct Config {
 impl Config {
     pub fn pagination(config: &Value, version: u32) -> Result<bool, String> {
         if config["operation"] == "exists" {
-            return if version < 3 {
-                Err("Row Exists requires Internal Table v3".into())
-            } else {
-                Ok(false)
-            };
+            if version < 3 {
+                return Err("Row Exists requires Internal Table v3".into());
+            }
+            return Self::exists_output(config, version).map(|_| false);
         }
         if version == 1 {
             return Ok(true);
@@ -356,6 +357,14 @@ impl Config {
             None => Ok(false),
             Some(Value::Bool(enabled)) => Ok(*enabled),
             _ => Err("pagination must be a literal boolean".into()),
+        }
+    }
+
+    pub fn exists_output(config: &Value, version: u32) -> Result<row_exists::Output, String> {
+        if version < 4 {
+            row_exists::Output::parse_legacy(config, KIND)
+        } else {
+            row_exists::Output::parse(config)
         }
     }
 
@@ -436,7 +445,10 @@ pub struct RowCheck {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    Exists(Vec<RowCheck>),
+    Exists {
+        checks: Vec<RowCheck>,
+        output: row_exists::Output,
+    },
     List {
         query: Query,
         pagination: bool,

@@ -7,6 +7,7 @@ use wormation_engine::internal_table::{
     Action, BATCH_LIMIT, Batch, Cells, ClockBounds, Config, Edit, FILTER_BYTES, Filter, Filters,
     KIND, Operation, Operator, PAGE, Query, RowCheck,
 };
+use wormation_engine::row_exists::{self, Output};
 use wormation_expr::{Scope, is_direct_clock, render_required_value, render_value};
 
 use super::descriptor;
@@ -15,9 +16,9 @@ use crate::{MAIN, Node, NodeContext, NodeDescriptor, NodeError, NodeResult, util
 pub(super) struct InternalTable(pub(super) u32);
 
 #[test]
-fn exists_is_discoverable_only_in_v3_and_ports_do_not_require_complete_filters() {
+fn exists_is_discoverable_since_v3_and_ports_do_not_require_complete_filters() {
     let config = json!({"operation":"exists","filters":{"children":[]}});
-    for version in 1..=3 {
+    for version in 1..=4 {
         let node = InternalTable(version);
         let options = node.descriptor().config_schema["fields"][0]["options"].clone();
         assert_eq!(
@@ -26,11 +27,31 @@ fn exists_is_discoverable_only_in_v3_and_ports_do_not_require_complete_filters()
                 .unwrap()
                 .iter()
                 .any(|o| o["value"] == "exists"),
-            version == 3
+            version >= 3
         );
-        assert_eq!(node.check_config(&config).is_ok(), version == 3);
+        assert_eq!(node.check_config(&config).is_ok(), version >= 3);
     }
-    assert_eq!(InternalTable(3).output_ports(&config), ["true", "false"]);
+    let filter = json!({"operation":"exists","existsOutput":"filter"});
+    for version in [3, 4] {
+        assert_eq!(
+            InternalTable(version).output_ports(&config),
+            ["true", "false"]
+        );
+        assert_eq!(
+            InternalTable(version).check_config(&filter).is_ok(),
+            version == 4
+        );
+        let descriptor = InternalTable(version).descriptor();
+        let fields = descriptor.config_schema["fields"].as_array().unwrap();
+        assert_eq!(
+            fields.iter().any(|field| field["name"] == "existsOutput"),
+            version == 4
+        );
+    }
+    assert_eq!(InternalTable(3).output_ports(&filter), ["true", "false"]);
+    assert_eq!(InternalTable(4).output_ports(&filter), [MAIN]);
+    let error = InternalTable(3).check_config(&filter).unwrap_err();
+    assert!(error.contains("v4"), "{error}");
     assert_eq!(
         InternalTable(3).output_ports(&json!({"pagination":true})),
         [MAIN, PAGE]
@@ -94,6 +115,14 @@ impl Node for InternalTable {
             ]}),
         );
         node.dynamic_outputs = true;
+        if self.0 >= 4 {
+            let fields = node.config_schema["fields"].as_array_mut().unwrap();
+            fields.splice(1..1, row_exists::fields());
+            node.config_schema["examples"] = json!([{
+                "operation":"exists","tableId":"<table ID>","existsOutput":"filter","passWhen":"notExists",
+                "filters":[{"column":"<column ID>","operator":"equal","value":"{{ $json.id }}"}]
+            }]);
+        }
         if self.0 == 1 {
             node.outputs.push(PAGE.into());
         } else {
@@ -122,7 +151,11 @@ impl Node for InternalTable {
 
     fn output_ports(&self, config: &Value) -> Vec<String> {
         if self.0 >= 3 && config["operation"] == "exists" {
-            return vec!["true".into(), "false".into()];
+            return if self.0 >= 4 {
+                Output::ports(config)
+            } else {
+                vec!["true".into(), "false".into()]
+            };
         }
         if config["operation"]
             .as_str()
@@ -178,7 +211,10 @@ impl Node for InternalTable {
                         clocks,
                     })
                     .collect();
-                Action::Exists(checks)
+                Action::Exists {
+                    checks,
+                    output: Config::exists_output(ctx.config, self.0).map_err(NodeError::Config)?,
+                }
             } else if config.operation == Operation::Get {
                 Action::Get(
                     items

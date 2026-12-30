@@ -3,7 +3,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use wormation_db::{PgPool, Uuid, flows as store, retention::FlowSettings, triggers, versions};
-use wormation_engine::{Edge, FlowDefinition, Node, NodeSettings, Position, link};
+use wormation_engine::{Edge, FlowDefinition, Node, NodeSettings, Position, link, row_exists};
 use wormation_nodes::Registry;
 
 use crate::{
@@ -28,6 +28,7 @@ fn gated_kinds() -> impl Iterator<Item = &'static str> {
     ]
     .into_iter()
     .chain(wormation_triggers::input::VERSIONED)
+    .chain(row_exists::database_kinds())
 }
 
 /// Older workers know the version before this one. Version 1 is a new kind that
@@ -35,7 +36,9 @@ fn gated_kinds() -> impl Iterator<Item = &'static str> {
 fn gated_version(kind: &str) -> u32 {
     if matches!(kind, link::OUT_KIND | link::IN_KIND) {
         1
-    } else if matches!(kind, "core.log" | wormation_engine::internal_table::KIND) {
+    } else if let Some(version) = row_exists::filter_version(kind) {
+        version
+    } else if kind == "core.log" {
         3
     } else {
         2
@@ -204,7 +207,8 @@ pub(crate) async fn require_draft_capabilities(
 ) -> Result<()> {
     if definition.nodes.iter().any(|n| {
         (n.behavior_version == Some(gated_version(&n.kind))
-            || (n.kind == wormation_engine::internal_table::KIND && n.behavior_version == Some(2)))
+            || (n.kind == wormation_engine::internal_table::KIND
+                && matches!(n.behavior_version, Some(2 | 3))))
             && gated_kinds().any(|kind| n.kind == kind)
     }) {
         require_capabilities(pool, definition).await?;

@@ -43,6 +43,10 @@ const operations = computed(() => [
   { value: 'delete', label: 'Delete row' },
 ])
 const operation = computed(() => typeof model.value.operation === 'string' ? model.value.operation : 'list')
+const existsOutputs = [{ value: 'branches', label: 'True and false' }, { value: 'filter', label: 'Filter' }]
+const passChoices = [{ value: 'exists', label: 'A row exists' }, { value: 'notExists', label: 'No row exists' }]
+const filtering = computed(() => model.value.existsOutput === 'filter')
+const passWhen = computed(() => model.value.passWhen === 'notExists' ? 'notExists' : 'exists')
 const tableId = computed(() => typeof model.value.tableId === 'string' ? model.value.tableId : '')
 const mapsCells = computed(() => ['create', 'upsert', 'update'].includes(operation.value))
 const writes = computed(() => mapsCells.value || operation.value === 'delete')
@@ -207,6 +211,32 @@ watch([tableId, () => auth.user?.tenantId], async ([id], _, onCleanup) => {
       aria-label="Internal table operation"
       @update:model-value="setOperation"
     />
+    <template v-if="operation === 'exists' && (behaviorVersion ?? 1) >= 4">
+      <label
+        :for="`${nodeId}-exists-output`"
+        class="text-sm font-medium"
+      >Output</label>
+      <SimpleSelect
+        :id="`${nodeId}-exists-output`"
+        :model-value="filtering ? 'filter' : 'branches'"
+        :options="existsOutputs"
+        :disabled="readonly"
+        @update:model-value="set({ existsOutput: $event })"
+      />
+      <template v-if="filtering">
+        <label
+          :for="`${nodeId}-pass-when`"
+          class="text-sm font-medium"
+        >Pass items when</label>
+        <SimpleSelect
+          :id="`${nodeId}-pass-when`"
+          :model-value="passWhen"
+          :options="passChoices"
+          :disabled="readonly"
+          @update:model-value="set({ passWhen: $event })"
+        />
+      </template>
+    </template>
     <TablePicker
       :key="tables ? 'tables' : 'loading'"
       :model-value="tables ? tableId || undefined : undefined"
@@ -285,7 +315,9 @@ watch([tableId, () => auth.user?.tenantId], async ([id], _, onCleanup) => {
         v-if="operation === 'exists'"
         class="text-sm text-muted-foreground"
       >
-        Each input goes unchanged to true if a row matches, or false otherwise.
+        {{ !filtering ? 'Each input goes unchanged to true if a row matches, or false otherwise.'
+          : passWhen === 'notExists' ? 'Each input continues unchanged on main if no row matches. Others are dropped.'
+            : 'Each input continues unchanged on main if a row matches. Others are dropped.' }}
         Without filters, this checks whether the table has any rows. Use Select Rows to retrieve records.
       </p>
       <TableNodeFilters

@@ -128,6 +128,12 @@ when available. Open *View iterations* to inspect child runs. Loops share the 10
 child-run depth limit with sub-flows. Each loop has a 1,000-batch limit,
 100,000-item limit, and the worker byte limit for input waves and results.
 
+Steps in a loop use a single `main` output. To check a database table inside a loop,
+choose *Row Exists* and set *Output* to *Filter*. The editor selects this for
+steps that are already in the loop. An iteration in which no item passes
+succeeds with no results, and the next one starts. See
+xref:nodes:integrations.adoc#row-exists-filter[Filter items by Row Exists].
+
 Drop another loop into the frame for nested iteration. Its input is the
 current outer batch. Pass values across boundaries as ordinary item fields.
 The parent stores the steps in its graph, so they travel with its draft,
@@ -164,9 +170,12 @@ pass `{{ $json.after }}`. For a full HTTP response or GraphQL, use
 process a list inside the same response.
 Missing or multiple control items, repeated tokens, non-advancing offsets
 and non-boolean conditions fail the loop.
+Filters can drop every row of a page. The `page` item still decides whether
+the loop continues.
 
 For *Condition*, *While* checks the seed and each subsequent input before
 dispatch. *Until* always runs once and checks the final step's single object.
+A filter that drops this object fails the loop.
 For example, use `{{ $json.status == 'done' }}` with a delay of 5000 ms.
 An optional `nextInput` object maps that result to the next input, with
 `$run.input` referring to the original seed. Repeated polling results are valid.

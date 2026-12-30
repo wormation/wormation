@@ -31,12 +31,12 @@ test('upgrade a v1 read, clear destructive predicates and save a routine without
   const tile = page.locator('.rm-node').filter({ hasText: 'PostgreSQL' }).locator('.node-tile')
   await tile.dblclick()
   await expect(page.getByText(/Row Exists requires database node v2/)).toBeVisible()
-  await page.getByText('Preview upgrade to v2').click()
+  await page.getByText('Preview upgrade to v3').click()
   await page.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(page.getByText(/Behavior v1/)).toBeVisible()
-  await page.getByText('Preview upgrade to v2').click()
+  await page.getByText('Preview upgrade to v3').click()
   await page.getByRole('button', { name: 'Upgrade draft' }).click()
-  await expect(page.getByText(/Behavior v2/)).toBeVisible()
+  await expect(page.getByText(/Behavior v3/)).toBeVisible()
   async function choose(label: string) {
     await page.locator('#db-operation').click()
     await page.getByRole('option', { name: label, exact: true }).click()
@@ -62,7 +62,7 @@ test('upgrade a v1 read, clear destructive predicates and save a routine without
   await tile.dblclick()
   await expect(page.getByLabel('Direction 1')).toHaveValue('out')
   const saved = (await flows.getFlow({ id: flow.id }, caller)).flow?.nodes.find(n => n.id === 'db')
-  expect(saved?.behaviorVersion).toBe(2)
+  expect(saved?.behaviorVersion).toBe(3)
   expect(JSON.parse(saved?.configJson ?? '{}')).not.toHaveProperty('filters')
 })
 
@@ -80,7 +80,7 @@ for (const [kind, label] of Object.entries({ postgres: 'PostgreSQL', mysql: 'MyS
     await page.locator('.rm-node').filter({ hasText: label }).locator('.node-tile').dblclick()
     const legacy = process.env.E2E_VERSIONED === '0'
     if (legacy) await expect(page.getByText(/only legacy operations/)).toBeVisible()
-    else await expect(page.getByText(/Behavior v2/)).toBeVisible()
+    else await expect(page.getByText(/Behavior v3/)).toBeVisible()
     await page.locator('[id$="-operation"]').click()
     await expect(page.getByRole('option', { name: 'Select Rows', exact: true })).toBeVisible()
     const exists = page.getByRole('option', { name: 'Row Exists', exact: true })
@@ -129,7 +129,7 @@ for (const [kind, label] of Object.entries({ postgres: 'PostgreSQL', mysql: 'MyS
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     await page.locator('.rm-node').filter({ hasText: 'Source rows' }).locator('.node-tile').dblclick()
     await expect(page.getByText(/Row Exists requires database node v2/)).toBeVisible()
-    await page.getByText('Preview upgrade to v2').click()
+    await page.getByText('Preview upgrade to v3').click()
     await page.getByRole('button', { name: 'Upgrade draft' }).click()
     const operation = page.locator('#rows-operation')
     await operation.click()
@@ -137,5 +137,40 @@ for (const [kind, label] of Object.entries({ postgres: 'PostgreSQL', mysql: 'MyS
     await expect(page.getByText(/main → probe/)).toBeVisible()
     await page.getByRole('button', { name: 'Cancel', exact: true }).click()
     await expect(operation).toContainText('Run SQL')
+  })
+
+  test(`insert only new rows in a loop on ${kind}`, async ({ baseURL }) => {
+    test.skip(!port || process.env.E2E_VERSIONED !== '1', 'Needs disposable orders.sample_rows and E2E_VERSIONED=1')
+    if (!baseURL || !port) throw new Error('Missing fixture URL')
+    const transport = createTestTransport(baseURL)
+    const { token } = await createClient(AuthService, transport).login({ email: 'smoke@example.test', password: 'browser-smoke-password' })
+    const caller = { headers: { Authorization: `Bearer ${token}` } }
+    const flows = createClient(FlowService, transport)
+    const runs = createClient(RunService, transport)
+    const { credential } = await createClient(CredentialService, transport).createCredential({
+      name: `${kind} import`, type: kind === 'postgres' ? 'postgres' : 'mysql',
+      fields: { host: '127.0.0.1', port, database: 'orders', username: 'fixture', password: 'fixture', tls: 'disable' },
+    }, caller)
+    const type = `integration.${kind}`
+    const config = { credential: credential?.id, namespace: kind === 'postgres' ? 'public' : 'orders', relation: 'sample_rows' }
+    const { flow } = await flows.saveFlow({ flow: {
+      name: `Import ${kind}`, nodes: [
+        { id: 'start', type: 'trigger.start', configJson: '{}' },
+        { id: 'each', type: 'core.loop', behaviorVersion: 2, configJson: '{"mode":"forEach","batchSize":1}' },
+        { id: 'new', type, behaviorVersion: 3, configJson: JSON.stringify({ ...config, operation: 'exists', existsOutput: 'filter',
+          passWhen: 'notExists', filters: [{ column: 'label', operator: 'eq', value: '{{ $json.id }}' }] }) },
+        { id: 'insert', type, behaviorVersion: 3, configJson: JSON.stringify({ ...config, operation: 'insert',
+          writeFields: [{ column: 'label', expression: '{{ $json.id }}' }] }) },
+      ], edges: [{ from: 'start', to: 'each' }, { from: 'each', fromPort: 'body', to: 'new' }, { from: 'new', to: 'insert' }],
+    } }, caller)
+    if (!flow) throw new Error('Missing flow')
+    const id = `new-${Date.now()}`
+    for (const inserted of [1, 0]) {
+      // The second item repeats the first, so its iteration has nothing to insert.
+      const { runId } = await runs.startRun({ flowId: flow.id, draft: flow, inputJson: JSON.stringify([{ id }, { id }]) }, caller)
+      await expect.poll(async () => (await runs.getRun({ runId }, caller)).state?.run?.status).toBe('succeeded')
+      const { itemsJson } = await runs.getNodeData({ runId, nodeId: 'each', side: DataSide.OUTPUT }, caller)
+      expect(JSON.parse(itemsJson || '[]')).toHaveLength(inserted)
+    }
   })
 }
