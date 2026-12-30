@@ -439,7 +439,11 @@ async fn pause_disable_republish_and_shutdown_close_connections(pool: PgPool) {
         .await
         .unwrap();
     connected(&server, 0).await;
-    assert_eq!(health(&pool, flow).await.status, Status::Waiting);
+    // The connection closes before the lease release saves the status.
+    eventually(5, "waiting status", async || {
+        health(&pool, flow).await.status == Status::Waiting
+    })
+    .await;
     workers::set_pause(&pool, Some(worker.instance), false, false)
         .await
         .unwrap();
