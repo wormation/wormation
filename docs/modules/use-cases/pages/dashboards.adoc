@@ -11,6 +11,9 @@ Give the panel a title. Use the toolbar or switch to *Markdown* to add headings,
 Check the preview, choose *Apply*, move or resize the panel and *Save* the dashboard.
 Readers can expand long instructions. Anyone who can read the dashboard can see the text, even if they cannot read a nearby chart. Leave out secrets.
 
+.Compare the Markdown with the preview before applying the panel.
+image::dashboard-rich-text.png[Rich Text editor showing instructions for reading order counts,896,536,link=self]
+
 Rich Text needs no table, credential or worker. It stays visible when data fails to load or the time range changes.
 Use nonblank Markdown up to 32,768 UTF-8 bytes. HTTP, HTTPS and mailto links are allowed.
 HTML and expressions stay literal, images display their alternative text and checkboxes are read-only.
@@ -49,6 +52,8 @@ For a date or time column, choose a shortcut:
 |Day of week |`1` (Monday) to `7` |`{{ $json.created_at.formatDate("%u") }}`
 |Month of year |`01` to `12` |`{{ $json.created_at.formatDate("%m") }}`
 |===
+
+image::dashboard-expression.png[An Hour of day expression used to group rows in a chart,465,466,link=self]
 
 Choose *Expression* for your own groups:
 
@@ -92,6 +97,8 @@ Drag over the spike or select the first and last buckets using the keyboard.
 Check the offsets for repeated local hours and choose *Apply to dashboard*.
 Selecting 10:00 and 11:00 includes orders up to, but excluding, 12:00.
 Time-filtered tables return to their first page. Unfiltered panels keep their values.
++
+image::dashboard-range.png[Hourly revenue chart with a selected interval and Apply to dashboard button,1072,339,link=self]
 . The custom date fields show UTC. Share the URL, use Back and Forward to revisit a selection or choose *Reset range* for the saved default.
 Auto-refresh keeps custom bounds fixed. Moving a chart's slider changes only that chart's viewport.
 . Open *View data* or expand a table. Sort the rows, check the row count and any truncation notice, then choose *JSON* or *CSV*.

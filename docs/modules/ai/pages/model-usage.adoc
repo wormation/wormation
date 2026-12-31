@@ -18,6 +18,9 @@ including assistant jobs and agent previews.
 . Use *Back* to return to the filtered inventory. Choose *View usage* to
   check whether the old model still receives calls.
 
+.Expand a model to see which credentials and flows use it.
+image::used-models.png[Used Models inventory with an expanded credential and its flow references,1920,701,link=self]
+
 The inventory includes saved drafts, current publications, package drafts,
 active package deployments and the enabled Flow assistant. Unsaved changes,
 earlier revisions, package test snapshots, arbitrary HTTP calls and agent
@@ -33,6 +36,9 @@ Choose a UTC month, the last seven or thirty days, or up to 93 inclusive days
 in *Usage*. Filter by provider, model, credential, flow ID or source. Group
 by model, credential, flow or source. Daily bars use separate peak scales
 for tokens, requests and known spend. Expand *Daily values* for the underlying numbers.
+
+.Compare the daily totals with the breakdown for the selected period.
+image::ai-usage.png[AI Usage report showing limits and daily activity above the grouped totals,1152,1423,link=self]
 
 A request is a model response recorded by the existing token accounting.
 Three item calls and a repair count as four requests. One embedding batch

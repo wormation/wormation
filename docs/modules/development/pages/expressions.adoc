@@ -116,6 +116,9 @@ Ctrl+Space. Press F1 or choose *Help* → *Format codes* to search by meaning
 or by code. A single code changes the part under the cursor. A whole pattern
 replaces the contents of the quoted format.
 
+.Search for “microseconds” to compare whole patterns with individual codes.
+image::date-formats.png[Format codes search showing the matching timestamp pattern and individual codes,622,359,link=self]
+
 [source,expression]
 ----
 {{ formatDate("2026-03-05T13:08:09Z", "%d.%m.%Y %H:%M:%S", "Europe/Berlin") }}

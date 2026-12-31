@@ -199,6 +199,9 @@ Input and Output load one page at a time. In a read-only execution, use the *Inp
 row number highlights the same position in the other view. Filtering, reordering, or
 branching can change which item occupies that position.
 
+.The Limit node returned one order. Switch to JSON to inspect the field types.
+image::flow-output.png[Output table showing order A-104 with status ready,420,390,link=self]
+
 == Inspect execution errors
 
 When an execution fails, the editor shows the error above the canvas and marks failed
@@ -207,6 +210,8 @@ node and open its error in the node panel. Click *Show full error* to read long 
 multiline messages. These details also appear when you open a past execution.
 Use *Copy error* on the banner or node panel to copy the message with the run ID
 and node when available.
+
+image::execution-failure.png[HTTP Request failed with a 404 and offers Show node and Copy error,555,94,link=self]
 
 If an editor action such as saving a draft fails, a notification appears in the
 bottom-right and stays there until dismissed. Use *Show details* when available
@@ -412,6 +417,8 @@ Choose *Align nodes* in the footer, the empty canvas menu or canvas search.
 *Left to right* places successive steps in columns; *Top to bottom* places them in rows.
 Both arrange the whole draft, regardless of selection, and leave notes in place.
 You need at least two nodes other than notes. The canvas fits the new layout when it changes.
+
+image::flow-canvas-actions.png[Canvas menu with Left to right and Top to bottom alignment,160,135,link=self]
 
 Right-click a node or use its *Node actions* (`…`) button to open its details, copy it,
 duplicate it, or delete it. The menu applies to that node even when other nodes are

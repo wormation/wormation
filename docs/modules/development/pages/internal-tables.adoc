@@ -79,6 +79,8 @@ Reverting to tenant-wide uniqueness requires resolving duplicates first.
   single-line input, and Escape discards the current edit. Use *Clear cell* or
   press Delete on a selected cell to empty it. An empty string, false, zero, and
   JSON `null` are stored values.
++
+image::table-cell.png[Editing the Title cell of a request in the grid,500,115,link=self]
 . For a longer value in a *Long text* or *JSON* cell, choose *Open editor* while
   editing, or press Shift+F2 on the selected cell. The dialog highlights and
   indents JSON and marks syntax errors. *Format* changes only the whitespace.
@@ -101,6 +103,8 @@ Reverting to tenant-wide uniqueness requires resolving duplicates first.
   or *Save as view* to give the new combination its own name. If a filtered
   column is deleted, the view shows an error until you choose another view.
   If only a sorted column is deleted, the view opens without that sort.
++
+image::table-view.png[Requests table with one active filter and the Save as view action,575,184,link=self]
 . To link a row, choose a target table and optionally a text label column when
   creating the Link column. Use the row picker to search by ID or label.
   The grid opens the linked row from its label; if the label is empty or removed,

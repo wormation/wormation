@@ -286,6 +286,9 @@ table, topic, queue, folder or mailbox each one uses. *Several writers* marks
 a resource that more than one flow writes to. AI providers are hidden until you
 turn them on. *Show all systems* adds those used by a single flow.
 
+.Follow the arrows from the flow that writes orders to the flow that reads them.
+image::data-flow-map.png[Two flows connected through a shared database with the system details open,1240,384,link=self]
+
 The map recognizes a system by where it leads:
 
 [cols="1,2"]

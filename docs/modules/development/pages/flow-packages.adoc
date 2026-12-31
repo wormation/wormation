@@ -21,9 +21,14 @@ using them. The newest and latest available versions stay visible. *Show all*
 restores the full list. Completed runs and historical revisions can still
 block deletion. This view preference does not affect execution or other users.
 
+.Expand a release to check the entry point and the environment where it runs.
+image::library-releases.png[Release history showing the Validate order entry point and its deployment,958,415,link=self]
+
 Editors can use *Drafts* to resume work, including packages that have never been
 published. Search either view by display title or `namespace/name`. A package
 also appears in search results when one of its older installed titles matches.
+
+image::library-drafts.png[Library Drafts showing Open draft for the unpublished Order checks package,640,343,link=self]
 
 == Author a package
 
