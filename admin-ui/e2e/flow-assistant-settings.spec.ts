@@ -1,12 +1,18 @@
 import { createServer } from 'node:http'
+import { create, toBinary } from '@bufbuild/protobuf'
 import { Code, createClient } from '@connectrpc/connect'
 import { createTestTransport } from './transport'
 import { expect, test } from '@playwright/test'
 
-import { AssistantPurpose, AssistantService } from '../src/gen/wormation/v1/assistant_pb'
+import { assistantDraft } from '../src/flow/assistant'
+import {
+  AssistantPurpose, AssistantService, ChatRequestSchema, ChatResponseSchema,
+  ApplyProposalRequestSchema, ApplyProposalResponseSchema,
+} from '../src/gen/wormation/v1/assistant_pb'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
-import { FlowService } from '../src/gen/wormation/v1/flow_pb'
+import { FlowSchema, FlowService } from '../src/gen/wormation/v1/flow_pb'
+import { RunService } from '../src/gen/wormation/v1/run_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
 import { ColorSchemeMode, SystemService } from '../src/gen/wormation/v1/system_pb'
 
@@ -15,7 +21,7 @@ import { releaseTestTenants } from './tenant-fixture'
 releaseTestTenants('assistant-settings')
 
 test('configure the tenant assistant, use the chosen model, and disable it', async ({ page, browser, baseURL }) => {
-  test.setTimeout(60000)
+  test.setTimeout(90000)
   if (!baseURL) throw new Error('Missing test base URL')
   let guideRequest = ''
   let dateRequest = ''
@@ -75,7 +81,10 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
     const editor = await auth.login({ email: editorEmail, password: account.password })
     const editorCaller = { headers: { Authorization: `Bearer ${editor.token}` } }
     const { flow } = await createClient(FlowService, transport).saveFlow({
-      flow: { name: 'Assistant settings test', nodes: [{ id: 'start', type: 'trigger.start' }] },
+      flow: { name: 'Assistant settings test', nodes: [{
+        id: 'start', type: 'trigger.start',
+        pinDataJson: JSON.stringify({ main: [{ marker: 'private-pin-499', data: 'a'.repeat(980000) }] }),
+      }] },
     }, caller)
     if (!flow) throw new Error('Missing assistant test flow')
     const { credential } = await createClient(CredentialService, transport).createCredential({
@@ -154,12 +163,96 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
     await page.keyboard.press('Escape')
     await expect(panel).toBeHidden()
     const flowUrl = `/flows/${flow.id}`
+    const sizes: number[] = []
+    const methods = new Set<string>()
+    page.on('request', request => {
+      const method = /AssistantService\/(Chat|ApplyProposal)$/.exec(request.url())?.[1]
+      if (method) {
+        methods.add(method)
+        sizes.push(request.postDataBuffer()?.length ?? 0)
+      }
+    })
     await page.goto(flowUrl)
     // The global assistant button can render before the editor registers its handler.
     await expect(page.getByRole('textbox', { name: 'Flow name' })).toHaveValue(flow.name)
     await expect(assistantButton).toHaveText('')
     await assistantButton.click()
     await expect(panel.getByText('Check the tenant allowlist.')).toHaveCount(0)
+    expect(sizes).toEqual([])
+    // Measure real gRPC messages for unsaved drafts exceeding the transport limit.
+    dateReply = JSON.stringify({ answer: 'Edit', operations: [{ op: 'rename', name: 'Updated' }] })
+    let reference: number[] | undefined
+    for (const size of [-1, 1, 980000, 1048400]) {
+      dateRequest = ''
+      const local = create(FlowSchema, {
+        id: flow.id, name: flow.name,
+        nodes: Array.from({ length: 5 }, (_, i) => ({
+          ...flow.nodes[0], id: i ? `n${i}` : 'start', type: i ? 'core.noop' : 'trigger.start',
+          pinDataJson: size < 0 ? '' : JSON.stringify({ main: [{ marker: 'private-pin-499', data: 'a'.repeat(size) }] }),
+        })),
+        edges: Array.from({ length: 4 }, (_, i) => ({ from: 'start', to: `n${i + 1}` })),
+      })
+      const draft = assistantDraft(local, AssistantPurpose.EDIT)
+      const chat = create(ChatRequestSchema, { draft, purpose: AssistantPurpose.EDIT, prompt: 'Rename' })
+      let measured: number[] = []
+      for await (const event of assistant.chat(chat, caller)) {
+        if (event.status !== 'succeeded') continue
+        const apply = create(ApplyProposalRequestSchema, { draft, jobId: event.jobId })
+        const result = await assistant.applyProposal(apply, caller)
+        expect(result.draft).toEqual(event.proposal)
+        expect(result.pinMapping?.entries).toHaveLength(size < 0 ? 0 : 5)
+        expect(result.pinMapping).toEqual(event.pinMapping)
+        expect(dateRequest).toContain('Rename')
+        expect(dateRequest).not.toContain('private-pin-499')
+        measured = [
+          toBinary(ChatRequestSchema, chat).length, toBinary(ChatResponseSchema, event).length,
+          toBinary(ApplyProposalRequestSchema, apply).length, toBinary(ApplyProposalResponseSchema, result).length,
+          Buffer.byteLength(dateRequest),
+        ]
+      }
+      expect(measured).toHaveLength(5)
+      if (process.env.PIN_BENCH) console.log({ size, measured })
+      if (size > 0) {
+        reference ??= measured
+        expect(measured).toEqual(reference)
+      }
+    }
+    // Oversized configuration fails before the worker calls the provider.
+    dateRequest = ''
+    const oversized = assistantDraft(flow, AssistantPurpose.EDIT)
+    for (const node of oversized.nodes) node.configJson = JSON.stringify({ text: 'a'.repeat(100 * 1024) })
+    const events = assistant.chat({ draft: oversized, purpose: AssistantPurpose.EDIT, prompt: 'Rename' }, caller)
+    await expect(events[Symbol.asyncIterator]().next()).rejects.toMatchObject({
+      code: Code.InvalidArgument, rawMessage: expect.stringContaining('node configurations'),
+    })
+    expect(dateRequest).toBe('')
+    // Execution sharing is independent of the pinned editor draft.
+    const runs = createClient(RunService, transport)
+    const { runId } = await runs.startRun({
+      flowId: flow.id, inputJson: '{"marker":"selected-run-499"}',
+      draft: {
+        nodes: [{ id: 'start', type: 'trigger.start' }, { id: 'next', type: 'core.noop' }],
+        edges: [{ from: 'start', to: 'next' }],
+      },
+    }, caller)
+    await expect.poll(async () => (await runs.getRun({ runId }, caller)).state?.run?.status).toBe('succeeded')
+    for (const includeRunData of [true, false]) {
+      await assistant.saveAssistantSettings({
+        settings: { enabled: true, credentialId: credential.id, model: 'budget-model', includeRunData },
+      }, caller)
+      dateRequest = ''
+      for await (const event of assistant.chat({
+        draft: assistantDraft(flow, AssistantPurpose.EXPLAIN), purpose: AssistantPurpose.EXPLAIN,
+        prompt: 'Explain the run', nodeId: 'next', runId,
+      }, caller)) {
+        expect(event.status).not.toBe('failed')
+        expect(event.proposal).toBeUndefined()
+      }
+      expect(dateRequest).toContain('input_sample')
+      expect(dateRequest.includes('selected-run-499')).toBe(includeRunData)
+      expect(dateRequest).not.toContain('private-pin-499')
+    }
+    dateReply = ''
     await page.getByRole('dialog', { name: 'Flow assistant' }).getByRole('combobox').click()
     await page.getByRole('option', { name: 'Write an expression' }).click()
     await page.getByRole('textbox', { name: 'Message to assistant' }).fill('Help me write an expression')
@@ -235,6 +328,20 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
     expect(dateRequest).not.toContain('private-preview-sentinel')
     await expect(assistant.applyProposal({ draft: pinned, jobId: rejectedJob }, caller))
       .rejects.toMatchObject({ code: Code.InvalidArgument, rawMessage: expect.stringContaining('Unsupported date code %Q') })
+    // Older clients still send full drafts. Their responses must retain the items.
+    dateReply = JSON.stringify({ answer: 'Edit', operations: [{ op: 'rename', name: 'Updated' }] })
+    let legacyApplied = false
+    for await (const event of assistant.chat({
+      draft: pinned, purpose: AssistantPurpose.CONFIGURE, prompt: 'Rename',
+    }, caller)) {
+      if (event.status !== 'succeeded') continue
+      const { draft } = await assistant.applyProposal({ draft: pinned, jobId: event.jobId }, caller)
+      expect(draft).toEqual(event.proposal)
+      expect(draft?.nodes[0]?.pinDataJson).toContain('private-preview-sentinel')
+      expect(dateRequest).not.toContain('private-preview-sentinel')
+      legacyApplied = true
+    }
+    expect(legacyApplied).toBe(true)
     dateReply = JSON.stringify({ answer: 'Edit', operations: [
       { op: 'add_node', type: 'core.dateTime', id: 'format', after: 'start', config: { format: '%d.%m.%Y', timezone: 'Europe/Berlin' } },
     ] })
@@ -247,6 +354,32 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
     await expect(panel.getByRole('alert')).toContainText('request a fresh proposal')
     await expect(page.locator('.rm-node').filter({ hasText: 'Date & Time' })).toHaveCount(0)
     await panel.getByRole('button', { name: 'Discard' }).click()
+    dateReply = JSON.stringify({ answer: 'Edit', operations: [
+      { op: 'set_node_id', node: 'start', id: 'source' },
+      { op: 'add_node', type: 'core.set', after: 'source', id: 'target' },
+      { op: 'set_node_name', node: 'target', name: 'Normalize orders' },
+    ] })
+    await panel.getByRole('textbox', { name: 'Message to assistant' }).fill('Add a step and rename the trigger')
+    await panel.getByRole('button', { name: 'Ask assistant' }).click()
+    await expect(panel.getByText('ID start → source')).toBeVisible()
+    await panel.getByRole('button', { name: 'Apply to draft' }).click()
+    await expect(panel).toBeHidden()
+    expect(dateRequest).not.toContain('private-pin-499')
+    expect(methods).toEqual(new Set(['Chat', 'ApplyProposal']))
+    expect(sizes.every(size => size > 0 && size < 32 * 1024)).toBe(true)
+    const target = page.locator('.rm-node').filter({ hasText: 'Normalize orders' })
+    await expect(target).toHaveCount(1)
+    const history = page.getByRole('group', { name: 'Canvas history' })
+    await history.getByRole('button', { name: 'Undo' }).click()
+    await expect(target).toHaveCount(0)
+    await history.getByRole('button', { name: 'Redo' }).click()
+    await target.locator('.node-tile').dblclick({ force: true })
+    const input = page.getByRole('region', { name: 'Input', exact: true })
+    await expect(input).toContainText('Pinned')
+    await input.getByRole('button', { name: 'Show values' }).click()
+    await expect(input).toContainText('private-pin-499')
+    await page.keyboard.press('Escape')
+    await history.getByRole('button', { name: 'Undo' }).click()
     dateReply = ''
 
     const system = createClient(SystemService, transport)

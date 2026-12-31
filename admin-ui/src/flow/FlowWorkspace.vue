@@ -2507,6 +2507,10 @@ const graphMark = computed(() => markGraph(
   draftGraph.value.nodes, draftGraph.value.edges, flowSettings.value.environment,
   flowZone(flowSettings.value.timezone, tenantZone.value).effective,
 ))
+// While viewing an execution, graphMark describes the stashed editable draft.
+function assistantPinPorts(id: string) {
+  return stash.value ? undefined : graphMark.value.steps.get(id)?.pinPorts
+}
 // Remembers which run each captured pin came from, while its items stay the same.
 const pinnedFrom = shallowRef(new Map<string, { runId: string; digest: string }>())
 function rememberPin(id: string, runId: string, pins: Pins) {
@@ -4523,7 +4527,7 @@ async function copyLocal() {
     <AssistantPanel
       v-if="assistantAvailable && assistantEntry"
       v-model:open="assistantOpen"
-      :context="{ draft, applyDraft: applyAssistantDraft, entry: assistantEntry, readonly, runId: run.runId }"
+      :context="{ draft, pinPorts: assistantPinPorts, applyDraft: applyAssistantDraft, entry: assistantEntry, readonly, runId: run.runId }"
       @trace="showTraceEvidence"
     />
 

@@ -5,7 +5,7 @@ import { assistantClient, errorMessage } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { AssistantPurpose } from '@/gen/wormation/v1/assistant_pb'
-import { expressionDraft } from '../assistant'
+import { assistantDraft, assistantError, expressionDraft } from '../assistant'
 import { expressionTarget, suggestionText, type Suggestion } from './expressionSuggestion'
 import { isBareClock, type TemporalTarget } from './dateExpressions'
 import { kindLabels } from '@/tables/values'
@@ -53,7 +53,7 @@ async function ask() {
     const destination = props.target ? `\nDestination: ${props.target.internal ? 'Internal Table' : 'PostgreSQL'} · ${kindLabels[props.target.kind]}.` : ''
     const clock = props.target?.internal ? ' For the current value use $now alone. The column supplies the format and local values use the flow time zone.' : ''
     for await (const event of assistantClient.chat({
-      draft: draft.value(), purpose: AssistantPurpose.EXPRESSION, nodeId: props.nodeId,
+      draft: assistantDraft(draft.value(), AssistantPurpose.EXPRESSION), purpose: AssistantPurpose.EXPRESSION, nodeId: props.nodeId,
       prompt: `${instructions}${destination}${clock}\nSelected text: ${JSON.stringify(text)}\n${prompt.value.trim()}`,
     }, { signal, timeoutMs: 90000 })) {
       if (signal.aborted) return
@@ -67,7 +67,7 @@ async function ask() {
     }
     throw new Error('The assistant stopped before answering. Try again.')
   } catch (error) {
-    if (!signal.aborted) failure.value = errorMessage(error)
+    if (!signal.aborted) failure.value = assistantError(errorMessage(error))
   } finally {
     if (!signal.aborted) busy.value = false
   }

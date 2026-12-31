@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Flow assistant** keeps pinned items out of requests so large samples
+  no longer prevent questions or edits. Renamed nodes keep their pins,
+  and the review warns when a proposed edit would remove pinned output.
+
 ### Changed
 
 - **Flows → Overview → Schedules** now opens with **Active** selected in

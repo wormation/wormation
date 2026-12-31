@@ -1,13 +1,11 @@
 <script setup lang="ts">
-import { clone } from '@bufbuild/protobuf'
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue'
 
 import { assistantClient, errorMessage } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { AssistantPurpose } from '@/gen/wormation/v1/assistant_pb'
-import { FlowSchema } from '@/gen/wormation/v1/flow_pb'
-import { expressionDraft } from '../assistant'
+import { assistantDraft, assistantError, expressionDraft } from '../assistant'
 import type { DataField } from '../dataMapping'
 import type { CodeMode } from './codeScope'
 
@@ -55,7 +53,7 @@ onBeforeUnmount(reset)
 /** The draft with the script as edited here, which may not be applied yet. */
 function currentDraft() {
   if (!draft?.value) return
-  const flow = clone(FlowSchema, draft.value())
+  const flow = assistantDraft(draft.value(), AssistantPurpose.CODE)
   const node = flow.nodes.find(({ id }) => id === props.nodeId)
   if (!node) return
   const config: unknown = JSON.parse(node.configJson || '{}')
@@ -92,7 +90,7 @@ async function ask() {
     }
     throw new Error('The assistant stopped before answering. Try again.')
   } catch (error) {
-    if (!signal.aborted) failure.value = errorMessage(error)
+    if (!signal.aborted) failure.value = assistantError(errorMessage(error))
   } finally {
     if (!signal.aborted) busy.value = false
   }

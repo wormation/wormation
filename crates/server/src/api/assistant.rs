@@ -169,8 +169,12 @@ fn proposed_draft(
     draft: &FlowDefinition,
     operations: Vec<flows::Patch>,
     timezone: wormation_expr::Tz,
-) -> Result<Option<pb::Flow>, plan::Error> {
-    let (name, graph) = plan::proposal_in_zone(registry, &base.name, draft, operations, timezone)?;
+) -> Result<Option<(pb::Flow, pb::AssistantPinMapping)>, plan::Error> {
+    let plan::ReviewedProposal {
+        name,
+        graph,
+        pin_owners,
+    } = plan::reviewed_proposal(registry, &base.name, draft, operations, timezone)?;
     if name == base.name && graph == *draft {
         return Ok(None);
     }
@@ -178,7 +182,16 @@ fn proposed_draft(
     base.name = name;
     base.nodes = nodes;
     base.edges = edges;
-    Ok(Some(base))
+    let entries = pin_owners
+        .into_iter()
+        .map(
+            |(current_id, original_id)| pb::assistant_pin_mapping::Entry {
+                original_id,
+                current_id,
+            },
+        )
+        .collect();
+    Ok(Some((base, pb::AssistantPinMapping { entries })))
 }
 
 fn decode(row: jobs::Status) -> Result<plan::Result, Status> {
@@ -527,11 +540,15 @@ impl AssistantService for AssistantApi {
             ));
         }
         let registry = self.state.tenant_nodes(tenant, None).await?;
-        let draft = proposed_draft(&registry, base, &draft, result.reply.operations, timezone)
-            .map_err(|error| Status::invalid_argument(error.to_string()))?
-            .ok_or_else(|| Status::failed_precondition("the proposal does not change the draft"))?;
+        let (draft, mapping) =
+            proposed_draft(&registry, base, &draft, result.reply.operations, timezone)
+                .map_err(|error| Status::invalid_argument(error.to_string()))?
+                .ok_or_else(|| {
+                    Status::failed_precondition("the proposal does not change the draft")
+                })?;
         Ok(Response::new(pb::ApplyProposalResponse {
             draft: Some(draft),
+            pin_mapping: Some(mapping),
         }))
     }
 }
@@ -623,11 +640,12 @@ fn event(
                 result.reply.operations,
                 *timezone,
             ) {
-                Ok(Some(draft)) => {
+                Ok(Some((draft, mapping))) => {
                     response.message =
                         "A proposal is ready. Review it and select Apply to draft to update the canvas."
                             .into();
                     response.proposal = Some(draft);
+                    response.pin_mapping = Some(mapping);
                 }
                 Ok(None) => {
                     response.message =

@@ -18,6 +18,8 @@ export interface StepMark {
   step: string
   /** Digest of the pinned items, empty when the node is not pinned. */
   pin: string
+  /** Pinned outputs, including ports with zero items. */
+  pinPorts?: string[]
 }
 interface Wire { from: string; port: string; to: string; toPort: string }
 export interface GraphMark {
@@ -72,14 +74,18 @@ function markStep(data: NodeData): StepMark {
   let mark = marks.get(data)
   if (!mark) {
     let pin = ''
+    let pinPorts: string[] | undefined
     try {
       const pins = readPins(data.pinData)
-      if (Object.keys(pins).length) pin = pinDigest(pins)
+      if (data.pinData) {
+        pinPorts = Object.keys(pins).sort()
+        if (pinPorts.length) pin = pinDigest(pins)
+      }
     } catch {
       pin = 'invalid'
     }
     mark = {
-      type: data.type, version: data.behaviorVersion ?? 0, disabled: !!data.disabled, pin,
+      type: data.type, version: data.behaviorVersion ?? 0, disabled: !!data.disabled, pin, pinPorts,
       step: digest(canonical([data.config, data.settings ? toJson(NodeSettingsSchema, data.settings) : {}])),
     }
     marks.set(data, mark)

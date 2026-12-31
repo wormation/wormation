@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { equals } from '@bufbuild/protobuf'
 import { Sparkles } from '@lucide/vue'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
@@ -11,11 +10,14 @@ import { Input } from '@/components/ui/input'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
 import { AssistantPurpose, type AssistantTraceNode } from '@/gen/wormation/v1/assistant_pb'
-import { type DateFormat, type Flow, FlowSchema } from '@/gen/wormation/v1/flow_pb'
+import type { DateFormat, Flow } from '@/gen/wormation/v1/flow_pb'
 import { useEditorTimezone } from './timezone'
 import { topics, type GuideArticle, type GuideTopicId } from '@/help/topics'
 
-import { type AssistantEntry, draftChanges } from './assistant'
+import {
+  type AssistantEntry, type Proposal, appliedDraft, assistantDraft, assistantError,
+  draftChanges, requireCurrent, restorePins,
+} from './assistant'
 import DateFormatReference from './fields/DateFormatReference.vue'
 import { expressionCatalog } from './fields/expressionCatalog'
 
@@ -24,10 +26,9 @@ type Turn = {
   text: string
   evidence?: { runId: string; nodes: AssistantTraceNode[] }
 }
-type Proposal = { id: string; base: Flow; preview: Flow }
-
 type Editor = {
   draft: () => Flow
+  pinPorts: (id: string) => readonly string[] | undefined
   applyDraft: (draft: Flow) => boolean
   entry?: AssistantEntry
   readonly?: boolean
@@ -80,7 +81,7 @@ async function showFormats() {
 const error = ref('')
 const status = ref('')
 const applying = ref(false)
-const changed = computed(() => proposal.value && draftChanges(proposal.value.base, proposal.value.preview))
+const changed = computed(() => proposal.value && draftChanges(proposal.value))
 let active: AbortController | undefined
 
 watch(() => editor.value?.entry, (entry) => {
@@ -90,6 +91,7 @@ watch(() => editor.value?.entry, (entry) => {
 }, { immediate: true })
 
 onScopeDispose(() => active?.abort())
+watch(open, visible => { if (!visible) active?.abort() })
 
 function selectMode(value?: string) {
   const mode = modes.find((option) => String(option.mode) === value)
@@ -112,14 +114,16 @@ async function ask() {
   active = new AbortController()
   const { signal } = active
   try {
+    const sent = base && assistantDraft(base, purpose.value, editor.value?.pinPorts)
     const request = 'topic' in props.context ? {
       prompt: text, history, purpose: AssistantPurpose.GUIDE, guideText: await guideText(props.context.topic),
     } : {
-      draft: base, prompt: text, history, purpose: purpose.value,
+      draft: sent, prompt: text, history, purpose: purpose.value,
       runId, nodeId: editor.value?.entry?.nodeId, documentationUrl: docs.value.trim(),
     }
     if (signal.aborted) return
     for await (const event of assistantClient.chat(request, { signal, timeoutMs: 90000 })) {
+      if (signal.aborted) return
       if (event.status === 'failed') {
         error.value = event.message || 'The assistant could not finish this request.'
       } else if (event.status === 'succeeded') {
@@ -128,16 +132,20 @@ async function ask() {
           text: event.message,
           evidence: runId && event.traceNodes.length ? { runId, nodes: event.traceNodes } : undefined,
         })
-        if (base) {
+        if (base && sent) {
           expression.value = event.expression
-          if (event.proposal) proposal.value = { id: event.jobId, base, preview: event.proposal }
+          if (event.proposal) {
+            const review = { id: event.jobId, base, sent, preview: event.proposal, mapping: event.pinMapping }
+            restorePins(review) // Validate ownership before offering Apply.
+            proposal.value = review
+          }
         }
       } else {
         status.value = event.status === 'running' ? 'Waiting for the model…' : 'Queued…'
       }
     }
   } catch (failure) {
-    if (!signal.aborted) error.value = errorMessage(failure)
+    if (!signal.aborted) error.value = assistantError(errorMessage(failure))
   } finally {
     status.value = ''
   }
@@ -151,11 +159,12 @@ async function apply() {
   active = new AbortController()
   const { signal } = active
   try {
-    const base = editor.value.draft()
-    const { draft } = await assistantClient.applyProposal({ jobId: current.id, draft: base }, { signal })
+    requireCurrent(current, editor.value.draft())
+    const { draft, pinMapping } = await assistantClient.applyProposal({ jobId: current.id, draft: current.sent }, { signal })
     if (signal.aborted) return
     if (!draft) throw new Error('The assistant did not return a draft.')
-    if (!equals(FlowSchema, base, editor.value.draft()) || !editor.value.applyDraft(draft)) {
+    requireCurrent(current, editor.value.draft())
+    if (!editor.value.applyDraft(appliedDraft(current, draft, pinMapping))) {
       throw new Error('The draft is no longer available or has changed. Request a fresh proposal.')
     }
     proposal.value = undefined
@@ -163,7 +172,7 @@ async function apply() {
     open.value = false
     toast.success('Changes applied to draft', { description: 'Save the draft to keep them.' })
   } catch (failure) {
-    if (!signal.aborted) error.value = errorMessage(failure)
+    if (!signal.aborted) error.value = assistantError(errorMessage(failure))
   } finally {
     applying.value = false
   }
@@ -288,6 +297,9 @@ async function copyExpression() {
             </h3>
             <p v-if="proposal.base.name !== proposal.preview.name">
               Rename to {{ proposal.preview.name }}
+            </p>
+            <p v-if="changed.removedPins.length">
+              Applying this edit removes pinned output from {{ changed.removedPins.map(node => node.id).join(', ') }}.
             </p>
             <ul class="space-y-1 font-mono text-xs">
               <li

@@ -73,6 +73,17 @@ message ChatResponse {
   repeated AssistantTraceNode trace_nodes = 6;
   // Complete replacement script for CODE. Preview only.
   string code = 7;
+  // Present for a validated proposal, even when no pins survive.
+  AssistantPinMapping pin_mapping = 8;
+}
+
+message AssistantPinMapping {
+  message Entry {
+    string original_id = 1;
+    string current_id = 2;
+  }
+  // Surviving pinned nodes, including unchanged IDs. New nodes never inherit pins.
+  repeated Entry entries = 1;
 }
 
 message AssistantTraceNode {
@@ -87,4 +98,5 @@ message ApplyProposalRequest {
 
 message ApplyProposalResponse {
   Flow draft = 1;
+  AssistantPinMapping pin_mapping = 2;
 }

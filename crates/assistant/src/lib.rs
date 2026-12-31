@@ -82,6 +82,8 @@ pub enum Error {
     Prompt,
     #[error("assistant context exceeds 96 KiB; select a smaller draft or run sample")]
     Context,
+    #[error("assistant context exceeds 96 KiB; {0}")]
+    ContextLimit(&'static str),
     #[error("select a Code node in the draft with a script of up to 64 KiB")]
     Script,
     #[error("the assistant returned an invalid draft proposal")]
@@ -276,11 +278,56 @@ pub fn prompt_in_zone(
         context["date_formats"] = date_formats::reference().into();
         context["flow_timezone"] = timezone.name().into();
     }
+    editor_context(context, request)
+}
+
+fn editor_context(mut context: Value, request: &Request) -> std::result::Result<String, Error> {
     let message = context.to_string();
-    if message.len() > MAX_CONTEXT_BYTES {
-        return Err(Error::Context);
+    if message.len() <= MAX_CONTEXT_BYTES {
+        return Ok(message);
     }
-    Ok(message)
+    // Keep discovery and ports for every type. Only drop field lists unrelated
+    // to the current graph or explicitly named in the question.
+    let used: std::collections::HashSet<_> = request
+        .draft
+        .nodes
+        .iter()
+        .map(|n| n.kind.as_str())
+        .collect();
+    let goal = request.prompt.to_lowercase();
+    if let Some(nodes) = context["nodes"].as_array_mut() {
+        for node in nodes {
+            let kind = node["type"].as_str().unwrap_or_default();
+            let mentioned = [kind, node["name"].as_str().unwrap_or_default()]
+                .iter()
+                .any(|text| !text.is_empty() && goal.contains(&text.to_lowercase()));
+            if !used.contains(kind)
+                && !mentioned
+                && let Some(fields) = node.as_object_mut()
+            {
+                fields.remove("fields");
+            }
+        }
+    }
+    context["catalogue_abbreviated"] = true.into();
+    let compact = context.to_string();
+    if compact.len() <= MAX_CONTEXT_BYTES {
+        return Ok(compact);
+    }
+    let hint = [
+        ("draft", "reduce large node configurations in the draft"),
+        (
+            "nodes",
+            "the node catalogue is too large; ask an administrator to review installed plugins",
+        ),
+        ("history", "start a new conversation with a shorter history"),
+        ("run", "ask without the selected execution"),
+        ("documentation", "choose a shorter documentation page"),
+    ]
+    .into_iter()
+    .max_by_key(|(section, _)| context[*section].to_string().len())
+    .map_or("shorten the request", |(_, hint)| hint);
+    Err(Error::ContextLimit(hint))
 }
 
 /// Shares one script. Other nodes, pins and run data stay out of the prompt.
@@ -409,6 +456,45 @@ pub fn proposal_in_zone(
     operations: Vec<Patch>,
     timezone: wormation_expr::Tz,
 ) -> std::result::Result<(String, FlowDefinition), Error> {
+    let proposal = reviewed_proposal(registry, name, draft, operations, timezone)?;
+    Ok((proposal.name, proposal.graph))
+}
+
+pub struct ReviewedProposal {
+    pub name: String,
+    pub graph: FlowDefinition,
+    /// Current node ID to original owner. Stable order for preview and Apply.
+    pub pin_owners: std::collections::BTreeMap<String, String>,
+}
+
+pub fn reviewed_proposal(
+    registry: &Registry,
+    name: &str,
+    draft: &FlowDefinition,
+    operations: Vec<Patch>,
+    timezone: wormation_expr::Tz,
+) -> std::result::Result<ReviewedProposal, Error> {
+    // Track identity in patch order: a removed ID may be reused later in this
+    // proposal, even by a node of the same kind at the same position.
+    let mut pin_owners: std::collections::BTreeMap<_, _> = draft
+        .nodes
+        .iter()
+        .filter(|node| !node.pin_data.is_empty())
+        .map(|node| (node.id.clone(), node.id.clone()))
+        .collect();
+    for edit in &operations {
+        match edit {
+            Patch::SetNodeId { node, id } => {
+                if let Some(owner) = pin_owners.remove(node) {
+                    pin_owners.insert(id.clone(), owner);
+                }
+            }
+            Patch::RemoveNode { node } => {
+                pin_owners.remove(node);
+            }
+            _ => {}
+        }
+    }
     let mut name = name.to_owned();
     let original = draft;
     let mut draft = original.clone();
@@ -438,7 +524,11 @@ pub fn proposal_in_zone(
     if name.trim().is_empty() {
         return Err(wormation_app::Error::Invalid("proposal must have a name".into()).into());
     }
-    Ok((name, draft))
+    Ok(ReviewedProposal {
+        name,
+        graph: draft,
+        pin_owners,
+    })
 }
 
 // Only inspect parameters that the node treats as expressions. Notes, code,

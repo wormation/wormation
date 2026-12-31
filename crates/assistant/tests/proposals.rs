@@ -47,6 +47,107 @@ fn link_pairs_are_proposed_only_as_a_whole() {
 }
 
 #[test]
+fn pin_owners_follow_validated_edits_in_order() {
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    let add = json!({"op":"add_node","type":"core.noop","id":"step","after":"start"});
+    let (_, mut base) = proposal(
+        &registry,
+        "Original",
+        &default_definition(),
+        serde_json::from_value(json!([add])).unwrap(),
+    )
+    .unwrap();
+    for node in &mut base.nodes {
+        node.pin_data.insert("main".into(), vec![]);
+    }
+    let review = |edits| {
+        wormation_assistant::reviewed_proposal(
+            &registry,
+            "Original",
+            &base,
+            serde_json::from_value(edits).unwrap(),
+            wormation_expr::Tz::UTC,
+        )
+        .unwrap()
+    };
+    let renamed = review(json!([
+        {"op":"set_node_id","node":"step","id":"other"},
+        {"op":"set_node_id","node":"other","id":"finalStep"},
+        add
+    ]));
+    assert_eq!(renamed.pin_owners["start"], "start");
+    assert_eq!(renamed.pin_owners["finalStep"], "step");
+    assert_eq!(renamed.pin_owners.len(), 2);
+    assert!(renamed.graph.node("step").unwrap().pin_data.is_empty());
+    let replaced = review(json!([{"op":"remove_node","node":"step"}, add]));
+    assert_eq!(replaced.pin_owners.len(), 1);
+    assert!(replaced.graph.node("step").unwrap().pin_data.is_empty());
+}
+
+#[test]
+fn configuring_away_an_empty_pinned_port_is_rejected() {
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    let add = serde_json::from_value(json!([{
+        "op":"add_node", "type":"core.switch", "id":"route", "after":"start",
+        "config":{"rules":[{}], "fallback":true}
+    }]))
+    .unwrap();
+    let (_, mut base) = proposal(&registry, "Routes", &default_definition(), add).unwrap();
+    let route = base.nodes.iter_mut().find(|n| n.id == "route").unwrap();
+    for port in ["0", "fallback"] {
+        route.pin_data.insert(port.into(), vec![]);
+    }
+    proposal(&registry, "Routes", &base, vec![]).unwrap();
+    let edit = serde_json::from_value(json!([{
+        "op":"set_config", "node":"route", "path":["fallback"], "value":false
+    }]))
+    .unwrap();
+    let error = proposal(&registry, "Routes", &base, edit).unwrap_err();
+    assert!(error.to_string().contains("invalid pinned data"), "{error}");
+}
+
+#[test]
+fn oversized_context_keeps_used_and_requested_fields_and_never_truncates_the_draft() {
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    let mut request = Request {
+        purpose: Purpose::Configure,
+        prompt: "Add core.filter".into(),
+        name: "Large".into(),
+        draft: default_definition(),
+        run: None,
+        documentation: None,
+        history: vec![],
+    };
+    // Built-in descriptors vary with enabled features. Exceed the actual budget by 1 KiB.
+    let remaining = 96 * 1024 - prompt(&registry, &request).unwrap().len();
+    request.draft.nodes[0].config = json!({"text":"x".repeat(remaining + 1024)});
+    let compact = prompt(&registry, &request).unwrap();
+    assert!(compact.len() <= 96 * 1024);
+    let context: serde_json::Value = serde_json::from_str(&compact).unwrap();
+    assert_eq!(context["catalogue_abbreviated"], true);
+    assert_eq!(
+        context["draft"]["nodes"][0]["config"],
+        request.draft.nodes[0].config
+    );
+    let nodes = context["nodes"].as_array().unwrap();
+    for kind in ["core.filter", "trigger.start"] {
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n["type"] == kind && n.get("fields").is_some())
+        );
+    }
+    assert!(
+        nodes
+            .iter()
+            .any(|n| n["type"] == "core.noop" && n.get("fields").is_none())
+    );
+    request.draft.nodes[0].config = json!({"text":"x".repeat(100 * 1024)});
+    let error = prompt(&registry, &request).unwrap_err().to_string();
+    assert!(error.contains("96 KiB") && error.contains("node configurations"));
+}
+
+#[test]
 fn editor_context_contains_draft_and_catalogue_within_the_limit() {
     let registry = Registry::with_builtins(&BuiltinOptions::default());
     let mut request = Request {
@@ -67,6 +168,13 @@ fn editor_context_contains_draft_and_catalogue_within_the_limit() {
             "conditions":{"conditions":[{"left":"{{ $json.id }}","operator":"equals","right":"private-comparison"}]}}
     })).unwrap());
     let context = prompt(&registry, &request).unwrap();
+    request.draft.nodes[0].pin_data.clear();
+    assert_eq!(prompt(&registry, &request).unwrap(), context);
+    request.draft.nodes[0].pin_data.insert(
+        "main".into(),
+        vec![json!({"sample":"private-pin".repeat(90_000)})],
+    );
+    assert_eq!(prompt(&registry, &request).unwrap(), context);
     let berlin =
         wormation_assistant::prompt_in_zone(&registry, &request, "Europe/Berlin".parse().unwrap())
             .unwrap();

@@ -24,6 +24,14 @@ export default {
       ],
     },
     {
+      title: 'Work with pinned outputs',
+      paragraphs: [
+        'Leave your data pinned when you ask for help. The editor sends pinned port names for draft edits and keeps the items local to the editor during review.',
+        'A renamed node keeps its pins. Review any warning that an edit removes pinned output before choosing Apply to draft. Undo restores the previous draft and pins.',
+        'If you edit a pin while reviewing a proposal, ask again to get a fresh proposal. Clearing pins will not reduce the model context.',
+      ],
+    },
+    {
       title: 'Control run samples or turn off the assistant',
       paragraphs: [
         'Turn on Share a run input sample to let the assistant send a small input sample from the selected node to the model. This is off by default. Run statuses, error messages, and timing can still be shared.',

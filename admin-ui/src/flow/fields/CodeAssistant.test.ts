@@ -10,6 +10,7 @@ import { FlowSchema } from '@/gen/wormation/v1/flow_pb'
 import { expressionDraft } from '../assistant'
 import { dataFields } from '../dataMapping'
 import CodeAssistant from './CodeAssistant.vue'
+import ExpressionAssistant from './ExpressionAssistant.vue'
 
 vi.mock('@/api/client', () => ({
   assistantClient: { chat: vi.fn() }, errorMessage: (error: Error) => error.message,
@@ -17,7 +18,9 @@ vi.mock('@/api/client', () => ({
 enableAutoUnmount(afterEach)
 beforeEach(() => { vi.mocked(assistantClient.chat).mockReset() })
 
-const flow = create(FlowSchema, { nodes: [{ id: 'code', type: 'core.code', configJson: '{"mode":"all","source":"saved","keep":1}' }] })
+const flow = create(FlowSchema, { nodes: [{
+  id: 'code', type: 'core.code', configJson: '{"mode":"all","source":"saved","keep":1}', pinDataJson: '{"main":[{"id":"private"}]}',
+}] })
 
 function answer(event: { status: string; message?: string; code?: string }, gate = Promise.resolve()) {
   vi.mocked(assistantClient.chat).mockImplementation(async function* () {
@@ -44,6 +47,7 @@ it('writes with the edited script and mode, and waits for review', async () => {
   await button('Ask')?.trigger('click')
   await flushPromises()
   expect(request()).toMatchObject({ purpose: AssistantPurpose.CODE, nodeId: 'code' })
+  expect(request().draft?.nodes[0]?.pinDataJson).toBe('')
   expect(JSON.parse(request().draft?.nodes[0]?.configJson ?? '')).toEqual({ mode: 'each', source: 'return $json;', keep: 1 })
   expect(flow.nodes[0]?.configJson).toContain('saved')
   expect(request().prompt).toContain('Add a label')
@@ -53,6 +57,19 @@ it('writes with the edited script and mode, and waits for review', async () => {
   expect(wrapper.emitted('use')).toBeUndefined()
   await button('Use script')?.trigger('click')
   expect(wrapper.emitted('use')).toEqual([['return { label: 1 };']])
+})
+
+it('omits pins from the inline expression request', async () => {
+  answer({ status: 'succeeded', message: 'A field' })
+  const wrapper = mount(ExpressionAssistant, {
+    props: { nodeId: 'code', source: '$json.id', selection: { from: 0, to: 8 }, raw: true, valid: true },
+    global: { provide: { [expressionDraft]: computed(() => () => flow) } },
+  })
+  await wrapper.get('input').trigger('keydown.enter')
+  await flushPromises()
+  expect(vi.mocked(assistantClient.chat).mock.lastCall?.[0]).toMatchObject({
+    purpose: AssistantPurpose.EXPRESSION, draft: { nodes: [{ pinDataJson: '' }] },
+  })
 })
 
 it('leaves out field names on request and never suggests while explaining', async () => {

@@ -52,6 +52,26 @@ Choose *Apply to draft* or *Discard*. Applying checks that the original graph an
 still match the draft and validates the resulting graph again. Save explicitly to persist
 the edit. Applying a suggestion does not enqueue a run or register a trigger.
 
+=== Keep pinned data while editing
+
+Leave outputs pinned while you ask for help. The editor omits pinned items
+from assistant requests, including inline Code and expression questions.
+For draft changes, it sends the pinned port names with empty item lists so
+the server can reject an edit that would invalidate an output port.
+
+Renaming a node keeps its exact local items. The review warns when removing
+a node would discard its pins, even if a new node uses the same ID. *Undo*
+restores the previous draft and its pins. If you change the draft or edit a
+pin during review, request a fresh proposal. Upgrade the server before the
+Admin UI: applying a pinned proposal requires the server's node ID mapping.
+
+The server limits the assembled editor context to 96 KiB. When needed, it
+omits field details for node types outside the draft and the question.
+If the context still exceeds the limit, follow the message about the largest
+section. For example, shorten large literal configurations or start a fresh
+conversation. Clearing pins does not reduce this context. A request rejected
+by the server or proxy for size fails before the model receives it.
+
 == Ask about a plugin upgrade
 
 From *Plugins → Installed → Upgrade assistant*, select *Use Flow Assistant
