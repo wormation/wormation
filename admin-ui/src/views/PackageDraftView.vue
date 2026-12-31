@@ -690,7 +690,7 @@ function complete(test: boolean) {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Package icon</DialogTitle>
-          <DialogDescription>The Library shows the icon once you publish a release or update the deployed version.</DialogDescription>
+          <DialogDescription>The Library shows the icon after you save the draft. Exports include it once you publish a new release.</DialogDescription>
         </DialogHeader>
         <form
           class="space-y-4"

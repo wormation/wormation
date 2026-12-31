@@ -294,7 +294,7 @@ export type LibraryPackageSummary = Message<"wormation.v1.LibraryPackageSummary"
   latestAvailable?: PackageReleaseKey | undefined;
 
   /**
-   * Icon of the release shown in this row.
+   * Icon of the shared draft if it has one, otherwise of the release in this row.
    *
    * @generated from field: optional string icon = 10;
    */

@@ -40,8 +40,9 @@ also appears in search results when one of its older installed titles matches.
   `$vars` expressions. You can also declare a name whose value will be configured
   later. Set its value in the environment you use for the test or release.
 . Optionally, select the package icon beside the title and choose an icon or emoji.
-  It belongs to the draft, so Library shows it after a release or deployment
-  update, and exports include it. Servers and workers from before this feature
+  Library shows it to everyone in the tenant once you save the draft. Exports
+  include it from the next release. If you return to the default, Library shows
+  the released icon until you publish or update. Servers and workers from before this feature
   cannot read a package that has an icon.
 . Save the graphs and package draft, then choose *Release options → Review release*.
   Wormation assigns the next version (`v1`, `v2`, and so on). Choose an environment and

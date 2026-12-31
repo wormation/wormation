@@ -90,7 +90,7 @@ message LibraryPackageSummary {
   optional bool has_draft = 8;
   // Exact key of the latest non-deprecated installed release, if any.
   PackageReleaseKey latest_available = 9;
-  // Icon of the release shown in this row.
+  // Icon of the shared draft if it has one, otherwise of the release in this row.
   optional string icon = 10;
 }
 message ListLibraryPackagesRequest {

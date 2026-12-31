@@ -174,7 +174,7 @@ async fn library_pages_packages_drafts_and_exact_release_history(pool: PgPool) {
     assert_eq!(latest.package, "acme/history");
     assert_eq!(latest.version, "58.0.0");
     assert_eq!(latest.digest, "acme/history58.0.0");
-    assert_eq!(first[0].icon.as_deref(), Some("truck"));
+    assert_eq!(first[0].icon.as_deref(), Some("rocket"));
     assert_eq!(first[0].member_count, 2);
     assert_eq!(first[0].entry_count, 0);
     assert_eq!(first[0].has_draft, Some(true));
@@ -250,6 +250,21 @@ async fn library_pages_packages_drafts_and_exact_release_history(pool: PgPool) {
     assert_eq!(found[0].icon.as_deref(), Some("rocket"));
     assert!(found[0].has_installed_release);
     assert_eq!(found[0].latest_available.as_ref(), Some(latest));
+
+    let state = packages::get_draft(&pool, TENANT, "acme/history")
+        .await
+        .unwrap();
+    let without_icon = Draft {
+        icon: None,
+        ..state.draft
+    };
+    packages::save_draft(&pool, TENANT, "acme/history", state.revision, without_icon)
+        .await
+        .unwrap();
+    let released = packages::library_packages(&pool, TENANT, "", "acme/history", 0, false)
+        .await
+        .unwrap();
+    assert_eq!(released[0].icon.as_deref(), Some("truck"));
 
     sqlx::query("UPDATE flow_package_releases SET deprecated = true WHERE tenant_id = $1 AND name = 'acme/history'")
         .bind(TENANT)

@@ -188,7 +188,9 @@ pub async fn library_packages(
                 CASE WHEN NOT featured.deprecated THEN featured.summary->'release' END AS latest_available,
                 featured.summary->>'title' AS title,
                 COALESCE(featured.summary->>'description', '') AS description,
-                featured.summary->>'icon' AS icon,
+                -- Like a flow icon, a saved choice shows at once, not only after publishing.
+                COALESCE((SELECT draft->>'icon' FROM flow_packages WHERE tenant_id = $1 AND name = p.name),
+                         featured.summary->>'icon') AS icon,
                 (featured.summary->>'member_count')::int AS member_count,
                 (SELECT count(*)::int FROM jsonb_object_keys(featured.summary->'entries')) AS entry_count,
                 featured.deprecated AS all_releases_deprecated,
