@@ -36,7 +36,7 @@ test('find an open webhook, copy its URL and return with the filter', async ({ b
     await page.getByRole('button', { name: 'Show open' }).click()
     await page.getByRole('searchbox', { name: 'Search webhooks by path or flow' }).fill(path)
     await expect(page).toHaveURL(`/flows/webhooks?protection=open&q=${path}`)
-    const row = page.getByRole('list', { name: 'Webhooks', exact: true }).getByRole('listitem')
+    const row = page.getByRole('list', { name: 'Open', exact: true }).getByRole('listitem')
     await expect(row).toHaveCount(1)
     await expect(row).toContainText('No authentication')
     const copy = row.getByRole('button', { name: 'Copy URL for Incoming order' })
@@ -108,8 +108,7 @@ test('limit a webhook to IP addresses and see them in the list', async ({ baseUR
   expect(denied.status()).toBe(403)
 
   await page.goto(`/flows/webhooks?q=${path}`)
-  const row = page.getByRole('list', { name: 'Webhooks', exact: true }).getByRole('listitem')
-  await expect(row).toContainText('Protected')
+  const row = page.getByRole('list', { name: 'Protected', exact: true }).getByRole('listitem')
   await expect(row).toContainText('IP allowlist')
   for (const entry of ['203.0.113.0/24', '198.51.100.10-198.51.100.20', '2001:db8::10']) {
     await expect(row.getByText(entry, { exact: true })).toBeVisible()

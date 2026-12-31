@@ -17,6 +17,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   administrators can review and permanently clear completed package runs
   in batches of up to 20. Active runs and caller history stay intact.
   Both actions are also available through gRPC and MCP.
+- **Webhooks:** Open the details of a webhook in **Flows → Overview** to copy
+  a cURL command that calls it or to show the executions of its flow.
+
+### Changed
+
+- **Webhooks:** Webhooks are grouped by protection, paths are easier to scan,
+  and each problem comes with a way to fix it.
 
 ## [0.82.0] - 2026-12-31
 

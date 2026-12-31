@@ -9,7 +9,7 @@ import { UserSchema } from '@/gen/wormation/v1/auth_pb'
 import {
   ListWebhookEndpointsResponseSchema, WebhookAuthentication, WebhookEndpointSchema, WebhookProtection, WebhookProtectionReason,
 } from '@/gen/wormation/v1/flow_pb'
-import { webhookAllowlistChanged, webhookAuthentication, webhookAuthenticationChanged, webhookUrl } from '@/flow/webhooks'
+import { webhookAllowlistChanged, webhookAuthentication, webhookAuthenticationChanged, webhookCurl, webhookPath, webhookUrl } from '@/flow/webhooks'
 import { useAuthStore } from '@/stores/auth'
 
 import FlowWebhooksView from './FlowWebhooksView.vue'
@@ -50,6 +50,7 @@ async function show(path = '/flows/webhooks', role = 'viewer') {
       { path: '/flows/data-flow-map', name: 'data-flow-map', component: empty },
       { path: '/flows/webhooks', name: 'flow-webhooks', component: FlowWebhooksView },
       { path: '/flows/updates', name: 'flow-updates', component: empty },
+      { path: '/executions', name: 'executions', component: empty },
       { path: '/flows/:id', name: 'flow', component: empty },
       { path: '/credentials', name: 'credentials', component: empty },
     ],
@@ -62,11 +63,14 @@ async function show(path = '/flows/webhooks', role = 'viewer') {
 
 it('names each protection state and links the trigger and credential', async () => {
   const { view, router } = await show()
-  expect(view.text()).toContain('1 webhook accepts requests without authentication.')
-  expect(view.text()).toContain(`${window.location.origin}/webhook/acme/orders`)
+  expect(view.text()).toContain('1 webhook is open to everyone')
+  expect(view.findAll('h2').map(heading => heading.text())).toEqual(['Open', 'Protected'])
+  expect(view.get('code').text()).toBe('/webhook/acme/orders')
+  expect(view.get('code').attributes('title')).toBe(`${window.location.origin}/webhook/acme/orders`)
   expect(view.find('a[href="/flows/orders?focusNode=web"]').exists()).toBe(true)
   expect(view.find('a[href="/credentials?credential=key"]').text()).toBe('CRM key')
-  expect(view.text()).toContain('Bearer token · Secret manager · Last secret check failed')
+  expect(view.text()).toContain('Bearer token · Secret manager')
+  expect(view.text()).toContain('Last secret check failed. The secret manager did not return the secret.')
   const tabs = view.get('nav[aria-label="Flow overview"]').findAll('a')
   expect(tabs.map(tab => tab.text())).toEqual(['Webhooks (1 open)', 'Schedules', 'Node updates', 'Data Flow Map'])
 
@@ -107,19 +111,38 @@ it('shows which IP addresses may call each webhook', async () => {
     ...secured, nodeId: 'many', allowedIps: Array.from({ length: 6 }, (_, index) => `10.0.0.${index}`),
   })
   vi.mocked(flowClient.listWebhookEndpoints).mockResolvedValue(create(ListWebhookEndpointsResponseSchema, { endpoints: [open, few, many] }))
-  const rows = (await show()).view.findAll('ul[aria-label="Webhooks"] > li')
+  const { view } = await show('/flows/webhooks', 'operator')
+  const rows = view.findAll('section li')
   const line = (index: number) => rows[index].text().replace(/\s+/g, ' ')
-  expect(line(0)).toContain('Allowed IPs: all')
-  expect(line(1)).toMatch(/Allowed IPs: 203\.0\.113\.10 ?, 2001:db8::\/48/)
+  expect(line(0)).toContain('From any IP address')
+  expect(line(1)).toMatch(/From ?203\.0\.113\.10 ?2001:db8::\/48/)
   expect(line(1)).toContain('IP allowlist')
   expect(line(1)).not.toContain('No authentication')
-  expect(rows[2].get('summary').text()).toBe('Allowed IPs: 6 addresses and ranges')
-  expect(rows[2].findAll('details li')).toHaveLength(6)
-  expect(rows[2].text()).toContain('Bearer token · IP allowlist')
+  expect(line(2)).toContain('and 3 more')
+  expect(line(2)).toContain('Bearer token · IP allowlist')
+  const toggle = rows[2].get('button[aria-expanded]')
+  await toggle.trigger('click')
+  expect(toggle.attributes('aria-expanded')).toBe('true')
+  expect(rows[2].findAll('li')).toHaveLength(6)
+  expect(rows[2].text()).toContain('Run it from an allowed IP address.')
+  expect(rows[2].find('a[href="/executions?flow=crm"]').exists()).toBe(true)
 
   expect(webhookAuthenticationChanged(few, {})).toBe(false)
   expect(webhookAllowlistChanged(few, { allowedIps: '2001:DB8::/48\n 203.0.113.10,' })).toBe(false)
   expect(webhookAllowlistChanged(few, { allowedIps: ['203.0.113.10'] })).toBe(true)
   expect(webhookAllowlistChanged(few, {})).toBe(true)
   expect(webhookAllowlistChanged(open, { allowedIps: '' })).toBe(false)
+})
+
+it('offers a command only when a hand-written call can pass', () => {
+  expect(webhookCurl(open)).toBe(
+    `curl -X POST '${window.location.origin}/webhook/acme/orders' \\\n  -H "Content-Type: application/json" \\\n  -d '{}'`,
+  )
+  expect(webhookCurl(secured)).toContain('-H "Authorization: Bearer $WEBHOOK_TOKEN"')
+  expect(webhookCurl(create(WebhookEndpointSchema, { ...open, methods: ['GET'] })))
+    .toBe(`curl -X GET '${window.location.origin}/webhook/acme/orders'`)
+  expect(webhookCurl(create(WebhookEndpointSchema, { ...open, authentication: WebhookAuthentication.GITHUB_SIGNATURE }))).toBeUndefined()
+  expect(webhookCurl(create(WebhookEndpointSchema, { ...secured, protection: WebhookProtection.UNAVAILABLE }))).toBeUndefined()
+  expect(webhookPath({ url: '/webhook/acme/orders/new' })).toEqual({ prefix: '/webhook/acme/', path: 'orders/new' })
+  expect(webhookPath({ url: 'https://x.example/hooks/id' })).toEqual({ prefix: '/hooks/', path: 'id' })
 })

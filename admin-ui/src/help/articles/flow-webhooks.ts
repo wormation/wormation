@@ -8,7 +8,8 @@ export default {
       title: 'Check the protection',
       paragraphs: [
         'Open means that anyone who knows the URL can start the flow. Protected means that callers need a valid secret, token or signature, or an allowed IP address. Unavailable means that authentication is required but no request can pass, for example because the credential was deleted.',
-        'Allowed IPs shows the addresses and ranges that may call the webhook. If there are more than five, select the line to see them all.',
+        'Webhooks are grouped by protection. Each row shows the path, the flow it starts, how callers sign in and which IP addresses may call. If there are more than three addresses, open the details to see them all.',
+        'If something is wrong, the row names the problem and how to fix it.',
         'The list shows the published settings. Changes in a draft appear after you publish the flow.',
         'Last secret check failed means that Wormation could not read the secret from the secret manager. The webhook stays protected and tries again with the next request.',
       ],
@@ -20,6 +21,16 @@ export default {
         'Search by path or flow name, or filter by Open, Protected or Unavailable. Open webhooks come first.',
         'Select the copy button to copy the full URL.',
         'Select the flow name to open its trigger in the editor. Editors and higher roles can also open the credential.',
+      ],
+    },
+    {
+      id: 'call',
+      title: 'Call a webhook',
+      steps: [
+        'Select the arrow at the end of a row to open its details.',
+        'Copy the cURL command. If callers must sign in, set its variables to the values from the credential.',
+        'Run the command. It starts the published flow, so the run counts as a production execution.',
+        'With the Operator role or higher, select Show executions to see the result.',
       ],
     },
     {

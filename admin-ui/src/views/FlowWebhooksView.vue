@@ -1,24 +1,19 @@
 <script setup lang="ts">
-import { ChevronRight, Copy, RefreshCw, ShieldAlert } from '@lucide/vue'
+import { ChevronRight, RefreshCw, ShieldAlert, ShieldCheck, ShieldX } from '@lucide/vue'
 import { refDebounced } from '@vueuse/core'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { toast } from 'vue-sonner'
 
 import { errorMessage, flowClient } from '@/api/client'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import FlowOverview from '@/flow/FlowOverview.vue'
-import WebhookProtectionBadge from '@/flow/WebhookProtectionBadge.vue'
-import { webhookAuthentication, webhookUrl } from '@/flow/webhooks'
-import { WebhookProtection, WebhookSource, type ListWebhookEndpointsResponse, type WebhookEndpoint } from '@/gen/wormation/v1/flow_pb'
-import { notifyError } from '@/lib/errorNotifications'
+import OverviewGroup from '@/flow/OverviewGroup.vue'
+import OverviewVerdict from '@/flow/OverviewVerdict.vue'
+import WebhookRow from '@/flow/WebhookRow.vue'
+import { WebhookProtection, type ListWebhookEndpointsResponse } from '@/gen/wormation/v1/flow_pb'
 import { useAuthStore } from '@/stores/auth'
-
-type State = { kind: 'loading' }
-  | { kind: 'error'; message: string }
-  | { kind: 'ready'; page: ListWebhookEndpointsResponse }
 
 const filters = [
   { value: 'all', label: 'All', protection: WebhookProtection.UNSPECIFIED },
@@ -27,10 +22,30 @@ const filters = [
   { value: 'unavailable', label: 'Unavailable', protection: WebhookProtection.UNAVAILABLE },
 ]
 
+// In the order of the server, which lists the most urgent state first.
+const groups = [
+  {
+    protection: WebhookProtection.OPEN, title: 'Open', icon: ShieldAlert, tone: 'warning' as const,
+    hint: 'Anyone who knows the URL can start the flow. Set a credential or allowed IP addresses in the trigger to protect it.',
+  },
+  {
+    protection: WebhookProtection.UNAVAILABLE, title: 'Unavailable', icon: ShieldX, tone: 'danger' as const,
+    hint: 'Every request is rejected until the problem is fixed.',
+  },
+  {
+    protection: WebhookProtection.PROTECTED, title: 'Protected', icon: ShieldCheck, tone: 'success' as const,
+    hint: 'Callers need a secret, a signature or an allowed IP address.',
+  },
+]
+
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
-const state = shallowRef<State>({ kind: 'loading' })
+const tenant = computed(() => auth.user?.tenantId)
+// The previous result stays visible while a new one loads.
+const page = shallowRef<ListWebhookEndpointsResponse>()
+const loading = ref(false)
+const failure = ref('')
 const revision = ref(0)
 const openCount = ref<number>()
 
@@ -61,80 +76,84 @@ watch(search, (value) => {
   if (value !== text.value.trim()) text.value = value
 })
 
-watch([() => auth.user?.tenantId, search, filter, after, revision], async (_, __, onCleanup) => {
+watch(tenant, () => {
+  page.value = undefined
+  openCount.value = undefined
+})
+watch([tenant, search, filter, after, revision], async (_, __, onCleanup) => {
   const controller = new AbortController()
   onCleanup(() => controller.abort())
-  state.value = { kind: 'loading' }
+  loading.value = true
+  failure.value = ''
   try {
-    const page = await flowClient.listWebhookEndpoints({
+    const result = await flowClient.listWebhookEndpoints({
       search: search.value,
       protection: filters.find(({ value }) => value === filter.value)?.protection,
       cursor: after.value,
     }, { signal: controller.signal })
     if (controller.signal.aborted) return
-    state.value = { kind: 'ready', page }
-    openCount.value = page.openCount
+    page.value = result
+    openCount.value = result.openCount
   } catch (error) {
-    if (!controller.signal.aborted) state.value = { kind: 'error', message: errorMessage(error) }
+    if (controller.signal.aborted) return
+    // An outdated list could hide an open webhook.
+    page.value = undefined
+    failure.value = errorMessage(error)
+  } finally {
+    if (!controller.signal.aborted) loading.value = false
   }
 }, { immediate: true })
 
-function flowLink(endpoint: WebhookEndpoint) {
-  return { name: 'flow', params: { id: endpoint.flowId }, query: endpoint.nodeId ? { focusNode: endpoint.nodeId } : {} }
-}
-
-async function copy(endpoint: WebhookEndpoint) {
-  try {
-    await navigator.clipboard.writeText(webhookUrl(endpoint))
-    toast.success('URL copied')
-  } catch {
-    notifyError('Could not copy the URL', { message: 'Check whether this browser allows clipboard access.' })
-  }
-}
+const complete = computed(() => !after.value && !page.value?.nextCursor)
+const sections = computed(() => groups
+  .map(group => ({ ...group, endpoints: page.value?.endpoints.filter(({ protection }) => protection === group.protection) ?? [] }))
+  .filter(({ endpoints }) => endpoints.length))
+const verdict = computed(() => {
+  const open = page.value?.openCount
+  if (!open) return 'No webhook is open to everyone'
+  return open === 1 ? '1 webhook is open to everyone' : `${open} webhooks are open to everyone`
+})
 </script>
 
 <template>
   <FlowOverview :open-webhooks="openCount">
-    <div class="flex flex-wrap items-start justify-between gap-4">
-      <p class="max-w-prose text-sm text-muted-foreground">
-        URLs that start published, active flows in this tenant. A reverse proxy or firewall can restrict access further.
+    <div class="flex flex-wrap items-start justify-between gap-4 pt-1">
+      <OverviewVerdict
+        v-if="page && (page.endpoints.length || page.openCount || filtered || after)"
+        :icon="page.openCount ? ShieldAlert : ShieldCheck"
+        :tone="page.openCount ? 'warning' : 'success'"
+        :title="verdict"
+      >
+        These URLs start published, active flows in this tenant. A reverse proxy or firewall can restrict access further.
+      </OverviewVerdict>
+      <p
+        v-else
+        class="max-w-prose text-sm text-muted-foreground"
+      >
+        URLs that start published, active flows in this tenant.
       </p>
-      <Button
-        variant="outline"
-        :disabled="state.kind === 'loading'"
-        @click="revision++"
-      >
-        <RefreshCw /> Refresh
-      </Button>
-    </div>
-
-    <div
-      v-if="state.kind === 'ready' && state.page.openCount"
-      role="status"
-      class="flex flex-wrap items-center gap-3 rounded-md border border-warning p-3 text-sm"
-    >
-      <ShieldAlert
-        class="size-4 shrink-0 text-warning"
-        aria-hidden="true"
-      />
-      <span class="min-w-0 flex-1">
-        {{ state.page.openCount === 1 ? '1 webhook accepts' : `${state.page.openCount} webhooks accept` }} requests without authentication.
-      </span>
-      <Button
-        v-if="filter !== 'open'"
-        size="sm"
-        variant="outline"
-        @click="filter = 'open'"
-      >
-        Show open
-      </Button>
+      <div class="flex flex-wrap gap-2">
+        <Button
+          v-if="page?.openCount && filter !== 'open'"
+          @click="filter = 'open'"
+        >
+          Show open
+        </Button>
+        <Button
+          variant="outline"
+          :disabled="loading"
+          @click="revision++"
+        >
+          <RefreshCw :class="{ 'motion-safe:animate-spin': loading }" /> Refresh
+        </Button>
+      </div>
     </div>
 
     <div class="flex flex-wrap items-center gap-3">
       <Input
         v-model="text"
         type="search"
-        class="w-full sm:w-72"
+        class="w-full sm:w-80"
         maxlength="200"
         placeholder="Search path or flow…"
         aria-label="Search webhooks by path or flow"
@@ -148,115 +167,50 @@ async function copy(endpoint: WebhookEndpoint) {
     </div>
 
     <p
-      v-if="state.kind === 'loading'"
+      v-if="failure"
+      role="alert"
+      class="py-4 text-sm text-destructive"
+    >
+      {{ failure }}
+    </p>
+    <p
+      v-else-if="!page"
       role="status"
       class="py-4 text-sm text-muted-foreground"
     >
       Loading webhooks…
     </p>
-    <p
-      v-else-if="state.kind === 'error'"
-      role="alert"
-      class="py-4 text-sm text-destructive"
-    >
-      {{ state.message }}
-    </p>
     <template v-else>
-      <p
-        v-if="!state.page.endpoints.length"
-        class="border-t py-5 text-sm text-muted-foreground"
+      <div
+        class="space-y-8 pt-2 transition-opacity"
+        :class="{ 'opacity-60': loading }"
+        :aria-busy="loading"
       >
-        {{ filtered || after ? 'No webhooks match these filters.'
-          : 'No live webhooks. Add a Webhook trigger to a flow, publish the flow and switch on Active.' }}
-      </p>
-      <ul
-        v-else
-        aria-label="Webhooks"
-        class="divide-y border-y text-sm"
-      >
-        <li
-          v-for="endpoint in state.page.endpoints"
-          :key="`${endpoint.source}:${endpoint.flowId}:${endpoint.nodeId}`"
-          class="grid gap-x-4 gap-y-2 py-3 md:grid-cols-[7.5rem_minmax(0,1fr)_minmax(0,14rem)] md:items-start"
+        <OverviewGroup
+          v-for="section in sections"
+          :key="section.protection"
+          :icon="section.icon"
+          :tone="section.tone"
+          :title="section.title"
+          :hint="section.hint"
+          :count="complete ? section.endpoints.length : undefined"
         >
-          <WebhookProtectionBadge :protection="endpoint.protection" />
-          <div class="min-w-0 space-y-1">
-            <div class="flex items-start gap-1">
-              <code class="min-w-0 text-xs leading-6 break-all">{{ webhookUrl(endpoint) }}</code>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                class="size-6 shrink-0"
-                :aria-label="`Copy URL for ${endpoint.nodeName || endpoint.flowName}`"
-                title="Copy URL"
-                @click="copy(endpoint)"
-              >
-                <Copy />
-              </Button>
-            </div>
-            <p class="text-muted-foreground">
-              {{ endpoint.methods.join(', ') }}
-              <template v-if="endpoint.requestsPerMinute">
-                · up to {{ endpoint.requestsPerMinute }} requests per minute
-              </template>
-            </p>
-            <details
-              v-if="endpoint.allowedIps.length > 5"
-              class="text-muted-foreground"
-            >
-              <summary class="cursor-pointer">
-                Allowed IPs: {{ endpoint.allowedIps.length }} addresses and ranges
-              </summary>
-              <ul class="mt-1 space-y-1">
-                <li
-                  v-for="ip in endpoint.allowedIps"
-                  :key="ip"
-                >
-                  <code class="text-xs break-all">{{ ip }}</code>
-                </li>
-              </ul>
-            </details>
-            <p
-              v-else
-              class="text-muted-foreground"
-            >
-              Allowed IPs: <template v-if="!endpoint.allowedIps.length">
-                all
-              </template>
-              <template
-                v-for="(ip, index) in endpoint.allowedIps"
-                :key="ip"
-              >
-                {{ index ? ', ' : '' }}<code class="text-xs break-all">{{ ip }}</code>
-              </template>
-            </p>
-          </div>
-          <div class="min-w-0 space-y-1">
-            <RouterLink
-              :to="flowLink(endpoint)"
-              class="block font-medium break-words text-primary-text hover:underline"
-            >
-              {{ endpoint.flowName }}
-            </RouterLink>
-            <p class="text-muted-foreground">
-              {{ webhookAuthentication(endpoint) }}
-              <template v-if="endpoint.source === WebhookSource.LEGACY">
-                · legacy URL
-              </template>
-              <template v-if="endpoint.credentialId">
-                · <RouterLink
-                  :to="{ name: 'credentials', query: { credential: endpoint.credentialId } }"
-                  class="break-words text-primary-text hover:underline"
-                >
-                  {{ endpoint.credentialName }}
-                </RouterLink>
-              </template>
-            </p>
-          </div>
-        </li>
-      </ul>
+          <WebhookRow
+            v-for="endpoint in section.endpoints"
+            :key="`${endpoint.source}:${endpoint.flowId}:${endpoint.nodeId}`"
+            :endpoint="endpoint"
+          />
+        </OverviewGroup>
+        <p
+          v-if="!sections.length"
+          class="border-t py-5 text-sm text-muted-foreground"
+        >
+          {{ filtered || after ? 'No webhooks match these filters.'
+            : 'No live webhooks. Add a Webhook trigger to a flow, publish the flow and switch on Active.' }}
+        </p>
+      </div>
       <nav
-        v-if="after || state.page.nextCursor"
+        v-if="after || page.nextCursor"
         aria-label="Webhook pages"
         class="flex justify-end gap-2"
       >
@@ -269,14 +223,14 @@ async function copy(endpoint: WebhookEndpoint) {
         </Button>
         <Button
           variant="outline"
-          :disabled="!state.page.nextCursor"
-          @click="router.push({ query: { ...route.query, after: state.page.nextCursor } })"
+          :disabled="!page.nextCursor"
+          @click="router.push({ query: { ...route.query, after: page.nextCursor } })"
         >
           Next <ChevronRight />
         </Button>
       </nav>
     </template>
-    <p class="text-sm text-muted-foreground">
+    <p class="max-w-prose text-sm text-muted-foreground">
       API tokens that can start runs also reach every active flow at <code class="text-xs">/hooks/&lt;flow ID&gt;</code>.
       Plugin callbacks, test URLs and MCP workflow endpoints are not listed.
     </p>

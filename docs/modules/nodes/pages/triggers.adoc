@@ -109,7 +109,7 @@ Open:: Anyone who knows the URL can start the flow.
 Protected:: Callers need the Bearer, Basic or Header secret, a GitHub signature, the legacy bearer secret, or an allowed IP address.
 Unavailable:: Authentication is required, but no request can pass. The credential is missing or unusable, or this server has no GitHub signing key for the path.
 
-Each row also shows the allowed IP addresses and ranges.
+Each row also shows the allowed IP addresses and ranges. Open its details for the full URL and a cURL command that calls the webhook.
 The list shows the published settings, so a changed draft has no effect until you publish it.
 It covers Webhook nodes, GitHub Issues triggers and `/hooks/\{flow_id}` for flows with a legacy secret. An API token with `runs:execute` can use `/hooks/\{flow_id}` for any active flow.
 Plugin callbacks, test URLs and MCP workflow endpoints are not listed.
