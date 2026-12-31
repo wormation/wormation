@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input'
 import DataFlowCanvas from '@/flow/DataFlowCanvas.vue'
 import DataFlowIcon from '@/flow/DataFlowIcon.vue'
 import FlowOverview from '@/flow/FlowOverview.vue'
-import { connections, detail, filterOverview, overview, pluginLabel, ports, serviceName, stepLabel, systemKind, systemLabels, systemRoutes, type Connection } from '@/flow/dataFlowMap'
+import { connections, detail, endpointHint, filterOverview, overview, pluginLabel, ports, serviceName, stepLabel, systemKind, systemLabels, systemRoutes, type Connection } from '@/flow/dataFlowMap'
 import { useDataFlowPages } from '@/flow/useDataFlowPages'
 import type { DataFlowContact, DataFlowGraph, DataFlowWire } from '@/gen/wormation/v1/flow_pb'
 import { useAuthStore } from '@/stores/auth'
@@ -71,8 +71,19 @@ const filters = computed(() => ({
   systemKey: system.value, activeOnly: activeOnly.value, pluginsOnly: pluginsOnly.value, search: query('q'),
 }))
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
-const rows = computed(() => flowId.value ? loaded.value : filterOverview(loaded.value, filters.value)
+const matchingRows = computed(() => flowId.value ? loaded.value : filterOverview(loaded.value, filters.value)
   .sort((a, b) => byName.compare(a.name, b.name)))
+const routes = computed(() => expanded.value || !routesAvailable.value ? [] : systemRoutes(matchingRows.value))
+const connectedOnly = computed(() => !expanded.value && routesAvailable.value && query('connected') === '1')
+const rows = computed(() => {
+  if (!connectedOnly.value) return matchingRows.value
+  // A system can be connected in one flow and used on its own in another.
+  const keys = new Set(routes.value.flatMap(r => [r.from.systemKey, r.to.systemKey]))
+  return matchingRows.value.flatMap(flow => {
+    const contacts = flow.contacts.filter(c => keys.has(c.systemKey))
+    return contacts.length ? [{ ...flow, contacts }] : []
+  })
+})
 const showWarnings = ref(false)
 const warnings = computed(() => {
   const byMessage = new Map<string, string[]>()
@@ -87,12 +98,15 @@ const warnings = computed(() => {
   return { count, byMessage }
 })
 const systems = computed(() => connections(rows.value).filter(g => expanded.value || g.system.role !== 'dependency'))
-const labels = computed(() => systemLabels(systems.value))
+const displays = computed(() => systemLabels(systems.value))
+function labels(contact: DataFlowContact) {
+  return displays.value.get(contact.systemKey)?.name ?? contact.systemName
+}
 const systemName = computed(() => {
   if (!system.value) return ''
   for (const row of loaded.value) {
     const contact = row.contacts.find(c => c.systemKey === system.value)
-    if (contact) return labels.value(contact)
+    if (contact) return labels(contact)
   }
   return 'System focus'
 })
@@ -108,12 +122,11 @@ watch([system, flowId], () => {
 }, { flush: 'post' })
 
 const groups = computed(() => system.value ? systems.value.filter(g => g.system.systemKey === system.value) : systems.value)
-const routes = computed(() => expanded.value || !routesAvailable.value ? [] : systemRoutes(rows.value))
 const listRoutes = computed(() => routes.value.length > 0 && !showUses.value)
 const systemCount = computed(() => new Set(systems.value.filter(g => g.system.role !== 'dependency').map(g => g.system.systemKey)).size)
 const unconnected = computed(() => rows.value.filter(row => !row.contacts.some(c => c.role !== 'dependency')))
-const flow = computed(() => flowId.value ? rows.value[0] : undefined)
-const graph = computed(() => flow.value && expanded.value ? detail(flow.value) : overview(systems.value, routes.value, system.value, labels.value))
+const flow = computed(() => flowId.value ? loaded.value[0] : undefined)
+const graph = computed(() => flow.value && expanded.value ? detail(flow.value) : overview(systems.value, routes.value, system.value, displays.value))
 const chosen = computed(() => groups.value.find(group => group.id === selected.value))
 const chosenRoute = computed(() => routes.value.find(r => r.id === selected.value))
 const highlight = computed(() => {
@@ -160,20 +173,21 @@ const selectedPorts = computed(() => {
 const step = computed(() => flow.value?.steps.find(s => s.id === stepId.value))
 const endpoints = computed(() => flow.value?.steps.filter(s => s.id === wire.value?.from || s.id === wire.value?.to) ?? [])
 const focused = computed(() => Boolean(system.value || flowId.value))
-const filtered = computed(() => Boolean(query('q') || activeOnly.value || pluginsOnly.value))
+const filtered = computed(() => Boolean(query('q') || activeOnly.value || pluginsOnly.value || connectedOnly.value))
 function reset() {
   search.value = ''
   void router.push({ name: 'data-flow-map' })
 }
 const empty = computed(() => {
+  if (connectedOnly.value && matchingRows.value.length) return 'No routes in this view. Turn off Connected only to see standalone systems.'
   if (rows.value.length) return 'No connected systems.'
-  if (query('q') || activeOnly.value || pluginsOnly.value || focused.value) return 'No matches. Clear the filters or focus to see more flows.'
+  if (filtered.value || focused.value) return 'No matches. Clear the filters or focus to see more flows.'
   return 'No published flows. Publish a flow to see its connections here.'
 })
 
 function focus(id: string, via?: Connection) {
   const entry = via?.system.operation === 'On error' ? 'trigger.error' : 'trigger.subflow'
-  void router.push({ query: { flow: id, caller: via?.flow.id, via: via?.system.operation, entry: via && entry } })
+  void router.push({ query: { flow: id, connected: route.query.connected, caller: via?.flow.id, via: via?.system.operation, entry: via && entry } })
 }
 function toggleSteps() {
   void router.push({ query: { ...route.query, steps: expanded.value ? undefined : '1', step: undefined } })
@@ -187,7 +201,7 @@ function direction(g: Connection) {
 function target(group: Connection) {
   if (group.system.targetFlowId) focus(group.system.targetFlowId, group)
   else if (group.system.role === 'dependency') select(group.id)
-  else void router.push({ query: { system: group.system.systemKey, active: route.query.active, plugins: route.query.plugins } })
+  else void router.push({ query: { system: group.system.systemKey, active: route.query.active, plugins: route.query.plugins, connected: route.query.connected } })
 }
 function select(id: string) {
   preview.value = ''
@@ -284,13 +298,6 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
                 >
                 Plugins only
               </label>
-              <button
-                v-if="filtered"
-                class="text-sm underline underline-offset-4"
-                @click="router.push({ query: { system: system || undefined } })"
-              >
-                Reset filters
-              </button>
             </div>
           </template>
           <template v-if="flow">
@@ -328,6 +335,26 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
               Entry: {{ entry.name }}
             </button>
           </template>
+          <label
+            v-if="routesAvailable && !expanded"
+            class="flex cursor-pointer items-center gap-2 text-sm"
+            title="Hide systems without a route to another visible system"
+          >
+            <input
+              type="checkbox"
+              class="size-4 accent-primary"
+              :checked="connectedOnly"
+              @change="router.push({ query: { ...route.query, connected: connectedOnly ? undefined : '1' } })"
+            >
+            Connected only
+          </label>
+          <button
+            v-if="!flowId && filtered"
+            class="text-sm underline underline-offset-4"
+            @click="router.push({ query: { system: system || undefined } })"
+          >
+            Reset filters
+          </button>
           <div class="ml-auto flex items-center gap-2">
             <Button
               variant="outline"
@@ -602,7 +629,7 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
                 </template>
                 <template v-if="chosen">
                   <h3 class="font-semibold">
-                    {{ chosen.flow.name }} v{{ chosen.flow.version }} · {{ chosen.system.systemName }}
+                    {{ chosen.flow.name }} v{{ chosen.flow.version }} · {{ endpointHint(chosen.system) ? chosen.system.systemName : labels(chosen.system) }}
                   </h3>
                   <p v-if="chosen.flow.version !== chosen.flow.draftVersion">
                     Node links open draft v{{ chosen.flow.draftVersion }}.
@@ -615,7 +642,7 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
                     :key="i"
                     class="flex flex-wrap items-center gap-3"
                   >
-                    <span>{{ c.nodeName }} · {{ c.operation }} · {{ direction(chosen) }} {{ c.status }}</span>
+                    <span>{{ c.nodeName }} · {{ c.operation }} · {{ direction(chosen) }}{{ c.status ? ` · ${c.status}` : '' }}</span>
                     <span v-if="c.plugin">{{ pluginLabel(c.plugin) }}</span>
                     <Button
                       v-if="c.nodeId"
@@ -776,7 +803,7 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
                           class="block text-xs"
                         >{{ label }}</span>
                         <span
-                          v-if="g.system.status"
+                          v-if="g.system.status && !endpointHint(g.system)"
                           class="block text-xs text-muted-foreground"
                         >{{ g.system.status }}</span>
                       </span>
@@ -785,7 +812,7 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
                       variant="outline"
                       size="sm"
                       class="row-span-2 h-auto min-h-8 max-w-28 gap-1 px-2 whitespace-normal"
-                      :aria-description="`${direction(g)}: ${g.system.systemName}, ${g.flow.name}`"
+                      :aria-description="`${direction(g)}: ${labels(g.system)}, ${g.flow.name}`"
                       :aria-pressed="selected === g.id"
                       @click="select(g.id)"
                     >

@@ -38,6 +38,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   out, and selecting anywhere on a run opens it. The summary shows a status
   bar and only the statuses that occurred.
 - **Data Flow Map** shows systems and their configured routes by default.
+  Choose **Connected only** to hide standalone systems. Cards with hidden
+  or dynamic endpoints use step and flow names to help tell them apart.
   Select a line to see the published flows behind it, or use **Show steps**
   to inspect branches and transformations. API and MCP clients can request
   the same routes with `include_routes`.

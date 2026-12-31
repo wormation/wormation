@@ -272,6 +272,14 @@ published branch, across any transformations. For example, if a database
 read feeds an If step that chooses between an upload and an email, you see
 two arrows from the database. A flow that uses only one system has one card.
 Repeated uses of that system stay in its details.
+Choose *Connected only* to hide systems with no route to another system
+after search and filters apply. Dashed routes count too. Turn the filter off
+to restore standalone systems. *Show steps* always shows the full wiring.
+
+A question mark on a card means the endpoint is hidden, unspecified or
+dynamic. The map uses the published step name, plugin export or flow name
+to distinguish these cards. Hover over the card or select its operation
+in *System uses* for details.
 
 Select a line or choose a route in *Connections* to see all contributing
 flows and operations. *System uses* lists the individual connections.

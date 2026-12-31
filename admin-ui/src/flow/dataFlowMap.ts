@@ -51,6 +51,7 @@ export function filterOverview(flows: DataFlowGraph[], filters: {
     let contacts = flow.contacts.filter(c =>
       (!filters.pluginsOnly || c.plugin)
       && (matches || c.systemName.toLowerCase().includes(term) || c.plugin?.package.toLowerCase().includes(term)
+        || (endpointHint(c) && stepContext(c).toLowerCase().includes(term))
         || c.plugin?.exportName.toLowerCase().includes(term)))
     const keys = new Map(contacts.filter(c => c.role !== 'dependency').map(c => [c.nodeId, c.systemKey]))
     const neighbors = new Set<string>()
@@ -123,6 +124,7 @@ export type SystemKind = 'system' | 'step' | 'plugin' | 'database' | 'mail' | 'a
 type Card = {
   title: string
   subtitle: string
+  hint?: string
   kind: SystemKind
   service?: string
   focused?: boolean
@@ -178,30 +180,83 @@ export function systemKind(c: DataFlowContact): SystemKind {
   return 'system'
 }
 
-function systemLabel(c: DataFlowContact) {
-  const suffix = ` · ${c.systemKey.slice(0, 6)}`
-  return c.systemName.endsWith(suffix) ? c.systemName.slice(0, -suffix.length) : c.systemName
-}
-
 export function serviceName(contact: DataFlowContact) {
   return contact.plugin?.package || contact.systemName.split(' · ')[0]
 }
 
-export function systemLabels(groups: Connection[]) {
-  const first = new Map<string, string>()
-  const shared = new Set<string>()
-  for (const { system } of groups) {
-    const name = systemLabel(system)
-    if (first.has(name) && first.get(name) !== system.systemKey) shared.add(name)
-    first.set(name, system.systemKey)
-  }
-  return (c: DataFlowContact) => {
-    const name = systemLabel(c)
-    return shared.has(name) ? `${name} · ${c.systemKey.slice(0, 6)}` : name
-  }
+// Only replace generic endpoint notices. Missing connections, unavailable
+// plugins and other actionable problems stay visible on the card.
+export function endpointHint(c: DataFlowContact) {
+  if (c.status === 'Endpoint unspecified or hidden' || c.status === 'Dynamic or unavailable destination') return c.status
+  return ''
 }
 
-export function overview(groups: Connection[], routes: SystemRoute[], focus = '', label = systemLabels(groups)) {
+function readableName(value: string) {
+  return value.replace(/[._-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').trim()
+    .replace(/^./, first => first.toUpperCase())
+}
+
+function stepContext(c: DataFlowContact) {
+  const service = c.plugin?.package || c.systemName
+  const version = c.plugin?.version
+  const name = version && c.nodeName.endsWith(` · ${version}`)
+    ? c.nodeName.slice(0, -version.length - 3).trim() : c.nodeName.trim()
+  if (name && name !== c.nodeId && name.toLowerCase() !== readableName(service).toLowerCase()) return name
+  const exported = c.plugin?.exportName
+  if (exported && exported !== service) {
+    return readableName(exported.startsWith(`${service}.`) ? exported.slice(service.length + 1) : exported)
+  }
+  // HTTP requests and their possible responses share one destination.
+  return c.operation === 'Uses' || c.role === 'response' || c.role === 'request' ? '' : c.operation
+}
+
+function systemLabel(c: DataFlowContact, flow: string) {
+  const hint = endpointHint(c)
+  if (hint) {
+    const title = c.plugin ? readableName(c.plugin.package || c.plugin.exportName) : c.systemName
+    const subtitle = stepContext(c) || flow
+    return { title, subtitle, name: [title, subtitle].filter(Boolean).join(' · '), hint, flow }
+  }
+  const suffix = ` · ${c.systemKey.slice(0, 6)}`
+  const name = c.systemName.endsWith(suffix) ? c.systemName.slice(0, -suffix.length) : c.systemName
+  const parts = name.split(' · ')
+  const protocol = name.match(/^https?:\/\//)?.[0]
+  const title = parts.length > 1 ? parts.slice(1).join(' · ') : name.slice(protocol?.length ?? 0)
+  const subtitle = protocol?.slice(0, -3).toUpperCase() || (parts.length > 1 ? parts[0] : '')
+  return { title, subtitle, name, hint, flow: '' }
+}
+
+export function systemLabels(groups: Connection[]) {
+  const labels = new Map<string, ReturnType<typeof systemLabel>>()
+  const counts = new Map<string, number>()
+  for (const { system: c, flow } of groups) {
+    if (labels.has(c.systemKey)) continue
+    const label = systemLabel(c, flow.name)
+    labels.set(c.systemKey, label)
+    counts.set(label.name, (counts.get(label.name) ?? 0) + 1)
+  }
+  // Only add the flow to ambiguous step labels. Keep stable identifiers for
+  // real connections with identical names, never treat a step as an account.
+  const repeated = new Map<string, number>()
+  for (const [id, label] of labels) {
+    if (counts.get(label.name) === 1) continue
+    const extra = label.hint ? label.flow : id.slice(0, 6)
+    if (extra && extra !== label.subtitle) {
+      label.name += ` · ${extra}`
+      label.subtitle = [label.subtitle, extra].filter(Boolean).join(' · ')
+    }
+    if (!label.hint) continue
+    const index = (repeated.get(label.name) ?? 0) + 1
+    repeated.set(label.name, index)
+    if (index > 1) {
+      label.name += ` #${index}`
+      label.subtitle = `#${index} ${label.subtitle}`
+    }
+  }
+  return labels
+}
+
+export function overview(groups: Connection[], routes: SystemRoute[], focus = '', labels = systemLabels(groups)) {
   const systems = new Map<string, { contact: DataFlowContact, flows: Set<string>, active: boolean }>()
   for (const { system, flow } of groups) {
     if (system.role === 'dependency') continue
@@ -217,18 +272,16 @@ export function overview(groups: Connection[], routes: SystemRoute[], focus = ''
     const item = systems.get(id)
     if (!item) continue
     const { contact, flows, active } = item
-    const name = systemLabel(contact)
-    const parts = name.split(' · ')
-    const protocol = name.match(/^https?:\/\//)?.[0]
-    const title = parts.length > 1 ? parts.slice(1).join(' · ') : name.slice(protocol?.length ?? 0)
-    const subtitle = [
-      protocol?.slice(0, -3).toUpperCase() || (parts.length > 1 ? parts[0] : ''),
-      label(contact) !== name ? id.slice(0, 6) : '',
-      contact.status || `${flows.size} ${flows.size === 1 ? 'flow' : 'flows'}`,
-    ].filter(Boolean).join(' · ')
+    const display = labels.get(id)
+    if (!display) continue
+    const { title } = display
+    const hint = [display.flow && !display.subtitle.includes(display.flow) ? display.flow : '', display.hint].filter(Boolean).join(' · ')
+    const count = `${flows.size} ${flows.size === 1 ? 'flow' : 'flows'}`
+    const subtitle = hint ? display.subtitle : [display.subtitle, contact.status || count].filter(Boolean).join(' · ')
     nodes.push({
-      id, type: 'map', position: { x, y }, ariaLabel: `${title}, ${subtitle}${active ? '' : ', Inactive'}`,
-      data: { title, subtitle, kind: systemKind(contact), service: serviceName(contact), muted: !active, focused: id === focus },
+      id, type: 'map', position: { x, y },
+      ariaLabel: [title, subtitle, hint, active ? '' : 'Inactive'].filter(Boolean).join(', '),
+      data: { title, subtitle, hint, kind: systemKind(contact), service: serviceName(contact), muted: !active, focused: id === focus },
     })
   }
   const pairs = new Map<string, Link[]>()
@@ -243,7 +296,7 @@ export function overview(groups: Connection[], routes: SystemRoute[], focus = ''
     const pair = pairs.get(key) ?? []
     pair.push({
       source, target, reverse, id: r.id, role: r.directed ? 'route' : 'unknown', text: '',
-      description: `${r.from.systemName} ${r.directed ? 'to' : 'and'} ${r.to.systemName}`,
+      description: `${labels.get(r.from.systemKey)?.name ?? r.from.systemName} ${r.directed ? 'to' : 'and'} ${labels.get(r.to.systemKey)?.name ?? r.to.systemName}`,
       via: Math.abs(a.x - b.x) > 400 ? a.top - 20 : undefined,
     })
     pairs.set(key, pair)

@@ -230,9 +230,58 @@ it('waits for route summaries, lists contributors and restores the systems view 
   expect(get).toHaveBeenCalledTimes(3)
 })
 
+it('hides isolated systems after other filters, retaining dashed routes and all uses of shared systems', async () => {
+  const solo = { nodeId: 'solo', systemName: 'Standalone', systemKey: 'solo', role: 'read' }
+  const linked = { nodeId: 'api', systemName: 'Service', systemKey: 'api', role: 'unknown' }
+  get.mockResolvedValue(create(GetDataFlowMapResponseSchema, {
+    routesIncluded: true, flows: [
+      graph,
+      { id: 'a', name: 'Relay', contacts: [...graph.contacts, linked, solo],
+        routes: [{ fromNodeId: 'in', fromRole: 'event', toNodeId: 'api', toRole: 'unknown' }] },
+      { id: 'b', name: 'Monitor', contacts: [solo] },
+    ],
+  }))
+  const { view, router, press } = await show()
+  const connected = view.findAll('label').find(l => l.text() === 'Connected only')
+  if (!connected) throw new Error('Missing Connected only filter')
+  expect(view.get('[role="status"]').text()).toContain('3 systems')
+  await connected.get('input').setValue(true)
+  await flushPromises()
+  expect(router.currentRoute.value.query.connected).toBe('1')
+  expect(view.get('[role="status"]').text()).toContain('2 flows')
+  expect(view.get('[role="status"]').text()).toContain('2 systems')
+  expect(view.text()).toContain('Routes (1)')
+  await press('System uses')
+  const list = view.get('[aria-label="Connections"]')
+  expect(list.text()).toContain('Import')
+  expect(list.text()).toContain('Relay')
+  expect(list.text()).not.toContain('Standalone')
+  await router.push({ query: { connected: '1', q: 'Service' } })
+  await flushPromises()
+  expect(view.text()).toContain('Turn off Connected only')
+  expect(view.find('[aria-label="Connections"]').exists()).toBe(false)
+  await press('Reset filters')
+  expect(view.get('[role="status"]').text()).toContain('3 systems')
+  expect(get).toHaveBeenCalledTimes(1)
+})
+
+it('keeps the single-flow controls and full steps accessible when all systems are isolated', async () => {
+  get.mockResolvedValue(create(GetDataFlowMapResponseSchema, {
+    routesIncluded: true, flows: [{ id: graph.id, name: graph.name, contacts: graph.contacts, steps: [{ id: 'in', name: 'Incoming order' }] }],
+  }))
+  const { view, press } = await show('/flows/data-flow-map?flow=import&connected=1')
+  expect(view.text()).toContain('Turn off Connected only')
+  await press('Show steps')
+  expect(view.text()).toContain('Incoming order')
+  expect(view.text()).not.toContain('Connected only')
+  await press('Systems only')
+  expect(view.text()).toContain('Turn off Connected only')
+})
+
 it('distinguishes servers without route support from a flow without systems', async () => {
   const { view, press } = await show()
   expect(view.text()).toContain('System routes are unavailable')
+  expect(view.text()).not.toContain('Connected only')
   get.mockResolvedValueOnce(create(GetDataFlowMapResponseSchema, {
     routesIncluded: true, flows: [{ id: 'import', name: 'Import', steps: [{ id: 'set', name: 'Only step' }] }],
   }))

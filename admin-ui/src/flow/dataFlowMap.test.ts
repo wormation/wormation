@@ -1,7 +1,7 @@
 import { create } from '@bufbuild/protobuf'
 import { expect, it } from 'vitest'
 import { DataFlowGraphSchema, DataFlowRouteSchema } from '@/gen/wormation/v1/flow_pb'
-import { connections, detail, filterOverview, mergeGraphs, overview, systemRoutes } from './dataFlowMap'
+import { connections, detail, filterOverview, mergeGraphs, overview, systemLabels, systemRoutes } from './dataFlowMap'
 
 it('packs disconnected flows into separate lanes and filters only authorized contacts', () => {
   const flows = Array.from({ length: 20 }, (_, i) => create(DataFlowGraphSchema, {
@@ -99,6 +99,53 @@ it('distinguishes same-name systems and preserves a shortcut only when wired', (
   expect(map.edges).toHaveLength(3)
   expect(map.edges.filter(edge => edge.data?.via !== undefined)).toHaveLength(1)
   expect(routes[2].flows.get(graph.id)?.pairs).toHaveLength(2)
+})
+
+it('identifies separate Gmail endpoints by published step and export without implying a shared account', () => {
+  const status = 'Endpoint unspecified or hidden'
+  const systemName = 'Plugin · gmail'
+  const plugin = { package: 'gmail', version: '0.4.0', source: 'installed', status: 'available' }
+  const flow = create(DataFlowGraphSchema, {
+    id: 'mail', name: 'Inbox triage', active: true,
+    contacts: [
+      { nodeId: 'in', nodeName: 'On message received', systemKey: '0a6749', systemName, status,
+        role: 'event', plugin: { ...plugin, exportName: 'gmail.messageReceived' } },
+      { nodeId: 'out', nodeName: 'Gmail · 0.4.0', systemKey: 'c5c6a8', systemName, status,
+        role: 'unknown', plugin: { ...plugin, exportName: 'gmail.messages' } },
+    ],
+    routes: [{ fromNodeId: 'in', fromRole: 'event', toNodeId: 'out', toRole: 'unknown' }],
+  })
+  const graph = overview(connections([flow]), systemRoutes([flow]))
+  expect(graph.nodes.map(n => [n.data.title, n.data.subtitle])).toEqual([
+    ['Gmail', 'On message received'], ['Gmail', 'Messages'],
+  ])
+  expect(graph.nodes[0].ariaLabel).toContain(status)
+  expect(graph.nodes[1].data.hint).toContain('Inbox triage')
+  expect(graph.edges[0].ariaLabel).toBe('Gmail · On message received and Gmail · Messages')
+  expect(graph.edges[0].markerEnd).toBeUndefined()
+  const filtered = filterOverview([flow], { search: 'On message', systemKey: '', activeOnly: false, pluginsOnly: false })
+  expect(filtered[0].contacts.map(c => c.nodeId)).toEqual(['in'])
+})
+
+it('uses flow names to distinguish identical steps and keeps real connection failures visible', () => {
+  const status = 'Dynamic or unavailable destination'
+  const flows = ['Orders', 'Invoices'].map(name => create(DataFlowGraphSchema, {
+    id: name, name, contacts: ['request', 'response'].map(role => ({
+      role, nodeId: 'api', nodeName: 'Notify partner', systemKey: name, systemName: 'HTTP', status,
+    })),
+  }))
+  flows[0].contacts.push(...create(DataFlowGraphSchema, { contacts: [
+    { ...flows[0].contacts[0], nodeId: 'second', systemKey: 'again' },
+    { nodeId: 'db', systemKey: 'store', systemName: 'PostgreSQL', status: 'Missing connection' },
+  ] }).contacts)
+  const groups = connections(flows)
+  const labels = systemLabels(groups)
+  expect(labels.get('Orders')?.name).toBe('HTTP · Notify partner · Orders')
+  expect(labels.get('Invoices')?.name).toBe('HTTP · Notify partner · Invoices')
+  expect(labels.get('again')?.name).toBe('HTTP · Notify partner · Orders #2')
+  const graph = overview(groups, [])
+  expect(graph.nodes).toHaveLength(4)
+  expect(graph.nodes.find(n => n.id === 'store')?.data.subtitle).toBe('Missing connection')
 })
 
 it('keeps linked systems in different columns even between two cycles', () => {

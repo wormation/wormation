@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Background, BaseEdge, ControlButton, Controls, Handle, MiniMap, Position, VueFlow, type EdgeProps, type VueFlowInstance } from '@xyflow/vue'
+import { CircleHelp } from '@lucide/vue'
 import DataFlowIcon from './DataFlowIcon.vue'
 import { useResizeObserver } from '@vueuse/core'
 import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
@@ -137,7 +138,7 @@ function curve(edge: EdgeProps) {
               'map-preview': previewEdge && (previewEdge.source === id || previewEdge.target === id),
               'map-muted': (selectedEdge || previewEdge) && !highlighted.includes(id) && previewEdge?.source !== id && previewEdge?.target !== id,
             }"
-            :title="`${data.title} — ${data.subtitle}${data.muted && !steps ? ' · Inactive' : ''}`"
+            :title="[data.title, data.subtitle, data.hint, data.muted && !steps ? 'Inactive' : ''].filter(Boolean).join(' · ')"
           >
             <DataFlowIcon
               :kind="data.kind"
@@ -152,6 +153,11 @@ function curve(edge: EdgeProps) {
                 {{ data.subtitle }}
               </div>
             </div>
+            <CircleHelp
+              v-if="data.hint"
+              class="ml-auto size-3.5 shrink-0 self-start text-[var(--map-secondary)]"
+              aria-hidden="true"
+            />
           </div>
           <Handle
             type="source"
