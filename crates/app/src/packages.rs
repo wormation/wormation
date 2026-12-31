@@ -121,6 +121,8 @@ pub struct LibraryPackage {
     pub version: String,
     pub title: String,
     pub description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     pub member_count: i32,
     pub entry_count: i32,
     pub all_releases_deprecated: bool,
@@ -136,6 +138,8 @@ pub struct LibraryDraft {
     pub package_name: String,
     pub title: String,
     pub description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     pub has_installed_release: bool,
     #[sqlx(json(nullable))]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -184,6 +188,7 @@ pub async fn library_packages(
                 CASE WHEN NOT featured.deprecated THEN featured.summary->'release' END AS latest_available,
                 featured.summary->>'title' AS title,
                 COALESCE(featured.summary->>'description', '') AS description,
+                featured.summary->>'icon' AS icon,
                 (featured.summary->>'member_count')::int AS member_count,
                 (SELECT count(*)::int FROM jsonb_object_keys(featured.summary->'entries')) AS entry_count,
                 featured.deprecated AS all_releases_deprecated,
@@ -213,6 +218,7 @@ pub async fn library_drafts(
     Ok(sqlx::query_as(concat!(
         "SELECT p.name AS package_name, p.draft->>'title' AS title,
                 COALESCE(p.draft->>'description', '') AS description,
+                p.draft->>'icon' AS icon,
                 featured.version IS NOT NULL AS has_installed_release,
                 CASE WHEN NOT featured.deprecated THEN featured.summary->'release' END AS latest_available
          FROM flow_packages p LEFT JOIN ",
@@ -420,6 +426,19 @@ pub async fn discard_draft(
     Ok(installed)
 }
 
+/// Keep an icon seeded from a release even if this server's catalog lacks it.
+fn validate_icon(draft: &Draft, current: Option<&Draft>) -> Result<()> {
+    if draft.icon.as_ref().is_some_and(|icon| {
+        current.and_then(|draft| draft.icon.as_ref()) != Some(icon)
+            && !wormation_db::resource_icons::contains(icon)
+    }) {
+        return Err(Error::Invalid(
+            "select a package icon from the flow icon catalog".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn save_draft(
     pool: &PgPool,
     tenant: Uuid,
@@ -431,16 +450,18 @@ pub async fn save_draft(
     format::draft(&draft)?;
     let mut tx = pool.begin().await?;
     let (revision, base) = if expected == 0 {
+        validate_icon(&draft, None)?;
         let last = lock_draft_name(&mut tx, tenant, package).await?;
         (
             create_draft(&mut tx, tenant, package, last, &draft, None).await?,
             None,
         )
     } else {
-        let (revision, _, base) = load_draft(&mut tx, tenant, package).await?;
+        let (revision, current, base) = load_draft(&mut tx, tenant, package).await?;
         if revision != expected {
             return Err(Error::Conflict("the package draft changed; reload it"));
         }
+        validate_icon(&draft, Some(&current))?;
         sqlx::query("UPDATE flow_packages SET draft = $3, revision = revision + 1 WHERE tenant_id = $1 AND name = $2")
             .bind(tenant).bind(package).bind(Json(&draft)).execute(&mut *tx).await?;
         (revision + 1, base)

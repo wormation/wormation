@@ -37,6 +37,10 @@ also appears in search results when one of its older installed titles matches.
 . Under *Required environment variables*, select each variable your flows use in
   `$vars` expressions. You can also declare a name whose value will be configured
   later. Set its value in the environment you use for the test or release.
+. Optionally, select the package icon beside the title and choose an icon or emoji.
+  It belongs to the draft, so Library shows it after a release or deployment
+  update, and exports include it. Servers and workers from before this feature
+  cannot read a package that has an icon.
 . Save the graphs and package draft, then choose *Release options → Review release*.
   Wormation assigns the next version (`v1`, `v2`, and so on). Choose an environment and
   check the suggested credentials. Use *Test draft entry* to run sample items without
@@ -197,6 +201,7 @@ Over administration MCP, use `list_library_packages` for package summaries,
 `list_library_drafts` to find editable drafts. Use `manage_package_draft` for
 authoring, `review_package` and `publish_package` to test or publish, and
 `export_package` and `import_package` to transfer releases.
+Set `manifest.icon` in `manage_package_draft` to an ID from `list_flow_icon_choices`.
 Pass `hide_unused: true` to `list_package_releases` for the filtered view.
 Use `list_package_deployments` with the exact `package`, `version` and
 original `digest`. Pass those fields to `review_package_update`, optionally

@@ -1684,7 +1684,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Read or manage package drafts: list, read, save the manifest, add or copy members, remove a member, or seed from a release. Edit member graphs with patch_flow."
+        description = "Read or manage package drafts: list, read, save the manifest, add or copy members, remove a member, or seed from a release. Edit member graphs with patch_flow. manifest.icon takes an ID from list_flow_icon_choices."
     )]
     async fn manage_package_draft(
         &self,

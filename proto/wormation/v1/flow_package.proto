@@ -53,6 +53,7 @@ message PackageReleaseSummary {
   uint32 member_count = 5;
   repeated PackageReleaseKey dependencies = 6;
   bool deprecated = 7;
+  optional string icon = 8;
 }
 
 message ListPackageReleasesRequest {
@@ -89,6 +90,8 @@ message LibraryPackageSummary {
   optional bool has_draft = 8;
   // Exact key of the latest non-deprecated installed release, if any.
   PackageReleaseKey latest_available = 9;
+  // Icon of the release shown in this row.
+  optional string icon = 10;
 }
 message ListLibraryPackagesRequest {
   string search = 1;
@@ -107,6 +110,7 @@ message LibraryDraftSummary {
   bool has_installed_release = 4;
   // Exact key of the latest non-deprecated installed release, if any.
   PackageReleaseKey latest_available = 5;
+  optional string icon = 6;
 }
 message ListLibraryDraftsRequest {
   string search = 1;
@@ -140,6 +144,8 @@ message PackageDraftManifest {
   map<string, PackageFolderPath> placement = 4;
   map<string, PackageDraftEntry> entries = 5;
   repeated string variables = 6;
+  // Lucide ID or emoji ID from ListFlowIconChoices. Absent selects the default package icon.
+  optional string icon = 7;
 }
 message PackageDraft {
   string package_name = 1;

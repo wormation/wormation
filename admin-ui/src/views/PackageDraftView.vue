@@ -6,11 +6,13 @@ import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 
-import { errorMessage, flowClient, packageClient } from '@/api/client'
+import { errorMessage, flowClient, loadFlowIconChoices, packageClient } from '@/api/client'
+import IconPicker from '@/components/IconPicker.vue'
 import PackageBindingsForm from '@/components/PackageBindingsForm.vue'
 import PackageUpdateReview from '@/components/PackageUpdateReview.vue'
 import PackageEntryDialog from '@/components/PackageEntryDialog.vue'
 import PackageEnvironmentVariables from '@/components/PackageEnvironmentVariables.vue'
+import PackageTile from '@/components/PackageTile.vue'
 import SimpleSelect from '@/components/SimpleSelect.vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -55,6 +57,8 @@ const error = ref('')
 const busy = ref(false)
 const pending = ref(true)
 const copyOpen = ref(false)
+const iconOpen = ref(false)
+const pendingIcon = ref<string>()
 const copyIds = ref<string[]>([])
 const choices = ref<Flow[]>([])
 const folderName = ref('')
@@ -195,6 +199,7 @@ watch(() => props.name, async (name, _, invalidate) => {
   manifest.value = undefined
   collapsedFolders.value.clear()
   folderOpen.value = false
+  iconOpen.value = false
   moveFlow.value = undefined
   entryDialog.value = undefined
   try {
@@ -271,6 +276,16 @@ function reloadDraft() {
       discardIssue.value = 'missing'
     }
   })
+}
+
+function openIcon() {
+  pendingIcon.value = manifest.value?.icon
+  iconOpen.value = true
+}
+
+function chooseIcon() {
+  if (manifest.value) manifest.value.icon = pendingIcon.value
+  iconOpen.value = false
 }
 
 function save() {
@@ -575,15 +590,37 @@ function complete(test: boolean) {
         class="text-sm text-primary-text hover:underline"
       >Library</RouterLink>
       <div class="flex flex-wrap items-end justify-between gap-3">
-        <div class="min-w-0 [overflow-wrap:anywhere]">
-          <h1 class="text-2xl font-semibold">
-            {{ manifest?.title || name }}
-          </h1>
-          <p class="text-sm text-muted-foreground">
-            {{ name }} · Package draft
-            <span v-if="preparing"> · Preparing new release</span>
-            <span v-else-if="updateTarget"> · Editing {{ formatPackageVersion(updateTarget.version) }}</span>
-          </p>
+        <div class="flex min-w-0 items-center gap-3 [overflow-wrap:anywhere]">
+          <button
+            v-if="manifest"
+            type="button"
+            aria-label="Change package icon"
+            title="Change package icon"
+            :disabled="busy"
+            class="group relative shrink-0 rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            @click="openIcon"
+          >
+            <PackageTile
+              :package-name="name"
+              :icon="manifest.icon"
+            />
+            <span class="absolute -right-1 -bottom-1 grid size-5 place-items-center rounded-full border bg-background text-muted-foreground group-hover:text-foreground">
+              <Pencil
+                aria-hidden="true"
+                class="size-3"
+              />
+            </span>
+          </button>
+          <div class="min-w-0">
+            <h1 class="text-2xl font-semibold">
+              {{ manifest?.title || name }}
+            </h1>
+            <p class="text-sm text-muted-foreground">
+              {{ name }} · Package draft
+              <span v-if="preparing"> · Preparing new release</span>
+              <span v-else-if="updateTarget"> · Editing {{ formatPackageVersion(updateTarget.version) }}</span>
+            </p>
+          </div>
         </div>
         <div class="flex flex-wrap gap-2">
           <Button
@@ -649,6 +686,39 @@ function complete(test: boolean) {
     >
       Loading draft…
     </p>
+    <Dialog v-model:open="iconOpen">
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Package icon</DialogTitle>
+          <DialogDescription>The Library shows the icon once you publish a release or update the deployed version.</DialogDescription>
+        </DialogHeader>
+        <form
+          class="space-y-4"
+          @submit.prevent="chooseIcon"
+        >
+          <IconPicker
+            v-model="pendingIcon"
+            label="Icon"
+            search-label="Search package icons"
+            default-label="Default package icon"
+            fallback="package"
+            :load-choices="loadFlowIconChoices"
+          />
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              @click="iconOpen = false"
+            >
+              Cancel
+            </Button>
+            <Button type="submit">
+              Use icon
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
     <template v-if="manifest">
       <section
         class="grid gap-3 md:grid-cols-2"

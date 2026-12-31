@@ -93,6 +93,7 @@ fn summary(value: packages::Summary) -> pb::PackageReleaseSummary {
         member_count: value.member_count as u32,
         dependencies: value.dependencies.into_iter().map(release).collect(),
         deprecated: value.deprecated,
+        icon: value.icon,
     }
 }
 
@@ -120,6 +121,7 @@ fn draft(value: packages::DraftState) -> pb::PackageDraft {
         manifest: Some(pb::PackageDraftManifest {
             title: value.draft.title,
             description: value.draft.description,
+            icon: value.draft.icon,
             folders: value
                 .draft
                 .folders
@@ -196,6 +198,7 @@ fn manifest(value: Option<pb::PackageDraftManifest>) -> Result<packages::Draft, 
     Ok(packages::Draft {
         title: value.title,
         description: value.description,
+        icon: value.icon,
         folders: value
             .folders
             .into_iter()
@@ -293,6 +296,7 @@ impl FlowPackageService for FlowPackageApi {
                     version: item.version,
                     title: item.title,
                     description: item.description,
+                    icon: item.icon,
                     member_count: item.member_count as u32,
                     entry_count: item.entry_count as u32,
                     all_releases_deprecated: item.all_releases_deprecated,
@@ -322,6 +326,7 @@ impl FlowPackageService for FlowPackageApi {
                     package_name: item.package_name,
                     title: item.title,
                     description: item.description,
+                    icon: item.icon,
                     has_installed_release: item.has_installed_release,
                     latest_available: item.latest_available.map(release),
                 })

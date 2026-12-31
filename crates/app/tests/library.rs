@@ -130,7 +130,7 @@ async fn library_pages_packages_drafts_and_exact_release_history(pool: PgPool) {
          SELECT $1, name, version, name || version, major, 0, 0,
                 jsonb_build_object(
                   'release', jsonb_build_object('package', name, 'version', version, 'digest', name || version),
-                  'title', title, 'description', 'Summary', 'entries', '{}'::jsonb,
+                  'title', title, 'description', 'Summary', 'icon', CASE major WHEN 58 THEN 'truck' END, 'entries', '{}'::jsonb,
                   'member_count', 2, 'dependencies', '[]'::jsonb
                 ),
                 '{}', 'default', '{}', deprecated, is_test, removed FROM versions",
@@ -157,6 +157,7 @@ async fn library_pages_packages_drafts_and_exact_release_history(pool: PgPool) {
         Draft {
             title: "Work in progress".into(),
             description: "Draft summary".into(),
+            icon: Some("rocket".into()),
             ..Draft::default()
         },
     )
@@ -173,6 +174,7 @@ async fn library_pages_packages_drafts_and_exact_release_history(pool: PgPool) {
     assert_eq!(latest.package, "acme/history");
     assert_eq!(latest.version, "58.0.0");
     assert_eq!(latest.digest, "acme/history58.0.0");
+    assert_eq!(first[0].icon.as_deref(), Some("truck"));
     assert_eq!(first[0].member_count, 2);
     assert_eq!(first[0].entry_count, 0);
     assert_eq!(first[0].has_draft, Some(true));
@@ -183,6 +185,7 @@ async fn library_pages_packages_drafts_and_exact_release_history(pool: PgPool) {
     assert_eq!(second.len(), 6);
     assert_eq!(first[50].package_name, second[0].package_name);
     assert_eq!(second[0].has_draft, Some(false));
+    assert_eq!(second[0].icon, None);
     assert_eq!(second[5].package_name, "acme/package-055");
 
     let historical_title = packages::library_packages(&pool, TENANT, "RETIRED TITLE", "", 0, false)
@@ -244,6 +247,7 @@ async fn library_pages_packages_drafts_and_exact_release_history(pool: PgPool) {
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].package_name, "acme/history");
     assert_eq!(found[0].description, "Draft summary");
+    assert_eq!(found[0].icon.as_deref(), Some("rocket"));
     assert!(found[0].has_installed_release);
     assert_eq!(found[0].latest_available.as_ref(), Some(latest));
 
@@ -401,4 +405,43 @@ async fn library_pages_packages_drafts_and_exact_release_history(pool: PgPool) {
             .unwrap()
             .is_empty()
     );
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn package_icons_are_validated_without_blocking_seeded_ones(pool: PgPool) {
+    let name = "acme/icons";
+    let draft = |icon: Option<&str>| Draft {
+        title: "Icons".into(),
+        icon: icon.map(Into::into),
+        ..Draft::default()
+    };
+    let save = |revision, icon| packages::save_draft(&pool, TENANT, name, revision, draft(icon));
+    for icon in ["<svg>", "no-such-icon"] {
+        assert!(matches!(
+            save(0, Some(icon)).await,
+            Err(wormation_app::Error::Invalid(_))
+        ));
+    }
+    let saved = save(0, Some("emoji:🚀")).await.unwrap();
+    assert_eq!(saved.draft.icon.as_deref(), Some("emoji:🚀"));
+    let cleared = save(saved.revision, None).await.unwrap();
+    assert_eq!(cleared.draft.icon, None);
+    // Digests of releases without an icon must not change.
+    assert!(
+        serde_json::to_value(&cleared.draft)
+            .unwrap()
+            .get("icon")
+            .is_none()
+    );
+
+    sqlx::query("UPDATE flow_packages SET draft = draft || '{\"icon\":\"from-newer-server\"}' WHERE tenant_id = $1 AND name = $2")
+        .bind(TENANT)
+        .bind(name)
+        .execute(&pool)
+        .await
+        .unwrap();
+    save(cleared.revision, Some("from-newer-server"))
+        .await
+        .unwrap();
 }

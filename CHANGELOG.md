@@ -15,6 +15,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   instructions before you save a draft. Use **Ask Flow Assistant** to draft,
   explain or revise a skill and review the proposed changes. MCP clients can
   preview uploads with `agent_library` and `preview_upload`.
+- **Package icons:** Choose an icon or emoji for a package in its draft. The
+  Library shows it after you publish a release or update the deployed version,
+  and exported packages include it. Upgrade all servers and workers before
+  setting icons, as earlier versions cannot read packages that have one.
 
 ### Fixed
 

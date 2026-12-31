@@ -25,6 +25,9 @@ pub struct Draft {
     pub placement: BTreeMap<Uuid, Path>,
     pub entries: BTreeMap<String, Entry>,
     pub variables: BTreeSet<String>,
+    /// Omitted when unset, so releases without an icon keep their digest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -71,6 +74,8 @@ pub struct Summary {
     pub dependencies: BTreeSet<Release>,
     #[serde(default)]
     pub deprecated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 pub fn hash(bytes: &str) -> String {
@@ -121,6 +126,12 @@ pub fn draft(draft: &Draft) -> Result<()> {
     if draft.title.trim().is_empty() || draft.title.len() > 120 || draft.description.len() > 4_096 {
         return Err(Error::Invalid(
             "provide a title up to 120 bytes and a description up to 4 KiB".into(),
+        ));
+    }
+    // An imported release can use an icon from a newer catalog. The UI then shows the default.
+    if draft.icon.as_ref().is_some_and(|icon| icon.len() > 120) {
+        return Err(Error::Invalid(
+            "a package icon ID may be at most 120 bytes".into(),
         ));
     }
     if draft.folders.len() > 100
@@ -511,6 +522,7 @@ impl Artifact {
             },
             title: self.draft.title.clone(),
             description: self.draft.description.clone(),
+            icon: self.draft.icon.clone(),
             entries: self
                 .draft
                 .entries

@@ -3,7 +3,7 @@ import type { GuideArticle } from '../topics'
 export default {
   intro: 'Edit a shared package draft. Saving or testing the draft leaves existing callers unchanged.',
   sections: [
-    { title: 'Build and test the package', steps: ['Add or open a member flow and save its draft in the flow editor. Organize members in folders if the package has several flows.', 'Configure public entry points so callers know which inputs to send and which result fields they will get back.', 'Test a saved member directly from the package draft. Private members can be tested even if you have not exposed them as entry points.'] },
+    { title: 'Build and test the package', steps: ['Select the icon beside the title to choose another icon or emoji, or return to the default package icon. Save the draft, then publish a release or update the deployed version to show it in Library.', 'Add or open a member flow and save its draft in the flow editor. Organize members in folders if the package has several flows.', 'Configure public entry points so callers know which inputs to send and which result fields they will get back.', 'Test a saved member directly from the package draft. Private members can be tested even if you have not exposed them as entry points.'] },
     {
       title: 'Update a deployed version',
       steps: [

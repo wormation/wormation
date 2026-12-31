@@ -1,10 +1,10 @@
-import { Building2, Table2, Workflow } from '@lucide/vue'
+import { Building2, Package, Table2, Workflow } from '@lucide/vue'
 import type { Component } from 'vue'
 
 import aliases from './aliases.json'
 import emoji from './emoji.json'
 
-export const fallbackGlyphs = { 'building-2': Building2, 'table-2': Table2, workflow: Workflow }
+export const fallbackGlyphs = { 'building-2': Building2, package: Package, 'table-2': Table2, workflow: Workflow }
 export type IconFallback = keyof typeof fallbackGlyphs
 
 const aliasIds: Readonly<Record<string, string | undefined>> = aliases
