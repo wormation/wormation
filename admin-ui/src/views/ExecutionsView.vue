@@ -281,7 +281,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="mx-auto max-w-7xl space-y-8 p-5 lg:px-8 lg:py-7">
+  <section class="space-y-8 p-5">
     <header class="flex flex-wrap items-center justify-between gap-3">
       <h1 class="me-auto text-2xl font-semibold">
         {{ statistics ? 'Execution statistics' : 'Executions' }}
