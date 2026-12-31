@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, ArrowRight, ListTree, LoaderCircle, Maximize, Minimize, Pause, Play, RefreshCw, Route, Search, Server, Workflow, X } from '@lucide/vue'
+import { ArrowLeft, ArrowRight, ChevronDown, ListTree, LoaderCircle, Maximize, Minimize, Pause, Play, RefreshCw, Route, Search, Server, TriangleAlert, Workflow, X } from '@lucide/vue'
 import { refDebounced, useEventListener, useFullscreen } from '@vueuse/core'
 import { FocusScope } from 'reka-ui'
 import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
@@ -73,6 +73,19 @@ const filters = computed(() => ({
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 const rows = computed(() => flowId.value ? loaded.value : filterOverview(loaded.value, filters.value)
   .sort((a, b) => byName.compare(a.name, b.name)))
+const showWarnings = ref(false)
+const warnings = computed(() => {
+  const byMessage = new Map<string, string[]>()
+  let count = 0
+  for (const { name, warning } of rows.value) {
+    if (!warning) continue
+    const names = byMessage.get(warning)
+    if (names) names.push(name)
+    else byMessage.set(warning, [name])
+    count++
+  }
+  return { count, byMessage }
+})
 const systems = computed(() => connections(rows.value).filter(g => expanded.value || g.system.role !== 'dependency'))
 const labels = computed(() => systemLabels(systems.value))
 const systemName = computed(() => {
@@ -85,6 +98,7 @@ const systemName = computed(() => {
 })
 watch([() => route.fullPath, () => auth.user, () => loaded.value.length === 0], () => {
   if (mapContent.value) mapContent.value.scrollTop = 0
+  showWarnings.value = false
   select('')
   showUses.value = !!system.value
   stepId.value = query('step')
@@ -370,6 +384,21 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
               </span>
               <span v-else-if="cursor"> · Partial map{{ failure ? '' : ' · Paused' }}</span>
             </span>
+            <button
+              v-if="warnings.count"
+              type="button"
+              class="inline-flex items-center gap-1.5 rounded-md bg-warning/10 px-2 py-1 text-xs font-medium hover:bg-warning/20 focus-visible:ring-2 focus-visible:ring-ring"
+              :aria-expanded="showWarnings"
+              :aria-controls="showWarnings ? 'map-warnings' : undefined"
+              @click="showWarnings = !showWarnings"
+            >
+              <TriangleAlert class="size-4 text-warning" />
+              {{ warnings.count }} {{ warnings.count === 1 ? 'warning' : 'warnings' }}
+              <ChevronDown
+                class="size-3.5"
+                :class="{ 'rotate-180': showWarnings }"
+              />
+            </button>
             <Button
               v-if="cursor && !failure"
               variant="outline"
@@ -431,17 +460,25 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
           >
             System routes are unavailable on this server. Select a flow to inspect its steps.
           </p>
-          <template
-            v-for="row in rows"
-            :key="row.id"
+          <dl
+            v-if="showWarnings && warnings.count"
+            id="map-warnings"
+            tabindex="0"
+            aria-label="Flow warnings"
+            class="max-h-32 shrink-0 space-y-2 overflow-y-auto rounded-md border-l-2 border-warning bg-warning/5 px-3 py-2 text-sm wrap-anywhere"
           >
-            <p
-              v-if="row.warning"
-              class="text-sm text-destructive"
+            <div
+              v-for="[message, names] in warnings.byMessage"
+              :key="message"
             >
-              {{ row.name }}: {{ row.warning }}
-            </p>
-          </template>
+              <dt class="font-medium">
+                {{ message }}
+              </dt>
+              <dd class="text-muted-foreground">
+                {{ names.join(', ') }}
+              </dd>
+            </div>
+          </dl>
           <div
             class="map-workspace flex flex-col gap-3"
             :class="{ 'flex-1': fullscreen }"

@@ -147,6 +147,42 @@ it('filters plugin connections locally and shows the saved export, version and a
   expect(get.mock.lastCall?.[0]).toMatchObject({ flowId: 'import' })
 })
 
+it('collapses flow warnings, groups repeated messages and counts only filtered flows', async () => {
+  const warning = 'Some node metadata is unavailable'
+  const unreadable = 'Cannot read this published definition'
+  get.mockResolvedValue(create(GetDataFlowMapResponseSchema, {
+    routesIncluded: true,
+    flows: [
+      graph,
+      { id: 'a', name: 'Test Discord', warning },
+      { id: 'b', name: 'Hello Plugins', warning },
+      { id: 'c', name: 'Archive', warning: unreadable },
+    ],
+  }))
+  const { view, press, router } = await show()
+  const toggle = view.get('button[aria-expanded]')
+  expect(toggle.text()).toBe('3 warnings')
+  expect(toggle.attributes('aria-expanded')).toBe('false')
+  expect(view.find('#map-warnings').exists()).toBe(false)
+  await press('3 warnings')
+  expect(toggle.attributes('aria-expanded')).toBe('true')
+  const details = view.get('#map-warnings')
+  expect(details.isVisible()).toBe(true)
+  expect(details.findAll('dt').map(item => item.text())).toEqual([unreadable, warning])
+  expect(details.findAll('dd').map(item => item.text())).toEqual(['Archive', 'Hello Plugins, Test Discord'])
+  await router.push({ query: { q: 'Discord' } })
+  await flushPromises()
+  expect(view.get('button[aria-expanded]').text()).toBe('1 warning')
+  expect(view.find('#map-warnings').exists()).toBe(false)
+  await press('1 warning')
+  expect(view.get('#map-warnings dd').text()).toBe('Test Discord')
+  await press('1 warning')
+  expect(view.find('#map-warnings').exists()).toBe(false)
+  await router.push({ query: { q: 'Import' } })
+  await flushPromises()
+  expect(view.text()).not.toContain('warning')
+})
+
 it('retries a failed continuation and merges the ports into the published detail', async () => {
   get.mockResolvedValueOnce(create(GetDataFlowMapResponseSchema, { flows: [graph], nextCursor: 'part2' }))
     .mockRejectedValueOnce(new Error('Offline'))

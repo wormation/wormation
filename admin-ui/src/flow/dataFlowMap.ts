@@ -63,7 +63,7 @@ export function filterOverview(flows: DataFlowGraph[], filters: {
       return true
     })
     if (filters.systemKey) contacts = contacts.filter(c => c.systemKey === filters.systemKey || neighbors.has(c.nodeId))
-    return contacts.length || flow.warning ? [{ ...flow, contacts, routes }] : []
+    return contacts.length ? [{ ...flow, contacts, routes }] : []
   })
 }
 
