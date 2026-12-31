@@ -60,6 +60,18 @@ async fn unified_activity_groups_before_paging_and_preserves_run_identity(pool: 
     );
     assert_eq!(page.schedules.len(), 3);
     assert_eq!(page.schedules[2].state, "historical");
+    let active = list(
+        &pool,
+        TENANT,
+        Query {
+            state: "active".into(),
+            ..query()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(active.schedules.len(), 2);
+    assert_eq!(active.schedules[0].runs[0].count, 500);
     let runs = &page.schedules[0].runs;
     assert_eq!(runs.len(), 2);
     assert_eq!(runs[0].outcomes["succeeded"], 500);
@@ -415,11 +427,34 @@ async fn registration_states_and_read_only_projection(pool: PgPool) {
         page.schedules[3].starts[0].first_at,
         page.schedules[3].next_fire_at
     );
+    // A due time can be outside the displayed window. Filter by the live
+    // schedule, keeping overdue registrations and excluding unreadable rules.
+    let active = |cursor| Query {
+        state: "active".into(),
+        limit: 1,
+        cursor,
+        ..Query::default()
+    };
+    let first = list(&pool, TENANT, active(String::new())).await.unwrap();
+    assert_eq!(first.schedules[0].state, "overdue");
+    assert!(!first.next_cursor.is_empty());
+    let second = list(&pool, TENANT, active(first.next_cursor))
+        .await
+        .unwrap();
+    assert_eq!(second.schedules[0].state, "scheduled");
+    assert!(second.next_cursor.is_empty());
     assert_eq!(before, ticks().await);
     versions::set_active(&pool, &flow, None, false, &[])
         .await
         .unwrap()
         .unwrap();
+    assert!(
+        list(&pool, TENANT, active(String::new()))
+            .await
+            .unwrap()
+            .schedules
+            .is_empty()
+    );
     let page = list(
         &pool,
         TENANT,

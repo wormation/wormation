@@ -58,10 +58,15 @@ function change(values: Record<string, string | undefined>, replace = false) {
     view: 'timeline', show: 'executed', hours: zoom.value, q: search.value || undefined,
     at: query('end') ? iso(window.value.from) : undefined, anchor: 'exact', find: undefined, end: undefined, range: undefined,
   } : {}
-  const location = { query: { ...route.query, ...normalized, ...values } }
+  const state = filter.value === 'all' ? 'all' : query('state') || undefined
+  const location = { query: { ...route.query, state, ...normalized, ...values } }
   void (replace ? router.replace(location) : router.push(location))
 }
-const filter = computed(() => states.find(s => s.value === query('state'))?.value ?? '')
+const filter = computed(() => {
+  // Old History links and unfiltered page cursors included inactive triggers.
+  if (!query('state') && (legacy.value || query('after'))) return 'all'
+  return states.find(s => s.value === query('state'))?.value ?? 'active'
+})
 const search = computed(() => legacy.value ? query('find') : query('q'))
 const text = ref(search.value)
 watch(search, value => { text.value = value })
@@ -162,7 +167,7 @@ watch([() => auth.user?.tenantId, requestKey, revision], async (current, old, cl
   try {
     const result = await flowClient.listSchedules({
       activity: history.value ? show.value : '', outcome: outcome.value,
-      search: search.value, state: filter.value, cursor: query('after'),
+      search: search.value, state: filter.value === 'all' ? '' : filter.value, cursor: query('after'),
       from: iso(window.value.from), to: iso(window.value.to), timezone: display.value.timeZone, granularity: scale.value,
     }, { signal: controller.signal })
     if (!controller.signal.aborted) page.value = result
@@ -204,7 +209,7 @@ watch([() => auth.user?.tenantId, requestKey, revision], async (current, old, cl
             aria-label="Schedule state"
             :options="states"
             :model-value="filter"
-            @update:model-value="v => change({ state: v || undefined, after: undefined })"
+            @update:model-value="v => change({ state: v === 'active' ? undefined : v, after: undefined })"
           />
           <SimpleSelect
             v-if="auth.operator && history"
@@ -338,7 +343,7 @@ watch([() => auth.user?.tenantId, requestKey, revision], async (current, old, cl
           v-if="!page.schedules.length"
           class="py-8 text-center"
         >
-          <template v-if="filter || search || query('after') || outcome">
+          <template v-if="search || query('after') || outcome || (filter !== 'active' && filter !== 'all')">
             No schedules match these filters.
             <Button
               size="sm"
@@ -346,6 +351,16 @@ watch([() => auth.user?.tenantId, requestKey, revision], async (current, old, cl
               @click="change({ q: undefined, state: undefined, outcome: undefined, after: undefined })"
             >
               Clear filters
+            </Button>
+          </template>
+          <template v-else-if="filter === 'active'">
+            {{ show === 'executed' ? 'No retained runs for active schedules in this period.' : 'No active schedules.' }}
+            <Button
+              variant="outline"
+              size="sm"
+              @click="change({ state: 'all' })"
+            >
+              Show all states
             </Button>
           </template>
           <p v-else-if="show === 'executed'">
@@ -409,7 +424,7 @@ watch([() => auth.user?.tenantId, requestKey, revision], async (current, old, cl
               v-if="page.nextCursor"
               variant="outline"
               size="sm"
-              @click="change({ after: page.nextCursor })"
+              @click="change({ state: filter, after: page.nextCursor })"
             >
               Next page
             </Button>

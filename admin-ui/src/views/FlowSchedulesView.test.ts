@@ -56,7 +56,7 @@ const historyResult = create(ListSchedulesResponseSchema, {
 it('does not request run history for a viewer even with a direct URL', async () => {
   list.mockReset().mockResolvedValue(result)
   const { view } = await show(historyPath)
-  expect(list.mock.lastCall?.[0]).toMatchObject({ activity: '', outcome: '' })
+  expect(list.mock.lastCall?.[0]).toMatchObject({ activity: '', outcome: '', state: 'active' })
   expect(view.find('[aria-label="Activity"]').exists()).toBe(false)
   expect(view.text()).not.toContain('History')
   expect(view.find('[aria-label="Schedule timeline"]').exists()).toBe(true)
@@ -69,7 +69,7 @@ it('preserves old history links, shows retention and pages mixed outcomes for th
     .mockResolvedValue(historyResult)
   const { view, router } = await show(historyPath, 'operator')
   expect(list.mock.calls[0]?.[0]).toMatchObject({
-    activity: 'executed', outcome: '', from: '2026-03-03T10:00:00.000Z', to: '2026-03-04T10:00:00.000Z',
+    activity: 'executed', outcome: '', state: '', from: '2026-03-03T10:00:00.000Z', to: '2026-03-04T10:00:00.000Z',
   })
   expect(view.text()).toContain('2 runs')
   expect(view.text()).toContain('records in this period have expired')
@@ -99,6 +99,7 @@ it('combines recorded and projected activity on the same row and calendar date',
   const { view, router } = await show('/flows/schedules', 'operator')
   const request = list.mock.calls[0][0]
   expect(request.activity).toBe('all')
+  expect(request.state).toBe('active')
   expect(Date.parse(request.to ?? '') - Date.parse(request.from ?? '')).toBe(86400000)
   expect(Math.abs(Date.parse(request.to ?? '') - Date.now() - 6 * 3600000)).toBeLessThan(5000)
   expect(view.text()).toContain('502 runs')
@@ -132,16 +133,37 @@ it('cancels the old tenant history and can retry a failed request', async () => 
   expect(view.text()).toContain('2 runs')
 })
 
+it('defaults to active, offers all states when empty and keeps the choice on the calendar', async () => {
+  list.mockReset().mockResolvedValue(empty)
+  const { view, router } = await show()
+  expect(list.mock.lastCall?.[0].state).toBe('active')
+  expect(view.text()).toContain('No active schedules')
+  const all = view.findAll('button').find(button => button.text() === 'Show all states')
+  if (!all) throw Error('Missing all states shortcut')
+  await all.trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.query.state).toBe('all')
+  expect(list.mock.lastCall?.[0].state).toBe('')
+  expect(view.text()).toContain('No published schedules')
+  await router.push('/flows/schedules?view=month&state=all')
+  await flushPromises()
+  expect(list.mock.lastCall?.[0]).toMatchObject({ state: '', granularity: 'month' })
+  await router.push('/flows/schedules?view=week')
+  await flushPromises()
+  expect(list.mock.lastCall?.[0]).toMatchObject({ state: 'active', granularity: 'week' })
+})
+
 it('distinguishes an empty tenant, empty filters and a failed request, then retries', async () => {
   list.mockReset().mockResolvedValueOnce(empty).mockResolvedValueOnce(empty)
     .mockRejectedValueOnce(new Error('offline')).mockResolvedValue(result)
-  const { view, router } = await show()
+  const { view, router } = await show('/flows/schedules?state=all')
   expect(view.text()).toContain('No published schedules')
   await router.push('/flows/schedules?q=missing')
   await flushPromises()
   expect(view.text()).toContain('No schedules match')
   await router.push('/flows/schedules?state=inactive')
   await flushPromises()
+  expect(list.mock.lastCall?.[0].state).toBe('inactive')
   expect(view.get('[role=alert]').text()).toContain('offline')
   await view.get('[role=alert] button').trigger('click')
   await flushPromises()
@@ -173,7 +195,7 @@ it('aborts obsolete requests and retains the selected window across pages', asyn
   await next.trigger('click')
   await flushPromises()
   expect(list.mock.lastCall?.[0]).toMatchObject({
-    cursor: 'next', granularity: 'week', timezone: 'Europe/Berlin',
+    cursor: 'next', state: 'active', granularity: 'week', timezone: 'Europe/Berlin',
     from: '2034-12-31T23:00:00.000Z', to: '2035-01-07T23:00:00.000Z',
   })
 })

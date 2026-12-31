@@ -7,7 +7,8 @@ export default {
       id: 'compare',
       title: 'Find schedules that start together',
       steps: [
-        'Search by flow, trigger, ID or cron expression. Choose a state to narrow the list. Inactive flows keep their rows without upcoming starts. Draft changes appear after publication.',
+        'Timeline and Calendar open with Active selected. This includes scheduled and overdue triggers, even if their next start falls outside the displayed period. Choose All states to include inactive schedules and past runs of removed triggers, or Inactive to see only deactivated flows.',
+        'Search by flow, trigger, ID or cron expression. Inactive flows have no upcoming starts. Draft changes appear after publication.',
         'Choose 1h, 6h, 12h or 24h. Follow a vertical line to compare triggers. Use the arrows to change periods and Now to follow the current hour again.',
         'Switch to Calendar to compare dates or hours. Changing the display time zone keeps the saved rules intact.',
         'Select a count to see the individual times. A plus sign means at least that many starts. Counts cover the schedules on the current page. Use Next page to see more.',

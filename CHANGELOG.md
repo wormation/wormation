@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- **Flows → Overview → Schedules** now opens with **Active** selected in
+  Timeline and Calendar. It includes scheduled and overdue triggers.
+  Choose **All states** to see inactive schedules and their recorded runs.
+
 ## [0.80.0] - 2026-12-31
 
 ### Added

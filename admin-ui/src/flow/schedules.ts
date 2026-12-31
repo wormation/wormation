@@ -10,7 +10,8 @@ const day = 24 * hour
 export const scales = [{ value: 'day', label: 'Day' }, { value: 'week', label: 'Week' }, { value: 'month', label: 'Month' }]
 export const zooms = [1, 6, 12, 24].map(h => ({ value: String(h), label: `${h}h` }))
 export const states = [
-  { value: '', label: 'All states' },
+  { value: 'active', label: 'Active' },
+  { value: 'all', label: 'All states' },
   { value: 'scheduled', label: 'Scheduled' },
   { value: 'inactive', label: 'Inactive' },
   { value: 'overdue', label: 'Overdue' },

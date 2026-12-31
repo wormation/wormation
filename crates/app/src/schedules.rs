@@ -17,7 +17,7 @@ type Position = (String, Uuid, String);
 #[serde(default, deny_unknown_fields)]
 pub struct Query {
     pub search: String,
-    /// scheduled, overdue, inactive, unregistered, exhausted or unavailable.
+    /// active (scheduled or overdue), scheduled, overdue, inactive, unregistered, exhausted or unavailable.
     pub state: String,
     pub flow_id: String,
     pub node_id: String,
@@ -311,7 +311,8 @@ pub async fn list(pool: &PgPool, tenant: Uuid, q: Query) -> Result<Page> {
                 )))
         || !matches!(
             q.state.as_str(),
-            "" | "scheduled"
+            "" | "active"
+                | "scheduled"
                 | "overdue"
                 | "inactive"
                 | "unregistered"
@@ -428,9 +429,6 @@ pub async fn list(pool: &PgPool, tenant: Uuid, q: Query) -> Result<Page> {
             } else {
                 state(&r, now)
             };
-            if !q.state.is_empty() && q.state != "unavailable" && q.state != status {
-                continue;
-            }
             let parsed = rule(&r);
             let state = if parsed.is_some() || r.version == 0 {
                 status
@@ -439,7 +437,12 @@ pub async fn list(pool: &PgPool, tenant: Uuid, q: Query) -> Result<Page> {
             };
             let id = r.flow_id.to_string();
             let expression = parsed.as_ref().map_or("", |(c, _)| c.expression.as_str());
-            if (!q.state.is_empty() && q.state != state)
+            let matches_state = match q.state.as_str() {
+                "" => true,
+                "active" => matches!(state, "scheduled" | "overdue"),
+                other => other == state,
+            };
+            if !matches_state
                 || ![&r.flow_name, &id, &r.node_id, &r.node_name, expression]
                     .iter()
                     .any(|v| v.to_lowercase().contains(&search))

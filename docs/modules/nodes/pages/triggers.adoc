@@ -176,8 +176,12 @@ event to replay it unchanged. *Generate example* previews the next occurrence.
 === Compare upcoming starts
 
 Open *Flows → Overview → Schedules* to find published Schedule nodes across
-the current tenant. Search by flow, trigger, ID or cron expression and filter
-by state. Inactive flows retain their rules without upcoming starts. An
+the current tenant. Timeline and Calendar default to *Active*, which includes
+*Scheduled* and *Overdue* triggers even when their next start falls outside
+the displayed period. Choose *All states* to include inactive schedules
+and retained history for removed triggers, or *Inactive* for deactivated flows.
+Search by flow, trigger, ID or cron expression.
+Inactive flows retain their rules without upcoming starts. An
 active trigger without a registration is *Unregistered*. A registered time
 more than five minutes past due is *Overdue*.
 

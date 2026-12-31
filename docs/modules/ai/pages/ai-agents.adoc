@@ -456,7 +456,8 @@ artifact and grants again. Neither tool is available to delegated OAuth clients.
   Existing OAuth clients must request consent for this tool before calling it.
   Supply optional `search`, `state`, `flow_id` and `node_id` filters. Page
   with `cursor` from `next_cursor` (default 25, maximum 50 schedules).
-  Valid states are `scheduled`, `overdue`, `inactive`, `unregistered`,
+  Omit `state` for all states. Use `state=active` for scheduled and overdue
+  triggers, matching the Admin UI default. Other filters are `scheduled`, `overdue`, `inactive`, `unregistered`,
   `exhausted` (no next occurrence) and `unavailable` (unreadable rule).
   To project upcoming starts, give inclusive `from` and exclusive `to` RFC 3339
   timestamps, an IANA `timezone` and `granularity` (`timeline`, `day`, `week`
