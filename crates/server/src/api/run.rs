@@ -1038,6 +1038,7 @@ impl RunService for RunApi {
                     flow_name: row.flow_name,
                     status: row.status,
                     source: row.source,
+                    worker_id: row.worker_id,
                     created_at: row.created_at.to_rfc3339(),
                     elapsed_seconds: row.elapsed_seconds,
                     trigger_node_id: row.trigger_node_id.unwrap_or_default(),

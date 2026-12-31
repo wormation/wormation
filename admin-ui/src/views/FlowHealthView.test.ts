@@ -51,6 +51,8 @@ async function show(path = '/flows/health') {
       { path: '/flows/health', name: 'flow-health', component: FlowHealthView },
       { path: '/flows/webhooks', name: 'flow-webhooks', component: empty },
       { path: '/flows/updates', name: 'flow-updates', component: empty },
+      { path: '/flows/schedules', name: 'flow-schedules', component: empty },
+      { path: '/flows/data-flow-map', name: 'data-flow-map', component: empty },
       { path: '/flows/:id', name: 'flow', component: empty },
     ],
   })

@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Flows → Overview → Schedules** compares upcoming starts for published
+  Schedule triggers on a timeline or day, week and month calendars.
+  Compare start counts with distinct triggers and inspect the agenda for
+  any interval, including schedules due at the same instant. Operators
+  see recorded runs alongside upcoming starts in both views and can jump
+  to failures or open individual executions. Query the same rules, outcomes
+  and projections with `ListSchedules` or MCP `list_schedules`.
+
+- **Executions** shows the worker ID for each run when available. The same
+  ID is available through `ListExecutions` and the MCP tool `list_executions`.
+
+- **Flows → Overview → Data Flow Map** automatically loads connected systems
+  across published flows. Search by system or plugin, zoom to a connection,
+  follow named ports in full screen, or query `get_data_flow_map` over management MCP.
+
 - **Row Exists** can filter items on a single output, so you can use it inside
   a loop. Set **Output** to **Filter** and pass items when a row exists or when
   none exists. Available in PostgreSQL, MySQL and MariaDB v3, SQL Server and

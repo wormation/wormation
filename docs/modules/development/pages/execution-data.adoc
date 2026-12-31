@@ -12,6 +12,15 @@ The trigger node is taken from the graph the run executed, so later edits do not
 name in the overview. The source describes how the run started, such as a webhook or schedule.
 Older runs with no recorded node show *Unknown trigger node*.
 
+*Worker* shows the ID of the worker handling the run or the worker that finished it.
+If another worker resumes the run, choose *Refresh* to see the new ID.
+A dash means the run has no recorded worker, for example before its first claim
+or after releasing a worker during a wait or recovery. Each retry has its own row.
+
+Workers use a generated UUID unless you set `WORMATION_WORKER_ID`.
+Several processes can share a configured ID. Use a label safe to share with
+everyone who can read executions, including API clients.
+
 Choose *Open*, open the trigger and select *Input* to see its ordered input items.
 When the input has been split or wrapped, select *Original event ($run.input)* to inspect the complete event.
 If repeated request or record metadata exceeds 16 MiB on one input page, later rows show
@@ -42,6 +51,7 @@ bounds and cursor on subsequent pages. Duration averages weight every non-null
 duration equally, including those in older buckets.
 
 API clients can use `RunService.ListExecutions` or the MCP tool `list_executions` with `runs:read`.
+When no worker ID is available, gRPC omits `worker_id` and MCP returns `null`.
 Use the returned cursor with the same filters to read the next page.
 
 === Compare failure rates

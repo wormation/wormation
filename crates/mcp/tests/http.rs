@@ -647,11 +647,14 @@ async fn oauth_management(pool: PgPool) {
         "get_ai_overview",
         "list_used_models",
         "list_ai_model_references",
+        "list_executions",
         "get_execution_statistics",
         "preview_internal_table_import",
         "import_internal_table_rows",
         "list_plugin_upgrade_flows",
         "list_node_updates",
+        "get_data_flow_map",
+        "list_schedules",
         "inspect_plugin_removal",
         "remove_unused_plugin",
         "browse_github_plugins",
@@ -987,6 +990,12 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
     let range = json!({"from":"2024-02-29T23:50:00Z","to":"2024-03-01T00:10:00Z"});
     let stats = || tool("get_execution_statistics", range.clone());
     assert!(reader_client.call_tool(stats()).await.failed());
+    assert!(
+        reader_client
+            .call_tool(tool("list_executions", range.clone()))
+            .await
+            .failed()
+    );
     let detail = writer_client
         .call_tool(stats())
         .await

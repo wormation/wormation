@@ -1,0 +1,166 @@
+import { create } from '@bufbuild/protobuf'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
+import { flowClient } from '@/api/client'
+import { UserSchema } from '@/gen/wormation/v1/auth_pb'
+import { DataFlowGraphSchema, GetDataFlowMapResponseSchema } from '@/gen/wormation/v1/flow_pb'
+import { useAuthStore } from '@/stores/auth'
+import DataFlowMapView from './DataFlowMapView.vue'
+
+vi.mock('@/api/client', () => ({
+  errorMessage: (error: Error) => error.message,
+  flowClient: { getDataFlowMap: vi.fn() },
+}))
+enableAutoUnmount(afterEach)
+const get = vi.mocked(flowClient.getDataFlowMap)
+const graph = create(DataFlowGraphSchema, {
+  id: 'import', name: 'Import', active: true, version: 3n, draftVersion: 4n,
+  contacts: [{ systemKey: 'key', systemName: 'MQTT', nodeName: 'Incoming order', nodeId: 'in', role: 'event', operation: 'Event' }],
+})
+const page = create(GetDataFlowMapResponseSchema, { flows: [graph] })
+beforeEach(() => {
+  get.mockReset().mockResolvedValue(page)
+})
+
+async function show(path = '/flows/data-flow-map', role = 'editor') {
+  const pinia = createPinia()
+  const auth = useAuthStore(pinia)
+  auth.user = create(UserSchema, { tenantId: 'tenant', role })
+  const empty = { render: () => null }
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/flows', name: 'flows', component: empty },
+      { path: '/flows/health', name: 'flow-health', component: empty },
+      { path: '/flows/webhooks', name: 'flow-webhooks', component: empty },
+      { path: '/flows/updates', name: 'flow-updates', component: empty },
+      { path: '/flows/schedules', name: 'flow-schedules', component: empty },
+      { path: '/flows/data-flow-map', name: 'data-flow-map', component: DataFlowMapView },
+      { path: '/flows/:id', name: 'flow', component: empty },
+    ],
+  })
+  await router.push(path)
+  const view = mount(RouterView, { global: { plugins: [pinia, router], stubs: { DataFlowCanvas: true } } })
+  await flushPromises()
+  async function press(label: string) {
+    const button = view.findAll('button').find(b => b.text().includes(label))
+    if (!button) throw new Error(`Missing ${label}`)
+    await button.trigger('click')
+    await flushPromises()
+  }
+  return { view, auth, router, press }
+}
+
+it('continues past sparse pages, supports focus and Back, and keeps viewers at service level', async () => {
+  get.mockResolvedValueOnce(create(GetDataFlowMapResponseSchema, { nextCursor: 'second' }))
+  const { router, view, press } = await show('/flows/data-flow-map?q=Import&active=1', 'viewer')
+  expect(get.mock.lastCall?.[0]).toMatchObject({ cursor: 'second', includeConnections: false })
+  get.mockResolvedValueOnce(create(GetDataFlowMapResponseSchema, { flows: [{
+    id: graph.id, version: graph.version, wires: [{ from: 'in', fromPort: 'main', to: 'save', toPort: 'input1' }],
+  }] }))
+  await press('Event')
+  const selected = view.get('[aria-label="Selection"]')
+  expect(selected.text()).toContain('Incoming order')
+  expect(selected.text()).toContain('in.main → save.input1')
+  expect(selected.text()).toContain('draft v4')
+  expect(selected.get('a').attributes('href')).toBe('/flows/import?focusNode=in')
+  await press('MQTT')
+  expect(router.currentRoute.value.query).toMatchObject({ system: 'key', active: '1' })
+  expect(view.text()).toContain('All flows')
+  router.back()
+  await flushPromises()
+  expect(router.currentRoute.value.query).toMatchObject({ q: 'Import', active: '1' })
+  expect(get).toHaveBeenCalledTimes(3)
+})
+
+it('pauses and resumes a scan, applies filters to later pages and reuses the overview after drill-down', async () => {
+  const second = create(DataFlowGraphSchema, { ...graph, id: 'export', name: 'Export', active: false })
+  get.mockResolvedValueOnce(create(GetDataFlowMapResponseSchema, { flows: [graph], nextCursor: 'second' }))
+    .mockReturnValueOnce(new Promise(() => {}))
+    .mockResolvedValueOnce(create(GetDataFlowMapResponseSchema, { flows: [second] }))
+  const { view, press, router } = await show()
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(view.text()).not.toContain('Load more')
+  const signal = get.mock.lastCall?.[1]?.signal
+  await press('Pause')
+  expect(signal?.aborted).toBe(true)
+  expect(view.text()).toContain('Paused')
+  await router.push({ query: { q: 'Export' } })
+  await press('Resume')
+  expect(get.mock.lastCall?.[0]).toMatchObject({ cursor: 'second' })
+  expect(view.get('[aria-label="Connections"]').text()).toContain('Export')
+  await press('Reset filters')
+  expect(view.text()).toContain('Connections (2)')
+  await press('Import')
+  expect(get.mock.lastCall?.[0]).toMatchObject({ flowId: 'import' })
+  await press('All flows')
+  expect(view.text()).toContain('Connections (2)')
+  expect(get).toHaveBeenCalledTimes(4)
+})
+
+it('discards a late response after changing tenant and role', async () => {
+  let release: () => void = () => { throw new Error('Missing resolver') }
+  const pending = new Promise<typeof page>(resolve => { release = () => resolve(page) })
+  get.mockReturnValueOnce(pending).mockResolvedValue(create(GetDataFlowMapResponseSchema))
+  const { auth, view } = await show()
+  expect(get.mock.lastCall?.[0]).toMatchObject({ includeConnections: true })
+  const signal = get.mock.lastCall?.[1]?.signal
+  auth.user = create(UserSchema, { role: 'operator', tenantId: 'second' })
+  await flushPromises()
+  expect(signal?.aborted).toBe(true)
+  expect(get.mock.lastCall?.[0]).toMatchObject({ includeConnections: false })
+  release()
+  await flushPromises()
+  expect(view.text()).toContain('No published flows')
+  expect(view.text()).not.toContain('Import')
+})
+
+it('drops the saved overview if permissions change while inspecting a flow', async () => {
+  const { auth, view, press } = await show()
+  await press('Import')
+  get.mockResolvedValue(create(GetDataFlowMapResponseSchema))
+  auth.user = create(UserSchema, { tenantId: 'tenant', role: 'viewer' })
+  await flushPromises()
+  await press('All flows')
+  expect(get.mock.lastCall?.[0]).toMatchObject({ flowId: '', includeConnections: false })
+  expect(view.text()).toContain('No published flows')
+  expect(view.text()).not.toContain('MQTT')
+})
+
+it('filters plugin connections locally and shows the saved export, version and availability', async () => {
+  const plugin = { package: 'store', source: 'installed', version: '2.1.0', exportName: 'orders.get', status: 'disabled' }
+  get.mockResolvedValue(create(GetDataFlowMapResponseSchema, { flows: [{
+    id: 'import', name: 'Import', version: 3n,
+    contacts: [{ systemKey: 'key', systemName: 'Plugin · store', nodeName: 'Get order', nodeId: 'get', role: 'unknown', operation: 'Uses', plugin }],
+  }] }))
+  const { router, view, press } = await show()
+  await view.findAll('label').find(l => l.text() === 'Plugins only')?.get('input').setValue(true)
+  await flushPromises()
+  expect(router.currentRoute.value.query.plugins).toBe('1')
+  expect(get).toHaveBeenCalledTimes(1)
+  expect(view.get('[aria-label="Connections"]').text()).toContain('orders.get · 2.1.0 · disabled')
+  await press('Uses')
+  expect(view.get('[aria-label="Selection"]').text()).toContain('Get order · Uses · Direction unknown')
+  await press('Show ports')
+  expect(get.mock.lastCall?.[0]).toMatchObject({ flowId: 'import' })
+})
+
+it('retries a failed continuation and merges the ports into the published detail', async () => {
+  get.mockResolvedValueOnce(create(GetDataFlowMapResponseSchema, { flows: [graph], nextCursor: 'part2' }))
+    .mockRejectedValueOnce(new Error('Offline'))
+    .mockResolvedValueOnce(create(GetDataFlowMapResponseSchema, { flows: [{
+      id: graph.id, version: graph.version, draftVersion: graph.draftVersion, name: graph.name,
+      steps: [{ id: 'in', name: 'Incoming order', trigger: true }, { id: 'save' }],
+      wires: [{ from: 'in', fromPort: 'main', to: 'save', toPort: 'input1' }],
+    }] }))
+  const { view, press } = await show('/flows/data-flow-map?flow=import&step=in')
+  expect(view.get('[role="alert"]').text()).toContain('Offline')
+  expect(view.text()).toContain('Partial map')
+  await press('Retry')
+  expect(get.mock.lastCall?.[0]).toMatchObject({ flowId: 'import', cursor: 'part2' })
+  expect(view.get('[aria-label="Selection"]').text()).toContain('in.main → save.input1')
+  expect(view.text()).toContain('Connections (1)')
+  expect(view.text()).not.toContain('Partial map')
+})

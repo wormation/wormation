@@ -882,6 +882,9 @@ pub async fn list_executions(
     };
     let (mut executions, summary) =
         store::execution_page(pool, &mut filter, before, i64::from(limit) + 1).await?;
+    for row in &mut executions {
+        row.worker_id = row.worker_id.take().filter(|id| !id.trim().is_empty());
+    }
     let window = ExecutionWindow {
         from: filter.from,
         to: filter.to,

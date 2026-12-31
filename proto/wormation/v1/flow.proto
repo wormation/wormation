@@ -13,6 +13,8 @@ service FlowService {
   rpc ListFlowHealth(ListFlowHealthRequest) returns (ListFlowHealthResponse);
   // Outdated nodes that can be updated, grouped by flow.
   rpc ListNodeUpdates(ListNodeUpdatesRequest) returns (ListNodeUpdatesResponse);
+  // Configured communication across published flows, without execution data.
+  rpc GetDataFlowMap(GetDataFlowMapRequest) returns (GetDataFlowMapResponse);
   rpc GetFlowListViews(GetFlowListViewsRequest) returns (GetFlowListViewsResponse);
   rpc RememberFlowListView(RememberFlowListViewRequest) returns (RememberFlowListViewResponse);
   rpc CreateFlowListView(CreateFlowListViewRequest) returns (CreateFlowListViewResponse);
@@ -53,6 +55,7 @@ service FlowService {
   rpc RotateLegacyWebhookSecret(RotateLegacyWebhookSecretRequest) returns (RotateLegacyWebhookSecretResponse);
   // Live webhook addresses of the tenant and how each one is protected.
   rpc ListWebhookEndpoints(ListWebhookEndpointsRequest) returns (ListWebhookEndpointsResponse);
+  rpc ListSchedules(ListSchedulesRequest) returns (ListSchedulesResponse);
   rpc GetFlowTriggers(GetFlowTriggersRequest) returns (GetFlowTriggersResponse);
   rpc ListenForWebhook(ListenForWebhookRequest) returns (ListenForWebhookResponse);
   rpc GetWebhookListener(GetWebhookListenerRequest) returns (GetWebhookListenerResponse);
@@ -160,6 +163,81 @@ enum PublishedDependencyStatus {
   PUBLISHED_DEPENDENCY_STATUS_INACTIVE = 6;
   PUBLISHED_DEPENDENCY_STATUS_MISSING_TRIGGER = 7;
   PUBLISHED_DEPENDENCY_STATUS_ARCHIVED = 8;
+}
+
+message GetDataFlowMapRequest {
+  string search = 1;
+  bool active_only = 2;
+  string system_key = 3;
+  // Select a single published graph, including internal steps and wires.
+  string flow_id = 4;
+  string cursor = 5;
+  uint32 limit = 6;
+  // Requires credentials:read in addition to flows:read.
+  bool include_connections = 7;
+  // Restrict overview and system focus to plugin connections.
+  bool plugins_only = 8;
+}
+
+message GetDataFlowMapResponse {
+  repeated DataFlowGraph flows = 1;
+  // A scan can continue even when the current page has no matches.
+  string next_cursor = 2;
+}
+
+message DataFlowGraph {
+  string id = 1;
+  string name = 2;
+  int64 version = 3;
+  int64 draft_version = 4;
+  bool active = 5;
+  repeated DataFlowStep steps = 6;
+  repeated DataFlowContact contacts = 7;
+  repeated DataFlowWire wires = 8;
+  string warning = 9;
+}
+
+message DataFlowStep {
+  string id = 1;
+  string name = 2;
+  string kind = 3;
+  bool trigger = 4;
+  bool disabled = 5;
+  bool reachable = 6;
+  string warning = 7;
+  DataFlowPlugin plugin = 8;
+}
+
+message DataFlowPlugin {
+  // installed, development or directory.
+  string source = 1;
+  // Directory plugins have an export name but no package or version.
+  string package = 2;
+  string export_name = 3;
+  string version = 4;
+  // available, disabled or missing.
+  string status = 5;
+}
+
+message DataFlowContact {
+  // Empty for the flow's error handler.
+  string node_id = 1;
+  string node_name = 2;
+  string system_key = 3;
+  string system_name = 4;
+  // read, write, request, response, event, unknown or dependency.
+  string role = 5;
+  string operation = 6;
+  string status = 7;
+  string target_flow_id = 8;
+  DataFlowPlugin plugin = 9;
+}
+
+message DataFlowWire {
+  string from = 1;
+  string from_port = 2;
+  string to = 3;
+  string to_port = 4;
 }
 
 enum NodeUpdateState {
@@ -504,6 +582,76 @@ message TriggerRegistration {
   EventStreamHealth stream_health = 7;
   // Only for webhook addresses that currently accept requests.
   WebhookEndpoint webhook = 8;
+}
+
+message ListSchedulesRequest {
+  string search = 1;
+  string state = 2;
+  string flow_id = 3;
+  string node_id = 4;
+  string cursor = 5;
+  uint32 limit = 6;
+  // Optional half-open RFC 3339 interval. Without it return the inventory only.
+  string from = 7;
+  string to = 8;
+  string timezone = 9;
+  // timeline, day, week, month or exact (one flow and node).
+  string granularity = 10;
+  // Empty: projections only. all, executed, or runs (one trigger, paged).
+  // Nonempty modes additionally require runs:read and a time window.
+  string activity = 11;
+  // Optional run status in executed or runs mode.
+  string outcome = 12;
+}
+
+message ListSchedulesResponse {
+  repeated PublishedSchedule schedules = 1;
+  string next_cursor = 2;
+  string server_time = 3;
+  bool incomplete = 4;
+  bool history_available = 5;
+  bool history_expired = 6;
+  repeated ScheduledRun executions = 7;
+  // Display interval starts touched by expired cron records or rollups.
+  // Retention no longer identifies individual triggers.
+  repeated string incomplete_intervals = 8;
+}
+
+message ScheduledRun {
+  string id = 1;
+  string created_at = 2;
+  string status = 3;
+  optional double elapsed_seconds = 4;
+  string node_name = 5;
+}
+
+message PublishedSchedule {
+  string flow_id = 1;
+  string flow_name = 2;
+  int64 version = 3;
+  int64 draft_version = 4;
+  bool in_draft = 5;
+  string node_id = 6;
+  string node_name = 7;
+  string expression = 8;
+  string timezone = 9;
+  bool inherited = 10;
+  string missed = 11;
+  string state = 12;
+  string next_fire_at = 13;
+  repeated ScheduleBucket starts = 14;
+  // In exact mode resume with from=next_from and the original upper bound.
+  string next_from = 15;
+  // Retained runs by creation time. Historical-only rows have state historical.
+  repeated ScheduleBucket runs = 16;
+}
+
+message ScheduleBucket {
+  string first_at = 1;
+  string until = 2;
+  // For projections 100 denotes a lower bound. Run counts are exact.
+  uint32 count = 3;
+  map<string, uint32> outcomes = 4;
 }
 
 message ListWebhookEndpointsRequest {

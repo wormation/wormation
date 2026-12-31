@@ -260,11 +260,20 @@ impl Cron {
     }
 
     pub fn next_after(&self, time: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, Error> {
+        Ok(self.occurrences()?(time))
+    }
+
+    /// Reuse one parsed rule when projecting many disjoint time intervals.
+    pub fn occurrences(
+        &self,
+    ) -> Result<impl Fn(DateTime<Utc>) -> Option<DateTime<Utc>> + use<>, Error> {
         let (schedule, timezone) = self.schedule()?;
-        Ok(schedule
-            .after(&time.with_timezone(&timezone))
-            .next()
-            .map(|next| next.to_utc()))
+        Ok(move |time: DateTime<Utc>| {
+            schedule
+                .after(&time.with_timezone(&timezone))
+                .next()
+                .map(|next| next.to_utc())
+        })
     }
 
     pub fn input(

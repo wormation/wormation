@@ -46,6 +46,8 @@ async function show(path = '/flows/webhooks', role = 'viewer') {
     routes: [
       { path: '/flows', name: 'flows', component: empty },
       { path: '/flows/health', name: 'flow-health', component: empty },
+      { path: '/flows/schedules', name: 'flow-schedules', component: empty },
+      { path: '/flows/data-flow-map', name: 'data-flow-map', component: empty },
       { path: '/flows/webhooks', name: 'flow-webhooks', component: FlowWebhooksView },
       { path: '/flows/updates', name: 'flow-updates', component: empty },
       { path: '/flows/:id', name: 'flow', component: empty },
@@ -66,7 +68,7 @@ it('names each protection state and links the trigger and credential', async () 
   expect(view.find('a[href="/credentials?credential=key"]').text()).toBe('CRM key')
   expect(view.text()).toContain('Bearer token · Secret manager · Last secret check failed')
   const tabs = view.get('nav[aria-label="Flow overview"]').findAll('a')
-  expect(tabs.map(tab => tab.text())).toEqual(['Webhooks (1 open)', 'Node updates'])
+  expect(tabs.map(tab => tab.text())).toEqual(['Webhooks (1 open)', 'Schedules', 'Node updates', 'Data Flow Map'])
 
   await view.findAll('button').find(button => button.text() === 'Show open')!.trigger('click')
   await flushPromises()
@@ -82,7 +84,7 @@ it('separates an empty tenant, empty results and failures', async () => {
   expect((await show()).view.text()).toContain('No live webhooks.')
   const { view } = await show('/flows/webhooks?q=missing', 'operator')
   expect(view.text()).toContain('No webhooks match these filters.')
-  expect(view.get('nav[aria-label="Flow overview"]').findAll('a')).toHaveLength(3)
+  expect(view.get('nav[aria-label="Flow overview"]').findAll('a')).toHaveLength(5)
   vi.mocked(flowClient.listWebhookEndpoints).mockRejectedValue(new Error('offline'))
   expect((await show()).view.get('[role="alert"]').text()).toBe('offline')
 })

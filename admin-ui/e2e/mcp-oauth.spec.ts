@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 
 const inspect = [
   'get_management_context', 'list_flows', 'list_flow_folders', 'list_flow_icon_choices',
-  'list_flow_subflows', 'get_flow', 'list_node_types', 'get_flow_authoring_guide',
+  'list_flow_subflows', 'get_flow', 'get_data_flow_map', 'list_schedules', 'list_node_types', 'get_flow_authoring_guide',
   'search_documentation', 'find_flow_examples', 'get_flow_example', 'describe_node_type',
   'preview_mapping', 'preview_document', 'preview_log', 'validate_flow',
 ].sort()
@@ -77,6 +77,8 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   for (const name of ['discard_package_draft', 'list_package_deployments', 'review_package_update', 'update_package']) {
     expect(await (await call(name, {})).json()).toMatchObject({ result: { isError: true, content: [{ text: expect.stringContaining('Tool unavailable') }] } })
   }
+  expect(await (await call('get_data_flow_map', {})).json()).toMatchObject({ result: { structuredContent: { flows: expect.any(Array) } } })
+  expect(await (await call('list_schedules', {})).json()).toMatchObject({ result: { structuredContent: { schedules: expect.any(Array) } } })
   const created: unknown = await (await call('create_flow', { name: 'Agent draft' })).json()
   if (!created || typeof created !== 'object' || !('result' in created) || !created.result || typeof created.result !== 'object'
     || !('structuredContent' in created.result)) throw Error('Creation failed')
@@ -100,9 +102,13 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   await page.getByRole('option', { name: 'Admin', exact: true }).click()
   await expect(page.locator('.code-snippet')).toContainText(JSON.stringify(allScopes))
   await page.getByRole('checkbox', { name: /^patch_flow/ }).uncheck()
+  await page.getByRole('checkbox', { name: /^get_data_flow_map/ }).uncheck()
+  await page.getByRole('checkbox', { name: /^list_schedules/ }).uncheck()
   await page.getByRole('button', { name: 'Save restrictions' }).click()
   await page.getByRole('button', { name: 'Remove access' }).click()
   await expect(page.getByText('Tool access updated')).toBeVisible()
+  expect(await (await call('get_data_flow_map', {})).json()).toMatchObject({ result: { isError: true, content: [{ text: expect.stringContaining('Tool unavailable') }] } })
+  expect(await (await call('list_schedules', {})).json()).toMatchObject({ result: { isError: true, content: [{ text: expect.stringContaining('Tool unavailable') }] } })
   expect(await (await call('patch_flow', patch)).json()).toMatchObject({ result: { isError: true, content: [{ text: expect.stringContaining('Tool unavailable') }] } })
   const renew = (refresh: string, extra: Record<string, string> = {}) => request.post('/oauth/token', {
     form: { grant_type: 'refresh_token', client_id: client.client_id, refresh_token: refresh, ...extra },
@@ -123,6 +129,8 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   expect(await (await renew(rotated.refresh)).json()).toEqual({ error: 'invalid_grant' })
   await page.goto(`/oauth/authorize?${query}`)
   await expect(page.locator('[name=patch_flow]')).not.toBeChecked()
+  await expect(page.locator('[name=get_data_flow_map]')).not.toBeChecked()
+  await expect(page.locator('[name=list_schedules]')).not.toBeChecked()
   await expect(page.locator('[name=create_flow]')).toBeChecked()
   await page.getByRole('button', { name: 'Deny' }).click()
   await page.waitForURL(`${redirect}*`)
@@ -167,7 +175,7 @@ test('authorize an agent, edit a draft, restrict and revoke access', async ({ pa
   await page.setViewportSize({ width: 1280, height: 900 })
   await choose('Admin')
   const all = await selected()
-  expect(all).toHaveLength(151)
+  expect(all).toHaveLength(153)
   expect(all).toEqual(expect.arrayContaining([
     'get_ai_overview', 'list_used_models', 'list_ai_model_references', 'get_ai_usage_details',
   ]))

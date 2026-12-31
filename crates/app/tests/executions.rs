@@ -263,6 +263,94 @@ async fn save_flow(pool: &PgPool, tenant: Uuid, name: &str) -> Uuid {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn execution_worker_follows_claims_and_stays_with_each_run(pool: PgPool) {
+    use wormation_db::{RunStatus, queue, workers};
+
+    let flow = save_flow(&pool, TENANT, "Worker handoff").await;
+    let start = queue::Start {
+        breakpoint_nodes: &["received".into()],
+        ..queue::Start::new("manual", queue::RunMode::Manual)
+    };
+    let id = queue::enqueue(&pool, TENANT, flow, start, &json!({}), None)
+        .await
+        .unwrap()
+        .unwrap();
+    let list = || list_executions(&pool, TENANT, ListExecutions::default());
+    assert_eq!(list().await.unwrap().executions[0].worker_id, None);
+
+    let first = queue::claim_next(&pool, "worker-a").await.unwrap().unwrap();
+    assert_eq!(
+        list().await.unwrap().executions[0].worker_id.as_deref(),
+        Some("worker-a")
+    );
+    assert!(
+        queue::park_breakpoint(&pool, TENANT, first.claim(), "received", None)
+            .await
+            .unwrap()
+    );
+    assert_eq!(list().await.unwrap().executions[0].worker_id, None);
+    let pause = runs::get(&pool, TENANT, id)
+        .await
+        .unwrap()
+        .unwrap()
+        .summary
+        .breakpoint_pause_id
+        .unwrap();
+    assert!(
+        queue::continue_breakpoint(&pool, TENANT, id, pause)
+            .await
+            .unwrap()
+    );
+
+    let instance = Uuid::new_v4();
+    workers::report(
+        &pool,
+        workers::Report {
+            instance_id: instance,
+            worker_id: "worker-b",
+            version: "test",
+            build_commit: None,
+            credential_key_id: "",
+            backends: None,
+            claims: Some(0),
+        },
+    )
+    .await
+    .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    let resumed = queue::claim_by_id(&mut tx, instance, TENANT, id)
+        .await
+        .unwrap()
+        .unwrap();
+    tx.commit().await.unwrap();
+    queue::finish(&pool, resumed.claim(), RunStatus::Failed, Some("fixture"))
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM worker_registrations WHERE instance_id=$1")
+        .bind(instance)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let queue::RetryResult::Queued(retry) =
+        queue::retry(&pool, TENANT, id, false, false).await.unwrap()
+    else {
+        panic!("expected retry");
+    };
+    let last = queue::claim_next(&pool, "worker-c").await.unwrap().unwrap();
+    queue::finish(&pool, last.claim(), RunStatus::Succeeded, None)
+        .await
+        .unwrap();
+    let rows = list().await.unwrap().executions;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].id, retry);
+    assert_eq!(rows[0].worker_id.as_deref(), Some("worker-c"));
+    assert_eq!(rows[1].id, id);
+    assert_eq!(rows[1].worker_id.as_deref(), Some("worker-b"));
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn execution_overview_filters_pages_and_summarizes_retained_runs(pool: PgPool) {
     let other_tenant = sqlx::query_scalar(
         "INSERT INTO tenants (slug, name) VALUES ('other', 'Other') RETURNING id",
@@ -277,7 +365,7 @@ async fn execution_overview_filters_pages_and_summarizes_retained_runs(pool: PgP
     let from = to - TimeDelta::minutes(10);
     sqlx::query(
         "INSERT INTO runs (id, tenant_id, flow_id, trigger, trigger_node, definition, status,
-                           created_at, started_at, finished_at, retry_of, data_policy)
+                           created_at, started_at, finished_at, retry_of, data_policy, worker_id)
          SELECT lpad(n::text, 32, '0')::uuid, CASE WHEN n = 10 THEN $4 ELSE $1 END,
                 CASE WHEN n = 7 THEN $3 WHEN n = 10 THEN $5 ELSE $2 END,
                 CASE WHEN n = 7 THEN 'cron' ELSE 'webhook' END, trigger_node, $7,
@@ -285,7 +373,8 @@ async fn execution_overview_filters_pages_and_summarizes_retained_runs(pool: PgP
                 CASE WHEN duration IS NOT NULL THEN $6::timestamptz + make_interval(secs => sec) END,
                 CASE WHEN status IN ('succeeded','failed','cancelled')
                      THEN $6::timestamptz + make_interval(secs => sec + coalesce(duration, 0)) END,
-                CASE WHEN n = 2 THEN lpad('1', 32, '0')::uuid END, 'on_error'
+                CASE WHEN n = 2 THEN lpad('1', 32, '0')::uuid END, 'on_error',
+                CASE n WHEN 2 THEN 'worker-2' WHEN 3 THEN E' \\t' WHEN 10 THEN 'private' END
            FROM (VALUES
                 (1, 0, 'succeeded', 'received', 2),
                 (2, 200, 'failed', 'cancelled', 6),
@@ -409,6 +498,8 @@ async fn execution_overview_filters_pages_and_summarizes_retained_runs(pool: PgP
     .await
     .unwrap();
     assert_eq!(first.executions[0].id, rows[0].id);
+    assert_eq!(first.executions[0].worker_id, None);
+    assert_eq!(second.executions[0].worker_id.as_deref(), Some("worker-2"));
     assert_eq!(
         second
             .executions

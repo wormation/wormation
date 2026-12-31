@@ -7,6 +7,8 @@ const INSPECT: &[&str] = &[
     "list_flow_folders",
     "list_flow_icon_choices",
     "list_flow_subflows",
+    "get_data_flow_map",
+    "list_schedules",
     "get_flow",
     "list_node_types",
     "get_flow_authoring_guide",
@@ -130,7 +132,7 @@ mod tests {
         let mut tools = wormation_mcp::management_tools();
         assert_eq!(
             tools.len(),
-            151,
+            153,
             "Review each changed tool for inclusion in the six narrower profiles before updating the catalogue count"
         );
         for publish in [Scope::FlowsWrite, Scope::Admin] {
@@ -141,8 +143,16 @@ mod tests {
                 .scopes = vec![publish];
             let profiles = profiles(&tools);
             assert_eq!(profiles.len(), 7);
-            for (p, count) in profiles.iter().zip([16, 20, 8, 32, 19, 8, tools.len()]) {
+            for (p, count) in profiles.iter().zip([18, 22, 8, 34, 21, 8, tools.len()]) {
                 assert_eq!(p.tools.len(), count, "{}", p.name);
+                assert_eq!(
+                    p.tools.contains(&"list_schedules"),
+                    p.tools.contains(&"get_flow")
+                );
+                assert_eq!(
+                    p.tools.contains(&"get_data_flow_map"),
+                    p.tools.contains(&"get_flow")
+                );
                 assert_eq!(
                     p.tools
                         .iter()

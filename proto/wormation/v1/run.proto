@@ -621,6 +621,8 @@ message Execution {
   bool retry = 11;
   // A finished run with retained output from its successful trigger.
   bool has_trigger_output = 12;
+  // Recorded worker label. May be absent before a claim or after its release.
+  optional string worker_id = 13;
 }
 
 message ExecutionSummary {

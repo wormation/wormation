@@ -479,34 +479,41 @@ test('works by keyboard, on small screens and in every theme', async ({ page, ba
     name: `Debug ${suffix()}`, mode: ColorSchemeMode.DARK, tokens: { ...presets['default-dark'], ring: '#ffac61' },
   }, auth)
   if (!scheme) throw new Error('Missing scheme')
-  await signIn(page, `/flows/${flow.id}`)
-  const ui = editor(page)
-  for (const [theme, size] of [
-    ['light', { width: 375, height: 667 }], ['dark', { width: 640, height: 360 }], ['custom', { width: 1280, height: 720 }],
-  ] as const) {
-    await page.setViewportSize(size)
-    await page.emulateMedia({ colorScheme: theme === 'light' ? 'light' : 'dark' })
-    if (theme === 'custom') await page.evaluate((id) => localStorage.setItem('rustmation.appearance', JSON.stringify({ mode: 'dark', darkScheme: `custom-${id}` })), scheme.id)
-    await page.goto(`/flows/${flow.id}`)
-    await expect(page.getByLabel('Flow name')).not.toHaveValue('')
-    await page.getByRole('button', { name: 'Executions', exact: true }).press('Enter')
-    await page.getByRole('button', { name: /^Copy to canvas,/ }).first().press('Enter')
-    await expect(ui.bar).toBeVisible()
-    expect(await ui.bar.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
-    await expect(ui.input).toBeVisible()
-    await page.getByRole('tab', { name: 'Output', exact: true }).press('Enter')
-    await ui.pinned('Order hook').press('Enter')
-    const toggle = ui.output.locator('[data-pin-toggle]')
-    await expect(toggle).toHaveText('Pinned')
-    await toggle.focus()
-    await expect(toggle).toBeFocused()
-    expect(await toggle.evaluate((element) => getComputedStyle(element).boxShadow)).not.toBe('none')
-    await page.keyboard.press('Space')
-    await expect(ui.pinned('Order hook')).toHaveCount(0)
-    await ui.bar.getByRole('button', { name: 'Exit debugging' }).press('Enter')
-    await expect(ui.bar).toHaveCount(0)
+  try {
+    await signIn(page, `/flows/${flow.id}`)
+    const ui = editor(page)
+    for (const [theme, size] of [
+      ['light', { width: 375, height: 667 }], ['dark', { width: 640, height: 360 }], ['custom', { width: 1280, height: 720 }],
+    ] as const) {
+      await page.setViewportSize(size)
+      await page.emulateMedia({ colorScheme: theme === 'light' ? 'light' : 'dark' })
+      if (theme === 'custom') await page.evaluate((id) => localStorage.setItem('rustmation.appearance', JSON.stringify({ mode: 'dark', darkScheme: `custom-${id}` })), scheme.id)
+      await page.goto(`/flows/${flow.id}`)
+      await expect(page.getByLabel('Flow name')).not.toHaveValue('')
+      await page.getByRole('button', { name: 'Executions', exact: true }).press('Enter')
+      await page.getByRole('button', { name: /^Copy to canvas,/ }).first().press('Enter')
+      await expect(ui.input).toBeVisible()
+      await page.getByRole('tab', { name: 'Output', exact: true }).press('Enter')
+      // On compact screens the inspector is modal. Return to the canvas
+      // before addressing the session bar or a pin on another node.
+      await ui.details.locator('[data-close-details]').press('Enter')
+      await expect(ui.bar).toBeVisible()
+      expect(await ui.bar.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+      await ui.pinned('Order hook').press('Enter')
+      const toggle = ui.output.locator('[data-pin-toggle]')
+      await expect(toggle).toHaveText('Pinned')
+      await toggle.focus()
+      await expect(toggle).toBeFocused()
+      expect(await toggle.evaluate((element) => getComputedStyle(element).boxShadow)).not.toBe('none')
+      await page.keyboard.press('Space')
+      await ui.details.locator('[data-close-details]').press('Enter')
+      await expect(ui.pinned('Order hook')).toHaveCount(0)
+      await ui.bar.getByRole('button', { name: 'Exit debugging' }).press('Enter')
+      await expect(ui.bar).toHaveCount(0)
+    }
+  } finally {
+    await system.deleteCustomColorScheme({ id: scheme.id }, auth)
   }
-  await system.deleteCustomColorScheme({ id: scheme.id }, auth)
 })
 
 test('keeps today’s permissions and tenant boundaries', async ({ browser, baseURL }) => {

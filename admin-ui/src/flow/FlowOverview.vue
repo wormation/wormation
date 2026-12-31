@@ -12,7 +12,9 @@ const route = useRoute()
 const tabs = computed(() => [
   ...(auth.operator ? [{ name: 'flow-health', label: 'Health' }] : []),
   { name: 'flow-webhooks', label: 'Webhooks' },
+  { name: 'flow-schedules', label: 'Schedules' },
   { name: 'flow-updates', label: 'Node updates' },
+  { name: 'data-flow-map', label: 'Data Flow Map' },
 ])
 </script>
 
@@ -34,7 +36,7 @@ const tabs = computed(() => [
       </header>
       <nav
         aria-label="Flow overview"
-        class="flex gap-5 border-b text-sm font-medium"
+        class="flex flex-wrap gap-x-5 gap-y-1 border-b text-sm font-medium"
       >
         <RouterLink
           v-for="tab in tabs"

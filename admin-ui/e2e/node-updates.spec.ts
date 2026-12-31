@@ -43,12 +43,31 @@ test('find an outdated node, update its draft and publish it', async ({ baseURL,
   } }, caller)
   if (!flow) throw new Error('Missing saved flow')
   const published = await versions.publishFlow({ flowId: flow.id, expectedDraftVersion: flow.draftVersion }, caller)
+  if (kinds.length) {
+    const graph = (await flows.getDataFlowMap({ flowId: flow.id }, caller)).flows[0]
+    expect(graph?.contacts).toMatchObject([{
+      nodeId: 'hello', role: 'unknown', operation: 'Uses',
+      plugin: { source: 'installed', package: 'updates', version: '1.0.0', exportName: 'example.hello', status: 'available' },
+    }])
+    expect(graph?.steps.find(s => s.id === 'hello')?.plugin).toEqual(graph?.contacts[0]?.plugin)
+  }
 
   await page.goto('/flows')
   await page.getByLabel('Email', { exact: true }).fill(account.email)
   await page.getByLabel('Password', { exact: true }).fill(account.password)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await page.getByRole('link', { name: 'Overview', exact: true }).click()
+  if (kinds.length) {
+    await page.getByRole('navigation', { name: 'Flow overview' }).getByRole('link', { name: 'Data Flow Map' }).click()
+    await page.getByRole('checkbox', { name: 'Plugins only' }).check()
+    await page.getByRole('searchbox', { name: 'Search flows or systems' }).fill('example.hello')
+    await expect(page).toHaveURL(/q=example\.hello/)
+    const connections = page.getByRole('region', { name: 'Connections' })
+    const item = connections.getByRole('listitem').filter({ hasText: 'Plugin · updates' })
+    await expect(item).toContainText('example.hello · 1.0.0')
+    await item.getByRole('button', { name: 'Uses' }).click()
+    await expect(page.getByRole('region', { name: 'Selection' })).toContainText('Greet customer')
+  }
   await page.getByRole('navigation', { name: 'Flow overview' }).getByRole('link', { name: 'Node updates' }).click()
   await expect(page).toHaveTitle('Node updates · Wormation')
   await page.getByRole('searchbox', { name: 'Search outdated nodes by flow or node' }).fill('node updates fixture')

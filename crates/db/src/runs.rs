@@ -177,6 +177,7 @@ pub struct ExecutionRow {
     pub flow_name: String,
     pub status: String,
     pub source: String,
+    pub worker_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub elapsed_seconds: Option<f64>,
     pub trigger_node_id: Option<String>,
@@ -569,7 +570,7 @@ async fn execution_rows<'e>(
     // outside this page may have very large or TOASTed definitions.
     Ok(sqlx::query_as(concat!(
         "WITH page AS MATERIALIZED (
-             SELECT r.id, r.flow_id, r.created_at, r.status, r.trigger,
+             SELECT r.id, r.flow_id, r.created_at, r.status, r.trigger, r.worker_id,
                     r.trigger_node, r.retry_of, r.started_at, r.finished_at, r.data_policy
                FROM runs r WHERE r.agent_preview IS NULL AND ",
         execution_predicate!(),
@@ -578,7 +579,7 @@ async fn execution_rows<'e>(
               LIMIT $9
          )
          SELECT p.id, p.flow_id, p.created_at, f.name AS flow_name, p.status::text AS status,
-                p.trigger AS source, (p.retry_of IS NOT NULL) AS retry, p.trigger_node AS trigger_node_id,
+                p.trigger AS source, p.worker_id, (p.retry_of IS NOT NULL) AS retry, p.trigger_node AS trigger_node_id,
                 selected.name AS trigger_node_name, selected.kind AS trigger_node_type,
                 (p.finished_at IS NOT NULL AND p.data_policy <> 'none'
                  AND NOT (p.data_policy = 'on_error' AND p.status = 'succeeded')

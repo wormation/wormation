@@ -5,6 +5,13 @@ export default {
   sections: [
     { title: 'Compare failures', paragraphs: ['Failure rate counts failures among successes and failures. Focus the rate to compare the same filters over the preceding period. A change from 2.3% to 3.2% is +0.9 percentage points (pp). Choose All statuses before comparing outcomes. Select Statistics to explore the timeline and calendar.'] },
     {
+      title: 'Identify the worker',
+      paragraphs: [
+        'Compare the Worker column on failed and successful runs. It shows the worker handling the run or the one that finished it. Choose Refresh after a pause because another worker may have resumed the run.',
+        'A dash means no worker ID is available. A run may still be queued or may have released its worker while waiting. Workers use a generated UUID by default. Several processes can share a configured ID.',
+      ],
+    },
+    {
       title: 'Trace a slow request',
       paragraphs: ['If your installation exports OpenTelemetry traces, find the run in your tracing backend. Expand node and execute to compare individual attempts. For a plugin, expand plugin.operation to see outbound requests. An HTTP error can be followed by a successful fallback, so check the node outcome too.'],
     },

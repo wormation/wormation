@@ -159,6 +159,101 @@ impl FlowService for FlowApi {
             .map(Response::new)
     }
 
+    async fn get_data_flow_map(
+        &self,
+        req: Request<pb::GetDataFlowMapRequest>,
+    ) -> Result<Response<pb::GetDataFlowMapResponse>, Status> {
+        use wormation_app::data_flow_map as map;
+        fn plugin(p: map::Plugin) -> pb::DataFlowPlugin {
+            pb::DataFlowPlugin {
+                source: p.source.into(),
+                package: p.package,
+                export_name: p.export_name,
+                version: p.version,
+                status: p.status.into(),
+            }
+        }
+        let principal = auth::principal(&req)?;
+        if req.get_ref().include_connections && !principal.allows(Scope::CredentialsRead) {
+            return Err(Status::permission_denied(
+                "credentials:read is required for connection names",
+            ));
+        }
+        let tenant = principal.tenant_id;
+        let input = req.into_inner();
+        let page = map::get(
+            &self.state.pool,
+            &self.state.registry,
+            tenant,
+            map::Query {
+                search: input.search,
+                active_only: input.active_only,
+                plugins_only: input.plugins_only,
+                system_key: input.system_key,
+                flow_id: input.flow_id,
+                cursor: input.cursor,
+                limit: input.limit,
+                include_connections: input.include_connections,
+            },
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::GetDataFlowMapResponse {
+            next_cursor: page.next_cursor,
+            flows: page
+                .flows
+                .into_iter()
+                .map(|g| pb::DataFlowGraph {
+                    id: g.id,
+                    name: g.name,
+                    active: g.active,
+                    version: g.version,
+                    draft_version: g.draft_version,
+                    warning: g.warning,
+                    steps: g
+                        .steps
+                        .into_iter()
+                        .map(|n| pb::DataFlowStep {
+                            id: n.id,
+                            name: n.name,
+                            kind: n.kind,
+                            trigger: n.trigger,
+                            disabled: n.disabled,
+                            reachable: n.reachable,
+                            warning: n.warning,
+                            plugin: n.plugin.map(plugin),
+                        })
+                        .collect(),
+                    contacts: g
+                        .contacts
+                        .into_iter()
+                        .map(|c| pb::DataFlowContact {
+                            node_id: c.node_id,
+                            node_name: c.node_name,
+                            system_key: c.system_key,
+                            system_name: c.system_name,
+                            role: c.role.into(),
+                            operation: c.operation.into(),
+                            status: c.status,
+                            target_flow_id: c.target_flow_id,
+                            plugin: c.plugin.map(plugin),
+                        })
+                        .collect(),
+                    wires: g
+                        .wires
+                        .into_iter()
+                        .map(|e| pb::DataFlowWire {
+                            from: e.from,
+                            from_port: e.from_port,
+                            to: e.to,
+                            to_port: e.to_port,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }))
+    }
+
     async fn list_node_updates(
         &self,
         req: Request<pb::ListNodeUpdatesRequest>,
@@ -1287,6 +1382,85 @@ impl FlowService for FlowApi {
         }
         Ok(Response::new(pb::RotateLegacyWebhookSecretResponse {
             secret,
+        }))
+    }
+
+    async fn list_schedules(
+        &self,
+        req: Request<pb::ListSchedulesRequest>,
+    ) -> Result<Response<pb::ListSchedulesResponse>, Status> {
+        use wormation_app::schedules;
+        let tenant = auth::tenant(&req)?;
+        if !req.get_ref().activity.is_empty() {
+            auth::require_scope(&req, Scope::RunsRead)?;
+        }
+        let input = req.into_inner();
+        let page = schedules::list(
+            &self.state.pool,
+            tenant,
+            schedules::Query {
+                search: input.search,
+                state: input.state,
+                flow_id: input.flow_id,
+                node_id: input.node_id,
+                cursor: input.cursor,
+                limit: input.limit,
+                from: input.from,
+                to: input.to,
+                timezone: input.timezone,
+                granularity: input.granularity,
+                activity: input.activity,
+                outcome: input.outcome,
+            },
+        )
+        .await
+        .map_err(app_err)?;
+        let bucket = |b: schedules::Bucket| pb::ScheduleBucket {
+            first_at: b.first_at,
+            until: b.until,
+            count: b.count,
+            outcomes: b.outcomes,
+        };
+        Ok(Response::new(pb::ListSchedulesResponse {
+            history_available: page.history_available,
+            history_expired: page.history_expired,
+            incomplete_intervals: page.incomplete_intervals,
+            executions: page
+                .executions
+                .into_iter()
+                .map(|r| pb::ScheduledRun {
+                    id: r.id,
+                    created_at: r.created_at,
+                    status: r.status,
+                    elapsed_seconds: r.elapsed_seconds,
+                    node_name: r.node_name,
+                })
+                .collect(),
+            next_cursor: page.next_cursor,
+            server_time: page.server_time,
+            incomplete: page.incomplete,
+            schedules: page
+                .schedules
+                .into_iter()
+                .map(|s| pb::PublishedSchedule {
+                    flow_id: s.flow_id,
+                    flow_name: s.flow_name,
+                    version: s.version,
+                    draft_version: s.draft_version,
+                    in_draft: s.in_draft,
+                    node_id: s.node_id,
+                    node_name: s.node_name,
+                    expression: s.expression,
+                    timezone: s.timezone,
+                    inherited: s.inherited,
+                    missed: s.missed.into(),
+                    state: s.state.into(),
+                    next_fire_at: s.next_fire_at,
+                    next_from: s.next_from,
+                    starts: s.starts.into_iter().map(bucket).collect(),
+                    runs: s.runs.into_iter().map(bucket).collect(),
+                })
+                .collect(),
         }))
     }
 

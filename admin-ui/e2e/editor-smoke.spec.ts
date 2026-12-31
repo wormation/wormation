@@ -1144,7 +1144,13 @@ test('open Flow health from Flows, inspect a version, and export published flows
   const bundle: { batches: { skills?: object }[][] } = JSON.parse(json)
   // Other specs may have published flows with pinned skills, which need the newer format.
   const format = bundle.batches.flat().some(flow => flow.skills) ? 6 : 4
-  expect(bundle).toMatchObject({ format, batches: [expect.arrayContaining([expect.objectContaining({ name })])] })
+  expect(bundle).toMatchObject({ format })
+  // The shared tenant can cross the 50-flow export boundary.
+  for (const batch of bundle.batches) {
+    expect(batch.length).toBeGreaterThan(0)
+    expect(batch.length).toBeLessThanOrEqual(50)
+  }
+  expect(bundle.batches.flat()).toContainEqual(expect.objectContaining({ name }))
   expect(json).not.toContain(draft)
 
   await page.goto('/published-fleet')

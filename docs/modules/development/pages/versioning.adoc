@@ -258,6 +258,54 @@ selection; the service rechecks its archive state and dependencies before removi
 the flow, versions and execution history. API clients use `flows:purge` for purge.
 The legacy `DeleteFlow` RPC now performs the same operation as `ArchiveFlow`.
 
+== Data Flow Map
+
+Open *Flows → Overview → Data Flow Map* to explore published flows across
+the tenant, including inactive flows. Search for a system or select it to find
+its readers and writers. Choose *Active only* to exclude inactive flows.
+The map loads all published flows automatically. Search and counts update
+as results arrive. *Pause* keeps a partial map visible and *Resume* continues
+loading. *Refresh* picks up published changes and rollbacks.
+
+Choose an operation in *Connections* to zoom to its endpoints. Close the
+selection to fit the map again. Use *1:1* to read nearby nodes at 100% zoom.
+On a large map, drag the minimap to pan. On narrow screens, *Connections*
+jumps to the list. Use *Hide connections* on a wide screen or *Full screen* to expand
+the view. Press Escape or choose *Exit full screen* to return.
+From a focused system or flow, *All flows* clears focus and filters.
+Browser Back restores the previous view and its filters.
+
+Choose *Plugins only* to find plugin connections across flows. Search by
+package or exported node type. The map identifies installed versions,
+development links and plugins registered from the server directory.
+Flow detail also shows disabled and unreachable steps, which do not count
+as connections. If an installed package or development link is missing,
+its saved package and export still identify the step. Directory plugins
+have no saved package or version. If the server can no longer resolve the
+export, the step appears as an unknown node. The map does not invoke plugin code. When the
+pass-through port of a disabled plugin cannot be determined from static
+metadata, a warning marks the gap.
+
+Arrows show configured reads, writes and events. HTTP requests and possible
+responses appear separately. *Uses* indicates unknown direction, including
+raw SQL and plugin actions. Dashed dependencies identify other flows or
+package entries. Check the warnings for unavailable nodes or targets.
+Select a line or use *Connections* to inspect the contributing nodes.
+Selecting a flow reveals its ports, branches and joins. *Expand steps* shows
+the individual transformations. Node links open the current draft, which
+can differ from the published version.
+
+These are possible paths. For actual activity, check execution history.
+Sharing a database connection does not establish that the flows exchange
+the same rows. Hidden and dynamic destinations remain separate. Only a
+literal HTTP origin can appear; paths and query parameters are omitted.
+Plugin steps share a connection on the map only when the exported node
+uses an authorized credential that supplies the destination. Select the
+connection to see which plugin versions and exports use it.
+
+`FlowService.GetDataFlowMap` requires `flows:read`. Requesting saved
+connection names and grouping also requires `credentials:read`.
+
 [[_published_fleet]]
 == Flow health
 

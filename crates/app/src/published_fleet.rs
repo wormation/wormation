@@ -18,7 +18,7 @@ use crate::{Error, Result};
 const MAX_PAGE: u32 = 12;
 const DETAIL_PAGE: usize = 20;
 /// A schedule this late has been missed, not just delayed by a busy server.
-const SCHEDULE_GRACE: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
+pub(crate) const SCHEDULE_GRACE: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
 
 #[derive(Default)]
 pub struct Query {
@@ -218,42 +218,14 @@ pub(crate) async fn inspect(
     let mut prepared = Vec::with_capacity(rows.len());
     let mut package_entries = BTreeMap::new();
     for row in rows {
-        let mut links = references(&row.definition.0, row.settings.0.error_flow_id);
-        for node in row
-            .definition
-            .nodes
-            .iter()
-            .filter(|node| !node.disabled && node.kind == package::CALL_KIND)
-        {
-            let mut dependency = Dependency {
-                relation: Relation::PackageEntry,
-                node_id: Some(label(&node.id)),
-                target_id: None,
-                target_name: None,
-                status: DependencyStatus::Invalid,
-            };
-            if let Ok(reference) = package::Reference::from_config(&node.config) {
-                dependency.target_name = Some(label(&format!(
-                    "{}@{} / {}",
-                    reference.release.package, reference.release.version, reference.entry
-                )));
-                dependency.status = match package_entries.entry(reference) {
-                    std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        let available =
-                            wormation_db::packages::resolve(&mut *tx, tenant, entry.key())
-                                .await?
-                                .is_some();
-                        *entry.insert(if available {
-                            DependencyStatus::Ready
-                        } else {
-                            DependencyStatus::Missing
-                        })
-                    }
-                };
-            }
-            links.push(dependency);
-        }
+        let links = dependencies(
+            tx,
+            tenant,
+            &row.definition,
+            row.settings.0.error_flow_id,
+            &mut package_entries,
+        )
+        .await?;
         prepared.push((row, links));
     }
     let target_ids: Vec<_> = prepared
@@ -284,6 +256,72 @@ pub(crate) async fn inspect(
             facts(row, links, &targets, &registrations, &callbacks)
         })
         .collect())
+}
+
+pub(crate) async fn dependencies(
+    tx: &mut sqlx::PgConnection,
+    tenant: Uuid,
+    definition: &FlowDefinition,
+    error_flow: Option<Uuid>,
+    package_entries: &mut BTreeMap<package::Reference, DependencyStatus>,
+) -> Result<Vec<Dependency>> {
+    let mut links = references(definition, error_flow);
+    for node in definition
+        .nodes
+        .iter()
+        .filter(|n| !n.disabled && n.kind == package::CALL_KIND)
+    {
+        let mut dependency = Dependency {
+            relation: Relation::PackageEntry,
+            node_id: Some(label(&node.id)),
+            target_id: None,
+            target_name: None,
+            status: DependencyStatus::Invalid,
+        };
+        if let Ok(reference) = package::Reference::from_config(&node.config) {
+            dependency.target_name = Some(label(&format!(
+                "{}@{} / {}",
+                reference.release.package, reference.release.version, reference.entry
+            )));
+            dependency.status = match package_entries.entry(reference) {
+                std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    let available = wormation_db::packages::resolve(&mut *tx, tenant, entry.key())
+                        .await?
+                        .is_some();
+                    *entry.insert(if available {
+                        DependencyStatus::Ready
+                    } else {
+                        DependencyStatus::Missing
+                    })
+                }
+            };
+        }
+        links.push(dependency);
+    }
+    Ok(links)
+}
+
+impl Dependency {
+    pub(crate) fn resolve_target(&mut self, target: &store::Target) {
+        self.target_name = Some(label(&target.name));
+        let has_trigger = if self.relation == Relation::ErrorFlow {
+            target.error_trigger
+        } else {
+            target.subflow_trigger
+        };
+        self.status = if target.archived {
+            DependencyStatus::Archived
+        } else if !target.published {
+            DependencyStatus::Unpublished
+        } else if !has_trigger {
+            DependencyStatus::MissingTrigger
+        } else if !target.active {
+            DependencyStatus::Inactive
+        } else {
+            DependencyStatus::Ready
+        };
+    }
 }
 
 pub(crate) fn label(value: &str) -> String {
@@ -498,23 +536,7 @@ fn facts(
     }
     for mut link in links {
         if let Some(target) = link.target_id.and_then(|id| targets.get(&id)) {
-            link.target_name = Some(label(&target.name));
-            let has_trigger = if link.relation == Relation::ErrorFlow {
-                target.error_trigger
-            } else {
-                target.subflow_trigger
-            };
-            link.status = if target.archived {
-                DependencyStatus::Archived
-            } else if !target.published {
-                DependencyStatus::Unpublished
-            } else if !has_trigger {
-                DependencyStatus::MissingTrigger
-            } else if !target.active {
-                DependencyStatus::Inactive
-            } else {
-                DependencyStatus::Ready
-            };
+            link.resolve_target(target);
         }
         dependency_issues += u32::from(link.status.issue(link.relation));
         facts.push(Fact::Dependency(link));

@@ -205,7 +205,7 @@ every request. Ask your client to request any missing scopes and reconnect.
 [cols="1,2,2",options="header"]
 |===
 |Goal |Request |Choose at consent
-|Inspect flows |`flows:read` |*Inspect flows* includes discovery, examples, validation, folder and tag lists, icon choices, direct subflows and previews of mappings, documents and logs using supplied samples.
+|Inspect flows |`flows:read` |*Inspect flows* includes discovery, examples, validation, folder and tag lists, icon choices, direct subflows, schedules, the Data Flow Map and previews of mappings, documents and logs using supplied samples.
 |Create and edit drafts |`flows:read flows:write` |*Edit drafts* adds `create_flow`, `patch_flow`, `update_flow_tags` and `compile_grpc_definition` for local `.proto` files. Publishing, activation, execution and directory changes stay unchecked.
 |Inspect runs |`runs:read` |*Inspect runs* reads history, statistics, logs, traces and node data. Retained data may be sensitive.
 |Test a draft |`flows:read flows:write runs:read runs:execute` |*Run and debug* combines editing and run inspection with start, retry, cancel, continue and preview inspection. Runs can change external systems. Approving a pending agent tool call requires selecting `decide_agent_tool` separately.
@@ -452,7 +452,38 @@ artifact and grants again. Neither tool is available to delegated OAuth clients.
   `get_event_trigger_health` reports activation and polling status with `flows:read`.
   `list_flow_health` finds published flows that need attention and why, with `flows:read` and `runs:read`.
   `list_webhook_endpoints` lists live webhook URLs and their protection with `flows:read`.
+  `list_schedules` uses `flows:read` to list published Schedule triggers.
+  Existing OAuth clients must request consent for this tool before calling it.
+  Supply optional `search`, `state`, `flow_id` and `node_id` filters. Page
+  with `cursor` from `next_cursor` (default 25, maximum 50 schedules).
+  Valid states are `scheduled`, `overdue`, `inactive`, `unregistered`,
+  `exhausted` (no next occurrence) and `unavailable` (unreadable rule).
+  To project upcoming starts, give inclusive `from` and exclusive `to` RFC 3339
+  timestamps, an IANA `timezone` and `granularity` (`timeline`, `day`, `week`
+  or `month`, up to 24 hours, one day, seven days or 42 local days respectively).
+  A count of 100 means at least 100. For individual instants set `granularity`
+  to `exact` with one flow and node and continue using `next_from` as `from`.
+  With `runs:read` as well, use a window and `activity=all` for both
+  projections and retained scheduled runs or `activity=executed` for
+  recorded activity alone. `runs` buckets count creation times by outcome
+  and exclude retries. These counts are exact for retained runs. A trigger
+  without a published rule has state `historical`. `history_expired` warns
+  of expired records in the period that cannot be assigned to triggers.
+  `incomplete_intervals` lists the starts of affected display intervals.
+  For individual executions pass `activity=runs`, `flow_id`, `node_id`,
+  `from` and `to`. Page newest first with `next_cursor` and unchanged
+  filters. `executed` and `runs` accept an optional `outcome` such as
+  `failed`. Omit `activity` when using `granularity=exact`.
   `list_node_updates` lists flows with outdated nodes that can be updated, with `flows:read`.
+  `get_data_flow_map` uses `flows:read` to inspect configured connections across
+  published flows. Use `search`, `active_only`, `plugins_only` or `system_key`
+  for the overview, or `flow_id` for steps and named ports. Plugin metadata
+  identifies the source, package, exported node type, version when available
+  and status. Search accepts package and export names. `include_connections`
+  also requires `credentials:read`. Pass `next_cursor` back as `cursor`
+  with unchanged filters until empty, even on a page without matches.
+  Merge partial graphs by flow ID and version. Refresh if the version changes.
+  OAuth clients need explicit consent for the new tool.
 * *Stop or retry:* `cancel_run` requests cancellation. Confirm with `get_run`.
   `retry_run` starts a new execution. Use `from: "start"` or
   `from: "failed_node"` to reuse checkpoints. The original definition is

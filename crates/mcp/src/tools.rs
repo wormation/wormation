@@ -3602,6 +3602,44 @@ impl Mcp {
     }
 
     #[tool(
+        description = "Map configured data paths across published flows. Return systems, directions, operations and dependencies. Use plugins_only to find plugin connections by package or export. Pass flow_id for steps and named ports, or system_key to find uses. Continue with cursor=next_cursor even after empty pages. include_connections needs credentials:read. No execution activity or payloads.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_data_flow_map(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<wormation_app::data_flow_map::Query>,
+    ) -> Tool {
+        let tenant_id = tenant(&parts, Scope::FlowsRead)?;
+        if input.include_connections {
+            tenant(&parts, Scope::CredentialsRead)?;
+        }
+        let page = wormation_app::data_flow_map::get(&self.pool, &self.registry, tenant_id, input)
+            .await
+            .map_err(app_error)?;
+        output(json!(page))
+    }
+
+    #[tool(
+        description = "List published Schedule triggers. Supply from/to for projections (100 is a lower bound), granularity=exact with flow_id and node_id for individual starts. With runs:read, activity=all adds retained outcomes, executed filters to recorded triggers and runs lists executions for one flow_id/node_id. Page with cursor=next_cursor.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_schedules(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<wormation_app::schedules::Query>,
+    ) -> Tool {
+        let tenant_id = tenant(&parts, Scope::FlowsRead)?;
+        if !input.activity.is_empty() {
+            tenant(&parts, Scope::RunsRead)?;
+        }
+        let page = wormation_app::schedules::list(&self.pool, tenant_id, input)
+            .await
+            .map_err(app_error)?;
+        output(json!(page))
+    }
+
+    #[tool(
         description = "List live webhook URLs of published, active flows and whether each is open, protected or unavailable. allowed_ips lists the caller IP addresses and ranges; empty allows all. open_count covers the whole tenant. A url without a host is relative to this server. Credential names need credentials:read.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]

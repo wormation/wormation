@@ -17,6 +17,7 @@ import { formatDuration, formatTime } from '@/flow/runview'
 import ExecutionCleanup from '@/flow/ExecutionCleanup.vue'
 import type { Execution, ExecutionSummary, GetExecutionStatisticsResponse, ListExecutionsResponse } from '@/gen/wormation/v1/run_pb'
 import { change, explain, rate, statuses, utc } from './executionStats'
+import ExecutionWorker from './ExecutionWorker.vue'
 import type { Flow } from '@/gen/wormation/v1/flow_pb'
 import { statusStyle } from '@/lib/status'
 import { useAuthStore } from '@/stores/auth'
@@ -547,6 +548,7 @@ onUnmounted(() => {
                   <TableHead>Status</TableHead>
                   <TableHead>Trigger node</TableHead>
                   <TableHead>Source</TableHead>
+                  <TableHead>Worker</TableHead>
                   <TableHead class="text-right">
                     Elapsed
                   </TableHead>
@@ -584,6 +586,9 @@ onUnmounted(() => {
                     >
                       Retry
                     </Badge>
+                  </TableCell>
+                  <TableCell class="max-w-48 whitespace-normal">
+                    <ExecutionWorker :worker-id="row.workerId" />
                   </TableCell>
                   <TableCell class="text-right tabular-nums">
                     {{ elapsed(row.elapsedSeconds) }}
@@ -637,6 +642,9 @@ onUnmounted(() => {
                 >
                   {{ row.triggerNodeType }}
                 </div>
+              </div>
+              <div>
+                <span class="text-muted-foreground">Worker:</span> <ExecutionWorker :worker-id="row.workerId" />
               </div>
               <div class="flex items-center justify-between gap-2">
                 <div>

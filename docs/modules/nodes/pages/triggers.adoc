@@ -173,6 +173,52 @@ With `{}` or `null` as manual input, *Execute* uses the current instant
 for both times and leaves the published schedule unchanged. Supply your own
 event to replay it unchanged. *Generate example* previews the next occurrence.
 
+=== Compare upcoming starts
+
+Open *Flows → Overview → Schedules* to find published Schedule nodes across
+the current tenant. Search by flow, trigger, ID or cron expression and filter
+by state. Inactive flows retain their rules without upcoming starts. An
+active trigger without a registration is *Unregistered*. A registered time
+more than five minutes past due is *Overdue*.
+
+Compare starts vertically on the *Timeline* or use *Calendar* for a day,
+week or month. The display zone changes the time axis only. Select an outlined mark
+to compare its local time and offset with the published schedule. Counts
+cover the displayed page. A plus sign indicates a lower bound. Select a
+group to inspect individual times. Operators see recorded runs alongside
+projections in both views. The default timeline shows 18 hours before
+*Now* and six hours ahead. Choose *Executed* or *Upcoming* to focus on one.
+
+In *Calendar*, choose *Starts* for volume or *Schedules* for distinct
+triggers. A five-minute rule contributes 12 starts but only one schedule
+in a full hour. Compare hours in *Week*, quarter hours in *Day* and dates
+in *Month*. Select a cell to inspect the first start of each trigger in
+that interval. Select a trigger to see its individual starts. A shared
+interval alone does not imply that triggers start simultaneously.
+Use *Hide from calendar* to leave a trigger out of the calendar counts
+and agenda. Select its name above the grid to restore it. Hidden triggers
+still run. *First empty* finds a future interval with no projected starts
+among the visible schedules on the current page.
+
+Filled marks use run creation time. Colors under a count show all outcomes
+in a group. Select the failed count to filter the period, or *Latest failure*
+in Calendar to jump to the most recent affected interval on this page.
+Select a filled mark or a recorded agenda entry for individual outcomes,
+durations and execution links. Choose *Failures only* in a mixed group
+to find errors. The selected interval's success rate counts successes
+among retained successes and failures. Use *Older runs* and *Newer runs* within
+that group. *History only* marks a trigger without a current published rule.
+
+Counts include retained scheduled runs and exclude retries. Expired
+records can no longer be assigned to a trigger. A question mark on an
+empty past interval warns that it overlaps expired history.
+Skipped occurrences have no run. A gap alone cannot establish that the
+scheduler missed a trigger.
+
+`FlowService.ListSchedules` and the management MCP tool `list_schedules`
+require `flows:read` and additionally `runs:read` for recorded activity.
+The report leaves registrations and queued runs untouched.
+
 [#sheets-rows]
 == Google Sheets rows
 

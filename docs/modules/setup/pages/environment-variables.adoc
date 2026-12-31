@@ -56,7 +56,9 @@ IMPORTANT: Keep variables marked *secret* in a secret store or a restricted file
 |`WORMATION_WORKER_ID`
 |Random UUID at each start
 |Worker
-|Name shown in *Admin settings → Installation → Workers*. Must be unique for each worker.
+|Name shown in *Admin settings → Installation → Workers* and on each run in *Executions*.
+Use a distinct name per worker so you can tell them apart. Anyone who can read a run
+can see its worker ID, so keep sensitive information out of the name.
 
 |`WORMATION_WORKER_CONCURRENCY`
 |`4`

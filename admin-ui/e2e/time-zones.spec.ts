@@ -91,6 +91,8 @@ test('inherit the tenant zone, review a schedule and publish a new default witho
     }, auth)
     expect((await runs.getRun({ runId }, auth)).state?.run?.flowVersion).toBe(2n)
     await setZone('America/New_York')
+    const schedules = async () => (await flows.listSchedules({ flowId: flow.id }, auth)).schedules
+    expect(await schedules()).toMatchObject([{ nodeId: 'clock', version: 2n, timezone: 'Europe/Berlin', inherited: true }])
     await expect(dialog.getByText('Tenant default: America/New_York')).toBeVisible()
     await expect(dialog.locator('pre')).toHaveText('"2026-07-01"')
     await dialog.getByRole('button', { name: 'Cancel' }).click()
@@ -116,6 +118,7 @@ test('inherit the tenant zone, review a schedule and publish a new default witho
     await expect(publish).toBeDisabled()
     const next = (await flows.getFlow({ id: flow.id }, auth)).flow
     expect(next?.publishedVersion).toBe(3n)
+    expect(await schedules()).toMatchObject([{ version: 3n, timezone: 'America/New_York' }])
     expect(await versions.compareVersions({ flowId: flow.id, fromVersion: 2n, toVersion: 3n }, auth))
       .toMatchObject({ fromTimezone: 'Europe/Berlin', toTimezone: 'America/New_York' })
     await chooseFlowAction(page, 'Version history')
@@ -131,6 +134,7 @@ test('inherit the tenant zone, review a schedule and publish a new default witho
     const restored = await versions.restoreVersion({ flowId: flow.id, expectedDraftVersion: 4n, version: 2n }, auth)
     expect(restored.flow?.settings?.timezone).toBe('tenant')
     expect(restored.flow?.publishedVersion).toBe(3n)
+    expect(await schedules()).toMatchObject([{ version: 3n, draftVersion: 5n, timezone: 'America/New_York' }])
     await page.goto(`${url}?run=${runId}`)
     await chooseFlowAction(page, 'View retention and time zone')
     const details = page.getByRole('dialog', { name: 'Flow settings' })

@@ -8,8 +8,8 @@ async fn node_updates_need_flow_read_scope_and_omit_configuration(pool: PgPool) 
     let operator = user(&pool, "default").await;
     let definition = serde_json::from_value(json!({"nodes":[
         {"id":"start","type":"trigger.start"},
-        {"id":"http","type":"core.http","config":{"url":"https://private.example"}},
-    ]}))
+        {"id":"http","type":"core.http","config":{"url":"https://shop.example/private?token=private"}},
+    ], "edges":[{"from":"start","to":"http"}]}))
     .unwrap();
     flows::save(
         &pool,
@@ -73,6 +73,51 @@ async fn node_updates_need_flow_read_scope_and_omit_configuration(pool: PgPool) 
     assert_eq!(node["available_version"], "2");
     assert_eq!(node["published"], true);
     assert!(!page.to_string().contains("private"));
+    let reader = connect([Scope::FlowsRead].into()).await;
+    let map = reader
+        .call_tool(tool("get_data_flow_map", json!({})))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(map["flows"][0]["name"], "Import orders");
+    assert_eq!(
+        map["flows"][0]["contacts"][0]["system_name"],
+        "https://shop.example"
+    );
+    assert!(!map.to_string().contains("private"));
+    let detail = reader
+        .call_tool(tool(
+            "get_data_flow_map",
+            json!({
+                "flow_id":map["flows"][0]["id"]
+            }),
+        ))
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap();
+    assert_eq!(
+        detail["flows"][0]["wires"][0],
+        json!({
+            "from":"start", "from_port":"main", "to":"http", "to_port":"main"
+        })
+    );
+    assert!(!detail.to_string().contains("private"));
+    let denied = reader
+        .call_tool(tool(
+            "get_data_flow_map",
+            json!({"include_connections":true}),
+        ))
+        .await
+        .tool_error();
+    assert!(denied.to_string().contains("credentials:read"), "{denied}");
+    let denied = connect([Scope::RunsRead].into())
+        .await
+        .call_tool(tool("get_data_flow_map", json!({})))
+        .await
+        .tool_error();
+    assert!(denied.to_string().contains("flows:read"), "{denied}");
     let denied = connect([Scope::RunsRead].into())
         .await
         .call_tool(tool("list_node_updates", json!({})))

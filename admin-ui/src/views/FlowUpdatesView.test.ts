@@ -48,6 +48,8 @@ async function show(path = '/flows/updates', role = 'editor') {
     routes: [
       { path: '/flows', name: 'flows', component: empty },
       { path: '/flows/health', name: 'flow-health', component: empty },
+      { path: '/flows/schedules', name: 'flow-schedules', component: empty },
+      { path: '/flows/data-flow-map', name: 'data-flow-map', component: empty },
       { path: '/flows/webhooks', name: 'flow-webhooks', component: empty },
       { path: '/flows/updates', name: 'flow-updates', component: FlowUpdatesView },
       { path: '/flows/:id', name: 'flow', component: empty },
@@ -69,7 +71,7 @@ it('lists the outdated nodes below their flow and links the next step', async ()
   expect(line(1)).toMatch(/github\.issue · github plugin.*2\.0\.0.*2\.1\.0.*Publish to apply.*Open flow/)
   expect(rows[1]!.get('a').attributes('href')).toBe('/flows/orders')
   expect(view.get('nav[aria-label="Flow overview"]').findAll('a').map(tab => tab.text()))
-    .toEqual(['Health', 'Webhooks', 'Node updates (2)'])
+    .toEqual(['Health', 'Webhooks', 'Schedules', 'Node updates (2)', 'Data Flow Map'])
 
   const press = async (name: string) => {
     await view.findAll('button').find(button => button.text() === name)!.trigger('click')
