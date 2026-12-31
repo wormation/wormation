@@ -10,6 +10,8 @@ import { ApprovalInboxTab as Tab, ApprovalStatus, type ListApprovalsResponse, ty
 import { useAuthStore } from '@/stores/auth'
 import { useApprovalNotices } from '@/stores/approvalNotices'
 import ApprovalReview from './ApprovalReview.vue'
+import { approvalStatus, shortTime } from './approvalStatus'
+import { groupByDay } from './executionStats'
 
 const tabs = [
   { value: Tab.PENDING, key: 'pending', label: 'Pending', empty: 'No pending approvals.' },
@@ -49,6 +51,7 @@ const runId = computed(() => typeof route.query.run === 'string' ? route.query.r
 const offset = computed(() => Math.floor(Math.min(100000, Math.max(0, Number(route.query.offset) || 0)) / pageSize) * pageSize)
 const selected = computed(() => route.query.request === undefined
   ? page.value?.approvals[0] : page.value?.approvals.find(a => a.id === route.query.request) ?? linkedReview.value)
+const days = computed(() => groupByDay(page.value?.approvals ?? []))
 function navigate(request?: string, start = offset.value, tab = active.value) {
   void router.replace({ query: {
     run: runId.value || undefined, offset: start || undefined, request, tab: legacy.value ? undefined : tab.key,
@@ -217,15 +220,12 @@ watch([runId, offset, refresh, () => auth.user?.tenantId, () => auth.operator, (
         </p>
         <div
           v-else
-          class="grid text-sm md:grid-cols-[17rem_minmax(0,1fr)]"
+          class="grid text-sm md:grid-cols-[20rem_minmax(0,1fr)]"
         >
           <nav
             aria-label="Assigned to you"
             class="min-w-0 border-b py-4 md:border-r md:border-b-0 md:pr-4"
           >
-            <h2 class="mb-3 font-semibold">
-              Assigned to you
-            </h2>
             <p
               v-if="linkedReview"
               id="current-approval"
@@ -239,21 +239,53 @@ watch([runId, offset, refresh, () => auth.user?.tenantId, () => auth.operator, (
               aria-label="Requests on this page"
               class="max-h-44 overflow-y-auto md:max-h-[clamp(11rem,100dvh-21rem,68vh)]"
             >
-              <button
-                v-for="row in page.approvals"
-                :id="row.id === selected?.id ? 'current-approval' : undefined"
-                :key="row.id"
-                type="button"
-                class="block w-full rounded-md border-l-2 border-transparent p-3 text-left hover:bg-muted focus-visible:outline-offset-[-2px] aria-current:border-primary aria-current:bg-muted"
-                :aria-current="row.id === selected?.id ? 'true' : undefined"
-                @click="navigate(row.id)"
+              <!-- Older servers list pending requests first, so a day can repeat. -->
+              <section
+                v-for="(day, index) in days"
+                :key="index"
+                class="not-first:mt-4"
               >
-                <span class="flex items-baseline gap-2 font-medium">
-                  <span class="truncate">{{ row.prompt }}</span>
-                  <span class="ml-auto text-xs tabular-nums">{{ row.flowVersion ? `v${row.flowVersion}` : row.mode === 'manual' ? 'Manual' : 'Unknown' }}</span>
-                </span>
-                <span class="text-xs text-muted-foreground">{{ formatTime(row.createdAt) }} {{ row.status === ApprovalStatus.PENDING ? '' : '· Closed' }}</span>
-              </button>
+                <h2 class="px-3 pb-1 text-xs font-medium text-muted-foreground">
+                  {{ day.label }}
+                </h2>
+                <button
+                  v-for="row in day.rows"
+                  :id="row.id === selected?.id ? 'current-approval' : undefined"
+                  :key="row.id"
+                  type="button"
+                  class="block w-full rounded-md border-l-2 border-transparent px-3 py-2.5 text-left hover:bg-muted focus-visible:outline-offset-[-2px] aria-current:border-primary aria-current:bg-muted"
+                  :aria-current="row.id === selected?.id ? 'true' : undefined"
+                  @click="navigate(row.id)"
+                >
+                  <span class="flex items-baseline gap-2">
+                    <span class="line-clamp-2 min-w-0 font-medium wrap-anywhere">{{ row.preview.trim() || row.prompt }}</span>
+                    <time
+                      class="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground"
+                      :datetime="row.createdAt"
+                      :title="formatTime(row.createdAt)"
+                    >{{ shortTime(row.createdAt) }}</time>
+                  </span>
+                  <span class="block truncate text-xs text-muted-foreground">{{ row.preview.trim() ? row.prompt : row.flowName }}</span>
+                  <span
+                    v-if="row.status !== ApprovalStatus.PENDING || row.mode === 'manual'"
+                    class="mt-1 flex items-center gap-1 text-xs"
+                  >
+                    <template v-if="row.status !== ApprovalStatus.PENDING">
+                      <component
+                        :is="approvalStatus(row).icon"
+                        class="size-3.5 shrink-0"
+                        :class="approvalStatus(row).color"
+                        aria-hidden="true"
+                      />
+                      <span class="truncate">{{ row.status === ApprovalStatus.CUSTOM && row.outcome ? row.outcome.replaceAll('_', ' ') : approvalStatus(row).label }}</span>
+                    </template>
+                    <span
+                      v-if="row.mode === 'manual'"
+                      class="ml-auto text-muted-foreground"
+                    >Manual run</span>
+                  </span>
+                </button>
+              </section>
             </div>
             <div
               v-if="offset || page.approvals.length"
@@ -306,6 +338,7 @@ watch([runId, offset, refresh, () => auth.user?.tenantId, () => auth.operator, (
             :initial="selected"
             :offset="offset"
             :filtered="!!runId"
+            :user-id="auth.user?.id"
             @update="updateReview"
             @unavailable="page = undefined; failure = 'Request unavailable. Refresh to reload your assignments.'"
           />

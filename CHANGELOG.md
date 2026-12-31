@@ -27,6 +27,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- **Approvals** is easier to read. The list groups requests by day and shows
+  the first review detail and the result, so requests with the same prompt
+  can be told apart. The review leads with the status, details and decision,
+  gives long text the full width, and moves version information to the end.
 - **Executions** is easier to scan. Runs are grouped by day, failures stand
   out, and selecting anywhere on a run opens it. The summary shows a status
   bar and only the statuses that occurred.

@@ -113,6 +113,9 @@ message RunApproval {
   uint32 behavior_version = 15;
   string outcome = 16;
   bool unsaved_draft = 17;
+  // Start of the first review detail, to tell requests with the same prompt
+  // apart. Empty without details.
+  string preview = 18;
 }
 
 message GetApprovalReviewRequest {

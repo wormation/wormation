@@ -303,6 +303,20 @@ async fn inbox_cap_expiry_and_retention(pool: PgPool) {
             .iter()
             .all(|row| row.status == approvals::Status::Rejected)
     );
+    assert_eq!(completed[0].preview, "");
+    sqlx::query("UPDATE run_approvals SET review=$3,outcome_key='rejected',answers='{}' WHERE tenant_id=$1 AND id=$2")
+        .bind(TENANT)
+        .bind(completed[0].id)
+        .bind(serde_json::json!({"review": {"details": [
+            {"label": "Subject", "value": "ü".repeat(300)}, {"label": "From", "value": "Buyer"}
+        ]}, "item_count": 1}))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let previewed = list_tab(&pool, TENANT, m.user, Some(run), 30, InboxTab::Completed)
+        .await
+        .unwrap();
+    assert_eq!(previewed[0].preview, "ü".repeat(200));
     assert!(
         list_tab(&pool, TENANT, Uuid::new_v4(), None, 0, InboxTab::Completed)
             .await

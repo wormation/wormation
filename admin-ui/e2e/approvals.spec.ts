@@ -157,14 +157,14 @@ test('import the approval smoke flow and close an open confirmation when another
     answers: [{ key: 'reason', value: { case: 'text', value: 'Over budget' } }],
   }, caller)
   await expect(dialog).toBeHidden({ timeout: 10000 })
-  await expect(page.getByText('Rejected', { exact: true })).toBeVisible()
+  await expect(page.getByRole('article').getByText('Rejected', { exact: true })).toBeVisible()
   await expect(page.getByRole('radio')).toHaveCount(0)
   await expect(page.getByRole('tab', { name: 'Completed' })).toHaveAttribute('aria-selected', 'true')
   await page.getByRole('tab', { name: 'Pending' }).click()
   await expect(page.getByText('No pending approvals.')).toBeVisible()
   await page.goto(`/approvals?run=${runId}`)
   await expect(page.getByRole('tab', { name: 'Completed' })).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByText('Rejected', { exact: true })).toBeVisible()
+  await expect(page.getByRole('article').getByText('Rejected', { exact: true })).toBeVisible()
   await expect.poll(async () => (await runs.getRun({ runId }, caller)).state?.run?.status).toBe('succeeded')
   const output = await runs.getNodeData({ runId, nodeId: 'notify', side: DataSide.OUTPUT }, caller)
   expect(JSON.parse(output.itemsJson)).toEqual([{
@@ -376,7 +376,7 @@ test('review a weekend purchase on v7 after publishing v8 and editing v9', async
   await expect(page.getByRole('tab', { name: 'Completed' })).toHaveAttribute('aria-selected', 'true')
   await page.goto(`/approvals?run=${expire.runId}&request=${expire.id}`)
   await expect(page.getByRole('tab', { name: 'Expired & cancelled' })).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByText('Timed out', { exact: true })).toBeVisible()
+  await expect(page.getByRole('article').getByText('Timed out', { exact: true })).toBeVisible()
   await expect(page.getByRole('radio')).toHaveCount(0)
 })
 

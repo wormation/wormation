@@ -202,6 +202,7 @@ pub struct Review {
     pub run_id: Uuid,
     pub node_id: String,
     pub prompt: String,
+    pub preview: String,
     pub status: Status,
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
@@ -223,6 +224,7 @@ macro_rules! review_query {
         "SELECT a.id, r.flow_id, coalesce(v.name, f.name) AS flow_name, a.run_id, a.node_id, a.prompt,
                 r.flow_version, f.published_version, coalesce(r.unsaved_draft,false) AS unsaved_draft,
                 r.mode, a.review IS NOT NULL AS extended, a.outcome_key,
+                coalesce(left(a.review #>> '{review,details,0,value}', 200), '') AS preview,
                 a.created_at, a.expires_at, a.decided_by,
                 CASE WHEN a.status <> 'pending' THEN a.status
                      WHEN r.cancel_requested OR r.status IN ('failed', 'cancelled', 'succeeded') THEN 'closed'

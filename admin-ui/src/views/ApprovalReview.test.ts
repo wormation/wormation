@@ -111,3 +111,30 @@ it.each([
   load.mockResolvedValueOnce(detail(manual))
   expect((await show(manual)).text()).toContain(expected)
 })
+
+it('leads a closed review with its result and folds away the other outcomes', async () => {
+  const closed = create(RunApprovalSchema, {
+    ...assignment, status: ApprovalStatus.CUSTOM, outcome: 'informal', decidedBy: 'user-1', decidedAt: '2026-12-31T12:32:26Z',
+  })
+  load.mockResolvedValue(create(GetApprovalReviewResponseSchema, {
+    approval: closed, itemCount: 1,
+    details: [{ label: 'Subject', value: 'Fan shop' }, { label: 'Text', value: 'Hi,\n\nis the shop open?\n\n' }],
+    outcomes: [
+      { key: 'rejected', label: 'Reject', destinations: [{ nodeId: 'n1', name: 'Archive' }] },
+      { key: 'informal', label: 'Approved - informal', destinations: [{ nodeId: 'n2', name: 'Draft' }] },
+      { key: 'timeout', label: 'Timeout', destinations: [{ nodeId: 'n3', name: 'Archive' }] },
+    ],
+  }))
+  const view = await show(closed)
+  expect(view.get('[role=status]').text()).toBe('Approved - informal')
+  expect(view.text()).toContain('by another reviewer')
+  expect(view.text()).not.toContain('user-1')
+  expect(view.text()).toContain('Approved - informal → Draft')
+  // Two steps share a name, so their IDs tell them apart.
+  expect(view.get('details').text()).toContain('Archive (n1)')
+  expect(view.get('details').text()).toContain('Archive (n3)')
+  expect(view.text()).not.toContain('The details show the first one')
+  expect(view.find('form').exists()).toBe(false)
+  await view.setProps({ userId: 'user-1' })
+  expect(view.text()).toContain('by you')
+})

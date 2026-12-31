@@ -37,6 +37,7 @@ pub(super) fn row(row: approvals::Review) -> pb::RunApproval {
         behavior_version: if row.extended { 2 } else { 1 },
         outcome: row.outcome_key.unwrap_or_default(),
         unsaved_draft: row.unsaved_draft,
+        preview: row.preview,
     }
 }
 

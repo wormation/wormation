@@ -4,14 +4,15 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { errorMessage, runClient } from '@/api/client'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { formatTime } from '@/flow/runview'
+import { cn } from '@/lib/utils'
 import { ApprovalDecision, ApprovalStatus, GetApprovalReviewResponseSchema, SubmitApprovalDecisionRequestSchema, type ApprovalAnswerSchema,
   type ApprovalOutcome, type GetApprovalReviewResponse, type RunApproval } from '@/gen/wormation/v1/run_pb'
+import { approvalStatus, isLongText, shortDateTime, takenOutcome } from './approvalStatus'
 
-const props = defineProps<{ initial: RunApproval; offset: number; filtered: boolean }>()
+const props = defineProps<{ initial: RunApproval; offset: number; filtered: boolean; userId?: string }>()
 const emit = defineEmits<{ update: [row: RunApproval]; unavailable: [] }>()
 const detail = shallowRef<GetApprovalReviewResponse>()
 const row = computed(() => detail.value?.approval ?? props.initial)
@@ -32,7 +33,23 @@ const { signal } = controller
 const status = computed(() => {
   const result = row.value
   if (result.status === ApprovalStatus.CUSTOM) return detail.value?.outcomes.find(o => o.key === result.outcome)?.label ?? result.outcome
-  return ['Unknown', 'Awaiting decision', 'Approved', 'Rejected', 'Timed out', 'Run closed'][result.status]
+  return approvalStatus(result).label
+})
+const taken = computed(() => detail.value?.outcomes.find(o => o.key === takenOutcome(row.value)))
+const others = computed(() => detail.value?.outcomes.filter(o => o !== taken.value) ?? [])
+const reviewer = computed(() => {
+  const { decidedBy } = row.value
+  return !decidedBy ? '' : decidedBy === props.userId ? 'by you' : 'by another reviewer'
+})
+// Node IDs only help when two different steps share a name.
+const sharedNames = computed(() => {
+  const ids = new Map<string, string>()
+  const shared = new Set<string>()
+  for (const { name, nodeId } of detail.value?.outcomes.flatMap(o => o.destinations) ?? []) {
+    if ((ids.get(name) ?? nodeId) !== nodeId) shared.add(name)
+    ids.set(name, nodeId)
+  }
+  return shared
 })
 const revision = computed(() => {
   const { mode, flowVersion: v, publishedVersion: live, unsavedDraft } = row.value
@@ -43,7 +60,7 @@ const revision = computed(() => {
 })
 function destinations(o: ApprovalOutcome) {
   if (detail.value?.previewError) return 'Preview unavailable'
-  return o.destinations.map(d => `${d.name && d.name !== d.nodeId ? `${d.name} (${d.nodeId})` : d.nodeId}${d.disabled ? ' · disabled' : ''}`).join(', ')
+  return o.destinations.map(d => `${!d.name ? d.nodeId : sharedNames.value.has(d.name) ? `${d.name} (${d.nodeId})` : d.name}${d.disabled ? ' · disabled' : ''}`).join(', ')
     + (o.remaining ? ` and ${o.remaining} more` : '') || 'No connected step'
 }
 function reset(key = '') {
@@ -162,7 +179,7 @@ async function submit() {
 </script>
 
 <template>
-  <article class="min-w-0 space-y-5 py-5 wrap-anywhere md:pl-8">
+  <article class="min-w-0 max-w-4xl space-y-6 py-5 wrap-anywhere md:pl-8">
     <div
       v-if="failure"
       role="alert"
@@ -183,72 +200,141 @@ async function submit() {
     </p>
     <template v-if="detail">
       <header>
-        <p class="text-muted-foreground">
-          {{ row.flowName }} / {{ detail.nodeName || row.nodeId }}
-        </p>
-        <div class="mt-1 flex flex-wrap items-baseline justify-between gap-2">
-          <h2 class="text-xl font-semibold whitespace-pre-wrap">
-            {{ row.prompt }}
-          </h2>
-          <Badge
-            role="status"
-            :variant="pending ? 'default' : 'secondary'"
-          >
-            {{ status }}
-          </Badge>
-        </div>
-      </header>
-      <div>
-        <p class="font-medium">
-          {{ revision }}
-        </p>
-        <p v-if="pending">
-          Respond by {{ formatTime(row.expiresAt) }}
-        </p>
-        <p v-else>
-          {{ row.decidedBy ? `Recorded by ${row.decidedBy}` : '' }} {{ row.decidedAt ? formatTime(row.decidedAt) : '' }}
-        </p>
-        <p
-          v-if="detail.itemCount"
-          class="mt-1 text-xs text-muted-foreground"
-        >
-          {{ detail.itemCount }} item(s). Review details use the first item.
-        </p>
-      </div>
-      <p
-        v-if="detail.description"
-        class="whitespace-pre-wrap"
-      >
-        {{ detail.description }}
-      </p>
-      <dl
-        v-if="detail.details.length"
-        class="grid grid-cols-[minmax(5rem,1fr)_2fr] gap-2"
-      >
-        <template
-          v-for="d in detail.details"
-          :key="d.label"
-        >
-          <dt class="text-muted-foreground">
-            {{ d.label }}
-          </dt><dd class="whitespace-pre-wrap">
-            {{ d.value.trim() ? d.value : 'Blank' }}
-          </dd>
-        </template>
-      </dl>
-      <form
-        class="space-y-4"
-        @submit.prevent="review"
-      >
-        <div class="flex flex-wrap items-baseline justify-between gap-2">
-          <h3 class="font-semibold">
-            What happens next?
-          </h3>
+        <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <p class="text-muted-foreground">
+            {{ row.flowName }} / {{ detail.nodeName || row.nodeId }}
+          </p>
           <RouterLink
             class="text-primary-text underline"
             :to="{ name: 'flow', params: { id: row.flowId }, query: { run: row.runId, approvalNode: row.nodeId, request: row.id, offset, filtered: filtered ? '1' : undefined } }"
           >View execution</RouterLink>
         </div>
+        <h2 class="mt-1 text-2xl font-semibold whitespace-pre-wrap">
+          {{ row.prompt }}
+        </h2>
+        <div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span
+            role="status"
+            :class="cn('inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium', approvalStatus(row).badge)"
+          >
+            <component
+              :is="approvalStatus(row).icon"
+              class="size-4 shrink-0"
+              aria-hidden="true"
+            />
+            <span>{{ status }}</span>
+          </span>
+          <span v-if="pending">
+            Respond by <time
+              class="font-medium"
+              :datetime="row.expiresAt"
+              :title="formatTime(row.expiresAt)"
+            >{{ shortDateTime(row.expiresAt) }}</time>
+          </span>
+          <span
+            v-else
+            class="text-muted-foreground"
+          >
+            <span
+              v-if="reviewer"
+              :title="row.decidedBy"
+            >{{ reviewer }}{{ row.decidedAt ? ' · ' : '' }}</span>
+            <time
+              v-if="row.decidedAt"
+              :datetime="row.decidedAt"
+              :title="formatTime(row.decidedAt)"
+            >{{ shortDateTime(row.decidedAt) }}</time>
+          </span>
+        </div>
+      </header>
+      <p
+        v-if="detail.description"
+        class="text-base whitespace-pre-wrap"
+      >
+        {{ detail.description }}
+      </p>
+      <section
+        v-if="detail.details.length"
+        aria-label="Request details"
+        class="rounded-lg border px-4 py-1"
+      >
+        <dl class="divide-y">
+          <div
+            v-for="(d, index) in detail.details"
+            :key="index"
+            class="grid gap-x-4 gap-y-1 py-3"
+            :class="{ 'sm:grid-cols-[9rem_minmax(0,1fr)]': !isLongText(d.value) }"
+          >
+            <dt class="text-muted-foreground">
+              {{ d.label }}
+            </dt>
+            <dd
+              class="whitespace-pre-wrap"
+              :class="!d.value.trim() ? 'text-muted-foreground' : isLongText(d.value) ? 'max-w-prose text-base leading-relaxed' : 'font-medium'"
+            >
+              {{ d.value.trim() ? d.value.trimEnd() : 'Blank' }}
+            </dd>
+          </div>
+        </dl>
+      </section>
+      <p
+        v-if="detail.itemCount > 1"
+        :class="{ 'text-muted-foreground': !pending }"
+      >
+        This request covers {{ detail.itemCount }} items. The details show the first one.
+      </p>
+      <section
+        v-if="!pending"
+        class="space-y-2"
+      >
+        <h3 class="font-semibold">
+          What happened next
+        </h3>
+        <p
+          v-if="detail.previewError"
+          role="alert"
+        >
+          {{ detail.previewError }}
+        </p>
+        <p v-if="taken">
+          <span class="font-medium">{{ taken.key === 'timeout' ? 'Time ran out' : taken.label }}</span>
+          → {{ destinations(taken) }}
+        </p>
+        <p v-else>
+          {{ row.status === ApprovalStatus.CLOSED ? 'The run closed before a decision was made.' : 'The recorded outcome is unavailable.' }}
+        </p>
+        <p
+          v-if="taken?.description"
+          class="whitespace-pre-wrap text-muted-foreground"
+        >
+          {{ taken.description }}
+        </p>
+        <details v-if="others.length">
+          <summary class="cursor-pointer text-muted-foreground">
+            Other outcomes ({{ others.length }})
+          </summary>
+          <ul class="mt-2 space-y-2 border-l pl-4 text-muted-foreground">
+            <li
+              v-for="o in others"
+              :key="o.key"
+            >
+              {{ o.key === 'timeout' ? 'If time runs out' : o.label }} → {{ destinations(o) }}
+              <span
+                v-if="o.description"
+                class="block whitespace-pre-wrap"
+              >{{ o.description }}</span>
+            </li>
+          </ul>
+        </details>
+      </section>
+      <form
+        v-if="pending"
+        class="space-y-4"
+        @submit.prevent="review"
+      >
+        <h3 class="font-semibold">
+          Your decision
+        </h3>
         <p
           v-if="detail.previewError"
           role="alert"
@@ -256,37 +342,46 @@ async function submit() {
           {{ detail.previewError }} Verify the route before deciding.
         </p>
         <fieldset
-          :disabled="busy || !pending"
-          class="min-w-0 divide-y border-y"
+          :disabled="busy"
+          class="min-w-0 space-y-2"
         >
           <legend class="sr-only">
             Choose a decision
           </legend>
-          <label
+          <template
             v-for="o in detail.outcomes"
             :key="o.key"
-            class="grid grid-cols-[1rem_minmax(0,1fr)] gap-2 px-2 py-3 sm:grid-cols-[1rem_10rem_minmax(0,1fr)]"
-            :class="choice === o.key ? 'bg-muted' : o.key !== 'timeout' && pending ? 'cursor-pointer hover:bg-muted/60' : 'text-muted-foreground'"
           >
-            <input
-              v-if="pending && o.key !== 'timeout'"
-              type="radio"
-              name="decision"
-              :value="o.key"
-              :checked="choice === o.key"
-              @change="reset(o.key)"
+            <label
+              v-if="o.key !== 'timeout'"
+              class="grid cursor-pointer grid-cols-[1rem_minmax(0,1fr)] gap-x-3 rounded-lg border px-4 py-3"
+              :class="choice === o.key ? 'border-primary bg-muted' : 'hover:bg-muted/60'"
             >
-            <span v-else />
-            <span class="font-medium">{{ o.key === 'timeout' ? 'If time runs out' : o.label }}</span>
-            <span class="col-start-2 sm:col-start-3">→ {{ destinations(o) }}</span>
-            <span
-              v-if="o.description && (o.key === 'timeout' || !pending)"
-              class="col-start-2 whitespace-pre-wrap sm:col-span-2"
-            >{{ o.description }}</span>
-          </label>
+              <input
+                type="radio"
+                name="decision"
+                class="mt-0.5"
+                :value="o.key"
+                :checked="choice === o.key"
+                @change="reset(o.key)"
+              >
+              <span class="font-medium">{{ o.label }}</span>
+              <span class="col-start-2 text-muted-foreground">→ {{ destinations(o) }}</span>
+            </label>
+            <div
+              v-else
+              class="px-4 text-muted-foreground"
+            >
+              If time runs out → {{ destinations(o) }}
+              <span
+                v-if="o.description"
+                class="block whitespace-pre-wrap"
+              >{{ o.description }}</span>
+            </div>
+          </template>
         </fieldset>
         <fieldset
-          v-if="pending && selected"
+          v-if="selected && (selected.description || selected.fields.length)"
           :key="selected.key"
           class="space-y-3"
           :disabled="busy"
@@ -364,10 +459,7 @@ async function submit() {
         >
           {{ validation }}
         </p>
-        <div
-          v-if="pending"
-          class="flex justify-end gap-2"
-        >
+        <div class="flex justify-end gap-2">
           <Button
             type="button"
             variant="outline"
@@ -384,6 +476,9 @@ async function submit() {
           </Button>
         </div>
       </form>
+      <p class="border-t pt-3 text-xs text-muted-foreground">
+        {{ revision }}
+      </p>
       <Dialog v-model:open="confirming">
         <DialogContent
           v-if="selected"
