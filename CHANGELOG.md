@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- **Flow canvas:** Shift+Left Arrow and Shift+Right Arrow now select only
+  connected nodes on the chosen side of the clicked node, leaving unrelated
+  branches and notes out of the selection.
 - **Flow assistant** keeps pinned items out of requests so large samples
   no longer prevent questions or edits. Renamed nodes keep their pins,
   and the review warns when a proposed edit would remove pinned output.

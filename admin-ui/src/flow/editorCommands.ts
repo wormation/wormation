@@ -2,6 +2,7 @@ import { clone, create } from '@bufbuild/protobuf'
 
 import { type Flow, FlowEdgeSchema, FlowNodeSchema } from '@/gen/wormation/v1/flow_pb'
 import { nextNodeId } from './convert'
+import { absolute, type Tile, type Wire } from './frames'
 
 export type IdChange = { from: string; to: string }
 
@@ -39,6 +40,29 @@ export class EditorHistory {
   redo() {
     if (this.canRedo) return this.entries[++this.cursor]?.snapshot
   }
+}
+
+export function connectedOnSide(anchor: Tile, nodes: Map<string, Tile>, edges: readonly Wire[], side: 'left' | 'right') {
+  const neighbors = new Map<string, string[]>()
+  for (const { source, target } of edges) {
+    const from = side === 'right' ? source : target
+    const to = side === 'right' ? target : source
+    if (!neighbors.has(from)) neighbors.set(from, [])
+    neighbors.get(from)?.push(to)
+  }
+
+  // Follow the whole path even if it bends back across the anchor.
+  const reachable = new Set([anchor.id])
+  const selected = new Set([anchor.id])
+  const anchorX = absolute(anchor, nodes).x
+  for (const id of reachable) {
+    for (const next of neighbors.get(id) ?? []) reachable.add(next)
+    const node = nodes.get(id)
+    if (!node || node.hidden) continue
+    const x = absolute(node, nodes).x
+    if (side === 'right' ? x > anchorX : x < anchorX) selected.add(id)
+  }
+  return selected
 }
 
 export function copyGraph(graph: Flow, selected: Set<string>) {

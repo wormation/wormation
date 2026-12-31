@@ -340,7 +340,7 @@ test('selection and inspection are separate canvas actions', async ({ page, base
   await expect(selected(page)).toHaveCount(0)
 })
 
-test('Shift+Arrow selects by horizontal position from the clicked node without moving it', async ({ page, baseURL }) => {
+test('Shift+Arrow selects connected nodes on each side of the clicked node without moving it', async ({ page, baseURL }) => {
   await open(page, baseURL)
   const ids = () => selected(page).evaluateAll(items => items.map(item => item.getAttribute('data-id')).sort())
   const original = await positions(page)
@@ -348,10 +348,13 @@ test('Shift+Arrow selects by horizontal position from the clicked node without m
   await page.keyboard.press('Shift+ArrowRight')
   await expect.poll(ids).toEqual(['a', 'b'])
   await page.keyboard.press('Shift+ArrowLeft')
-  await expect.poll(ids).toEqual(['a', 'note', 'start'])
+  await expect.poll(ids).toEqual(['a', 'start'])
   await node(page, 'start').click()
   await page.keyboard.press('Shift+ArrowRight')
   await expect.poll(ids).toEqual(['a', 'b', 'start'])
+  await node(page, 'note').click()
+  await page.keyboard.press('Shift+ArrowRight')
+  await expect.poll(ids).toEqual(['note'])
   expect(await positions(page)).toEqual(original)
 })
 

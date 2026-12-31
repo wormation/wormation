@@ -85,7 +85,7 @@ import { editorTimezone, flowZone } from './timezone'
 import { type AssistantEntry, editorAssistant, expressionDraft } from './assistant'
 import { mappingContext, mappingNeighbors } from './fields/mapping'
 import { connectionAvailable, insertionPorts, sameConnection, splitEdge } from './connections'
-import { copyGraph, duplicateGraph, EditorHistory, type IdChange, layoutGraph, layouts, type LayoutAxis, preservesTrigger } from './editorCommands'
+import { connectedOnSide, copyGraph, duplicateGraph, EditorHistory, type IdChange, layoutGraph, layouts, type LayoutAxis, preservesTrigger } from './editorCommands'
 import { type Config, DRAG_TYPE, bypassPort, defaultConfig, hasRuntimePorts, inputPorts, isCallbackTrigger, isDatabaseNode, isPlugin, LINK_IN, LINK_OUT, outputPorts, parameterExpression, ROW_EXISTS_LOOP_HINT, rowExistsBranches, rowExistsFilterVersion, setParameterExpression, supportsRowExistsFilter } from './schema'
 import type { PortNeed } from './nodeSearch'
 import { flowPackage } from './packageContext'
@@ -1775,11 +1775,9 @@ function selectToSide(event: KeyboardEvent) {
   event.preventDefault()
   event.stopPropagation()
   if (event.repeat) return
-  const right = event.key === 'ArrowRight'
+  const ids = connectedOnSide(anchor, canvasNodes.value, edges.value, event.key === 'ArrowRight' ? 'right' : 'left')
   nodes.value = nodes.value.map(node => {
-    const select = node.id === anchor.id || (right
-      ? node.position.x > anchor.position.x
-      : node.position.x < anchor.position.x)
+    const select = ids.has(node.id)
     return !!node.selected === select ? node : { ...node, selected: select }
   })
 }

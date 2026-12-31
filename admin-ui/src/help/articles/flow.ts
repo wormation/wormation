@@ -245,7 +245,7 @@ export default {
         'Right-click empty canvas or anywhere inside a multi-selection to open Canvas actions. Choose Add sticky note to write a note there. With the canvas focused, Shift+F10 or the Context Menu key opens Canvas actions at the center of the view.',
         'Choose Align nodes in the footer, Canvas actions or Search canvas. Left to right arranges steps in columns; Top to bottom arranges them in rows. Both arrange the whole draft and leave notes in place. You need at least two nodes other than notes.',
         'Drag empty space to pan. Shift+drag selects only nodes fully inside the rectangle. Shift+click adds or removes a node. Click empty space to clear the selection.',
-        'Click a node and press Shift+Right Arrow or Shift+Left Arrow to select it and all nodes farther in that direction across every row. Press the opposite shortcut to switch sides from the same node.',
+        'Click a node and press Shift+Right Arrow to select it and all downstream nodes to its right. Shift+Left Arrow selects it and all upstream nodes to its left. Press the opposite shortcut to switch sides from the same node.',
         'Drag a selected node or the selection box to move the group. Hold it near an edge or corner to keep panning. Release to drop the group.',
         'With the canvas focused, press D to disable selected steps, or enable them if all are disabled. Triggers, notes and steps without a bypass stay unchanged. Delete or Backspace removes selected nodes and their connections unless that would remove every trigger.',
         'Use Undo and Redo in the flow toolbar to step through changes. A group edit counts as one step. With the canvas focused, press Ctrl+Z to undo or Ctrl+Shift+Z to redo (⌘+Z or ⌘+Shift+Z on macOS).',

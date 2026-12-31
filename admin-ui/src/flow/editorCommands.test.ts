@@ -5,9 +5,49 @@ import { FlowSchema } from '@/gen/wormation/v1/flow_pb'
 
 import { dataFields } from './dataMapping'
 import { fromGraph, toGraph } from './convert'
-import { copyGraph, duplicateGraph, EditorHistory, layoutGraph, preservesTrigger } from './editorCommands'
+import { connectedOnSide, copyGraph, duplicateGraph, EditorHistory, layoutGraph, preservesTrigger } from './editorCommands'
 
 describe('editor commands', () => {
+  it('selects upstream and downstream paths without crossing into parallel branches', () => {
+    const { nodes, edges } = toGraph(create(FlowSchema, {
+      nodes: [
+        { id: 'start', type: 'trigger.start' },
+        { id: 'before', type: 'core.noop', x: 100 },
+        { id: 'anchor', type: 'core.noop', x: 200 },
+        { id: 'after', type: 'core.noop', x: 300 },
+        { id: 'end', type: 'core.noop', x: 400 },
+        { id: 'otherLeft', type: 'core.noop', x: 100, y: 200 },
+        { id: 'otherRight', type: 'core.noop', x: 300, y: 200 },
+      ],
+      edges: [
+        { from: 'start', to: 'before' }, { from: 'before', to: 'anchor' },
+        { from: 'anchor', to: 'after' }, { from: 'after', to: 'end' },
+        { from: 'start', to: 'otherLeft' }, { from: 'otherLeft', to: 'otherRight' },
+        { from: 'otherRight', to: 'end' },
+      ],
+    }))
+    const byId = new Map(nodes.map(node => [node.id, node]))
+    const anchor = byId.get('anchor')
+    if (!anchor) throw new Error('Missing anchor')
+    expect(connectedOnSide(anchor, byId, edges, 'left')).toEqual(new Set(['anchor', 'before', 'start']))
+    expect(connectedOnSide(anchor, byId, edges, 'right')).toEqual(new Set(['anchor', 'after', 'end']))
+  })
+
+  it('checks canvas positions relative to the anchor even when a path doubles back', () => {
+    const { nodes, edges } = toGraph(create(FlowSchema, {
+      nodes: [
+        { id: 'anchor', type: 'trigger.start', x: 200 },
+        { id: 'bend', type: 'core.noop', x: 100 },
+        { id: 'end', type: 'core.noop', x: 400 },
+      ],
+      edges: [{ from: 'anchor', to: 'bend' }, { from: 'bend', to: 'end' }],
+    }))
+    const byId = new Map(nodes.map(node => [node.id, node]))
+    const anchor = byId.get('anchor')
+    if (!anchor) throw new Error('Missing anchor')
+    expect(connectedOnSide(anchor, byId, edges, 'right')).toEqual(new Set(['anchor', 'end']))
+  })
+
   it.each(['x', 'y'] as const)('lays out measured dependency levels along %s in draft order', (axis) => {
     const graph = create(FlowSchema, {
       nodes: [

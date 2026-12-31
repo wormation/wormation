@@ -431,6 +431,8 @@ Configure and test the new node before publishing.
 
 Drag empty space to pan. Shift+drag replaces the selection with the nodes fully inside
 the rectangle. Shift+click adds or removes a node; click empty space to clear the selection.
+Click a node and press Shift+Left Arrow to select it and the upstream nodes to its left.
+Shift+Right Arrow selects the same node and the downstream nodes to its right.
 Drag a selected node or the selection box to move the group. Hold it near an edge or
 corner to keep panning until you have room to drop it.
 
