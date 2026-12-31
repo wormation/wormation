@@ -1,4 +1,5 @@
 //! A projection of published definitions. The same projection drives search, gRPC and MCP.
+mod routes;
 mod systems;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -33,12 +34,16 @@ pub struct Query {
     pub limit: u32,
     /// Group by saved connection and include names. Requires credentials:read.
     pub include_connections: bool,
+    /// Connect adjacent system contacts through internal steps.
+    pub include_routes: bool,
 }
 
 #[derive(Serialize, Default)]
 pub struct Page {
     pub flows: Vec<Graph>,
     pub next_cursor: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub routes_included: bool,
 }
 
 #[derive(Serialize, Default)]
@@ -51,7 +56,18 @@ pub struct Graph {
     pub steps: Vec<Step>,
     pub contacts: Vec<Contact>,
     pub wires: Vec<Wire>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<Route>,
     pub warning: String,
+}
+
+#[derive(Serialize)]
+pub struct Route {
+    pub from_node_id: String,
+    pub from_role: &'static str,
+    pub to_node_id: String,
+    pub to_role: &'static str,
+    pub directed: bool,
 }
 
 // Engine snapshots omit default port names. Both transports expose them explicitly.
@@ -132,7 +148,10 @@ const REFRESH: &str = "Published flow changed. Refresh the map.";
 impl Graph {
     fn slice(&mut self, offset: usize) -> Result<bool> {
         let total = self.contacts.len() + self.steps.len() + self.wires.len();
-        if offset > 0 && (offset >= total || !offset.is_multiple_of(PAGE_SIZE)) {
+        // Route traversal already skipped route records before this page.
+        if offset > 0
+            && ((offset >= total && self.routes.is_empty()) || !offset.is_multiple_of(PAGE_SIZE))
+        {
             return Err(Error::Conflict(REFRESH));
         }
         let mut skip = offset;
@@ -147,7 +166,9 @@ impl Graph {
         take(&mut self.contacts, &mut skip, &mut left);
         take(&mut self.steps, &mut skip, &mut left);
         take(&mut self.wires, &mut skip, &mut left);
-        Ok(total > offset + PAGE_SIZE)
+        let more = total > offset + PAGE_SIZE || self.routes.len() > left;
+        self.routes.truncate(left);
+        Ok(more)
     }
 }
 
@@ -185,6 +206,11 @@ pub async fn get(pool: &PgPool, registry: &Registry, tenant: Uuid, query: Query)
         query.include_connections,
         limit,
     ));
+    let scope = if query.include_routes {
+        key((scope, "routes"))
+    } else {
+        scope
+    };
     let start = (!query.cursor.is_empty())
         .then(|| Position::parse(&query.cursor, &scope).ok_or_else(invalid))
         .transpose()?;
@@ -212,7 +238,10 @@ pub async fn get(pool: &PgPool, registry: &Registry, tenant: Uuid, query: Query)
     if flow.is_some() && rows.is_empty() {
         return Err(Error::NotFound("published flow"));
     }
-    let mut page = Page::default();
+    let mut page = Page {
+        routes_included: query.include_routes,
+        ..Default::default()
+    };
     let mut packages = BTreeMap::new();
     for (index, row) in rows.into_iter().enumerate() {
         let id = row.id;
@@ -240,7 +269,7 @@ pub async fn get(pool: &PgPool, registry: &Registry, tenant: Uuid, query: Query)
             let systems =
                 systems::Catalog::load(&mut tx, tenant, registry, &def, query.include_connections)
                     .await?;
-            graph.project(&def, &systems, flow.is_some());
+            graph.project(&def, &systems, flow.is_some() || query.include_routes);
             let links =
                 fleet::dependencies(&mut tx, tenant, &def, settings.error_flow_id, &mut packages)
                     .await?;
@@ -253,32 +282,19 @@ pub async fn get(pool: &PgPool, registry: &Registry, tenant: Uuid, query: Query)
             graph.warning = "Cannot read this published definition".into();
             false
         };
-        if !query.system_key.is_empty() {
-            graph.contacts.retain(|c| c.system_key == query.system_key);
-        }
-        if query.plugins_only {
-            graph.contacts.retain(|c| c.plugin.is_some());
-        }
-        let name_matches = graph.name.to_lowercase().contains(&search);
-        if !name_matches {
-            graph.contacts.retain(|c| {
-                c.system_name.to_lowercase().contains(&search)
-                    || c.plugin
-                        .as_ref()
-                        .is_some_and(|p| p.export_name.to_lowercase().contains(&search))
-            });
-        }
         let offset = start
             .as_ref()
             .filter(|p| p.id == id)
             .map_or(0, |p| p.offset);
-        let more = graph.slice(offset)?;
+        let name_matches = graph.name.to_lowercase().contains(&search);
+        graph.filter_and_route(&query, &search, name_matches, offset);
         if readable
             && graph.contacts.is_empty()
             && (query.plugins_only || !name_matches || !query.system_key.is_empty())
         {
             continue;
         }
+        let more = graph.slice(offset)?;
         page.flows.push(graph);
         if more {
             page.next_cursor = Position {

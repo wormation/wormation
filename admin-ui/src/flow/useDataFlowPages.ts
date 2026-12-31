@@ -10,10 +10,11 @@ export function useDataFlowPages(flowId: Ref<string>) {
   const auth = useAuthStore()
   const rows = shallowRef<DataFlowGraph[]>([])
   const loading = ref(false)
+  const routesAvailable = ref(true)
   const failure = ref('')
   const cursor = ref('')
   const revision = ref(0)
-  let overview: { rows: DataFlowGraph[], cursor: string, paused: boolean } | undefined
+  let overview: { rows: DataFlowGraph[], cursor: string, paused: boolean, routesAvailable: boolean } | undefined
   let pending: AbortController | undefined
 
   function pause() {
@@ -25,7 +26,7 @@ export function useDataFlowPages(flowId: Ref<string>) {
     if (loading.value) return
     const controller = new AbortController()
     pending = controller
-    const input = { flowId: flowId.value, includeConnections: auth.editor, limit: 12 }
+    const input = { flowId: flowId.value, includeConnections: auth.editor, includeRoutes: true, limit: 12 }
     loading.value = true
     failure.value = ''
     // Commit the first page immediately, then batch updates so fast responses
@@ -43,6 +44,7 @@ export function useDataFlowPages(flowId: Ref<string>) {
       do {
         const page = await flowClient.getDataFlowMap({ ...input, cursor: next }, { signal: controller.signal })
         if (controller.signal.aborted) return
+        if (!page.routesIncluded) routesAvailable.value = false
         if (next && next === page.nextCursor) throw new Error('Map loading stalled. Refresh the map.')
         next = page.nextCursor
         batch.push(...page.flows)
@@ -59,15 +61,16 @@ export function useDataFlowPages(flowId: Ref<string>) {
   watch([scope, flowId], ([current, id], [previous, oldId], onCleanup) => {
     if (current !== previous) overview = undefined
     else if (!oldId && !failure.value && (cursor.value || !loading.value)) {
-      overview = { rows: rows.value, cursor: cursor.value, paused: !loading.value && !!cursor.value }
+      overview = { rows: rows.value, cursor: cursor.value, paused: !loading.value && !!cursor.value, routesAvailable: routesAvailable.value }
     }
     const saved = id ? undefined : overview
     rows.value = saved?.rows ?? []
+    routesAvailable.value = saved?.routesAvailable ?? true
     cursor.value = saved?.cursor ?? ''
     failure.value = ''
     loading.value = false
     if (!saved || (saved.cursor && !saved.paused)) void load()
     onCleanup(() => pending?.abort())
   }, { immediate: true })
-  return { rows, cursor, loading, failure, pause, load, refresh: () => { revision.value++ } }
+  return { rows, cursor, routesAvailable, loading, failure, pause, load, refresh: () => { revision.value++ } }
 }

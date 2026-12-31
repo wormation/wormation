@@ -194,16 +194,29 @@ impl FlowService for FlowApi {
                 cursor: input.cursor,
                 limit: input.limit,
                 include_connections: input.include_connections,
+                include_routes: input.include_routes,
             },
         )
         .await
         .map_err(app_err)?;
         Ok(Response::new(pb::GetDataFlowMapResponse {
             next_cursor: page.next_cursor,
+            routes_included: page.routes_included,
             flows: page
                 .flows
                 .into_iter()
                 .map(|g| pb::DataFlowGraph {
+                    routes: g
+                        .routes
+                        .into_iter()
+                        .map(|r| pb::DataFlowRoute {
+                            from_node_id: r.from_node_id,
+                            from_role: r.from_role.into(),
+                            to_node_id: r.to_node_id,
+                            to_role: r.to_role.into(),
+                            directed: r.directed,
+                        })
+                        .collect(),
                     id: g.id,
                     name: g.name,
                     active: g.active,

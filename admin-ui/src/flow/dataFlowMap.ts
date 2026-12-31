@@ -1,5 +1,6 @@
 import { MarkerType, type Edge, type Node } from '@xyflow/vue'
 import type { DataFlowContact, DataFlowGraph, DataFlowPlugin, DataFlowStep, DataFlowWire } from '@/gen/wormation/v1/flow_pb'
+import { systemLayout } from './systemLayout'
 
 export function pluginLabel(plugin: DataFlowPlugin) {
   const version = plugin.source === 'development' ? 'Development link' : plugin.source === 'directory' ? 'Server directory' : plugin.version
@@ -30,6 +31,7 @@ export function mergeGraphs(previous: DataFlowGraph[], page: DataFlowGraph[]) {
     rows.set(flow.id, before ? {
       ...flow,
       contacts: [...before.contacts, ...flow.contacts],
+      routes: [...before.routes, ...flow.routes],
       steps: [...before.steps, ...flow.steps],
       wires: [...before.wires, ...flow.wires],
     } : flow)
@@ -37,8 +39,7 @@ export function mergeGraphs(previous: DataFlowGraph[], page: DataFlowGraph[]) {
   return [...rows.values()]
 }
 
-// Filter only the public fields in the current user's projection. Retain all
-// contacts of a matching flow so the search doesn't hide its other endpoints.
+// Filter existing pairs. Removing a system can never create a new pair.
 export function filterOverview(flows: DataFlowGraph[], filters: {
   search: string, activeOnly: boolean, pluginsOnly: boolean, systemKey: string
 }) {
@@ -47,11 +48,22 @@ export function filterOverview(flows: DataFlowGraph[], filters: {
     if (filters.activeOnly && !flow.active) return []
     const matches = flow.name.toLowerCase().includes(term)
     if (matches && !filters.systemKey && !filters.pluginsOnly) return [flow]
-    const contacts = flow.contacts.filter(c =>
-      (!filters.pluginsOnly || c.plugin) && (!filters.systemKey || c.systemKey === filters.systemKey)
+    let contacts = flow.contacts.filter(c =>
+      (!filters.pluginsOnly || c.plugin)
       && (matches || c.systemName.toLowerCase().includes(term) || c.plugin?.package.toLowerCase().includes(term)
         || c.plugin?.exportName.toLowerCase().includes(term)))
-    return contacts.length || flow.warning ? [{ ...flow, contacts }] : []
+    const keys = new Map(contacts.filter(c => c.role !== 'dependency').map(c => [c.nodeId, c.systemKey]))
+    const neighbors = new Set<string>()
+    const routes = flow.routes.filter(r => {
+      const a = keys.get(r.fromNodeId)
+      const b = keys.get(r.toNodeId)
+      if (!a || !b || (filters.systemKey && a !== filters.systemKey && b !== filters.systemKey)) return false
+      neighbors.add(r.fromNodeId)
+      neighbors.add(r.toNodeId)
+      return true
+    })
+    if (filters.systemKey) contacts = contacts.filter(c => c.systemKey === filters.systemKey || neighbors.has(c.nodeId))
+    return contacts.length || flow.warning ? [{ ...flow, contacts, routes }] : []
   })
 }
 
@@ -78,16 +90,48 @@ export function connections(flows: DataFlowGraph[]) {
   return [...groups.values()]
 }
 
+export type SystemRoute = {
+  id: string
+  from: DataFlowContact
+  to: DataFlowContact
+  directed: boolean
+  flows: Map<string, { flow: DataFlowGraph, pairs: { from: DataFlowContact, to: DataFlowContact }[] }>
+}
+
+export function systemRoutes(rows: DataFlowGraph[]) {
+  const result = new Map<string, SystemRoute>()
+  for (const flow of rows) {
+    const contacts = new Map(flow.contacts.map(c => [`${c.role}:${c.nodeId}`, c]))
+    for (const route of flow.routes) {
+      const from = contacts.get(`${route.fromRole}:${route.fromNodeId}`)
+      const to = contacts.get(`${route.toRole}:${route.toNodeId}`)
+      if (!from || !to || from.systemKey === to.systemKey) continue
+      const keys = [from.systemKey, to.systemKey]
+      if (!route.directed) keys.sort()
+      const id = `${route.directed ? 'route' : 'sequence'}:${keys.join(':')}`
+      const group: SystemRoute = result.get(id) ?? { id, from, to, directed: route.directed, flows: new Map() }
+      const use = group.flows.get(flow.id) ?? { flow, pairs: [] }
+      use.pairs.push({ from, to })
+      group.flows.set(flow.id, use)
+      result.set(id, group)
+    }
+  }
+  return [...result.values()]
+}
+
+export type SystemKind = 'system' | 'step' | 'plugin' | 'database' | 'mail' | 'api' | 'files' | 'broker'
 type Card = {
   title: string
   subtitle: string
-  kind: 'flow' | 'system' | 'step' | 'group' | 'dependency' | 'plugin'
+  kind: SystemKind
+  service?: string
+  focused?: boolean
   muted?: boolean
 }
 type Column = { id: string, data: Card }[]
-type Link = { id: string, source: string, target: string, text: string, role: string, reverse?: boolean }
+type Link = { id: string, source: string, target: string, text: string, role: string, reverse?: boolean, description?: string, via?: number }
 
-// Only bend parallel edges. A request/response pair must keep two separate arrowheads.
+// Opposite directions share a lane but keep separate arrowheads.
 function canvas(columns: Column[], links: Link[]) {
   const nodes: Node<Card>[] = []
   for (const [x, column] of columns.entries()) {
@@ -103,142 +147,116 @@ function canvas(columns: Column[], links: Link[]) {
     pair.push(link)
     pairs.set(key, pair)
   }
-  const edges: Edge<{ bend: number }>[] = []
+  return { nodes, edges: drawLinks(pairs) }
+}
+
+function drawLinks(pairs: Map<string, Link[]>) {
+  const edges: Edge<{ bend: number, via?: number }>[] = []
   for (const pair of pairs.values()) {
-    pair.forEach(({ source, target, text, id, role, reverse }, i) => {
+    pair.forEach(({ source, target, text, id, role, reverse, description, via }, i) => {
       const color = role === 'wire' || role === 'unknown' ? 'var(--map-secondary)' : 'var(--map-accent)'
       const marker = role === 'unknown' ? undefined : { type: MarkerType.ArrowClosed, color, width: 18, height: 18 }
       const label = text.length > 25 ? `${text.slice(0, 24)}…` : text
       edges.push({
-        id, type: 'map', source, target, label, ariaLabel: text,
+        id, type: 'map', source, target, label: label || undefined, ariaLabel: description ?? text,
         markerEnd: reverse ? undefined : marker, markerStart: reverse ? marker : undefined,
-        data: { bend: (i - (pair.length - 1) / 2) * 44 },
-        style: { stroke: color, strokeWidth: 1.8, strokeDasharray: role === 'dependency' ? '6 4' : undefined },
+        data: { bend: (i - (pair.length - 1) / 2) * 44, via },
+        style: { stroke: color, strokeWidth: 2, strokeDasharray: role === 'unknown' ? '6 4' : undefined },
       })
     })
   }
-  return { nodes, edges }
+  return edges
 }
 
-export function overview(flows: DataFlowGraph[], groups: Connection[]) {
-  // Lay out connected components independently. A tenant with many small
-  // flows otherwise becomes one very tall, mostly empty strip.
-  const uses = new Map<string, Connection[]>()
-  for (const group of groups) {
-    for (const id of [group.flow.id, group.system.systemKey]) {
-      const entries = uses.get(id) ?? []
-      entries.push(group)
-      uses.set(id, entries)
-    }
-  }
-  const seen = new Set<string>()
-  const parts: ReturnType<typeof component>[] = []
-  for (const flow of flows) {
-    if (!uses.has(flow.id) || seen.has(flow.id)) continue
-    const ids = new Set([flow.id])
-    const members = new Set<Connection>()
-    for (const id of ids) {
-      seen.add(id)
-      for (const group of uses.get(id) ?? []) {
-        members.add(group)
-        ids.add(group.flow.id)
-        ids.add(group.system.systemKey)
-      }
-    }
-    parts.push(component([...members]))
-  }
-  const result: ReturnType<typeof canvas> = { nodes: [], edges: [] }
-  let laneWidth = 0
-  const heights = parts.map(part => {
-    let height = 0
-    let left = Infinity
-    let right = 0
-    for (const node of part.nodes) {
-      height = Math.max(height, Math.abs(node.position.y))
-      left = Math.min(left, node.position.x)
-      right = Math.max(right, node.position.x)
-    }
-    for (const node of part.nodes) node.position.x -= left
-    laneWidth = Math.max(laneWidth, right - left + 384)
-    return height * 2 + 136
-  })
-  const total = heights.reduce((sum, h) => sum + h, 0)
-  const columns = Math.max(1, Math.round(Math.sqrt(total / 660)))
-  const bottom = Array<number>(columns).fill(0)
-  parts.forEach((part, i) => {
-    const col = bottom.indexOf(Math.min(...bottom))
-    const offset = bottom[col] + heights[i] / 2
-    for (const node of part.nodes) {
-      node.position.x += col * laneWidth
-      node.position.y += offset
-      result.nodes.push(node)
-    }
-    for (const edge of part.edges) result.edges.push(edge)
-    bottom[col] += heights[i]
-  })
-  return result
+export function systemKind(c: DataFlowContact): SystemKind {
+  if (c.plugin) return 'plugin'
+  if (/^(PostgreSQL|MySQL|MariaDB|SQL Server|Oracle|Redis)\b/.test(c.systemName)) return 'database'
+  if (/^(SMTP|IMAP)\b/.test(c.systemName)) return 'mail'
+  if (/^(SFTP|FTP|S3)\b/.test(c.systemName)) return 'files'
+  if (/^(MQTT|Kafka|RabbitMQ)\b/.test(c.systemName)) return 'broker'
+  if (/^(https?:|HTTP|Webhook)/.test(c.systemName)) return 'api'
+  return 'system'
 }
 
-function component(groups: Connection[]) {
-  const left: Column = []
-  const right: Column = []
-  const middle: Column = []
-  const systems = new Map<string, boolean>()
-  // A shared connection can serve several exports and installed versions.
-  const plugins = new Map<string, Set<string>>()
-  const contributors = new Map<string, Set<string>>()
-  for (const g of groups) {
-    const ids = contributors.get(g.system.systemKey) ?? new Set<string>()
-    ids.add(g.flow.id)
-    contributors.set(g.system.systemKey, ids)
-    if (!g.pluginLabels.length) continue
-    const labels = plugins.get(g.system.systemKey) ?? new Set<string>()
-    for (const label of g.pluginLabels) labels.add(label)
-    plugins.set(g.system.systemKey, labels)
+function systemLabel(c: DataFlowContact) {
+  const suffix = ` · ${c.systemKey.slice(0, 6)}`
+  return c.systemName.endsWith(suffix) ? c.systemName.slice(0, -suffix.length) : c.systemName
+}
+
+export function serviceName(contact: DataFlowContact) {
+  return contact.plugin?.package || contact.systemName.split(' · ')[0]
+}
+
+export function systemLabels(groups: Connection[]) {
+  const first = new Map<string, string>()
+  const shared = new Set<string>()
+  for (const { system } of groups) {
+    const name = systemLabel(system)
+    if (first.has(name) && first.get(name) !== system.systemKey) shared.add(name)
+    first.set(name, system.systemKey)
   }
-  const links: Link[] = []
-  const connected = new Map(groups.map(g => [g.flow.id, g.flow]))
-  for (const flow of connected.values()) {
-    middle.push({
-      id: flow.id, data: {
-        kind: 'flow', title: flow.name, muted: !flow.active,
-        subtitle: `Flow v${flow.version}${flow.active ? '' : ' · Inactive'}`,
-      },
+  return (c: DataFlowContact) => {
+    const name = systemLabel(c)
+    return shared.has(name) ? `${name} · ${c.systemKey.slice(0, 6)}` : name
+  }
+}
+
+export function overview(groups: Connection[], routes: SystemRoute[], focus = '', label = systemLabels(groups)) {
+  const systems = new Map<string, { contact: DataFlowContact, flows: Set<string>, active: boolean }>()
+  for (const { system, flow } of groups) {
+    if (system.role === 'dependency') continue
+    const current = systems.get(system.systemKey)
+    const entry = current ?? { contact: system, flows: new Set<string>(), active: false }
+    entry.flows.add(flow.id)
+    entry.active ||= flow.active
+    systems.set(system.systemKey, entry)
+  }
+  const positions = systemLayout([...systems.keys()], routes)
+  const nodes: Node<Card>[] = []
+  for (const [id, { x, y }] of positions) {
+    const item = systems.get(id)
+    if (!item) continue
+    const { contact, flows, active } = item
+    const name = systemLabel(contact)
+    const parts = name.split(' · ')
+    const protocol = name.match(/^https?:\/\//)?.[0]
+    const title = parts.length > 1 ? parts.slice(1).join(' · ') : name.slice(protocol?.length ?? 0)
+    const subtitle = [
+      protocol?.slice(0, -3).toUpperCase() || (parts.length > 1 ? parts[0] : ''),
+      label(contact) !== name ? id.slice(0, 6) : '',
+      contact.status || `${flows.size} ${flows.size === 1 ? 'flow' : 'flows'}`,
+    ].filter(Boolean).join(' · ')
+    nodes.push({
+      id, type: 'map', position: { x, y }, ariaLabel: `${title}, ${subtitle}${active ? '' : ', Inactive'}`,
+      data: { title, subtitle, kind: systemKind(contact), service: serviceName(contact), muted: !active, focused: id === focus },
     })
   }
-  for (const g of groups) {
-    const { systemKey, systemName, role } = g.system
-    const onLeft = systems.get(systemKey) ?? g.incoming
-    if (!systems.has(systemKey)) {
-      const dependency = role === 'dependency'
-      const column = onLeft ? left : right
-      const count = contributors.get(systemKey)?.size ?? 0
-      const suffix = ` · ${systemKey.slice(0, 6)}`
-      const connection = systemName.endsWith(suffix)
-      const context = [...(plugins.get(systemKey) ?? [])].join(', ') || g.system.status
-        || (dependency ? 'Dependency' : count > 1 ? `Shared by ${count} flows` : 'System')
-      column.push({ id: systemKey, data: {
-        kind: dependency ? 'dependency' : g.system.plugin ? 'plugin' : 'system',
-        title: connection ? systemName.slice(0, -suffix.length) : systemName,
-        subtitle: connection ? `${context}${suffix}` : context,
-      } })
-      systems.set(systemKey, onLeft)
-    }
-    links.push({
-      id: g.id, role, source: onLeft ? systemKey : g.flow.id, target: onLeft ? g.flow.id : systemKey,
-      reverse: onLeft !== g.incoming, text: g.count > 1 ? `${g.operation} × ${g.count}` : g.operation,
+  const pairs = new Map<string, Link[]>()
+  for (const r of routes) {
+    const a = positions.get(r.from.systemKey)
+    const b = positions.get(r.to.systemKey)
+    if (!a || !b) continue
+    const reverse = a.x > b.x
+    const source = reverse ? r.to.systemKey : r.from.systemKey
+    const target = reverse ? r.from.systemKey : r.to.systemKey
+    const key = `${source}:${target}`
+    const pair = pairs.get(key) ?? []
+    pair.push({
+      source, target, reverse, id: r.id, role: r.directed ? 'route' : 'unknown', text: '',
+      description: `${r.from.systemName} ${r.directed ? 'to' : 'and'} ${r.to.systemName}`,
+      via: Math.abs(a.x - b.x) > 400 ? a.top - 20 : undefined,
     })
+    pairs.set(key, pair)
   }
-  return canvas([left, middle, right], links)
+  return { nodes, edges: drawLinks(pairs) }
 }
 
 export function ports(wire: DataFlowWire) {
   return `${wire.fromPort} → ${wire.toPort}`
 }
 
-// Layer the actual DAG. Only coalesce adjacent, internal, one-in/one-out
-// steps. Neither trigger paths nor loop bodies gain synthetic edges.
-export function detail(flow: DataFlowGraph, expanded: boolean) {
+// Show steps is the full published DAG, including disconnected steps.
+export function detail(flow: DataFlowGraph) {
   const byId = new Map(flow.steps.map(s => [s.id, s]))
   const incoming = new Map<string, number>()
   const outgoing = new Map<string, DataFlowWire[]>()
@@ -254,47 +272,32 @@ export function detail(flow: DataFlowGraph, expanded: boolean) {
   const remaining = new Map(incoming)
   const queue = flow.steps.filter(step => !incoming.has(step.id))
   const depth = new Map<string, number>()
-  const group = new Map<string, string>()
-  const members = new Map<string, DataFlowStep[]>()
-  function internal(step: DataFlowStep) {
-    return !expanded && !step.plugin && !step.trigger && !step.disabled && !step.warning && step.kind !== 'core.loop'
-      && !external.has(step.id) && incoming.get(step.id) === 1 && outgoing.get(step.id)?.length === 1
-  }
   for (const step of queue) {
-    const id = group.get(step.id) ?? step.id
-    const chain = members.get(id) ?? []
-    chain.push(step)
-    members.set(id, chain)
     for (const wire of outgoing.get(step.id) ?? []) {
       const next = byId.get(wire.to)
       if (!next) continue
-      if (internal(step) && internal(next) && wire.fromPort === 'main' && wire.toPort === 'main') {
-        group.set(next.id, id)
-      } else {
-        depth.set(next.id, Math.max(depth.get(next.id) ?? 0, (depth.get(id) ?? 0) + 1))
-      }
+      depth.set(next.id, Math.max(depth.get(next.id) ?? 0, (depth.get(step.id) ?? 0) + 1))
       const count = (remaining.get(next.id) ?? 1) - 1
       remaining.set(next.id, count)
       if (count === 0) queue.push(next)
     }
   }
   const columns: Column[] = []
-  for (const [id, chain] of members) {
-    const step = chain[0]
+  for (const step of flow.steps) {
+    const id = step.id
     const system = external.get(id)
-    const collapsed = chain.length > 1
     const column = columns[depth.get(id) ?? 0] ??= []
     column.push({ id, data: {
-      title: collapsed ? `${chain.length} steps` : step.name,
-      subtitle: collapsed ? 'Expand steps' : step.plugin ? stepLabel(step) : step.warning || (!step.reachable ? 'Unreachable' : step.disabled ? 'Bypassed' : system?.systemName || step.kind),
-      kind: collapsed ? 'group' : step.plugin ? 'plugin' : system ? 'system' : 'step',
+      title: step.name,
+      subtitle: step.plugin ? stepLabel(step) : step.warning || (!step.reachable ? 'Unreachable' : step.disabled ? 'Bypassed' : system?.systemName || step.kind),
+      kind: step.plugin ? 'plugin' : system ? systemKind(system) : 'step',
       muted: !step.reachable || step.disabled,
     } })
   }
   const links: Link[] = []
   for (const { wire, index } of wires) {
-    const source = group.get(wire.from) ?? wire.from
-    const target = group.get(wire.to) ?? wire.to
+    const source = wire.from
+    const target = wire.to
     if (source !== target) links.push({ id: `wire:${index}`, source, target, role: 'wire', text: ports(wire) })
   }
   return canvas(columns, links)

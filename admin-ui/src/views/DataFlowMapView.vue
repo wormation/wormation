@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, ArrowRight, ListTree, LoaderCircle, Maximize, Minimize, Pause, Play, RefreshCw, Search, Server, Workflow, X } from '@lucide/vue'
+import { ArrowLeft, ArrowRight, ListTree, LoaderCircle, Maximize, Minimize, Pause, Play, RefreshCw, Route, Search, Server, Workflow, X } from '@lucide/vue'
 import { refDebounced, useEventListener, useFullscreen } from '@vueuse/core'
 import { FocusScope } from 'reka-ui'
 import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
@@ -8,8 +8,9 @@ import { flowClient } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import DataFlowCanvas from '@/flow/DataFlowCanvas.vue'
+import DataFlowIcon from '@/flow/DataFlowIcon.vue'
 import FlowOverview from '@/flow/FlowOverview.vue'
-import { connections, detail, filterOverview, overview, pluginLabel, ports, stepLabel, type Connection } from '@/flow/dataFlowMap'
+import { connections, detail, filterOverview, overview, pluginLabel, ports, serviceName, stepLabel, systemKind, systemLabels, systemRoutes, type Connection } from '@/flow/dataFlowMap'
 import { useDataFlowPages } from '@/flow/useDataFlowPages'
 import type { DataFlowContact, DataFlowGraph, DataFlowWire } from '@/gen/wormation/v1/flow_pb'
 import { useAuthStore } from '@/stores/auth'
@@ -19,7 +20,6 @@ const route = useRoute()
 const router = useRouter()
 const panel = useTemplateRef('panel')
 const mapContent = useTemplateRef('mapContent')
-const connectionList = useTemplateRef('connectionList')
 const sidebar = useTemplateRef('sidebar')
 const jump = useTemplateRef('jump')
 const showList = ref(true)
@@ -46,12 +46,14 @@ async function toggleFullscreen() {
 useEventListener('keydown', event => {
   if (event.key === 'Escape' && fullscreen.value && !event.repeat) void toggleFullscreen()
 })
-const expanded = ref(false)
+const showUses = ref(false)
 const selected = ref('')
+const preview = ref('')
 const stepId = ref('')
 const wire = shallowRef<DataFlowWire>()
 const query = (key: string) => typeof route.query[key] === 'string' ? route.query[key] : ''
 const flowId = computed(() => query('flow'))
+const expanded = computed(() => Boolean(flowId.value && (query('steps') === '1' || query('step'))))
 const system = computed(() => query('system'))
 const activeOnly = computed(() => query('active') === '1')
 const pluginsOnly = computed(() => query('plugins') === '1')
@@ -64,37 +66,46 @@ watch(term, value => {
   }
 })
 
-const { rows: loaded, cursor, loading, failure, pause, load, refresh } = useDataFlowPages(flowId)
+const { rows: loaded, routesAvailable, cursor, loading, failure, pause, load, refresh } = useDataFlowPages(flowId)
 const filters = computed(() => ({
   systemKey: system.value, activeOnly: activeOnly.value, pluginsOnly: pluginsOnly.value, search: query('q'),
 }))
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 const rows = computed(() => flowId.value ? loaded.value : filterOverview(loaded.value, filters.value)
   .sort((a, b) => byName.compare(a.name, b.name)))
+const systems = computed(() => connections(rows.value).filter(g => expanded.value || g.system.role !== 'dependency'))
+const labels = computed(() => systemLabels(systems.value))
 const systemName = computed(() => {
   if (!system.value) return ''
   for (const row of loaded.value) {
     const contact = row.contacts.find(c => c.systemKey === system.value)
-    if (contact) return contact.systemName
+    if (contact) return labels.value(contact)
   }
   return 'System focus'
 })
-watch([filters, flowId, () => auth.user, () => loaded.value.length === 0], () => {
+watch([() => route.fullPath, () => auth.user, () => loaded.value.length === 0], () => {
   if (mapContent.value) mapContent.value.scrollTop = 0
-  if (connectionList.value) connectionList.value.scrollTop = 0
   select('')
-  expanded.value = false
+  showUses.value = !!system.value
+  stepId.value = query('step')
 })
 watch([system, flowId], () => {
   if (!fullscreen.value) panel.value?.scrollIntoView?.({ block: 'start' })
 }, { flush: 'post' })
 
-const groups = computed(() => connections(rows.value))
-const systemCount = computed(() => new Set(groups.value.filter(g => g.system.role !== 'dependency').map(g => g.system.systemKey)).size)
-const unconnected = computed(() => rows.value.filter(row => !row.contacts.length))
+const groups = computed(() => system.value ? systems.value.filter(g => g.system.systemKey === system.value) : systems.value)
+const routes = computed(() => expanded.value || !routesAvailable.value ? [] : systemRoutes(rows.value))
+const listRoutes = computed(() => routes.value.length > 0 && !showUses.value)
+const systemCount = computed(() => new Set(systems.value.filter(g => g.system.role !== 'dependency').map(g => g.system.systemKey)).size)
+const unconnected = computed(() => rows.value.filter(row => !row.contacts.some(c => c.role !== 'dependency')))
 const flow = computed(() => flowId.value ? rows.value[0] : undefined)
-const graph = computed(() => flow.value ? detail(flow.value, expanded.value) : overview(rows.value, groups.value))
+const graph = computed(() => flow.value && expanded.value ? detail(flow.value) : overview(systems.value, routes.value, system.value, labels.value))
 const chosen = computed(() => groups.value.find(group => group.id === selected.value))
+const chosenRoute = computed(() => routes.value.find(r => r.id === selected.value))
+const highlight = computed(() => {
+  if (expanded.value) return wire.value ? selected.value : stepId.value || chosen.value?.system.nodeId || ''
+  return chosenRoute.value?.id ?? chosen.value?.system.systemKey ?? ''
+})
 const selectedGraph = shallowRef<DataFlowGraph>()
 const portMessage = ref('')
 watch(selected, async (_, __, onCleanup) => {
@@ -141,7 +152,7 @@ function reset() {
   void router.push({ name: 'data-flow-map' })
 }
 const empty = computed(() => {
-  if (rows.value.length) return 'No connections in these published flows.'
+  if (rows.value.length) return 'No connected systems.'
   if (query('q') || activeOnly.value || pluginsOnly.value || focused.value) return 'No matches. Clear the filters or focus to see more flows.'
   return 'No published flows. Publish a flow to see its connections here.'
 })
@@ -149,6 +160,9 @@ const empty = computed(() => {
 function focus(id: string, via?: Connection) {
   const entry = via?.system.operation === 'On error' ? 'trigger.error' : 'trigger.subflow'
   void router.push({ query: { flow: id, caller: via?.flow.id, via: via?.system.operation, entry: via && entry } })
+}
+function toggleSteps() {
+  void router.push({ query: { ...route.query, steps: expanded.value ? undefined : '1', step: undefined } })
 }
 const entries = computed(() => flow.value?.steps.filter(n => n.trigger && n.kind === query('entry')) ?? [])
 function direction(g: Connection) {
@@ -162,36 +176,37 @@ function target(group: Connection) {
   else void router.push({ query: { system: group.system.systemKey, active: route.query.active, plugins: route.query.plugins } })
 }
 function select(id: string) {
+  preview.value = ''
   stepId.value = ''
   wire.value = undefined
   selected.value = id
 }
 function pickNode(id: string) {
-  if (flow.value) {
-    if (graph.value.nodes.find(n => n.id === id)?.data.kind === 'group') expanded.value = true
+  if (expanded.value) {
     select('')
     stepId.value = id
+  } else if (flow.value) {
+    showUses.value = true
+    showList.value = true
+    select(groups.value.find(g => g.system.systemKey === id)?.id ?? '')
   } else {
-    const group = groups.value.find(g => g.system.systemKey === id)
+    const group = systems.value.find(g => g.system.systemKey === id)
     if (group) target(group)
-    else focus(id)
   }
 }
 function pickEdge(id: string) {
   select(id)
-  if (flow.value) wire.value = flow.value.wires[Number(id.slice(5))]
+  if (expanded.value && flow.value) wire.value = flow.value.wires[Number(id.slice(5))]
+  else showUses.value = false
 }
 function nodeLink(row: DataFlowGraph, id: string) {
   return { name: 'flow', params: { id: row.id }, query: id ? { focusNode: id } : {} }
 }
 function inspect(row: DataFlowGraph, contact: DataFlowContact) {
-  if (!flow.value) {
+  if (!expanded.value) {
     void router.push({ query: { flow: row.id, step: contact.nodeId } })
   } else pickNode(contact.nodeId)
 }
-watch(flow, current => {
-  if (current && query('step') && !stepId.value && !selected.value) stepId.value = query('step')
-})
 const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.value || w.to === stepId.value) ?? [])
 </script>
 
@@ -279,9 +294,9 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
             <Button
               variant="outline"
               :aria-pressed="expanded"
-              @click="expanded = !expanded"
+              @click="toggleSteps"
             >
-              {{ expanded ? 'Collapse steps' : 'Expand steps' }}
+              {{ expanded ? 'Systems only' : 'Show steps' }}
             </Button>
             <Button
               v-if="query('caller')"
@@ -329,16 +344,29 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
           <div class="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
             <span
               role="status"
-              class="font-medium tabular-nums"
+              class="flex flex-wrap items-center gap-x-3 gap-y-1 font-medium tabular-nums"
             >
-              {{ rows.length }} {{ rows.length === 1 ? 'flow' : 'flows' }} ·
-              {{ systemCount }} {{ systemCount === 1 ? 'system' : 'systems' }}
+              <span class="inline-flex items-center gap-1.5">
+                <Workflow class="size-4 text-[var(--primary-text)]" />
+                {{ rows.length }} {{ rows.length === 1 ? 'flow' : 'flows' }}
+              </span>
+              <span class="inline-flex items-center gap-1.5">
+                <Server class="size-4 text-[var(--primary-text)]" />
+                {{ systemCount }} {{ systemCount === 1 ? 'system' : 'systems' }}
+              </span>
+              <span
+                v-if="routes.length"
+                class="inline-flex items-center gap-1.5"
+              >
+                <Route class="size-4 text-[var(--primary-text)]" />
+                {{ routes.length }} {{ routes.length === 1 ? 'route' : 'routes' }}
+              </span>
               <span
                 v-if="loading"
                 class="ml-1 inline-flex items-center gap-1 text-muted-foreground"
               >
                 <LoaderCircle class="size-3 motion-safe:animate-spin" />
-                {{ flowId ? 'Loading steps…' : `Loading… ${loaded.length} flows scanned` }}
+                {{ expanded ? 'Loading steps…' : `Loading… ${loaded.length} flows scanned` }}
               </span>
               <span v-else-if="cursor"> · Partial map{{ failure ? '' : ' · Paused' }}</span>
             </span>
@@ -370,7 +398,7 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
                 class="list-jump inline-flex items-center gap-1 font-medium underline underline-offset-4"
                 @click="goTo(sidebar)"
               >
-                <ListTree class="size-4" /> Connections ({{ groups.length }})
+                <ListTree class="size-4" /> Connections ({{ listRoutes ? routes.length : groups.length }})
               </button>
               <Button
                 v-else
@@ -397,6 +425,12 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
               Retry
             </Button>
           </div>
+          <p
+            v-if="!routesAvailable && !expanded && rows.length"
+            class="text-sm text-muted-foreground"
+          >
+            System routes are unavailable on this server. Select a flow to inspect its steps.
+          </p>
           <template
             v-for="row in rows"
             :key="row.id"
@@ -417,7 +451,10 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
                 v-if="graph.nodes.length"
                 :graph="graph"
                 :fullscreen="fullscreen"
-                :selection="chosen && !flow ? chosen.id : wire ? selected : ''"
+                :selection="highlight"
+                :preview="preview"
+                :steps="expanded"
+                @preview="preview = $event"
                 @node="pickNode"
                 @edge="pickEdge"
                 @clear="select('')"
@@ -439,13 +476,17 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
                 class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground"
               >
                 <strong class="font-medium text-foreground">Configured data flow</strong>
-                <span>→ Data direction</span>
-                <span>⇢ Dependency</span>
-                <span>— Uses · direction unknown</span>
+                <span v-if="expanded">→ Step connection · Output → Input</span>
+                <template v-else-if="routes.length">
+                  <span>→ Data direction</span>
+                  <span v-if="routes.some(r => !r.directed)">┄ Direction unknown</span>
+                  <span>Select a line to see contributing flows.</span>
+                </template>
+                <span v-else-if="routesAvailable && !loading">No routes between distinct systems in this view.</span>
               </div>
             </div>
             <div
-              v-if="chosen || step || wire || (groups.length && showList)"
+              v-if="chosenRoute || chosen || step || wire || (groups.length && showList)"
               ref="sidebar"
               tabindex="-1"
               class="map-sidebar flex min-w-0 flex-col gap-2"
@@ -457,10 +498,11 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
                 <ArrowLeft class="size-4 rotate-90" /> Back to map
               </button>
               <section
-                v-if="chosen || step || wire"
+                v-if="chosenRoute || chosen || step || wire"
+                :key="selected || stepId"
                 aria-label="Selection"
                 aria-live="polite"
-                class="max-h-64 shrink-0 space-y-2 overflow-auto rounded-lg border border-primary/50 bg-primary/5 p-3 text-sm wrap-anywhere"
+                class="max-h-64 shrink-0 space-y-2 overflow-auto rounded-xl border border-primary/50 bg-primary/5 p-3 text-sm wrap-anywhere"
               >
                 <button
                   aria-label="Close selection"
@@ -469,6 +511,58 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
                 >
                   <X class="size-4" />
                 </button>
+                <template v-if="chosenRoute">
+                  <h3 class="flex flex-wrap items-center gap-x-1.5 gap-y-1 font-semibold">
+                    <span>{{ labels(chosenRoute.from) }}</span>
+                    <ArrowRight
+                      v-if="chosenRoute.directed"
+                      class="size-4 text-[var(--primary-text)]"
+                      aria-label="to"
+                    />
+                    <span v-else>—</span>
+                    <span>{{ labels(chosenRoute.to) }}</span>
+                  </h3>
+                  <p v-if="!chosenRoute.directed">
+                    Configured sequence · Data direction unknown
+                  </p>
+                  <div
+                    v-for="use in chosenRoute.flows.values()"
+                    :key="use.flow.id"
+                    class="space-y-1 border-t pt-2"
+                  >
+                    <button
+                      class="flex w-full items-center gap-2 text-left font-semibold hover:underline"
+                      @click="focus(use.flow.id)"
+                    >
+                      <Workflow class="size-4 shrink-0 text-[var(--primary-text)]" />
+                      <span>{{ use.flow.name }} · v{{ use.flow.version }}</span>
+                      <span
+                        v-if="!use.flow.active"
+                        class="rounded border bg-card px-1.5 py-0.5 text-xs font-medium"
+                      >Inactive</span>
+                      <ArrowRight class="ml-auto size-4 shrink-0" />
+                    </button>
+                    <div
+                      v-for="(pair, index) in use.pairs"
+                      :key="index"
+                      class="pl-6 text-xs leading-5"
+                    >
+                      <button
+                        class="text-left hover:underline"
+                        @click="inspect(use.flow, pair.from)"
+                      >
+                        {{ pair.from.nodeName }} ({{ pair.from.operation }})
+                      </button>
+                      {{ chosenRoute.directed ? '→' : '—' }}
+                      <button
+                        class="text-left hover:underline"
+                        @click="inspect(use.flow, pair.to)"
+                      >
+                        {{ pair.to.nodeName }} ({{ pair.to.operation }})
+                      </button>
+                    </div>
+                  </div>
+                </template>
                 <template v-if="chosen">
                   <h3 class="font-semibold">
                     {{ chosen.flow.name }} v{{ chosen.flow.version }} · {{ chosen.system.systemName }}
@@ -545,13 +639,81 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
               <section
                 v-if="groups.length && showList"
                 aria-label="Connections"
-                class="flex min-h-32 flex-1 flex-col overflow-hidden rounded-lg border bg-card text-card-foreground"
+                class="flex min-h-32 flex-1 flex-col overflow-hidden rounded-xl border bg-card text-card-foreground"
               >
-                <h2 class="border-b bg-muted/50 px-3 py-2 text-sm font-semibold">
+                <div
+                  v-if="routes.length"
+                  class="flex gap-1 border-b bg-muted/50 p-1 text-sm font-medium"
+                >
+                  <button
+                    class="flex-1 rounded-md py-1.5 aria-pressed:bg-card aria-pressed:shadow-sm"
+                    :aria-pressed="listRoutes"
+                    @click="showUses = false; select('')"
+                  >
+                    Routes ({{ routes.length }})
+                  </button>
+                  <button
+                    class="flex-1 rounded-md py-1.5 aria-pressed:bg-card aria-pressed:shadow-sm"
+                    :aria-pressed="!listRoutes"
+                    @click="showUses = true; select('')"
+                  >
+                    System uses ({{ groups.length }})
+                  </button>
+                </div>
+                <h2
+                  v-else
+                  class="border-b bg-muted/50 px-3 py-2 text-sm font-semibold"
+                >
                   Connections ({{ groups.length }})
                 </h2>
                 <ul
-                  ref="connectionList"
+                  v-if="listRoutes"
+                  :key="route.fullPath"
+                  class="divide-y overflow-y-auto text-sm"
+                >
+                  <li
+                    v-for="r in routes"
+                    :key="r.id"
+                  >
+                    <button
+                      :aria-pressed="selected === r.id"
+                      :class="{ 'bg-primary/10': !selected && preview === r.id }"
+                      class="grid w-full grid-cols-[auto_1fr] items-center gap-x-2.5 gap-y-1 p-3 text-left wrap-anywhere hover:bg-muted/40 aria-pressed:bg-primary/10"
+                      @mouseenter="preview = r.id"
+                      @mouseleave="preview = ''"
+                      @focus="preview = r.id"
+                      @blur="preview = ''"
+                      @click="pickEdge(r.id)"
+                    >
+                      <DataFlowIcon
+                        :kind="systemKind(r.from)"
+                        :service="serviceName(r.from)"
+                        class="size-6"
+                      />
+                      <span>{{ labels(r.from) }}</span>
+                      <ArrowRight
+                        v-if="r.directed"
+                        class="size-3.5 rotate-90 justify-self-center text-[var(--primary-text)]"
+                      />
+                      <span
+                        v-else
+                        class="h-3.5 justify-self-center border-l border-dashed border-muted-foreground"
+                      />
+                      <span class="text-xs text-muted-foreground">
+                        {{ r.flows.size }} {{ r.flows.size === 1 ? 'flow' : 'flows' }}{{ r.directed ? '' : ' · Direction unknown' }}
+                      </span>
+                      <DataFlowIcon
+                        :kind="systemKind(r.to)"
+                        :service="serviceName(r.to)"
+                        class="size-6"
+                      />
+                      <span class="font-medium">{{ labels(r.to) }}</span>
+                    </button>
+                  </li>
+                </ul>
+                <ul
+                  v-else
+                  :key="`uses:${route.fullPath}`"
                   class="divide-y overflow-y-auto text-sm"
                 >
                   <li
@@ -564,9 +726,13 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
                       class="flex items-start gap-2 text-left font-medium wrap-anywhere hover:underline"
                       @click="target(g)"
                     >
-                      <Server class="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                      <DataFlowIcon
+                        :kind="systemKind(g.system)"
+                        :service="serviceName(g.system)"
+                        class="size-6"
+                      />
                       <span>
-                        {{ g.system.systemName }}
+                        {{ labels(g.system) }}
                         <span
                           v-for="label in g.pluginLabels"
                           :key="label"
@@ -627,7 +793,7 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
               </li>
             </ul>
           </details>
-          <details v-if="flow">
+          <details v-if="flow && expanded">
             <summary class="cursor-pointer">
               Steps and ports ({{ flow.steps.length }})
             </summary>
@@ -672,6 +838,6 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
   .map-sidebar { width: clamp(20rem, 25cqw, 26rem); max-height: none; contain: size; }
 }
 @container (max-width: 36rem) {
-  .map-workspace { --map-height: clamp(18rem, 40dvh, 26rem); }
+  .map-workspace { --map-height: clamp(22rem, 46dvh, 28rem); }
 }
 </style>

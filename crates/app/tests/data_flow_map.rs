@@ -60,11 +60,19 @@ async fn published_routes_redact_secrets_and_respect_bypass(pool: PgPool) {
     .await;
     let query = || Query {
         flow_id: id.to_string(),
+        include_routes: true,
         ..Default::default()
     };
     let page = map::get(&pool, &registry, TENANT, query()).await.unwrap();
     let graph = &page.flows[0];
     assert_eq!(graph.name, "Published");
+    assert!(page.routes_included);
+    assert_eq!(graph.routes.len(), 2);
+    assert!(graph.routes.iter().all(|r| r.directed));
+    assert!(graph.routes.iter().any(|r| r.from_node_id == "dynamic"
+        && r.from_role == "response"
+        && r.to_node_id == "override"
+        && r.to_role == "request"));
     assert_ne!(graph.version, graph.draft_version);
     assert_eq!(graph.wires.len(), 5);
     assert!(graph.wires.iter().all(|w| w.from_port != "false"));
@@ -106,6 +114,108 @@ async fn published_routes_redact_secrets_and_respect_bypass(pool: PgPool) {
         map::get(&pool, &registry, Uuid::new_v4(), query()).await,
         Err(Error::NotFound(_))
     ));
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn routes_span_pages_without_crossing_hidden_systems(pool: PgPool) {
+    let registry = Registry::with_builtins(&Default::default());
+    let mut nodes = vec![
+        json!({"id":"start","type":"trigger.start"}),
+        json!({"id":"join","type":"core.merge"}),
+        json!({"id":"set","type":"core.set"}),
+        json!({"id":"dedup","type":"core.deduplicate"}),
+        json!({"id":"branch","type":"core.if"}),
+        json!({"id":"end","type":"core.http","config":{"url":"https://visible-end.test"}}),
+    ];
+    let mut edges = vec![
+        json!({"from":"join","to":"branch"}),
+        json!({"from":"branch","from_port":"true","to":"set"}),
+        json!({"from":"branch","from_port":"false","to":"dedup"}),
+        json!({"from":"b0","to":"end"}),
+    ];
+    for i in 0..15 {
+        let a = format!("a{i}");
+        let b = format!("b{i}");
+        nodes.push(
+            json!({"id":a,"type":"core.http","config":{"url":format!("https://visible-{a}.test")}}),
+        );
+        nodes.push(json!({"id":b,"type":"core.http","config":{"url":format!("https://{b}.test")}}));
+        edges.extend([
+            json!({"from":"start","to":a}),
+            json!({"from":a,"to":"join"}),
+            json!({"from":"set","to":b}),
+            json!({"from":"dedup","to":b}),
+        ]);
+    }
+    let def = serde_json::from_value(json!({"nodes":nodes, "edges":edges})).unwrap();
+    save(&pool, "Fan out", &def, None).await;
+    let query = || Query {
+        include_routes: true,
+        search: "Fan out".into(),
+        ..Default::default()
+    };
+    let mut cursor = String::new();
+    let mut pairs = std::collections::HashSet::new();
+    let mut key = String::new();
+    loop {
+        let page = map::get(&pool, &registry, TENANT, Query { cursor, ..query() })
+            .await
+            .unwrap();
+        let row = &page.flows[0];
+        assert!(row.wires.is_empty() && row.steps.is_empty());
+        assert!(row.contacts.len() + row.routes.len() <= 100);
+        if let Some(c) = row.contacts.iter().find(|c| c.node_id == "a0") {
+            key.clone_from(&c.system_key);
+        }
+        for r in &row.routes {
+            assert!(pairs.insert((r.from_node_id.clone(), r.to_node_id.clone())));
+        }
+        cursor = page.next_cursor;
+        if cursor.is_empty() {
+            break;
+        }
+        assert!(
+            map::get(
+                &pool,
+                &registry,
+                TENANT,
+                Query {
+                    cursor: cursor.clone(),
+                    include_routes: false,
+                    ..query()
+                }
+            )
+            .await
+            .is_err()
+        );
+    }
+    assert_eq!(pairs.len(), 226);
+    let page = map::get(
+        &pool,
+        &registry,
+        TENANT,
+        Query {
+            system_key: key,
+            ..query()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(page.flows[0].routes.len(), 15);
+    assert_eq!(page.flows[0].contacts.len(), 32);
+    let page = map::get(
+        &pool,
+        &registry,
+        TENANT,
+        Query {
+            search: "visible".into(),
+            ..query()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(page.flows[0].routes.is_empty());
 }
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]

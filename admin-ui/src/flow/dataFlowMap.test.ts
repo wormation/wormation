@@ -1,7 +1,7 @@
 import { create } from '@bufbuild/protobuf'
 import { expect, it } from 'vitest'
-import { DataFlowGraphSchema } from '@/gen/wormation/v1/flow_pb'
-import { connections, detail, filterOverview, mergeGraphs, overview } from './dataFlowMap'
+import { DataFlowGraphSchema, DataFlowRouteSchema } from '@/gen/wormation/v1/flow_pb'
+import { connections, detail, filterOverview, mergeGraphs, overview, systemRoutes } from './dataFlowMap'
 
 it('packs disconnected flows into separate lanes and filters only authorized contacts', () => {
   const flows = Array.from({ length: 20 }, (_, i) => create(DataFlowGraphSchema, {
@@ -11,9 +11,10 @@ it('packs disconnected flows into separate lanes and filters only authorized con
       { systemKey: `api${i}`, systemName: 'External API' },
     ],
   }))
-  const graph = overview(flows, connections(flows))
-  expect(new Set(graph.nodes.map(n => `${n.position.x}:${n.position.y}`)).size).toBe(60)
-  expect(new Set(graph.nodes.filter(n => n.data.kind === 'flow').map(n => n.position.x)).size).toBeGreaterThan(1)
+  const graph = overview(connections(flows), systemRoutes(flows))
+  expect(new Set(graph.nodes.map(n => `${n.position.x}:${n.position.y}`)).size).toBe(40)
+  expect(new Set(graph.nodes.map(n => n.position.x)).size).toBeGreaterThan(1)
+  expect(graph.edges).toHaveLength(0)
   const filters = { search: 'ORDER.GET', activeOnly: true, pluginsOnly: true, systemKey: '' }
   const rows = filterOverview(flows, filters)
   expect(rows).toHaveLength(10)
@@ -22,7 +23,7 @@ it('packs disconnected flows into separate lanes and filters only authorized con
   expect(filterOverview(flows, { ...filters, search: 'shop' })).toHaveLength(10)
 })
 
-it('keeps one shared system, two readers and a writer with opposite arrowheads', () => {
+it('keeps one shared system, two readers and a writer without a self-loop', () => {
   const system = { systemKey: 'warehouse', systemName: 'PostgreSQL · Warehouse' }
   const read = { ...system, role: 'read', operation: 'Select' }
   const first = create(DataFlowGraphSchema, {
@@ -30,18 +31,43 @@ it('keeps one shared system, two readers and a writer with opposite arrowheads',
   })
   const second = create(DataFlowGraphSchema, {
     id: 'b', contacts: [{ ...read, nodeId: '1' }, { ...system, nodeId: '2', role: 'write', operation: 'Insert' }],
+    routes: [{ fromNodeId: '1', fromRole: 'read', toNodeId: '2', toRole: 'write', directed: true }],
   })
   const rows = mergeGraphs([first], [second])
   const groups = connections(rows)
   expect(groups.map(g => g.count)).toEqual([2, 1, 1])
-  const graph = overview(rows, groups)
-  expect(graph.nodes).toHaveLength(3)
-  expect(graph.edges.filter(edge => edge.markerEnd)).toHaveLength(2)
-  expect(graph.edges.filter(edge => edge.markerStart)).toHaveLength(1)
+  const graph = overview(groups, systemRoutes(rows))
+  expect(graph.nodes).toHaveLength(1)
+  expect(graph.edges).toHaveLength(0)
   expect(() => mergeGraphs(rows, [create(DataFlowGraphSchema, { id: 'a', version: 2n })])).toThrow('Refresh')
 })
 
-it('collapses only internal chains and preserves independent roots, loop boundaries, joins and ports', () => {
+it('shows only wired system pairs, merges parallel flows, keeps reverse edges and filters without shortcuts', () => {
+  const contact = (id: string, role: string) => ({ nodeId: id, role, systemName: id, systemKey: id })
+  const route = (fromNodeId: string, toNodeId: string) => create(DataFlowRouteSchema, { fromNodeId, toNodeId, fromRole: 'read', toRole: 'write', directed: true })
+  const first = create(DataFlowGraphSchema, {
+    id: 'one', version: 3n,
+    contacts: [contact('A', 'read'), contact('B', 'write'), contact('B', 'read'), contact('C', 'write'), contact('D', 'dependency')],
+  })
+  const last = create(DataFlowGraphSchema, { id: 'one', version: 3n, routes: [route('A', 'B'), route('B', 'C')] })
+  expect(systemRoutes([last])).toHaveLength(0)
+  const second = create(DataFlowGraphSchema, { ...first, id: 'two', routes: [route('A', 'B')] })
+  const third = create(DataFlowGraphSchema, { id: 'three', contacts: [contact('B', 'read'), contact('A', 'write')], routes: [route('B', 'A')] })
+  const rows = mergeGraphs([first], [last, second, third])
+  const routes = systemRoutes(rows)
+  expect(routes[0].flows.size).toBe(2)
+  const graph = overview(connections(rows), routes)
+  expect(graph.nodes).toHaveLength(3)
+  expect(graph.edges.filter(e => e.markerEnd)).toHaveLength(2)
+  expect(graph.edges.filter(e => e.markerStart)).toHaveLength(1)
+  const focused = filterOverview(rows, { systemKey: 'A', search: '', activeOnly: false, pluginsOnly: false })
+  expect(systemRoutes(focused)).toHaveLength(2)
+  expect(overview(connections(focused), systemRoutes(focused)).nodes.map(n => n.id)).toEqual(['A', 'B'])
+  const hidden = { ...rows[0], contacts: rows[0].contacts.filter(c => c.systemKey !== 'B') }
+  expect(systemRoutes([hidden])).toHaveLength(0)
+})
+
+it('shows all steps on demand with independent roots, loop boundaries, joins and ports', () => {
   const ids = ['a', 'map', 'parse', 'if', 'yes', 'no', 'merge', 'loop', 'body', 'b', 'other']
   const flow = create(DataFlowGraphSchema, {
     steps: ids.map(id => ({ id, name: id, kind: `core.${id}`, trigger: ['a', 'b'].includes(id), reachable: true })),
@@ -51,11 +77,42 @@ it('collapses only internal chains and preserves independent roots, loop boundar
       ['loop', 'body', 'body'], ['b', 'other'],
     ].map(([from, to, fromPort = 'main', toPort = 'main']) => ({ from, to, fromPort, toPort })),
   })
-  const compact = detail(flow, false)
-  expect(compact.nodes.filter(n => n.data.kind === 'group').map(n => n.id)).toEqual(['map'])
+  const compact = detail(flow)
+  expect(overview(connections([flow]), systemRoutes([flow])).nodes).toHaveLength(0)
   expect(compact.edges.map(e => e.label)).toEqual(expect.arrayContaining(['true → main', 'false → main', 'main → input2', 'body → main']))
   expect(compact.edges.filter(e => e.source === 'b').map(e => e.target)).toEqual(['other'])
-  expect(detail(flow, true).nodes).toHaveLength(ids.length)
+  expect(compact.nodes).toHaveLength(ids.length)
+})
+
+it('distinguishes same-name systems and preserves a shortcut only when wired', () => {
+  const graph = create(DataFlowGraphSchema, {
+    id: 'replication',
+    contacts: ['aaaaaa', 'bbbbbb', 'cccccc'].map(key => ({
+      nodeId: key, systemKey: key, systemName: `PostgreSQL · Store · ${key}`, role: 'unknown',
+    })),
+    routes: [['aaaaaa', 'bbbbbb'], ['bbbbbb', 'cccccc'], ['aaaaaa', 'cccccc'], ['cccccc', 'aaaaaa']]
+      .map(([fromNodeId, toNodeId]) => ({ fromNodeId, toNodeId, fromRole: 'unknown', toRole: 'unknown' })),
+  })
+  const routes = systemRoutes([graph])
+  const map = overview(connections([graph]), routes)
+  expect(new Set(map.nodes.map(n => n.data.subtitle)).size).toBe(3)
+  expect(map.edges).toHaveLength(3)
+  expect(map.edges.filter(edge => edge.data?.via !== undefined)).toHaveLength(1)
+  expect(routes[2].flows.get(graph.id)?.pairs).toHaveLength(2)
+})
+
+it('keeps linked systems in different columns even between two cycles', () => {
+  const graph = create(DataFlowGraphSchema, {
+    id: 'cycles',
+    contacts: ['a', 'b', 'c', 'd'].map(key => ({ nodeId: key, systemKey: key })),
+    routes: [['a', 'b'], ['b', 'a'], ['c', 'd'], ['d', 'c'], ['c', 'a']]
+      .map(([fromNodeId, toNodeId]) => ({ fromNodeId, toNodeId, directed: true })),
+  })
+  const map = overview(connections([graph]), systemRoutes([graph]))
+  const x = new Map(map.nodes.map(n => [n.id, n.position.x]))
+  expect(x.size).toBe(4)
+  expect(map.edges).toHaveLength(5)
+  for (const edge of map.edges) expect(x.get(edge.source)).not.toBe(x.get(edge.target))
 })
 
 it('keeps unreachable plugin steps visible and unknown operations arrowless', () => {
@@ -65,12 +122,14 @@ it('keeps unreachable plugin steps visible and unknown operations arrowless', ()
     steps: [{ id: 'one' }, { id: 'two', plugin }, { id: 'three' }, { id: 'four' }],
     wires: [['one', 'two'], ['two', 'three'], ['three', 'four']].map(([from, to]) => ({ from, to, fromPort: 'main', toPort: 'main' })),
   })
-  const node = detail(flow, false).nodes.find(n => n.id === 'two')
+  const node = detail(flow).nodes.find(n => n.id === 'two')
   expect(node?.data).toMatchObject({ kind: 'plugin', muted: true, subtitle: 'Plugin · shop · shop.order · Development link' })
   const live = create(DataFlowGraphSchema, {
-    id: 'orders', contacts: [{ nodeId: 'two', systemKey: 'shop', role: 'unknown', operation: 'Uses', plugin }],
+    id: 'orders', contacts: [{ nodeId: 'two', systemKey: 'shop', role: 'unknown', operation: 'Uses', plugin },
+      { nodeId: 'one', systemKey: 'db', role: 'read' }],
+    routes: [{ fromNodeId: 'one', fromRole: 'read', toNodeId: 'two', toRole: 'unknown' }],
   })
-  const graph = overview([live], connections([live]))
+  const graph = overview(connections([live]), systemRoutes([live]))
   expect(graph.nodes.find(n => n.id === 'shop')?.data.kind).toBe('plugin')
   expect(graph.edges[0]?.markerStart).toBeUndefined()
   expect(graph.edges[0]?.markerEnd).toBeUndefined()
@@ -89,6 +148,7 @@ it('lists every plugin export and pin sharing a connection, once per group', () 
   })]
   const groups = connections(flows)
   expect(groups[0]?.pluginLabels).toEqual(['shop.order · 1.0.0', 'shop.save · 1.1.0'])
-  const card = overview(flows, groups).nodes.find(n => n.id === 'warehouse')
-  expect(card?.data.subtitle).toBe('shop.order · 1.0.0, shop.save · 1.1.0, shop.order · 2.0.0')
+  const card = overview(groups, systemRoutes(flows)).nodes.find(n => n.id === 'warehouse')
+  expect(card?.data.subtitle).toContain('2 flows')
+  expect(card?.data.subtitle).not.toContain('shop.order')
 })

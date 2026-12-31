@@ -27,6 +27,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - **Executions** is easier to scan. Runs are grouped by day, failures stand
   out, and selecting anywhere on a run opens it. The summary shows a status
   bar and only the statuses that occurred.
+- **Data Flow Map** shows systems and their configured routes by default.
+  Select a line to see the published flows behind it, or use **Show steps**
+  to inspect branches and transformations. API and MCP clients can request
+  the same routes with `include_routes`.
 - **Approval v2:** Drag custom decisions, inputs and single-choice options
   into order or use the arrow keys on a handle. Canvas outputs move with
   their decisions and keep their connections.

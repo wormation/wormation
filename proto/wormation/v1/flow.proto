@@ -177,12 +177,16 @@ message GetDataFlowMapRequest {
   bool include_connections = 7;
   // Restrict overview and system focus to plugin connections.
   bool plugins_only = 8;
+  // Include adjacent system contacts across internal steps.
+  bool include_routes = 9;
 }
 
 message GetDataFlowMapResponse {
   repeated DataFlowGraph flows = 1;
   // A scan can continue even when the current page has no matches.
   string next_cursor = 2;
+  // True when include_routes was honored, even on an empty page.
+  bool routes_included = 3;
 }
 
 message DataFlowGraph {
@@ -195,6 +199,17 @@ message DataFlowGraph {
   repeated DataFlowContact contacts = 7;
   repeated DataFlowWire wires = 8;
   string warning = 9;
+  repeated DataFlowRoute routes = 10;
+}
+
+// Resolve each endpoint by (node_id, role) in this published graph.
+// The configured step order is known even when data direction is uncertain.
+message DataFlowRoute {
+  string from_node_id = 1;
+  string from_role = 2;
+  string to_node_id = 3;
+  string to_role = 4;
+  bool directed = 5;
 }
 
 message DataFlowStep {

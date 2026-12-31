@@ -164,3 +164,45 @@ it('retries a failed continuation and merges the ports into the published detail
   expect(view.text()).toContain('Connections (1)')
   expect(view.text()).not.toContain('Partial map')
 })
+
+it('waits for route summaries, lists contributors and restores the systems view from steps', async () => {
+  const contacts = [...graph.contacts, { nodeId: 'save', nodeName: 'Save order', systemName: 'Warehouse', systemKey: 'db', role: 'write', operation: 'Insert' }]
+  const routes = [{ fromNodeId: 'in', fromRole: 'event', toNodeId: 'save', toRole: 'write', directed: true }]
+  get.mockResolvedValueOnce(create(GetDataFlowMapResponseSchema, {
+    routesIncluded: true, flows: [{ id: 'import', name: 'Import', version: 3n, contacts }], nextCursor: 'routes',
+  })).mockResolvedValueOnce(create(GetDataFlowMapResponseSchema, {
+    routesIncluded: true, flows: [{ id: 'import', name: 'Import', version: 3n, routes },
+      { id: 'batch', name: 'Batch import', version: 1n, contacts, routes }],
+  })).mockResolvedValue(create(GetDataFlowMapResponseSchema, {
+    routesIncluded: true, flows: [{ id: 'import', name: 'Import', version: 3n, contacts, routes,
+      steps: [{ id: 'in' }, { id: 'set', name: 'Prepare order' }, { id: 'save' }] }],
+  }))
+  const { view, press, router } = await show()
+  expect(get.mock.lastCall?.[0]).toMatchObject({ includeRoutes: true, cursor: 'routes' })
+  expect(view.text()).toContain('Routes (1)')
+  await press('Warehouse')
+  const selection = view.get('[aria-label="Selection"]')
+  expect(selection.text()).toContain('Batch import')
+  expect(selection.text()).toContain('Save order')
+  await press('Import · v3')
+  expect(view.text()).not.toContain('Prepare order')
+  await press('Show steps')
+  expect(view.text()).toContain('Prepare order')
+  await press('Systems only')
+  expect(router.currentRoute.value.query).toEqual({ flow: 'import' })
+  expect(view.text()).not.toContain('Prepare order')
+  expect(get).toHaveBeenCalledTimes(3)
+})
+
+it('distinguishes servers without route support from a flow without systems', async () => {
+  const { view, press } = await show()
+  expect(view.text()).toContain('System routes are unavailable')
+  get.mockResolvedValueOnce(create(GetDataFlowMapResponseSchema, {
+    routesIncluded: true, flows: [{ id: 'import', name: 'Import', steps: [{ id: 'set', name: 'Only step' }] }],
+  }))
+  await press('Import')
+  expect(view.text()).toContain('No connected systems')
+  expect(view.text()).not.toContain('System routes are unavailable')
+  await press('Show steps')
+  expect(view.text()).toContain('Only step')
+})

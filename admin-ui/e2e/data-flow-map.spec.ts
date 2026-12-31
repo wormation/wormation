@@ -104,7 +104,14 @@ test('Data Flow Map connects published flows and opens a contributing node', asy
   const names = new Set<string>()
   let cursor = ''
   do {
-    const response = await flows.getDataFlowMap({ search: 'Map fixture', includeConnections: true, cursor }, caller)
+    const response = await flows.getDataFlowMap({ search: 'Map fixture', includeConnections: true, includeRoutes: true, cursor }, caller)
+    expect(response.routesIncluded).toBe(true)
+    for (const row of response.flows) {
+      expect(row.steps).toHaveLength(0)
+      expect(row.wires).toHaveLength(0)
+      expect(row.routes.map(r => [r.fromNodeId, r.toNodeId, r.directed])).toEqual(row.id === ids.get('select')
+        ? [['warehouse', 'upload', true], ['warehouse', 'mail', true]] : [['start', 'warehouse', true]])
+    }
     for (const row of response.flows) for (const contact of row.contacts) {
       if (contact.nodeId !== 'warehouse') continue
       expect(contact.systemName).toContain('Map warehouse')
@@ -127,11 +134,13 @@ test('Data Flow Map connects published flows and opens a contributing node', asy
         'MCP-Protocol-Version': '2025-11-25',
       },
       data: { jsonrpc: '2.0', id: 1, method: 'tools/call',
-        params: { name: 'get_data_flow_map', arguments: { flow_id: flowId, include_connections: true } } },
+        params: { name: 'get_data_flow_map', arguments: { flow_id: flowId, include_connections: true, include_routes: true } } },
     })
     const body: unknown = await response.json()
     expect(body).toMatchObject({ result: { structuredContent: { flows: [{
-      id: flowId, contacts: [{ system_key: [...names][0], role: 'read', node_id: 'warehouse' },
+      id: flowId, routes: [{ from_node_id: 'warehouse', to_node_id: 'upload', directed: true },
+        { from_node_id: 'warehouse', to_node_id: 'mail', directed: true }],
+      contacts: [{ system_key: [...names][0], role: 'read', node_id: 'warehouse' },
         { role: 'write', operation: 'Upload' }, { role: 'write', operation: 'Send' }],
     }] } } })
     expect(JSON.stringify(body)).not.toContain('map-secret')
@@ -184,14 +193,14 @@ test('Data Flow Map connects published flows and opens a contributing node', asy
   const list = page.getByRole('region', { name: 'Connections' })
   const search = page.getByRole('searchbox', { name: 'Search flows or systems' })
   await search.fill('Batch import')
-  await expect(page.getByRole('status').filter({ hasText: '14 flows' })).toHaveText('14 flows · 14 systems')
+  await expect(page.getByRole('status').filter({ hasText: '14 flows' })).toContainText('14 systems')
   await expect(list.getByRole('listitem')).toHaveCount(28)
   await expect(page.getByRole('button', { name: 'Load more' })).toHaveCount(0)
   if (process.env.MAP_SCREENSHOTS) await page.screenshot({ path: `${process.env.MAP_SCREENSHOTS}/batch.png` })
   const firstNode = page.locator('.map-card').first()
   const initialWidth = await firstNode.evaluate(el => el.getBoundingClientRect().width)
   await list.getByRole('button', { name: 'Request', exact: true }).first().click()
-  await expect(page.locator('.map-endpoint')).toHaveCount(2)
+  await expect(page.locator('.map-endpoint')).toHaveCount(1)
   await expect.poll(() => firstNode.evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThan(initialWidth)
   await expect(page.locator('.vue-flow__minimap-svg')).toBeVisible()
   await expect(page.locator('.vue-flow__minimap-svg')).not.toHaveAttribute('viewBox', /NaN/)
@@ -203,10 +212,30 @@ test('Data Flow Map connects published flows and opens a contributing node', asy
   await page.getByRole('button', { name: 'Show connections' }).click()
   await search.fill('Map fixture')
   await expect(page).toHaveURL(/q=Map\+fixture/)
-  await expect(list.getByRole('listitem')).toHaveCount(5)
-  await expect(page.locator('.vue-flow__node')).toHaveCount(6)
-  await expect(page.locator('.vue-flow__edge-path')).toHaveCount(5)
-  await expect(list).toContainText('MQTT · Orders')
+  await expect(list.getByRole('listitem')).toHaveCount(3)
+  await expect(page.locator('.vue-flow__node')).toHaveCount(4)
+  await expect(page.locator('.vue-flow__edge-path')).toHaveCount(3)
+  await expect(list).toContainText('Orders')
+  await list.getByRole('button').filter({ hasText: 'Partner' }).hover()
+  await expect(page.locator('.map-preview')).toHaveCount(2)
+  await list.getByRole('button').filter({ hasText: 'Partner' }).click()
+  await expect(page.locator('.map-endpoint')).toHaveCount(2)
+  const selectedRoute = page.getByRole('region', { name: 'Selection' })
+  await expect(selectedRoute).toContainText('Warehouse select')
+  if (process.env.MAP_SCREENSHOTS) await page.screenshot({ path: `${process.env.MAP_SCREENSHOTS}/route.png` })
+  await selectedRoute.getByRole('button').filter({ hasText: 'Map fixture select' }).click()
+  await expect(page.locator('.map-card')).toHaveCount(3)
+  await page.getByRole('button', { name: 'Show steps', exact: true }).press('Enter')
+  await expect(page.locator('.map-card')).toHaveCount(5)
+  await page.getByRole('button', { name: 'Systems only', exact: true }).press('Enter')
+  await expect(page.locator('.map-card')).toHaveCount(3)
+  await page.goBack()
+  await page.goBack()
+  await page.goBack()
+  await expect(search).toHaveValue('Map fixture')
+  await expect(page.locator('.map-card')).toHaveCount(4)
+  await page.mouse.move(0, 0)
+  await expect(page.locator('.map-preview')).toHaveCount(0)
   const map = page.locator('.map')
   for (const mode of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: mode === 'light' ? 'dark' : 'light' })
@@ -219,7 +248,7 @@ test('Data Flow Map connects published flows and opens a contributing node', asy
     await page.evaluate(() => Promise.allSettled(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished)))
     if (process.env.MAP_SCREENSHOTS) await page.screenshot({ path: `${process.env.MAP_SCREENSHOTS}/${mode}.png` })
     await expect(map.locator('.vue-flow')).toHaveCSS('color-scheme', mode)
-    await expect(map.locator('.vue-flow__edge-textbg')).toHaveCount(5)
+    await expect(map.locator('.vue-flow__edge-textbg')).toHaveCount(0)
     const contrast = await map.evaluate(root => {
       const ctx = document.createElement('canvas').getContext('2d')
       if (!ctx) throw new Error('Missing canvas')
@@ -245,8 +274,8 @@ test('Data Flow Map connects published flows and opens a contributing node', asy
       }
       const controls = css('.vue-flow__controls-button')
       return {
-        text: ratio(css('.vue-flow__edge-text').fill, css('.vue-flow__edge-textbg').fill),
-        node: ratio(css('.map-flow').color, css('.map-flow').backgroundColor),
+        text: ratio(css('.map-subtitle').color, css('.map-card').backgroundColor),
+        node: ratio(css('.map-card').color, css('.map-card').backgroundColor),
         line: ratio(css('.vue-flow__edge-path').stroke, css('.vue-flow__background').backgroundColor),
         controls: ratio(controls.color, controls.backgroundColor),
       }
@@ -295,6 +324,17 @@ test('Data Flow Map connects published flows and opens a contributing node', asy
   await page.setViewportSize({ width: 375, height: 800 })
   await page.getByRole('button', { name: 'All flows', exact: true }).click()
   await expect(page).toHaveURL(/\/flows\/data-flow-map$/)
+  await search.fill('Map fixture')
+  await expect(page.locator('.map-card')).toHaveCount(4)
+  await expect(page.locator('.vue-flow__handle-bottom')).toHaveCount(4)
+  await expect.poll(() => map.evaluate(root => {
+    const controls = root.querySelector('.vue-flow__controls')?.getBoundingClientRect()
+    return !!controls && [...root.querySelectorAll('.map-card')].every(card => card.getBoundingClientRect().bottom < controls.top)
+  })).toBe(true)
+  if (process.env.MAP_SCREENSHOTS) await page.screenshot({ path: `${process.env.MAP_SCREENSHOTS}/mobile-route.png` })
+  await search.clear()
+  await expect(page).toHaveURL(/\/flows\/data-flow-map$/)
+  await list.getByRole('button', { name: /System uses/ }).click()
   await expect(list.getByRole('listitem').filter({ hasText: 'Batch import' })).toHaveCount(28)
   await expect.poll(() => page.locator('.map-panel').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   if (process.env.MAP_SCREENSHOTS) await page.screenshot({ path: `${process.env.MAP_SCREENSHOTS}/mobile.png` })

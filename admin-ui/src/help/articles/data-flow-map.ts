@@ -1,7 +1,7 @@
 import type { GuideArticle } from '../topics'
 
 export default {
-  intro: 'Open Flows → Overview → Data Flow Map to see how published flows connect to other systems. The map shows configured paths, including flows that have never run.',
+  intro: 'Open Flows → Overview → Data Flow Map to see which systems your published flows connect. The map shows configured paths, including flows that have never run.',
   sections: [
     {
       id: 'explore',
@@ -9,10 +9,11 @@ export default {
       steps: [
         'The map loads all published flows automatically. Search by flow or system while it loads. Choose Active only to hide inactive flows. Pause keeps the partial map visible. Resume continues loading.',
         'Choose Plugins only to find plugin connections. Search for a package or exported node type. Open the flow to see plugin versions, development links, server directory plugins and unavailable steps.',
-        'Select a system to find other flows using it. Select a line or choose an operation in Connections to zoom to the connection and see the responsible nodes. Close the selection to fit the map again.',
+        'Select a system to see its immediate neighbors and the flows using it. A system can appear alone if it is the only one in a flow.',
+        'Select a line or choose a route in Connections to see every contributing flow and the operations at both ends. System uses lists individual reads, writes and other operations. Close the selection to fit the map again.',
         'Use 1:1 to read nearby nodes at 100% zoom. On a phone, choose Connections to jump to the list. On a wide screen, Hide connections makes more room for the map.',
         'Full screen keeps the filters and selection available. Press Escape or choose Exit full screen to return.',
-        'Select a flow to follow named ports through branches and joins. Expand steps to inspect intermediate transformations. Open node takes you to the current draft. If the step has been removed, the flow opens instead.',
+        'Choose a flow to see just its systems. Show steps reveals branches, joins and transformations. Systems only hides them again. Open node takes you to the current draft. If the step has been removed, the flow opens instead.',
         'Choose All flows to return to the complete overview, or use browser Back to restore the previous filters. Refresh after publishing changes.',
       ],
     },
@@ -20,7 +21,8 @@ export default {
       id: 'directions',
       title: 'Read the arrows',
       paragraphs: [
-        'Events and reads point into a flow. Writes point out. An HTTP request and its possible response have separate arrows. A dashed dependency identifies a call or error handler. Uses means the direction is unknown.',
+        'An arrow connects an event, read or possible HTTP response to the next write or request. A dashed line shows a configured sequence with unknown data direction. Connections in opposite directions stay separate.',
+        'Several flows can share one line. For example, an If step can send rows from a database to either an SFTP server or an email account. You see the database and both destinations. Show steps reveals which branch leads to each one.',
         'A declared plugin callback is an event source. Plugin actions show Uses because their names alone cannot tell you whether they read or write.',
         'Connection names and grouping require access to credentials. Hidden and dynamic destinations appear separately. A shared connection does not prove that two flows exchange the same records.',
         'Check the warnings for missing metadata. Conditions determine which paths run. To investigate an actual run, open Executions.',

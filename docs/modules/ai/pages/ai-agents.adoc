@@ -498,6 +498,12 @@ artifact and grants again. Neither tool is available to delegated OAuth clients.
   also requires `credentials:read`. Pass `next_cursor` back as `cursor`
   with unchanged filters until empty, even on a page without matches.
   Merge partial graphs by flow ID and version. Refresh if the version changes.
+  Set `include_routes: true` to follow connections through internal steps.
+  When `routes_included` is true, resolve each route's `from_node_id` and
+  `from_role`, then `to_node_id` and `to_role`, against contacts in that
+  revision. Contacts can arrive on earlier pages. A route with `directed: false`
+  establishes only configured step order. With `system_key`, the result also
+  includes the immediate neighbors on visible routes.
   OAuth clients need explicit consent for the new tool.
 * *Stop or retry:* `cancel_run` requests cancellation. Confirm with `get_run`.
   `retry_run` starts a new execution. Use `from: "start"` or

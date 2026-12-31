@@ -1,17 +1,39 @@
 <script setup lang="ts">
 import { Background, BaseEdge, ControlButton, Controls, Handle, MiniMap, Position, VueFlow, type EdgeProps, type VueFlowInstance } from '@xyflow/vue'
-import { GitBranch, Layers, Puzzle, Server, Workflow } from '@lucide/vue'
+import DataFlowIcon from './DataFlowIcon.vue'
 import { useResizeObserver } from '@vueuse/core'
-import { computed, onBeforeUnmount, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import '@xyflow/vue/dist/style.css'
 import type { overview } from './dataFlowMap'
 
-const props = defineProps<{ graph: ReturnType<typeof overview>, fullscreen: boolean, selection: string }>()
-const emit = defineEmits<{ node: [id: string], edge: [id: string], clear: [] }>()
-const icons = { flow: Workflow, group: Layers, system: Server, plugin: Puzzle, dependency: GitBranch, step: GitBranch }
+const props = defineProps<{ graph: ReturnType<typeof overview>, fullscreen: boolean, selection: string, preview: string, steps: boolean }>()
+const emit = defineEmits<{ node: [id: string], edge: [id: string], preview: [id: string], clear: [] }>()
 const canvas = useTemplateRef('canvas')
-const fitOptions = { padding: 24, maxZoom: 1.3 }
+const narrow = ref(false)
+const vertical = computed(() => {
+  if (!narrow.value || props.steps || !props.graph.edges.length) return false
+  let width = 0
+  let height = 0
+  for (const { position } of props.graph.nodes) {
+    width = Math.max(width, position.x + 256)
+    height = Math.max(height, position.y + 110)
+  }
+  return width > height * 2.5
+})
+const nodes = computed(() => vertical.value ? props.graph.nodes.map(node => ({
+  ...node, position: { x: node.position.y * 2.5, y: node.position.x * 0.48 },
+})) : props.graph.nodes)
+const fitOptions = computed(() => ({
+  padding: narrow.value ? { x: 16, top: 16, bottom: 60 } : 36,
+  maxZoom: 1.3,
+}))
 const selectedEdge = computed(() => props.selection ? props.graph.edges.find(e => e.id === props.selection) : undefined)
+const previewEdge = computed(() => !props.selection && props.preview ? props.graph.edges.find(e => e.id === props.preview) : undefined)
+const highlighted = computed(() => {
+  const edge = selectedEdge.value
+  if (edge) return [edge.source, edge.target]
+  return props.selection && props.graph.nodes.some(n => n.id === props.selection) ? [props.selection] : []
+})
 let viewport: Pick<VueFlowInstance, 'fitView' | 'getViewport' | 'setCenter'> | undefined
 function actualSize() {
   if (!viewport || !canvas.value) return
@@ -21,7 +43,7 @@ function actualSize() {
   // The center of a fitted graph can be empty, especially between lanes.
   let closest = Infinity
   let center
-  for (const { position } of props.graph.nodes) {
+  for (const { position } of nodes.value) {
     const point = { x: position.x + 128, y: position.y + 38 }
     const distance = Math.hypot(point.x - cx, point.y - cy)
     if (distance < closest) {
@@ -36,12 +58,16 @@ let frame = 0
 function refit() {
   cancelAnimationFrame(frame)
   frame = requestAnimationFrame(() => {
-    const edge = selectedEdge.value
-    const nodes = edge ? [{ id: edge.source }, { id: edge.target }] : undefined
-    void viewport?.fitView({ ...fitOptions, nodes })
+    // On small maps zooming to a route only pushes its neighbors offscreen.
+    const keepContext = selectedEdge.value && !props.steps && nodes.value.length <= 4
+    const targets = !keepContext && highlighted.value.length ? highlighted.value.map(id => ({ id })) : undefined
+    void viewport?.fitView({ ...fitOptions.value, nodes: targets })
   })
 }
-useResizeObserver(canvas, refit)
+useResizeObserver(canvas, ([entry]) => {
+  narrow.value = entry.contentRect.width < 580
+  refit()
+})
 watch([() => props.graph, () => props.selection], refit, { flush: 'post' })
 onBeforeUnmount(() => cancelAnimationFrame(frame))
 
@@ -49,6 +75,23 @@ function curve(edge: EdgeProps) {
   const { sourceX: x, sourceY: y, targetX: endX, targetY: endY } = edge
   const mid = (x + endX) / 2
   const bend = typeof edge.data?.bend === 'number' ? edge.data.bend : 0
+  if (vertical.value) {
+    const midY = (y + endY) / 2
+    const via = typeof edge.data?.via === 'number' ? edge.data.via * 2.5 + bend / 3 : undefined
+    return {
+      path: via === undefined
+        ? `M${x},${y} C${x + bend},${midY} ${endX + bend},${midY} ${endX},${endY}`
+        : `M${x},${y} C${x},${y + 40} ${via},${y + 20} ${via},${y + 54} V${endY - 54} C${via},${endY - 20} ${endX},${endY - 40} ${endX},${endY}`,
+      labelX: mid, labelY: midY,
+    }
+  }
+  if (typeof edge.data?.via === 'number') {
+    const top = edge.data.via + bend / 3
+    return {
+      path: `M${x},${y} C${x + 56},${y} ${x + 24},${top} ${x + 72},${top} H${endX - 72} C${endX - 24},${top} ${endX - 56},${endY} ${endX},${endY}`,
+      labelX: mid, labelY: top,
+    }
+  }
   return {
     path: `M${x},${y} C${mid},${y + bend} ${mid},${endY + bend} ${endX},${endY}`,
     labelX: mid, labelY: (y + endY) / 2 + bend * 0.75,
@@ -64,7 +107,8 @@ function curve(edge: EdgeProps) {
   >
     <div class="absolute inset-0">
       <VueFlow
-        :nodes="graph.nodes"
+        :key="String(vertical)"
+        :nodes="nodes"
         :edges="graph.edges"
         :nodes-draggable="false"
         :nodes-connectable="false"
@@ -75,44 +119,49 @@ function curve(edge: EdgeProps) {
         @init="instance => { viewport = instance; refit() }"
         @node-click="emit('node', $event.node.id)"
         @edge-click="emit('edge', $event.edge.id)"
+        @edge-mouse-enter="emit('preview', $event.edge.id)"
+        @edge-mouse-leave="emit('preview', '')"
         @pane-click="emit('clear')"
       >
         <template #node-map="{ id, data }">
           <Handle
             type="target"
-            :position="Position.Left"
+            :position="vertical ? Position.Top : Position.Left"
           />
           <div
-            class="map-card flex w-64 items-center gap-3 rounded-lg border bg-card px-3 py-3 text-card-foreground shadow-sm"
+            class="map-card flex w-64 items-center gap-3 rounded-xl border bg-card p-3.5 text-card-foreground"
             :class="{
-              'map-flow': data.kind === 'flow',
-              'border-dashed': data.muted,
-              'map-endpoint': selectedEdge && (selectedEdge.source === id || selectedEdge.target === id),
+              'map-focus': data.focused,
+              'border-dashed': data.muted && steps,
+              'map-endpoint': highlighted.includes(id),
+              'map-preview': previewEdge && (previewEdge.source === id || previewEdge.target === id),
+              'map-muted': (selectedEdge || previewEdge) && !highlighted.includes(id) && previewEdge?.source !== id && previewEdge?.target !== id,
             }"
-            :title="`${data.title} — ${data.subtitle}`"
+            :title="`${data.title} — ${data.subtitle}${data.muted && !steps ? ' · Inactive' : ''}`"
           >
-            <component
-              :is="icons[data.kind]"
-              class="size-5 shrink-0 text-[var(--map-accent)]"
+            <DataFlowIcon
+              :kind="data.kind"
+              :service="data.service"
+              class="size-10"
             />
             <div class="min-w-0">
-              <div class="line-clamp-2 text-sm font-semibold wrap-anywhere">
+              <div class="line-clamp-2 text-[15px] leading-5 font-semibold tracking-tight wrap-anywhere">
                 {{ data.title }}
               </div>
-              <div class="mt-0.5 line-clamp-2 text-[13px] leading-4 wrap-anywhere text-[var(--map-secondary)]">
+              <div class="map-subtitle mt-1 line-clamp-2 text-[13px] leading-4 wrap-anywhere text-[var(--map-secondary)]">
                 {{ data.subtitle }}
               </div>
             </div>
           </div>
           <Handle
             type="source"
-            :position="Position.Right"
+            :position="vertical ? Position.Bottom : Position.Right"
           />
         </template>
         <template #edge-map="edge">
           <BaseEdge
             v-bind="curve(edge)"
-            :style="[edge.style, edge.id === selection && { strokeWidth: 3.5 }]"
+            :style="[edge.style, (selectedEdge || previewEdge) && (edge.id === (selectedEdge ?? previewEdge)?.id ? { strokeWidth: 3 } : { opacity: 0.25 })]"
             :marker-start="edge.markerStart"
             :marker-end="edge.markerEnd"
             :label="edge.label"
@@ -157,8 +206,8 @@ function curve(edge: EdgeProps) {
   --map-accent: color-mix(in srgb, var(--primary-text) 80%, var(--foreground));
   --map-secondary: color-mix(in srgb, var(--muted-foreground) 70%, var(--card-foreground));
   --map-border: color-mix(in srgb, var(--card-foreground) 24%, var(--card));
-  --xy-background-color: var(--background);
-  --xy-background-pattern-color: color-mix(in srgb, var(--foreground) 20%, var(--background));
+  --xy-background-color: color-mix(in srgb, var(--muted) 30%, var(--background));
+  --xy-background-pattern-color: color-mix(in srgb, var(--foreground) 16%, var(--background));
   --xy-controls-button-background-color: var(--card);
   --xy-controls-button-background-color-hover: var(--muted);
   --xy-controls-button-color: var(--card-foreground);
@@ -167,14 +216,25 @@ function curve(edge: EdgeProps) {
   --xy-handle-background-color: var(--map-secondary);
 }
 .map :deep(.vue-flow) { color-scheme: inherit; overscroll-behavior: contain; }
-.map-card { border-color: var(--map-border); }
-.map-endpoint { outline: 3px solid var(--map-accent); outline-offset: 3px; }
-.map-flow {
+.map-card {
+  border-color: color-mix(in srgb, var(--card-foreground) 17%, var(--card));
+  box-shadow: 0 2px 3px #1421350a, 0 5px 14px #1421350a;
+}
+.map :deep(.vue-flow__handle) { opacity: 0; }
+.map-card:hover, .map-preview, .map-endpoint {
+  border-color: var(--map-accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--map-accent) 15%, transparent);
+}
+.map-muted { opacity: .48; }
+@media (prefers-reduced-motion: no-preference) {
+  .map-card { transition: opacity .16s, border-color .16s, box-shadow .16s; }
+}
+.map-focus {
   background: color-mix(in srgb, var(--primary) 10%, var(--card));
   border-color: var(--map-accent);
 }
 .map :deep(.vue-flow__node) { cursor: pointer; }
-.map :deep(.vue-flow__node:is(:focus-visible, :hover, .selected)) {
+.map :deep(.vue-flow__node:focus-visible) {
   outline: 2px solid var(--ring);
   border-radius: var(--radius);
 }

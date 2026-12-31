@@ -3602,7 +3602,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Map configured data paths across published flows. Return systems, directions, operations and dependencies. Use plugins_only to find plugin connections by package or export. Pass flow_id for steps and named ports, or system_key to find uses. Continue with cursor=next_cursor even after empty pages. include_connections needs credentials:read. No execution activity or payloads.",
+        description = "Map configured data paths across published flows. Set include_routes to connect adjacent systems through internal steps. Match endpoints by node_id and role in the same flow revision; directed=false means direction unknown. Use plugins_only for plugin connections, flow_id for steps and named ports, or system_key for system focus. Continue with cursor=next_cursor even after empty pages. include_connections needs credentials:read. No execution activity or payloads.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_data_flow_map(
