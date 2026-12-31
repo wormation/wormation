@@ -23,7 +23,9 @@ finished execution creates a new run with its own ID.
 |State |Where it lives |What survives
 
 |Editor session
-|The Vue editor holds the canvas, selection and undo history. Pinia shares
+|The https://github.com/vuejs/core[Vue] editor holds the
+https://github.com/xyflow/xyflow[Vue Flow] canvas, selection and undo history.
+https://github.com/vuejs/pinia[Pinia] shares
 the flow catalog and current run status across components.
 |Reloading the page can lose unsaved edits. The editor can fetch saved
 versions and reconnect to a run by ID.

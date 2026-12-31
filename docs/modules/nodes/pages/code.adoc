@@ -3,7 +3,8 @@
 [#code-node]
 == Code node
 
-*Code* runs JavaScript inside a dedicated WebAssembly component using Boa. It inherits
+*Code* runs JavaScript inside a dedicated WebAssembly component using
+https://github.com/boa-dev/boa[Boa]. It inherits
 the host's time, fuel, memory, and output limits. Docker images include the component.
 For local development, install the `wasm32-wasip2` Rust target, run `just plugin-code`,
 and set `WORMATION_CODE_COMPONENT=target/code.wasm` on both the server and worker.

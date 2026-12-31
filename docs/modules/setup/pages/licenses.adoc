@@ -22,7 +22,7 @@ The last command exports fresh notices and compares the three images, HTTP respo
 
 For the current OR choices use MIT where offered, otherwise Apache-2.0 where offered, otherwise ISC.
 Apply this rule within each alternative group, preserving every AND condition, including Unicode, BSD and Feather.
-Retain supplied exceptions and upstream notices (including `object_store` and `reka-ui`); identify modified Apache files explicitly.
+Retain supplied exceptions and upstream notices (including https://github.com/apache/arrow-rs-object-store[object_store] and https://github.com/unovue/reka-ui[Reka UI]); identify modified Apache files explicitly.
 Policy approval and redistribution obligations are separate checks.
 The release maintainer must resolve uncertain brand adaptations before distributing affected artwork and obtain the theme maintainer's license grant before separate theme redistribution.
 Hold affected releases until rights and any required source offers are documented.
@@ -32,9 +32,21 @@ The audit found MIT metadata throughout the workspace but incomplete attribution
 
 == Source and asset review
 
-* Some published packages lack standalone texts. `scripts/licenses/upstream/` preserves the MIT licenses from Nugine/simd, boa-dev/boa, zurawiki/tiktoken-rs and unovue/shadcn-vue, Apache terms from OpenTelemetry Rust and upstream protobuf-es and connect-es licenses. The generator includes Google's BSD notice from the shipped varint source. Related Rust subcrates reuse locked sibling texts. Recheck these choices on upgrades.
-* The MPL-only crates `cssparser`, `dtoa-short` and `selectors` are separate unmodified dependencies. Each entry points to its versioned source archive. `cssparser-macros` is a build tool. No MPL source headers were found in Wormation's Rust files. DOMPurify offers Apache-2.0 as an alternative. Antora's MPL packages are documentation tooling. Keep source and changes available for any redistributed MPL files.
-* The generated shadcn-vue components carry the upstream MIT notice in the bundle. Lucide's ISC text includes Feather's MIT terms and list of derived icons. The 17 local SVGs are stroke drawings on a Lucide grid representing third-party marks. Repository history starts with a source snapshot; no separate upstream path credits were found. Verify adaptations before adding artwork. Product names and marks belong to their owners and imply no endorsement. The emoji catalog contains characters and search labels, not a bundled glyph font.
+* Some published packages lack standalone texts. `scripts/licenses/upstream/` preserves the MIT licenses from
+https://github.com/Nugine/simd[Nugine/simd], https://github.com/boa-dev/boa[Boa],
+https://github.com/zurawiki/tiktoken-rs[tiktoken-rs] and https://github.com/unovue/shadcn-vue[shadcn-vue],
+Apache terms from https://github.com/open-telemetry/opentelemetry-rust[OpenTelemetry Rust]
+and upstream https://github.com/bufbuild/protobuf-es[protobuf-es] and https://github.com/connectrpc/connect-es[connect-es] licenses.
+The generator includes Google's BSD notice from the shipped varint source. Related Rust subcrates reuse locked sibling texts. Recheck these choices on upgrades.
+* The MPL-only crates https://github.com/servo/rust-cssparser[cssparser], https://github.com/upsuper/dtoa-short[dtoa-short]
+and https://github.com/servo/stylo[selectors] are separate unmodified dependencies. Each inventory entry points to its versioned source archive.
+`cssparser-macros` is a build tool. No MPL source headers were found in Wormation's Rust files.
+https://github.com/cure53/DOMPurify[DOMPurify] offers Apache-2.0 as an alternative. Antora's MPL packages are documentation tooling.
+Keep source and changes available for any redistributed MPL files.
+* The generated shadcn-vue components carry the upstream MIT notice in the bundle.
+The https://github.com/lucide-icons/lucide[Lucide] ISC text includes the MIT terms from
+https://github.com/feathericons/feather[Feather] and the list of derived icons.
+The 17 local SVGs are stroke drawings on a Lucide grid representing third-party marks. Repository history starts with a source snapshot; no separate upstream path credits were found. Verify adaptations before adding artwork. Product names and marks belong to their owners and imply no endorsement. The emoji catalog contains characters and search labels, not a bundled glyph font.
 * The separate documentation site uses the muench.dev Antora supplemental UI based on the Browser Sync documentation theme. Its README records provenance but the snapshot has no standalone license grant. Confirm redistribution terms with the theme maintainer before separately repackaging it. The docs toolchain includes `khroma` (MIT per README), `cache-directory` (LGPL) and `elkjs` (EPL alternative); these are outside the Admin UI inventory.
 
 == Container boundaries

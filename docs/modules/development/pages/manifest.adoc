@@ -159,7 +159,7 @@ elements or attributes, `image`, `use`, `defs`, gradients, `text`, event handler
 256 elements and eight nested groups.
 
 Brand colours are kept. Use `currentColor` for strokes and fills that should follow the
-light or dark theme like the built-in icons, for example a Lucide-style 24 × 24 glyph with
+light or dark theme like the built-in icons, for example a 24 × 24 glyph in the style of https://github.com/lucide-icons/lucide[Lucide] with
 `fill="none" stroke="currentColor" stroke-width="2"`.
 
 `icon` and `[icons]` need Wormation v0.20.0 or later on the packer, servers and workers.

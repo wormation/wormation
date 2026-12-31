@@ -23,13 +23,16 @@ flowchart LR
   Workers -- "claim with<br/>SKIP LOCKED" --> PG
 ----
 
-Server:: Hosts the gRPC-Web API for the Admin UI, receives webhooks and owns cron and event triggers.
+Server:: Uses https://github.com/grpc/grpc-rust[tonic] for the Admin UI's gRPC-Web API
+and https://github.com/tokio-rs/axum[axum] to route HTTP requests, including webhooks.
+The server also owns cron and event triggers.
 Every trigger ends in the same action: insert a `queued` row into `runs`.
 Worker:: Claims queued (or due waiting) runs with `FOR UPDATE SKIP LOCKED`, wakes up on `NOTIFY runs_queued`, and executes the flow DAG.
 Each node's status is stored in `node_runs` and its output in `node_run_outputs`, so a
 reclaimed run can reuse completed work across branches.
 Workers requeue runs whose worker stopped sending heartbeats.
-PostgreSQL:: System of record and job queue. All tenant-owned rows carry `tenant_id`.
+PostgreSQL:: System of record and job queue. The server and workers access it
+through https://github.com/launchbadge/sqlx[SQLx]. All tenant-owned rows carry `tenant_id`.
 
 [#run-lifecycle]
 == Run lifecycle

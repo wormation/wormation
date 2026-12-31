@@ -526,7 +526,7 @@ Server and workers need the same queue settings. See xref:setup:queue-backends.a
 |`WORMATION_PLUGIN_CACHE_CONFIG`
 |Unset
 |Server, worker
-|Path to a Wasmtime disk cache configuration. ^1^
+|Path to a https://github.com/bytecodealliance/wasmtime[Wasmtime] disk cache configuration. ^1^
 
 |`WORMATION_PLUGIN_ITEM_SPANS`
 |`false`
@@ -714,7 +714,7 @@ If a variable names a file or directory, mount that path into the container as w
 |`WORMATION_API`
 |`http://localhost:8080`
 |Admin UI development server
-|Server to which Vite forwards requests.
+|Server to which https://github.com/vitejs/vite[Vite] forwards requests.
 
 |`VITE_API_BASE_URL`
 |Origin of the page

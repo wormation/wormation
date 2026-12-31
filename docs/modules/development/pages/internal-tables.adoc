@@ -488,7 +488,7 @@ response budget.
 
 Use `ListTableIconChoices` or the MCP tool `list_table_icon_choices` for the
 full list of supported IDs. The legacy `icon_choices` on table list responses
-still returns the original Lucide subset. Icon IDs are bare Lucide names such
+still returns the original https://github.com/lucide-icons/lucide[Lucide] subset. Icon IDs are bare Lucide names such
 as `warehouse` or exact catalog emoji values such as `emoji:📦`. An icon uses
 the existing table revision and `tables:manage` permission when changed.
 

@@ -832,7 +832,7 @@ Expand *Package details* to copy the full qualified IDs.
 |Only the tenant that uploaded it. Installed and enabled by a tenant administrator.
 
 |Code node
-|Set `WORMATION_CODE_COMPONENT` to a component that runs JavaScript with the Boa engine
+|Set `WORMATION_CODE_COMPONENT` to a component that runs JavaScript with the https://github.com/boa-dev/boa[Boa] engine
 (see xref:nodes:code.adoc#code-node[code node]). Docker images ship the component; build your own from
 `examples/plugins/code` with `just plugin-code`.
 |Every tenant, as the built-in *Code* node (`core.code`). Not a custom node type — the
@@ -892,7 +892,7 @@ These are the default host limits. The environment settings in the table overrid
 them for directory plugins and the *Code* node; tenant packages use the defaults.
 The worker's ordinary node output limit also applies.
 For directory plugins and the *Code* node, `WORMATION_PLUGIN_CACHE_CONFIG` can point
-at a Wasmtime disk cache configuration.
+at a https://github.com/bytecodealliance/wasmtime[Wasmtime] disk cache configuration.
 
 For directory plugins and the *Code* node, grant HTTP access with
 `WORMATION_PLUGIN_HTTP_ALLOW`, a comma-separated list of `kind=host` entries

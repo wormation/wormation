@@ -1,6 +1,6 @@
 = Observability
 
-Use OpenTelemetry to follow a request from the API through the queue to each
+Use https://github.com/open-telemetry/opentelemetry-rust[OpenTelemetry] to follow a request from the API through the queue to each
 node in a flow. Trace export is off by default. You can also
 <<metrics,scrape Prometheus metrics>> or inspect
 xref:development:editor-tools.adoc#_find_slow_parts_of_an_execution[execution timing in the editor]
@@ -17,7 +17,9 @@ For a single session, run this from the repository root:
 
 [source,shell]
 ----
-COMPOSE_PROFILES=observability OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317 just dev
+COMPOSE_PROFILES=observability \
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317 \
+just dev
 ----
 
 To keep tracing enabled, add these settings to the repository's `.env` and
@@ -63,7 +65,7 @@ The bundled Jaeger stores traces in memory. Restarting it clears the traces.
 [#production]
 == Export to a production collector
 
-. Configure your OpenTelemetry Collector with an OTLP/gRPC receiver reachable
+. Configure your https://github.com/open-telemetry/opentelemetry-collector[OpenTelemetry Collector] with an OTLP/gRPC receiver reachable
   from every server and worker. Enable TLS and route the `traces` pipeline to
   your tracing backend. The repository's `examples/observability/collector.yaml`
   is for local testing: it listens on loopback and prints spans to the log.
