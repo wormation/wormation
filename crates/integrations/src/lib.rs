@@ -47,7 +47,9 @@ fn field<'a>(credential: &'a Resolved, name: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("credential is missing `{name}`"))
 }
 
-fn port(credential: &Resolved, default: u16) -> Result<u16, String> {
+fn port(credential: &Resolved, kind: &str) -> Result<u16, String> {
+    let default = wormation_credentials::endpoint::default_port(kind, &credential.public)
+        .ok_or("connection has no default port")?;
     credential
         .public
         .get("port")

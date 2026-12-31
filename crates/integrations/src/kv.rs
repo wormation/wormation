@@ -20,7 +20,7 @@ pub fn register(registry: &mut Registry) {
 
 async fn connect(credential: &Resolved) -> Result<MultiplexedConnection, String> {
     let host = super::field(credential, "host")?.to_owned();
-    let port = super::port(credential, 6379)?;
+    let port = super::port(credential, "redis")?;
     let address = if super::tls(credential)? {
         ConnectionAddr::TcpTls {
             host,

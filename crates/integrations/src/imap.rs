@@ -20,7 +20,7 @@ type MailSession = Session<ReadLimit<TlsStream<TcpStream>>>;
 
 async fn connect(credential: &Resolved) -> Result<MailSession, String> {
     let host = super::field(credential, "host")?;
-    let port = super::port(credential, 993)?;
+    let port = super::port(credential, "imap")?;
     let user = super::field(credential, "username")?;
     let password = credential
         .secrets

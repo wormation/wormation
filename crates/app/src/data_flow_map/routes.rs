@@ -45,6 +45,9 @@ impl Graph {
             (!query.plugins_only || c.plugin.is_some())
                 && (name_matches
                     || c.system_name.to_lowercase().contains(search)
+                    || c.connection_name.to_lowercase().contains(search)
+                    || (!c.resource_key.is_empty()
+                        && c.resource_name.to_lowercase().contains(search))
                     || c.plugin.as_ref().is_some_and(|p| {
                         p.export_name.to_lowercase().contains(search)
                             || p.package.to_lowercase().contains(search)
@@ -71,7 +74,7 @@ impl Graph {
         }
         let mut sources = Vec::new();
         for c in &self.contacts {
-            if c.role == "dependency" {
+            if !c.routed() {
                 continue;
             }
             wiring.boundaries.insert(&c.node_id);
@@ -108,7 +111,7 @@ impl Graph {
             visible(c)
                 && (focus.is_empty()
                     || &c.system_key == focus
-                    || (c.role != "dependency" && neighbors.contains(&c.node_id)))
+                    || (c.routed() && neighbors.contains(&c.node_id)))
         };
         let detail = !query.flow_id.is_empty();
         let before = self.contacts.iter().filter(|c| keep(c)).count()

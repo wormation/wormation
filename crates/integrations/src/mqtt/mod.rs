@@ -42,7 +42,7 @@ impl<'a> ConnectionSettings<'a> {
         .map_err(|error| error.to_string())?;
         let host = super::field(credential, "host")?;
         let tls = super::tls(credential)?;
-        let port = super::port(credential, if tls { 8883 } else { 1883 })?;
+        let port = super::port(credential, "mqtt")?;
         let login = super::field(credential, "username")
             .ok()
             .map(|username| {

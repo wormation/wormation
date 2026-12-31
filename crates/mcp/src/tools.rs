@@ -3602,18 +3602,19 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Map configured data paths across published flows. Set include_routes to connect adjacent systems through internal steps. Match endpoints by node_id and role in the same flow revision; directed=false means direction unknown. Use plugins_only for plugin connections, flow_id for steps and named ports, or system_key for system focus. Continue with cursor=next_cursor even after empty pages. include_connections needs credentials:read. No execution activity or payloads.",
+        description = "Map configured data paths across published flows. Set include_routes to connect adjacent systems through internal steps. Match endpoints by node_id and role in the same flow revision; directed=false means direction unknown. Use plugins_only for plugin connections, flow_id for steps and named ports, or system_key for system focus. Continue with cursor=next_cursor even after empty pages. include_connections needs credentials:read. Flows with the same system_key share a source or destination, and the same resource_key a table, topic or folder; an empty resource_key is unknown. No execution activity or payloads.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_data_flow_map(
         &self,
         Extension(parts): Extension<Parts>,
-        Parameters(input): Parameters<wormation_app::data_flow_map::Query>,
+        Parameters(mut input): Parameters<wormation_app::data_flow_map::Query>,
     ) -> Tool {
         let tenant_id = tenant(&parts, Scope::FlowsRead)?;
         if input.include_connections {
             tenant(&parts, Scope::CredentialsRead)?;
         }
+        input.table_names = tenant(&parts, Scope::TablesRead).is_ok();
         let page = wormation_app::data_flow_map::get(&self.pool, &self.registry, tenant_id, input)
             .await
             .map_err(app_error)?;

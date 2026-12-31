@@ -1,7 +1,8 @@
 //! Published map inputs. Keep execution data, draft bodies and sealed fields out of this read.
 use crate::{Result, Uuid};
 use serde_json::Value;
-use sqlx::PgExecutor;
+use sqlx::{PgExecutor, types::Json};
+use wormation_credentials::PublicMeta;
 
 #[derive(sqlx::FromRow)]
 pub struct Published {
@@ -42,13 +43,37 @@ pub async fn page(
     .await?)
 }
 
-pub async fn names(
+/// Public connection fields only. Sealed values stay in the database.
+#[derive(sqlx::FromRow)]
+pub struct Connection {
+    pub id: Uuid,
+    pub name: String,
+    pub kind: String,
+    pub public_meta: Json<PublicMeta>,
+}
+
+pub async fn connections(
+    db: impl PgExecutor<'_>,
+    tenant: Uuid,
+    ids: &[Uuid],
+) -> Result<Vec<Connection>> {
+    Ok(sqlx::query_as(
+        "SELECT id, name, type AS kind, public_meta FROM credentials
+          WHERE tenant_id=$1 AND id=ANY($2)",
+    )
+    .bind(tenant)
+    .bind(ids)
+    .fetch_all(db)
+    .await?)
+}
+
+pub async fn tables(
     db: impl PgExecutor<'_>,
     tenant: Uuid,
     ids: &[Uuid],
 ) -> Result<Vec<(Uuid, String)>> {
     Ok(
-        sqlx::query_as("SELECT id, name FROM credentials WHERE tenant_id=$1 AND id=ANY($2)")
+        sqlx::query_as("SELECT id, name FROM internal_tables WHERE tenant_id=$1 AND id=ANY($2)")
             .bind(tenant)
             .bind(ids)
             .fetch_all(db)
@@ -97,22 +122,21 @@ pub struct PluginUse<'a> {
 }
 
 /// A credential can be shared across versions and providers. Only group
-/// connections bound to this exact export whose recipe takes the origin from
-/// the credential. A fixed-origin recipe or an HTTP auth override identifies
-/// a login, not a destination.
+/// connections bound to this exact export. The last column is set for a recipe
+/// with a fixed origin, where the credential identifies an account of that
+/// service. An HTTP auth override has no binding and stays out.
 pub async fn plugin_connections(
     db: impl PgExecutor<'_>,
     tenant: Uuid,
     uses: &[PluginUse<'_>],
-) -> Result<Vec<(String, Uuid)>> {
+) -> Result<Vec<(String, Uuid, Option<String>)>> {
     Ok(sqlx::query_as(
-        "SELECT u.node, u.credential
+        "SELECT u.node, u.credential, p.credential_recipes->a.recipe->'definition'->>'origin'
            FROM unnest($2::text[], $3::text[], $4::text[], $5::uuid[]) u(node, kind, export, credential)
            JOIN active_plugin_credentials a ON a.tenant_id=$1 AND a.id=u.credential
            JOIN plugin_access p ON p.tenant_id=$1 AND p.installation=a.installation
             AND u.kind=ANY(p.kinds)
-          WHERE NOT (p.credential_recipes->a.recipe->'definition' ? 'origin')
-            AND EXISTS (SELECT FROM jsonb_array_elements(p.credential_recipes->a.recipe->'bindings') b
+          WHERE EXISTS (SELECT FROM jsonb_array_elements(p.credential_recipes->a.recipe->'bindings') b
                          WHERE b->'kinds' ? u.export)",
     )
     .bind(tenant)

@@ -240,12 +240,30 @@ message DataFlowContact {
   string node_name = 2;
   string system_key = 3;
   string system_name = 4;
-  // read, write, request, response, event, unknown or dependency.
+  // read, write, request, response, event, unknown, tool or dependency.
+  // tool is a service an agent can call. It never appears in a route.
   string role = 5;
   string operation = 6;
   string status = 7;
   string target_flow_id = 8;
   DataFlowPlugin plugin = 9;
+  // Why uses share a system_key: endpoint, account, connection, internal or
+  // unresolved. Unresolved systems belong to a single node.
+  string basis = 10;
+  // database, mail, files, broker, api, ai, server, plugin, internal or system.
+  string category = 11;
+  // Saved connection behind this use. Requires include_connections. Several
+  // connections can lead to the same system.
+  string connection_key = 12;
+  string connection_name = 13;
+  // Host or origin without usernames or paths.
+  string endpoint = 14;
+  // Part of the system, such as a table. The key is empty if it is not known.
+  // resource_name then explains why. Never treat two unknown resources as equal.
+  string resource_key = 15;
+  string resource_name = 16;
+  // table, topic, queue, exchange, folder or mailbox.
+  string resource_kind = 17;
 }
 
 message DataFlowWire {

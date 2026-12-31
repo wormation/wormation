@@ -102,7 +102,7 @@ pub(super) async fn append_draft(
     digest.update(tenant.as_bytes());
     for field in [
         super::super::field(credential, "host")?,
-        &super::super::port(credential, 993)?.to_string(),
+        &super::super::port(credential, "imap")?.to_string(),
         super::super::field(credential, "username")?,
         &mailbox,
         &key,

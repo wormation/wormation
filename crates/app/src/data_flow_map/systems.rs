@@ -1,12 +1,11 @@
 use std::collections::HashMap;
-use url::Url;
 use wormation_db::{Uuid, data_flow_map as store};
 use wormation_engine::{FlowDefinition, Node, NodeCatalog};
 use wormation_nodes::Registry;
 use wormation_plugin_host::tenant::needs_catalog;
 use wormation_triggers::callback;
 
-use super::{Contact, Plugin, Result, Step, key, label};
+use super::{Contact, Plugin, Query, Result, Step, identity::Connections, label};
 
 pub(super) fn name(node: &Node) -> String {
     label(if node.name.is_empty() {
@@ -18,10 +17,8 @@ pub(super) fn name(node: &Node) -> String {
 
 pub(super) struct Catalog<'a> {
     registry: &'a Registry,
-    tenant: Uuid,
     plugins: HashMap<String, store::Plugin>,
-    connections: HashMap<String, Uuid>,
-    names: HashMap<Uuid, String>,
+    connections: Connections,
 }
 
 impl<'a> Catalog<'a> {
@@ -30,7 +27,7 @@ impl<'a> Catalog<'a> {
         tenant: Uuid,
         registry: &'a Registry,
         def: &FlowDefinition,
-        include_connections: bool,
+        query: &Query,
     ) -> Result<Self> {
         let kinds: Vec<_> = def
             .nodes
@@ -38,63 +35,26 @@ impl<'a> Catalog<'a> {
             .filter(|n| needs_catalog(&n.kind))
             .map(|n| n.kind.clone())
             .collect();
-        let mut map = Self {
-            registry,
-            tenant,
-            plugins: HashMap::new(),
-            connections: HashMap::new(),
-            names: HashMap::new(),
-        };
+        let mut plugins = HashMap::new();
         if !kinds.is_empty() {
             for plugin in store::plugins(&mut *tx, tenant, &kinds).await? {
-                map.plugins.insert(plugin.kind.clone(), plugin);
+                plugins.insert(plugin.kind.clone(), plugin);
             }
         }
-        if include_connections {
-            let mut plugin_uses = Vec::new();
-            for n in def.nodes.iter().filter(|n| !n.disabled) {
-                if !n.config["$expressions"]["credential"].is_null() {
-                    continue;
-                }
-                if needs_catalog(&n.kind) {
-                    if let Some((_, export)) = callback::identity(&n.kind)
-                        && let Some(credential) =
-                            n.config["credential"].as_str().and_then(|v| v.parse().ok())
-                    {
-                        plugin_uses.push(store::PluginUse {
-                            node: &n.id,
-                            kind: &n.kind,
-                            export,
-                            credential,
-                        });
-                    }
-                    continue;
-                }
-                let id = if connection_service(&n.kind).is_some() && registry.resolve(n).is_some() {
-                    registry
-                        .node_credentials(n)
-                        .ok()
-                        .and_then(|refs| match refs.as_slice() {
-                            [only] => Some(only.id),
-                            _ => None,
-                        })
-                } else {
-                    None
-                };
-                if let Some(id) = id {
-                    map.connections.insert(n.id.clone(), id);
-                }
-            }
-            if !plugin_uses.is_empty() {
-                map.connections
-                    .extend(store::plugin_connections(&mut *tx, tenant, &plugin_uses).await?);
-            }
-            let ids: Vec<_> = map.connections.values().copied().collect();
-            if !ids.is_empty() {
-                map.names = store::names(tx, tenant, &ids).await?.into_iter().collect();
-            }
-        }
-        Ok(map)
+        let connections = Connections::load(
+            tx,
+            tenant,
+            registry,
+            def,
+            query.include_connections,
+            query.table_names,
+        )
+        .await?;
+        Ok(Self {
+            registry,
+            plugins,
+            connections,
+        })
     }
 
     pub fn plugin(&self, n: &Node) -> Option<Plugin> {
@@ -179,75 +139,17 @@ impl<'a> Catalog<'a> {
     pub fn contacts(&self, n: &Node, step: &Step, flow: &str, result: &mut Vec<Contact>) {
         let kind = n.kind.as_str();
         let plugin = step.plugin.as_ref();
-        let mut status = step.warning.clone();
-        let mut system_key = key((self.tenant, "node", flow, &n.id));
-        let system_name = if kind == "core.http" && plugin.is_none() {
-            if n.config["$expressions"]["url"].is_null()
-                && let Some(origin) = n.config["url"].as_str().and_then(origin)
-            {
-                system_key = key((self.tenant, "http", &origin));
-                origin
-            } else {
-                status = "Dynamic or unavailable destination".into();
-                "HTTP".into()
-            }
-        } else if kind == "trigger.webhook" && plugin.is_none() {
-            "Webhook caller unknown".into()
-        } else {
-            let service = if let Some(plugin) = plugin {
-                let service = if plugin.package.is_empty() {
-                    &plugin.export_name
-                } else {
-                    &plugin.package
-                };
-                format!("Plugin · {service}")
-            } else if let Some(service) = connection_service(kind) {
-                service.to_owned()
-            } else if kind.starts_with("integration.")
-                || matches!(
-                    kind,
-                    "trigger.file"
-                        | "trigger.sse"
-                        | "trigger.githubIssues"
-                        | "trigger.rss"
-                        | "core.network"
-                        | "ai.callExternalAgent"
-                )
-                || self.registry.resolve(n).is_none()
-            {
-                self.registry.resolve(n).map_or_else(
-                    || "Unknown node".into(),
-                    |r| label(&r.descriptor().display_name),
-                )
-            } else {
-                return;
-            };
-            if let Some(id) = self.connections.get(&n.id) {
-                if let Some(connection) = self.names.get(id) {
-                    system_key = key((self.tenant, "connection", &service, id));
-                    format!("{service} · {} · {}", label(connection), &system_key[..6])
-                } else {
-                    status = "Missing connection".into();
-                    service
-                }
-            } else {
-                if status.is_empty() {
-                    status = "Endpoint unspecified or hidden".into();
-                }
-                service
-            }
+        let Some(system) = self.connections.system(self.registry, n, step, flow) else {
+            return;
         };
         let mut add = |role, operation| {
             result.push(Contact {
                 node_id: n.id.clone(),
                 node_name: step.name.clone(),
-                system_key: system_key.clone(),
-                system_name: system_name.clone(),
                 role,
                 operation,
-                status: status.clone(),
                 plugin: plugin.cloned(),
-                ..Default::default()
+                ..system.clone()
             })
         };
         if step.trigger {
@@ -263,32 +165,16 @@ impl<'a> Catalog<'a> {
             let (role, operation) = operation(kind, n.config["operation"].as_str());
             add(role, operation);
         }
+        for tool in self.connections.tools(n, flow) {
+            result.push(Contact {
+                node_id: n.id.clone(),
+                node_name: step.name.clone(),
+                role: "tool",
+                operation: "Optional agent tool",
+                ..tool
+            });
+        }
     }
-}
-
-// Only connections that identify a destination, never generic authentication.
-fn connection_service(kind: &str) -> Option<&'static str> {
-    Some(match kind {
-        "integration.postgres" => "PostgreSQL",
-        "integration.mysql" => "MySQL",
-        "integration.mariadb" => "MariaDB",
-        "integration.mssql" => "SQL Server",
-        "integration.oracle" => "Oracle",
-        "integration.sftp" => "SFTP",
-        "integration.ftp" => "FTP",
-        "integration.s3" => "S3",
-        "integration.smtp" => "SMTP",
-        "integration.imap" | "trigger.imap" => "IMAP",
-        "integration.mqtt" | "trigger.mqtt" => "MQTT",
-        "integration.kafka" | "trigger.kafka" => "Kafka",
-        "integration.rabbitmq" | "trigger.rabbitmq" => "RabbitMQ",
-        "integration.redis" => "Redis",
-        "integration.ldap" => "LDAP",
-        "integration.ssh" | "integration.sshCommand" => "SSH",
-        "ai.chat" | "ai.agent" | "ai.classify" | "ai.extract" | "ai.embed" | "ai.yesNo"
-        | "ai.decide" => "AI provider",
-        _ => return None,
-    })
 }
 
 // Never echo an arbitrary operation string, SQL or a rendered template.
@@ -306,6 +192,22 @@ fn operation(kind: &str, op: Option<&str>) -> (&'static str, &'static str) {
             Some("upsert") => ("write", "Upsert"),
             Some("update") => ("write", "Update"),
             Some("delete") => ("write", "Delete"),
+            _ => ("unknown", "Uses"),
+        },
+        "core.internal_table" => match op {
+            None | Some("list") => ("read", "List rows"),
+            Some("get") => ("read", "Get row"),
+            Some("exists") => ("read", "Row exists"),
+            Some("create") => ("write", "Create row"),
+            Some("upsert") => ("write", "Upsert row"),
+            Some("update") => ("write", "Update row"),
+            Some("delete") => ("write", "Delete row"),
+            _ => ("unknown", "Uses"),
+        },
+        "ai.vectorStore" => match op {
+            None | Some("search") => ("read", "Search"),
+            Some("upsert") => ("write", "Upsert"),
+            Some("replaceDocuments") => ("write", "Replace documents"),
             _ => ("unknown", "Uses"),
         },
         "integration.sftp" | "integration.ftp" | "integration.s3" => match op {
@@ -336,28 +238,6 @@ fn operation(kind: &str, op: Option<&str>) -> (&'static str, &'static str) {
     }
 }
 
-fn origin(input: &str) -> Option<String> {
-    let (scheme, rest) = input.split_once("://")?;
-    if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
-        return None;
-    }
-    let authority = rest.split(['/', '?', '#']).next()?;
-    if authority.is_empty()
-        || input.chars().any(char::is_control)
-        || !authority
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b".-:[]".contains(&c))
-    {
-        return None;
-    }
-    let url = Url::parse(input).ok()?;
-    (matches!(url.scheme(), "http" | "https")
-        && url.has_host()
-        && url.username().is_empty()
-        && url.password().is_none())
-    .then(|| url.origin().ascii_serialization())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -368,10 +248,8 @@ mod tests {
         let registry = Registry::with_builtins(&Default::default());
         let catalog = Catalog {
             registry: &registry,
-            tenant: Uuid::nil(),
             plugins: HashMap::new(),
-            connections: HashMap::new(),
-            names: HashMap::new(),
+            connections: Connections::none(),
         };
         let def = serde_json::from_value(serde_json::json!({
             "nodes":[
@@ -445,10 +323,8 @@ mod tests {
         };
         let catalog = Catalog {
             registry: &registry,
-            tenant: Uuid::nil(),
             plugins: HashMap::from([(kind.into(), plugin)]),
-            connections: HashMap::new(),
-            names: HashMap::new(),
+            connections: Connections::none(),
         };
         let def = serde_json::from_value(serde_json::json!({
             "nodes":[{"id":"start","type":"trigger.start"},{"id":"code","type":"core.code"},
@@ -485,10 +361,8 @@ mod tests {
         };
         let catalog = Catalog {
             registry: &registry,
-            tenant: Uuid::nil(),
             plugins: HashMap::from([(kind.into(), plugin)]),
-            connections: HashMap::new(),
-            names: HashMap::new(),
+            connections: Connections::none(),
         };
         let def = serde_json::from_value(serde_json::json!({
             "nodes":[{"id":"event","type":kind},{"id":"missing","type":"tenantpkg.shop.action@1.0:missing"}],
@@ -501,26 +375,6 @@ mod tests {
         assert_eq!(graph.contacts[1].role, "unknown");
         assert_eq!(graph.contacts[1].plugin.as_ref().unwrap().status, "missing");
         assert!(!graph.steps[1].warning.is_empty());
-    }
-
-    #[test]
-    fn only_a_literal_origin_is_public() {
-        assert_eq!(
-            origin("https://SHOP.test:443/{{id}}?token=x#secret").as_deref(),
-            Some("https://shop.test")
-        );
-        for value in [
-            "https://{{host}}/x",
-            "https://a@b",
-            "https://a\\@b",
-            "https:///secret",
-            "ftp://shop.test",
-            "https://a%40b",
-            "https://a\nb",
-            "https:private.test/path://other.test",
-        ] {
-            assert_eq!(origin(value), None);
-        }
     }
 
     #[test]
@@ -545,6 +399,10 @@ mod tests {
             ("integration.sftp", "list", "unknown"),
             ("integration.rss", "", "read"),
             ("integration.ldap", "", "read"),
+            ("core.internal_table", "list", "read"),
+            ("core.internal_table", "upsert", "write"),
+            ("ai.vectorStore", "search", "read"),
+            ("ai.vectorStore", "replaceDocuments", "write"),
         ] {
             assert_eq!(operation(kind, Some(op)).0, role);
         }

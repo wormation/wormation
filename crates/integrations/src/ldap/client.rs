@@ -187,12 +187,7 @@ impl Client {
         let host = crate::field(credential, "host")?;
         let security = LdapSecurity::parse(credential.public.get("tls").map(String::as_str))
             .map_err(|error| error.to_string())?;
-        let default = if security == LdapSecurity::Ldaps {
-            636
-        } else {
-            389
-        };
-        let port = crate::port(credential, default)?;
+        let port = crate::port(credential, "ldap")?;
         let user = credential.public.get("bindDn").map_or("", String::as_str);
         let password = credential.secrets.get("password").unwrap_or_default();
         // Servers may accept a name without a password as an anonymous sign-in.

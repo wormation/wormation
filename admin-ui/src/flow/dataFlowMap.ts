@@ -52,8 +52,9 @@ export function filterOverview(flows: DataFlowGraph[], filters: {
       (!filters.pluginsOnly || c.plugin)
       && (matches || c.systemName.toLowerCase().includes(term) || c.plugin?.package.toLowerCase().includes(term)
         || (endpointHint(c) && stepContext(c).toLowerCase().includes(term))
+        || c.connectionName.toLowerCase().includes(term) || (c.resourceKey && c.resourceName.toLowerCase().includes(term))
         || c.plugin?.exportName.toLowerCase().includes(term)))
-    const keys = new Map(contacts.filter(c => c.role !== 'dependency').map(c => [c.nodeId, c.systemKey]))
+    const keys = new Map(contacts.filter(routed).map(c => [c.nodeId, c.systemKey]))
     const neighbors = new Set<string>()
     const routes = flow.routes.filter(r => {
       const a = keys.get(r.fromNodeId)
@@ -63,7 +64,7 @@ export function filterOverview(flows: DataFlowGraph[], filters: {
       neighbors.add(r.toNodeId)
       return true
     })
-    if (filters.systemKey) contacts = contacts.filter(c => c.systemKey === filters.systemKey || neighbors.has(c.nodeId))
+    if (filters.systemKey) contacts = contacts.filter(c => c.systemKey === filters.systemKey || (routed(c) && neighbors.has(c.nodeId)))
     return contacts.length ? [{ ...flow, contacts, routes }] : []
   })
 }
@@ -120,8 +121,9 @@ export function systemRoutes(rows: DataFlowGraph[]) {
   return [...result.values()]
 }
 
-export type SystemKind = 'system' | 'step' | 'plugin' | 'database' | 'mail' | 'api' | 'files' | 'broker'
-type Card = {
+const categories = ['database', 'mail', 'api', 'files', 'broker', 'server', 'ai', 'internal', 'plugin', 'system'] as const
+export type SystemKind = typeof categories[number] | 'step' | 'flow'
+export type Card = {
   title: string
   subtitle: string
   hint?: string
@@ -131,7 +133,7 @@ type Card = {
   muted?: boolean
 }
 type Column = { id: string, data: Card }[]
-type Link = { id: string, source: string, target: string, text: string, role: string, reverse?: boolean, description?: string, via?: number }
+export type Link = { id: string, source: string, target: string, text: string, role: string, reverse?: boolean, both?: boolean, description?: string, via?: number }
 
 // Opposite directions share a lane but keep separate arrowheads.
 function canvas(columns: Column[], links: Link[]) {
@@ -152,16 +154,16 @@ function canvas(columns: Column[], links: Link[]) {
   return { nodes, edges: drawLinks(pairs) }
 }
 
-function drawLinks(pairs: Map<string, Link[]>) {
+export function drawLinks(pairs: Map<string, Link[]>) {
   const edges: Edge<{ bend: number, via?: number }>[] = []
   for (const pair of pairs.values()) {
-    pair.forEach(({ source, target, text, id, role, reverse, description, via }, i) => {
+    pair.forEach(({ source, target, text, id, role, reverse, both, description, via }, i) => {
       const color = role === 'wire' || role === 'unknown' ? 'var(--map-secondary)' : 'var(--map-accent)'
       const marker = role === 'unknown' ? undefined : { type: MarkerType.ArrowClosed, color, width: 18, height: 18 }
       const label = text.length > 25 ? `${text.slice(0, 24)}…` : text
       edges.push({
         id, type: 'map', source, target, label: label || undefined, ariaLabel: description ?? text,
-        markerEnd: reverse ? undefined : marker, markerStart: reverse ? marker : undefined,
+        markerEnd: reverse && !both ? undefined : marker, markerStart: reverse || both ? marker : undefined,
         data: { bend: (i - (pair.length - 1) / 2) * 44, via },
         style: { stroke: color, strokeWidth: 2, strokeDasharray: role === 'unknown' ? '6 4' : undefined },
       })
@@ -172,6 +174,9 @@ function drawLinks(pairs: Map<string, Link[]>) {
 
 export function systemKind(c: DataFlowContact): SystemKind {
   if (c.plugin) return 'plugin'
+  const known = categories.find(name => name === c.category)
+  if (known) return known
+  // Servers before 0.82 send no category.
   if (/^(PostgreSQL|MySQL|MariaDB|SQL Server|Oracle|Redis)\b/.test(c.systemName)) return 'database'
   if (/^(SMTP|IMAP)\b/.test(c.systemName)) return 'mail'
   if (/^(SFTP|FTP|S3)\b/.test(c.systemName)) return 'files'
@@ -182,6 +187,17 @@ export function systemKind(c: DataFlowContact): SystemKind {
 
 export function serviceName(contact: DataFlowContact) {
   return contact.plugin?.package || contact.systemName.split(' · ')[0]
+}
+
+// Several nodes can reach one system. Name it after the saved connection or
+// plugin rather than the bare origin.
+export function preferred(a: DataFlowContact, b: DataFlowContact) {
+  const rank = (c: DataFlowContact) => Number(!!c.plugin) * 2 + Number(!!c.connectionName)
+  return rank(b) > rank(a) ? b : a
+}
+
+function routed(c: DataFlowContact) {
+  return c.role !== 'dependency' && c.role !== 'tool'
 }
 
 // Only replace generic endpoint notices. Missing connections, unavailable
@@ -226,11 +242,15 @@ function systemLabel(c: DataFlowContact, flow: string) {
   return { title, subtitle, name, hint, flow: '' }
 }
 
-export function systemLabels(groups: Connection[]) {
+export function systemLabels(groups: { system: DataFlowContact, flow: DataFlowGraph }[]) {
+  const best = new Map<string, { system: DataFlowContact, flow: DataFlowGraph }>()
+  for (const group of groups) {
+    const current = best.get(group.system.systemKey)
+    if (!current || preferred(current.system, group.system) !== current.system) best.set(group.system.systemKey, group)
+  }
   const labels = new Map<string, ReturnType<typeof systemLabel>>()
   const counts = new Map<string, number>()
-  for (const { system: c, flow } of groups) {
-    if (labels.has(c.systemKey)) continue
+  for (const { system: c, flow } of best.values()) {
     const label = systemLabel(c, flow.name)
     labels.set(c.systemKey, label)
     counts.set(label.name, (counts.get(label.name) ?? 0) + 1)
@@ -262,11 +282,12 @@ export function overview(groups: Connection[], routes: SystemRoute[], focus = ''
     if (system.role === 'dependency') continue
     const current = systems.get(system.systemKey)
     const entry = current ?? { contact: system, flows: new Set<string>(), active: false }
+    entry.contact = preferred(entry.contact, system)
     entry.flows.add(flow.id)
     entry.active ||= flow.active
     systems.set(system.systemKey, entry)
   }
-  const positions = systemLayout([...systems.keys()], routes)
+  const positions = systemLayout([...systems.keys()], routes.map(r => ({ from: r.from.systemKey, to: r.to.systemKey })))
   const nodes: Node<Card>[] = []
   for (const [id, { x, y }] of positions) {
     const item = systems.get(id)
@@ -313,7 +334,7 @@ export function detail(flow: DataFlowGraph) {
   const byId = new Map(flow.steps.map(s => [s.id, s]))
   const incoming = new Map<string, number>()
   const outgoing = new Map<string, DataFlowWire[]>()
-  const external = new Map(flow.contacts.map(c => [c.nodeId, c]))
+  const external = new Map(flow.contacts.filter(c => c.role !== 'tool').map(c => [c.nodeId, c]))
   const wires = flow.wires.map((wire, index) => ({ wire, index }))
     .filter(({ wire }) => byId.has(wire.from) && byId.has(wire.to))
   for (const { wire } of wires) {

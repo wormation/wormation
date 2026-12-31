@@ -1,4 +1,5 @@
 //! A projection of published definitions. The same projection drives search, gRPC and MCP.
+mod identity;
 mod routes;
 mod systems;
 
@@ -36,6 +37,10 @@ pub struct Query {
     pub include_connections: bool,
     /// Connect adjacent system contacts through internal steps.
     pub include_routes: bool,
+    /// Set by an adapter if the caller holds tables:read, never by the caller.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub table_names: bool,
 }
 
 #[derive(Serialize, Default)]
@@ -100,7 +105,7 @@ pub struct Plugin {
     pub status: &'static str,
 }
 
-#[derive(Serialize, Default)]
+#[derive(Clone, Serialize, Default)]
 pub struct Contact {
     pub node_id: String,
     pub node_name: String,
@@ -111,6 +116,32 @@ pub struct Contact {
     pub status: String,
     pub target_flow_id: String,
     pub plugin: Option<Plugin>,
+    /// Why uses are grouped: endpoint, account, connection, internal or unresolved.
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub basis: &'static str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub category: &'static str,
+    /// Opaque. Several connections can lead to one system.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub connection_key: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub connection_name: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub endpoint: String,
+    /// Empty if the resource is not known. Unknown resources are never equal.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub resource_key: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub resource_name: String,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub resource_kind: &'static str,
+}
+
+impl Contact {
+    /// Dependencies and optional tools are not steps of an item route.
+    fn routed(&self) -> bool {
+        !matches!(self.role, "dependency" | "tool")
+    }
 }
 
 fn key(parts: impl Serialize) -> String {
@@ -204,6 +235,7 @@ pub async fn get(pool: &PgPool, registry: &Registry, tenant: Uuid, query: Query)
         query.active_only,
         query.plugins_only,
         query.include_connections,
+        query.table_names,
         limit,
     ));
     let scope = if query.include_routes {
@@ -266,9 +298,7 @@ pub async fn get(pool: &PgPool, registry: &Registry, tenant: Uuid, query: Query)
             serde_json::from_value::<FlowDefinition>(row.definition),
             serde_json::from_value::<FlowSettings>(row.settings),
         ) {
-            let systems =
-                systems::Catalog::load(&mut tx, tenant, registry, &def, query.include_connections)
-                    .await?;
+            let systems = systems::Catalog::load(&mut tx, tenant, registry, &def, &query).await?;
             graph.project(&def, &systems, flow.is_some() || query.include_routes);
             let links =
                 fleet::dependencies(&mut tx, tenant, &def, settings.error_flow_id, &mut packages)
@@ -456,7 +486,7 @@ impl Graph {
                 operation,
                 status: status.into(),
                 target_flow_id,
-                plugin: None,
+                ..Default::default()
             });
         }
         Ok(())

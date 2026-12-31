@@ -168,12 +168,7 @@ async fn connect(credential: &Resolved, roots: &RootCertStore) -> Result<Session
     let password = credential.secrets.get("password").unwrap_or_default();
     let security = FtpSecurity::parse(credential.public.get("tls").map(String::as_str))
         .map_err(|error| error.to_string())?;
-    let default = if security == FtpSecurity::Implicit {
-        990
-    } else {
-        21
-    };
-    let port = super::port(credential, default)?;
+    let port = super::port(credential, "ftp")?;
     let signed_in = async {
         // A TLS 1.2 session can be resumed for every transfer. TLS 1.3 tickets are single-use, and
         // some servers accept only the few issued on the control channel.

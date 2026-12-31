@@ -41,12 +41,8 @@ impl Login {
         };
         let host = field("host")?;
         let service = field("serviceName")?;
-        let (protocol, port) = if wallet.is_some() {
-            ("TCPS", 2484)
-        } else {
-            ("TCP", 1521)
-        };
-        let port = crate::port(credential, port)?;
+        let protocol = if wallet.is_some() { "TCPS" } else { "TCP" };
+        let port = crate::port(credential, "oracle")?;
         Ok(Self {
             descriptor: format!(
                 "(DESCRIPTION=(ADDRESS=(PROTOCOL={protocol})(HOST={host})(PORT={port}))(CONNECT_DATA=(SERVICE_NAME={service})))"

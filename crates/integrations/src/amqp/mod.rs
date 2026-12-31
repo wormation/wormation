@@ -42,7 +42,7 @@ const PERSISTENT: u8 = 2;
 
 fn uri(credential: &Resolved) -> Result<AMQPUri, String> {
     let tls = super::tls(credential)?;
-    let port = super::port(credential, if tls { 5671 } else { 5672 })?;
+    let port = super::port(credential, "amqp")?;
     Ok(AMQPUri {
         scheme: if tls {
             AMQPScheme::AMQPS

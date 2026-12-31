@@ -44,4 +44,5 @@ hex.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
+wormation-integrations.workspace = true
 wormation-db = { workspace = true, features = ["claim-fixtures"] }

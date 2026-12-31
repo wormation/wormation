@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- **Data Flow Map:** The new **Shared systems** view opens first and shows
+  which published flows read from or write to the same system. Select a system
+  to see whether its flows use the same table, topic, queue, folder or mailbox
+  and which ones have several writers. The previous map is available as
+  **Routes**. MCP clients and `GetDataFlowMap` return the connection, endpoint
+  and resource behind each use.
+
+### Changed
+
+- **Data Flow Map:** Systems are recognized by where a connection leads. Two
+  credentials for one database form one system, plugins such as Gmail and GitHub
+  are grouped by account, and GraphQL, SOAP, gRPC, SSE and RSS nodes by their
+  address. Internal Tables, vector collections and the services behind AI Agent
+  tools now appear as well. Bookmarks of a selected system may no longer match.
+
+### Fixed
+
+- **Data Flow Map:** Press Enter on a system, step or line on the map to select
+  it.
+
 ## [0.81.0] - 2026-12-31
 
 ### Added

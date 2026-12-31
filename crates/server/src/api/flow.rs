@@ -180,6 +180,7 @@ impl FlowService for FlowApi {
             ));
         }
         let tenant = principal.tenant_id;
+        let table_names = principal.allows(Scope::TablesRead);
         let input = req.into_inner();
         let page = map::get(
             &self.state.pool,
@@ -195,6 +196,7 @@ impl FlowService for FlowApi {
                 limit: input.limit,
                 include_connections: input.include_connections,
                 include_routes: input.include_routes,
+                table_names,
             },
         )
         .await
@@ -250,6 +252,14 @@ impl FlowService for FlowApi {
                             status: c.status,
                             target_flow_id: c.target_flow_id,
                             plugin: c.plugin.map(plugin),
+                            basis: c.basis.into(),
+                            category: c.category.into(),
+                            connection_key: c.connection_key,
+                            connection_name: c.connection_name,
+                            endpoint: c.endpoint,
+                            resource_key: c.resource_key,
+                            resource_name: c.resource_name,
+                            resource_kind: c.resource_kind.into(),
                         })
                         .collect(),
                     wires: g

@@ -74,7 +74,7 @@ async fn open_ssh(
     jump: Option<&client::Handle<HostKey>>,
 ) -> Result<client::Handle<HostKey>, ConnectError> {
     let host = super::field(credential, "host").map_err(ConnectError::Failed)?;
-    let port = super::port(credential, 22).map_err(ConnectError::Failed)?;
+    let port = super::port(credential, "sftp").map_err(ConnectError::Failed)?;
     let mut preferred = Preferred::default();
     // RSA host keys are supported with SHA-2; exclude the legacy SHA-1 signature.
     preferred

@@ -7,10 +7,14 @@ import { useRoute, useRouter } from 'vue-router'
 import { flowClient } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import SegmentedControl from '@/components/SegmentedControl.vue'
 import DataFlowCanvas from '@/flow/DataFlowCanvas.vue'
 import DataFlowIcon from '@/flow/DataFlowIcon.vue'
 import FlowOverview from '@/flow/FlowOverview.vue'
 import { connections, detail, endpointHint, filterOverview, overview, pluginLabel, ports, serviceName, stepLabel, systemKind, systemLabels, systemRoutes, type Connection } from '@/flow/dataFlowMap'
+import { related, sharedMap, systems as listSystems, visibleSystems } from '@/flow/sharedSystems'
+import SharedSystemsFilters from '@/flow/SharedSystemsFilters.vue'
+import SharedSystemsList from '@/flow/SharedSystemsList.vue'
 import { useDataFlowPages } from '@/flow/useDataFlowPages'
 import type { DataFlowContact, DataFlowGraph, DataFlowWire } from '@/gen/wormation/v1/flow_pb'
 import { useAuthStore } from '@/stores/auth'
@@ -57,6 +61,17 @@ const expanded = computed(() => Boolean(flowId.value && (query('steps') === '1' 
 const system = computed(() => query('system'))
 const activeOnly = computed(() => query('active') === '1')
 const pluginsOnly = computed(() => query('plugins') === '1')
+// A flow, its steps and Connected only exist just in Routes.
+const sharing = computed(() => !flowId.value && query('view') !== 'routes' && query('connected') !== '1')
+const view = computed({
+  get: () => sharing.value ? 'shared' : 'routes',
+  set: value => {
+    void router.push({ query: {
+      view: value === 'routes' ? 'routes' : undefined,
+      q: route.query.q, active: route.query.active, plugins: route.query.plugins, system: route.query.system,
+    } })
+  },
+})
 const search = ref(query('q'))
 const term = refDebounced(search, 250)
 watch(() => query('q'), value => { search.value = value })
@@ -68,13 +83,13 @@ watch(term, value => {
 
 const { rows: loaded, routesAvailable, cursor, loading, failure, pause, load, refresh } = useDataFlowPages(flowId)
 const filters = computed(() => ({
-  systemKey: system.value, activeOnly: activeOnly.value, pluginsOnly: pluginsOnly.value, search: query('q'),
+  systemKey: sharing.value ? '' : system.value, activeOnly: activeOnly.value, pluginsOnly: pluginsOnly.value, search: sharing.value ? '' : query('q'),
 }))
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 const matchingRows = computed(() => flowId.value ? loaded.value : filterOverview(loaded.value, filters.value)
   .sort((a, b) => byName.compare(a.name, b.name)))
-const routes = computed(() => expanded.value || !routesAvailable.value ? [] : systemRoutes(matchingRows.value))
-const connectedOnly = computed(() => !expanded.value && routesAvailable.value && query('connected') === '1')
+const routes = computed(() => sharing.value || expanded.value || !routesAvailable.value ? [] : systemRoutes(matchingRows.value))
+const connectedOnly = computed(() => !sharing.value && !expanded.value && routesAvailable.value && query('connected') === '1')
 const rows = computed(() => {
   if (!connectedOnly.value) return matchingRows.value
   // A system can be connected in one flow and used on its own in another.
@@ -84,6 +99,34 @@ const rows = computed(() => {
     return contacts.length ? [{ ...flow, contacts }] : []
   })
 })
+const sharedFilters = computed(() => ({
+  all: query('all') === '1', search: query('q'), direction: query('direction'), category: query('type'), ai: query('ai') === '1',
+}))
+const everySystem = computed(() => sharing.value ? listSystems(matchingRows.value) : [])
+const shared = computed(() => visibleSystems(everySystem.value, sharedFilters.value, system.value))
+const sharedFlow = ref('')
+const resource = ref('')
+const pickedFlow = computed(() => sharedFlow.value ? loaded.value.find(f => f.id === sharedFlow.value) : undefined)
+const sharedList = computed(() => sharedFlow.value ? shared.value.shown.filter(s => s.flows.has(sharedFlow.value)) : shared.value.shown)
+const emphasis = computed(() => sharing.value
+  ? related(shared.value.shown, { system: system.value, resource: resource.value, flow: sharedFlow.value }) : undefined)
+const drawnFlows = computed(() => new Set(shared.value.shown.flatMap(s => [...s.flows.keys()])).size)
+const sharedCount = computed(() => shared.value.shown.filter(s => s.flows.size > 1).length)
+function setQuery(change: Record<string, string | undefined>) {
+  void router.push({ query: { ...route.query, ...change } })
+}
+function pickSystem(key: string) {
+  resource.value = ''
+  sharedFlow.value = ''
+  if (key !== system.value) setQuery({ system: key || undefined })
+}
+function pickShared(id: string) {
+  if (!id.startsWith('flow:')) return pickSystem(id === system.value ? '' : id)
+  resource.value = ''
+  sharedFlow.value = sharedFlow.value === id.slice(5) ? '' : id.slice(5)
+}
+const gone = computed(() => !!system.value && !loading.value && !cursor.value && !failure.value
+  && !loaded.value.some(f => f.contacts.some(c => c.systemKey === system.value)))
 const showWarnings = ref(false)
 const warnings = computed(() => {
   const byMessage = new Map<string, string[]>()
@@ -114,6 +157,8 @@ watch([() => route.fullPath, () => auth.user, () => loaded.value.length === 0], 
   if (mapContent.value) mapContent.value.scrollTop = 0
   showWarnings.value = false
   select('')
+  sharedFlow.value = ''
+  resource.value = ''
   showUses.value = !!system.value
   stepId.value = query('step')
 })
@@ -126,7 +171,7 @@ const listRoutes = computed(() => routes.value.length > 0 && !showUses.value)
 const systemCount = computed(() => new Set(systems.value.filter(g => g.system.role !== 'dependency').map(g => g.system.systemKey)).size)
 const unconnected = computed(() => rows.value.filter(row => !row.contacts.some(c => c.role !== 'dependency')))
 const flow = computed(() => flowId.value ? loaded.value[0] : undefined)
-const graph = computed(() => flow.value && expanded.value ? detail(flow.value) : overview(systems.value, routes.value, system.value, displays.value))
+const graph = computed(() => sharing.value ? sharedMap(shared.value.shown, system.value) : flow.value && expanded.value ? detail(flow.value) : overview(systems.value, routes.value, system.value, displays.value))
 const chosen = computed(() => groups.value.find(group => group.id === selected.value))
 const chosenRoute = computed(() => routes.value.find(r => r.id === selected.value))
 const highlight = computed(() => {
@@ -172,13 +217,18 @@ const selectedPorts = computed(() => {
 })
 const step = computed(() => flow.value?.steps.find(s => s.id === stepId.value))
 const endpoints = computed(() => flow.value?.steps.filter(s => s.id === wire.value?.from || s.id === wire.value?.to) ?? [])
-const focused = computed(() => Boolean(system.value || flowId.value))
-const filtered = computed(() => Boolean(query('q') || activeOnly.value || pluginsOnly.value || connectedOnly.value))
+const focused = computed(() => Boolean((system.value && !sharing.value) || flowId.value))
+const filtered = computed(() => Boolean(query('q') || activeOnly.value || pluginsOnly.value || connectedOnly.value
+  || (sharing.value && (query('all') || query('direction') || query('type') || query('ai')))))
 function reset() {
   search.value = ''
-  void router.push({ name: 'data-flow-map' })
+  void router.push({ name: 'data-flow-map', query: { view: route.query.view } })
 }
 const empty = computed(() => {
+  if (sharing.value && loaded.value.length) {
+    if (shared.value.single && !sharedFilters.value.all) return 'No system is used by more than one flow in this view.'
+    return shared.value.hiddenAi ? 'Only AI providers match. Turn on AI providers to see them.' : 'No matching systems. Reset the filters to see more.'
+  }
   if (connectedOnly.value && matchingRows.value.length) return 'No routes in this view. Turn off Connected only to see standalone systems.'
   if (rows.value.length) return 'No connected systems.'
   if (filtered.value || focused.value) return 'No matches. Clear the filters or focus to see more flows.'
@@ -187,7 +237,7 @@ const empty = computed(() => {
 
 function focus(id: string, via?: Connection) {
   const entry = via?.system.operation === 'On error' ? 'trigger.error' : 'trigger.subflow'
-  void router.push({ query: { flow: id, connected: route.query.connected, caller: via?.flow.id, via: via?.system.operation, entry: via && entry } })
+  void router.push({ query: { flow: id, view: route.query.view, connected: route.query.connected, caller: via?.flow.id, via: via?.system.operation, entry: via && entry } })
 }
 function toggleSteps() {
   void router.push({ query: { ...route.query, steps: expanded.value ? undefined : '1', step: undefined } })
@@ -196,12 +246,13 @@ const entries = computed(() => flow.value?.steps.filter(n => n.trigger && n.kind
 function direction(g: Connection) {
   if (g.system.role === 'unknown') return 'Direction unknown'
   if (g.system.role === 'dependency') return 'Dependency'
+  if (g.system.role === 'tool') return 'Called only if the agent chooses to'
   return g.incoming ? 'Into the flow' : 'Out of the flow'
 }
 function target(group: Connection) {
   if (group.system.targetFlowId) focus(group.system.targetFlowId, group)
   else if (group.system.role === 'dependency') select(group.id)
-  else void router.push({ query: { system: group.system.systemKey, active: route.query.active, plugins: route.query.plugins, connected: route.query.connected } })
+  else void router.push({ query: { system: group.system.systemKey, view: route.query.view, active: route.query.active, plugins: route.query.plugins, connected: route.query.connected } })
 }
 function select(id: string) {
   preview.value = ''
@@ -210,7 +261,8 @@ function select(id: string) {
   selected.value = id
 }
 function pickNode(id: string) {
-  if (expanded.value) {
+  if (sharing.value) pickShared(id)
+  else if (expanded.value) {
     select('')
     stepId.value = id
   } else if (flow.value) {
@@ -223,6 +275,7 @@ function pickNode(id: string) {
   }
 }
 function pickEdge(id: string) {
+  if (sharing.value) return pickSystem(id.split(':')[2] ?? '')
   select(id)
   if (expanded.value && flow.value) wire.value = flow.value.wires[Number(id.slice(5))]
   else showUses.value = false
@@ -232,7 +285,7 @@ function nodeLink(row: DataFlowGraph, id: string) {
 }
 function inspect(row: DataFlowGraph, contact: DataFlowContact) {
   if (!expanded.value) {
-    void router.push({ query: { flow: row.id, step: contact.nodeId } })
+    void router.push({ query: { flow: row.id, view: route.query.view, step: contact.nodeId } })
   } else pickNode(contact.nodeId)
 }
 const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.value || w.to === stepId.value) ?? [])
@@ -262,11 +315,17 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
           </Button>
           <strong v-else-if="fullscreen">Data Flow Map</strong>
           <div
-            v-if="system"
+            v-if="system && !sharing"
             class="flex min-w-0 items-center gap-2 rounded-md bg-primary/10 px-3 py-2 text-sm font-semibold wrap-anywhere"
           >
             <Server class="size-4 shrink-0" />{{ systemName }}
           </div>
+          <SegmentedControl
+            v-if="!flowId"
+            v-model="view"
+            aria-label="View"
+            :options="[{ value: 'shared', label: 'Shared systems' }, { value: 'routes', label: 'Routes' }]"
+          />
           <template v-if="!flowId">
             <div class="relative min-w-0 flex-[1_1_16rem] sm:max-w-sm">
               <Search class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -275,7 +334,7 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
                 type="search"
                 class="pl-9"
                 aria-label="Search flows or systems"
-                :placeholder="system ? 'Search within this system' : 'Search flows, systems or plugins'"
+                :placeholder="system && !sharing ? 'Search within this system' : 'Search flows, systems or plugins'"
                 :maxlength="200"
               />
             </div>
@@ -298,6 +357,13 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
                 >
                 Plugins only
               </label>
+              <SharedSystemsFilters
+                v-if="sharing"
+                :filters="sharedFilters"
+                :single="shared.single"
+                :hidden-ai="shared.hiddenAi"
+                @change="setQuery"
+              />
             </div>
           </template>
           <template v-if="flow">
@@ -336,7 +402,7 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
             </button>
           </template>
           <label
-            v-if="routesAvailable && !expanded"
+            v-if="routesAvailable && !expanded && !sharing"
             class="flex cursor-pointer items-center gap-2 text-sm"
             title="Hide systems without a route to another visible system"
           >
@@ -344,14 +410,14 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
               type="checkbox"
               class="size-4 accent-primary"
               :checked="connectedOnly"
-              @change="router.push({ query: { ...route.query, connected: connectedOnly ? undefined : '1' } })"
+              @change="router.push({ query: { ...route.query, view: 'routes', connected: connectedOnly ? undefined : '1' } })"
             >
             Connected only
           </label>
           <button
             v-if="!flowId && filtered"
             class="text-sm underline underline-offset-4"
-            @click="router.push({ query: { system: system || undefined } })"
+            @click="router.push({ query: { view: route.query.view, system: system || undefined } })"
           >
             Reset filters
           </button>
@@ -389,11 +455,14 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
             >
               <span class="inline-flex items-center gap-1.5">
                 <Workflow class="size-4 text-[var(--primary-text)]" />
-                {{ rows.length }} {{ rows.length === 1 ? 'flow' : 'flows' }}
+                {{ sharing ? drawnFlows : rows.length }} {{ (sharing ? drawnFlows : rows.length) === 1 ? 'flow' : 'flows' }}
               </span>
               <span class="inline-flex items-center gap-1.5">
                 <Server class="size-4 text-[var(--primary-text)]" />
-                {{ systemCount }} {{ systemCount === 1 ? 'system' : 'systems' }}
+                <template v-if="sharing">
+                  {{ sharedCount }} shared {{ sharedCount === 1 ? 'system' : 'systems' }}{{ cursor ? ' so far' : '' }}
+                </template>
+                <template v-else>{{ systemCount }} {{ systemCount === 1 ? 'system' : 'systems' }}</template>
               </span>
               <span
                 v-if="routes.length"
@@ -436,7 +505,7 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
               {{ loading ? 'Pause' : 'Resume' }}
             </Button>
             <div
-              v-if="groups.length"
+              v-if="sharing ? shared.shown.length : groups.length"
               class="ml-auto"
             >
               <Button
@@ -446,7 +515,7 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
                 :aria-pressed="showList"
                 @click="showList = !showList"
               >
-                <ListTree /> {{ showList ? 'Hide' : 'Show' }} connections
+                <ListTree /> {{ showList ? 'Hide' : 'Show' }} {{ sharing ? 'systems' : 'connections' }}
               </Button>
               <button
                 v-if="showList"
@@ -454,7 +523,7 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
                 class="list-jump inline-flex items-center gap-1 font-medium underline underline-offset-4"
                 @click="goTo(sidebar)"
               >
-                <ListTree class="size-4" /> Connections ({{ listRoutes ? routes.length : groups.length }})
+                <ListTree class="size-4" /> {{ sharing ? `Systems (${sharedList.length})` : `Connections (${listRoutes ? routes.length : groups.length})` }}
               </button>
               <Button
                 v-else
@@ -463,7 +532,7 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
                 variant="outline"
                 @click="showList = true"
               >
-                Show connections
+                Show {{ sharing ? 'systems' : 'connections' }}
               </Button>
             </div>
           </div>
@@ -482,7 +551,26 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
             </Button>
           </div>
           <p
-            v-if="!routesAvailable && !expanded && rows.length"
+            v-if="gone"
+            role="alert"
+            class="text-sm"
+          >
+            This system is no longer on the map.
+            <button
+              class="underline underline-offset-4"
+              @click="setQuery({ system: undefined })"
+            >
+              Show all systems
+            </button>
+          </p>
+          <p
+            v-if="sharing && !auth.editor && loaded.length"
+            class="text-sm text-muted-foreground"
+          >
+            Some shared connections are hidden. Your role cannot view credentials.
+          </p>
+          <p
+            v-if="!routesAvailable && !expanded && !sharing && rows.length"
             class="text-sm text-muted-foreground"
           >
             System routes are unavailable on this server. Select a flow to inspect its steps.
@@ -518,10 +606,11 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
                 :selection="highlight"
                 :preview="preview"
                 :steps="expanded"
+                :related="emphasis"
                 @preview="preview = $event"
                 @node="pickNode"
                 @edge="pickEdge"
-                @clear="select('')"
+                @clear="sharing ? pickSystem('') : select('')"
               />
               <div
                 v-else-if="loading"
@@ -529,18 +618,30 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
               >
                 Loading published flows…
               </div>
-              <p
-                v-else-if="!failure && !cursor"
-                class="rounded-lg border border-dashed p-8 text-center text-muted-foreground"
+              <div
+                v-else-if="!failure && !cursor && !gone"
+                class="space-y-3 rounded-lg border border-dashed p-8 text-center text-muted-foreground"
               >
-                {{ empty }}
-              </p>
+                <p>{{ empty }}</p>
+                <Button
+                  v-if="sharing && shared.single && !sharedFilters.all"
+                  variant="outline"
+                  @click="setQuery({ all: '1' })"
+                >
+                  Show all systems
+                </Button>
+              </div>
               <div
                 v-if="graph.nodes.length"
                 class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground"
               >
                 <strong class="font-medium text-foreground">Configured data flow</strong>
-                <span v-if="expanded">→ Step connection · Output → Input</span>
+                <template v-if="sharing">
+                  <span>Flow → System · Writes or sends</span>
+                  <span>System → Flow · Reads or triggers</span>
+                  <span>┄ Direction unknown</span>
+                </template>
+                <span v-else-if="expanded">→ Step connection · Output → Input</span>
                 <template v-else-if="routes.length">
                   <span>→ Data direction</span>
                   <span v-if="routes.some(r => !r.directed)">┄ Direction unknown</span>
@@ -550,7 +651,7 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
               </div>
             </div>
             <div
-              v-if="chosenRoute || chosen || step || wire || (groups.length && showList)"
+              v-if="sharing ? sharedList.length && showList : chosenRoute || chosen || step || wire || (groups.length && showList)"
               ref="sidebar"
               tabindex="-1"
               class="map-sidebar flex min-w-0 flex-col gap-2"
@@ -561,6 +662,19 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
               >
                 <ArrowLeft class="size-4 rotate-90" /> Back to map
               </button>
+              <SharedSystemsList
+                v-if="sharing"
+                :systems="sharedList"
+                :selected="system"
+                :resource="resource"
+                :flow="pickedFlow"
+                :link="nodeLink"
+                @system="pickSystem"
+                @resource="resource = $event"
+                @open="focus($event.id)"
+                @inspect="inspect"
+                @clear="sharedFlow = ''"
+              />
               <section
                 v-if="chosenRoute || chosen || step || wire"
                 :key="selected || stepId"
@@ -701,7 +815,7 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
                 </p>
               </section>
               <section
-                v-if="groups.length && showList"
+                v-if="!sharing && groups.length && showList"
                 aria-label="Connections"
                 class="flex min-h-32 flex-1 flex-col overflow-hidden rounded-xl border bg-card text-card-foreground"
               >
@@ -838,7 +952,7 @@ const adjacent = computed(() => flow.value?.wires.filter(w => w.from === stepId.
               </section>
             </div>
           </div>
-          <details v-if="!flowId && !system && unconnected.length">
+          <details v-if="!flowId && !system && unconnected.length && (!sharing || sharedFilters.all)">
             <summary class="cursor-pointer">
               Flows without identified connections ({{ unconnected.length }})
             </summary>

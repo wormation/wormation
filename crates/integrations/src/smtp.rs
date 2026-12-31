@@ -32,12 +32,9 @@ const CREDENTIALS: &[CredentialField] = &[CredentialField {
 
 fn transport(credential: &Resolved) -> Result<AsyncSmtpTransport<Tokio1Executor>, String> {
     let host = super::field(credential, "host")?;
-    let (builder, port) = match credential.public.get("tls").map(String::as_str) {
-        None | Some("" | "starttls") => (
-            AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host),
-            587,
-        ),
-        Some("implicit") => (AsyncSmtpTransport::<Tokio1Executor>::relay(host), 465),
+    let builder = match credential.public.get("tls").map(String::as_str) {
+        None | Some("" | "starttls") => AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(host),
+        Some("implicit") => AsyncSmtpTransport::<Tokio1Executor>::relay(host),
         Some(_) => return Err("choose starttls or implicit for SMTP TLS".into()),
     };
     let user = super::field(credential, "username")?;
@@ -47,7 +44,7 @@ fn transport(credential: &Resolved) -> Result<AsyncSmtpTransport<Tokio1Executor>
         .ok_or("SMTP password is missing")?;
     Ok(builder
         .map_err(|_| "invalid SMTP host")?
-        .port(super::port(credential, port)?)
+        .port(super::port(credential, "smtp")?)
         .timeout(Some(super::TIMEOUT))
         .credentials(Credentials::new(user.into(), password.into()))
         .build())

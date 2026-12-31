@@ -24,7 +24,7 @@ beforeEach(() => {
   get.mockReset().mockResolvedValue(page)
 })
 
-async function show(path = '/flows/data-flow-map', role = 'editor') {
+async function show(path = '/flows/data-flow-map?view=routes', role = 'editor') {
   const pinia = createPinia()
   const auth = useAuthStore(pinia)
   auth.user = create(UserSchema, { tenantId: 'tenant', role })
@@ -55,7 +55,7 @@ async function show(path = '/flows/data-flow-map', role = 'editor') {
 
 it('continues past sparse pages, supports focus and Back, and keeps viewers at service level', async () => {
   get.mockResolvedValueOnce(create(GetDataFlowMapResponseSchema, { nextCursor: 'second' }))
-  const { router, view, press } = await show('/flows/data-flow-map?q=Import&active=1', 'viewer')
+  const { router, view, press } = await show('/flows/data-flow-map?view=routes&q=Import&active=1', 'viewer')
   expect(get.mock.lastCall?.[0]).toMatchObject({ cursor: 'second', includeConnections: false })
   get.mockResolvedValueOnce(create(GetDataFlowMapResponseSchema, { flows: [{
     id: graph.id, version: graph.version, wires: [{ from: 'in', fromPort: 'main', to: 'save', toPort: 'input1' }],
@@ -87,7 +87,7 @@ it('pauses and resumes a scan, applies filters to later pages and reuses the ove
   await press('Pause')
   expect(signal?.aborted).toBe(true)
   expect(view.text()).toContain('Paused')
-  await router.push({ query: { q: 'Export' } })
+  await router.push({ query: { view: 'routes', q: 'Export' } })
   await press('Resume')
   expect(get.mock.lastCall?.[0]).toMatchObject({ cursor: 'second' })
   expect(view.get('[aria-label="Connections"]').text()).toContain('Export')
@@ -170,7 +170,7 @@ it('collapses flow warnings, groups repeated messages and counts only filtered f
   expect(details.isVisible()).toBe(true)
   expect(details.findAll('dt').map(item => item.text())).toEqual([unreadable, warning])
   expect(details.findAll('dd').map(item => item.text())).toEqual(['Archive', 'Hello Plugins, Test Discord'])
-  await router.push({ query: { q: 'Discord' } })
+  await router.push({ query: { view: 'routes', q: 'Discord' } })
   await flushPromises()
   expect(view.get('button[aria-expanded]').text()).toBe('1 warning')
   expect(view.find('#map-warnings').exists()).toBe(false)
@@ -178,7 +178,7 @@ it('collapses flow warnings, groups repeated messages and counts only filtered f
   expect(view.get('#map-warnings dd').text()).toBe('Test Discord')
   await press('1 warning')
   expect(view.find('#map-warnings').exists()).toBe(false)
-  await router.push({ query: { q: 'Import' } })
+  await router.push({ query: { view: 'routes', q: 'Import' } })
   await flushPromises()
   expect(view.text()).not.toContain('warning')
 })
@@ -225,7 +225,7 @@ it('waits for route summaries, lists contributors and restores the systems view 
   await press('Show steps')
   expect(view.text()).toContain('Prepare order')
   await press('Systems only')
-  expect(router.currentRoute.value.query).toEqual({ flow: 'import' })
+  expect(router.currentRoute.value.query).toEqual({ flow: 'import', view: 'routes' })
   expect(view.text()).not.toContain('Prepare order')
   expect(get).toHaveBeenCalledTimes(3)
 })
@@ -256,7 +256,7 @@ it('hides isolated systems after other filters, retaining dashed routes and all 
   expect(list.text()).toContain('Import')
   expect(list.text()).toContain('Relay')
   expect(list.text()).not.toContain('Standalone')
-  await router.push({ query: { connected: '1', q: 'Service' } })
+  await router.push({ query: { view: 'routes', connected: '1', q: 'Service' } })
   await flushPromises()
   expect(view.text()).toContain('Turn off Connected only')
   expect(view.find('[aria-label="Connections"]').exists()).toBe(false)
@@ -290,4 +290,75 @@ it('distinguishes servers without route support from a flow without systems', as
   expect(view.text()).not.toContain('System routes are unavailable')
   await press('Show steps')
   expect(view.text()).toContain('Only step')
+})
+
+const warehouse = { systemKey: 'db', systemName: 'PostgreSQL · Warehouse · db', category: 'database', connectionKey: 'c1', connectionName: 'Warehouse', endpoint: 'db.test:5432/shop' }
+const orders = { resourceKey: 'orders', resourceName: 'public.orders', resourceKind: 'table' }
+const provider = { systemKey: 'llm', systemName: 'AI provider · Models · llm', category: 'ai', role: 'unknown', operation: 'Uses' }
+const sharedPage = create(GetDataFlowMapResponseSchema, { routesIncluded: true, flows: [
+  { id: 'import', name: 'Import', active: true, version: 1n, contacts: [
+    { ...warehouse, ...orders, nodeId: 'save', nodeName: 'Save order', role: 'write', operation: 'Insert' },
+    { ...provider, nodeId: 'ai' },
+  ] },
+  { id: 'export', name: 'Export', active: true, version: 2n, contacts: [
+    { ...warehouse, ...orders, connectionKey: 'c2', connectionName: 'Reports', nodeId: 'read', nodeName: 'Read orders', role: 'read', operation: 'Select' },
+    { ...provider, nodeId: 'ai' },
+    { systemKey: 'solo', systemName: 'https://solo.test', category: 'api', nodeId: 'call', role: 'request', operation: 'Request' },
+    { systemKey: 'solo', systemName: 'https://solo.test', category: 'api', nodeId: 'call', role: 'response', operation: 'Possible response' },
+  ] },
+] })
+
+it('opens on shared systems, explains hidden ones and shows who reads and writes the same table', async () => {
+  get.mockResolvedValue(sharedPage)
+  const { view, router, press } = await show('/flows/data-flow-map')
+  expect(view.get('[role="status"]').text()).toContain('1 shared system')
+  expect(view.text()).toContain('AI providers (1 hidden)')
+  expect(view.text()).toContain('Show all systems (1 used by one flow)')
+  const list = view.get('[aria-label="Shared systems"]')
+  expect(list.text()).toContain('2 flows · 1 write · 1 read')
+  expect(list.text()).not.toContain('solo.test')
+  await press('Warehouse')
+  expect(router.currentRoute.value.query.system).toBe('db')
+  expect(list.text()).toContain('Same table in 2 flows')
+  expect(list.text()).toContain('2 connections lead here: Reports, Warehouse')
+  expect(list.text()).not.toContain('Several writers')
+  expect(list.get('a').attributes('href')).toBe('/flows/import?focusNode=save')
+  await press('public.orders')
+  expect(list.text()).toContain('Highlighted')
+  router.back()
+  await flushPromises()
+  expect(router.currentRoute.value.query.system).toBeUndefined()
+  await view.findAll('label').find(l => l.text().startsWith('Show all systems'))?.get('input').setValue(true)
+  await flushPromises()
+  expect(view.get('[aria-label="Shared systems"]').text()).toContain('solo.test')
+  await press('Routes')
+  expect(router.currentRoute.value.query).toEqual({ view: 'routes' })
+  expect(get).toHaveBeenCalledTimes(1)
+})
+
+it('becomes shared when a later page arrives and reports a system that is gone', async () => {
+  const [first, second] = sharedPage.flows
+  get.mockResolvedValueOnce(create(GetDataFlowMapResponseSchema, { flows: [first], nextCursor: 'next' }))
+    .mockReturnValueOnce(new Promise(() => {}))
+    .mockResolvedValueOnce(create(GetDataFlowMapResponseSchema, { flows: [second] }))
+  const { view, press, router } = await show('/flows/data-flow-map?system=old')
+  expect(view.get('[role="status"]').text()).toContain('0 shared systems so far')
+  expect(view.text()).not.toContain('no longer on the map')
+  await press('Pause')
+  await press('Resume')
+  expect(view.get('[role="status"]').text()).toContain('1 shared system')
+  expect(view.get('[role="status"]').text()).not.toContain('so far')
+  expect(view.text()).toContain('This system is no longer on the map')
+  await press('Show all systems')
+  expect(router.currentRoute.value.query.system).toBeUndefined()
+  expect(view.text()).not.toContain('no longer on the map')
+})
+
+it('tells viewers that shared connections are missing and offers every system if none is shared', async () => {
+  const { view, router, press } = await show('/flows/data-flow-map', 'viewer')
+  expect(view.text()).toContain('Your role cannot view credentials')
+  expect(view.text()).toContain('No system is used by more than one flow')
+  await press('Show all systems')
+  expect(router.currentRoute.value.query.all).toBe('1')
+  expect(view.get('[aria-label="Shared systems"]').text()).toContain('MQTT')
 })

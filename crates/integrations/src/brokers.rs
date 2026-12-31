@@ -43,7 +43,7 @@ pub fn register(registry: &mut Registry) {
 
 async fn kafka(credential: &Resolved) -> Result<Client, String> {
     let host = super::field(credential, "host")?;
-    let port = super::port(credential, 9092)?;
+    let port = super::port(credential, "kafka")?;
     let hostname = if host.parse::<std::net::Ipv6Addr>().is_ok() {
         format!("[{host}]")
     } else {

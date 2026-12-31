@@ -154,7 +154,7 @@ impl Database {
                     .map_err(|error| error.to_string())?;
                 let options = PgConnectOptions::new()
                     .host(host)
-                    .port(super::port(credential, 5432)?)
+                    .port(super::port(credential, "postgres")?)
                     .username(user)
                     .password(password)
                     .database(database)
@@ -170,7 +170,7 @@ impl Database {
             _ => {
                 let options = MySqlConnectOptions::new()
                     .host(host)
-                    .port(super::port(credential, 3306)?)
+                    .port(super::port(credential, "mysql")?)
                     .username(user)
                     .password(password)
                     .database(database)

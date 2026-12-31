@@ -4,6 +4,7 @@ import { appearanceStorageKey } from '../src/appearance/preferences'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
 import { FlowService } from '../src/gen/wormation/v1/flow_pb'
+import { TeamService } from '../src/gen/wormation/v1/team_pb'
 import { VersionService } from '../src/gen/wormation/v1/version_pb'
 import { createTestTransport } from './transport'
 
@@ -54,7 +55,7 @@ test('Data Flow Map distinguishes directory plugins from the built-in Code compo
   }
 })
 
-test('Data Flow Map connects published flows and opens a contributing node', async ({ baseURL, page }) => {
+test('Data Flow Map connects published flows and opens a contributing node', async ({ baseURL, browser, page }) => {
   if (!baseURL) throw new Error('Missing fixture URL')
   const transport = createTestTransport(baseURL)
   const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
@@ -140,11 +141,13 @@ test('Data Flow Map connects published flows and opens a contributing node', asy
     expect(body).toMatchObject({ result: { structuredContent: { flows: [{
       id: flowId, routes: [{ from_node_id: 'warehouse', to_node_id: 'upload', directed: true },
         { from_node_id: 'warehouse', to_node_id: 'mail', directed: true }],
-      contacts: [{ system_key: [...names][0], role: 'read', node_id: 'warehouse' },
+      contacts: [{ system_key: [...names][0], role: 'read', node_id: 'warehouse', basis: 'endpoint',
+        connection_name: 'Map warehouse', resource_name: 'public.orders', resource_kind: 'table' },
         { role: 'write', operation: 'Upload' }, { role: 'write', operation: 'Send' }],
     }] } } })
     expect(JSON.stringify(body)).not.toContain('map-secret')
     expect(JSON.stringify(body)).not.toContain(credential.id)
+    expect(JSON.stringify(body)).not.toContain('"fixture"')
   } finally {
     await auth.revokeApiToken({ id: grant.metadata?.id }, caller)
   }
@@ -190,6 +193,78 @@ test('Data Flow Map connects published flows and opens a contributing node', asy
   await expect(page).toHaveURL(/\/flows\/health$/)
   await page.getByRole('link', { name: 'Data Flow Map', exact: true }).press('Enter')
   await expect(page).toHaveURL(/\/flows\/data-flow-map$/)
+  // Shared systems is the default. Two flows use the warehouse.
+  const sharedList = page.getByRole('region', { name: 'Shared systems' })
+  const warehouseNode = page.locator(`.vue-flow__node[data-id="${[...names][0]}"]`)
+  await page.getByRole('searchbox', { name: 'Search flows or systems' }).fill('Map distribution')
+  await expect(sharedList.getByRole('listitem')).toHaveCount(1)
+  await expect(page.locator('.map-card')).toHaveCount(3)
+  await expect(page.locator('.vue-flow__edge-path')).toHaveCount(2)
+  await expect(sharedList).toContainText('2 flows · 1 write · 1 read')
+  await warehouseNode.press('Enter')
+  await expect(page).toHaveURL(/system=/)
+  await expect(sharedList).toContainText('Same table in 2 flows')
+  await expect(page.locator('.map-endpoint')).toHaveCount(3)
+  await expect.poll(() => page.locator('.map-panel').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  if (process.env.MAP_SCREENSHOTS) await page.screenshot({ path: `${process.env.MAP_SCREENSHOTS}/shared.png` })
+  if (process.env.MAP_SCREENSHOTS) {
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.screenshot({ path: `${process.env.MAP_SCREENSHOTS}/shared-dark.png`, animations: 'disabled' })
+    await page.emulateMedia({ colorScheme: 'light' })
+  }
+  if (process.env.GUIDE_SCREENSHOTS || process.env.GUIDE_SCREENSHOT === 'data-flow-map') {
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await page.mouse.move(0, 0)
+    await page.locator('.map-workspace').screenshot({ path: 'public/help-screenshots/data-flow-map.png' })
+  }
+  await page.setViewportSize({ width: 375, height: 800 })
+  await expect.poll(() => page.locator('.map-panel').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await expect(warehouseNode).toBeVisible()
+  if (process.env.MAP_SCREENSHOTS) await page.screenshot({ path: `${process.env.MAP_SCREENSHOTS}/shared-mobile.png` })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.getByRole('button', { name: 'Full screen', exact: true }).click()
+  await expect(sharedList).toContainText('Same table in 2 flows')
+  await page.getByRole('button', { name: 'Exit full screen' }).click()
+  // A viewer has no access to credentials, so the shared warehouse stays hidden.
+  const email = 'map-viewer@example.test'
+  const team = createClient(TeamService, transport)
+  const invite = await team.invite({ email, role: 'viewer' }, caller)
+  await team.redeemInvitation({ token: invite.token, displayName: 'Viewer', password: account.password })
+  const viewer = { headers: { Authorization: `Bearer ${(await auth.login({ email, password: account.password })).token}` } }
+  await expect(flows.getDataFlowMap({ includeConnections: true }, viewer)).rejects.toThrow('credentials:read')
+  // Pages follow flow IDs, so a match can be on any page.
+  const find = async (search: string) => {
+    const found = []
+    let cursor = ''
+    do {
+      const page = await flows.getDataFlowMap({ includeRoutes: true, search, cursor }, viewer)
+      found.push(...page.flows)
+      cursor = page.nextCursor
+    } while (cursor)
+    return found
+  }
+  const visible = (await find('Map fixture')).flatMap(f => f.contacts)
+  expect(visible.length).toBeGreaterThan(0)
+  for (const contact of visible) {
+    expect(contact).toMatchObject({ connectionKey: '', connectionName: '' })
+    expect([contact.endpoint, contact.resourceName].join()).not.toMatch(/127\.0\.0\.1:1|public\.orders/)
+  }
+  expect(await find('Map distribution centre')).toHaveLength(0)
+  const guest = await browser.newPage()
+  try {
+    await guest.goto(new URL('/flows/data-flow-map', page.url()).href)
+    await guest.getByLabel('Email', { exact: true }).fill(email)
+    await guest.getByLabel('Password', { exact: true }).fill(account.password)
+    await guest.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await expect(guest.getByText('Your role cannot view credentials.')).toBeVisible()
+    await expect(guest.getByText('Map distribution centre')).toHaveCount(0)
+  } finally {
+    await guest.close()
+  }
+  await page.getByRole('button', { name: 'Reset filters' }).click()
+  await page.getByRole('button', { name: 'Routes', exact: true }).click()
+  await expect(page).toHaveURL(/view=routes/)
+  await page.goto('/flows/data-flow-map?view=routes')
   const list = page.getByRole('region', { name: 'Connections' })
   const search = page.getByRole('searchbox', { name: 'Search flows or systems' })
   await search.fill('Batch import')
@@ -323,7 +398,7 @@ test('Data Flow Map connects published flows and opens a contributing node', asy
   await expect(selection.getByRole('link', { name: 'Open node' })).toHaveAttribute('href', /focusNode=warehouse/)
   await page.setViewportSize({ width: 375, height: 800 })
   await page.getByRole('button', { name: 'All flows', exact: true }).click()
-  await expect(page).toHaveURL(/\/flows\/data-flow-map$/)
+  await expect(page).toHaveURL(/\/flows\/data-flow-map\?view=routes$/)
   await search.fill('Map fixture')
   await expect(page.locator('.map-card')).toHaveCount(4)
   await expect(page.locator('.vue-flow__handle-bottom')).toHaveCount(4)
@@ -333,7 +408,7 @@ test('Data Flow Map connects published flows and opens a contributing node', asy
   })).toBe(true)
   if (process.env.MAP_SCREENSHOTS) await page.screenshot({ path: `${process.env.MAP_SCREENSHOTS}/mobile-route.png` })
   await search.clear()
-  await expect(page).toHaveURL(/\/flows\/data-flow-map$/)
+  await expect(page).toHaveURL(/\/flows\/data-flow-map\?view=routes$/)
   await list.getByRole('button', { name: /System uses/ }).click()
   await expect(list.getByRole('listitem').filter({ hasText: 'Batch import' })).toHaveCount(28)
   await expect.poll(() => page.locator('.map-panel').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
@@ -371,8 +446,9 @@ test('Data Flow Map connects published flows and opens a contributing node', asy
   const changed = await published()
   expect(changed?.version).toBe(edited.draftVersion)
   expect(changed?.contacts[0]?.systemName).toContain('Map distribution centre')
-  expect(changed?.contacts[0]?.systemName).not.toBe(renamed.flows[0]?.contacts[0]?.systemName)
-  expect(changed?.contacts[0]?.systemKey).not.toBe([...names][0])
+  // A second login for the same database is the same system.
+  expect(changed?.contacts[0]?.connectionKey).not.toBe(renamed.flows[0]?.contacts[0]?.connectionKey)
+  expect(changed?.contacts[0]?.systemKey).toBe([...names][0])
   const { flow: restored } = await versions.restoreVersion({ flowId, expectedDraftVersion: edited.draftVersion, version: previous.draftVersion }, caller)
   if (!restored) throw new Error('No restored draft')
   await versions.publishFlow({ flowId, expectedDraftVersion: restored.draftVersion, expectedPublishedVersion: edited.draftVersion }, caller)

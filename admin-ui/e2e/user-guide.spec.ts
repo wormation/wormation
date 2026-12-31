@@ -163,7 +163,7 @@ test('guide contents follow the signed-in menu while standalone articles preserv
         await expect(signedIn.getByRole('searchbox', { name: 'Search flows or systems' })).toHaveValue('')
         const mapCounts = signedIn.getByRole('status').filter({ hasText: /\d+ flows?/ })
         await expect(mapCounts).toBeVisible()
-        await expect(mapCounts).toContainText(/\d+ systems?/)
+        await expect(mapCounts).toContainText(/\d+ shared systems?/)
         await signedIn.goBack()
         await expect(signedIn).toHaveURL(overview)
         await signedIn.goBack()

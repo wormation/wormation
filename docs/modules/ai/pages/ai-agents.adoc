@@ -495,7 +495,11 @@ artifact and grants again. Neither tool is available to delegated OAuth clients.
   for the overview, or `flow_id` for steps and named ports. Plugin metadata
   identifies the source, package, exported node type, version when available
   and status. Search accepts package and export names. `include_connections`
-  also requires `credentials:read`. Pass `next_cursor` back as `cursor`
+  also requires `credentials:read`. It adds the connection, endpoint and
+  resource, such as a table. To find flows that share a source or destination,
+  collect all pages and group contacts by `system_key`, then by `resource_key`.
+  An empty `resource_key` means the resource is not known. Role `tool` marks
+  a service an agent can call. Pass `next_cursor` back as `cursor`
   with unchanged filters until empty, even on a page without matches.
   Merge partial graphs by flow ID and version. Refresh if the version changes.
   Set `include_routes: true` to follow connections through internal steps.

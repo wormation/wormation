@@ -655,7 +655,13 @@ async fn installed_callback_and_action_are_read_from_metadata_only(pool: PgPool)
     );
     assert!(!serde_json::to_string(graph).unwrap().contains("Warehouse"));
     let raw = serde_json::to_string(&visible).unwrap();
-    assert!(!raw.contains(&address.credential.to_string()) && !raw.contains("private"));
+    // The endpoint is public connection data. The callback path and token are not.
+    assert_eq!(
+        visible.flows[0].contacts[1].endpoint,
+        "https://private.invalid"
+    );
+    let rest = raw.replace("https://private.invalid", "");
+    assert!(!rest.contains(&address.credential.to_string()) && !rest.contains("private"));
     assert!(
         !serde_json::to_string(graph)
             .unwrap()
@@ -777,4 +783,433 @@ async fn dynamic_dependencies_stop_at_each_published_boundary(pool: PgPool) {
     assert_eq!(graph.contacts.len(), 1);
     assert_eq!(graph.contacts[0].target_flow_id, parent.to_string());
     assert_eq!(graph.contacts[0].status, "Missing trigger");
+}
+
+async fn credential(
+    pool: &PgPool,
+    tenant: Uuid,
+    name: &str,
+    kind: &str,
+    public: serde_json::Value,
+) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO credentials (id,tenant_id,name,type,sealed_fields,key_id,public_meta)
+         VALUES ($1,$2,$3,$4,'{}','fixture',$5)",
+    )
+    .bind(id)
+    .bind(tenant)
+    .bind(name)
+    .bind(kind)
+    .bind(public)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+/// One flow with every node reachable from a manual start.
+async fn publish(pool: &PgPool, name: &str, nodes: serde_json::Value) {
+    let mut list = vec![json!({"id":"start","type":"trigger.start"})];
+    let mut edges = Vec::new();
+    for node in nodes.as_array().unwrap() {
+        edges.push(json!({"from":"start","to":node["id"]}));
+        list.push(node.clone());
+    }
+    let def = serde_json::from_value(json!({"nodes":list,"edges":edges})).unwrap();
+    save(pool, name, &def, None).await;
+}
+
+struct Seen(map::Page);
+
+impl Seen {
+    async fn load(pool: &PgPool, query: Query) -> Self {
+        let mut registry = Registry::with_builtins(&Default::default());
+        wormation_integrations::register(
+            &mut registry,
+            pool.clone(),
+            wormation_integrations::SshCommands::default(),
+            &Default::default(),
+        );
+        Self(map::get(pool, &registry, TENANT, query).await.unwrap())
+    }
+
+    fn at(&self, flow: &str, node: &str) -> &map::Contact {
+        self.0
+            .flows
+            .iter()
+            .find(|f| f.name == flow)
+            .and_then(|f| f.contacts.iter().find(|c| c.node_id == node))
+            .unwrap_or_else(|| panic!("{flow}.{node}"))
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn flows_share_a_system_by_its_endpoint_and_name_the_resource(pool: PgPool) {
+    let pg = |host: &str, port: &str, database: &str| json!({"host":host,"port":port,"database":database,"username":"SECRET-user"});
+    let first = credential(
+        &pool,
+        TENANT,
+        "Warehouse",
+        "postgres",
+        pg("DB.test", "", "shop"),
+    )
+    .await;
+    let second = credential(
+        &pool,
+        TENANT,
+        "Reports",
+        "postgres",
+        pg("db.test.", "5432", "shop"),
+    )
+    .await;
+    let archive = credential(
+        &pool,
+        TENANT,
+        "Archive",
+        "postgres",
+        pg("db.test", "", "old"),
+    )
+    .await;
+    let mysql = credential(&pool, TENANT, "Store", "mysql", pg("db.test", "", "shop")).await;
+    let table = Uuid::new_v4();
+    sqlx::query("INSERT INTO internal_tables (tenant_id,id,name) VALUES ($1,$2,'Price list')")
+        .bind(TENANT)
+        .bind(table)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let node = |id: &str, kind: &str, config| json!({"id":id,"type":kind,"config":config});
+    publish(&pool, "Import", json!([
+        node("orders", "integration.postgres", json!({"credential":first,"operation":"insert","namespace":"public","relation":"orders"})),
+        node("old", "integration.postgres", json!({"credential":archive,"operation":"insert","namespace":"public","relation":"orders"})),
+        node("my", "integration.mysql", json!({"credential":mysql,"operation":"select","relation":"items"})),
+        node("prices", "core.internal_table", json!({"tableId":table,"operation":"upsert"})),
+        node("vectors", "ai.vectorStore", json!({"collection":"manuals","operation":"upsert"})),
+    ])).await;
+    publish(&pool, "Export", json!([
+        node("orders", "integration.postgres", json!({"credential":second,"operation":"select","table":"public.orders"})),
+        node("customers", "integration.postgres", json!({"credential":first,"operation":"select","namespace":"public","relation":"customers"})),
+        node("sql", "integration.postgres", json!({"credential":first,"operation":"query","sql":"SELECT 'SECRET-sql'"})),
+        node("dynamic", "integration.postgres", json!({"credential":first,"operation":"select","relation":"{{ $json.SECRET }}"})),
+        node("chosen", "integration.postgres", json!({"credential":first,"operation":"select","relation":"orders","$expressions":{"credential":"{{ $json.SECRET }}"}})),
+        node("maria", "integration.mariadb", json!({"credential":mysql,"operation":"select","relation":"items"})),
+        node("prices", "core.internal_table", json!({"tableId":table})),
+        node("vectors", "ai.vectorStore", json!({"collection":"manuals"})),
+    ])).await;
+
+    let seen = Seen::load(
+        &pool,
+        Query {
+            include_connections: true,
+            table_names: true,
+            ..Default::default()
+        },
+    )
+    .await;
+    let orders = seen.at("Import", "orders");
+    for id in ["orders", "customers", "sql", "dynamic"] {
+        assert_eq!(seen.at("Export", id).system_key, orders.system_key, "{id}");
+    }
+    assert_eq!(orders.basis, "endpoint");
+    assert_eq!(orders.endpoint, "db.test:5432/shop");
+    assert_ne!(seen.at("Import", "old").system_key, orders.system_key);
+    assert_ne!(seen.at("Import", "my").system_key, orders.system_key);
+    assert_eq!(
+        seen.at("Import", "my").system_key,
+        seen.at("Export", "maria").system_key
+    );
+    // Two logins, one database: both stay visible.
+    assert_ne!(
+        seen.at("Export", "orders").connection_key,
+        orders.connection_key
+    );
+    assert_eq!(seen.at("Export", "orders").connection_name, "Reports");
+    assert_eq!(
+        seen.at("Export", "orders").resource_key,
+        orders.resource_key
+    );
+    assert_eq!(orders.resource_name, "public.orders");
+    assert_ne!(
+        seen.at("Export", "customers").resource_key,
+        orders.resource_key
+    );
+    assert_ne!(seen.at("Import", "old").resource_key, orders.resource_key);
+    for (id, note) in [
+        ("sql", "SQL query · table not known"),
+        ("dynamic", "Set at run time"),
+    ] {
+        assert!(seen.at("Export", id).resource_key.is_empty());
+        assert_eq!(seen.at("Export", id).resource_name, note);
+    }
+    assert_eq!(seen.at("Export", "chosen").basis, "unresolved");
+    assert_eq!(
+        seen.at("Import", "prices").system_key,
+        seen.at("Export", "prices").system_key
+    );
+    assert_eq!(
+        seen.at("Import", "prices").system_name,
+        "Internal Table · Price list"
+    );
+    assert_eq!(
+        (
+            seen.at("Import", "prices").role,
+            seen.at("Export", "prices").role
+        ),
+        ("write", "read")
+    );
+    assert_eq!(
+        seen.at("Import", "vectors").system_key,
+        seen.at("Export", "vectors").system_key
+    );
+    let raw = serde_json::to_string(&seen.0).unwrap();
+    assert!(!raw.contains("SECRET"));
+    assert!(!raw.contains(&first.to_string()) && !raw.contains(&table.to_string()));
+
+    // Without permissions, internal storage still groups but nothing is named.
+    let hidden = Seen::load(&pool, Query::default()).await;
+    assert_ne!(
+        hidden.at("Import", "orders").system_key,
+        hidden.at("Export", "customers").system_key
+    );
+    assert_eq!(
+        hidden.at("Import", "prices").system_key,
+        hidden.at("Export", "prices").system_key
+    );
+    let raw = serde_json::to_string(&hidden.0).unwrap();
+    for name in [
+        "Warehouse",
+        "Reports",
+        "Price list",
+        "manuals",
+        "db.test",
+        "public.orders",
+        "SECRET",
+        "connection_key",
+    ] {
+        assert!(!raw.contains(name), "{name}");
+    }
+    for (search, include, flows) in [
+        ("reports", true, 1),
+        ("public.orders", true, 2),
+        ("reports", false, 0),
+        ("table not known", true, 0),
+    ] {
+        let found = Seen::load(
+            &pool,
+            Query {
+                search: search.into(),
+                include_connections: include,
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(found.0.flows.len(), flows, "{search}");
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn origins_group_across_node_types_and_agent_tools_stay_out_of_routes(pool: PgPool) {
+    let token = credential(
+        &pool,
+        TENANT,
+        "Shop token",
+        "httpBearer",
+        json!({"origin":"https://shop.test"}),
+    )
+    .await;
+    let mcp = credential(
+        &pool,
+        TENANT,
+        "Catalog",
+        "mcpServer",
+        json!({"baseUrl":"https://mcp.test/SECRET/one"}),
+    )
+    .await;
+    let twin = credential(
+        &pool,
+        TENANT,
+        "Catalog two",
+        "mcpServer",
+        json!({"baseUrl":"https://mcp.test/SECRET/two"}),
+    )
+    .await;
+    let ai = credential(&pool, TENANT, "Models", "opperApi", json!({"model":"m"})).await;
+    let node = |id: &str, kind: &str, config| json!({"id":id,"type":kind,"config":config});
+    let dynamic = json!({"url":"https://{{ $json.host }}/x"});
+    let signed =
+        json!({"url":"https://{{ $json.host }}/x","authMode":"credential","credential":token});
+    publish(
+        &pool,
+        "One",
+        json!([
+            node(
+                "rest",
+                "core.http",
+                json!({"url":"https://shop.test/SECRET"})
+            ),
+            node(
+                "graph",
+                "integration.graphql",
+                json!({"url":"https://SHOP.test/graphql","query":"{SECRET}"})
+            ),
+            node("signed", "core.http", signed.clone()),
+            node("open", "core.http", dynamic.clone()),
+            node(
+                "wrong",
+                "core.http",
+                json!({"url":"https://other.test","authMode":"credential","credential":token})
+            ),
+            node(
+                "agent",
+                "ai.agent",
+                json!({"credential":ai,"prompt":"SECRET","tools":[
+            {"kind":"mcp","name":"find","credential":mcp,"remoteTool":"find"},
+            {"kind":"mcp","name":"get","credential":mcp,"remoteTool":"get"},
+            {"kind":"http","name":"stock","url":"https://shop.test/stock"}]})
+            ),
+        ]),
+    )
+    .await;
+    publish(
+        &pool,
+        "Two",
+        json!([
+            node("signed", "core.http", signed),
+            node("open", "core.http", dynamic),
+            node("tool", "integration.mcpTool", json!({"credential":mcp})),
+            node("twin", "integration.mcpTool", json!({"credential":twin})),
+            node("chat", "ai.chat", json!({"credential":ai})),
+        ]),
+    )
+    .await;
+    let seen = Seen::load(
+        &pool,
+        Query {
+            include_connections: true,
+            include_routes: true,
+            ..Default::default()
+        },
+    )
+    .await;
+    let shop = &seen.at("One", "rest").system_key;
+    for (flow, id) in [("One", "graph"), ("One", "signed"), ("Two", "signed")] {
+        assert_eq!(&seen.at(flow, id).system_key, shop, "{flow}.{id}");
+    }
+    assert_eq!(seen.at("Two", "signed").connection_name, "Shop token");
+    assert_ne!(
+        seen.at("One", "open").system_key,
+        seen.at("Two", "open").system_key
+    );
+    assert_eq!(seen.at("One", "wrong").endpoint, "https://other.test");
+    assert_eq!(
+        seen.at("One", "wrong").status,
+        "Credential does not allow this origin"
+    );
+    assert_eq!(
+        seen.at("One", "agent").system_key,
+        seen.at("Two", "chat").system_key
+    );
+    assert_eq!(seen.at("One", "agent").category, "ai");
+    let one = seen.0.flows.iter().find(|f| f.name == "One").unwrap();
+    let tools: Vec<_> = one.contacts.iter().filter(|c| c.role == "tool").collect();
+    assert_eq!(tools.len(), 2);
+    assert_eq!(tools[0].system_key, seen.at("Two", "tool").system_key);
+    assert_ne!(tools[0].system_key, seen.at("Two", "twin").system_key);
+    assert_eq!(&tools[1].system_key, shop);
+    assert!(
+        seen.0
+            .flows
+            .iter()
+            .flat_map(|f| &f.routes)
+            .all(|r| r.from_role != "tool" && r.to_role != "tool")
+    );
+    let raw = serde_json::to_string(&seen.0).unwrap();
+    assert!(!raw.contains("SECRET"));
+    let focus = Seen::load(
+        &pool,
+        Query {
+            include_connections: true,
+            include_routes: true,
+            system_key: tools[0].system_key.clone(),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(focus.0.flows.len(), 2);
+    assert_eq!(focus.at("One", "agent").role, "tool");
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn a_fixed_origin_plugin_groups_by_account_and_service(pool: PgPool) {
+    let mut kinds = Vec::new();
+    for (package, byte) in [("sheets", 1_u8), ("calendar", 2)] {
+        let kind = format!("tenantpkg.{package}.run@1.0.0:{}", hex::encode([byte; 32]));
+        sqlx::query(
+            "INSERT INTO plugin_versions
+            (tenant_id,package,version,digest,kinds,requested_hosts,enabled,component,
+             approved_hosts,credential_recipes,approved_types)
+            VALUES ($1,$2,'1.0.0',$3,$4,ARRAY['api.test'],true,$5,ARRAY['api.test'],$6,ARRAY['plugin:google'])",
+        )
+        .bind(TENANT)
+        .bind(package)
+        .bind(vec![byte; 32])
+        .bind([&kind].as_slice())
+        .bind(vec![1_u8])
+        .bind(json!({"plugin:google":{"definition":{"origin":"https://api.test","auth":{"kind":"bearer","token":"token"}},
+            "bindings":[{"type":"google","kinds":["run"]}]}}))
+        .execute(&pool)
+        .await
+        .unwrap();
+        kinds.push(kind);
+    }
+    let mut accounts = Vec::new();
+    for name in ["Office", "Private"] {
+        let id = credential(&pool, TENANT, name, "plugin:google", json!({})).await;
+        for package in ["sheets", "calendar"] {
+            sqlx::query("INSERT INTO plugin_credential_links (tenant_id,credential_id,installation,recipe)
+                 SELECT tenant_id,$2,installation,'plugin:google' FROM plugin_versions WHERE tenant_id=$1 AND package=$3")
+                .bind(TENANT).bind(id).bind(package).execute(&pool).await.unwrap();
+        }
+        accounts.push(id);
+    }
+    let node = |id: &str, kind: &str, account: Uuid| json!({"id":id,"type":kind,"config":{"credential":account}});
+    publish(
+        &pool,
+        "One",
+        json!([
+            node("sheet", &kinds[0], accounts[0]),
+            node("day", &kinds[1], accounts[0])
+        ]),
+    )
+    .await;
+    publish(
+        &pool,
+        "Two",
+        json!([
+            node("sheet", &kinds[0], accounts[0]),
+            node("other", &kinds[0], accounts[1])
+        ]),
+    )
+    .await;
+    let seen = Seen::load(
+        &pool,
+        Query {
+            include_connections: true,
+            ..Default::default()
+        },
+    )
+    .await;
+    let sheet = seen.at("One", "sheet");
+    assert_eq!(
+        (sheet.basis, sheet.endpoint.as_str()),
+        ("account", "https://api.test")
+    );
+    assert_eq!(sheet.system_key, seen.at("Two", "sheet").system_key);
+    assert_ne!(sheet.system_key, seen.at("Two", "other").system_key);
+    assert_ne!(sheet.system_key, seen.at("One", "day").system_key);
+    assert_eq!(sheet.connection_key, seen.at("One", "day").connection_key);
 }

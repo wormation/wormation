@@ -143,7 +143,7 @@ impl Approved {
 
     fn check_destination(&self, credential: &Resolved) -> Result<(), NodeError> {
         if super::field(credential, "host").ok() != Some(self.host.as_str())
-            || super::port(credential, 22).ok() != Some(self.port)
+            || super::port(credential, "sftp").ok() != Some(self.port)
             || super::field(credential, "username").ok() != Some(self.username.as_str())
             || super::field(credential, "fingerprint").ok() != Some(self.fingerprint.as_str())
         {

@@ -3,6 +3,7 @@
 
 pub mod descriptor;
 pub mod edit;
+pub mod endpoint;
 #[cfg(feature = "external")]
 pub mod external;
 pub mod forge;

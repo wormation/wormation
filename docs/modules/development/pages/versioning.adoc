@@ -261,13 +261,60 @@ The legacy `DeleteFlow` RPC now performs the same operation as `ArchiveFlow`.
 == Data Flow Map
 
 Open *Flows → Overview → Data Flow Map* to explore published flows across
-the tenant, including inactive flows. Search for a system or select it to find
+the tenant, including inactive flows. *Shared systems* opens first and shows the
+systems that at least two flows use, together with those flows. An arrow into
+a system means a flow writes or sends data. An arrow out of it means a flow reads
+data or is triggered. Select a system to list its readers and writers and the
+table, topic, queue, folder or mailbox each one uses. *Several writers* marks
+a resource that more than one flow writes to. AI providers are hidden until you
+turn them on. *Show all systems* adds those used by a single flow.
+
+The map recognizes a system by where it leads:
+
+[cols="1,2"]
+|===
+|Connection |Same system if these match
+
+|PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, Redis
+|Host, port and database or service. The user does not matter.
+
+|SFTP, FTP, SSH, IMAP
+|Host, port and user
+
+|Kafka, MQTT, LDAP, SMTP
+|Host and port
+
+|RabbitMQ
+|Host, port and virtual host
+
+|S3
+|Endpoint and bucket
+
+|MCP servers, AI providers with a base URL
+|Full base URL
+
+|HTTP Request, GraphQL, SOAP, gRPC, SSE, RSS and plugins with a configurable server
+|Origin. For a dynamic URL, the origin that the HTTP credential allows.
+
+|Plugins for a fixed service, such as Gmail
+|Plugin package and credential
+
+|Internal Tables, Vector Store
+|Table or collection
+|===
+
+Default ports are filled in and host names are compared without case. The map
+does not resolve host names, so a name and its IP address are two systems.
+Resources come only from fixed settings. The map does not read SQL and never
+treats two unknown tables as the same one.
+
+Choose *Routes* for the map described below. Search for a system or select it to find
 its readers and writers. Choose *Active only* to exclude inactive flows.
 The map loads all published flows automatically. Search and counts update
 as results arrive. *Pause* keeps a partial map visible and *Resume* continues
 loading. *Refresh* picks up published changes and rollbacks.
 
-The map shows systems only. A route runs to the next system on each
+*Routes* shows systems only. A route runs to the next system on each
 published branch, across any transformations. For example, if a database
 read feeds an If step that chooses between an upload and an email, you see
 two arrows from the database. A flow that uses only one system has one card.
@@ -316,12 +363,14 @@ These are possible paths. For actual activity, check execution history.
 Sharing a database connection does not establish that the flows exchange
 the same rows. Hidden and dynamic destinations remain separate. Only a
 literal HTTP origin can appear; paths and query parameters are omitted.
-Plugin steps share a connection on the map only when the exported node
-uses an authorized credential that supplies the destination. Select the
-connection to see which plugin versions and exports use it.
+Plugin steps share a system only when the exported node uses an authorized
+credential. Select the system to see which plugin versions and exports use it.
 
 `FlowService.GetDataFlowMap` requires `flows:read`. Requesting saved
-connection names and grouping also requires `credentials:read`. Set
+connection names, endpoints, resources and grouping by connection also requires
+`credentials:read`. Internal Table names require `tables:read`. Contacts with
+the same `system_key` share a system, and those with the same `resource_key`
+a table, topic or folder. An empty `resource_key` means it is not known. Set
 `include_routes` for route summaries. Check `routes_included` before
 interpreting an empty result. Earlier servers return contacts only.
 

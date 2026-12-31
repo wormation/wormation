@@ -1,11 +1,9 @@
-import type { SystemRoute } from './dataFlowMap'
-
 // Cards are 256px wide. Leave space between ranks for arrowheads and
 // between components for routes that skip a rank.
 const spacing = 358
 const row = 116
 
-export function systemLayout(keys: string[], routes: SystemRoute[]) {
+export function systemLayout(keys: string[], routes: { from: string, to: string }[]) {
   const adjacent = new Map<string, Set<string>>()
   const outgoing = new Map<string, Set<string>>()
   const incoming = new Map<string, number>()
@@ -15,8 +13,7 @@ export function systemLayout(keys: string[], routes: SystemRoute[]) {
     incoming.set(id, 0)
   }
   for (const route of routes) {
-    const a = route.from.systemKey
-    const b = route.to.systemKey
+    const { from: a, to: b } = route
     adjacent.get(a)?.add(b)
     adjacent.get(b)?.add(a)
     if (!outgoing.get(a)?.has(b)) {

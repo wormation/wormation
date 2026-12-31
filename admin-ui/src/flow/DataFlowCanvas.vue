@@ -7,7 +7,7 @@ import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import '@xyflow/vue/dist/style.css'
 import type { overview } from './dataFlowMap'
 
-const props = defineProps<{ graph: ReturnType<typeof overview>, fullscreen: boolean, selection: string, preview: string, steps: boolean }>()
+const props = defineProps<{ graph: ReturnType<typeof overview>, fullscreen: boolean, selection: string, preview: string, steps: boolean, related?: { nodes: string[], edges: string[] } }>()
 const emit = defineEmits<{ node: [id: string], edge: [id: string], preview: [id: string], clear: [] }>()
 const canvas = useTemplateRef('canvas')
 const narrow = ref(false)
@@ -31,10 +31,18 @@ const fitOptions = computed(() => ({
 const selectedEdge = computed(() => props.selection ? props.graph.edges.find(e => e.id === props.selection) : undefined)
 const previewEdge = computed(() => !props.selection && props.preview ? props.graph.edges.find(e => e.id === props.preview) : undefined)
 const highlighted = computed(() => {
+  if (props.related?.nodes.length) return props.related.nodes
   const edge = selectedEdge.value
   if (edge) return [edge.source, edge.target]
   return props.selection && props.graph.nodes.some(n => n.id === props.selection) ? [props.selection] : []
 })
+const dimmed = computed(() => !!(selectedEdge.value || previewEdge.value || props.related?.nodes.length))
+function edgeStyle(id: string) {
+  if (!dimmed.value) return undefined
+  const strong = props.related?.nodes.length
+    ? props.related.edges.includes(id) : id === (selectedEdge.value ?? previewEdge.value)?.id
+  return strong ? { strokeWidth: 3 } : { opacity: 0.25 }
+}
 let viewport: Pick<VueFlowInstance, 'fitView' | 'getViewport' | 'setCenter'> | undefined
 function actualSize() {
   if (!viewport || !canvas.value) return
@@ -54,13 +62,20 @@ function actualSize() {
   }
   if (center) void viewport.setCenter(center.x, center.y, { zoom: 1 })
 }
+// Vue Flow focuses nodes and lines but does not report Enter as a click.
+function pressEnter({ target }: KeyboardEvent) {
+  if (!(target instanceof Element)) return
+  const id = target.getAttribute('data-id')
+  if (id && target.matches('.vue-flow__node')) emit('node', id)
+  else if (id && target.matches('.vue-flow__edge')) emit('edge', id)
+}
 let frame = 0
 // Vue Flow measures its pane on resize but only auto-fits at initialization.
 function refit() {
   cancelAnimationFrame(frame)
   frame = requestAnimationFrame(() => {
     // On small maps zooming to a route only pushes its neighbors offscreen.
-    const keepContext = selectedEdge.value && !props.steps && nodes.value.length <= 4
+    const keepContext = (selectedEdge.value || props.related?.nodes.length) && !props.steps && nodes.value.length <= 4
     const targets = !keepContext && highlighted.value.length ? highlighted.value.map(id => ({ id })) : undefined
     void viewport?.fitView({ ...fitOptions.value, nodes: targets })
   })
@@ -69,7 +84,7 @@ useResizeObserver(canvas, ([entry]) => {
   narrow.value = entry.contentRect.width < 580
   refit()
 })
-watch([() => props.graph, () => props.selection], refit, { flush: 'post' })
+watch([() => props.graph, () => props.selection, () => props.related], refit, { flush: 'post' })
 onBeforeUnmount(() => cancelAnimationFrame(frame))
 
 function curve(edge: EdgeProps) {
@@ -123,6 +138,7 @@ function curve(edge: EdgeProps) {
         @edge-mouse-enter="emit('preview', $event.edge.id)"
         @edge-mouse-leave="emit('preview', '')"
         @pane-click="emit('clear')"
+        @keydown.enter="pressEnter"
       >
         <template #node-map="{ id, data }">
           <Handle
@@ -130,13 +146,15 @@ function curve(edge: EdgeProps) {
             :position="vertical ? Position.Top : Position.Left"
           />
           <div
-            class="map-card flex w-64 items-center gap-3 rounded-xl border bg-card p-3.5 text-card-foreground"
+            class="map-card flex w-64 items-center gap-3 border bg-card p-3.5 text-card-foreground"
             :class="{
+              'rounded-xl': data.kind !== 'flow',
+              'map-flow rounded-full pr-6': data.kind === 'flow',
               'map-focus': data.focused,
               'border-dashed': data.muted && steps,
               'map-endpoint': highlighted.includes(id),
               'map-preview': previewEdge && (previewEdge.source === id || previewEdge.target === id),
-              'map-muted': (selectedEdge || previewEdge) && !highlighted.includes(id) && previewEdge?.source !== id && previewEdge?.target !== id,
+              'map-muted': dimmed && !highlighted.includes(id) && previewEdge?.source !== id && previewEdge?.target !== id,
             }"
             :title="[data.title, data.subtitle, data.hint, data.muted && !steps ? 'Inactive' : ''].filter(Boolean).join(' · ')"
           >
@@ -167,7 +185,7 @@ function curve(edge: EdgeProps) {
         <template #edge-map="edge">
           <BaseEdge
             v-bind="curve(edge)"
-            :style="[edge.style, (selectedEdge || previewEdge) && (edge.id === (selectedEdge ?? previewEdge)?.id ? { strokeWidth: 3 } : { opacity: 0.25 })]"
+            :style="[edge.style, edgeStyle(edge.id)]"
             :marker-start="edge.markerStart"
             :marker-end="edge.markerEnd"
             :label="edge.label"
@@ -226,6 +244,7 @@ function curve(edge: EdgeProps) {
   border-color: color-mix(in srgb, var(--card-foreground) 17%, var(--card));
   box-shadow: 0 2px 3px #1421350a, 0 5px 14px #1421350a;
 }
+.map-flow { background: color-mix(in srgb, var(--primary) 6%, var(--card)); }
 .map :deep(.vue-flow__handle) { opacity: 0; }
 .map-card:hover, .map-preview, .map-endpoint {
   border-color: var(--map-accent);

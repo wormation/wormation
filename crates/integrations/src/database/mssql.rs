@@ -104,7 +104,7 @@ fn error(error: Error) -> String {
 
 pub(super) async fn connect(credential: &Resolved) -> Result<Connection, String> {
     let mut host = crate::field(credential, "host")?.to_owned();
-    let mut port = crate::port(credential, 1433)?;
+    let mut port = crate::port(credential, "mssql")?;
     let tls = MssqlTls::parse(credential.public.get("tls").map(String::as_str))
         .map_err(|error| error.to_string())?;
     let password = credential
