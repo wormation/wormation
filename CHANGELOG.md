@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Extract as sub-flow…** moves one step into a reusable child flow. Execute
+  Flow passes all items together and returns the child's results to the next
+  step. Use **Extract as batch loop…** for serial processing with a summary.
 - **AI → Skills** validates `.skill` and `.zip` archives and previews the
   instructions before you save a draft. Use **Ask Flow Assistant** to draft,
   explain or revise a skill and review the proposed changes. MCP clients can

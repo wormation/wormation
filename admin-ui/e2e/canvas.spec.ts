@@ -1,9 +1,12 @@
 import { createClient } from '@connectrpc/connect'
 import { chooseFlowAction } from './flowActions'
 import { createTestTransport } from './transport'
+import { mcpClient } from './mcpClient'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { FlowService } from '../src/gen/wormation/v1/flow_pb'
+import { DataSide, RunService } from '../src/gen/wormation/v1/run_pb'
+import { VersionService } from '../src/gen/wormation/v1/version_pb'
 import { TeamService } from '../src/gen/wormation/v1/team_pb'
 
 const canvas = (page: Page) => page.getByRole('region', { name: 'Flow canvas' })
@@ -24,8 +27,11 @@ async function box(element: Locator) {
   return bounds
 }
 
-async function open(page: Page, baseUrl: string | undefined, role?: 'editor' | 'viewer') {
+const normalize = { keepOnlySet: true, assignments: [{ name: 'order', value: 'Order {{ $json.id }}' }] }
+const saveOrder = { keepOnlySet: true, assignments: [{ name: 'saved', value: '{{ $json.order }}' }] }
+async function open(page: Page, baseUrl: string | undefined, role?: 'editor' | 'viewer', sample?: 'orders' | 'pinned') {
   if (!baseUrl) throw new Error('Missing base URL')
+  const orders = sample === 'orders'
   const transport = createTestTransport(baseUrl)
   const password = 'browser-smoke-password'
   let email = 'smoke@example.test'
@@ -36,14 +42,17 @@ async function open(page: Page, baseUrl: string | undefined, role?: 'editor' | '
       name: `Canvas ${crypto.randomUUID()}`,
       nodes: [
         { id: 'start', type: 'trigger.start' },
-        { id: 'a', type: 'core.noop', x: 250 },
-        { id: 'b', type: 'core.noop', x: 500 },
+        orders ? { id: 'a', name: 'Normalize order', type: 'core.set', configJson: JSON.stringify(normalize), x: 250 }
+          : { id: 'a', type: 'core.noop', x: 250, pinDataJson: sample === 'pinned' ? '{"main":[{"id":99}]}' : '' },
+        orders ? { id: 'b', type: 'core.set', configJson: JSON.stringify(saveOrder), x: 500 }
+          : { id: 'b', type: 'core.noop', x: 500 },
         { id: 'note', type: 'core.note', y: 240 },
       ],
       edges: [{ from: 'start', to: 'a' }, { from: 'a', to: 'b' }],
     },
   }, caller)
   if (!flow) throw new Error('Missing test flow')
+  if (orders) await createClient(VersionService, transport).publishFlow({ flowId: flow.id, expectedDraftVersion: flow.draftVersion }, caller)
   if (role) {
     const team = createClient(TeamService, transport)
     email = `canvas-${crypto.randomUUID()}@example.test`
@@ -65,6 +74,7 @@ async function open(page: Page, baseUrl: string | undefined, role?: 'editor' | '
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await expect(node(page, 'b')).toBeInViewport()
   await expect(page.locator('.vue-flow__edge')).toHaveCount(2)
+  return { flow, caller, transport }
 }
 
 async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }, shift = false) {
@@ -82,6 +92,7 @@ for (const role of ['editor', 'viewer'] as const) {
     await node(page, role === 'editor' ? 'note' : 'a').click({ button: 'right' })
     await expect(page.getByRole('menuitem', { name: 'Open details' })).toBeVisible()
     await expect(page.getByRole('menuitem', { name: /Replace node/ })).toHaveCount(0)
+    await expect(page.getByRole('menuitem', { name: 'Extract as sub-flow…' })).toHaveCount(0)
   })
 }
 
@@ -264,12 +275,180 @@ test('inline frames wrap nested loops, save, collapse and unwrap without a sub-f
   await expect(node(page, 'b')).toBeVisible()
 })
 
+test('single-step extraction works from both menus, preserves rows and leaves the published parent alone', async ({ page, baseURL }) => {
+  const { flow, caller, transport } = await open(page, baseURL, undefined, 'orders')
+  const flows = createClient(FlowService, transport)
+  const runs = createClient(RunService, transport)
+  const orders = [{ id: 8 }, { id: 2 }, { id: 5 }]
+  async function checkRows(runId: string, count: bigint) {
+    await expect.poll(async () => (await runs.getRun({ runId }, caller)).state?.run?.status).toBe('succeeded')
+    const data = await runs.getNodeData({ runId, nodeId: 'b', side: DataSide.OUTPUT }, caller)
+    expect(JSON.parse(data.itemsJson)).toEqual(orders.map(({ id }) => ({ saved: `Order ${id}` })))
+    expect((await runs.listChildRuns({ runId, nodeId: 'executeFlow1', limit: 2 }, caller)).total).toBe(count)
+  }
+  const before = await runs.startRun({ flowId: flow.id, draft: flow, inputJson: JSON.stringify(orders) }, caller)
+  await checkRows(before.runId, 0n)
+  const extract = page.getByRole('menuitem', { name: 'Extract as sub-flow…' })
+  const name = page.getByRole('textbox', { name: 'Sub-flow name' })
+  const publish = page.getByRole('button', { name: 'Publish child and replace node' })
+  let saves = 0
+  page.on('request', request => { if (request.url().endsWith('/SaveFlow')) saves++ })
+  await node(page, 'b').click({ modifiers: ['Shift'] })
+  await canvas(page).press('Shift+F10')
+  await extract.click()
+  await expect(name).toHaveValue('b')
+  await page.keyboard.press('Escape')
+  await node(page, 'a').getByRole('button', { name: 'Node actions' }).press('Enter')
+  await extract.focus()
+  await page.keyboard.press('Enter')
+  await expect(name).toHaveValue('Normalize order')
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  expect(saves).toBe(0)
+  await node(page, 'a').click({ button: 'right' })
+  await extract.click()
+  await name.fill('  ')
+  await expect(publish).toBeDisabled()
+  await name.fill('  Reusable orders  ')
+  await publish.click()
+  await expect(page.getByRole('link', { name: 'Open sub-flow' })).toBeVisible()
+  await expect(node(page, 'a')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await canvas(page).press('ControlOrMeta+z')
+  await expect(node(page, 'a')).toBeVisible()
+  await canvas(page).press('ControlOrMeta+Shift+z')
+  await expect(node(page, 'executeFlow1')).toBeVisible()
+  expect(saves).toBe(1)
+  await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
+  await page.reload()
+  await expect(node(page, 'executeFlow1')).toBeVisible()
+  const { flow: parent } = await flows.getFlow({ id: flow.id }, caller)
+  expect(parent?.publishedVersion).toBe(flow.draftVersion)
+  const call = parent?.nodes.find(n => n.id === 'executeFlow1')
+  const config: unknown = JSON.parse(call?.configJson ?? '{}')
+  if (!config || typeof config !== 'object' || !('flowId' in config) || typeof config.flowId !== 'string') throw Error('Missing child ID')
+  expect(config).toEqual({ flowId: config.flowId, mode: 'once', wait: true })
+  const { flow: child } = await flows.getFlow({ id: config.flowId }, caller)
+  expect(child).toMatchObject({ name: 'Reusable orders', publishedVersion: 1n, nodes: [{ type: 'trigger.subflow' }, { id: 'a', name: 'Normalize order' }] })
+  const after = await runs.startRun({ flowId: flow.id, draft: parent, inputJson: JSON.stringify(orders) }, caller)
+  await checkRows(after.runId, 1n)
+
+  // Author the same graph via MCP and run the saved draft.
+  const api = await createClient(AuthService, transport).issueApiToken({
+    name: 'Extract step', scopes: ['flows:read', 'flows:write', 'runs:execute', 'runs:read'],
+  }, caller)
+  const tool = mcpClient('http://127.0.0.1:18380/mcp', api.token)
+  const invoke = async (name: string, args: Record<string, unknown>) => {
+    const reply = await tool(name, args)
+    if (reply.isError || !reply.structuredContent) throw Error(`${name}: ${JSON.stringify(reply.content)}`)
+    return reply.structuredContent
+  }
+  const a = { id: 'a', type: 'core.set', config: normalize }
+  const trigger = { id: 'subflow1', type: 'trigger.subflow' }
+  const twin = await invoke('create_flow', { name: 'Parent', operations: [
+    { op: 'add_node', ...a, after: 'start' }, { op: 'add_node', id: 'b', type: 'core.set', config: saveOrder, after: 'a' },
+  ] })
+  const read = await invoke('get_flow', { id: twin.id })
+  expect(read.flow).toMatchObject({ draft_version: twin.draft_version })
+  const validation = await invoke('validate_flow', { definition: { nodes: [trigger, a], edges: [{ from: trigger.id, to: 'a' }] } })
+  expect(validation).toMatchObject({ valid: true, warnings: [] })
+  const copy = await invoke('create_flow', { name: 'Child', operations: [
+    { op: 'remove_node', node: 'start' }, { op: 'add_node', ...trigger }, { op: 'add_node', ...a, after: trigger.id },
+  ] })
+  await invoke('publish_flow', { id: copy.id, draft_version: copy.draft_version, published_version: null })
+  await invoke('patch_flow', { id: twin.id, expected_draft_version: twin.draft_version, operations: [
+    { op: 'remove_node', node: 'a' },
+    { op: 'add_node', id: 'executeFlow1', type: 'core.executeFlow', after: 'start', config: { ...config, flowId: copy.id } },
+    { op: 'connect', from: 'executeFlow1', to: 'b' },
+  ] })
+  expect((await invoke('get_flow', { id: twin.id })).edges).toMatchObject([{ from: 'start', to: 'executeFlow1' }, { from: 'executeFlow1', to: 'b' }])
+  const result = await invoke('run_flow', { flow_id: twin.id, input: orders })
+  await checkRows(String(result.run_id), 1n)
+})
+
+test('single-step extraction skips empty input, passes empty results and propagates child errors', async ({ page, baseURL }) => {
+  const { flow, caller, transport } = await open(page, baseURL, undefined, 'pinned')
+  await node(page, 'a').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Extract as sub-flow…' }).click()
+  await expect(page.getByText(/Pinned output will be removed/)).toBeVisible()
+  await page.getByRole('button', { name: 'Publish child and replace node' }).click()
+  const link = page.getByRole('link', { name: 'Open sub-flow' })
+  await expect(link).toBeVisible()
+  const childId = new URL(await link.getAttribute('href') ?? '', baseURL).pathname.split('/').pop()
+  if (!childId) throw Error('Missing child')
+  await page.keyboard.press('Escape')
+  await canvas(page).press('ControlOrMeta+z')
+  await node(page, 'a').click({ button: 'right' })
+  await expect(page.getByRole('menuitem', { name: 'Unpin output' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await canvas(page).press('ControlOrMeta+Shift+z')
+  await expect(node(page, 'executeFlow1')).toBeVisible()
+  await page.getByRole('button', { name: 'Save draft*', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Save draft', exact: true })).toBeVisible()
+  const flows = createClient(FlowService, transport)
+  const runs = createClient(RunService, transport)
+  const { flow: extracted } = await flows.getFlow({ id: childId }, caller)
+  expect(extracted?.nodes.find(n => n.id === 'a')?.pinDataJson).toBe('')
+  const { flow: parent } = await flows.getFlow({ id: flow.id }, caller)
+  if (!parent) throw Error('Missing parent')
+  const filter = { type: 'core.filter', configJson: JSON.stringify({
+    conditions: { combinator: 'and', conditions: [{ left: '{{ $json.id }}', operator: 'gt', right: '10' }] },
+  }) }
+  const run = async (status: string, upstream = false) => {
+    const draft = upstream ? {
+      id: parent.id, name: parent.name, nodes: [...parent.nodes, { id: 'filter', ...filter }],
+      edges: [{ from: 'start', to: 'filter' }, { from: 'filter', to: 'executeFlow1' }, { from: 'executeFlow1', to: 'b' }],
+    } : parent
+    const { runId } = await runs.startRun({ flowId: flow.id, draft, inputJson: '[{"id":1}]' }, caller)
+    await expect.poll(async () => (await runs.getRun({ runId }, caller)).state?.run?.status).toBe(status)
+    expect((await runs.listChildRuns({ runId, nodeId: 'executeFlow1', limit: 2 }, caller)).total).toBe(upstream ? 0n : 1n)
+    return (await runs.getRun({ runId }, caller)).state?.nodes
+  }
+  expect(await run('succeeded', true)).toContainEqual(expect.objectContaining({ nodeId: 'executeFlow1', status: 'skipped' }))
+  const changeChild = async (step: typeof filter) => {
+    const { flow: child } = await flows.getFlow({ id: childId }, caller)
+    if (!child) throw Error('Missing child')
+    await flows.saveFlow({
+      flow: { ...child, nodes: child.nodes.map(n => n.id === 'a' ? { ...n, ...step } : n) },
+      expectedDraftVersion: child.draftVersion,
+    }, caller)
+  }
+  await changeChild(filter)
+  expect(await run('succeeded')).toContainEqual(expect.objectContaining({ nodeId: 'b', status: 'skipped' }))
+  await changeChild({ type: 'core.set', configJson: JSON.stringify({ assignments: [{ name: 'bad', value: '{{ 1 / 0 }}' }] }) })
+  expect(await run('failed')).toContainEqual(expect.objectContaining({ nodeId: 'executeFlow1', status: 'failed' }))
+})
+
+for (const failure of ['publication failure', 'inspection failure', 'parent edit']) {
+  test(`single-step extraction preserves the parent: ${failure}`, async ({ page, baseURL }) => {
+    await open(page, baseURL)
+    await node(page, 'a').click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Extract as sub-flow…' }).click()
+    if (failure === 'parent edit') {
+      await page.route('**/PublishFlow', async route => {
+        await page.getByRole('textbox', { name: 'Flow name' }).fill('Edited during extraction')
+        await route.continue()
+      }, { times: 1 })
+    } else if (failure === 'inspection failure') {
+      await page.route('**/InspectNodeConfigs', route => route.request().postDataBuffer()?.includes('executeFlow1')
+        ? route.fulfill({ status: 403 }) : route.continue())
+    } else {
+      await page.route('**/PublishFlow', route => route.fulfill({ status: 403 }), { times: 1 })
+    }
+    await page.getByRole('button', { name: 'Publish child and replace node' }).click()
+    await expect(page.getByRole('button', { name: 'Open child' })).toBeVisible()
+    await expect(node(page, 'a')).toBeVisible()
+    await expect(node(page, 'executeFlow1')).toHaveCount(0)
+    await expect(page.locator('.vue-flow__edge')).toHaveCount(2)
+  })
+}
+
 test('loop extraction publishes the child before replacing the chain and can be undone', async ({ page, baseURL }) => {
   await open(page, baseURL)
   for (const id of ['a', 'b']) await node(page, id).click({ modifiers: ['Shift'] })
   const extract = async () => {
     await node(page, 'b').click({ button: 'right' })
-    await page.getByRole('menuitem', { name: /Extract reusable sub-flow/ }).click()
+    await page.getByRole('menuitem', { name: /Extract as batch loop/ }).click()
     await page.getByRole('button', { name: 'Publish child and create loop' }).click()
   }
   await page.route('**/PublishFlow', route => route.abort(), { times: 1 })

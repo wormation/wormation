@@ -5,6 +5,7 @@ import { executeFlow, extractBody, extractLoop, inlineSubflow, wrapLoop } from '
 import { toGraph, fromGraph } from './convert'
 import { changeMode, loopFields, preset } from './iteration'
 import { duplicateGraph } from './editorCommands'
+import { extractStep } from './extractStep'
 
 const trigger = create(NodeTypeSchema, { type: 'trigger.subflow', behaviorVersion: 1 })
 const execute = create(NodeTypeSchema, { type: executeFlow, behaviorVersion: 2 })
@@ -21,6 +22,125 @@ function fixture() {
     edges: [{ from: 'start', to: 'request' }, { from: 'request', to: 'check' }, { from: 'check', to: 'end' }],
   })
 }
+
+describe('Extract one step', () => {
+  const type = create(NodeTypeSchema, { type: 'core.http', inputs: ['main'], outputs: ['main'] })
+  const config = { credential: 'saved-connection', url: 'https://example.test/{{ $json.id }}' }
+  function graph() {
+    return create(FlowSchema, {
+      id: 'parent', name: 'Orders', settings: { timezone: 'tenant', tags: ['private'] },
+      nodes: [
+        { id: 'executeFlow1', type: 'core.if' },
+        { id: 'subflow1', type: type.type, name: 'Normalize', x: 120, y: 80, configJson: JSON.stringify(config),
+          settings: { retry: { maxAttempts: 3 }, timeoutMs: 2000 }, pinDataJson: '{"main":[{"id":7}]}' },
+        { id: 'merge', type: 'core.merge' },
+        { id: 'save', type: 'core.set', configJson: JSON.stringify({ value: '{{ $json.id }}: {{ $input.length }}' }) },
+      ],
+      edges: [
+        { from: 'executeFlow1', fromPort: 'true', to: 'subflow1' },
+        { from: 'subflow1', to: 'merge', toPort: 'input2' },
+        { from: 'merge', to: 'save' },
+      ],
+    })
+  }
+  const extract = (parent: ReturnType<typeof graph>) => extractStep(parent, 'subflow1', type, trigger, execute)
+  it('moves a legacy step once and leaves settings, pins and neighboring ports in the right flow', () => {
+    const parent = graph()
+    const plan = extract(parent)
+    expect(plan.pinned).toBe(true)
+    expect(plan.child).toMatchObject({
+      name: 'Normalize', settings: { timezone: 'tenant', tags: [] },
+      nodes: [
+        { id: 'subflow2', type: trigger.type, behaviorVersion: 1 },
+        { ...parent.nodes[1], pinDataJson: '' },
+      ],
+      edges: [{ from: 'subflow2', to: 'subflow1' }],
+    })
+    const result = plan.replace('child')
+    const call = result.nodes[1]
+    expect(call).toMatchObject({ id: 'executeFlow2', type: executeFlow, behaviorVersion: 2, x: 120, y: 80, pinDataJson: '' })
+    expect(call?.settings).toBeUndefined()
+    expect(JSON.parse(call?.configJson ?? '{}')).toEqual({ flowId: 'child', mode: 'once', wait: true })
+    expect(result.edges).toEqual([
+      { ...parent.edges[0], to: 'executeFlow2' }, { ...parent.edges[1], from: 'executeFlow2' }, parent.edges[2],
+    ])
+    expect(result.nodes[3]).toEqual(parent.nodes[3])
+    expect(parent).toEqual(graph())
+  })
+
+  it('checks configured outputs even without an exit and preserves versioned plugin identity', () => {
+    const plugin = create(NodeTypeSchema, { ...type, type: 'plugin.normalize@1.2.3', dynamicOutputs: true })
+    const step = { id: 'step', type: plugin.type, behaviorVersion: 4 }
+    const parent = create(FlowSchema, { nodes: [{ id: 'start', type: 'trigger.start' }, step], edges: [{ from: 'start', to: 'step' }] })
+    const plan = (ports?: string[]) => extractStep(parent, 'step', plugin, trigger, execute, ports)
+    expect(() => plan()).toThrow(/ports/)
+    expect(() => plan(['main', 'page'])).toThrow(/ports/)
+    expect(plan(['main']).child.nodes[1]).toMatchObject(step)
+    expect(plan(['main']).replace('child').edges).toHaveLength(1)
+  })
+
+  it.each([
+    ['subflow1', '{{ $("executeFlow1").linked().json.id }}'],
+    ['save', "before {{ $( 'subflow1' ).item.id }} after"],
+    ['save', '{{ $("subflow\\u0031").item.id }}'],
+    ['save', '{{ $(( "subflow1" )).item.id }}'],
+    ['subflow1', '{{ $run.input }}'],
+    ['subflow1', '{{ $vars.counter }}'],
+  ])('blocks %s reading %s across flows', (id, value) => {
+    const parent = graph()
+    const node = parent.nodes.find(n => n.id === id)
+    if (!node) throw Error('Missing fixture')
+    node.configJson = JSON.stringify({ nested: [{ value }] })
+    const before = structuredClone(parent)
+    expect(() => extract(parent)).toThrow(/nested\.0\.value/)
+    expect(parent).toEqual(before)
+  })
+
+  it('ignores examples, quoted strings, code, literal mapping values and notes', () => {
+    const parent = graph()
+    const example = '{{ $("subflow1").item.id }}'
+    parent.nodes.push(...create(FlowSchema, { nodes: [
+      { id: 'note', type: 'core.note', configJson: JSON.stringify({ text: example }) },
+      { id: 'code', type: 'core.code', configJson: JSON.stringify({ source: example }) },
+      { id: 'map', type: 'core.mapFields', configJson: JSON.stringify({ literal: example, fallback: example }) },
+      { id: 'log', type: 'core.log', configJson: JSON.stringify({ text: `$("subflow1") {{ "$('subflow1')" }}` }) },
+    ] }).nodes)
+    expect(() => extract(parent)).not.toThrow()
+  })
+
+  it.each([
+    ['core.deduplicate', { scope: 'acrossRuns' }], ['ai.agent', { sessionKey: 'saved' }],
+    ['core.stack', {}], ['core.variable', {}], ['core.respond', {}],
+  ] as const)('keeps %s in its original flow', (kind, config) => {
+    const parent = graph()
+    const node = parent.nodes[1]
+    if (!node) throw Error('Missing fixture')
+    node.type = kind
+    node.configJson = JSON.stringify(config)
+    expect(() => extractStep(parent, node.id, create(NodeTypeSchema, { ...type, type: kind }), trigger, execute)).toThrow(/current flow/)
+  })
+
+  it('rejects disconnected, branching, error-wired, disabled and framed steps', () => {
+    const parent = graph()
+    const edge = parent.edges[1]
+    const step = parent.nodes[1]
+    if (!step || !edge) throw Error('Missing fixture')
+    parent.edges.shift()
+    expect(() => extract(parent)).toThrow(/Normalize/)
+    parent.edges = graph().edges
+    parent.edges.push(edge)
+    expect(() => extract(parent)).toThrow(/Normalize/)
+    parent.edges.splice(1, 1)
+    edge.fromPort = 'error'
+    expect(() => extract(parent)).toThrow(/error/)
+    parent.edges = graph().edges
+    step.disabled = true
+    expect(() => extract(parent)).toThrow(/enabled/)
+    step.disabled = false
+    parent.nodes.push(...create(FlowSchema, { nodes: [{ id: 'group', type: 'core.group', configJson: '{"members":["subflow1"]}' }] }).nodes)
+    expect(() => extract(parent)).toThrow(/groups/)
+  })
+})
 
 describe('Loop over items', () => {
   it('keeps the original time zone preference when extracting a chain or loop body', () => {

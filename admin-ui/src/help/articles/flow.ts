@@ -269,6 +269,17 @@ export default {
       ],
     },
     {
+      title: 'Extract a single step as a sub-flow',
+      id: 'extract-sub-flow',
+      steps: [
+        'Right-click an enabled step or open Node actions (…) and choose Extract as sub-flow…. Choose a step outside groups and loops with one main input connection and at most one main output connection.',
+        'Name the child and check its folder and time zone. Pass values in the input items if an expression reads another node across the new flow boundary. Pinned output stays out of the child.',
+        'Choose Publish child and replace node. Execute Flow sends all items to the child together and waits for its results. The next step can keep reading $json.',
+        'Use Open sub-flow to inspect the child. Undo restores the original step and its pins in the parent draft. The published child remains available. Test the parent before publishing it.',
+        'For serial batches, select the steps and choose Extract as batch loop… from the canvas menu. The next step receives a single summary.',
+      ],
+    },
+    {
       title: 'Replace a long connection',
       id: 'link-nodes',
       steps: [

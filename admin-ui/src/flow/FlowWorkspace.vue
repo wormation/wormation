@@ -66,6 +66,8 @@ import FlowSettingsDialog from './FlowSettingsDialog.vue'
 import NodeActions from './NodeActions.vue'
 import NodePalette from './NodePalette.vue'
 import { executeFlow as executeKind, extractBody, extractLoop, inlineSubflow, wrapLoop } from './itemLoop'
+import { extractStep, isProcessingStep } from './extractStep'
+import { folderPath } from './directory'
 import { changeMode, controlled, loopContext, preset } from './iteration'
 import FrameNode from './FrameNode.vue'
 import LinkPanel from './LinkPanel.vue'
@@ -1029,28 +1031,86 @@ async function inlineCall(nodeId: string) {
   }
 }
 
-async function extractSelection(nodeId?: string) {
+type Extraction = { kind: 'step'; id: string } | { kind: 'body'; id: string } | { kind: 'batch' }
+const extractionBlocked = computed(() => !canWrite.value || !!packageName.value || runBusy.value
+  || !!paused.value || saving.value || archivingFlow.value)
+function canExtractStep(id: string) {
+  const node = canvasNodes.value.get(id)
+  return !packageName.value && !!node && !node.parentId && !node.data.disabled && isProcessingStep(store.resolve(node.data))
+}
+const singleStep = computed(() => {
+  const selection = nodes.value.filter(n => n.selected)
+  const step = selection[0]
+  return selection.length === 1 && step && canExtractStep(step.id) ? step.id : undefined
+})
+const extractionNameId = useId()
+const reviewStep = ref<{
+  step: string; name: string; folder: string; zone: string; pinned: boolean
+  resolve: (name?: string) => void
+}>()
+function finishReview(name?: string) {
+  reviewStep.value?.resolve(name)
+  reviewStep.value = undefined
+}
+onUnmounted(() => {
+  extracting.value = false
+  finishReview()
+})
+
+async function extractSelection(action: Extraction) {
   const trigger = store.typeMap.get('trigger.subflow')
   const execute = store.typeMap.get(executeKind)
-  if (!trigger || !execute || extracting.value || readonly.value || runBusy.value || packageName.value) return
+  if (!trigger || !execute || extracting.value || extractionBlocked.value) return
+  flushNote()
   const parent = draft()
   const original = snapshot()
-  const ids = new Set(nodeId ? [nodeId] : nodes.value.filter(n => n.selected).map(n => n.id))
+  const version = draftVersion.value
+  const folder = folderId.value
+  const zone = timezone.value
+  const unchanged = () => extracting.value && route.params.id === parent.id && props.id === parent.id && !extractionBlocked.value
+    && version === draftVersion.value && folder === folderId.value && zone.effective === timezone.value.effective
+    && original === snapshot()
   extracting.value = true
   let childId: string | undefined
   try {
-    const owned = descendants(nodes.value, ids)
-    if (nodeId) owned.delete(nodeId)
-    const plan = nodeId ? extractBody(parent, nodeId, owned, trigger, execute) : extractLoop(parent, ids, trigger, execute)
-    const zone = timezone.value
-    const accepted = await confirm({
-      title: 'Extract reusable sub-flow?',
-      message: `Save and publish “${plan.child.name}” with ${plan.steps}. ${zone.source}: ${zone.effective}. ${nodeId ? 'The loop will call this flow once per batch.' : 'The next step receives one summary.'} Undo restores the parent draft but keeps the child.`,
-      confirmLabel: nodeId ? 'Publish and replace steps' : 'Publish child and create loop',
-    })
-    const unchanged = () => route.params.id === parent.id && props.id === parent.id && !readonly.value && !runBusy.value && original === snapshot()
-    if (!accepted || !unchanged()) return
-    const { flow, warnings } = await flowClient.saveFlow({ flow: plan.child, folderId: folderId.value })
+    let plan: ReturnType<typeof extractLoop>
+    if (action.kind === 'step') {
+      const type = typeOf(action.id)
+      const node = parent.nodes.find(n => n.id === action.id)
+      if (!type || !node || !canExtractStep(action.id)) return
+      const ports = hasRuntimePorts(type) ? (await flowClient.inspectNodePorts({
+        type: node.type, behaviorVersion: node.behaviorVersion, configJson: node.configJson,
+      })).outputs : undefined
+      const step = extractStep(parent, action.id, type, trigger, execute, ports)
+      if (!unchanged()) throw new Error('The parent changed. Review the step again.')
+      const name = await new Promise<string | undefined>(resolve => {
+        reviewStep.value = {
+          step: step.steps, name: step.child.name, pinned: step.pinned, zone: zone.effective,
+          folder: folder ? folderPath(folders.value.find(f => f.id === folder)?.path ?? []) || 'Same folder as parent' : 'Unfiled',
+          resolve,
+        }
+      })
+      if (!name?.trim()) return
+      step.child.name = name.trim()
+      plan = step
+    } else {
+      if (action.kind === 'body') {
+        const owned = descendants(nodes.value, new Set([action.id]))
+        owned.delete(action.id)
+        plan = extractBody(parent, action.id, owned, trigger, execute)
+      } else {
+        const ids = new Set(nodes.value.filter(n => n.selected).map(n => n.id))
+        plan = extractLoop(parent, ids, trigger, execute)
+      }
+      const body = action.kind === 'body'
+      if (!await confirm({
+        title: body ? 'Extract reusable sub-flow?' : 'Extract as batch loop?',
+        message: `Save and publish “${plan.child.name}” with ${plan.steps}. ${zone.source}: ${zone.effective}. ${body ? 'The loop will call this flow once per batch.' : 'The next step receives one summary.'} Undo restores the parent draft but keeps the child.`,
+        confirmLabel: body ? 'Publish and replace steps' : 'Publish child and create loop',
+      })) return
+    }
+    if (!unchanged()) throw new Error('The parent changed. Review the selection again.')
+    const { flow, warnings } = await flowClient.saveFlow({ flow: plan.child, folderId: folder })
     if (!flow) throw new Error('Child draft was not saved.')
     childId = flow.id
     if (warnings.length || !unchanged()) throw new Error(warnings[0] ?? 'Review the child draft before publishing.')
@@ -1063,6 +1123,11 @@ async function extractSelection(nodeId?: string) {
     const inspection = await flowClient.inspectNodeConfigs({ nodes: result.nodes.filter(n => n.id === plan.loopId) })
     if (inspection.warnings[plan.loopId]) throw new Error(inspection.warnings[plan.loopId])
     if (!unchanged() || !applyAssistantDraft(result)) throw new Error('Parent draft changed during extraction.')
+    if (action.kind === 'step') {
+      nodes.value = nodes.value.map(n => ({ ...n, selected: n.id === plan.loopId }))
+      selectedEdgeId.value = undefined
+      if (breakpoints.value.has(action.id)) toggleBreakpoint(action.id)
+    }
     showDetails(plan.loopId)
   } catch (error) {
     const id = childId
@@ -3473,7 +3538,7 @@ watch(() => [auth.user?.id, auth.user?.tenantId, auth.tenantContextStale] as con
 
 const buffered = computed(() => detailsOpen.value || showSettings.value || assistantOpen.value
   || showVersions.value || dragging.value || !!resizing.value || batching.value || applyingHistory.value
-  || connection.value.inProgress || archivingFlow.value || runBusy.value)
+  || connection.value.inProgress || archivingFlow.value || runBusy.value || extracting.value)
 const sync = useDraftSync({
   context: () => loaded.value && props.id && auth.user?.tenantId && !auth.tenantContextStale
     && !auth.switchingTenant && !stash.value && !archivedAt.value && !packageSnapshot.value
@@ -3505,6 +3570,7 @@ const sync = useDraftSync({
   clear: clearEditor,
 })
 const { autosave, notice, latest, stale, canWrite, paused: pauseReason, warning, stopped, comparing, fetching } = sync
+watch(extractionBlocked, blocked => { if (blocked) finishReview() })
 watch(() => notice.value?.tenantTimezone, zone => { watchedTenantZone.value = zone ?? '' })
 const zoneChanged = computed(() => timezone.value.preference === 'tenant'
   && notice.value?.publishedVersion === publishedVersion.value
@@ -4131,7 +4197,7 @@ async function copyLocal() {
                 :node-disabled="false"
                 :can-loop="node.data.type === LOOP"
                 :conversion="node.data.type === LOOP && !packageName ? 'Extract steps as sub-flow' : undefined"
-                @convert="extractSelection(node.id)"
+                @convert="extractSelection({ kind: 'body', id: node.id })"
                 @update:open="setNodeMenuOpen(node.id, $event)"
                 @details="showDetails(node.id)"
                 @copy="copySelection(node.id)"
@@ -4164,6 +4230,8 @@ async function copyLocal() {
                   :runnable="!!node.data && node.data.type !== 'core.note'"
                   :run-busy="runBusy || !!paused"
                   :can-replace="replaceable(node.data.type)"
+                  :can-extract="canExtractStep(node.id)"
+                  :extraction-blocked="extracting || extractionBlocked"
                   :can-test="nodeMenu?.id === node.id && canTest(node.id)"
                   :test-reason="nodeMenu?.id === node.id ? testProblem(node.id)?.reason : undefined"
                   :pin="nodeMenu?.id === node.id ? pinState(node.id) : undefined"
@@ -4184,6 +4252,7 @@ async function copyLocal() {
                   @copy="copySelection(node.id)"
                   @duplicate="duplicateSelection(node.id)"
                   @replace="openReplacement(node.id)"
+                  @extract="extractSelection({ kind: 'step', id: node.id })"
                   @loop="wrapSelection(node.id)"
                   @toggle-disabled="toggleNodeDisabled(node.id)"
                   @toggle-breakpoint="toggleBreakpoint(node.id)"
@@ -4249,12 +4318,20 @@ async function copyLocal() {
                 Group nodes
               </ContextMenuItem>
               <ContextMenuItem
-                v-if="!packageName && nodes.some(n => n.selected)"
-                :disabled="extracting || runBusy || readonly"
-                class="flex cursor-default items-center rounded-sm px-2 py-1.5 outline-none data-highlighted:bg-accent"
-                @select="extractSelection()"
+                v-if="singleStep"
+                :disabled="extracting || extractionBlocked"
+                class="flex cursor-default items-center rounded-sm px-2 py-1.5 outline-none data-disabled:opacity-50 data-highlighted:bg-accent"
+                @select="extractSelection({ kind: 'step', id: singleStep })"
               >
-                Extract reusable sub-flow…
+                Extract as sub-flow…
+              </ContextMenuItem>
+              <ContextMenuItem
+                v-if="!packageName && nodes.some(n => n.selected)"
+                :disabled="extracting || extractionBlocked"
+                class="flex cursor-default items-center rounded-sm px-2 py-1.5 outline-none data-highlighted:bg-accent"
+                @select="extractSelection({ kind: 'batch' })"
+              >
+                Extract as batch loop…
               </ContextMenuItem>
               <ContextMenuLabel class="px-2 py-1 text-xs text-muted-foreground">
                 Align nodes
@@ -4280,6 +4357,66 @@ async function copyLocal() {
         </ContextMenuRoot>
       </div>
     </section>
+    <Dialog
+      v-if="reviewStep"
+      open
+      @update:open="finishReview()"
+    >
+      <DialogContent class="max-h-[90dvh] overflow-auto">
+        <DialogHeader>
+          <DialogTitle>Extract as sub-flow</DialogTitle>
+          <DialogDescription class="wrap-anywhere">
+            Move “{{ reviewStep.step }}” into a new flow. Execute Flow sends all items
+            together, waits and passes the results to the next step.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          class="grid min-w-0 gap-4 text-sm"
+          @submit.prevent="finishReview(reviewStep.name)"
+        >
+          <div class="space-y-1">
+            <label
+              :for="extractionNameId"
+              class="font-medium"
+            >Sub-flow name</label>
+            <Input
+              :id="extractionNameId"
+              v-model="reviewStep.name"
+              autocomplete="off"
+              required
+            />
+            <p class="text-muted-foreground wrap-anywhere">
+              Folder: {{ reviewStep.folder }} · Time zone: {{ reviewStep.zone }}
+            </p>
+          </div>
+          <p>
+            This publishes the child now and replaces the node in your parent draft.
+            Undo restores the node and keeps the published child.
+          </p>
+          <p
+            v-if="reviewStep.pinned"
+            class="font-medium"
+          >
+            Pinned output will be removed. Undo restores it.
+          </p>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              @click="finishReview()"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              :disabled="!reviewStep.name.trim() || extractionBlocked"
+            >
+              Publish child and replace node
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
     <VersionDialog
       v-model:open="showVersions"
       :flow-id="id"

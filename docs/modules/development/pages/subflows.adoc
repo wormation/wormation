@@ -59,6 +59,38 @@ To open the saved sub-flow in the editor, click *Open sub-flow* below the target
 breadcrumb above the canvas to return to a caller or to *Flows*. The path shows the callers
 you followed, so a shared sub-flow can have a different path depending on how you opened it.
 
+== Extract one step from a flow
+
+For example, to reuse *Normalize order* in `Start → Normalize order → Save orders`:
+
+. Right-click *Normalize order* or open *Node actions* and choose *Extract as sub-flow…*.
+  You can also select just that step and open the canvas menu.
+. Enter a name and review the folder and time zone. The child uses the parent's
+  folder and time zone preference. Check any warning about pinned output.
+. Choose *Publish child and replace node*. This publishes a new flow containing
+  a *Sub-flow* trigger connected to *Normalize order*. The original step keeps
+  its configuration, credential references, behavior version and retry settings.
+. Test the parent draft. *Execute Flow* sends the entire list once without
+  mapping and waits for the child's output. With three orders, one child run
+  processes all three. *Save orders* can keep reading `\{{ $json.order }}`.
+  Publish the parent separately when ready.
+
+Choose an enabled processing step outside groups and loops in a standalone flow.
+It needs a single `main` input connection and can have one `main` connection
+to the next step or end the chain. Disconnect branches and error wires first.
+Keep steps that rely on the original run, flow variables or saved conversation
+memory in the parent. Replace references across flows such as `\{{ $('start').item.id }}`
+with values passed in the items.
+
+Pinned output is removed from the draft and omitted from the child. *Undo*
+restores the original step, connections and pins. The child remains published.
+If extraction stops after saving the child, use *Open child* to review it.
+The parent remains unchanged.
+
+To process a selection in serial batches, choose *Extract as batch loop…*
+from the canvas menu. Its output is one batch summary. For steps already in a
+loop, use *Extract steps as sub-flow* on the frame.
+
 == Select a published sub-flow by alias
 
 Set *Calls* to *Select a published sub-flow by alias*. Add an entry under

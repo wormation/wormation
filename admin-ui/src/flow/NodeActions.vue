@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeftRight, CircleDot, Copy, CopyPlus, Ellipsis, PanelRight, Pin, PinOff, Play, Power, PowerOff, Repeat, SkipForward, StepForward, Trash2 } from '@lucide/vue'
+import { ArrowLeftRight, CircleDot, Copy, CopyPlus, Ellipsis, PanelRight, Pin, PinOff, Play, Power, PowerOff, Repeat, SkipForward, StepForward, Trash2, Workflow } from '@lucide/vue'
 import {
   DropdownMenuContent,
   DropdownMenuItem,
@@ -29,6 +29,8 @@ const props = defineProps<{
   nodeDisabled: boolean
   canBreak?: boolean
   canLoop?: boolean
+  canExtract?: boolean
+  extractionBlocked?: boolean
   canReplace?: boolean
   conversion?: string
   breakpoint?: boolean
@@ -41,6 +43,7 @@ const emit = defineEmits<{
   duplicate: []
   replace: []
   loop: []
+  extract: []
   convert: []
   'toggle-disabled': []
   'toggle-breakpoint': []
@@ -183,6 +186,14 @@ const itemClass = 'flex cursor-default items-center gap-2 rounded-sm px-2 py-1.5
                   class="block max-w-56 text-xs text-muted-foreground"
                 >Wait for the run to finish or stop it first.</span>
               </span>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              v-if="canExtract"
+              :class="itemClass"
+              :disabled="extractionBlocked"
+              @select="emit('extract')"
+            >
+              <Workflow /> Extract as sub-flow…
             </DropdownMenuItem>
             <DropdownMenuItem
               v-if="canLoop"
