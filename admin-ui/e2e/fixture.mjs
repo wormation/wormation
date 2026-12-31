@@ -183,7 +183,14 @@ createServer(async (request, response) => {
     const call = (name, args) => ({ tool_calls: [{ id: `step-${name}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] })
     const last = body.messages.at(-1)
     let message
-    if (last.content === 'Unrelated ticket') {
+    if (last.content.includes('Revise the unsaved order procedure')) {
+      if (body.tools?.length || last.content.includes('Check order 8') || !last.content.includes('Use find_order to check the status.')) {
+        return response.writeHead(400).end()
+      }
+      message = { content: JSON.stringify({ answer: 'Confirm the result.', proposal: {
+        instructions: 'Use find_order to check the status and ask for confirmation.',
+      } }) }
+    } else if (last.content === 'Unrelated ticket') {
       message = { content: '{"status":"No lookup needed"}' }
     } else if (last.role === 'user') {
       const loader = body.tools.find(t => t.function.name === 'load_skill')

@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- **AI → Skills** validates `.skill` and `.zip` archives and previews the
+  instructions before you save a draft. Use **Ask Flow Assistant** to draft,
+  explain or revise a skill and review the proposed changes. MCP clients can
+  preview uploads with `agent_library` and `preview_upload`.
+
 ### Fixed
 
 - **Flow canvas:** Shift+Left Arrow and Shift+Right Arrow now select only

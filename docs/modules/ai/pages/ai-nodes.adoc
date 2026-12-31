@@ -302,16 +302,33 @@ Folders only organize the list. Moving a skill keeps its name, revisions and
 pins, and does not conflict with someone editing its draft. Skill names stay
 unique across the tenant. Drag skills and folders, or use *Move to folder* and
 *Edit folder* in the row menus. Only empty folders can be deleted. Archived
-skills keep their folder and count as contents. Imported skills start unfiled,
+skills keep their folder and count as contents. Skills imported with flows start unfiled,
 and exported files contain no folders. A tenant backup includes them.
 
 Use the row menu to archive a skill. Select *Archived* to find a retired
 skill and choose *Restore* from its menu.
 
-To create a skill, select *New skill*. Write Markdown or import a single
-`SKILL.md` file. Put `name` and `description` in YAML between `---` delimiters
-and literal Markdown instructions below. Multi-line descriptions are supported.
-Review the list of ignored keys. Scripts and includes are rejected.
+To start from scratch, select *New skill*. To reuse instructions, choose
+*Upload skill* in the destination folder or in a new draft. At the top level
+and in Flat list, the skill starts unfiled. No model is needed for upload.
+
+* Select `SKILL.md` directly or provide a `.skill` or `.zip` file. Both archive
+  formats are unencrypted ZIPs (stored or deflated) containing one `SKILL.md`
+  at the root or in a single enclosing folder. Limits: 1 MiB uploaded, 64
+  entries including directories, 4 MiB expanded and 20,000 bytes for `SKILL.md`.
+* Write UTF-8 YAML between `---` lines. Use a string `name` of 1–64 ASCII
+  letters, digits, underscores or hyphens and a string `description` of up to
+  512 bytes. Multiline descriptions work. Follow with up to 16 KiB of Markdown
+  instructions. Both fields must contain text. Avoid tags, aliases, duplicate
+  keys, scripts and includes.
+* Review the instructions even when validation succeeds. Unknown keys such as
+  `allowed-tools` grant no permissions. With additional `.md`, `.txt` or
+  `LICENSE` files, confirm *Import SKILL.md only*. The agent cannot read those
+  files. Other payloads, executable files and links are rejected.
+* Choose *Open in editor* and review any steps that depend on omitted files.
+  Save under a unique name, including across folders and archived skills.
+  You can xref:flow-assistant.adoc[ask Flow Assistant] to revise the text first.
+
 Keep required tool aliases in the library, separate from the Markdown file.
 Purpose hints help editors bind tools and stay out of model requests.
 

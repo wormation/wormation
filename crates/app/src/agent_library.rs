@@ -6,6 +6,7 @@ use wormation_db::{PgPool, Uuid};
 pub mod folders;
 #[cfg(test)]
 mod tests;
+pub mod upload;
 
 #[derive(serde::Serialize, sqlx::FromRow)]
 pub struct Skill {
@@ -71,8 +72,11 @@ fn page<T>(mut rows: Vec<T>) -> (Vec<T>, bool) {
 #[serde(default, deny_unknown_fields)]
 pub struct Request {
     /// directory, history, usage, list (flat), get, save, publish, archive, restore,
-    /// folders, save_folder, delete_folder or move.
+    /// folders, save_folder, delete_folder, move or preview_upload.
     pub operation: String,
+    /// preview_upload only: .skill, .zip or SKILL.md and its standard base64 bytes.
+    pub filename: String,
+    pub content_base64: String,
     pub id: String,
     pub name: String,
     pub description: String,
@@ -102,7 +106,7 @@ impl Request {
     pub fn writes(&self) -> bool {
         !matches!(
             self.operation.as_str(),
-            "get" | "list" | "directory" | "history" | "usage" | "folders"
+            "get" | "list" | "directory" | "history" | "usage" | "folders" | "preview_upload"
         )
     }
 }
@@ -220,14 +224,29 @@ const CHANGED: Error =
 
 const PLACED: Error = Error::Conflict("The skill already exists. Move it to change its folder.");
 
+pub fn validate_text(name: &str, description: &str, instructions: &str) -> Result<()> {
+    if !valid_name(name) {
+        return Err(Error::Invalid(
+            "Use 1–64 ASCII letters, digits, underscores or hyphens for the skill name.".into(),
+        ));
+    }
+    if description.trim().is_empty() || description.len() > 512 || description.contains('\0') {
+        return Err(Error::Invalid(
+            "Provide a description of up to 512 UTF-8 bytes without NUL.".into(),
+        ));
+    }
+    if instructions.trim().is_empty() || instructions.len() > 16384 || instructions.contains('\0') {
+        return Err(Error::Invalid(
+            "Provide Markdown instructions of up to 16,384 UTF-8 bytes without NUL.".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn validate(req: &mut Request) -> Result<()> {
+    validate_text(&req.name, &req.description, &req.instructions)?;
     req.aliases.sort();
-    if !valid_name(&req.name)
-        || req.description.trim().is_empty()
-        || req.description.len() > 512
-        || req.instructions.trim().is_empty()
-        || req.instructions.len() > 16384
-        || req.aliases.len() > 15
+    if req.aliases.len() > 15
         || req
             .aliases
             .iter()
@@ -236,7 +255,7 @@ pub(crate) fn validate(req: &mut Request) -> Result<()> {
         || req
             .purposes
             .iter()
-            .any(|(a, p)| !req.aliases.contains(a) || p.len() > 512)
+            .any(|(a, p)| !req.aliases.contains(a) || p.len() > 512 || p.contains('\0'))
     {
         return Err(Error::Invalid("use a 1–64 character tool-safe name, description and tool purposes up to 512 bytes, instructions up to 16 KiB and up to 15 unique aliases".into()));
     }
@@ -279,7 +298,9 @@ pub async fn save(pool: &PgPool, tenant: Uuid, actor: Uuid, mut req: Request) ->
     ).bind(tenant).bind(req.name).bind(req.description).bind(req.instructions).bind(req.aliases)
         .bind(actor.to_string()).bind(purposes).bind(req.version.is_none())
         .bind(req.folder_id).fetch_optional(&mut *tx).await?
-        .ok_or(if req.version.is_none() { PLACED } else { CHANGED })?;
+        .ok_or(if req.version.is_none() { PLACED } else {
+            Error::Conflict("Skill name already in use, including archived skills. Choose a new name.")
+        })?;
     tx.commit().await?;
     Ok(saved)
 }
@@ -348,7 +369,22 @@ pub async fn set_archived(pool: &PgPool, tenant: Uuid, name: &str, archived: boo
 }
 
 pub async fn execute(pool: &PgPool, tenant: Uuid, actor: Uuid, req: Request) -> Result<Value> {
+    if req.operation != "preview_upload"
+        && (!req.filename.is_empty() || !req.content_base64.is_empty())
+    {
+        return Err(Error::Invalid("File input requires preview_upload.".into()));
+    }
     match req.operation.as_str() {
+        "preview_upload" => {
+            use base64::{Engine, engine::general_purpose::STANDARD};
+            if req.content_base64.len() > upload::MAX_ARCHIVE.div_ceil(3) * 4 {
+                return Err(Error::Invalid("Skill archive exceeds 1 MiB.".into()));
+            }
+            let bytes = STANDARD
+                .decode(req.content_base64)
+                .map_err(|_| Error::Invalid("Expected base64 file content.".into()))?;
+            Ok(json!(upload::preview(req.filename, bytes).await?))
+        }
         "directory" => {
             let location = Location {
                 folder: req.folder_id,

@@ -644,6 +644,7 @@ async fn oauth_management(pool: PgPool) {
     );
     for name in [
         "discard_package_draft",
+        "agent_library",
         "get_ai_overview",
         "list_used_models",
         "list_ai_model_references",
@@ -1255,6 +1256,43 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
             .await
             .failed()
     );
+    {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let sample = include_bytes!("../../../examples/agent-skills/SKILL.md");
+        let preview = reader_client
+            .call_tool(tool(
+                "agent_library",
+                json!({"operation":"preview_upload","filename":"SKILL.md","content_base64":STANDARD.encode(sample)}),
+            ))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(preview["name"], "triage-ticket");
+        assert_eq!(preview["omitted"], json!([]));
+        assert_eq!(preview["ignored"], json!([]));
+        let body = format!(
+            "---\nname: preview\ndescription: Support\n---\n{}end",
+            "x".repeat(14000)
+        );
+        let mut input = json!({"operation":"preview_upload","filename":"SKILL.md","content_base64":STANDARD.encode(body)});
+        let mut instructions = String::new();
+        for _ in 0..10 {
+            let part = reader_client
+                .call_tool(tool("agent_library", input.clone()))
+                .await
+                .unwrap()
+                .structured_content
+                .unwrap();
+            assert!(part.to_string().len() <= 8192);
+            instructions.push_str(part["instructions"].as_str().unwrap_or_default());
+            if part["next_cursor"].is_null() {
+                break;
+            }
+            input["cursor"] = part["next_cursor"].clone();
+        }
+        assert_eq!(instructions, format!("{}end", "x".repeat(14000)));
+    }
     let draft = json!({"operation":"save","name":"support","description":"Handle support tickets",
         "instructions":"Look up the order.","aliases":["lookup"]});
     assert!(

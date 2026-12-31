@@ -10,15 +10,22 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { useConfirm } from '@/composables/useConfirm'
 import { useLibraryPage } from '@/composables/useLibraryPage'
-import { parseSkill, skillFile } from '@/flow/fields/agentLibrary'
+import { skillFile } from '@/flow/fields/agentLibrary'
+import { useAppAssistant } from '@/composables/useAppAssistant'
+import { useAuthStore } from '@/stores/auth'
+import SkillAssistant from './SkillAssistant.vue'
+import SkillUpload from './SkillUpload.vue'
 import NoteBody from '@/flow/NoteBody.vue'
 import { AgentSkillSchema, type AgentSkill, type AgentSkillUse } from '@/gen/wormation/v1/credential_pb'
 import SkillDiff from './SkillDiff.vue'
 import SkillMarkdown from './SkillMarkdown.vue'
 import { skillText } from './skillText'
 
-const props = defineProps<{ id: string; folder?: string }>()
-const emit = defineEmits<{ created: [id: string]; published: [skill: AgentSkill] }>()
+const props = defineProps<{ id: string; folder?: string; destination?: string; upload?: boolean }>()
+const emit = defineEmits<{ created: [id: string]; published: [skill: AgentSkill]; cancelUpload: [] }>()
+const { available } = useAppAssistant()
+const auth = useAuthStore()
+const uploading = ref(props.upload)
 const confirm = useConfirm()
 const saved = ref(create(AgentSkillSchema))
 /** Folder of the saved skill, or the one a new skill is created in. */
@@ -152,19 +159,25 @@ function duplicate() {
   error.value = ''
 }
 
-async function importFile(event: Event) {
-  if (!(event.target instanceof HTMLInputElement)) return
-  const source = event.target.files?.[0]
-  event.target.value = ''
-  if (!source) return
-  if (source.name !== 'SKILL.md' || source.size > 20000) throw new Error('Select one SKILL.md under 20 KB.')
-  const parsed = parseSkill(await source.text())
-  if (!canLeave()) return
+function setText(parsed: Pick<AgentSkill, 'name' | 'description' | 'instructions'>) {
   name.value = parsed.name
   description.value = parsed.description
   instructions.value = parsed.instructions
+  error.value = ''
+}
+
+function importFile(parsed: Pick<AgentSkill, 'name' | 'description' | 'instructions'> & { ignored: string[] }) {
+  if (!canLeave()) return
+  uploading.value = false
+  setText(parsed)
   ignored.value = parsed.ignored
   tools.value = []
+  preview.value = false
+}
+
+function cancelUpload() {
+  uploading.value = false
+  if (props.upload && !dirty.value) emit('cancelUpload')
 }
 
 async function restore(s: AgentSkill) {
@@ -280,6 +293,21 @@ async function restore(s: AgentSkill) {
       </div>
     </section>
     <template v-if="ready">
+      <SkillAssistant
+        v-if="available && !saved.archived && !reviewing && !busy && !conflict && !uploading"
+        :key="`${auth.user?.id}:${auth.user?.tenantId}:${saved.id}`"
+        :draft="data"
+        :version="saved.version"
+        :locked="!!saved.id && !!latest"
+        @change="setText"
+      />
+      <SkillUpload
+        v-if="uploading && !saved.id"
+        :key="`${auth.user?.id}:${auth.user?.tenantId}:${folderId}`"
+        :destination="destination ?? (folderId ? 'Selected folder' : 'Unfiled')"
+        @accept="importFile"
+        @cancel="cancelUpload"
+      />
       <fieldset
         :disabled="busy || saved.archived || reviewing"
         class="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]"
@@ -369,16 +397,13 @@ async function restore(s: AgentSkill) {
           >
             Add required tool
           </Button>
-          <label
+          <Button
             v-if="!saved.id"
-            class="block space-y-2 border-t pt-4"
-          >Import SKILL.md
-            <Input
-              type="file"
-              accept=".md"
-              @change="perform(() => importFile($event))"
-            />
-          </label>
+            variant="outline"
+            @click="uploading = true"
+          >
+            Upload skill
+          </Button>
           <p
             v-if="ignored.length"
             role="status"

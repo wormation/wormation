@@ -1,9 +1,11 @@
 import { Code, createClient } from '@connectrpc/connect'
+import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { createTestTransport } from './transport'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { presets } from '../src/appearance/presets'
 import { AuthService } from '../src/gen/wormation/v1/auth_pb'
+import { AssistantService } from '../src/gen/wormation/v1/assistant_pb'
 import { CredentialService } from '../src/gen/wormation/v1/credential_pb'
 import { FlowService } from '../src/gen/wormation/v1/flow_pb'
 import { DataSide, RunService } from '../src/gen/wormation/v1/run_pb'
@@ -13,6 +15,15 @@ import { VersionService } from '../src/gen/wormation/v1/version_pb'
 import { record } from '../src/flow/fields/agentLibrary'
 
 test.use({ trace: 'off' })
+
+async function skillScreenshot(element: Locator, file: string) {
+  const selection = process.env.GUIDE_SCREENSHOT
+  if (process.env.GUIDE_SCREENSHOTS || selection === 'skill-authoring' || selection === file) {
+    await element.screenshot({
+      animations: 'disabled', path: resolve(import.meta.dirname, '../public/help-screenshots', file),
+    })
+  }
+}
 
 async function checkLayout(page: Page, name: string) {
   for (const [width, colorScheme] of [[1280, 'light'], [1280, 'dark'], [390, 'light'], [390, 'dark']] as const) {
@@ -27,18 +38,32 @@ async function checkLayout(page: Page, name: string) {
   }
 }
 
-test('edit and publish a shared skill, resolve a conflict and restore it', async ({ page }) => {
+test('edit and publish a shared skill, resolve a conflict and restore it', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('Expected the browser smoke stack')
+  const transport = createTestTransport(baseURL)
+  const login = await createClient(AuthService, transport).login({ email: 'smoke@example.test', password: 'browser-smoke-password' })
+  const sample = resolve(import.meta.dirname, '../../examples/agent-skills/SKILL.md')
+  const preview = await createClient(CredentialService, transport).previewAgentSkillUpload(
+    { filename: 'SKILL.md', content: await readFile(sample) },
+    { headers: { Authorization: `Bearer ${login.token}` } },
+  )
+  expect(preview).toMatchObject({ name: 'triage-ticket', omitted: [], ignored: [] })
   await page.goto('/ai/skills')
   await page.getByLabel('Email', { exact: true }).fill('smoke@example.test')
   await page.getByLabel('Password', { exact: true }).fill('browser-smoke-password')
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await page.getByRole('link', { name: 'New skill' }).click()
+  await expect(page.getByRole('button', { name: 'Ask Flow Assistant' })).toHaveCount(0)
   const trail = page.getByRole('navigation', { name: 'Skills breadcrumbs' })
   const list = trail.getByRole('link', { name: 'Skills' })
   await expect(trail.locator('[aria-current=page]')).toHaveText('New skill')
-  await page
-    .getByLabel('Import SKILL.md')
-    .setInputFiles(resolve(import.meta.dirname, '../../examples/agent-skills/SKILL.md'))
+  await page.getByRole('button', { name: 'Upload skill' }).click()
+  await page.getByLabel('Skill file').setInputFiles(sample)
+  const upload = page.getByRole('dialog', { name: 'Upload skill' })
+  await expect(upload).toContainText(preview.description)
+  await expect(upload.locator('pre')).toHaveText(preview.instructions)
+  await skillScreenshot(upload, 'skill-upload.png')
+  await page.getByRole('button', { name: 'Open in editor' }).click()
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('triage-ticket')
   await expect(trail.locator('[aria-current=page]')).toHaveText('triage-ticket')
   await page.getByRole('button', { name: 'Add required tool' }).click()
@@ -49,14 +74,7 @@ test('edit and publish a shared skill, resolve a conflict and restore it', async
   await page.getByRole('button', { name: 'Publish', exact: true }).click()
   await page.getByRole('button', { name: 'Confirm publication' }).click()
   await expect(page.getByLabel('Compare from')).toContainText('v1')
-  if (process.env.GUIDE_SCREENSHOTS || process.env.GUIDE_SCREENSHOT === 'skill-editor.png') {
-    await page
-      .locator('fieldset')
-      .filter({ hasText: 'Required tools' })
-      .screenshot({
-        path: resolve(import.meta.dirname, '../public/help-screenshots/skill-editor.png'),
-      })
-  }
+  await skillScreenshot(page.locator('fieldset').filter({ hasText: 'Required tools' }), 'skill-editor.png')
   const second = await page.context().newPage()
   await second.goto(page.url())
   await second.getByLabel('When to use it').fill('My local draft')
@@ -173,6 +191,8 @@ test('discover an MCP tool, pin a skill and execute the agent', async ({ page, b
     caller,
   )
   if (!flow) throw new Error('Expected a saved flow')
+  const assistant = createClient(AssistantService, transport)
+  await assistant.saveAssistantSettings({ settings: { enabled: true, credentialId: credential.id, model: 'fixture' } }, caller)
   await page.goto(`/flows/${flow.id}`)
   await page.getByLabel('Email', { exact: true }).fill(account.email)
   await page.getByLabel('Password', { exact: true }).fill(account.password)
@@ -216,6 +236,14 @@ test('discover an MCP tool, pin a skill and execute the agent', async ({ page, b
   await page.keyboard.insertText('Use find_order to check the status.')
   await library.getByRole('button', { name: 'Add required tool' }).click()
   await library.getByLabel('Tool alias 1').fill('find_order')
+  await library.getByRole('button', { name: 'Ask Flow Assistant' }).click()
+  await library.getByLabel('Ask about this skill').fill('Revise the unsaved order procedure')
+  await library.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(library.getByText('Use find_order to check the status and ask for confirmation.', { exact: false })).toBeVisible()
+  await skillScreenshot(library.getByRole('region', { name: 'Skill assistant' }), 'skill-assistant.png')
+  await library.getByRole('button', { name: 'Discard', exact: true }).click()
+  await library.getByRole('button', { name: 'Close Flow Assistant' }).click()
+  await assistant.saveAssistantSettings({ settings: { enabled: false } }, caller)
   async function publish() {
     await library.getByRole('button', { name: 'Save draft' }).click()
     await library.getByRole('button', { name: 'Publish', exact: true }).click()

@@ -48,6 +48,7 @@ pub enum JobKind {
     Flow,
     ColorScheme,
     Guide,
+    Skill,
 }
 
 pub struct Submit<'a> {

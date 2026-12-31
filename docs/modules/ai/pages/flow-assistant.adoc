@@ -28,6 +28,24 @@ conversation. Already queued requests can finish.
 When upgrading separate services, update the server and workers before exposing the new UI.
 Page questions use the `guide` assistant job kind and require the server migration.
 
+== Work on a skill
+
+Open a new or existing draft in *AI → Skills* or in an AI Agent's skill
+dialog. Choose *Ask Flow Assistant*. Try “Explain when this skill applies”
+or “Add a step for missing orders.” Only *Send* calls the provider. It shares
+the question, up to six recent turns, current name, description, Markdown
+and tool aliases, including unsaved edits. Keep secrets out of these fields.
+The request excludes tool purposes, bindings, attachments, flows and runs.
+
+Review the diff and choose *Apply* or *Discard*. Applying edits the local
+form. Choose *Undo* before making further changes, or *Save draft* to keep
+the result. If the draft changes during review, ask again. Publishing and
+updating agent pins remain separate. The assistant cannot execute the skill.
+
+For separate deployments, apply the database migration and upgrade all
+workers to support `skill` jobs before accepting these requests on the
+server. Deploy the Admin UI last.
+
 == Work in the flow editor
 
 * *Build or edit a flow* proposes ordered changes to the draft. The review shows added,

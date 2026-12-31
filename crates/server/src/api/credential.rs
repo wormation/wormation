@@ -585,6 +585,24 @@ impl CredentialService for CredentialApi {
         Ok(Response::new(pb::GetAgentSkillUsageResponse { uses, more }))
     }
 
+    async fn preview_agent_skill_upload(
+        &self,
+        req: Request<pb::PreviewAgentSkillUploadRequest>,
+    ) -> Result<Response<pb::PreviewAgentSkillUploadResponse>, Status> {
+        skill_access(&req, false)?;
+        let input = req.into_inner();
+        let preview = library::upload::preview(input.filename, input.content)
+            .await
+            .map_err(app_err)?;
+        Ok(Response::new(pb::PreviewAgentSkillUploadResponse {
+            name: preview.name,
+            description: preview.description,
+            instructions: preview.instructions,
+            ignored: preview.ignored,
+            omitted: preview.omitted,
+        }))
+    }
+
     async fn save_agent_skill(
         &self,
         req: Request<pb::SaveAgentSkillRequest>,

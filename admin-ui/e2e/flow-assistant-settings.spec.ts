@@ -24,6 +24,8 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
   test.setTimeout(90000)
   if (!baseURL) throw new Error('Missing test base URL')
   let guideRequest = ''
+  let skillRequest = ''
+  let explanationRequest = ''
   let dateRequest = ''
   let dateReply = ''
   const provider = createServer(async (request, response) => {
@@ -53,8 +55,14 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
       },
     }
     if (raw.includes('How do I test a connection?')) guideRequest = raw
+    if (raw.includes('Draft a shipping skill')) skillRequest = raw
+    if (raw.includes('Explain this upload')) explanationRequest = raw
     if (dateReply) dateRequest = raw
     const content = raw.includes('How do I test a connection?') ? 'Check the tenant allowlist.'
+      : raw.includes('Draft a shipping skill') ? JSON.stringify({
+          answer: 'Review the shipping steps.',
+          proposal: { name: 'shipping', description: 'Track shipments', instructions: 'Ask for the tracking number.' },
+        })
       : dateReply ? dateReply
       : raw.includes('broken palette') ? '{"tokens":{}}'
       : raw.includes('Forest palette') ? JSON.stringify(palette) : '{"answer":"Budget model reply"}'
@@ -146,6 +154,79 @@ test('configure the tenant assistant, use the chosen model, and disable it', asy
       upgrades: [{ nodeId: 'private-node', source: 'old', target: 'new' }],
     }, caller)
     await expect(mixedUpgrade[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: Code.InvalidArgument })
+    for (const input of [
+      { purpose: AssistantPurpose.SKILL, skill: {}, draft: flow },
+      { purpose: AssistantPurpose.GUIDE, skill: {}, guideText: 'Help' },
+      { purpose: AssistantPurpose.SKILL, skill: {}, nodeId: 'private-node' },
+      { purpose: AssistantPurpose.SKILL },
+    ]) {
+      const stream = assistant.chat({ ...input, prompt: 'Test' }, caller)
+      await expect(stream[Symbol.asyncIterator]().next()).rejects.toMatchObject({ code: Code.InvalidArgument })
+    }
+    let skillJob = ''
+    for await (const event of assistant.chat({
+      purpose: AssistantPurpose.SKILL, skill: {}, prompt: 'What is a skill?',
+    }, editorCaller)) {
+      if (event.status === 'succeeded') skillJob = event.jobId
+    }
+    expect(skillJob).toBeTruthy()
+    await expect(assistant.applyProposal({ jobId: skillJob, draft: assistantDraft(flow, AssistantPurpose.EDIT) }, editorCaller))
+      .rejects.toMatchObject({ code: Code.NotFound })
+    await page.goto('/ai/skills/new')
+    await page.getByRole('button', { name: 'Ask Flow Assistant' }).click()
+    const skillPanel = page.getByRole('region', { name: 'Skill assistant' })
+    const question = skillPanel.getByLabel('Ask about this skill')
+    const send = skillPanel.getByRole('button', { name: 'Send' })
+    await page.getByRole('button', { name: 'Add required tool' }).click()
+    await page.getByLabel('Tool alias 1').fill('shipping_lookup')
+    await page.getByLabel('Tool purpose 1').fill('editor-only-sentinel')
+    await question.fill('Draft a shipping skill')
+    expect(skillRequest).toBe('')
+    await send.click()
+    const apply = skillPanel.getByRole('button', { name: 'Apply' })
+    await expect(apply).toBeVisible()
+    expect(skillRequest).toContain('shipping_lookup')
+    expect(skillRequest).not.toContain('editor-only-sentinel')
+    expect(skillRequest).not.toContain('Assistant settings test')
+    const skillName = page.getByLabel('Name', { exact: true })
+    await expect(skillName).toHaveValue('')
+    await apply.click()
+    await expect(skillName).toHaveValue('shipping')
+    await expect(page.getByLabel('Tool purpose 1')).toHaveValue('editor-only-sentinel')
+    await skillPanel.getByRole('button', { name: 'Undo' }).click()
+    await expect(skillName).toHaveValue('')
+    await question.fill('Try again')
+    await send.click()
+    await expect(apply).toBeVisible()
+    await skillName.fill('manual')
+    await expect(apply).toHaveCount(0)
+    await expect(skillPanel.getByRole('alert')).toContainText('draft changed')
+    await page.getByRole('button', { name: 'Close Flow Assistant' }).click()
+    await page.getByRole('button', { name: 'Upload skill' }).click()
+    const upload = page.getByRole('dialog', { name: 'Upload skill' })
+    await upload.getByLabel('Skill file').setInputFiles({
+      name: 'SKILL.md', mimeType: 'text/markdown',
+      buffer: Buffer.from('---\nname: routing\ndescription: Route mail\nmetadata: private-metadata\n---\nCheck the postal code.'),
+    })
+    const accept = upload.getByRole('button', { name: 'Open in editor' })
+    page.once('dialog', dialog => dialog.dismiss())
+    await accept.click()
+    await expect(upload).toBeVisible()
+    page.once('dialog', dialog => dialog.accept())
+    await accept.click()
+    await expect(skillName).toHaveValue('routing')
+    await expect(page.getByLabel('Tool alias 1')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Ask Flow Assistant' }).click()
+    await question.fill('Explain this upload')
+    expect(explanationRequest).toBe('')
+    await send.click()
+    await expect(skillPanel).toContainText('Budget model reply')
+    await expect(apply).toHaveCount(0)
+    expect(explanationRequest).toContain('Check the postal code.')
+    expect(explanationRequest).not.toContain('private-metadata')
+    expect(explanationRequest).not.toContain('shipping_lookup')
+    await page.getByRole('button', { name: 'Save draft', exact: true }).click()
+    await expect(page).toHaveURL(/skills\/[0-9a-f-]{36}$/)
     await page.goto('/credentials?filter=private-query-sentinel')
     await expect(page.getByRole('heading', { name: 'Credentials', exact: true })).toBeVisible()
     await assistantButton.click()

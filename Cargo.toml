@@ -166,6 +166,8 @@ curve25519-dalek = "4"
 secrecy = "0.10"
 zeroize = "1"
 base64 = "0.22"
+yaml-rust2 = { version = "0.13.2", default-features = false }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 url = "2"
 subtle = "2"
 

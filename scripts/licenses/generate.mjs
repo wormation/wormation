@@ -53,6 +53,7 @@ const upstream = name => read(`scripts/licenses/upstream/${name}.txt`)
 // Some workspace subcrates publish no license file. Use the same locked
 // project's sibling text, or an explicitly reviewed upstream copy.
 function clarification(p) {
+  if (p.name === 'yaml-rust2') return files(join(p.manifest_path, '..'), /^(Apache|MIT)-LICENSE$/)
   const sibling = name => licenses(join(metadata.packages.find(x => x.name === name).manifest_path, '..'))
   if (/^(wasmtime-|cranelift-|pulley-)/.test(p.name)) return sibling('wasmtime')
   if (p.name.startsWith('jsonschema-')) return sibling('jsonschema')

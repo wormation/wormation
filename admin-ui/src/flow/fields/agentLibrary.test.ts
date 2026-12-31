@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest'
+import sample from '../../../../examples/agent-skills/SKILL.md?raw'
 import { entries, parseSkill, skillFile } from './agentLibrary'
 
 describe('agent library', () => {
+  it('accepts the same skill fixture and UTF-8 limits as the archive service', () => {
+    expect(parseSkill(sample)).toMatchObject({
+      name: 'triage-ticket', description: 'Investigate an order status question before drafting a customer reply.',
+    })
+    expect(parseSkill(skillFile('valid', 'ä'.repeat(256), 'ä'.repeat(8192))).name).toBe('valid')
+    for (const bad of [skillFile('not valid', 'ok', 'body'), skillFile('valid', 'ä'.repeat(257), 'body'),
+      skillFile('valid', 'ok', 'ä'.repeat(8193)), skillFile('valid', 'ok', 'body\0'),
+      '---\nname: test\ndescription: &ref text\nother: *ref\n---\nBody',
+      '---\nname: test\ndescription: text\nnested: [[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]\n---\nBody']) {
+      expect(() => parseSkill(bad)).toThrow()
+    }
+  })
   it('round-trips multiline descriptions and literal instructions without evaluating them', () => {
     const instructions = 'Use {{ $json }} literally.\n---\nAsk for a reference.'
     const description = 'Orders: "pending"\nor delayed'

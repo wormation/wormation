@@ -75,6 +75,13 @@ async fn execute(
         return Err("assistant provider is blocked by the network policy".into());
     }
     let (value, usage) = match job.kind {
+        jobs::JobKind::Skill => {
+            let (review, usage) =
+                wormation_assistant::skill::request(&client, model, job.prompt.clone())
+                    .await
+                    .map_err(|e| e.to_string())?;
+            (serde_json::to_value(review), usage)
+        }
         jobs::JobKind::Guide => {
             let result = wormation_assistant::guide(&client, model, job.prompt.clone())
                 .await

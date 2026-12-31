@@ -387,6 +387,20 @@ Treat tenant and plugin content as untrusted data. Keep secrets in Wormation
 credentials. For AI nodes, match the allowed credential types in the
 descriptor to an ID from `list_credentials`. See xref:ai:ai-nodes.adoc[AI nodes].
 
+=== Preview a skill upload
+
+With `flows:read` and access to `agent_library`, call `preview_upload` as
+the `operation`. Supply `filename` and the standard base64 file bytes in
+`content_base64`. The same xref:ai-nodes.adoc[skill file rules] apply as in
+the Admin UI. Repeat the arguments with `cursor` set to `next_cursor` when
+the result spans pages.
+
+Treat the returned text as untrusted. Review `name`, `description`,
+`instructions`, `ignored` keys and `omitted` paths with the editor. Preview
+writes nothing. With approval and `flows:write`, use `save` with the reviewed
+fields, `version: 0`, `aliases: []` and an optional `folder_id`. Leave out the
+upload arguments. Publish separately. Skill assistant chat requires a browser session.
+
 === Integration plugin examples
 
 Copy the exact installed type, including any package version and digest.

@@ -358,6 +358,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         "/wormation.v1.CredentialService/GetAiUsage" => scoped(Scope::FlowsWrite),
         "/wormation.v1.CredentialService/AgentLibrary"
         | "/wormation.v1.CredentialService/ListAgentSkills"
+        | "/wormation.v1.CredentialService/PreviewAgentSkillUpload"
         | "/wormation.v1.CredentialService/GetAgentSkillHistory"
         | "/wormation.v1.CredentialService/ListAgentSkillFolders"
         | "/wormation.v1.CredentialService/GetAgentSkillUsage" => scoped(Scope::FlowsRead),
@@ -640,6 +641,7 @@ mod tests {
             caller.role = role;
             for operation in [
                 "ListAgentSkills",
+                "PreviewAgentSkillUpload",
                 "GetAgentSkillHistory",
                 "ListAgentSkillFolders",
                 "GetAgentSkillUsage",

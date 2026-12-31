@@ -307,7 +307,38 @@ impl AssistantService for AssistantApi {
             .filter(|turn| matches!(turn.role.as_str(), "user" | "assistant"))
             .map(|turn| json!({"role": turn.role, "text": clip(&turn.text, 2048)}))
             .collect();
-        let (prompt, context) = if input.purpose == pb::AssistantPurpose::Guide as i32 {
+        let skill = input.purpose == pb::AssistantPurpose::Skill as i32;
+        if skill != input.skill.is_some() {
+            return Err(Status::invalid_argument(
+                "skill context requires skill mode",
+            ));
+        }
+        let (prompt, context) = if let Some(s) = input.skill {
+            if input.draft.is_some()
+                || !input.upgrades.is_empty()
+                || !input.run_id.is_empty()
+                || !input.node_id.is_empty()
+                || !input.documentation_url.is_empty()
+                || !input.guide_text.is_empty()
+            {
+                return Err(Status::invalid_argument(
+                    "skill requests accept only skill text and conversation",
+                ));
+            }
+            let prompt = plan::skill::prompt(
+                plan::skill::Context {
+                    name: s.name,
+                    description: s.description,
+                    instructions: s.instructions,
+                    aliases: s.aliases,
+                    name_locked: s.name_locked,
+                },
+                input.prompt,
+                history,
+            )
+            .map_err(|e| Status::invalid_argument(e.to_string()))?;
+            (prompt, None)
+        } else if input.purpose == pb::AssistantPurpose::Guide as i32 {
             if input.draft.is_some()
                 || !input.upgrades.is_empty()
                 || !input.run_id.is_empty()
@@ -428,7 +459,9 @@ impl AssistantService for AssistantApi {
                 tenant,
                 user,
                 flow: context.as_ref().map(|ctx| ctx.flow),
-                kind: if context.is_some() {
+                kind: if skill {
+                    jobs::JobKind::Skill
+                } else if context.is_some() {
                     jobs::JobKind::Flow
                 } else {
                     jobs::JobKind::Guide
@@ -512,7 +545,7 @@ impl AssistantService for AssistantApi {
             .await
             .map_err(db_err)?
             .ok_or_else(|| Status::not_found("assistant proposal not found"))?;
-        if row.flow_id != Some(parse_id(&base.id)?) {
+        if row.kind != jobs::JobKind::Flow || row.flow_id != Some(parse_id(&base.id)?) {
             return Err(Status::not_found(
                 "assistant proposal not found for this flow",
             ));
@@ -577,6 +610,19 @@ fn event(
         ..Default::default()
     };
     if row.status == "succeeded" {
+        if row.kind == jobs::JobKind::Skill {
+            let review: plan::skill::Review = row
+                .result
+                .and_then(|v| serde_json::from_value(v.0).ok())
+                .ok_or_else(|| Status::internal("could not load skill review"))?;
+            response.message = review.answer;
+            response.skill_proposal = review.proposal.map(|p| pb::SkillProposal {
+                name: p.name,
+                description: p.description,
+                instructions: p.instructions,
+            });
+            return Ok(response);
+        }
         let result = decode(row)?;
         let Some(FlowContext {
             timezone,

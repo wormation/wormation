@@ -15,6 +15,7 @@ GUIDE_SCREENSHOTS=1 just test-e2e user-guide.spec.ts --grep 'illustrated guide t
 GUIDE_SCREENSHOTS=1 just test-e2e dashboard-data.spec.ts
 GUIDE_SCREENSHOTS=1 just test-e2e flow-packages.spec.ts
 GUIDE_SCREENSHOT=ai-reports just test-e2e agent-skills.spec.ts
+GUIDE_SCREENSHOT=skill-authoring just test-e2e agent-skills.spec.ts
 ```
 
 Set `GUIDE_SCREENSHOT` to a single image filename to refresh just that crop.

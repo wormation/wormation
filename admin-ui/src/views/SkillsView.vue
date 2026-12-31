@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Archive, ArchiveRestore, FileText, FolderInput, FolderPlus, Pencil, Plus, Trash2 } from '@lucide/vue'
+import { Archive, ArchiveRestore, FileText, FolderInput, FolderPlus, Pencil, Plus, Trash2, Upload } from '@lucide/vue'
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { toast } from 'vue-sonner'
@@ -156,11 +156,11 @@ watch(() => selection.value.id, (_, previous) => {
   if (route.name === 'skills' && ready.value && !flat.value) directory.value?.focusRow(previous)
 }, { flush: 'post' })
 
-function editor(id: string, index = 0, folder?: string) {
+function editor(id: string, index = 0, folder?: string, upload = false) {
   return {
     name: 'skill-editor', params: { id },
     query: folder ? { folder } : { ...route.query, q: search.value || undefined, archived: archived.value ? '1' : undefined },
-    state: { skillOrigin: id, skillOffset: index },
+    state: { skillOrigin: id, skillOffset: index, uploadSkill: upload },
   }
 }
 
@@ -302,6 +302,13 @@ function skillActions(skill: AgentSkillSummary): RowAction[] {
           @click="openDialog({ kind: 'folder' }, folderId)"
         >
           <FolderPlus /> New folder
+        </Button>
+        <Button
+          variant="outline"
+          :disabled="!ready || unavailable"
+          @click="router.push(editor('new', 0, undefined, true))"
+        >
+          <Upload /> Upload skill
         </Button>
         <Button
           v-if="!unavailable"

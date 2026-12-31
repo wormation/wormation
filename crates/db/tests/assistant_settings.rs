@@ -41,7 +41,20 @@ async fn palette_jobs_share_capacity_and_usage(pool: PgPool) {
         submit(JobKind::Guide).await.unwrap(),
         Submission::Queued(_)
     ));
-    for _ in 0..3 {
+    assert!(matches!(
+        submit(JobKind::Skill).await.unwrap(),
+        Submission::Queued(_)
+    ));
+    assert!(
+        sqlx::query(
+            "UPDATE assistant_jobs SET allow_patch=true WHERE tenant_id=$1 AND kind='skill'"
+        )
+        .bind(tenant)
+        .execute(&pool)
+        .await
+        .is_err()
+    );
+    for _ in 0..2 {
         assert!(matches!(
             submit(JobKind::ColorScheme).await.unwrap(),
             Submission::Queued(_)

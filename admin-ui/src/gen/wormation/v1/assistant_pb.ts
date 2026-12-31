@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file wormation/v1/assistant.proto.
  */
 export const file_wormation_v1_assistant: GenFile = /*@__PURE__*/
-  fileDesc("Chx3b3JtYXRpb24vdjEvYXNzaXN0YW50LnByb3RvEgx3b3JtYXRpb24udjEiZAoRQXNzaXN0YW50U2V0dGluZ3MSFQoNY3JlZGVudGlhbF9pZBgBIAEoCRINCgVtb2RlbBgCIAEoCRIYChBpbmNsdWRlX3J1bl9kYXRhGAMgASgIEg8KB2VuYWJsZWQYBCABKAgiHQobR2V0QXNzaXN0YW50U2V0dGluZ3NSZXF1ZXN0ImsKHEdldEFzc2lzdGFudFNldHRpbmdzUmVzcG9uc2USMQoIc2V0dGluZ3MYASABKAsyHy53b3JtYXRpb24udjEuQXNzaXN0YW50U2V0dGluZ3MSGAoQY3JlZGVudGlhbF90eXBlcxgCIAMoCSJRChxTYXZlQXNzaXN0YW50U2V0dGluZ3NSZXF1ZXN0EjEKCHNldHRpbmdzGAEgASgLMh8ud29ybWF0aW9uLnYxLkFzc2lzdGFudFNldHRpbmdzIlIKHVNhdmVBc3Npc3RhbnRTZXR0aW5nc1Jlc3BvbnNlEjEKCHNldHRpbmdzGAEgASgLMh8ud29ybWF0aW9uLnYxLkFzc2lzdGFudFNldHRpbmdzIisKDUFzc2lzdGFudFR1cm4SDAoEcm9sZRgBIAEoCRIMCgR0ZXh0GAIgASgJIqcCCgtDaGF0UmVxdWVzdBIhCgVkcmFmdBgBIAEoCzISLndvcm1hdGlvbi52MS5GbG93Eg4KBnByb21wdBgCIAEoCRIvCgdwdXJwb3NlGAMgASgOMh4ud29ybWF0aW9uLnYxLkFzc2lzdGFudFB1cnBvc2USDgoGcnVuX2lkGAQgASgJEg8KB25vZGVfaWQYBSABKAkSGQoRZG9jdW1lbnRhdGlvbl91cmwYBiABKAkSLAoHaGlzdG9yeRgHIAMoCzIbLndvcm1hdGlvbi52MS5Bc3Npc3RhbnRUdXJuEhIKCmd1aWRlX3RleHQYCCABKAkSNgoIdXBncmFkZXMYCiADKAsyJC53b3JtYXRpb24udjEuUGx1Z2luVXBncmFkZVNlbGVjdGlvbiL2AQoMQ2hhdFJlc3BvbnNlEg4KBmpvYl9pZBgBIAEoCRIOCgZzdGF0dXMYAiABKAkSDwoHbWVzc2FnZRgDIAEoCRISCgpleHByZXNzaW9uGAQgASgJEiQKCHByb3Bvc2FsGAUgASgLMhIud29ybWF0aW9uLnYxLkZsb3cSNQoLdHJhY2Vfbm9kZXMYBiADKAsyIC53b3JtYXRpb24udjEuQXNzaXN0YW50VHJhY2VOb2RlEgwKBGNvZGUYByABKAkSNgoLcGluX21hcHBpbmcYCCABKAsyIS53b3JtYXRpb24udjEuQXNzaXN0YW50UGluTWFwcGluZyKBAQoTQXNzaXN0YW50UGluTWFwcGluZxI4CgdlbnRyaWVzGAEgAygLMicud29ybWF0aW9uLnYxLkFzc2lzdGFudFBpbk1hcHBpbmcuRW50cnkaMAoFRW50cnkSEwoLb3JpZ2luYWxfaWQYASABKAkSEgoKY3VycmVudF9pZBgCIAEoCSIzChJBc3Npc3RhbnRUcmFjZU5vZGUSDwoHbm9kZV9pZBgBIAEoCRIMCgRuYW1lGAIgASgJIkkKFEFwcGx5UHJvcG9zYWxSZXF1ZXN0Eg4KBmpvYl9pZBgBIAEoCRIhCgVkcmFmdBgCIAEoCzISLndvcm1hdGlvbi52MS5GbG93InIKFUFwcGx5UHJvcG9zYWxSZXNwb25zZRIhCgVkcmFmdBgBIAEoCzISLndvcm1hdGlvbi52MS5GbG93EjYKC3Bpbl9tYXBwaW5nGAIgASgLMiEud29ybWF0aW9uLnYxLkFzc2lzdGFudFBpbk1hcHBpbmcqkgIKEEFzc2lzdGFudFB1cnBvc2USIQodQVNTSVNUQU5UX1BVUlBPU0VfVU5TUEVDSUZJRUQQABIaChZBU1NJU1RBTlRfUFVSUE9TRV9FRElUEAESHQoZQVNTSVNUQU5UX1BVUlBPU0VfRVhQTEFJThACEiAKHEFTU0lTVEFOVF9QVVJQT1NFX0VYUFJFU1NJT04QAxIfChtBU1NJU1RBTlRfUFVSUE9TRV9DT05GSUdVUkUQBBIbChdBU1NJU1RBTlRfUFVSUE9TRV9HVUlERRAFEiQKIEFTU0lTVEFOVF9QVVJQT1NFX1BMVUdJTl9VUEdSQURFEAYSGgoWQVNTSVNUQU5UX1BVUlBPU0VfQ09ERRAHMo4DChBBc3Npc3RhbnRTZXJ2aWNlEm0KFEdldEFzc2lzdGFudFNldHRpbmdzEikud29ybWF0aW9uLnYxLkdldEFzc2lzdGFudFNldHRpbmdzUmVxdWVzdBoqLndvcm1hdGlvbi52MS5HZXRBc3Npc3RhbnRTZXR0aW5nc1Jlc3BvbnNlEnAKFVNhdmVBc3Npc3RhbnRTZXR0aW5ncxIqLndvcm1hdGlvbi52MS5TYXZlQXNzaXN0YW50U2V0dGluZ3NSZXF1ZXN0Gisud29ybWF0aW9uLnYxLlNhdmVBc3Npc3RhbnRTZXR0aW5nc1Jlc3BvbnNlEj8KBENoYXQSGS53b3JtYXRpb24udjEuQ2hhdFJlcXVlc3QaGi53b3JtYXRpb24udjEuQ2hhdFJlc3BvbnNlMAESWAoNQXBwbHlQcm9wb3NhbBIiLndvcm1hdGlvbi52MS5BcHBseVByb3Bvc2FsUmVxdWVzdBojLndvcm1hdGlvbi52MS5BcHBseVByb3Bvc2FsUmVzcG9uc2ViBnByb3RvMw", [file_wormation_v1_flow]);
+  fileDesc("Chx3b3JtYXRpb24vdjEvYXNzaXN0YW50LnByb3RvEgx3b3JtYXRpb24udjEiZAoRQXNzaXN0YW50U2V0dGluZ3MSFQoNY3JlZGVudGlhbF9pZBgBIAEoCRINCgVtb2RlbBgCIAEoCRIYChBpbmNsdWRlX3J1bl9kYXRhGAMgASgIEg8KB2VuYWJsZWQYBCABKAgiHQobR2V0QXNzaXN0YW50U2V0dGluZ3NSZXF1ZXN0ImsKHEdldEFzc2lzdGFudFNldHRpbmdzUmVzcG9uc2USMQoIc2V0dGluZ3MYASABKAsyHy53b3JtYXRpb24udjEuQXNzaXN0YW50U2V0dGluZ3MSGAoQY3JlZGVudGlhbF90eXBlcxgCIAMoCSJRChxTYXZlQXNzaXN0YW50U2V0dGluZ3NSZXF1ZXN0EjEKCHNldHRpbmdzGAEgASgLMh8ud29ybWF0aW9uLnYxLkFzc2lzdGFudFNldHRpbmdzIlIKHVNhdmVBc3Npc3RhbnRTZXR0aW5nc1Jlc3BvbnNlEjEKCHNldHRpbmdzGAEgASgLMh8ud29ybWF0aW9uLnYxLkFzc2lzdGFudFNldHRpbmdzIm0KDFNraWxsQ29udGV4dBIMCgRuYW1lGAEgASgJEhMKC2Rlc2NyaXB0aW9uGAIgASgJEhQKDGluc3RydWN0aW9ucxgDIAEoCRIPCgdhbGlhc2VzGAQgAygJEhMKC25hbWVfbG9ja2VkGAUgASgIIkgKDVNraWxsUHJvcG9zYWwSDAoEbmFtZRgBIAEoCRITCgtkZXNjcmlwdGlvbhgCIAEoCRIUCgxpbnN0cnVjdGlvbnMYAyABKAkiKwoNQXNzaXN0YW50VHVybhIMCgRyb2xlGAEgASgJEgwKBHRleHQYAiABKAki0gIKC0NoYXRSZXF1ZXN0EiEKBWRyYWZ0GAEgASgLMhIud29ybWF0aW9uLnYxLkZsb3cSDgoGcHJvbXB0GAIgASgJEi8KB3B1cnBvc2UYAyABKA4yHi53b3JtYXRpb24udjEuQXNzaXN0YW50UHVycG9zZRIOCgZydW5faWQYBCABKAkSDwoHbm9kZV9pZBgFIAEoCRIZChFkb2N1bWVudGF0aW9uX3VybBgGIAEoCRIsCgdoaXN0b3J5GAcgAygLMhsud29ybWF0aW9uLnYxLkFzc2lzdGFudFR1cm4SEgoKZ3VpZGVfdGV4dBgIIAEoCRI2Cgh1cGdyYWRlcxgKIAMoCzIkLndvcm1hdGlvbi52MS5QbHVnaW5VcGdyYWRlU2VsZWN0aW9uEikKBXNraWxsGAsgASgLMhoud29ybWF0aW9uLnYxLlNraWxsQ29udGV4dCKrAgoMQ2hhdFJlc3BvbnNlEg4KBmpvYl9pZBgBIAEoCRIOCgZzdGF0dXMYAiABKAkSDwoHbWVzc2FnZRgDIAEoCRISCgpleHByZXNzaW9uGAQgASgJEiQKCHByb3Bvc2FsGAUgASgLMhIud29ybWF0aW9uLnYxLkZsb3cSNQoLdHJhY2Vfbm9kZXMYBiADKAsyIC53b3JtYXRpb24udjEuQXNzaXN0YW50VHJhY2VOb2RlEgwKBGNvZGUYByABKAkSNgoLcGluX21hcHBpbmcYCCABKAsyIS53b3JtYXRpb24udjEuQXNzaXN0YW50UGluTWFwcGluZxIzCg5za2lsbF9wcm9wb3NhbBgJIAEoCzIbLndvcm1hdGlvbi52MS5Ta2lsbFByb3Bvc2FsIoEBChNBc3Npc3RhbnRQaW5NYXBwaW5nEjgKB2VudHJpZXMYASADKAsyJy53b3JtYXRpb24udjEuQXNzaXN0YW50UGluTWFwcGluZy5FbnRyeRowCgVFbnRyeRITCgtvcmlnaW5hbF9pZBgBIAEoCRISCgpjdXJyZW50X2lkGAIgASgJIjMKEkFzc2lzdGFudFRyYWNlTm9kZRIPCgdub2RlX2lkGAEgASgJEgwKBG5hbWUYAiABKAkiSQoUQXBwbHlQcm9wb3NhbFJlcXVlc3QSDgoGam9iX2lkGAEgASgJEiEKBWRyYWZ0GAIgASgLMhIud29ybWF0aW9uLnYxLkZsb3cicgoVQXBwbHlQcm9wb3NhbFJlc3BvbnNlEiEKBWRyYWZ0GAEgASgLMhIud29ybWF0aW9uLnYxLkZsb3cSNgoLcGluX21hcHBpbmcYAiABKAsyIS53b3JtYXRpb24udjEuQXNzaXN0YW50UGluTWFwcGluZyqvAgoQQXNzaXN0YW50UHVycG9zZRIhCh1BU1NJU1RBTlRfUFVSUE9TRV9VTlNQRUNJRklFRBAAEhoKFkFTU0lTVEFOVF9QVVJQT1NFX0VESVQQARIdChlBU1NJU1RBTlRfUFVSUE9TRV9FWFBMQUlOEAISIAocQVNTSVNUQU5UX1BVUlBPU0VfRVhQUkVTU0lPThADEh8KG0FTU0lTVEFOVF9QVVJQT1NFX0NPTkZJR1VSRRAEEhsKF0FTU0lTVEFOVF9QVVJQT1NFX0dVSURFEAUSJAogQVNTSVNUQU5UX1BVUlBPU0VfUExVR0lOX1VQR1JBREUQBhIaChZBU1NJU1RBTlRfUFVSUE9TRV9DT0RFEAcSGwoXQVNTSVNUQU5UX1BVUlBPU0VfU0tJTEwQCDKOAwoQQXNzaXN0YW50U2VydmljZRJtChRHZXRBc3Npc3RhbnRTZXR0aW5ncxIpLndvcm1hdGlvbi52MS5HZXRBc3Npc3RhbnRTZXR0aW5nc1JlcXVlc3QaKi53b3JtYXRpb24udjEuR2V0QXNzaXN0YW50U2V0dGluZ3NSZXNwb25zZRJwChVTYXZlQXNzaXN0YW50U2V0dGluZ3MSKi53b3JtYXRpb24udjEuU2F2ZUFzc2lzdGFudFNldHRpbmdzUmVxdWVzdBorLndvcm1hdGlvbi52MS5TYXZlQXNzaXN0YW50U2V0dGluZ3NSZXNwb25zZRI/CgRDaGF0Ehkud29ybWF0aW9uLnYxLkNoYXRSZXF1ZXN0Ghoud29ybWF0aW9uLnYxLkNoYXRSZXNwb25zZTABElgKDUFwcGx5UHJvcG9zYWwSIi53b3JtYXRpb24udjEuQXBwbHlQcm9wb3NhbFJlcXVlc3QaIy53b3JtYXRpb24udjEuQXBwbHlQcm9wb3NhbFJlc3BvbnNlYgZwcm90bzM", [file_wormation_v1_flow]);
 
 /**
  * @generated from message wormation.v1.AssistantSettings
@@ -116,6 +116,72 @@ export const SaveAssistantSettingsResponseSchema: GenMessage<SaveAssistantSettin
   messageDesc(file_wormation_v1_assistant, 4);
 
 /**
+ * @generated from message wormation.v1.SkillContext
+ */
+export type SkillContext = Message<"wormation.v1.SkillContext"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string description = 2;
+   */
+  description: string;
+
+  /**
+   * @generated from field: string instructions = 3;
+   */
+  instructions: string;
+
+  /**
+   * @generated from field: repeated string aliases = 4;
+   */
+  aliases: string[];
+
+  /**
+   * @generated from field: bool name_locked = 5;
+   */
+  nameLocked: boolean;
+};
+
+/**
+ * Describes the message wormation.v1.SkillContext.
+ * Use `create(SkillContextSchema)` to create a new message.
+ */
+export const SkillContextSchema: GenMessage<SkillContext> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_assistant, 5);
+
+/**
+ * Complete validated text after merging the proposed edits. Preview only.
+ *
+ * @generated from message wormation.v1.SkillProposal
+ */
+export type SkillProposal = Message<"wormation.v1.SkillProposal"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string description = 2;
+   */
+  description: string;
+
+  /**
+   * @generated from field: string instructions = 3;
+   */
+  instructions: string;
+};
+
+/**
+ * Describes the message wormation.v1.SkillProposal.
+ * Use `create(SkillProposalSchema)` to create a new message.
+ */
+export const SkillProposalSchema: GenMessage<SkillProposal> = /*@__PURE__*/
+  messageDesc(file_wormation_v1_assistant, 6);
+
+/**
  * @generated from message wormation.v1.AssistantTurn
  */
 export type AssistantTurn = Message<"wormation.v1.AssistantTurn"> & {
@@ -135,7 +201,7 @@ export type AssistantTurn = Message<"wormation.v1.AssistantTurn"> & {
  * Use `create(AssistantTurnSchema)` to create a new message.
  */
 export const AssistantTurnSchema: GenMessage<AssistantTurn> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_assistant, 5);
+  messageDesc(file_wormation_v1_assistant, 7);
 
 /**
  * @generated from message wormation.v1.ChatRequest
@@ -187,6 +253,11 @@ export type ChatRequest = Message<"wormation.v1.ChatRequest"> & {
    * @generated from field: repeated wormation.v1.PluginUpgradeSelection upgrades = 10;
    */
   upgrades: PluginUpgradeSelection[];
+
+  /**
+   * @generated from field: wormation.v1.SkillContext skill = 11;
+   */
+  skill?: SkillContext | undefined;
 };
 
 /**
@@ -194,7 +265,7 @@ export type ChatRequest = Message<"wormation.v1.ChatRequest"> & {
  * Use `create(ChatRequestSchema)` to create a new message.
  */
 export const ChatRequestSchema: GenMessage<ChatRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_assistant, 6);
+  messageDesc(file_wormation_v1_assistant, 8);
 
 /**
  * @generated from message wormation.v1.ChatResponse
@@ -245,6 +316,11 @@ export type ChatResponse = Message<"wormation.v1.ChatResponse"> & {
    * @generated from field: wormation.v1.AssistantPinMapping pin_mapping = 8;
    */
   pinMapping?: AssistantPinMapping | undefined;
+
+  /**
+   * @generated from field: wormation.v1.SkillProposal skill_proposal = 9;
+   */
+  skillProposal?: SkillProposal | undefined;
 };
 
 /**
@@ -252,7 +328,7 @@ export type ChatResponse = Message<"wormation.v1.ChatResponse"> & {
  * Use `create(ChatResponseSchema)` to create a new message.
  */
 export const ChatResponseSchema: GenMessage<ChatResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_assistant, 7);
+  messageDesc(file_wormation_v1_assistant, 9);
 
 /**
  * @generated from message wormation.v1.AssistantPinMapping
@@ -271,7 +347,7 @@ export type AssistantPinMapping = Message<"wormation.v1.AssistantPinMapping"> & 
  * Use `create(AssistantPinMappingSchema)` to create a new message.
  */
 export const AssistantPinMappingSchema: GenMessage<AssistantPinMapping> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_assistant, 8);
+  messageDesc(file_wormation_v1_assistant, 10);
 
 /**
  * @generated from message wormation.v1.AssistantPinMapping.Entry
@@ -293,7 +369,7 @@ export type AssistantPinMapping_Entry = Message<"wormation.v1.AssistantPinMappin
  * Use `create(AssistantPinMapping_EntrySchema)` to create a new message.
  */
 export const AssistantPinMapping_EntrySchema: GenMessage<AssistantPinMapping_Entry> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_assistant, 8, 0);
+  messageDesc(file_wormation_v1_assistant, 10, 0);
 
 /**
  * @generated from message wormation.v1.AssistantTraceNode
@@ -315,7 +391,7 @@ export type AssistantTraceNode = Message<"wormation.v1.AssistantTraceNode"> & {
  * Use `create(AssistantTraceNodeSchema)` to create a new message.
  */
 export const AssistantTraceNodeSchema: GenMessage<AssistantTraceNode> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_assistant, 9);
+  messageDesc(file_wormation_v1_assistant, 11);
 
 /**
  * @generated from message wormation.v1.ApplyProposalRequest
@@ -337,7 +413,7 @@ export type ApplyProposalRequest = Message<"wormation.v1.ApplyProposalRequest"> 
  * Use `create(ApplyProposalRequestSchema)` to create a new message.
  */
 export const ApplyProposalRequestSchema: GenMessage<ApplyProposalRequest> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_assistant, 10);
+  messageDesc(file_wormation_v1_assistant, 12);
 
 /**
  * @generated from message wormation.v1.ApplyProposalResponse
@@ -359,7 +435,7 @@ export type ApplyProposalResponse = Message<"wormation.v1.ApplyProposalResponse"
  * Use `create(ApplyProposalResponseSchema)` to create a new message.
  */
 export const ApplyProposalResponseSchema: GenMessage<ApplyProposalResponse> = /*@__PURE__*/
-  messageDesc(file_wormation_v1_assistant, 11);
+  messageDesc(file_wormation_v1_assistant, 13);
 
 /**
  * @generated from enum wormation.v1.AssistantPurpose
@@ -406,6 +482,11 @@ export enum AssistantPurpose {
    * @generated from enum value: ASSISTANT_PURPOSE_CODE = 7;
    */
   CODE = 7,
+
+  /**
+   * @generated from enum value: ASSISTANT_PURPOSE_SKILL = 8;
+   */
+  SKILL = 8,
 }
 
 /**

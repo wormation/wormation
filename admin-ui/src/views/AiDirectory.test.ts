@@ -18,6 +18,7 @@ import McpServersView from './McpServersView.vue'
 import SkillsView from './SkillsView.vue'
 import SkillView from './SkillView.vue'
 
+vi.mock('@/composables/useAppAssistant', () => ({ useAppAssistant: () => ({ available: true }) }))
 vi.mock('@/api/client', () => ({
   credentialClient: {
     listAgentSkills: vi.fn(), listAgentSkillFolders: vi.fn(), moveAgentSkill: vi.fn(),
@@ -228,6 +229,22 @@ it('drops the folders of the previous tenant', async () => {
   expect(view.text()).not.toMatch(/Support|refund/)
   expect(router.currentRoute.value.fullPath).toBe('/ai/skills')
   expect(last()).toMatchObject({ search: '', folderId: '', unfiled: true })
+})
+
+it('drops the skill editor and assistant question on a tenant switch', async () => {
+  const { view, auth } = await open('/ai/skills/new')
+  const toggle = () => view.findAll('button').find(b => b.text() === 'Ask Flow Assistant')
+  expect(toggle()).toBeDefined()
+  await toggle()?.trigger('click')
+  const question = '[aria-label="Ask about this skill"]'
+  await view.get(question).setValue('private question')
+  await view.get('input[placeholder="triage-ticket"]').setValue('private-skill')
+  auth.user = create(UserSchema, { id: 'user', tenantId: 'other', role: 'editor' })
+  await flushPromises()
+  expect(view.find(question).exists()).toBe(false)
+  expect(view.get('input[placeholder="triage-ticket"]').element).toHaveProperty('value', '')
+  await toggle()?.trigger('click')
+  expect(view.get(question).element).toHaveProperty('value', '')
 })
 
 it('links the folder of a skill and restores the search it was opened from', async () => {

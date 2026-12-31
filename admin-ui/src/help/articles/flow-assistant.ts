@@ -4,6 +4,13 @@ export default {
   intro: 'Tenant administrators and owners can configure the Flow assistant for editors in the active tenant.',
   sections: [
     {
+      title: 'Ask about a skill',
+      paragraphs: [
+        'In AI → Skills or an AI Agent’s skill editor, choose Ask Flow Assistant to work on the current draft. Send shares unsaved skill text, tool aliases and your conversation with the configured provider. Tool purposes, bindings and run samples stay out of skill requests.',
+        'Review suggested edits and choose Apply or Discard. The assistant cannot run the skill, save it or publish it.',
+      ],
+    },
+    {
       title: 'Enable the assistant and choose its model',
       steps: [
         'In the account menu, open Admin settings and select Flow assistant.',

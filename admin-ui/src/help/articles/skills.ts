@@ -3,6 +3,16 @@ import type { GuideArticle } from '../topics'
 export default {
   intro: 'Open AI → Skills to manage the procedures shared by agents in this tenant.',
   sections: [
+    { title: 'Upload a skill', steps: [
+      'Open the destination folder and select Upload skill. At the top level and in Flat list the new skill starts unfiled.',
+      'Choose a .skill or .zip archive containing one SKILL.md, or choose SKILL.md directly. Archives can contain up to 64 entries and 1 MiB compressed or 4 MiB expanded.',
+      'Review the name, description, instructions and ignored keys. References are unavailable to the agent. Select Import SKILL.md only to leave listed text files behind.',
+      'Choose Open in editor. Add any required tool aliases and save the draft under an unused name. Publish separately when it is ready.',
+    ], figures: [{
+      file: 'skill-upload.png', width: 672, height: 546,
+      alt: 'Upload skill preview showing the destination, name, description and Markdown instructions.',
+      caption: 'Review the instructions before opening them in a new draft.',
+    }] },
     { title: 'Find a skill', paragraphs: [
       'Select a folder to open it. Search matches names, when to use the skill and folder paths. It covers all folders from the top level, or the open folder with its subfolders. Choose Flat list to see every skill with its folder.',
       'Each row shows the latest published revision, whether the draft has changed and how many flows use a revision. Select the skill name to compare revisions or see which nodes use them. Use the breadcrumb above the editor to return to the folder or your filtered list.',

@@ -12,7 +12,8 @@ const props = defineProps<{ id: string }>()
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
-const editor = useTemplateRef('editor')
+const editor = useTemplateRef<InstanceType<typeof SkillEditor>>('editor')
+const upload = computed(() => props.id === 'new' && router.options.history.state.uploadSkill === true)
 const leave = () => editor.value?.canLeave() ?? true
 auth.registerTenantLeave(() => !!editor.value?.dirty, leave)
 onBeforeRouteLeave(leave)
@@ -63,7 +64,10 @@ const trail = computed(() => (folderTrail(editor.value?.folderId ?? '', folders.
       :key="`${auth.user?.tenantId}:${id}`"
       ref="editor"
       :folder="origin"
+      :destination="trail.map(f => f.name).join(' › ') || (origin ? 'Selected folder' : 'Unfiled')"
+      :upload="upload"
       class="p-5"
+      @cancel-upload="router.back()"
       @created="router.replace({ name: 'skill-editor', params: { id: $event }, query: route.query })"
     />
   </section>
