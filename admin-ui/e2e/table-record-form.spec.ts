@@ -43,6 +43,7 @@ test('add records one after another with the keyboard and keep unique values', a
   const add = form(page, 'Add record')
 
   // Closing a blank or discarded form creates nothing.
+  await expect(button('Add with form')).toBeEnabled()
   await button('Add with form').press('Enter')
   await expect(add.text('Name')).toBeFocused()
   await page.keyboard.press('Escape')
