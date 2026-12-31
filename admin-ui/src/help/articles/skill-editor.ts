@@ -4,7 +4,7 @@ export default {
   intro: 'Write instructions in Markdown, then publish the version an AI Agent can use.',
   sections: [
     { title: 'Prepare a draft', steps: [
-      'Enter a short name and describe when to use the skill. For a new skill, Upload skill also accepts .skill, .zip and SKILL.md. Include name and description in YAML front matter. Review any ignored keys. Scripts and includes are rejected.',
+      'Enter a short name and describe when to use the skill in up to 1,024 characters. For a new skill, Upload skill also accepts .skill, .zip and SKILL.md. Include name and description in YAML front matter. Review any ignored keys. Scripts and includes are rejected.',
       'Write up to 16 KiB of instructions. Use Preview to check the formatting. Never include secrets.',
       'Add each required tool alias. Its purpose helps the person connecting the tool and stays out of the model request. The skill grants no access by itself.',
       'Save draft. If another editor saved changes, compare both texts and choose which version to keep. You can continue editing your copy before saving again.',

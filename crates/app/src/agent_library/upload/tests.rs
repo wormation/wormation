@@ -136,14 +136,36 @@ fn front_matter_and_utf8_limits() {
     let doc = |header: &str, body: &str| {
         format!("\u{feff}---\r\nname: test\r\n{header}\r\n---\r\n{body}")
     };
+    let description = "🌍".repeat(1024);
     let valid = doc(
-        &format!("description: '{}'\nallowed-tools: [foo]", "ä".repeat(256)),
+        &format!("description: '{description}'\nallowed-tools: [foo]"),
+        "Body",
+    );
+    let preview = parse("SKILL.md", valid.as_bytes()).unwrap();
+    assert_eq!(preview.description, description);
+    assert_eq!(preview.ignored, ["allowed-tools"]);
+    let too_long = doc(&format!("description: '{description}a'"), "Body");
+    assert!(
+        parse("SKILL.md", too_long.as_bytes())
+            .unwrap_err()
+            .to_string()
+            .contains("1025 characters")
+    );
+    let folded = doc(
+        &format!(
+            "description: >\r\n  {}\r\n  {}",
+            "ü".repeat(300),
+            "ö".repeat(311)
+        ),
         &"ä".repeat(8192),
     );
+    let zip = archive(&[("example/SKILL.md", folded.as_bytes())]);
+    let preview = parse("example.skill", &zip).unwrap();
     assert_eq!(
-        parse("SKILL.md", valid.as_bytes()).unwrap().ignored,
-        ["allowed-tools"]
+        preview.description,
+        format!("{} {}\n", "ü".repeat(300), "ö".repeat(311))
     );
+    assert_eq!(preview.instructions.len(), 16384);
     for header in [
         "name: two\ndescription: ok",
         "description: 123",
@@ -153,7 +175,6 @@ fn front_matter_and_utf8_limits() {
         "description: &ref ok\nother: *ref",
         "description: ok\nnested: [[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]",
         "description: [",
-        &format!("description: {}a", "ä".repeat(256)),
     ] {
         assert!(
             parse("SKILL.md", doc(header, "Body").as_bytes()).is_err(),

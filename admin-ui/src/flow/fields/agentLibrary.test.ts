@@ -8,7 +8,12 @@ describe('agent library', () => {
       name: 'triage-ticket', description: 'Investigate an order status question before drafting a customer reply.',
     })
     expect(parseSkill(skillFile('valid', 'ä'.repeat(256), 'ä'.repeat(8192))).name).toBe('valid')
-    for (const bad of [skillFile('not valid', 'ok', 'body'), skillFile('valid', 'ä'.repeat(257), 'body'),
+    const description = '🌍'.repeat(1024)
+    expect(parseSkill(skillFile('valid', description, 'body')).description).toBe(description)
+    expect(() => parseSkill(skillFile('valid', `${description}a`, 'body'))).toThrow('1025 characters')
+    const folded = `---\nname: example\ndescription: >\n  ${'ü'.repeat(300)}\n  ${'ö'.repeat(311)}\n---\nBody`
+    expect(parseSkill(folded).description).toBe(`${'ü'.repeat(300)} ${'ö'.repeat(311)}\n`)
+    for (const bad of [skillFile('not valid', 'ok', 'body'), skillFile('valid', 'bad\0description', 'body'),
       skillFile('valid', 'ok', 'ä'.repeat(8193)), skillFile('valid', 'ok', 'body\0'),
       '---\nname: test\ndescription: &ref text\nother: *ref\n---\nBody',
       '---\nname: test\ndescription: text\nnested: [[[[[[[[[[[[[[[[1]]]]]]]]]]]]]]]]\n---\nBody']) {

@@ -10,7 +10,7 @@ async fn agent_library_conflicts_history_usage_and_isolation(pool: PgPool) {
         id,
         version,
         name: "support".into(),
-        description: "Handle tickets".into(),
+        description: format!("Handle tickets: {}", "ü".repeat(600)),
         instructions: instructions.into(),
         aliases: vec!["lookup".into()],
         purposes: HashMap::from([("lookup".into(), "Private editor hint".into())]),
@@ -34,6 +34,7 @@ async fn agent_library_conflicts_history_usage_and_isolation(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(first.purposes["lookup"], "Private editor hint");
+    assert_eq!(first.description, draft.description);
     assert!(
         publish(&pool, TENANT, actor, "support", &id, Some(1))
             .await

@@ -10,7 +10,7 @@ execute a skill, call tools, request secrets or claim to have saved changes.
 Respond with JSON only: {"answer":"explanation","proposal":{"name":"...","description":"...","instructions":"..."}}.
 For questions omit proposal. For edits provide the complete new value of each changed field only.
 Keep name unchanged when name_locked. A name uses 1–64 ASCII letters, digits, hyphens or underscores.
-Provide a nonblank description of when to use the skill (512 UTF-8 bytes max) and Markdown instructions
+Provide a nonblank description of when to use the skill (1024 Unicode characters max) and Markdown instructions
 (16384 UTF-8 bytes max). Refer only to the supplied aliases for tools. Never include YAML front matter."#;
 
 #[derive(Serialize, Deserialize)]
@@ -150,6 +150,16 @@ mod tests {
 
     #[test]
     fn review_only_allows_valid_text_changes() {
+        let description = "🌍".repeat(1024);
+        let reply = serde_json::json!({"answer":"Updated", "proposal":{"description":description}});
+        let proposal = review(base(), &reply.to_string())
+            .unwrap()
+            .proposal
+            .unwrap();
+        assert_eq!(proposal.description, description);
+        let reply =
+            serde_json::json!({"answer":"Updated", "proposal":{"description":description + "!"}});
+        assert!(review(base(), &reply.to_string()).is_err());
         let edit = review(
             base(),
             r#"{"answer":"Updated","proposal":{"instructions":"Ask twice"}}"#,

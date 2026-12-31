@@ -20,8 +20,12 @@ export function validateSkillText({ name, description, instructions }: {
   name: string; description: string; instructions: string
 }) {
   if (!/^[\w-]{1,64}$/.test(name)) throw new Error('Use 1–64 ASCII letters, digits, underscores or hyphens for the skill name.')
-  if (!description.trim() || bytes(description) > 512 || description.includes('\0'))
-    throw new Error('Provide a description of up to 512 UTF-8 bytes without NUL.')
+  if (!description.trim() || description.includes('\0'))
+    throw new Error('Provide a nonblank description without NUL.')
+  // Count Unicode code points like Rust's str::chars, including supplementary characters.
+  const length = Array.from(description).length
+  if (length > 1024)
+    throw new Error(`The description has ${length} characters. Shorten it to 1,024 characters or fewer.`)
   if (!instructions.trim() || bytes(instructions) > 16384 || instructions.includes('\0'))
     throw new Error('Provide Markdown instructions of up to 16,384 UTF-8 bytes without NUL.')
 }

@@ -22,6 +22,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- **AI → Skills** accepts descriptions up to 1,024 Unicode characters, so
+  Claude skill archives with descriptions over 512 bytes can be imported
+  without shortening the text.
 - **Flow canvas:** Shift+Left Arrow and Shift+Right Arrow now select only
   connected nodes on the chosen side of the clicked node, leaving unrelated
   branches and notes out of the selection.

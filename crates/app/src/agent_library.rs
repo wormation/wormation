@@ -230,10 +230,16 @@ pub fn validate_text(name: &str, description: &str, instructions: &str) -> Resul
             "Use 1–64 ASCII letters, digits, underscores or hyphens for the skill name.".into(),
         ));
     }
-    if description.trim().is_empty() || description.len() > 512 || description.contains('\0') {
+    if description.trim().is_empty() || description.contains('\0') {
         return Err(Error::Invalid(
-            "Provide a description of up to 512 UTF-8 bytes without NUL.".into(),
+            "Provide a nonblank description without NUL.".into(),
         ));
+    }
+    let length = description.chars().count();
+    if length > 1024 {
+        return Err(Error::Invalid(format!(
+            "The description has {length} characters. Shorten it to 1,024 characters or fewer."
+        )));
     }
     if instructions.trim().is_empty() || instructions.len() > 16384 || instructions.contains('\0') {
         return Err(Error::Invalid(
@@ -257,7 +263,7 @@ pub(crate) fn validate(req: &mut Request) -> Result<()> {
             .iter()
             .any(|(a, p)| !req.aliases.contains(a) || p.len() > 512 || p.contains('\0'))
     {
-        return Err(Error::Invalid("use a 1–64 character tool-safe name, description and tool purposes up to 512 bytes, instructions up to 16 KiB and up to 15 unique aliases".into()));
+        return Err(Error::Invalid("Use up to 15 unique tool aliases of 1–64 letters, digits, underscores or hyphens. Reserve load_skill and limit each tool purpose to 512 UTF-8 bytes without NUL.".into()));
     }
     Ok(())
 }

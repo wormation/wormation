@@ -318,7 +318,7 @@ and in Flat list, the skill starts unfiled. No model is needed for upload.
   entries including directories, 4 MiB expanded and 20,000 bytes for `SKILL.md`.
 * Write UTF-8 YAML between `---` lines. Use a string `name` of 1–64 ASCII
   letters, digits, underscores or hyphens and a string `description` of up to
-  512 bytes. Multiline descriptions work. Follow with up to 16 KiB of Markdown
+  1,024 Unicode characters. Multiline descriptions work. Follow with up to 16 KiB of Markdown
   instructions. Both fields must contain text. Avoid tags, aliases, duplicate
   keys, scripts and includes.
 * Review the instructions even when validation succeeds. Unknown keys such as
@@ -368,7 +368,7 @@ given by `name` or `id`, in `folder_id`; omit it to unfile the skill.
 
 Up to eight revisions share one reserved `load_skill` slot out of the 16 allowed tools.
 The model sees the catalogue first; a load returns the selected instructions and bindings
-as tool content within the normal run budgets. Descriptions are limited to 512 bytes.
+as tool content within the normal run budgets.
 Keep instructions short enough for the complete result, including bindings, to fit in 16 KiB.
 The run trace shows the revision and timing without displaying the procedure body.
 
