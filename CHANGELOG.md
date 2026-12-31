@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.81.0] - 2026-12-31
+
 ### Added
 
 - **Extract as sub-flow…** moves one step into a reusable child flow. Execute
@@ -17,8 +19,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   preview uploads with `agent_library` and `preview_upload`.
 - **Package icons:** Choose an icon or emoji for a package in its draft. The
   Library shows it once you save the draft, and exports include it from the next
-  release. Upgrade all servers and workers before
-  setting icons, as earlier versions cannot read packages that have one.
+  release. Upgrade all servers and workers before setting icons, as earlier
+  versions cannot read packages that have one.
 
 ### Fixed
 
@@ -39,8 +41,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   your choice across **Folders** and **Flat list**.
 - **Library** is easier to read. Packages are grouped by namespace, and each row
   shows the description, latest version and whether a draft exists. Each package
-  has its own color. Opening one shows its releases on a timeline and draws each entry point like a node, with input and output fields wired to
-  it instead of raw JSON. Results stay visible while you search.
+  has its own color. Opening one shows its releases on a timeline and draws
+  each entry point like a node, with input and output fields wired to it
+  instead of raw JSON. Results stay visible while you search.
 - **Approvals** is easier to read. The list groups requests by day and shows
   the first review detail and the result, so requests with the same prompt
   can be told apart. The review leads with the status, details and decision,
@@ -1876,7 +1879,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.80.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.81.0...main
+[0.81.0]: https://github.com/wormation/wormation/compare/v0.80.0...v0.81.0
 [0.80.0]: https://github.com/wormation/wormation/compare/v0.79.0...v0.80.0
 [0.79.0]: https://github.com/wormation/wormation/compare/v0.78.0...v0.79.0
 [0.78.0]: https://github.com/wormation/wormation/compare/v0.77.0...v0.78.0
