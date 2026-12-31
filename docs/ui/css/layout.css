@@ -13,14 +13,53 @@
   .nav { height: calc(100dvh - var(--navbar-height) - 2.5rem); }
 
   main > .content { padding: .6rem; }
-  main > .content > .doc { padding: 1rem; line-height: 1.55; border-radius: .65rem; }
-  .doc > h1.page:first-child { margin-block: 0 .75rem; padding-bottom: .45rem; }
-  .doc h2:not(.discrete) { margin: 1.3rem 0 0; padding: 0 0 .3rem; }
-  .doc :is(.paragraph, .ulist, .olist, .listingblock, .literalblock, .imageblock) { margin-top: .7rem; }
-  .doc :is(.ulist, .olist) li + li { margin-top: .25rem; }
-  .doc :is(.listingblock, .literalblock) pre { padding: .8rem 1rem; line-height: 1.45; }
+  main > .content > .doc {
+    padding: 1rem;
+    line-height: 1.65;
+    border-radius: .65rem;
+    hyphens: manual;
+  }
+
+  /* Keep prose readable on wide screens without narrowing examples or diagrams. */
+  :root:not([data-docs-width="full"]) .doc :is(.paragraph, li, dd) > p {
+    max-inline-size: 60ch;
+  }
+  .doc p { hyphens: manual; overflow-wrap: anywhere; }
+  .doc > h1.page:first-child { margin-block: 0 1rem; padding-bottom: .55rem; }
+  .doc h2:not(.discrete) { margin: 1.8rem 0 0; padding: 0 0 .35rem; }
+  .doc .sect2 > h3 { margin-top: 1.45rem; }
+  .doc :is(.paragraph, .ulist, .olist, .listingblock, .literalblock, .imageblock) { margin-top: 1rem; }
+  .doc :is(.ulist, .olist) li + li { margin-top: .4rem; }
+  .doc li > p:first-child { margin-top: 0; }
+  .doc :not(pre) > code {
+    font-weight: 500;
+    padding: .08em .25em;
+    border: 0;
+    border-radius: .22em;
+    box-decoration-break: clone;
+    overflow-wrap: anywhere;
+  }
+  .doc :is(.listingblock, .literalblock) pre {
+    padding: .9rem 1rem;
+    line-height: 1.55;
+    border-radius: .5rem;
+    box-shadow: none;
+  }
   .doc .listingblock pre.highlight > code { padding: 0; box-shadow: none; }
-  .doc table.tableblock { overflow-wrap: anywhere; }
+  .doc table.tableblock { overflow-wrap: anywhere; line-height: 1.5; }
+  .doc .imageblock img {
+    max-width: 100%;
+    height: auto;
+    border: 1px solid var(--panel-border);
+    border-radius: .4rem;
+  }
+  .doc .imageblock a.image { cursor: zoom-in; }
+  .doc .imageblock > .title {
+    margin-top: .4rem;
+    color: var(--text-muted);
+    font-size: .85rem;
+    line-height: 1.45;
+  }
   .doc :is(h2, h3, h4)[id] { scroll-margin-top: 7rem; }
   .doc :is(.listingblock, .literalblock, .imageblock) > .content { padding: 0; }
   .toolbar .edit-this-page a { color: var(--text-muted); }
