@@ -490,6 +490,12 @@ artifact and grants again. Neither tool is available to delegated OAuth clients.
   filters. `executed` and `runs` accept an optional `outcome` such as
   `failed`. Omit `activity` when using `granularity=exact`.
   `list_node_updates` lists flows with outdated nodes that can be updated, with `flows:read`.
+  For `built_in` nodes in state `update_available`, call `review_built_in_upgrade`
+  with `flow_id`, `draft_version` and a `selection` of 1–100 entries. Each entry
+  has `node_id`, `source` and `target` (current and available versions as integers).
+  Review the changes, then pass the original `request` and returned `review` to
+  `apply_built_in_upgrade` with `flows:read`, `flows:write` and `credentials:read`.
+  Each call saves one draft revision. Review again after conflicts and test before publishing.
   `get_data_flow_map` uses `flows:read` to inspect configured connections across
   published flows. Use `search`, `active_only`, `plugins_only` or `system_key`
   for the overview, or `flow_id` for steps and named ports. Plugin metadata

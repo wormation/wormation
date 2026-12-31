@@ -2130,71 +2130,31 @@ async function upgradeBehavior(pluginType?: string, samples: unknown[] = []) {
   const target = store.typeMap.get(data.type)
   const version = target?.behaviorVersion
   if (!target || !version || !store.resolve(data)?.deprecated) return
-  const migrateLog = data.type === 'core.log' && version === 2
   const mapping = data.type === 'core.mapFields' && version === 2
-  const table = data.type === 'core.internal_table' && version >= 2 && (data.behaviorVersion ?? 1) === 1
-  const list = table && (data.config.operation ?? 'list') === 'list'
-  let config = migrateLog ? { ...data.config, includeItems: true } : mapping ? { ...data.config, version: 2 }
-    : table ? { ...data.config, pagination: list } : data.config
-  const cursor = parameterExpression(data.config, 'cursor')
-  if (table && cursor) config = { ...setParameterExpression(config, 'cursor'), cursor }
-  if (data.type === LOOP && version === 2) config = { ...config, mode: 'forEach' }
-  let preview = list ? 'Enable Paginate results to preserve the cursor and page output.'
-    : data.type === LOOP ? 'Keep For each and all existing batch options.' : ''
-  if (data.type === 'core.approval') preview = 'Keep existing routes and forward the original batch. Reviewers must sign in and decide in Approvals.'
-  if (data.type === 'core.internal_table' && version >= 3 && (data.behaviorVersion ?? 1) < 3) {
-    preview += ' Row Exists becomes available. The selected operation stays the same.'
-  }
-  if (supportsRowExistsFilter(data.type, version)) {
-    preview = `${preview || 'Keep the current configuration.'} Row Exists can also filter items on one output, for example in a loop.`.trim()
-  }
-  if (version === 2 && (data.type === 'core.code' || data.type === 'core.set')) {
-    const source = data.type === 'core.code' ? 'JavaScript results' : 'Number assignments'
-    preview = `${source} will emit safe whole numbers as integers. A URL such as /bookmarks/1543.0/ becomes /bookmarks/1543/. Fractions stay unchanged.`
-  }
-  if (data.type === 'core.log' && version === 3) {
-    config = setParameterExpression(data.config, 'includeItems')
-    delete config.includeItems
-    preview = 'Keep the name and connections. Log v3 removes Include item contents and stops writing item payloads to worker debug logs. Set a message to see matches in Debug → Logs.'
-  }
-  if (data.type === 'core.transformText' && version === 2) {
-    config = setParameterExpression(data.config, 'language')
-    delete config.language
-    preview = 'Slugify keeps Unicode letters. Choose German under Language to turn Müller into mueller.'
-  }
-  if (version === 2 && (data.type === 'trigger.webhook' || data.type === 'trigger.kafka')) {
-    const field = data.type === 'trigger.webhook' ? 'body' : 'payload'
-    preview = `Each element of a JSON array in ${field} becomes an item. Downstream actions may run multiple times. An empty array sends no items.`
-    if (data.type === 'trigger.webhook') config = { ...config, useRawData: false }
-  }
-  if (version === 2 && data.type === 'core.http') {
-    config = { ...config, useRawData: false }
-    preview = 'HTTP Request will return the parsed body directly. Each array element becomes an item. Review downstream expressions and Split Out steps, or enable Raw data (full response) to keep status, headers and body. Binary downloads keep their metadata.'
-  }
-  if (version === 2 && data.type === 'core.splitOut') {
-    preview = 'Keep splitting the same array. Object entries becomes available under Split for listings keyed by ID.'
-  }
-  if (version === 2 && data.type === 'integration.smtp') {
-    preview = 'Keep sending plain text, now with an explicit UTF-8 charset. HTML, Cc, Bcc, Reply-To, attachments and replies become available. The output adds messageId. Message text is limited to 1 MiB and each email to 100 recipients.'
-  }
   const zone = timezone.value
-  if (mapping) {
-    try {
+  let config: Config
+  let preview: string
+  try {
+    const result = await flowClient.previewBuiltInUpgrade({
+      type: data.type, source: data.behaviorVersion ?? 1, target: version, configJson: JSON.stringify(data.config),
+    })
+    if (selected.value?.data !== data || readonly.value || runBusy.value) return
+    config = parseConfig(result.configJson)
+    preview = result.change
+    if (mapping) {
       const { resultsJson } = await flowClient.previewMapping({
         configJson: JSON.stringify(config), rowsJson: JSON.stringify(samples), timezone: zone.preference,
       })
       if (selected.value?.data !== data || readonly.value || runBusy.value) return
-      preview = 'Keep rules and schema snapshots. Set mapping version to 2. '
-        + (samples.length ? `Preview (${zone.source}: ${zone.effective}): ${resultsJson.slice(0, 500)}` : 'Validated without sample rows.')
-    } catch (error) {
-      notifyError('Could not preview the upgrade', { error })
-      return
+      preview += samples.length ? ` Preview (${zone.source}: ${zone.effective}): ${resultsJson.slice(0, 500)}` : ' Validated without sample rows.'
     }
+  } catch (error) {
+    notifyError('Could not preview the upgrade', { error })
+    return
   }
   const accepted = await confirm({
     title: `Upgrade ${target.displayName} to v${version}?`,
-    message: (migrateLog ? 'Set Include item contents to on to preserve debug logging.' : preview || 'Keep the current configuration.')
-      + ' This changes only the draft. Test it before publishing or use Undo to revert.',
+    message: `${preview} This changes only the draft. Test it before publishing or use Undo to revert.`,
     confirmLabel: 'Upgrade draft',
   })
   if (!accepted || selected.value?.data !== data || readonly.value || runBusy.value) return

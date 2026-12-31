@@ -164,7 +164,8 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.CredentialService/GetDatabaseCatalog" => {
             session && scoped(Scope::CredentialsRead) && scoped(Scope::FlowsWrite)
         }
-        "/wormation.v1.FlowService/ApplyPluginUpgrade" => {
+        "/wormation.v1.FlowService/ApplyBuiltInUpgrade"
+        | "/wormation.v1.FlowService/ApplyPluginUpgrade" => {
             scoped(Scope::FlowsRead) && scoped(Scope::FlowsWrite) && scoped(Scope::CredentialsRead)
         }
         "/wormation.v1.FlowService/ListPluginUpgradeFlows"
@@ -177,6 +178,8 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.FlowService/ListFlowIconChoices"
         | "/wormation.v1.FlowService/GetFlow"
         | "/wormation.v1.FlowService/ReviewPluginUpgrade"
+        | "/wormation.v1.FlowService/PreviewBuiltInUpgrade"
+        | "/wormation.v1.FlowService/ReviewBuiltInUpgrade"
         | "/wormation.v1.FlowService/WatchFlow"
         | "/wormation.v1.FlowService/GetFlowTriggers"
         | "/wormation.v1.FlowService/ListWebhookEndpoints"
@@ -769,7 +772,7 @@ mod tests {
     }
 
     #[test]
-    fn saved_plugin_upgrades_require_review_and_authoring_scopes() {
+    fn saved_upgrades_require_review_and_authoring_scopes() {
         let list = "/wormation.v1.FlowService/ListPluginUpgradeFlows";
         let apply = "/wormation.v1.FlowService/ApplyPluginUpgrade";
         let mut caller = Principal {
@@ -789,9 +792,21 @@ mod tests {
             });
             assert_eq!(permitted(list, &caller), missing != Some(Scope::FlowsRead));
             assert_eq!(permitted(apply, &caller), missing.is_none());
+            assert_eq!(
+                permitted("/wormation.v1.FlowService/ReviewBuiltInUpgrade", &caller),
+                missing != Some(Scope::FlowsRead)
+            );
+            assert_eq!(
+                permitted("/wormation.v1.FlowService/ApplyBuiltInUpgrade", &caller),
+                missing.is_none()
+            );
         }
         caller.role = Role::Viewer;
         assert!(!permitted(apply, &caller));
+        assert!(!permitted(
+            "/wormation.v1.FlowService/ApplyBuiltInUpgrade",
+            &caller
+        ));
     }
 
     #[test]

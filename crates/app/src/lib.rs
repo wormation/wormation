@@ -2,6 +2,7 @@ pub mod agent_library;
 pub mod agent_preview;
 pub mod ai_reports;
 pub mod ai_usage;
+pub mod builtin_upgrade;
 pub mod bundles;
 pub mod changelog;
 pub mod credential_inventory;

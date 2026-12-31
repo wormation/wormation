@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 use wormation_app::{
+    builtin_upgrade::{self as builtin, Apply, Request, Selection},
     node_updates::{self as updates, Counts, Page, Query, Source, State},
     plugin_upgrade,
 };
@@ -125,6 +126,161 @@ fn rows(page: &Page) -> Vec<(&str, &str, State, &str, &str, bool)> {
 }
 
 use State::{PublishToApply, UpdateAvailable};
+
+#[test]
+fn configuration_migrations_preserve_bindings_and_skip_intermediate_versions() {
+    let mut table =
+        json!({"$expressions":{"cursor":"{{ $json.next }}","limit":"{{ $json.size }}"}});
+    let change = builtin::migrate("core.internal_table", 1, 4, &mut table).unwrap();
+    assert!(change.contains("Paginate") && change.contains("Row Exists"));
+    assert_eq!(
+        table,
+        json!({"cursor":"{{ $json.next }}","pagination":true,"$expressions":{"limit":"{{ $json.size }}"}})
+    );
+    let mut log = json!({"includeItems":true,"$expressions":{"includeItems":"{{ false }}"}});
+    builtin::migrate("core.log", 1, 3, &mut log).unwrap();
+    assert_eq!(log, json!({}));
+    let mut map = json!({"version":1,"rules":[{"from":["key"],"to":["value"]}]});
+    builtin::migrate("core.mapFields", 1, 2, &mut map).unwrap();
+    assert_eq!(
+        map,
+        json!({"version":2,"rules":[{"from":["key"],"to":["value"]}]})
+    );
+    let mut http = json!({"url":"{{ $json.url }}"});
+    builtin::migrate("core.http", 1, 2, &mut http).unwrap();
+    assert_eq!(http, json!({"url":"{{ $json.url }}","useRawData":false}));
+    assert!(builtin::migrate("core.http", 2, 1, &mut http).is_err());
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs Postgres (just test-db)"]
+async fn built_in_review_is_bound_to_the_saved_selection_and_worker_fleet(pool: PgPool) {
+    wormation_db::migrate(&pool, wormation_db::MigrationMode::Bootstrap)
+        .await
+        .unwrap();
+    let options = (*pool.connect_options()).clone().options([
+        ("wormation.behavior_epoch", "1"),
+        ("wormation.plugin_protocol", "0.3.0"),
+    ]);
+    let pool = PgPool::connect_with(options).await.unwrap();
+    let registry = registry();
+    let original: FlowDefinition = serde_json::from_value(json!({
+        "nodes":[
+            {"id":"start","type":"trigger.start"},
+            {"id":"a","type":"core.log","name":"Before","config":{"includeItems":true,"message":"private-value"}},
+            {"id":"b","type":"core.log","behaviorVersion":2,"disabled":true,"config":{"includeItems":false}},
+            {"id":"c","type":"core.set","behaviorVersion":1,"config":{}}
+        ],
+        "edges":[{"from":"start","to":"a"},{"from":"a","to":"b"},{"from":"b","to":"c"}]
+    })).unwrap();
+    let id = flows::save(
+        &pool,
+        TENANT,
+        flows::Save {
+            id: None,
+            name: "Upgrade",
+            definition: &original,
+            enabled: true,
+            settings: None,
+            credentials: &[],
+            registrations: &[],
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .id;
+    let request = || Request {
+        flow_id: id.to_string(),
+        draft_version: 1,
+        selection: vec![
+            Selection {
+                node_id: "a".into(),
+                source: 1,
+                target: 3,
+            },
+            Selection {
+                node_id: "b".into(),
+                source: 2,
+                target: 3,
+            },
+        ],
+    };
+    assert!(
+        builtin::review(&pool, &registry, TENANT, request())
+            .await
+            .is_err()
+    );
+    worker(&pool, &registry.capabilities()).await;
+    assert!(
+        builtin::review(&pool, &registry, Uuid::new_v4(), request())
+            .await
+            .is_err()
+    );
+    let mut wrong = request();
+    wrong.selection[0].target = 2;
+    assert!(
+        builtin::review(&pool, &registry, TENANT, wrong)
+            .await
+            .is_err()
+    );
+    let preview = builtin::review(&pool, &registry, TENANT, request())
+        .await
+        .unwrap();
+    assert_eq!(preview.changes.len(), 2);
+    assert!(!json!(preview).to_string().contains("private-value"));
+    let apply = |request| {
+        builtin::apply(
+            &pool,
+            &registry,
+            TENANT,
+            Apply {
+                request,
+                review: preview.review.clone(),
+            },
+            Default::default(),
+        )
+    };
+    let mut partial = request();
+    partial.selection.pop();
+    assert!(apply(partial).await.is_err());
+    let old = worker(&pool, &[]).await;
+    assert!(apply(request()).await.is_err());
+    workers::stop(&pool, old).await.unwrap();
+    let user = wormation_db::users::create(&pool, TENANT, "author@example.org", "Editor", "unused")
+        .await
+        .unwrap();
+    let viewer = wormation_db::flow_watch::Viewer {
+        tenant: TENANT,
+        flow: id,
+        user: Some(user.id),
+        stream: Uuid::new_v4(),
+    };
+    viewer.renew(&pool).await.unwrap();
+    assert!(apply(request()).await.is_err());
+    viewer.leave(&pool).await.unwrap();
+    assert_eq!(
+        flows::get(&pool, TENANT, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .draft_version,
+        1
+    );
+    assert_eq!(apply(request()).await.unwrap(), 2);
+    assert!(apply(request()).await.is_err());
+    let saved = flows::get(&pool, TENANT, id).await.unwrap().unwrap();
+    assert_eq!(saved.published_version, Some(1));
+    assert!(saved.enabled);
+    let published = versions::get(&pool, TENANT, id, 1).await.unwrap().unwrap();
+    assert_eq!(json!(published.definition.0), json!(original));
+    let mut expected = original;
+    for node in &mut expected.nodes[1..3] {
+        node.behavior_version = Some(3);
+        node.config.as_object_mut().unwrap().remove("includeItems");
+    }
+    assert_eq!(json!(saved.definition.0), json!(expected));
+}
 
 #[sqlx::test(migrations = false)]
 #[ignore = "needs Postgres (just test-db)"]

@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- **Node updates:** Use the **Built-in upgrade assistant** in **Flows → Overview**
+  to review version and configuration changes across flows and save selected
+  drafts. Published flows stay unchanged until you publish each tested revision.
+  The same review and save operations are available through gRPC and MCP.
 - **Library:** Choose **Show dependencies** on a package version to see
   which packages, flows, revisions and runs prevent deletion. Tenant
   administrators can review and permanently clear completed package runs

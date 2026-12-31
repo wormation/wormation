@@ -8,7 +8,6 @@ use wormation_db::{
     PgPool, Uuid, flows as store,
     internal_tables::Authority,
     plugins::{self, Version},
-    versions,
 };
 use wormation_engine::{FlowDefinition, NodeCatalog};
 use wormation_nodes::Registry;
@@ -615,7 +614,7 @@ pub async fn review(
     apply: Option<(Authority, String)>,
 ) -> Result<Preview> {
     let id = Uuid::parse_str(&input.flow_id).map_err(|_| invalid())?;
-    let row = flows::get(pool, tenant, id).await?;
+    let mut row = flows::get(pool, tenant, id).await?;
     if row.draft_version != input.draft_version || row.archived_at.is_some() {
         return Err(Error::Conflict("reload the current draft"));
     }
@@ -624,14 +623,17 @@ pub async fn review(
     {
         return Err(invalid());
     }
-    let mut definition = local.unwrap_or(row.definition.0);
+    if let Some(local) = local {
+        row.definition.0 = local;
+    }
+    let definition = &mut row.definition.0;
     if apply.is_some() {
-        flows::require_draft_capabilities(pool, &definition).await?;
+        flows::require_draft_capabilities(pool, definition).await?;
     }
     let mut tx = pool.begin().await?;
     let catalog = plugins::review_catalog(&mut tx, tenant).await?;
     let mut result = Preview {
-        candidates: candidates(registry, &catalog, &definition),
+        candidates: candidates(registry, &catalog, definition),
         ..Default::default()
     };
     if input.selection.is_empty() {
@@ -802,7 +804,7 @@ pub async fn review(
             Ok(result)
         };
     }
-    let prepared = match flows::prepare(registry, &row.name, &definition, Some(&row.settings)) {
+    let prepared = match flows::prepare(registry, &row.name, definition, Some(&row.settings)) {
         Ok(prepared) => prepared,
         Err(Error::Invalid(_)) if apply.is_none() => {
             for d in &mut result.diagnostics {
@@ -842,45 +844,20 @@ pub async fn review(
         ))
         .map_err(|_| invalid())?,
     ));
-    if let Some((mut authority, review)) = apply {
+    if let Some((authority, review)) = apply {
         if review != result.review {
             return Err(Error::Conflict("upgrade changed; review again"));
         }
-        crate::internal_tables::require_author(&definition, authority.access)?;
-        authority.access = Default::default();
-        // A live editor may have unsaved changes. Local editor upgrades go
-        // through its own undo/save path and never enter this branch.
-        if wormation_db::flow_watch::has_viewers(&mut tx, tenant, id).await? {
-            return Err(Error::Conflict(
-                "draft open in an editor; close it and review again",
-            ));
-        }
-        let saved = store::save_in(
-            &mut tx,
-            tenant,
-            store::Save {
-                id: Some(id),
-                name: &row.name,
-                definition: &definition,
-                enabled: row.enabled,
-                settings: None,
-                credentials: &prepared.credentials,
-                registrations: &prepared.registrations,
-            },
-            &versions::Edit {
-                actor: authority.actor,
-                table_authority: authority,
-                expected_version: Some(row.draft_version),
-                expected_updated_at: Some(row.updated_at),
-                message: "Apply reviewed plugin upgrade",
-                ..Default::default()
-            },
-            None,
-        )
-        .await?
-        .ok_or(Error::Conflict("draft changed; review again"))?;
-        tx.commit().await?;
-        result.saved_version = Some(saved.draft_version);
+        result.saved_version = Some(
+            flows::save_upgrade(
+                tx,
+                &row,
+                prepared,
+                authority,
+                "Apply reviewed plugin upgrade",
+            )
+            .await?,
+        );
         result.review.clear();
     }
     Ok(result)

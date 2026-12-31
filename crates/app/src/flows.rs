@@ -317,6 +317,49 @@ pub struct Prepared {
     pub registrations: Vec<wormation_triggers::Registration>,
 }
 
+/// Save one reviewed draft without overwriting an editor's unsaved work.
+pub(crate) async fn save_upgrade(
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    row: &store::FlowRow,
+    prepared: Prepared,
+    mut authority: wormation_db::internal_tables::Authority,
+    message: &'static str,
+) -> Result<i64> {
+    crate::internal_tables::require_author(&row.definition, authority.access)?;
+    authority.access = Default::default();
+    if wormation_db::flow_watch::has_viewers(&mut tx, row.tenant_id, row.id).await? {
+        return Err(Error::Conflict(
+            "draft open in an editor; close it and review again",
+        ));
+    }
+    let saved = store::save_in(
+        &mut tx,
+        row.tenant_id,
+        store::Save {
+            id: Some(row.id),
+            name: &row.name,
+            definition: &row.definition,
+            enabled: row.enabled,
+            settings: None,
+            credentials: &prepared.credentials,
+            registrations: &prepared.registrations,
+        },
+        &versions::Edit {
+            actor: authority.actor,
+            table_authority: authority,
+            expected_version: Some(row.draft_version),
+            expected_updated_at: Some(row.updated_at),
+            message,
+            ..Default::default()
+        },
+        None,
+    )
+    .await?
+    .ok_or(Error::Conflict("draft changed; review again"))?;
+    tx.commit().await?;
+    Ok(saved.draft_version)
+}
+
 pub fn prepare(
     registry: &Registry,
     name: &str,

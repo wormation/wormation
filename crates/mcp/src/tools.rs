@@ -7,9 +7,9 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use wormation_app::{
-    credential_inventory, database_catalog, environments, flow_directory, flow_health, flows,
-    internal_tables, mcp_workflows, node_diagnostics, node_updates, packages, plugin_upgrade,
-    run_trace, runs, search, trigger_samples, webhook_endpoints,
+    builtin_upgrade, credential_inventory, database_catalog, environments, flow_directory,
+    flow_health, flows, internal_tables, mcp_workflows, node_diagnostics, node_updates, packages,
+    plugin_upgrade, run_trace, runs, search, trigger_samples, webhook_endpoints,
 };
 use wormation_auth::Scope;
 use wormation_db::{
@@ -3626,7 +3626,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "List flows with outdated built-in and plugin nodes that can be updated now. update_available: update the node in the draft. publish_to_apply: the draft is updated, but the published version still uses the older node. counts cover the whole tenant. If node_count exceeds the returned nodes, continue with flow_id and node_offset. An update can still need configuration changes; review plugin nodes with review_plugin_upgrade.",
+        description = "List flows with outdated built-in and plugin nodes that can be updated now. update_available: review the draft with review_built_in_upgrade or review_plugin_upgrade. publish_to_apply: the draft is updated, but the published version still uses the older node. Counts cover the whole tenant. If node_count exceeds the returned nodes, continue with flow_id and node_offset.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn list_node_updates(
@@ -4299,6 +4299,53 @@ impl Mcp {
             .await
             .map_err(app_error)?;
         output(json!({"removed":true}))
+    }
+
+    #[tool(
+        description = "Review 1–100 built-in nodes in one saved draft from list_node_updates. Supply node_id and integer source and target versions. Review changes and test downstream behavior before publication.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn review_built_in_upgrade(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<builtin_upgrade::Request>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::FlowsRead)?;
+        let registry = self.tenant_nodes(tenant).await?;
+        output(json!(
+            builtin_upgrade::review(&self.pool, &registry, tenant, input)
+                .await
+                .map_err(app_error)?
+        ))
+    }
+
+    #[tool(
+        description = "Apply a reviewed built-in node upgrade to one saved draft. Supply the original request and review digest. Never publishes.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn apply_built_in_upgrade(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<builtin_upgrade::Apply>,
+    ) -> Tool {
+        tenant(&parts, Scope::FlowsRead)?;
+        tenant(&parts, Scope::CredentialsRead)?;
+        let tenant = tenant(&parts, Scope::FlowsWrite)?;
+        let registry = self.tenant_nodes(tenant).await?;
+        let version = builtin_upgrade::apply(
+            &self.pool,
+            &registry,
+            tenant,
+            input,
+            table_authority(&parts),
+        )
+        .await
+        .map_err(app_error)?;
+        output(json!({"draft_version": version}))
     }
 
     #[tool(

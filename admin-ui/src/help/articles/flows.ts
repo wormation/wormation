@@ -39,7 +39,7 @@ export default {
       paragraphs: [
         'Choose Overview next to Archive and open Webhooks to see every live webhook URL and whether it is protected.',
         'Open Schedules to compare upcoming starts on a timeline or calendar. Operators also see recorded runs and can select a failure to inspect the execution.',
-        'Open Node updates to see which flows contain outdated nodes and update them, in drafts as well as published flows.',
+        'Open Node updates to find outdated nodes in drafts and published flows. Use the Built-in upgrade assistant to review and save several drafts together. Publish each tested draft separately.',
         'Open Data Flow Map to see which systems your published flows use and follow the paths between steps.',
         'Operators and higher roles can open Health in the same overview to check published versions, triggers, dependencies, and recent production activity, including for inactive flows.',
         'Editors and higher roles can use Export published flows on Health to download a bundle of published versions.',

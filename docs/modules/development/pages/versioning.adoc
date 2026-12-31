@@ -151,10 +151,27 @@ their current and available versions. The list covers drafts and published versi
   version still does.
 
 A plugin version is offered once it is installed and enabled. A new behavior of a
-built-in node is offered once all live workers support it. The list never changes a flow.
+built-in node is offered once all live workers support it.
+
+To update several drafts, close their editors and choose *Built-in upgrade assistant*.
+The assistant uses the current search and shows only available built-in draft updates.
+Select nodes, drafts or *Select all shown* on one page (up to 25 drafts and
+100 nodes per draft). *Prepare migrations* previews the changes without saving.
+Review changes to output formats, especially for HTTP Request and webhook nodes.
+
+*Apply to selected drafts* saves one revision for each ready draft. A blocked node
+skips the whole selection in that draft. Use *Change selection* to exclude it and
+review again. A concurrent edit or an open editor can prevent a save. Check the
+current revision and choose *Check again* before retrying. Stopping between drafts
+keeps completed saves. Test downstream expressions before publishing each draft.
+Use *Versions* to restore an earlier revision.
 
 API clients call `FlowService.ListNodeUpdates`; agents use the `list_node_updates` MCP tool.
 Both need `flows:read`.
+Use `FlowService.ReviewBuiltInUpgrade` with the flow ID, draft revision and selected
+node IDs and versions. Send the original request and returned review digest to
+`FlowService.ApplyBuiltInUpgrade`, which also needs `flows:write` and `credentials:read`.
+`FlowService.PreviewBuiltInUpgrade` transforms a single unsaved editor configuration.
 
 === Coordinated cutover
 

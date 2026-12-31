@@ -2,8 +2,8 @@ use prost::Message;
 use sha2::{Digest, Sha256};
 use tonic::{Request, Response, Status};
 use wormation_app::{
-    flow_directory as directory, flows as application, node_rename, plugin_upgrade as upgrade,
-    workflow_archive as archive,
+    builtin_upgrade, flow_directory as directory, flows as application, node_rename,
+    plugin_upgrade as upgrade, workflow_archive as archive,
 };
 use wormation_auth::Scope;
 use wormation_db::triggers;
@@ -33,6 +33,22 @@ impl FlowApi {
 
 fn optional_id(value: &str) -> Result<Option<Uuid>, Status> {
     (!value.is_empty()).then(|| parse_id(value)).transpose()
+}
+
+fn built_in_request(input: pb::ReviewBuiltInUpgradeRequest) -> builtin_upgrade::Request {
+    builtin_upgrade::Request {
+        flow_id: input.flow_id,
+        draft_version: input.draft_version,
+        selection: input
+            .selection
+            .into_iter()
+            .map(|s| builtin_upgrade::Selection {
+                node_id: s.node_id,
+                source: s.source,
+                target: s.target,
+            })
+            .collect(),
+    }
 }
 
 fn upgrade_selection(
@@ -1046,6 +1062,85 @@ impl FlowService for FlowApi {
                         .collect(),
                 })
                 .collect(),
+        }))
+    }
+
+    async fn preview_built_in_upgrade(
+        &self,
+        req: Request<pb::PreviewBuiltInUpgradeRequest>,
+    ) -> Result<Response<pb::PreviewBuiltInUpgradeResponse>, Status> {
+        auth::require_scope(&req, Scope::FlowsRead)?;
+        let input = req.into_inner();
+        if input.config_json.len() > 1024 * 1024 {
+            return Err(Status::invalid_argument("node configuration exceeds 1 MiB"));
+        }
+        let registry = &self.state.registry;
+        if registry.lookup(&input.r#type, Some(input.source)).is_none()
+            || registry.lookup(&input.r#type, Some(input.target)).is_none()
+        {
+            return Err(Status::invalid_argument("unknown built-in version"));
+        }
+        let mut config = serde_json::from_str(&input.config_json)
+            .map_err(|_| Status::invalid_argument("invalid node configuration"))?;
+        let change =
+            builtin_upgrade::migrate(&input.r#type, input.source, input.target, &mut config)
+                .map_err(app_err)?;
+        Ok(Response::new(pb::PreviewBuiltInUpgradeResponse {
+            config_json: config.to_string(),
+            change,
+        }))
+    }
+
+    async fn review_built_in_upgrade(
+        &self,
+        req: Request<pb::ReviewBuiltInUpgradeRequest>,
+    ) -> Result<Response<pb::ReviewBuiltInUpgradeResponse>, Status> {
+        super::require_behavior_client(&req, self.state.registry.versioned_writes())?;
+        let tenant = auth::require_scope(&req, Scope::FlowsRead)?.tenant_id;
+        let registry = self.state.tenant_nodes_nonblocking(tenant, None).await?;
+        let result = builtin_upgrade::review(
+            &self.state.pool,
+            &registry,
+            tenant,
+            built_in_request(req.into_inner()),
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::ReviewBuiltInUpgradeResponse {
+            changes: result.changes.into_iter().collect(),
+            review: result.review,
+        }))
+    }
+
+    async fn apply_built_in_upgrade(
+        &self,
+        req: Request<pb::ApplyBuiltInUpgradeRequest>,
+    ) -> Result<Response<pb::ApplyBuiltInUpgradeResponse>, Status> {
+        super::require_behavior_client(&req, self.state.registry.versioned_writes())?;
+        auth::require_scope(&req, Scope::FlowsRead)?;
+        auth::require_scope(&req, Scope::CredentialsRead)?;
+        let caller = auth::require_scope(&req, Scope::FlowsWrite)?;
+        let tenant = caller.tenant_id;
+        let authority = caller.internal_table_authority();
+        let input = req.into_inner();
+        let request = input
+            .request
+            .ok_or_else(|| Status::invalid_argument("request required"))?;
+        let registry = self.state.tenant_nodes_nonblocking(tenant, None).await?;
+        let draft_version = builtin_upgrade::apply(
+            &self.state.pool,
+            &registry,
+            tenant,
+            builtin_upgrade::Apply {
+                request: built_in_request(request),
+                review: input.review,
+            },
+            authority,
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::ApplyBuiltInUpgradeResponse {
+            draft_version,
         }))
     }
 

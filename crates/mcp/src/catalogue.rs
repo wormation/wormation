@@ -65,7 +65,11 @@ impl ServerHandler for Mcp {
                 | "get_github_plugin_listing"
                 | "inspect_plugin_removal"
                 | "remove_unused_plugin" => admin,
-                "list_plugin_upgrade_flows" => read,
+                "list_plugin_upgrade_flows" | "review_built_in_upgrade" => read,
+                "apply_built_in_upgrade" => {
+                    read && tenant(parts, Scope::FlowsWrite).is_ok()
+                        && tenant(parts, Scope::CredentialsRead).is_ok()
+                }
                 _ => true,
             });
         }

@@ -23,9 +23,23 @@ export default {
       ],
     },
     {
+      id: 'built-in-upgrades',
+      title: 'Upgrade built-in nodes across flows',
+      steps: [
+        'Close any editors for the drafts you want to change. Search by flow, node or type to narrow the list, then select Built-in upgrade assistant.',
+        'Select individual nodes, a draft, or Select all shown. Each page covers up to 25 drafts. You can upgrade up to 100 nodes in each draft at a time.',
+        'Choose Prepare migrations. Check the version and behavior changes, especially changes to output data. This step saves nothing. If a draft is skipped, open it to fix the issue or choose Change selection and review again.',
+        'Choose Apply to selected drafts to save one revision per ready draft. Stop after this draft leaves earlier saves in place. Check again reloads the remaining updates.',
+        'Open each saved draft, test downstream steps and publish when ready. To undo an upgrade, restore the previous draft in Versions.',
+      ],
+    },
+    {
       id: 'blocked',
       title: 'If an update needs more work',
-      paragraphs: ['The list shows that a newer version exists, not that your settings fit it. The review in the editor can ask for new settings or credentials, or stop if a connected port no longer exists.'],
+      paragraphs: [
+        'A newer version may require different settings or credentials. A missing connected port can also block an upgrade.',
+        'If someone edits a draft during review, check its current revision and prepare the migration again. Other ready drafts can still be saved.',
+      ],
     },
     {
       id: 'not-listed',

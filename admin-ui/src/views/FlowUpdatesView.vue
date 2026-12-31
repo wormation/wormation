@@ -5,6 +5,7 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { errorMessage, flowClient } from '@/api/client'
+import BuiltInUpgradeAssistant from '@/components/BuiltInUpgradeAssistant.vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -36,6 +37,7 @@ const page = shallowRef<ListNodeUpdatesResponse>()
 const loading = ref(false)
 const failure = ref('')
 const revision = ref(0)
+const upgrading = ref(false)
 // Nodes beyond the first 100 of a flow, loaded on demand.
 const more = shallowRef<Record<string, NodeUpdate[]>>({})
 const loadingMore = ref('')
@@ -77,7 +79,7 @@ watch(search, (value) => {
 })
 
 let current = new AbortController()
-watch(tenant, () => { page.value = undefined })
+watch(tenant, () => { page.value = undefined; upgrading.value = false })
 watch([tenant, search, state, source, offset, revision], async (_, __, onCleanup) => {
   const controller = current = new AbortController()
   onCleanup(() => controller.abort())
@@ -136,14 +138,29 @@ function action(node: NodeUpdate) {
       <p class="max-w-prose text-sm text-muted-foreground">
         Nodes in your flows that have a newer version. An update changes only the draft until you publish the flow.
       </p>
-      <Button
-        variant="outline"
-        :disabled="loading"
-        @click="revision++"
-      >
-        <RefreshCw :class="{ 'animate-spin': loading }" /> Refresh
-      </Button>
+      <div class="flex flex-wrap gap-2">
+        <Button
+          v-if="auth.editor && state !== 'publish' && source !== 'plugin'"
+          :disabled="loading || !page?.updateAvailable"
+          @click="upgrading = true"
+        >
+          Built-in upgrade assistant
+        </Button>
+        <Button
+          variant="outline"
+          :disabled="loading"
+          @click="revision++"
+        >
+          <RefreshCw :class="{ 'animate-spin': loading }" /> Refresh
+        </Button>
+      </div>
     </div>
+    <BuiltInUpgradeAssistant
+      v-if="upgrading && auth.editor"
+      :search="search"
+      @close="upgrading = false"
+      @refresh="revision++"
+    />
 
     <div class="flex flex-wrap items-center gap-3">
       <Input

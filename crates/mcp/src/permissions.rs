@@ -51,6 +51,7 @@ reviewed_tools! {
         | "preview_mapping"
         | "preview_document"
         | "review_plugin_upgrade"
+        | "review_built_in_upgrade"
         | "list_plugin_upgrade_flows"
         | "get_event_trigger_health"
         | "list_webhook_endpoints"
@@ -132,6 +133,7 @@ reviewed_tools! {
         | "get_ai_usage_details"
         | "list_credential_flows"
         | "apply_plugin_upgrade"
+        | "apply_built_in_upgrade"
         | "review_plugin_replacement" =>
             ("Credentials", vec![CredentialsRead, FlowsRead, FlowsWrite]),
         "compile_grpc_definition" => ("Manage flows", vec![FlowsWrite]),
