@@ -417,6 +417,18 @@ struct PackageDelete {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct DependencyPage {
+    package: String,
+    version: String,
+    digest: String,
+    /// packages, drafts, revisions, callers, active or completed. Omit for first nonempty group.
+    #[serde(default)]
+    group: String,
+    #[serde(default)]
+    offset: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct DeploymentPage {
     package: String,
     version: String,
@@ -2083,7 +2095,48 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Delete an exact deprecated package release from the tenant. Fails if a saved flow, run or other package still references it.",
+        description = "Inspect blockers for deleting an exact package release across all deployments. Returns counts and one page of up to 20 items. Review group completed before cleanup.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn review_package_dependencies(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<DependencyPage>,
+    ) -> Tool {
+        tenant(&parts, Scope::FlowsWrite)?;
+        let id = tenant(&parts, Scope::RunsRead)?;
+        let key = wormation_triggers::package::Release {
+            package: input.package,
+            version: input.version,
+            digest: input.digest,
+        };
+        output(json!(
+            packages::review_dependencies(&self.pool, id, &key, &input.group, input.offset)
+                .await
+                .map_err(app_error)?
+        ))
+    }
+
+    #[tool(
+        description = "Permanently expire completed package snapshots, including recent runs. Keep caller runs and statistics. Obtain explicit administrator confirmation of the release, listed runs and retention override. Supply the offset and ordered run_ids from the completed page of review_package_dependencies, confirm=true and ignore_retention=true.",
+        annotations(destructive_hint = true, open_world_hint = false)
+    )]
+    async fn clean_up_package_executions(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<packages::CleanUpPackageExecutions>,
+    ) -> Tool {
+        tenant(&parts, Scope::FlowsWrite)?;
+        tenant(&parts, Scope::RunsRead)?;
+        let id = tenant(&parts, Scope::Admin)?;
+        let deleted = packages::clean_up_package_executions(&self.pool, id, actor(&parts), input)
+            .await
+            .map_err(app_error)?;
+        output(json!({"deleted": deleted}))
+    }
+
+    #[tool(
+        description = "Delete an exact deprecated package release from the tenant. Inspect blockers with review_package_dependencies.",
         annotations(destructive_hint = true, open_world_hint = false)
     )]
     async fn delete_package_release(

@@ -29,6 +29,8 @@ service FlowPackageService {
   rpc InstallPackage(InstallPackageRequest) returns (InstallPackageResponse);
   rpc DeprecatePackage(DeprecatePackageRequest) returns (DeprecatePackageResponse);
   rpc DeletePackageRelease(DeletePackageReleaseRequest) returns (DeletePackageReleaseResponse);
+  rpc ReviewPackageDependencies(ReviewPackageDependenciesRequest) returns (ReviewPackageDependenciesResponse);
+  rpc CleanUpPackageExecutions(CleanUpPackageExecutionsRequest) returns (CleanUpPackageExecutionsResponse);
 }
 
 message PackageReleaseKey {
@@ -332,3 +334,44 @@ message DeletePackageReleaseRequest {
   PackageReleaseKey release = 1;
 }
 message DeletePackageReleaseResponse {}
+
+message ReviewPackageDependenciesRequest {
+  PackageReleaseKey release = 1;
+  // packages, drafts, revisions, callers, active or completed. Empty selects the first nonempty group.
+  string group = 2;
+  uint32 offset = 3;
+}
+
+message PackageDependency {
+  string name = 1;
+  string flow_id = 2;
+  string revision = 3;
+  string run_id = 4;
+  string status = 5;
+  string created_at = 6;
+  uint32 deployment = 7;
+  string entry = 8;
+  string parent_flow_id = 9;
+  string parent_run_id = 10;
+  string parent_name = 11;
+}
+
+message ReviewPackageDependenciesResponse {
+  map<string, uint64> counts = 1;
+  string group = 2;
+  repeated PackageDependency items = 3;
+  optional uint32 next_offset = 4;
+}
+
+message CleanUpPackageExecutionsRequest {
+  PackageReleaseKey release = 1;
+  uint32 offset = 2;
+  // Exact ordered IDs on the reviewed completed page, oldest first.
+  repeated string run_ids = 3;
+  bool confirm = 4;
+  bool ignore_retention = 5;
+}
+
+message CleanUpPackageExecutionsResponse {
+  uint32 deleted = 1;
+}

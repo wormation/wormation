@@ -129,20 +129,7 @@ pub async fn clean_up_executions(
         tx.rollback().await?;
         return Err(STALE);
     }
-    // Match scheduled expiration: preserve the timing facts in the same
-    // transaction as the cascading deletion of the payload and trace.
-    let deleted = sqlx::query(
-        "WITH expired AS (
-            DELETE FROM runs WHERE tenant_id=$1 AND flow_id=$2 AND id=ANY($3)
-              AND agent_preview IS NULL AND status IN ('succeeded','failed','cancelled')
-            RETURNING tenant_id,id,flow_id,created_at,trigger,status,started_at,finished_at
-         ) INSERT INTO execution_facts(tenant_id,run_id,flow_id,created_at,trigger,status,duration_us)
-           SELECT tenant_id,id,flow_id,created_at,trigger,status,
-             (extract(epoch FROM finished_at-started_at)*1000000)::bigint FROM expired"
-    ).bind(tenant).bind(flow).bind(&ids).execute(&mut *tx).await?.rows_affected();
-    if deleted != ids.len() as u64 {
-        return Err(STALE);
-    }
+    let deleted = expire_locked(&mut tx, tenant, &[flow], &ids).await?;
     team::audit(
         &mut *tx,
         tenant,
@@ -153,5 +140,28 @@ pub async fn clean_up_executions(
     )
     .await?;
     tx.commit().await?;
+    Ok(deleted)
+}
+
+// Match scheduled expiration: preserve the timing facts in the same
+// transaction as the cascading deletion of the payload and trace.
+pub(crate) async fn expire_locked(
+    db: &mut PgConnection,
+    tenant: Uuid,
+    flows: &[Uuid],
+    ids: &[Uuid],
+) -> Result<u32> {
+    let deleted = sqlx::query(
+        "WITH expired AS (
+            DELETE FROM runs WHERE tenant_id=$1 AND flow_id=ANY($2) AND id=ANY($3)
+              AND agent_preview IS NULL AND status IN ('succeeded','failed','cancelled')
+            RETURNING tenant_id,id,flow_id,created_at,trigger,status,started_at,finished_at
+         ) INSERT INTO execution_facts(tenant_id,run_id,flow_id,created_at,trigger,status,duration_us)
+           SELECT tenant_id,id,flow_id,created_at,trigger,status,
+             (extract(epoch FROM finished_at-started_at)*1000000)::bigint FROM expired"
+    ).bind(tenant).bind(flows).bind(ids).execute(db).await?.rows_affected();
+    if deleted != ids.len() as u64 {
+        return Err(STALE);
+    }
     Ok(deleted as u32)
 }

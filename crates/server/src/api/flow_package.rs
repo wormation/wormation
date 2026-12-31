@@ -951,6 +951,83 @@ impl FlowPackageService for FlowPackageApi {
         Ok(Response::new(pb::DeprecatePackageResponse {}))
     }
 
+    async fn review_package_dependencies(
+        &self,
+        req: Request<pb::ReviewPackageDependenciesRequest>,
+    ) -> Result<Response<pb::ReviewPackageDependenciesResponse>, Status> {
+        let tenant = auth::tenant(&req)?;
+        let input = req.into_inner();
+        let page = packages::review_dependencies(
+            &self.0.pool,
+            tenant,
+            &release_key(input.release)?,
+            &input.group,
+            input.offset,
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::ReviewPackageDependenciesResponse {
+            counts: page.counts.into_iter().collect(),
+            group: page.group,
+            next_offset: page.next_offset,
+            items: page
+                .items
+                .into_iter()
+                .map(|row| pb::PackageDependency {
+                    name: row.name,
+                    flow_id: row.flow_id.map(|id| id.to_string()).unwrap_or_default(),
+                    revision: row.revision.map(|v| v.to_string()).unwrap_or_default(),
+                    run_id: row.run_id.map(|id| id.to_string()).unwrap_or_default(),
+                    status: row.status.unwrap_or_default(),
+                    created_at: row.created_at.map(|t| t.to_rfc3339()).unwrap_or_default(),
+                    deployment: row.deployment_number.unwrap_or_default() as u32,
+                    entry: row.entry.unwrap_or_default(),
+                    parent_flow_id: row
+                        .parent_flow_id
+                        .map(|id| id.to_string())
+                        .unwrap_or_default(),
+                    parent_run_id: row
+                        .parent_run_id
+                        .map(|id| id.to_string())
+                        .unwrap_or_default(),
+                    parent_name: row.parent_name.unwrap_or_default(),
+                })
+                .collect(),
+        }))
+    }
+
+    async fn clean_up_package_executions(
+        &self,
+        req: Request<pb::CleanUpPackageExecutionsRequest>,
+    ) -> Result<Response<pb::CleanUpPackageExecutionsResponse>, Status> {
+        let principal = auth::require_scope(&req, Scope::Admin)?.clone();
+        let input = req.into_inner();
+        let key = release_key(input.release)?;
+        let deleted = packages::clean_up_package_executions(
+            &self.0.pool,
+            principal.tenant_id,
+            principal.user_id,
+            packages::CleanUpPackageExecutions {
+                package: key.package,
+                version: key.version,
+                digest: key.digest,
+                offset: input.offset,
+                run_ids: input
+                    .run_ids
+                    .iter()
+                    .map(|id| parse_id(id))
+                    .collect::<Result<_, _>>()?,
+                confirm: input.confirm,
+                ignore_retention: input.ignore_retention,
+            },
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::CleanUpPackageExecutionsResponse {
+            deleted,
+        }))
+    }
+
     async fn delete_package_release(
         &self,
         req: Request<pb::DeletePackageReleaseRequest>,

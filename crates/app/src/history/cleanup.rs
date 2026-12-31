@@ -95,7 +95,7 @@ async fn review(
     Ok((state, review, more))
 }
 
-pub(super) async fn preview_tx(
+pub(crate) async fn preview_tx(
     pool: &PgPool,
     tenant: Uuid,
 ) -> Result<Transaction<'static, Postgres>> {
@@ -154,6 +154,17 @@ pub(super) async fn cleanup_tx(
     tenant: Uuid,
     flow: Uuid,
 ) -> Result<Transaction<'static, Postgres>> {
+    let mut tx = maintenance_tx(pool, tenant).await?;
+    sqlx::query("SELECT id FROM flows WHERE tenant_id=$1 AND id=$2 AND package_name IS NULL FOR UPDATE NOWAIT")
+        .bind(tenant).bind(flow).fetch_optional(&mut *tx).await.map_err(lock_error)?
+        .ok_or(Error::NotFound("flow"))?;
+    Ok(tx)
+}
+
+pub(crate) async fn maintenance_tx(
+    pool: &PgPool,
+    tenant: Uuid,
+) -> Result<Transaction<'static, Postgres>> {
     let mut tx = pool.begin().await?;
     if !maintenance::try_lock(&mut tx, maintenance::Task::ExecutionRetention).await? {
         return Err(BUSY);
@@ -172,9 +183,6 @@ pub(super) async fn cleanup_tx(
     {
         return Err(Error::Conflict("Tenant recovery is busy. Retry shortly."));
     }
-    sqlx::query("SELECT id FROM flows WHERE tenant_id=$1 AND id=$2 AND package_name IS NULL FOR UPDATE NOWAIT")
-        .bind(tenant).bind(flow).fetch_optional(&mut *tx).await.map_err(lock_error)?
-        .ok_or(Error::NotFound("flow"))?;
     Ok(tx)
 }
 
@@ -232,7 +240,7 @@ pub async fn clean_up_revisions(
     Ok(removed as u32)
 }
 
-pub(super) fn lock_error(error: sqlx::Error) -> Error {
+pub(crate) fn lock_error(error: sqlx::Error) -> Error {
     if error.as_database_error().and_then(|e| e.code()).as_deref() == Some("55P03") {
         BUSY
     } else {

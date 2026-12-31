@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- **Library:** Choose **Show dependencies** on a package version to see
+  which packages, flows, revisions and runs prevent deletion. Tenant
+  administrators can review and permanently clear completed package runs
+  in batches of up to 20. Active runs and caller history stay intact.
+  Both actions are also available through gRPC and MCP.
+
 ## [0.82.0] - 2026-12-31
 
 ### Added

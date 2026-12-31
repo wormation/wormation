@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { Archive, Download, FilePenLine, Trash2 } from '@lucide/vue'
-import { computed, nextTick, ref, useId, useTemplateRef, watch } from 'vue'
+import { Archive, Download, FilePenLine, Network, Trash2 } from '@lucide/vue'
+import { computed, nextTick, ref, shallowRef, useId, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 
 import { errorMessage, packageClient } from '@/api/client'
 import PackageReleaseContracts from '@/components/PackageReleaseContracts.vue'
 import PackageDeploymentHistory from '@/components/PackageDeploymentHistory.vue'
+import PackageDependencies from '@/components/PackageDependencies.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/composables/useConfirm'
@@ -14,7 +15,7 @@ import { useLibraryPage } from '@/composables/useLibraryPage'
 import { editDeployedVersionLabel, usePackageDraftNavigation } from '@/composables/usePackageDraftNavigation'
 import FlowRowMenu from '@/flow/FlowRowMenu.vue'
 import { warnDevelopmentLinks } from '@/lib/download'
-import type { LibraryPackageSummary, PackageReleaseKey } from '@/gen/wormation/v1/flow_package_pb'
+import type { LibraryPackageSummary, PackageReleaseKey, ReviewPackageDependenciesResponse } from '@/gen/wormation/v1/flow_package_pb'
 import { packageColor } from '@/lib/packageIdentity'
 import { formatPackageVersion, packageContentsLabel } from '@/lib/packageVersion'
 
@@ -33,6 +34,7 @@ const heading = useTemplateRef<HTMLHeadingElement>('heading')
 const id = useId()
 const openDetails = ref(new Set<string>())
 const busy = ref(false)
+const review = shallowRef<{ release: PackageReleaseKey; blocked: boolean; page?: ReviewPackageDependenciesResponse }>()
 const actionError = ref<{ digest: string; message: string }>()
 const { items, nextOffset, pending, error, load, restart } = useLibraryPage(async (offset, signal) => {
   const page = await packageClient.listPackageReleases({
@@ -97,6 +99,11 @@ function deprecate(release: PackageReleaseKey) {
 
 function deleteRelease(release: PackageReleaseKey) {
   return act(release, async () => {
+    const page = await packageClient.reviewPackageDependencies({ release })
+    if (Object.keys(page.counts).length) {
+      review.value = { release, blocked: true, page }
+      return
+    }
     const name = `${release.packageName}@${formatPackageVersion(release.version)}`
     if (!await confirm({
       title: 'Delete package release?',
@@ -104,7 +111,13 @@ function deleteRelease(release: PackageReleaseKey) {
       confirmLabel: 'Delete release',
       destructive: true,
     })) return
-    await packageClient.deletePackageRelease({ release })
+    try {
+      await packageClient.deletePackageRelease({ release })
+    } catch (failure) {
+      // Another editor or run can pin the release after preflight.
+      review.value = { release, blocked: true }
+      throw failure
+    }
     openDetails.value.delete(release.digest)
     items.value = items.value.filter((item) => item.release?.digest !== release.digest)
     if (nextOffset.value !== undefined) nextOffset.value -= 1
@@ -123,6 +136,7 @@ function actions(release: PackageReleaseKey, deprecated: boolean) {
   return [
     ...(!deprecated ? [{ label: editDeployedVersionLabel, icon: FilePenLine, run: () => open('edit'), disabled }] : []),
     { label: 'Export release', icon: Download, run: () => exportRelease(release), disabled },
+    { label: 'Show dependencies', icon: Network, run: () => { review.value = { release, blocked: false } }, disabled },
     ...(props.hasDraft === false
       ? [{ label: 'Create draft from release', icon: FilePenLine, run: () => open('create'), disabled }]
       : []),
@@ -215,6 +229,7 @@ function actions(release: PackageReleaseKey, deprecated: boolean) {
               </Button>
               <FlowRowMenu
                 v-if="canEdit"
+                toolbar
                 :label="`Actions for ${formatPackageVersion(item.release.version)}`"
                 :actions="actions(item.release, item.deprecated)"
               />
@@ -260,6 +275,14 @@ function actions(release: PackageReleaseKey, deprecated: boolean) {
         </li>
       </template>
     </ul>
+    <PackageDependencies
+      v-if="review"
+      :key="review.release.digest"
+      :release="review.release"
+      :blocked="review.blocked"
+      :initial="review.page"
+      @close="review = undefined"
+    />
     <p
       v-if="pending"
       role="status"

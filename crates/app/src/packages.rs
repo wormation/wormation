@@ -1,6 +1,10 @@
+mod dependencies;
 mod deployments;
 mod format;
 mod node_test;
+pub use dependencies::{
+    CleanUpPackageExecutions, DependencyReview, clean_up_package_executions, review_dependencies,
+};
 pub use deployments::{
     Deployment, Update, UpdateReview, history, release_page, review_update, update,
 };

@@ -206,6 +206,12 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.FlowService/ListFlowHealth" => {
             scoped(Scope::FlowsRead) && scoped(Scope::RunsRead)
         }
+        "/wormation.v1.FlowPackageService/ReviewPackageDependencies" => {
+            scoped(Scope::FlowsWrite) && scoped(Scope::RunsRead)
+        }
+        "/wormation.v1.FlowPackageService/CleanUpPackageExecutions" => {
+            scoped(Scope::FlowsWrite) && scoped(Scope::RunsRead) && scoped(Scope::Admin)
+        }
         "/wormation.v1.FlowService/CreateFlow"
         | "/wormation.v1.FlowPackageService/ListPackageDrafts"
         | "/wormation.v1.FlowPackageService/ListLibraryDrafts"
@@ -1049,6 +1055,8 @@ mod tests {
 
     #[test]
     fn execution_cleanup_requires_admin_and_run_access() {
+        let package_review = "/wormation.v1.FlowPackageService/ReviewPackageDependencies";
+        let package_cleanup = "/wormation.v1.FlowPackageService/CleanUpPackageExecutions";
         let path = "/wormation.v1.RunService/CleanUpExecutions";
         let mut caller = Principal {
             user_id: Some(Uuid::new_v4()),
@@ -1059,9 +1067,18 @@ mod tests {
             role: Role::Editor,
             super_admin: false,
         };
+        assert!(permitted(package_review, &caller));
+        assert!(!permitted(package_cleanup, &caller));
         assert!(!permitted(path, &caller));
         caller.role = Role::Admin;
+        assert!(permitted(package_cleanup, &caller));
         assert!(permitted(path, &caller));
+        caller.api_token = Some(ApiToken {
+            id: Uuid::new_v4(),
+            scopes: [Scope::Admin, Scope::RunsRead].into(),
+        });
+        assert!(!permitted(package_cleanup, &caller));
+        assert!(!permitted(package_review, &caller));
         for scope in [Scope::Admin, Scope::RunsRead] {
             caller.api_token = Some(ApiToken {
                 id: Uuid::new_v4(),

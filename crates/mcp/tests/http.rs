@@ -1612,6 +1612,30 @@ async fn scoped_mcp_roundtrip(pool: PgPool) {
             .structured_content
             .unwrap();
         assert_eq!(history["deployments"].as_array().unwrap().len(), 1);
+        let dependencies = writer_client
+            .call_tool(tool("review_package_dependencies", json!(release)))
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(dependencies["counts"], json!({}));
+        // The environment admin token lacks run read scope.
+        assert!(
+            admin_client
+                .call_tool(tool("review_package_dependencies", json!(release)))
+                .await
+                .failed()
+        );
+        let mut cleanup = json!(release);
+        cleanup["run_ids"] = json!([Uuid::new_v4()]);
+        cleanup["confirm"] = json!(true);
+        cleanup["ignore_retention"] = json!(true);
+        assert!(
+            writer_client
+                .call_tool(tool("clean_up_package_executions", cleanup))
+                .await
+                .failed()
+        );
         for filter in [json!({}), json!({"hide_unused":true})] {
             let page = admin_client
                 .call_tool(tool("list_package_releases", filter))

@@ -104,6 +104,8 @@ reviewed_tools! {
         | "test_package_member" => ("Testing", vec![FlowsWrite, RunsExecute]),
         "test_package_member_node" => ("Testing", vec![FlowsWrite, RunsExecute, CredentialsRead]),
         "list_library_packages" | "list_package_releases" | "list_package_deployments" => ("Packages", vec![FlowsRead]),
+        "review_package_dependencies" => ("Packages", vec![FlowsWrite, RunsRead]),
+        "clean_up_package_executions" => ("Packages", vec![FlowsWrite, RunsRead, Admin]),
         "list_library_drafts"
         | "manage_package_draft"
         | "discard_package_draft"

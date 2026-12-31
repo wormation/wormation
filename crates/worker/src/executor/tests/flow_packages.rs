@@ -625,6 +625,14 @@ async fn update_keeps_dispatched_helpers_and_release_pins(pool: PgPool) {
     assert_eq!(resume_nested(&pool, old).await, Outcome::Succeeded);
     let fresh = execute_parent(&pool, SOURCE, &release, json!({"orderId":2}), true).await;
     assert_eq!(finish_nested(&pool, fresh).await, Outcome::Succeeded);
+    let runs = packages::review_dependencies(&pool, SOURCE, &release, "completed", 0)
+        .await
+        .unwrap();
+    assert_eq!(runs.counts["callers"], 2);
+    assert_eq!(runs.counts["completed"], 4);
+    assert!(runs.items.iter().any(|r| r.parent_run_id == Some(fresh)
+        && r.deployment_number == Some(2)
+        && r.entry.as_deref() == Some(ENTRY)));
     // Test this node reuses the old input, but dispatches a new package call.
     let retest = runs::start(
         &pool,
@@ -920,6 +928,124 @@ async fn deployments_share_member_dedup_keys_only_within_the_same_release(pool: 
             finish(&pool, claim(&pool).await).await;
         }
     }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn review_and_clean_up_package_history(pool: PgPool) {
+    let registry = Registry::with_builtins(&BuiltinOptions::default());
+    author(&pool, &registry).await;
+    let release = publish(&pool, &registry, "").await.release;
+    let other = new_tenant(&pool).await;
+    let parent = execute_parent(&pool, SOURCE, &release, json!({"orderId":1}), true).await;
+    assert_eq!(execute(&pool, claim(&pool).await).await, Outcome::Suspended);
+    let review = |group| packages::review_dependencies(&pool, SOURCE, &release, group, 0);
+    let active = review("active").await.unwrap();
+    assert_eq!(active.counts["drafts"], 1);
+    assert_eq!(active.counts["revisions"], 1);
+    assert_eq!(active.counts["callers"], 1);
+    assert_eq!(active.counts["active"], 1);
+    let child = active.items[0].run_id.unwrap();
+    assert_eq!(active.items[0].parent_run_id, Some(parent));
+    assert!(
+        packages::review_dependencies(&pool, other, &release, "", 0)
+            .await
+            .is_err()
+    );
+    let cleanup = |tenant, run_ids, confirm| {
+        packages::clean_up_package_executions(
+            &pool,
+            tenant,
+            None,
+            packages::CleanUpPackageExecutions {
+                package: PACKAGE.into(),
+                version: release.version.clone(),
+                digest: release.digest.clone(),
+                offset: 0,
+                run_ids,
+                confirm,
+                ignore_retention: true,
+            },
+        )
+    };
+    assert!(cleanup(SOURCE, vec![child], true).await.is_err());
+    assert_eq!(resume_nested(&pool, parent).await, Outcome::Succeeded);
+    let completed = review("completed").await.unwrap();
+    let ids: Vec<_> = completed.items.iter().map(|r| r.run_id.unwrap()).collect();
+    assert_eq!(ids.len(), 2);
+    assert!(cleanup(SOURCE, ids.clone(), false).await.is_err());
+    assert!(cleanup(other, ids.clone(), true).await.is_err());
+    assert!(cleanup(SOURCE, vec![child, parent], true).await.is_err());
+    assert_eq!(cleanup(SOURCE, ids.clone(), true).await.unwrap(), 2);
+    assert!(cleanup(SOURCE, ids.clone(), true).await.is_err());
+    let callers = review("callers").await.unwrap();
+    assert_eq!(callers.items[0].run_id, Some(parent));
+    assert!(!callers.counts.contains_key("completed"));
+    let stats: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM execution_facts WHERE tenant_id=$1 AND run_id=ANY($2)",
+    )
+    .bind(SOURCE)
+    .bind(&ids)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stats, 2);
+    // Review exactly one page; an old confirmation must not advance into another batch.
+    sqlx::query(
+        "INSERT INTO runs(tenant_id,flow_id,trigger,definition,status,created_at,finished_at)
+        SELECT $1,$2,'subflow','{}','failed',now()-n*interval '1 minute',now()
+        FROM generate_series(1,21) n",
+    )
+    .bind(SOURCE)
+    .bind(active.items[0].flow_id.unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let first = review("completed").await.unwrap();
+    assert_eq!(first.next_offset, Some(20));
+    let last = packages::review_dependencies(&pool, SOURCE, &release, "completed", 20)
+        .await
+        .unwrap();
+    assert_eq!(last.items.len(), 1);
+    assert_eq!(last.next_offset, None);
+    let ids: Vec<_> = first.items.iter().map(|r| r.run_id.unwrap()).collect();
+    assert_eq!(cleanup(SOURCE, ids.clone(), true).await.unwrap(), 20);
+    assert!(cleanup(SOURCE, ids, true).await.is_err());
+    assert_eq!(
+        cleanup(SOURCE, vec![last.items[0].run_id.unwrap()], true)
+            .await
+            .unwrap(),
+        1
+    );
+    let flow = callers.items[0].flow_id.unwrap();
+    wormation_app::workflow_archive::set_archived(&pool, SOURCE, flow, None, true)
+        .await
+        .unwrap();
+    let archived = wormation_app::workflow_archive::preview(&pool, SOURCE, None, None)
+        .await
+        .unwrap();
+    wormation_app::workflow_archive::purge(
+        &pool,
+        SOURCE,
+        None,
+        vec![(flow, archived.flows[0].flow.archive_id)],
+    )
+    .await
+    .unwrap();
+    packages::deprecate(&pool, SOURCE, PACKAGE, &release.version, None)
+        .await
+        .unwrap();
+    assert!(review("").await.unwrap().counts.is_empty());
+    packages::delete_release(
+        &pool,
+        SOURCE,
+        PACKAGE,
+        &release.version,
+        &release.digest,
+        None,
+    )
+    .await
+    .unwrap();
 }
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
@@ -1949,6 +2075,11 @@ async fn declared_package_dependencies_can_be_restored_with_their_consumers(pool
     let checkout = packages::install(&pool, &registry, SOURCE, &text, bindings(), None)
         .await
         .unwrap();
+    let dependencies = packages::review_dependencies(&pool, SOURCE, &orders.release, "", 0)
+        .await
+        .unwrap();
+    assert_eq!(dependencies.group, "packages");
+    assert_eq!(dependencies.items[0].name, "acme/checkout@1.0.0");
     let request = || packages::Update {
         release: orders.release.clone(),
         restore: 0,

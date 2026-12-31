@@ -168,10 +168,30 @@ such as deduplication keys.
 
 == Delete a deprecated release
 
-In *Library*, expand the package and choose *Deprecate* from the version's actions
-menu. Then choose *Delete release* from the same menu and confirm. If a flow draft,
-saved revision, other installed release, or retained execution still uses the
-release, Library tells you what is blocking deletion.
+In *Library*, expand the package. As an editor, choose *Show dependencies* from
+the version's actions menu. The counts cover the original release and all local
+deployments. Select a group to review its records. *Delete release* opens the
+same review when a dependency blocks deletion.
+
+* *Other packages*, *Flow drafts* and *Saved revisions* identify references to
+  the exact release. Saving a new draft leaves earlier revisions intact.
+* *Caller runs* lists runs that reference this version in a saved execution
+  graph or a dispatched call. Review these in the calling workflow separately.
+* *Active runs* and *Completed runs* belong to this version's installed flows.
+  Open the run by name. Use the deployment, entry point when recorded, date,
+  status and execution ID to identify it. *Called by* opens the parent run
+  when it is available.
+
+To clear package history, a tenant administrator selects *Completed runs*,
+reviews all runs on the page and chooses *Clean up*. Check the release and
+count before choosing *Delete permanently*. This overrides retention and
+permanently removes inputs, outputs, logs and retry options for up to 20 runs,
+including recent ones. Active runs, caller runs and saved revisions remain.
+Statistics remain until the installed flows are deleted. Review each batch
+separately. If the selection changed, refresh and check the new list.
+
+Choose *Refresh* to check for remaining blockers. Close the review, choose
+*Deprecate* if needed, then choose *Delete release* and confirm.
 
 Deletion removes the release and its installed flows from this tenant. Its version
 number stays reserved. You can reinstall the same release from an exported copy.
@@ -254,6 +274,16 @@ To test a saved member directly, call `review_package_member_test` followed by
 `test_package_member` with the selected trigger, input items, and reviewed revision.
 Use `test_package_member_node` to load upstream items or test a node with a
 compatible run's retained input.
+Call `review_package_dependencies` with `package`, `version` and `digest`
+(`flows:write` and `runs:read`). Use `group` to choose `packages`, `drafts`,
+`revisions`, `callers`, `active` or `completed`. Pass `next_offset` as `offset`
+to continue in that group. Private previews contribute only a count.
+For cleanup, show the administrator the exact `completed` page and explain
+the retention override. After explicit confirmation, call
+`clean_up_package_executions` (also requires `admin`) with the same release,
+the reviewed `offset` (default `0`), the ordered `run_ids` from the page,
+`confirm: true` and `ignore_retention: true`. Review again before every batch.
+
 To remove an unused release, call `deprecate_package` followed by
 `delete_package_release` with its exact version and digest.
 

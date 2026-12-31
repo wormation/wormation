@@ -25,6 +25,17 @@ export default {
       }],
     },
     {
+      title: 'Find out what prevents release deletion',
+      steps: [
+        'In Packages, expand the package. As an editor, open the version’s actions menu and choose Show dependencies. Delete release opens the same review if anything still uses the version.',
+        'Select a group to see the affected packages, drafts, saved revisions or runs. Open a flow or execution by name. For package runs, check the deployment, date, status and run ID. Called by opens the parent execution when it is still available.',
+        'Caller runs belong to other workflows. Review their history separately. Changing a draft does not remove its saved revisions or old executions.',
+        'To remove package history as a tenant administrator, choose Completed runs. Review every run on the page, including recent ones. Choose Clean up, check the version and count, then choose Delete permanently or Cancel. Repeat for each page of up to 20 runs.',
+        'Choose Refresh to check for remaining references. Once they are gone, close the review, deprecate the release if needed and choose Delete release. Confirm separately.',
+      ],
+      paragraphs: ['Cleanup overrides retention for the listed runs. It permanently removes their inputs, outputs, logs and retry options. Active runs and caller runs remain. Statistics stay available until the release and its installed flows are deleted.'],
+    },
+    {
       title: 'Work with Drafts',
       id: 'drafts',
       steps: [
