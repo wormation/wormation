@@ -1,0 +1,143 @@
+= Observability
+
+Use OpenTelemetry to follow a request from the API through the queue to each
+node in a flow. Trace export is off by default. You can also
+<<metrics,scrape Prometheus metrics>> or inspect
+xref:development:editor-tools.adoc#_find_slow_parts_of_an_execution[execution timing in the editor]
+without a trace collector.
+
+== Try tracing with Jaeger
+
+Choose the instructions for how you run Wormation from a source checkout.
+For a release installed with Docker, see <<production>>.
+
+=== Local server and worker (`just dev`)
+
+For a single session, run this from the repository root:
+
+[source,shell]
+----
+COMPOSE_PROFILES=observability OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317 just dev
+----
+
+To keep tracing enabled, add these settings to the repository's `.env` and
+run `just dev`. If you already use other Compose profiles, append
+`observability` to the comma-separated list. The last two settings are optional.
+
+[source,dotenv]
+----
+COMPOSE_PROFILES=observability
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
+
+# Expose worker metrics to a scraper on this host.
+WORMATION_WORKER_METRICS_LISTEN=127.0.0.1:9091
+# Record detailed phases in Debug → Trace for editor runs and webhook tests.
+WORMATION_EDITOR_TRACE_DETAIL=true
+----
+
+=== Server and workers in Docker (`just stack`)
+
+Start Jaeger explicitly because `just stack` selects the `stack` profile.
+The containers reach Jaeger by its Compose service name:
+
+[source,shell]
+----
+just dev-deps --profile observability
+OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4317 just stack
+----
+
+To keep the endpoint for subsequent `just stack` runs, set
+`OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4317` in `.env`.
+Use `localhost` again if you switch back to `just dev`.
+
+=== Find a trace
+
+. Run a flow from the editor and wait a few seconds for the batch to export.
+. Open http://localhost:16686[Jaeger], select `wormation-worker` under
+  *Service* and click *Find Traces*.
+. Open the trace and expand a node to compare input loading, execution and
+  output storage. Select `wormation-server` to search by API request.
+
+The bundled Jaeger stores traces in memory. Restarting it clears the traces.
+
+[#production]
+== Export to a production collector
+
+. Configure your OpenTelemetry Collector with an OTLP/gRPC receiver reachable
+  from every server and worker. Enable TLS and route the `traces` pipeline to
+  your tracing backend. The repository's `examples/observability/collector.yaml`
+  is for local testing: it listens on loopback and prints spans to the log.
+. Set `OTEL_EXPORTER_OTLP_ENDPOINT` on every server and worker. For the
+  xref:install-docker.adoc[Docker release installation], add the following
+  to `compose.override.yaml` beside `compose.yaml`. Replace the example
+  address with your collector's gRPC endpoint.
++
+[source]
+----
+services:
+  server:
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: https://otel.example.com:4317
+  worker:
+    environment:
+      OTEL_EXPORTER_OTLP_ENDPOINT: https://otel.example.com:4317
+----
++
+If the receiver requires authentication, supply `OTEL_EXPORTER_OTLP_HEADERS`
+through your deployment's secret management on both services.
+. Restart the processes. With the Docker release installation, run
+  `docker compose up -d --wait` in the installation directory to apply the override.
+. Run a flow from the editor. In your backend, check that the API request and
+  worker spans share a trace ID.
+. To reduce volume after verification, set `OTEL_TRACES_SAMPLER=parentbased_traceidratio`
+  and `OTEL_TRACES_SAMPLER_ARG=0.1` on both services and restart them. This
+  samples about 10% of new traces and respects upstream sampling decisions.
+
+To stop exporting traces, remove `OTEL_EXPORTER_OTLP_ENDPOINT` or set
+`OTEL_SDK_DISABLED=true` and restart the services. See
+xref:environment-variables.adoc#tracing[Tracing settings] for timeouts,
+batching and outbound trace propagation.
+
+[#metrics]
+== Scrape Prometheus metrics
+
+Configure Prometheus to scrape `/metrics` on the API and each worker replica.
+Keep these endpoints accessible only to trusted monitoring clients.
+With the `just dev` settings above, verify both listeners from the host:
+
+[source,shell]
+----
+curl -fsS http://127.0.0.1:8080/metrics
+curl -fsS http://127.0.0.1:9091/metrics
+----
+
+With `just stack`, the worker port is internal. From the Compose network,
+use `http://server:8080/metrics` and `http://worker:9091/metrics`.
+Use service discovery to scrape each replica individually. For the Docker
+release installation, enable the worker listener as described in
+xref:health-checks.adoc#_check_the_addresses[Health checks and monitoring].
+
+See xref:architecture:system/performance.adoc#_observability[Trace spans, metric names and Grafana dashboards]
+for help interpreting the results.
+
+== Troubleshooting
+
+Jaeger opens but shows no services::
+  Run a new flow and refresh Jaeger after the default five-second export
+  interval. Check that `OTEL_SDK_DISABLED` is unset or `false`. Setting only
+  `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` does not enable export.
+
+The exporter cannot connect::
+  Check the address from the affected server or worker. Inside a container,
+  `localhost` refers to that container. Wormation uses OTLP/gRPC (usually
+  port `4317`); an OTLP/HTTP URL ending in `/v1/traces` will not work.
+
+Only API spans appear::
+  Check that a worker completed the run and that every worker received the
+  same collector endpoint as the server. With the release Compose file,
+  putting a variable in `.env` alone does not pass it into the containers.
+
+Worker metrics are unreachable::
+  Check `WORMATION_WORKER_METRICS_LISTEN` and test from the scraper's network.
+  A listener bound to `127.0.0.1` accepts requests only from the same host
+  or container.

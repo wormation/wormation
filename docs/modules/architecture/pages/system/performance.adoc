@@ -63,6 +63,9 @@ mode, while `successor_started_during_sibling` measures actual overlap.
 
 == Observability
 
+See xref:setup:observability.adoc[Observability] to start Jaeger, connect a
+production collector or configure Prometheus scraping.
+
 Installation administrators can open *Admin settings* → *System overview* from the
 Admin UI account menu. The page refreshes
 every 15 seconds while visible and can also be refreshed manually. CPU usage
@@ -73,14 +76,6 @@ shared database and include its size, open connections, transaction totals, and
 shared buffer hit rate. Transaction totals and buffer counters are cumulative
 since PostgreSQL last reset the database statistics.
 
-[source,shell]
-----
-COMPOSE_PROFILES=observability OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317 just dev
-# Set WORMATION_WORKER_METRICS_LISTEN=127.0.0.1:9091 for the worker metrics listener
-----
-
-For subsequent `just dev` starts, put the two assignments above on separate lines in `.env`. If you already use other Compose profiles, append `observability` to the comma-separated list.
-Execute a workflow, open Jaeger at `http://localhost:16686`, select `wormation-worker` and click *Find Traces*. Select `wormation-server` for API requests. The local Jaeger container stores traces in memory.
 Traces export via OTLP/gRPC when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
 Webhook and gRPC requests propagate W3C trace context through the queued run. A worker claim continues the trace, with one span for each executing node and child spans for loading, executing, and storing data.
 
@@ -94,7 +89,6 @@ The receiving service must extract W3C context and export to the same trace back
 Set `OTEL_SDK_DISABLED=true` or remove the OTLP endpoint to stop trace export. Prometheus scraping is independent.
 For head sampling, set `OTEL_TRACES_SAMPLER=parentbased_traceidratio` and `OTEL_TRACES_SAMPLER_ARG=0.1` on both services to sample approximately 10% of new traces and honor upstream sampling decisions. Leave per-item spans off for routine monitoring.
 
-For local collector testing use `examples/observability/collector.yaml` with the OpenTelemetry Collector and point the server and worker at `http://localhost:4317`. The debug exporter prints spans; replace it with a backend exporter for production.
 Import `examples/observability/nodes.json` into Grafana and select a Prometheus source scraping all workers.
 
 Scrape the API's `/metrics` and the optional worker listeners' `/metrics`. Keep those listeners on networks reachable by your scraper:

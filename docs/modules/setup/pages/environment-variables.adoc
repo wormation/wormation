@@ -586,7 +586,9 @@ These variables apply to the server. See xref:setup:deployment.adoc#_automatic_u
 [#tracing]
 == Tracing
 
-Server and workers read these variables. See xref:architecture:system/performance.adoc#_observability[Observability].
+Server and workers read these variables. See xref:observability.adoc[Observability]
+for setup and verification, and xref:architecture:system/performance.adoc#_observability[Performance]
+for the spans and metrics Wormation records.
 
 [cols="3,2,4",options="header"]
 |===

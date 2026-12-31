@@ -8,6 +8,7 @@
 ** xref:deployment.adoc[]
 ** xref:environment-variables.adoc[]
 ** xref:health-checks.adoc[]
+** xref:observability.adoc[]
 ** xref:queue-backends.adoc[]
 ** xref:backup-restore.adoc[]
 ** xref:licenses.adoc[]

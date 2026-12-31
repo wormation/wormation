@@ -3,6 +3,7 @@
 Use `GET /readyz` to alert when Wormation cannot reach a required dependency.
 Monitor the API and workers separately: the API can return `200` even when
 no worker is running. Neither probe executes a flow.
+See xref:observability.adoc[Observability] to trace a flow or scrape Prometheus metrics.
 
 == Choose a probe
 
