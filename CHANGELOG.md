@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.82.0] - 2026-12-31
+
 ### Added
 
 - **Data Flow Map:** The new **Shared systems** view opens first and shows
@@ -1901,7 +1903,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.81.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.82.0...main
+[0.82.0]: https://github.com/wormation/wormation/compare/v0.81.0...v0.82.0
 [0.81.0]: https://github.com/wormation/wormation/compare/v0.80.0...v0.81.0
 [0.80.0]: https://github.com/wormation/wormation/compare/v0.79.0...v0.80.0
 [0.79.0]: https://github.com/wormation/wormation/compare/v0.78.0...v0.79.0
