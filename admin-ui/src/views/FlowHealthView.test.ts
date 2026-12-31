@@ -53,6 +53,7 @@ async function show(path = '/flows/health') {
       { path: '/flows/updates', name: 'flow-updates', component: empty },
       { path: '/flows/schedules', name: 'flow-schedules', component: empty },
       { path: '/flows/data-flow-map', name: 'data-flow-map', component: empty },
+      { path: '/executions', name: 'executions', component: empty },
       { path: '/flows/:id', name: 'flow', component: empty },
     ],
   })
@@ -67,6 +68,9 @@ it('shows the cause and the way to it without expanding a flow', async () => {
   expect(view.findAll('h2').map(heading => heading.text())).toEqual(['Needs attention', 'Healthy'])
   expect(view.text()).toContain('The last 2 executions failed, most recently at “Load orders”.')
   expect(view.text()).toContain('error 401')
+  expect(view.get('[role="status"]').text()).toBe('1 of 2 published flows needs attention')
+  expect(view.text()).toContain('92.3% of executions succeeded in the last 24 hours')
+  expect(view.find('a[href="/executions?flow=orders"]').text()).toBe('Show executions')
   expect(view.text()).toContain('2 of 26 failed in 24 h')
   expect(view.find('a[href="/flows/orders?run=run"]').text()).toBe('Open execution')
   expect(view.get('nav[aria-label="Flow overview"]').text()).toContain('Health (1)')

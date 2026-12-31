@@ -24,6 +24,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - **Webhooks:** Webhooks are grouped by protection, paths are easier to scan,
   and each problem comes with a way to fix it.
+- **Flow health:** A summary states how many published flows need attention,
+  with the share of each state and the success rate of the last 24 hours.
 
 ## [0.82.0] - 2026-12-31
 

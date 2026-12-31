@@ -7,6 +7,7 @@ export default {
       id: 'inspect',
       title: 'Find and fix a problem',
       steps: [
+        'Read the summary at the top. It shows how many published flows need attention.',
         'Look under Needs attention. Failing flows come first, then warnings.',
         'Read the problem below the flow name. It names the cause, the node and the time.',
         'Select the button next to the problem to open the failed execution, the trigger, the node or the target flow.',
@@ -32,8 +33,8 @@ export default {
       id: 'details',
       title: 'Filter the list and see details',
       paragraphs: [
-        'Select a total to show only that group, or search by flow name.',
-        'Open Details to see all triggers, dependencies, AI models and node types of the published version.',
+        'The colored bar shows the share of failing, warning, healthy and inactive flows. Select a total below it to show only that group, or search by flow name.',
+        'Open Details to see all triggers, dependencies, AI models and node types of the published version. Show executions lists the executions of the flow.',
       ],
     },
     {

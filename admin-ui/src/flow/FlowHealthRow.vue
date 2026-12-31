@@ -8,9 +8,11 @@ import FlowHealthDetails from '@/flow/FlowHealthDetails.vue'
 import { activityText, problemAction, problemText, relativeTime, triggerName } from '@/flow/health'
 import { formatTime } from '@/flow/runview'
 import { FlowHealthState, PublishedTriggerStatus, type FlowHealth, type FlowProblem } from '@/gen/wormation/v1/flow_pb'
+import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ flow: FlowHealth }>()
 const details = ref(false)
+const auth = useAuthStore()
 const state = computed(() => {
   switch (props.flow.state) {
     case FlowHealthState.FAILING: return { label: 'Failing', icon: CircleX, color: 'text-destructive' }
@@ -32,12 +34,12 @@ function since(problem: FlowProblem) {
 </script>
 
 <template>
-  <li class="py-3 text-sm">
-    <div class="grid gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_12rem] sm:items-center">
-      <div class="flex min-w-0 items-start gap-2">
+  <li class="py-4 text-sm">
+    <div class="grid gap-x-6 gap-y-2 sm:grid-cols-[minmax(0,1fr)_14rem] lg:grid-cols-[minmax(0,1fr)_9rem_18rem]">
+      <div class="flex min-w-0 items-start gap-3">
         <component
           :is="state.icon"
-          class="mt-0.5 size-4 shrink-0"
+          class="mt-1 size-4 shrink-0"
           :class="state.color"
           :aria-label="state.label"
           role="img"
@@ -45,7 +47,7 @@ function since(problem: FlowProblem) {
         <div class="min-w-0">
           <RouterLink
             :to="{ name: 'flow', params: { id: flow.id } }"
-            class="font-medium break-words hover:underline"
+            class="text-[0.9375rem] leading-6 font-semibold break-words hover:underline"
           >
             {{ flow.name }}
           </RouterLink>
@@ -54,14 +56,16 @@ function since(problem: FlowProblem) {
               Inactive, called by other flows ·
             </template>
             {{ triggers || 'No trigger' }}
-            <span
-              v-if="flow.lastStartAt"
-              :title="formatTime(flow.lastStartAt)"
-            > · last run {{ relativeTime(flow.lastStartAt) }}</span>
           </p>
         </div>
       </div>
-      <div class="ps-6 sm:ps-0">
+      <p class="ps-7 leading-6 text-muted-foreground sm:col-start-1 sm:row-start-2 lg:col-start-2 lg:row-start-1 lg:ps-0">
+        <span
+          v-if="flow.lastStartAt"
+          :title="formatTime(flow.lastStartAt)"
+        >Ran {{ relativeTime(flow.lastStartAt) }}</span>
+      </p>
+      <div class="ps-7 sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:ps-0 lg:col-start-3 lg:row-span-1">
         <FlowActivityBars
           v-if="flow.state !== FlowHealthState.INACTIVE"
           :activity="flow.activity"
@@ -75,17 +79,22 @@ function since(problem: FlowProblem) {
     <ul
       v-if="flow.problems.length"
       :aria-label="`Problems in ${flow.name}`"
-      class="mt-2 space-y-2 ps-6"
+      class="mt-3 space-y-2 sm:ps-7"
     >
       <li
         v-for="(problem, index) in flow.problems"
         :key="index"
-        class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 rounded-md border-s-2 bg-muted/40 px-3 py-2"
-        :class="problem.warning ? 'border-s-warning' : 'border-s-destructive'"
+        class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 rounded-md bg-muted/50 px-3 py-2.5"
       >
-        <div class="min-w-0 flex-1 basis-64">
-          <p>
-            {{ problemText(flow, problem) }}
+        <TriangleAlert
+          class="mt-0.5 size-4 shrink-0"
+          :class="problem.warning ? 'text-warning' : 'text-destructive'"
+          aria-hidden="true"
+        />
+        <div class="min-w-0 flex-1 basis-56">
+          <p class="max-w-prose">
+            <span class="font-medium">{{ problemText(flow, problem) }}</span>
+            {{ ' ' }}
             <span
               v-if="problem.at"
               class="whitespace-nowrap text-muted-foreground"
@@ -115,7 +124,7 @@ function since(problem: FlowProblem) {
       </li>
     </ul>
     <details
-      class="mt-1 ps-6"
+      class="mt-2 ps-7"
       @toggle="details = ($event.target as HTMLDetailsElement).open"
     >
       <summary
@@ -125,8 +134,15 @@ function since(problem: FlowProblem) {
         Details
       </summary>
       <div class="mt-2 space-y-2">
-        <p class="text-muted-foreground">
+        <p class="flex flex-wrap gap-x-4 text-muted-foreground">
           Published version {{ flow.version }}
+          <RouterLink
+            v-if="auth.operator"
+            :to="{ name: 'executions', query: { flow: flow.id } }"
+            class="text-primary-text hover:underline"
+          >
+            Show executions
+          </RouterLink>
         </p>
         <FlowHealthDetails
           v-if="details"
