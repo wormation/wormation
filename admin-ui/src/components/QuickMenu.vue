@@ -77,7 +77,9 @@ const matches = (label: string) => label.toLocaleLowerCase().includes(normalized
 function destination(kind: SearchKind, result: SearchResult): RouteLocationRaw | undefined {
   switch (kind) {
     case SearchKind.FLOW: return { name: 'flow', params: { id: result.id } }
-    case SearchKind.FOLDER: return { name: 'flows', query: { folder: result.id } }
+    case SearchKind.FOLDER: return {
+      name: 'flows', query: { folder: result.id, subfolders: route.name === 'flows' ? route.query.subfolders : undefined },
+    }
     case SearchKind.PACKAGE: return { name: 'library', query: { package: result.id } }
     case SearchKind.PACKAGE_DRAFT: return { name: 'package-draft', params: { name: result.id } }
     case SearchKind.TABLE: return { name: 'internal-table', params: { id: result.id } }

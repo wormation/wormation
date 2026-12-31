@@ -12,6 +12,10 @@ and select the folder.
 In *Folders*, select a folder name to see its immediate subfolders and flows.
 Choose a parent in the path above the table, or use browser Back and Forward.
 At the top level, *Flows* shows unfiled flows below the top-level folders.
+Select *Include subfolders* to also see flows from nested folders with their paths.
+At the top level this includes flows from every folder. Wormation remembers your
+choice for this tenant across *Folders* and *Flat list*, even after you clear
+filters. A link with an explicit subfolder setting takes precedence.
 *New folder* and *New flow* create items in the current folder. Use the *…*
 menu beside its name to edit the folder or delete it when empty.
 If a bookmarked folder is unavailable, choose *Go to Flows* to return to the root.
@@ -28,9 +32,9 @@ It skips folder rows and links under expanded sub-flow calls.
 Choose a destination or *Unfiled*, then confirm the move. If any selected flow or the
 destination is unavailable, the entire move fails.
 
-Search by name, folder path, or tag. Searching or filtering from the root includes
-all folders. Inside a folder, clear *Include subfolders* to limit results to
-direct matches. *Clear filters* returns to the current level. Switch to *Flat list*
+Search by name, folder path, or tag. Searches and filters include subfolders by
+default. Clear *Include subfolders* to limit results to the current level.
+*Clear filters* keeps the current folder open. Switch to *Flat list*
 to see flows with paths and use *Filter by folder* to select a branch or *Unfiled*.
 Combine filters for active status, tags,
 sub-flow role, and execution activity. *Edit tags* updates the saved draft; the list

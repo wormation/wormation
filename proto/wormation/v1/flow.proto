@@ -1088,6 +1088,9 @@ message ListFlowsResponse {
 message FlowListState {
   bool flat = 1;
   FlowDirectoryFilters filters = 2;
+  // Also include nested flows when browsing without search or filters.
+  // Older views stored only the search preference in filters.include_subfolders.
+  bool browse_subfolders = 3;
 }
 
 message SavedFlowListView {

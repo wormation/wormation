@@ -27,6 +27,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- **Flows:** Select **Include subfolders** in the **Folders** view to see nested
+  flows and their folder paths without starting a search. Wormation remembers
+  your choice across **Folders** and **Flat list**.
 - **Approvals** is easier to read. The list groups requests by day and shows
   the first review detail and the result, so requests with the same prompt
   can be told apart. The review leads with the status, details and decision,

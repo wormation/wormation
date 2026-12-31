@@ -136,7 +136,6 @@ watch(searchInput, (value, _, onCleanup) => {
 const selection = computed(() => folderSelection(route.query.folder))
 const folderId = computed(() => selection.value.id)
 const folderValue = computed(() => folderId.value || (selection.value.kind === 'unfiled' ? 'unfiled' : 'all'))
-const includeSubfolders = computed(() => queryText('subfolders') !== 'no')
 const status = computed(() => queryText('status') || 'all')
 const role = computed(() => queryText('role') || 'all')
 const activity = computed(() => auth.operator ? queryText('activity') || 'off' : 'off')
@@ -151,7 +150,7 @@ const untagged = computed(() => queryText('untagged') === 'yes' && !tags.value.l
 const filters = computed(() => create(FlowDirectoryFiltersSchema, {
   search: queryText('q'),
   folderId: folderId.value,
-  includeSubfolders: includeSubfolders.value,
+  includeSubfolders: queryText('subfolders') !== 'no',
   unfiled: folderValue.value === 'unfiled',
   active: status.value === 'active' ? true : status.value === 'inactive' ? false : undefined,
   tags: tags.value,
@@ -164,8 +163,10 @@ const filters = computed(() => create(FlowDirectoryFiltersSchema, {
   includeActivity: activity.value !== 'off',
 }))
 const filtering = computed(() => hasFlowCriteria(filters.value))
-const requestFilters = computed(() => directoryRequest(filters.value, view.value === 'flat'))
-const listState = computed(() => create(FlowListStateSchema, { flat: view.value === 'flat', filters: filters.value }))
+const listState = computed(() => create(FlowListStateSchema, {
+  flat: view.value === 'flat', filters: filters.value, browseSubfolders: queryText('subfolders') === 'yes',
+}))
+const requestFilters = computed(() => directoryRequest(filters.value, listState.value))
 const viewSignature = computed(() => JSON.stringify(flowListQuery(listState.value, auth.operator)))
 const activeSavedView = computed(() => {
   const matches = savedViews.value.filter((saved) =>
@@ -200,8 +201,11 @@ onMounted(async () => {
     const { views, last } = await flowClient.getFlowListViews({}, { timeoutMs: 3000, signal: prefsRequest.signal })
     if (prefsRequest.signal.aborted || route.name !== 'flows') return
     savedViews.value = views
-    if (last && !initialQuery && !changedOnMount && !hasFlowListQuery(route.query)) {
-      const query = flowListQuery(last, auth.operator)
+    if (last && route.query.subfolders === undefined) {
+      const remembered = flowListQuery(last, auth.operator)
+      const restoreAll = !initialQuery && !changedOnMount && !hasFlowListQuery(route.query)
+      // Direct links choose their own folder and filters, but can inherit the checkbox.
+      const query = restoreAll ? remembered : { subfolders: remembered.subfolders }
       if (Object.values(query).some((value) => value !== undefined)) await router.replace({ query: { ...route.query, ...query } })
     }
   } catch (error) {
@@ -236,7 +240,7 @@ const chips = computed<{ label: string; clear: LocationQueryRaw }[]>(() => {
   const result = tags.value.map((tag) => ({ label: tag, clear: { tag: tags.value.filter((item) => item !== tag) } }))
   const choices: { label?: string; clear: LocationQueryRaw }[] = [
     { label: filters.value.search.trim() ? `Search: ${filters.value.search.trim()}` : undefined, clear: { q: undefined } },
-    { label: view.value === 'flat' && folderValue.value !== 'all' ? folderFilters.value.find(({ value }) => value === folderValue.value)?.label ?? 'Selected folder' : undefined, clear: { folder: undefined, subfolders: undefined } },
+    { label: view.value === 'flat' && folderValue.value !== 'all' ? folderFilters.value.find(({ value }) => value === folderValue.value)?.label ?? 'Selected folder' : undefined, clear: { folder: undefined } },
     { label: status.value !== 'all' ? statusOptions.find(({ value }) => value === status.value)?.label : undefined, clear: { status: undefined } },
     { label: role.value !== 'all' ? roleOptions.find(({ value }) => value === role.value)?.label : undefined, clear: { role: undefined } },
     { label: untagged.value ? 'Untagged' : undefined, clear: { untagged: undefined } },
@@ -257,7 +261,7 @@ const ancestors = computed(() => {
 })
 
 function folderQuery(id: string) {
-  return { view: 'folders', folder: id || undefined, subfolders: id ? route.query.subfolders : undefined }
+  return { view: 'folders', folder: id || undefined }
 }
 
 function folderHref(id: string) {
@@ -334,7 +338,7 @@ function invalidateBranches() {
   pages.value = new Map()
 }
 
-const filterKey = computed(() => JSON.stringify([view.value, route.query.folder, filters.value]))
+const filterKey = computed(() => JSON.stringify([view.value, route.query.folder, requestFilters.value]))
 watch(filterKey, () => {
   selectedIds.clear()
   expandedFlows.clear()
@@ -419,7 +423,7 @@ function moved(name: string, destination: string, kind: DirectoryItem['kind'] = 
     action: {
       label: 'Open destination',
       onClick: () => {
-        if (sameTenant.value) void router.push({ name: 'flows', query: { view: 'folders', folder: destination || undefined } })
+        if (sameTenant.value) void router.push({ name: 'flows', query: { ...folderQuery(destination), subfolders: route.query.subfolders } })
       },
     },
   })
@@ -448,7 +452,7 @@ async function moveDroppedItem(item: DirectoryItem, folderId: string) {
 
 function clearFilters() {
   searchInput.value = ''
-  return setQuery({ q: undefined, ...(view.value === 'flat' ? { folder: undefined, subfolders: undefined } : {}), status: undefined, role: undefined,
+  return setQuery({ q: undefined, ...(view.value === 'flat' ? { folder: undefined } : {}), status: undefined, role: undefined,
     tag: undefined, untagged: undefined, activity: undefined, days: undefined, mode: undefined })
 }
 
@@ -834,13 +838,13 @@ registerQuickActions('Flow list actions', [
           />
         </div>
         <label
-          v-if="folderId && (view === 'flat' || filtering)"
+          v-if="locationReady && (folderId || (view === 'folders' && !filters.unfiled))"
           class="inline-flex items-center gap-1.5 px-1 text-xs"
         >
           <input
             type="checkbox"
-            :checked="includeSubfolders"
-            @change="setFilter('subfolders', includeSubfolders ? 'no' : 'all')"
+            :checked="requestFilters.includeSubfolders"
+            @change="setQuery({ subfolders: requestFilters.includeSubfolders ? 'no' : 'yes' })"
           >
           Include subfolders
         </label>
@@ -1145,7 +1149,7 @@ registerQuickActions('Flow list actions', [
                   class="text-xs text-muted-foreground"
                 >Not published</span>
                 <span
-                  v-if="view === 'flat' || (filtering && !filters.unfiled && (!folderId || includeSubfolders))"
+                  v-if="view === 'flat' || (!filters.unfiled && requestFilters.includeSubfolders)"
                   :title="folderPath(flow.folderPath)"
                   class="max-w-40 truncate text-xs text-muted-foreground"
                 >{{ folderPath(flow.folderPath) || 'Unfiled' }}</span>

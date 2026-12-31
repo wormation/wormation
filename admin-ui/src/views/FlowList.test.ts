@@ -25,8 +25,8 @@ beforeEach(() => {
   vi.mocked(flowClient.getFlowListViews).mockResolvedValue(create(GetFlowListViewsResponseSchema))
   vi.mocked(flowClient.listFlowFolders).mockResolvedValue(create(ListFlowFoldersResponseSchema, {
     folders: [
-      { id: sales, name: 'Sales', hasContents: true },
-      { id: orders, parentId: sales, name: 'Orders', hasContents: true },
+      { id: sales, name: 'Sales', path: ['Sales'], hasContents: true },
+      { id: orders, parentId: sales, name: 'Orders', path: ['Sales', 'Orders'], hasContents: true },
     ],
   }))
   vi.mocked(flowClient.listFlows).mockImplementation(async ({ filters }) => {
@@ -79,6 +79,80 @@ it('opens one level at a time and remembers the location independently of reques
   expect(router.currentRoute.value.query).toEqual({ view: 'folders' })
   expect(vi.mocked(flowClient.rememberFlowListView).mock.lastCall?.[0].state?.filters?.unfiled).toBe(false)
   expect(flowClient.listFlowFolders).toHaveBeenCalledTimes(1)
+})
+
+it('toggles nested flows while browsing and keeps the folder rows and saved scope', async () => {
+  const { view, router } = await openFlows(`/flows?folder=${sales}`)
+  const checkbox = view.get<HTMLInputElement>('label input[type="checkbox"]')
+  expect(checkbox.element.closest('label')?.textContent).toContain('Include subfolders')
+  expect(checkbox.element.checked).toBe(false)
+  expect(view.get('tbody').text()).toBe('Orders')
+
+  await checkbox.setValue(true)
+  await flushPromises()
+  expect(router.currentRoute.value.query.subfolders).toBe('yes')
+  expect(view.get(`[data-folder-id="${orders}"]`).text()).toBe('Orders')
+  expect(view.get('tbody').text()).toContain('Process order')
+  expect(view.get('tbody').text()).toContain('Sales › Orders')
+  expect(view.get('tbody').text()).not.toContain('Send email')
+  const state = vi.mocked(flowClient.rememberFlowListView).mock.lastCall?.[0].state
+  expect(state?.browseSubfolders).toBe(true)
+  vi.mocked(flowClient.getFlowListViews).mockResolvedValueOnce(create(GetFlowListViewsResponseSchema, { last: state }))
+  const restored = await openFlows()
+  expect(restored.view.get('tbody').text()).toContain('Sales › Orders')
+
+  await checkbox.setValue(false)
+  await flushPromises()
+  expect(view.get('tbody').text()).toBe('Orders')
+  expect(router.currentRoute.value.query.subfolders).toBe('no')
+})
+
+it('includes all folders from the root and hides the option for Unfiled and the full flat list', async () => {
+  const { view, router } = await openFlows('/flows?view=folders')
+  const checkbox = view.get<HTMLInputElement>('label input[type="checkbox"]')
+  expect(checkbox.element.checked).toBe(false)
+  await checkbox.setValue(true)
+  await flushPromises()
+  expect(view.get('tbody').text()).toContain('Sales › Orders')
+  expect(view.get('tbody').text()).toContain('Send email')
+  await checkbox.setValue(false)
+  await flushPromises()
+  expect(view.get('tbody').text()).not.toContain('Process order')
+  expect(view.get('tbody').text()).toContain('Send email')
+  for (const path of ['/flows?folder=unfiled', '/flows?view=flat']) {
+    await router.push(path)
+    await flushPromises()
+    expect(view.text()).not.toContain('Include subfolders')
+  }
+})
+
+it('inherits only the remembered checkbox on direct links and respects an explicit override', async () => {
+  vi.mocked(flowClient.getFlowListViews).mockResolvedValue(create(GetFlowListViewsResponseSchema, {
+    last: { flat: true, browseSubfolders: true, filters: { folderId: orders, includeSubfolders: true, search: 'unrelated' } },
+  }))
+  const { router, view } = await openFlows(`/flows?folder=${sales}`)
+  expect(router.currentRoute.value.query).toEqual({ folder: sales, subfolders: 'yes' })
+  expect(view.get<HTMLInputElement>('label input[type="checkbox"]').element.checked).toBe(true)
+  expect(view.get('tbody').text()).toContain('Process order')
+  const override = await openFlows(`/flows?folder=${sales}&subfolders=no`)
+  expect(override.view.get('tbody').text()).toBe('Orders')
+  expect(flowClient.rememberFlowListView).not.toHaveBeenCalled()
+})
+
+it('remembers the flat list choice after clearing the folder and opening a different view', async () => {
+  const { view, router } = await openFlows(`/flows?view=flat&folder=${sales}`)
+  await view.get<HTMLInputElement>('label input[type="checkbox"]').setValue(false)
+  await flushPromises()
+  await view.get('[aria-label="Remove filter: Sales"]').trigger('click')
+  await flushPromises()
+  expect(router.currentRoute.value.query).toEqual({ view: 'flat', subfolders: 'no' })
+  expect(view.text()).not.toContain('Include subfolders')
+  const state = vi.mocked(flowClient.rememberFlowListView).mock.lastCall?.[0].state
+  expect(state?.filters).toMatchObject({ folderId: '', includeSubfolders: false })
+  vi.mocked(flowClient.getFlowListViews).mockResolvedValueOnce(create(GetFlowListViewsResponseSchema, { last: state }))
+  const restored = await openFlows(`/flows?folder=${sales}&q=order`)
+  expect(restored.view.get<HTMLInputElement>('label input[type="checkbox"]').element.checked).toBe(false)
+  expect(restored.view.get('tbody').text()).toContain('No matching flows.')
 })
 
 it.each([true, false])('shows Delete folder in the row menu when hasContents is %s', async (hasContents) => {

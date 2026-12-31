@@ -37,14 +37,17 @@ export function hasFlowCriteria(filters: FlowDirectoryFilters) {
     || filters.subflowRole !== SubflowRole.UNSPECIFIED || filters.activity !== FlowActivityFilter.UNSPECIFIED
 }
 
-// Keep the user's recursive search preference separate from the direct listing.
-export function directoryRequest(filters: FlowDirectoryFilters, flat: boolean) {
-  if (flat || hasFlowCriteria(filters)) return filters
-  return { ...filters, includeSubfolders: false, unfiled: !filters.folderId }
+export function directoryRequest(filters: FlowDirectoryFilters, { flat, browseSubfolders }: Pick<FlowListState, 'flat' | 'browseSubfolders'>) {
+  if (flat || filters.unfiled) return filters
+  const includeSubfolders = hasFlowCriteria(filters) ? filters.includeSubfolders : browseSubfolders
+  // The API treats an omitted folder ID as all folders unless unfiled is set.
+  return { ...filters, includeSubfolders, unfiled: !filters.folderId && !includeSubfolders }
 }
 
 export function flowListQuery(state: FlowListState, mayReadExecutions: boolean): LocationQueryRaw {
   const filters = state.filters
+  // Keep the choice even while All folders or Unfiled hides the checkbox.
+  const subfolders = state.browseSubfolders ? 'yes' : filters?.includeSubfolders === false ? 'no' : undefined
   let activity: string | undefined
   if (mayReadExecutions && filters) {
     if (filters.activity === FlowActivityFilter.NEVER) activity = 'never'
@@ -56,7 +59,7 @@ export function flowListQuery(state: FlowListState, mayReadExecutions: boolean):
     version: filters?.version === FlowVersionView.PUBLISHED ? 'published' : undefined,
     q: filters?.search || undefined,
     folder: filters?.unfiled ? 'unfiled' : filters?.folderId || undefined,
-    subfolders: filters?.folderId && !filters.includeSubfolders ? 'no' : undefined,
+    subfolders,
     status: filters?.active === undefined ? undefined : filters.active ? 'active' : 'inactive',
     role: filters?.subflowRole === SubflowRole.CALLER ? 'caller' : filters?.subflowRole === SubflowRole.CALLABLE ? 'callable' : undefined,
     tag: filters?.tags.length ? [...filters.tags].sort() : undefined,
