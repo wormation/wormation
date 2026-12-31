@@ -29,10 +29,13 @@ export function useLibraryPage<T>(
     }
   }
 
-  function restart() {
-    items.value = []
+  /** `keep` leaves the current rows in place until the new listing arrives. */
+  async function restart(keep = false) {
+    if (!keep) items.value = []
     nextOffset.value = undefined
-    return load()
+    await load()
+    // Rows of the previous listing must not pass for results of the failed one.
+    if (error.value) items.value = []
   }
 
   onScopeDispose(() => request?.abort())

@@ -12,6 +12,8 @@ import { notifyError } from '@/lib/errorNotifications'
 import LibraryDraftActions from '@/components/LibraryDraftActions.vue'
 import LibraryReleaseHistory from '@/components/LibraryReleaseHistory.vue'
 import PackageBindingsForm from '@/components/PackageBindingsForm.vue'
+import PackageTile from '@/components/PackageTile.vue'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -48,6 +50,19 @@ const { items, nextOffset, pending, error, load, restart } = useLibraryPage<Libr
     return { items: page.packages, nextOffset: page.nextOffset }
   },
 )
+
+/** Packages arrive sorted by name, so each namespace forms one run of rows. */
+const groups = computed(() => {
+  const result: { namespace: string; items: (LibraryPackageSummary | LibraryDraftSummary)[] }[] = []
+  for (const item of items.value) {
+    const namespace = item.packageName.split('/')[0] ?? ''
+    const last = result.at(-1)
+    if (last?.namespace === namespace) last.items.push(item)
+    else result.push({ namespace, items: [item] })
+  }
+  return result
+})
+const replacing = computed(() => pending.value && nextOffset.value === undefined && items.value.length > 0)
 
 const busy = ref(false)
 const createOpen = ref(false)
@@ -87,12 +102,12 @@ function abortSummaryRequests() {
   summaryRequests.clear()
 }
 
-watch([view, query, exactPackage, () => auth.editor], () => {
+watch([view, query, exactPackage, () => auth.editor], ([nextView], [previousView]) => {
   clearTimeout(searchTimer)
   abortSummaryRequests()
   search.value = query.value
   expanded.value = new Set(exactPackage.value ? [exactPackage.value] : [])
-  void restart()
+  void restart(nextView === previousView)
 }, { immediate: true })
 
 onScopeDispose(() => {
@@ -534,133 +549,169 @@ async function createDraft() {
             Show all packages
           </Button>
         </div>
-        <ul
+        <div
           v-if="items.length"
-          class="divide-y rounded-lg border"
+          class="space-y-6 transition-opacity"
+          :class="{ 'opacity-60': replacing }"
+          :aria-busy="replacing"
         >
-          <li
-            v-for="item in items"
-            :key="item.packageName"
-            class="min-w-0 px-3 sm:px-5"
+          <section
+            v-for="group in groups"
+            :key="group.namespace"
+            :aria-labelledby="`namespace-${group.namespace}`"
           >
-            <template v-if="item.$typeName === 'wormation.v1.LibraryPackageSummary'">
-              <div class="flex flex-wrap items-center justify-between gap-x-5 gap-y-1 py-2">
-                <h2 class="min-w-0 flex-1">
-                  <button
-                    type="button"
-                    :aria-expanded="expanded.has(item.packageName)"
-                    :aria-controls="`history-${item.packageName}`"
-                    class="flex min-w-0 items-start gap-2 rounded-md p-2 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                    @click="toggleHistory(item.packageName)"
-                  >
-                    <ChevronRight
-                      aria-hidden="true"
-                      class="mt-1 size-4 shrink-0 text-muted-foreground"
-                      :class="{ 'rotate-90': expanded.has(item.packageName) }"
-                    />
-                    <span class="min-w-0 space-y-0.5 [overflow-wrap:anywhere]">
-                      <span class="block text-base font-semibold leading-snug">{{ item.title }}</span>
-                      <code class="block text-xs text-muted-foreground">{{ item.packageName }}</code>
-                    </span>
-                  </button>
-                </h2>
-                <div class="flex w-full flex-wrap items-center gap-x-3 gap-y-2 pb-1 pl-8 sm:w-auto sm:justify-end sm:pb-0 sm:pl-0">
-                  <div class="grid gap-0.5 text-xs sm:text-right">
-                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1 sm:justify-end">
-                      <span
-                        v-if="item.allReleasesDeprecated"
-                        class="rounded-sm border px-1.5 py-0.5 text-muted-foreground"
-                      >All releases deprecated</span>
-                      <span
-                        v-else
-                        class="text-muted-foreground"
-                      >Latest available:</span>
-                      <span class="font-mono font-medium">{{ formatPackageVersion(item.version) }}</span>
-                    </div>
-                    <span class="text-muted-foreground">{{ packageContentsLabel(item.memberCount, item.entryCount) }}</span>
-                  </div>
-                  <LibraryDraftActions
-                    v-if="auth.editor"
-                    :package-name="item.packageName"
-                    :has-draft="!!item.hasDraft"
-                    :latest="item.latestAvailable"
-                    @changed="refreshPackage"
-                  />
-                </div>
-              </div>
-              <p
-                v-if="item.description"
-                class="max-w-prose pb-3 pl-8 text-sm text-muted-foreground [overflow-wrap:anywhere]"
-              >
-                {{ item.description }}
-              </p>
-              <div
-                :id="`history-${item.packageName}`"
-                class="pl-2 sm:pl-8"
-              >
-                <LibraryReleaseHistory
-                  v-if="expanded.has(item.packageName)"
-                  :package-name="item.packageName"
-                  :can-edit="auth.editor"
-                  :has-draft="item.hasDraft"
-                  @changed="refreshPackage"
-                />
-              </div>
-            </template>
-            <div
-              v-else
-              class="flex flex-wrap items-center justify-between gap-3 py-3"
+            <h2
+              :id="`namespace-${group.namespace}`"
+              :class="groups.length > 1 ? 'mb-2 text-sm font-medium text-muted-foreground wrap-anywhere' : 'sr-only'"
             >
-              <div class="flex min-w-0 items-start gap-2">
-                <FilePenLine
-                  aria-hidden="true"
-                  class="mt-1 size-4 shrink-0 text-muted-foreground"
-                />
-                <div class="min-w-0 space-y-0.5 [overflow-wrap:anywhere]">
-                  <h2 class="text-base font-semibold leading-snug">
-                    {{ item.title }}
-                  </h2>
-                  <code class="block text-xs text-muted-foreground">{{ item.packageName }}</code>
-                  <p
-                    v-if="item.description"
-                    class="max-w-prose pt-1.5 text-sm text-muted-foreground"
-                  >
-                    {{ item.description }}
-                  </p>
-                </div>
-              </div>
-              <div class="flex flex-wrap items-center gap-x-2 gap-y-1 pl-6 sm:pl-0">
-                <span class="rounded-sm border bg-muted/40 px-1.5 py-0.5 text-xs text-muted-foreground">Draft</span>
-                <Button
-                  v-if="item.hasInstalledRelease"
-                  size="sm"
-                  variant="ghost"
-                  as-child
-                >
-                  <RouterLink :to="{ name: 'library', query: { package: item.packageName, hideUnused: route.query.hideUnused } }">
-                    View releases
-                  </RouterLink>
-                </Button>
-                <span
+              {{ group.namespace }}
+            </h2>
+            <ul class="divide-y overflow-hidden rounded-lg border">
+              <li
+                v-for="item in group.items"
+                :key="item.packageName"
+                class="min-w-0"
+              >
+                <template v-if="item.$typeName === 'wormation.v1.LibraryPackageSummary'">
+                  <div class="relative flex flex-wrap items-start gap-x-6 gap-y-3 px-4 py-4 hover:bg-muted/50 sm:px-5">
+                    <div class="flex min-w-0 flex-[1_1_20rem] items-start gap-3">
+                      <ChevronRight
+                        aria-hidden="true"
+                        class="mt-3.5 size-4 shrink-0 text-muted-foreground transition-transform"
+                        :class="{ 'rotate-90': expanded.has(item.packageName) }"
+                      />
+                      <PackageTile
+                        :package-name="item.packageName"
+                        :icon="item.icon"
+                      />
+                      <div class="grid min-w-0 flex-1 gap-x-8 gap-y-2 wrap-anywhere lg:grid-cols-[14rem_minmax(0,1fr)] xl:grid-cols-[20rem_minmax(0,1fr)]">
+                        <h3>
+                          <!-- The button covers the row; the row's own actions sit above it. -->
+                          <button
+                            type="button"
+                            :aria-expanded="expanded.has(item.packageName)"
+                            :aria-controls="`history-${item.packageName}`"
+                            class="text-left outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
+                            @click="toggleHistory(item.packageName)"
+                          >
+                            <span class="block text-lg leading-6 font-semibold">{{ item.title }}</span>
+                            <code class="block text-xs leading-5 text-muted-foreground">{{ item.packageName }}</code>
+                          </button>
+                        </h3>
+                        <div class="space-y-1.5 lg:pt-0.5">
+                          <p
+                            v-if="item.description"
+                            class="max-w-prose text-sm"
+                            :class="{ 'line-clamp-2': !expanded.has(item.packageName) }"
+                          >
+                            {{ item.description }}
+                          </p>
+                          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+                            <Badge
+                              v-if="item.allReleasesDeprecated"
+                              variant="outline"
+                              class="text-muted-foreground"
+                            >
+                              All releases deprecated
+                            </Badge>
+                            <span>{{ item.allReleasesDeprecated ? 'Last release' : 'Latest' }}
+                              <span class="font-medium text-foreground tabular-nums">{{ formatPackageVersion(item.version) }}</span></span>
+                            <span>{{ packageContentsLabel(item.memberCount, item.entryCount) }}</span>
+                            <span
+                              v-if="item.hasDraft"
+                              class="flex items-center gap-1.5"
+                            >
+                              <FilePenLine
+                                aria-hidden="true"
+                                class="size-3.5"
+                              /> Has a draft
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    <div
+                      v-if="auth.editor"
+                      class="relative flex flex-wrap items-center gap-2 empty:hidden"
+                    >
+                      <LibraryDraftActions
+                        :package-name="item.packageName"
+                        :has-draft="!!item.hasDraft"
+                        :latest="item.latestAvailable"
+                        @changed="refreshPackage"
+                      />
+                    </div>
+                  </div>
+                  <div :id="`history-${item.packageName}`">
+                    <LibraryReleaseHistory
+                      v-if="expanded.has(item.packageName)"
+                      :package-name="item.packageName"
+                      :summary="item"
+                      :can-edit="auth.editor"
+                      :has-draft="item.hasDraft"
+                      @changed="refreshPackage"
+                    />
+                  </div>
+                </template>
+                <div
                   v-else
-                  class="text-xs text-muted-foreground"
-                >No installed release</span>
-                <LibraryDraftActions
-                  :package-name="item.packageName"
-                  has-draft
-                  drafts-view
-                  :latest="item.latestAvailable"
-                  @changed="restart()"
-                />
-              </div>
-            </div>
-          </li>
-        </ul>
+                  class="flex flex-wrap items-start gap-x-6 gap-y-3 px-4 py-4 sm:px-5"
+                >
+                  <div class="flex min-w-0 flex-[1_1_20rem] items-start gap-3">
+                    <PackageTile
+                      :package-name="item.packageName"
+                      :icon="item.icon"
+                    />
+                    <div class="grid min-w-0 flex-1 gap-x-8 gap-y-2 wrap-anywhere lg:grid-cols-[14rem_minmax(0,1fr)] xl:grid-cols-[20rem_minmax(0,1fr)]">
+                      <div>
+                        <h3 class="text-lg leading-6 font-semibold">
+                          {{ item.title }}
+                        </h3>
+                        <code class="block text-xs leading-5 text-muted-foreground">{{ item.packageName }}</code>
+                      </div>
+                      <div class="space-y-1.5 lg:pt-0.5">
+                        <p
+                          v-if="item.description"
+                          class="line-clamp-2 max-w-prose text-sm"
+                        >
+                          {{ item.description }}
+                        </p>
+                        <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+                          <template v-if="item.hasInstalledRelease">
+                            <span v-if="item.latestAvailable">Latest release
+                              <span class="font-medium text-foreground tabular-nums">{{ formatPackageVersion(item.latestAvailable.version) }}</span></span>
+                            <span v-else>All releases deprecated</span>
+                            <RouterLink
+                              :to="{ name: 'library', query: { package: item.packageName, hideUnused: route.query.hideUnused } }"
+                              class="text-primary-text hover:underline"
+                            >
+                              View releases
+                            </RouterLink>
+                          </template>
+                          <span v-else>No installed release</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <LibraryDraftActions
+                      :package-name="item.packageName"
+                      has-draft
+                      drafts-view
+                      :latest="item.latestAvailable"
+                      @changed="restart()"
+                    />
+                  </div>
+                </div>
+              </li>
+            </ul>
+          </section>
+        </div>
 
         <p
           v-if="pending"
           role="status"
-          class="text-sm text-muted-foreground"
+          :class="replacing ? 'sr-only' : 'text-sm text-muted-foreground'"
         >
           {{ view === 'packages' ? 'Loading packages…' : 'Loading drafts…' }}
         </p>

@@ -10,8 +10,10 @@ rules and helper flows inside the package.
 
 *Packages* lists one row per installed package and shows its latest non-deprecated
 release when one is available. Expand a package to see all installed versions,
-including deprecated ones. Choose *View details* beside a version to see its
-entry-point contracts and required packages.
+including deprecated ones. The latest available version opens with its entry
+points, their input and output fields, and required packages. Choose *View
+details* beside another version to compare it. *Input JSON schema* and *Output
+JSON schema* show the exact contracts.
 
 Select *Hide unused versions* in release history to hide older versions with
 no current draft, published flow, installed package or unfinished execution

@@ -32,19 +32,20 @@ async function open(edit: boolean) {
 </script>
 
 <template>
+  <!-- The main action comes last, so it lines up at the end of every row. -->
   <Button
-    v-if="draftsView"
+    v-if="!draftsView && (latest || hasDraft)"
     size="sm"
-    as-child
+    variant="ghost"
+    :disabled="busy"
+    @click="open(false)"
   >
-    <RouterLink :to="{ name: 'package-draft', params: { name: packageName }, query: { hideUnused: route.query.hideUnused } }">
-      Open draft
-    </RouterLink>
+    {{ hasDraft ? 'Prepare new release' : 'Create new draft' }}
   </Button>
   <Button
     v-if="latest"
     size="sm"
-    :variant="draftsView ? 'outline' : 'default'"
+    :variant="draftsView ? 'ghost' : 'outline'"
     :title="`Edit ${packageName}@${formatPackageVersion(latest.version)}`"
     :disabled="busy"
     @click="open(true)"
@@ -52,12 +53,13 @@ async function open(edit: boolean) {
     <FilePenLine aria-hidden="true" /> Edit {{ formatPackageVersion(latest.version) }}
   </Button>
   <Button
-    v-if="!draftsView && (latest || hasDraft)"
+    v-if="draftsView"
     size="sm"
     variant="outline"
-    :disabled="busy"
-    @click="open(false)"
+    as-child
   >
-    {{ hasDraft ? 'Prepare new release' : 'Create new draft' }}
+    <RouterLink :to="{ name: 'package-draft', params: { name: packageName }, query: { hideUnused: route.query.hideUnused } }">
+      Open draft
+    </RouterLink>
   </Button>
 </template>

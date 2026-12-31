@@ -28,6 +28,29 @@ describe('useLibraryPage', () => {
     }
   })
 
+  it('keeps the previous rows during a search and drops them if it fails', async () => {
+    const fetchPage = vi.fn<(offset: number, signal: AbortSignal) => Promise<TestPage>>()
+      .mockResolvedValueOnce({ items: ['first'], nextOffset: 50 })
+      .mockResolvedValueOnce({ items: ['match'] })
+      .mockRejectedValueOnce(new Error('Search unavailable'))
+    const scope = effectScope()
+    const page = scope.run(() => useLibraryPage(fetchPage))
+    if (!page) throw new Error('Expected the listing scope to be active')
+    try {
+      await page.load()
+      const search = page.restart(true)
+      expect(page.items.value).toEqual(['first'])
+      expect(page.nextOffset.value).toBeUndefined()
+      await search
+      expect(page.items.value).toEqual(['match'])
+      await page.restart(true)
+      expect(page.items.value).toEqual([])
+      expect(page.error.value).toBe('Search unavailable')
+    } finally {
+      scope.stop()
+    }
+  })
+
   it('keeps already loaded rows and retries the same offset after a page fails', async () => {
     const fetchPage = vi.fn<(offset: number, signal: AbortSignal) => Promise<TestPage>>()
       .mockResolvedValueOnce({ items: ['first'], nextOffset: 50 })

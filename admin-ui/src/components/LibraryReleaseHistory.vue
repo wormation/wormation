@@ -7,16 +7,18 @@ import { toast } from 'vue-sonner'
 import { errorMessage, packageClient } from '@/api/client'
 import PackageReleaseContracts from '@/components/PackageReleaseContracts.vue'
 import PackageDeploymentHistory from '@/components/PackageDeploymentHistory.vue'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { useConfirm } from '@/composables/useConfirm'
 import { useLibraryPage } from '@/composables/useLibraryPage'
 import { editDeployedVersionLabel, usePackageDraftNavigation } from '@/composables/usePackageDraftNavigation'
 import FlowRowMenu from '@/flow/FlowRowMenu.vue'
 import { warnDevelopmentLinks } from '@/lib/download'
-import type { PackageReleaseKey } from '@/gen/wormation/v1/flow_package_pb'
+import type { LibraryPackageSummary, PackageReleaseKey } from '@/gen/wormation/v1/flow_package_pb'
+import { packageColor } from '@/lib/packageIdentity'
 import { formatPackageVersion, packageContentsLabel } from '@/lib/packageVersion'
 
-const props = defineProps<{ packageName: string; canEdit: boolean; hasDraft?: boolean }>()
+const props = defineProps<{ packageName: string; canEdit: boolean; hasDraft?: boolean; summary?: LibraryPackageSummary }>()
 const emit = defineEmits<{ changed: [packageName: string] }>()
 const router = useRouter()
 const route = useRoute()
@@ -40,7 +42,12 @@ const { items, nextOffset, pending, error, load, restart } = useLibraryPage(asyn
   if (!signal.aborted) hidden.value = page.hiddenCount
   return { items: page.releases, nextOffset: page.nextOffset }
 })
-void load()
+void load().then(() => {
+  // Show what the package does without another click.
+  const wanted = items.value.find(({ release }) => release?.version === route.query.version)
+    ?? items.value.find(({ deprecated }) => !deprecated)
+  if (wanted?.release) openDetails.value.add(wanted.release.digest)
+})
 watch([hideUnused, () => route.query.version], () => { void restart() })
 
 function toggleDetails(digest: string) {
@@ -129,38 +136,40 @@ function actions(release: PackageReleaseKey, deprecated: boolean) {
 <template>
   <section
     :aria-labelledby="`${id}-heading`"
-    class="mb-4 rounded-md border bg-muted/40 px-3 py-3 sm:px-4"
+    class="animate-in border-t bg-muted/30 px-4 pt-4 pb-2 duration-200 fade-in slide-in-from-top-1 motion-reduce:animate-none sm:px-5"
+    :style="{ '--package-color': packageColor(packageName) }"
   >
-    <h3
-      :id="`${id}-heading`"
-      ref="heading"
-      tabindex="-1"
-      class="text-sm font-semibold"
-    >
-      Release history<span class="sr-only"> for {{ packageName }}</span>
-    </h3>
-    <div class="my-2 flex items-center gap-3 text-sm">
-      <label class="flex items-center gap-2">
-        <input
-          type="checkbox"
-          :checked="hideUnused"
-          @change="toggleUnused"
-        >
-        Hide unused versions
-      </label>
+    <div class="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+      <h4
+        :id="`${id}-heading`"
+        ref="heading"
+        tabindex="-1"
+        class="me-auto font-semibold"
+      >
+        Release history<span class="sr-only"> for {{ packageName }}</span>
+      </h4>
       <template v-if="hideUnused">
         <span class="text-muted-foreground">{{ hidden }} hidden</span>
         <button
-          class="text-primary underline"
+          type="button"
+          class="text-primary-text underline"
           @click="toggleUnused"
         >
           Show all
         </button>
       </template>
+      <label class="flex items-center gap-2">
+        <input
+          type="checkbox"
+          class="accent-primary"
+          :checked="hideUnused"
+          @change="toggleUnused"
+        >
+        Hide unused versions
+      </label>
     </div>
     <ul
       v-if="items.length"
-      class="mt-2 divide-y border-y"
     >
       <template
         v-for="item in items"
@@ -169,16 +178,29 @@ function actions(release: PackageReleaseKey, deprecated: boolean) {
         <li
           v-if="item.release"
           :aria-label="formatPackageVersion(item.release.version)"
-          class="space-y-2 py-2"
+          class="release relative pb-4 pl-7"
+          :class="{ current: item.release.version === summary?.latestAvailable?.version }"
         >
           <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
             <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span class="font-mono text-sm font-medium">{{ formatPackageVersion(item.release.version) }}</span>
               <span
+                class="text-lg leading-8 font-semibold tabular-nums"
+                :class="{ 'text-muted-foreground': item.deprecated }"
+              >{{ formatPackageVersion(item.release.version) }}</span>
+              <Badge
                 v-if="item.deprecated"
-                class="rounded-sm border px-1.5 py-0.5 text-xs text-muted-foreground"
-              >Deprecated</span>
-              <span class="text-xs text-muted-foreground">{{ packageContentsLabel(item.memberCount, item.entries.length) }}</span>
+                variant="outline"
+                class="text-muted-foreground"
+              >
+                Deprecated
+              </Badge>
+              <Badge
+                v-else-if="item.release.version === summary?.latestAvailable?.version"
+                class="latest"
+              >
+                Latest
+              </Badge>
+              <span class="text-sm text-muted-foreground">{{ packageContentsLabel(item.memberCount, item.entries.length) }}</span>
             </div>
             <div class="flex items-center gap-1">
               <Button
@@ -201,23 +223,31 @@ function actions(release: PackageReleaseKey, deprecated: boolean) {
           <div :id="`${id}-${item.release.digest}`">
             <div
               v-if="openDetails.has(item.release.digest)"
-              class="space-y-3 rounded-md border bg-background p-3"
+              class="space-y-5 pt-2 pb-3"
             >
-              <h4 class="text-sm font-semibold">
-                {{ item.title }}
-              </h4>
-              <p
-                v-if="item.description"
-                class="max-w-prose text-sm text-muted-foreground [overflow-wrap:anywhere]"
+              <div
+                v-if="item.title !== summary?.title || item.description !== summary.description"
+                class="max-w-prose space-y-1 text-sm wrap-anywhere"
               >
-                {{ item.description }}
-              </p>
-              <PackageReleaseContracts :release="item" />
-              <PackageDeploymentHistory
-                :release="item.release"
-                :editable="canEdit && !item.deprecated"
-                @restored="load(); emit('changed', packageName)"
-              />
+                <p
+                  v-if="item.title !== summary?.title"
+                  class="font-medium"
+                >
+                  {{ item.title }}
+                </p>
+                <p v-if="item.description !== summary?.description">
+                  {{ item.description }}
+                </p>
+              </div>
+              <!-- Reviewing a restore needs the full width for its bindings. -->
+              <div class="grid gap-x-8 gap-y-5 xl:not-has-[[data-restore-review]]:grid-cols-[minmax(0,1fr)_18rem]">
+                <PackageReleaseContracts :release="item" />
+                <PackageDeploymentHistory
+                  :release="item.release"
+                  :editable="canEdit && !item.deprecated"
+                  @restored="load(); emit('changed', packageName)"
+                />
+              </div>
             </div>
           </div>
           <p
@@ -273,3 +303,44 @@ function actions(release: PackageReleaseKey, deprecated: boolean) {
     </Button>
   </section>
 </template>
+
+<style scoped>
+/* A rail through all versions, newest first. */
+.release::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: 0.3125rem;
+  border-left: 2px solid var(--border);
+}
+.release:first-child::before {
+  top: 1rem;
+}
+.release:last-child::before {
+  bottom: auto;
+  height: 1rem;
+}
+.release:only-child::before {
+  display: none;
+}
+.release::after {
+  content: '';
+  position: absolute;
+  top: 0.625rem;
+  left: 0;
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 2px solid var(--muted-foreground);
+  border-radius: 999px;
+  background: var(--background);
+}
+.release.current::after {
+  border-color: var(--package-color);
+  background: var(--package-color);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--package-color) 20%, transparent);
+}
+.latest {
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--package-color) 20%, var(--background));
+}
+</style>

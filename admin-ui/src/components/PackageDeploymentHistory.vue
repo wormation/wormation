@@ -17,24 +17,28 @@ void load()
 </script>
 
 <template>
-  <div class="space-y-2 border-t pt-3 text-sm">
-    <h4 class="font-medium">
+  <div class="space-y-2 text-sm">
+    <h4 class="font-semibold">
       Deployments
     </h4>
     <p
       v-if="error"
       role="alert"
+      class="text-destructive"
     >
       {{ error }}
     </p>
     <div
       v-for="(item, index) in items"
       :key="item.number"
-      class="flex flex-wrap items-center gap-2"
+      class="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-1"
     >
-      <span>Deployment {{ item.number }}{{ index === 0 ? ' · Current' : '' }}</span>
-      <span class="text-muted-foreground">{{ new Date(item.createdAt).toLocaleString() }} · {{ item.author || 'System' }}</span>
-      <code :title="item.digest">{{ item.digest.slice(0, 12) }}</code>
+      <span :class="{ 'font-medium': index === 0 }">Deployment {{ item.number }}{{ index === 0 ? ' · Current' : '' }}</span>
+      <span class="text-muted-foreground">{{ new Date(item.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) }} · {{ item.author || 'System' }}</span>
+      <code
+        :title="item.digest"
+        class="text-xs text-muted-foreground"
+      >{{ item.digest.slice(0, 12) }}</code>
       <Button
         v-if="editable && index > 0"
         size="sm"
@@ -46,6 +50,7 @@ void load()
     </div>
     <Button
       v-if="nextOffset !== undefined || error"
+      size="sm"
       variant="outline"
       :disabled="pending"
       @click="load(nextOffset)"
@@ -55,6 +60,7 @@ void load()
     <PackageUpdateReview
       v-if="restore && editable"
       :key="restore"
+      data-restore-review
       :release="release"
       :restore="restore"
       @applied="restore = undefined; load(); emit('restored')"

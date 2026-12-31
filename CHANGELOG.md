@@ -34,6 +34,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - **Flows:** Select **Include subfolders** in the **Folders** view to see nested
   flows and their folder paths without starting a search. Wormation remembers
   your choice across **Folders** and **Flat list**.
+- **Library** is easier to read. Packages are grouped by namespace, and each row
+  shows the description, latest version and whether a draft exists. Each package
+  has its own color. Opening one shows its releases on a timeline and draws each entry point like a node, with input and output fields wired to
+  it instead of raw JSON. Results stay visible while you search.
 - **Approvals** is easier to read. The list groups requests by day and shows
   the first review detail and the result, so requests with the same prompt
   can be told apart. The review leads with the status, details and decision,
