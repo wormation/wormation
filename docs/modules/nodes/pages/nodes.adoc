@@ -357,6 +357,12 @@ A key starts with a lowercase ASCII letter, then lowercase letters, digits
 or underscores, up to 32 characters. Keep keys stable when renaming decisions.
 Disconnect a port before deleting it. Timeout is automatic.
 
+In *Node details*, drag a custom decision by its handle, or focus the handle
+and press Up or Down. The canvas outputs immediately follow the new order
+and stay connected to the same steps. Approve and Reject stay first and
+Timeout stays last. You can also reorder inputs within a decision and options
+within a single-choice input. Pending requests keep their original order.
+
 By default the selected output carries the original items. To collect up to
 eight inputs per human decision, choose *One response per batch*. This changes
 the output to one item with `decision.outcome`, `decision.answers` and the

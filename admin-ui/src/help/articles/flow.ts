@@ -854,6 +854,7 @@ export default {
         'For an existing v1 node, choose Preview upgrade to v2 and review the change before upgrading the draft. In Request description, enter “Check SKU {{ $json.sku }} for customer {{ $json.customerNumber }}.” Expand the expression to preview it with a sample.',
         'Connect approved to the order step, rejected to the requester and timeout to escalation. To send a quote back, choose Add decision, name it Request changes and enter request_changes as the output key. Connect it to the buyer.',
         'To require a reason, select One response per batch. Under Request changes add a required text field with key reason. Read it in the buyer step with {{ $json.decision.answers.reason }}. The original items are in $json.items.',
+        'Drag the handle beside a custom decision, input or single-choice option to move it within its list. You can also focus the handle and press Up or Down. Canvas outputs immediately follow the decision order and keep their connections.',
         'Check pending approvals when publishing. A waiting request keeps its original revision, instructions and connections. New requests use the published revision.',
       ],
     },

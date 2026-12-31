@@ -17,6 +17,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- **Approval v2:** Drag custom decisions, inputs and single-choice options
+  into order or use the arrow keys on a handle. Canvas outputs move with
+  their decisions and keep their connections.
 - **Flows → Overview → Schedules** now opens with **Active** selected in
   Timeline and Calendar. It includes scheduled and overdue triggers.
   Choose **All states** to see inactive schedules and their recorded runs.

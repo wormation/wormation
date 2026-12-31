@@ -8,6 +8,126 @@ import { ApprovalStatus, DataSide, RunService } from '../src/gen/wormation/v1/ru
 import { VersionService } from '../src/gen/wormation/v1/version_pb'
 import { createTestTransport } from './transport'
 
+test('reordering Approval decisions moves connected outputs and preserves pending reviews', async ({ baseURL, page }) => {
+  test.skip(process.env.E2E_VERSIONED === '0', 'Requires behavior versions')
+  test.setTimeout(60000)
+  const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
+  const transport = createTestTransport(baseURL ?? '')
+  const { token } = await createClient(AuthService, transport).login(account)
+  const caller = { headers: { Authorization: `Bearer ${token}` } }
+  const flows = createClient(FlowService, transport)
+  const runs = createClient(RunService, transport)
+  const versions = createClient(VersionService, transport)
+  const outcomes = [
+    { key: 'escalate', label: 'Escalate' },
+    { key: 'request_changes', label: 'Request changes', fields: [
+      { key: 'reason', label: 'Reason', kind: 'text' },
+      { key: 'priority', label: 'Priority', kind: 'choice', required: true,
+        choices: [{ key: 'low', label: 'Low' }, { key: 'high', label: 'High' }] },
+    ] },
+  ]
+  const { flow } = await flows.saveFlow({ flow: {
+    name: 'Order approval decisions', settings: { dataPolicy: DataPolicy.FULL },
+    nodes: [
+      { id: 'start', type: 'trigger.start', pinDataJson: '{"main":[{"sku":"A1"}]}' },
+      { id: 'gate', type: 'core.approval', behaviorVersion: 2, x: 230, configJson: JSON.stringify({
+        approverEmail: account.email, prompt: 'Check the quote', review: { includeAnswers: true, outcomes },
+      }) },
+      { id: 'buyer', type: 'core.noop', x: 540 },
+      { id: 'manager', type: 'core.noop', x: 540, y: 200 },
+    ],
+    edges: [{ from: 'start', to: 'gate' }, { from: 'gate', fromPort: 'request_changes', to: 'buyer' },
+      { from: 'gate', fromPort: 'escalate', to: 'manager' }],
+  } }, caller)
+  if (!flow) throw new Error('Missing approval fixture')
+  const flowId = flow.id
+  await versions.publishFlow({ flowId, expectedDraftVersion: flow.draftVersion }, caller)
+  async function openRequest() {
+    const { runId } = await runs.startRun({ flowId }, caller)
+    await expect.poll(async () => (await runs.listApprovals({ runId }, caller)).approvals).toHaveLength(1)
+    return runId
+  }
+  const pending = await openRequest()
+  await page.goto(`/flows/${flowId}`)
+  await page.getByLabel('Email', { exact: true }).fill(account.email)
+  await page.getByLabel('Password', { exact: true }).fill(account.password)
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('Sign in').click()
+  const gate = page.locator('.vue-flow__node[data-id="gate"]')
+  const original = ['escalate', 'request_changes']
+  const reordered = ['request_changes', 'escalate']
+  async function checkCanvas(keys: string[]) {
+    const ports = ['approved', 'rejected', ...keys, 'timeout']
+    await expect(gate.locator('.port-label.out')).toHaveText(ports)
+    // Measure the rendered handles and paths: reordering leaves the port count unchanged.
+    await expect.poll(() => gate.evaluate(node =>
+      Array.from(node.querySelectorAll('.vue-flow__handle-right'))
+        .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+        .map(handle => handle.getAttribute('title')))).toEqual(ports)
+    for (const [key, target] of [['request_changes', 'buyer'], ['escalate', 'manager']]) {
+      const path = page.locator(`.vue-flow__edge[data-id="gate:${key}->${target}:main"] .vue-flow__edge-path`)
+      await expect.poll(() => path.evaluate((edge, key) => {
+        const handle = document.querySelector(`.vue-flow__node[data-id="gate"] .vue-flow__handle-right[title="${key}"]`)
+        if (!(edge instanceof SVGPathElement) || !handle) throw new Error('Missing connected output')
+        const transform = edge.getScreenCTM()
+        if (!transform) throw new Error('Missing canvas transform')
+        const box = handle.getBoundingClientRect()
+        return Math.abs(edge.getPointAtLength(0).matrixTransform(transform).y - box.top - box.height / 2)
+      }, key)).toBeLessThan(2)
+    }
+  }
+  await gate.locator('.node-tile').dblclick()
+  const change = button('Reorder decision Request changes')
+  await checkCanvas(original)
+  await change.dragTo(button('Reorder decision Escalate'))
+  await checkCanvas(reordered)
+  await button('Undo').click()
+  await checkCanvas(original)
+  await button('Redo').click()
+  await checkCanvas(reordered)
+  await change.press('ArrowDown')
+  await checkCanvas(original)
+  await change.press('ArrowUp')
+  await expect(change).toBeFocused()
+  await checkCanvas(reordered)
+  await button('Expand node details').click()
+  await page.getByText('Request changes · request_changes', { exact: true }).click()
+  const description = page.locator('.cm-content[aria-label="Request changes description"]')
+  await page.getByTitle('Insert, drag or copy $json.sku', { exact: true }).dragTo(description)
+  await expect(description).toContainText('$json.sku')
+  await button('Reorder input Priority').dragTo(button('Reorder input Reason'))
+  await button('Reorder option High').dragTo(button('Reorder option Low'))
+  await button('Restore sidebar').click()
+  await checkCanvas(reordered)
+  await page.keyboard.press('Escape')
+  await button('Save draft*').click()
+  await expect(button('Save draft')).toBeVisible()
+  await page.reload()
+  await checkCanvas(reordered)
+  const saved = (await flows.getFlow({ id: flowId }, caller)).flow
+  if (!saved) throw new Error('Missing saved draft')
+  await versions.publishFlow({ flowId, expectedDraftVersion: saved.draftVersion, expectedPublishedVersion: flow.draftVersion }, caller)
+  const current = await openRequest()
+  for (const runId of [pending, current]) {
+    await page.goto(`/approvals?run=${runId}`)
+    await expect(page.getByRole('radio')).toHaveCount(4)
+    const keys = runId === pending ? original : reordered
+    expect(await page.getByRole('radio').evaluateAll(radios => radios.map(r => r.getAttribute('value'))))
+      .toEqual(['approved', 'rejected', ...keys])
+    await page.getByRole('radio', { name: /Request changes/ }).check()
+    await expect(page.locator('.answer').first()).toHaveId(runId === pending ? 'answer-reason' : 'answer-priority')
+    await expect(page.locator('#answer-priority')).toHaveValue('')
+    await expect(page.locator('#answer-priority option').nth(1)).toHaveText(runId === pending ? 'Low' : 'High')
+  }
+  await page.locator('#answer-priority').selectOption('high')
+  await button('Review decision').click()
+  await button('Confirm Request changes').click()
+  await expect.poll(async () => (await runs.getRun({ runId: current }, caller)).state?.run?.status).toBe('succeeded')
+  const output = await runs.getNodeData({ runId: current, nodeId: 'buyer', side: DataSide.OUTPUT }, caller)
+  expect(JSON.parse(output.itemsJson)).toMatchObject([{ decision: { outcome: 'request_changes', answers: { priority: 'high' } } }])
+  await runs.cancelRun({ runId: pending }, caller)
+})
+
 test('import the approval smoke flow and close an open confirmation when another session decides', async ({ baseURL, page }) => {
   test.skip(process.env.E2E_VERSIONED === '0', 'Requires behavior versions')
   const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }

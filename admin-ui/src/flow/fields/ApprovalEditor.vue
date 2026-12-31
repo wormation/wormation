@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { inject, ref, watch } from 'vue'
+import { useEventListener } from '@vueuse/core'
+import { inject, ref, shallowRef, watch } from 'vue'
 import { Button } from '@/components/ui/button'
 import { outputKey, quickAddKey } from '../quickAdd'
 import ExpressionModeField from './ExpressionModeField.vue'
+import ReorderHandle from './ReorderHandle.vue'
 
 const props = defineProps<{ nodeId: string; runId?: string; readonly?: boolean; value: unknown }>()
 const emit = defineEmits<{ change: [value: unknown] }>()
@@ -65,8 +67,70 @@ function bound(event: Event) {
   const input = event.target
   return input instanceof HTMLInputElement && Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : undefined
 }
-function move<T>(items: T[], i: number) {
-  items.splice(i - 1, 0, ...items.splice(i, 1))
+// Keys in incomplete drafts can be empty, duplicated or edited mid-session.
+const ids = new WeakMap<object, number>()
+let nextId = 0
+function rowId(row: object) {
+  const id = ids.get(row) ?? ++nextId
+  ids.set(row, id)
+  return id
+}
+
+function movable(list: object[], index: number) {
+  if (props.readonly || !list[index]) return false
+  // Approve, Reject and Timeout are fixed. Their inputs are still movable.
+  return list === draft.value.outcomes
+    ? list.length > 4 && index >= 2 && index < list.length - 1
+    : list.length > 1
+}
+
+function move<T extends object>(list: T[], from: number, to: number) {
+  if (from === to || !movable(list, from) || !movable(list, to)) return
+  list.splice(to, 0, ...list.splice(from, 1))
+}
+
+const drag = shallowRef<{ list: object[]; row: object }>()
+const destination = shallowRef<object>()
+function start(event: DragEvent, list: object[], index: number) {
+  if (!event.dataTransfer || !movable(list, index)) return
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setData('application/x-wormation-approval-row', String(index))
+  drag.value = { list, row: list[index] }
+}
+function clearDrag() {
+  drag.value = undefined
+  destination.value = undefined
+}
+useEventListener('dragend', clearDrag)
+
+// Only the originating list captures the drag. Nested lists and expression
+// editors still receive their own drops.
+function dropTarget(list: object[], index: number) {
+  const active = drag.value
+  if (!active || active.list !== list || !movable(list, index)) return {}
+  const row = list[index]
+  const from = list.indexOf(active.row)
+  return {
+    class: row === active.row ? 'opacity-50' : destination.value === row
+      ? (from > index ? 'insert-before' : 'insert-after') : '',
+    onDragoverCapture(event: DragEvent) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+      destination.value = row
+    },
+    onDragleave(event: DragEvent) {
+      if (event.currentTarget instanceof Node && event.relatedTarget instanceof Node
+        && event.currentTarget.contains(event.relatedTarget)) return
+      if (destination.value === row) destination.value = undefined
+    },
+    onDropCapture(event: DragEvent) {
+      event.preventDefault()
+      event.stopPropagation()
+      clearDrag()
+      move(list, from, index)
+    },
+  }
 }
 </script>
 
@@ -75,7 +139,7 @@ function move<T>(items: T[], i: number) {
     class="review grid min-w-0 gap-3 text-sm"
     :disabled="readonly"
     @focusin.stop
-    @drop.stop
+    @drop.stop="clearDrag"
   >
     <p class="text-xs text-muted-foreground">
       One review covers the whole batch. $json uses the first item. Descriptions and detail values are saved when the request opens. Reviewers must sign in to Approvals.
@@ -116,7 +180,7 @@ function move<T>(items: T[], i: number) {
           v-if="i"
           variant="ghost"
           size="sm"
-          @click="move(draft.details, i)"
+          @click="move(draft.details, i, i - 1)"
         >
           Move up
         </Button>
@@ -150,10 +214,17 @@ function move<T>(items: T[], i: number) {
     </p>
     <details
       v-for="(o, i) in draft.outcomes"
-      :key="i"
-      class="min-w-0 space-y-3 border-t pt-2"
+      :key="rowId(o)"
+      v-bind="dropTarget(draft.outcomes, i)"
+      class="relative min-w-0 space-y-3 border-t pt-2"
     >
       <summary class="cursor-pointer font-semibold">
+        <ReorderHandle
+          v-if="movable(draft.outcomes, i)"
+          :label="`decision ${o.label || i - 1}`"
+          @start="start($event, draft.outcomes, i)"
+          @move="move(draft.outcomes, i, i + $event)"
+        />
         {{ o.label || 'New decision' }} · {{ o.key || 'No key' }}
       </summary>
       <template v-if="i >= 2 && i < draft.outcomes.length - 1">
@@ -173,14 +244,6 @@ function move<T>(items: T[], i: number) {
           Disconnect this port to change its key or remove it.
         </p>
         <Button
-          v-if="i > 2"
-          variant="ghost"
-          size="sm"
-          @click="move(draft.outcomes, i)"
-        >
-          Move up
-        </Button>
-        <Button
           variant="ghost"
           size="sm"
           :disabled="connected(o.key, i)"
@@ -191,7 +254,7 @@ function move<T>(items: T[], i: number) {
       </template>
       <p>Outcome description</p>
       <ExpressionModeField
-        :input-id="`${nodeId}-outcome-${i}`"
+        :input-id="`${nodeId}-outcome-${rowId(o)}`"
         :label="`${o.label} description`"
         multiline
         :node-id="nodeId"
@@ -204,10 +267,19 @@ function move<T>(items: T[], i: number) {
       <template v-if="draft.includeAnswers && o.key !== 'timeout'">
         <fieldset
           v-for="(f, j) in o.fields"
-          :key="j"
-          class="grid gap-2 rounded-md border p-2"
+          :key="rowId(f)"
+          v-bind="dropTarget(o.fields, j)"
+          class="relative grid min-w-0 gap-2 rounded-md border p-2"
         >
-          <legend>Input {{ j + 1 }}</legend>
+          <legend>
+            <ReorderHandle
+              v-if="movable(o.fields, j)"
+              :label="`input ${f.label || j + 1}`"
+              @start="start($event, o.fields, j)"
+              @move="move(o.fields, j, j + $event)"
+            />
+            Input {{ j + 1 }}
+          </legend>
           <label>Field label<input
             v-model="f.label"
             maxlength="80"
@@ -245,17 +317,27 @@ function move<T>(items: T[], i: number) {
           <template v-if="f.kind === 'choice'">
             <div
               v-for="(c, k) in f.choices"
-              :key="k"
+              :key="rowId(c)"
+              v-bind="dropTarget(f.choices, k)"
+              class="relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-1"
             >
-              <label>Option key<input
+              <ReorderHandle
+                v-if="movable(f.choices, k)"
+                class="row-span-3"
+                :label="`option ${c.label || k + 1}`"
+                @start="start($event, f.choices, k)"
+                @move="move(f.choices, k, k + $event)"
+              />
+              <label class="col-start-2">Option key<input
                 v-model="c.key"
                 maxlength="80"
               ></label>
-              <label>Option label<input
+              <label class="col-start-2">Option label<input
                 v-model="c.label"
                 maxlength="80"
               ></label>
               <Button
+                class="col-start-2 justify-self-start"
                 variant="ghost"
                 size="sm"
                 :disabled="f.choices.length <= 2"
@@ -273,14 +355,6 @@ function move<T>(items: T[], i: number) {
               Add option
             </Button>
           </template>
-          <Button
-            v-if="j"
-            variant="ghost"
-            size="sm"
-            @click="move(o.fields, j)"
-          >
-            Move up
-          </Button>
           <Button
             variant="ghost"
             size="sm"
@@ -311,6 +385,17 @@ function move<T>(items: T[], i: number) {
 </template>
 
 <style scoped>
+.insert-before::before, .insert-after::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset-inline: 0;
+  height: 2px;
+  border-radius: var(--radius);
+  background: var(--primary);
+}
+.insert-before::before { top: -4px; }
+.insert-after::after { bottom: -4px; }
 .review label { display: block; }
 .review label > :is(input:not([type=checkbox]), select) { display: block; margin-top: .25rem; width: 100%; padding: .375rem; background: var(--background); border: 1px solid var(--input); border-radius: var(--radius); }
 </style>

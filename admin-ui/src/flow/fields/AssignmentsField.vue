@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { GripVertical, Plus, X } from '@lucide/vue'
+import { Plus, X } from '@lucide/vue'
 import { useEventListener } from '@vueuse/core'
 import { computed, nextTick, ref, watch } from 'vue'
 
@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 
 import { allowMapping, DATA_FIELD, DATA_FIELD_LABEL } from '../dataMapping'
 import ExpressionModeField from './ExpressionModeField.vue'
+import ReorderHandle from './ReorderHandle.vue'
 
 const props = defineProps<{ nodeId: string; runId?: string; readonly?: boolean }>()
 type Assignment = { name: string; value: string; type?: string }
@@ -133,19 +134,12 @@ function update(i: number, patch: Partial<Assignment>) {
         class="grid items-center gap-1.5"
         :class="!readonly && rows.length > 1 ? 'grid-cols-[auto_1fr_7rem_auto]' : 'grid-cols-[1fr_7rem_auto]'"
       >
-        <button
+        <ReorderHandle
           v-if="!readonly && rows.length > 1"
-          type="button"
-          draggable="true"
-          class="cursor-grab rounded p-1 text-muted-foreground hover:bg-muted active:cursor-grabbing"
-          :aria-label="`Reorder ${row.name || `field ${i + 1}`}`"
-          title="Drag to reorder or use the up and down arrow keys"
-          @dragstart.stop="startMove($event, i)"
-          @keydown.up.stop.prevent="move(i, i - 1)"
-          @keydown.down.stop.prevent="move(i, i + 1)"
-        >
-          <GripVertical class="pointer-events-none size-4" />
-        </button>
+          :label="row.name || `field ${i + 1}`"
+          @start="startMove($event, i)"
+          @move="move(i, i + $event)"
+        />
         <Input
           :model-value="row.name"
           placeholder="field.path"
