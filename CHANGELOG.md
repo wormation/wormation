@@ -24,6 +24,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- **Executions** is easier to scan. Runs are grouped by day, failures stand
+  out, and selecting anywhere on a run opens it. The summary shows a status
+  bar and only the statuses that occurred.
 - **Approval v2:** Drag custom decisions, inputs and single-choice options
   into order or use the arrow keys on a handle. Canvas outputs move with
   their decisions and keep their connections.

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronLeft, ChevronRight, RefreshCw } from '@lucide/vue'
+import { ChartColumn, ChevronLeft, ChevronRight, RefreshCw, SquarePen } from '@lucide/vue'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { computed, defineAsyncComponent, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
@@ -16,10 +16,10 @@ import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, Tabl
 import { formatDuration, formatTime } from '@/flow/runview'
 import ExecutionCleanup from '@/flow/ExecutionCleanup.vue'
 import type { Execution, ExecutionSummary, GetExecutionStatisticsResponse, ListExecutionsResponse } from '@/gen/wormation/v1/run_pb'
-import { change, explain, rate, statuses, utc } from './executionStats'
+import { change, explain, groupByDay, rate, statuses, utc } from './executionStats'
 import ExecutionWorker from './ExecutionWorker.vue'
 import type { Flow } from '@/gen/wormation/v1/flow_pb'
-import { statusStyle } from '@/lib/status'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
 
 const route = useRoute()
@@ -95,11 +95,37 @@ const statusOptions = [{ value: 'all', label: 'All statuses' }, ...statuses]
 const summaryResults = computed(() => state.value.kind === 'ready'
   ? state.value.results
   : state.value.kind === 'loading' ? state.value.previous : undefined)
+const days = computed(() => state.value.kind === 'ready' && 'executions' in state.value.results.page
+  ? groupByDay(state.value.results.page.executions) : [])
+const outcomes = computed(() => {
+  const summary = summaryResults.value?.summary
+  return summary ? statuses.flatMap((item) => {
+    const count = Number(summary[item.value])
+    return count ? [{ ...item, count }] : []
+  }) : []
+})
+const range = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'medium' })
 const numbers = new Intl.NumberFormat()
 const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 })
 
 function elapsed(seconds: number | undefined) {
   return seconds === undefined ? '—' : formatDuration(Math.round(seconds * 1000))
+}
+
+function rangeLabel({ from, to }: { from: string; to: string }) {
+  const [start, end] = [new Date(from), new Date(to)]
+  return Number.isFinite(start.getTime()) && Number.isFinite(end.getTime()) ? range.formatRange(start, end) : ''
+}
+
+function clockTime(timestamp: string) {
+  const date = new Date(timestamp)
+  return Number.isFinite(date.getTime()) ? clock.format(date) : '—'
+}
+
+/** Only failures keep the filled badge, so they stand out in a long list. */
+function badgeClass(status: string) {
+  return status === 'failed' ? 'capitalize' : 'bg-transparent capitalize'
 }
 
 function sourceLabel(value: string) {
@@ -255,7 +281,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="space-y-5 p-5">
+  <section class="mx-auto max-w-7xl space-y-8 p-5 lg:px-8 lg:py-7">
     <header class="flex flex-wrap items-center justify-between gap-3">
       <h1 class="me-auto text-2xl font-semibold">
         {{ statistics ? 'Execution statistics' : 'Executions' }}
@@ -266,6 +292,14 @@ onUnmounted(() => {
         size="sm"
       >
         <RouterLink :to="{ name: statistics ? 'executions' : 'execution-statistics', query: { ...route.query, cursor: undefined } }">
+          <ChevronLeft
+            v-if="statistics"
+            aria-hidden="true"
+          />
+          <ChartColumn
+            v-else
+            aria-hidden="true"
+          />
           {{ statistics ? 'Back to executions' : 'Statistics' }}
         </RouterLink>
       </Button>
@@ -394,80 +428,109 @@ onUnmounted(() => {
     <section
       v-if="summaryResults"
       aria-labelledby="execution-summary"
-      class="space-y-3 rounded-lg border bg-muted/25 px-4 py-3"
+      class="space-y-5 rounded-xl border bg-card p-5 lg:p-6"
     >
-      <div>
+      <div class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
         <h2
           id="execution-summary"
-          class="font-medium"
+          class="text-base font-semibold"
         >
           All matching executions
         </h2>
-        <p class="text-xs text-muted-foreground">
-          {{ formatTime(summaryResults.page.from) }} – {{ formatTime(summaryResults.page.to) }} (local time)
-          · {{ utc(summaryResults.page.from) }} – {{ utc(summaryResults.page.to) }} UTC
-          <span v-if="summaryResults.summary.resolution && summaryResults.summary.resolution !== 'exact'">
-            · Includes UTC {{ summaryResults.summary.resolution }} buckets. Bounds include whole matching buckets.
-          </span>
+        <p
+          class="text-sm text-muted-foreground"
+          :title="`${utc(summaryResults.page.from)} – ${utc(summaryResults.page.to)} UTC`"
+        >
+          {{ rangeLabel(summaryResults.page) }}
+        </p>
+        <p
+          v-if="summaryResults.summary.resolution && summaryResults.summary.resolution !== 'exact'"
+          class="basis-full text-sm text-muted-foreground"
+        >
+          Includes UTC {{ summaryResults.summary.resolution }} buckets. Bounds include whole matching buckets.
         </p>
       </div>
-      <dl class="relative flex flex-wrap gap-x-8 gap-y-2 sm:gap-x-16">
+      <dl class="relative grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4">
         <div>
-          <dt class="text-xs text-muted-foreground">
+          <dt class="text-sm text-muted-foreground">
             Total runs
           </dt>
-          <dd class="text-xl font-semibold tabular-nums">
+          <dd class="mt-1 text-2xl font-semibold tabular-nums">
             {{ numbers.format(summaryResults.summary.total) }}
           </dd>
         </div>
         <div>
-          <dt class="text-xs text-muted-foreground">
+          <dt class="text-sm text-muted-foreground">
             Success rate
           </dt>
-          <dd class="text-xl font-semibold tabular-nums">
+          <dd class="mt-1 text-2xl font-semibold tabular-nums">
             {{ summaryResults.summary.successRate === undefined ? '—' : percent.format(summaryResults.summary.successRate) }}
           </dd>
         </div>
         <div class="group">
-          <dt class="text-xs text-muted-foreground">
+          <dt class="text-sm text-muted-foreground">
             Failure rate
           </dt>
           <dd
             tabindex="0"
-            class="text-xl font-semibold tabular-nums focus-visible:ring-2 focus-visible:ring-ring"
+            class="mt-1 w-fit rounded-sm text-2xl font-semibold tabular-nums focus-visible:ring-2 focus-visible:ring-ring"
           >
-            {{ rate(summaryResults.summary.failureRate) }}<span
+            {{ rate(summaryResults.summary.failureRate) }}
+            <span
               v-if="summaryResults.summary.comparison?.deltaPp !== undefined"
-              class="text-base"
-            > · {{ change(summaryResults.summary.comparison.deltaPp) }}</span>
-            <span class="sr-only z-10 rounded-md border bg-popover p-3 text-sm font-normal text-popover-foreground shadow-sm group-hover:not-sr-only group-focus-within:not-sr-only group-hover:absolute group-focus-within:absolute inset-x-0 top-full">
+              class="text-sm font-normal whitespace-nowrap text-muted-foreground"
+            >{{ change(summaryResults.summary.comparison.deltaPp) }}</span>
+            <span class="sr-only z-20 rounded-md border bg-popover p-3 text-sm font-normal text-popover-foreground shadow-sm group-hover:not-sr-only group-focus-within:not-sr-only group-hover:absolute group-focus-within:absolute inset-x-0 top-full">
               {{ explain(summaryResults.summary, summaryResults.page.from, summaryResults.page.to) }}
             </span>
           </dd>
         </div>
         <div>
-          <dt class="text-xs text-muted-foreground">
-            Avg. elapsed duration
+          <dt class="text-sm text-muted-foreground">
+            Avg. duration
           </dt>
-          <dd class="text-xl font-semibold tabular-nums">
+          <dd class="mt-1 text-2xl font-semibold tabular-nums">
             {{ elapsed(summaryResults.summary.averageElapsedSeconds) }}
           </dd>
         </div>
       </dl>
-      <dl class="flex flex-wrap gap-x-4 gap-y-1 border-t pt-2 text-xs">
+      <!-- The statistics charts open with their own status breakdown. -->
+      <div
+        v-if="!statistics && outcomes.length"
+        class="space-y-3"
+      >
         <div
-          v-for="item in statuses"
-          :key="item.value"
-          class="flex gap-1.5"
+          class="flex h-2 gap-0.5 overflow-hidden rounded-full"
+          aria-hidden="true"
         >
-          <dt :class="statusStyle(item.value).color">
-            {{ item.label }}
-          </dt>
-          <dd class="font-medium tabular-nums">
-            {{ numbers.format(summaryResults.summary[item.value]) }}
-          </dd>
+          <div
+            v-for="item in outcomes"
+            :key="item.value"
+            class="min-w-1"
+            :class="item.color"
+            :style="{ flexGrow: item.count }"
+          />
         </div>
-      </dl>
+        <dl class="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+          <div
+            v-for="item in outcomes"
+            :key="item.value"
+            class="flex items-center gap-2"
+          >
+            <dt class="flex items-center gap-2 text-muted-foreground">
+              <span
+                class="size-2 rounded-full"
+                :class="item.color"
+                aria-hidden="true"
+              />
+              {{ item.label }}
+            </dt>
+            <dd class="font-medium tabular-nums">
+              {{ numbers.format(item.count) }}
+            </dd>
+          </div>
+        </dl>
+      </div>
     </section>
 
     <ExecutionCharts
@@ -481,8 +544,8 @@ onUnmounted(() => {
       aria-label="Execution results"
     >
       <template v-if="!statistics">
-        <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <h2 class="font-medium">
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-base font-semibold">
             Available snapshots
           </h2>
           <ExecutionCleanup
@@ -496,11 +559,11 @@ onUnmounted(() => {
           v-if="flowId && flows.some(f => f.id === flowId)"
           :flow-id="flowId"
           compact
-          class="mb-2"
+          class="mb-3 max-w-prose"
         />
         <p
           v-if="summaryResults?.summary.expired"
-          class="mb-2 text-sm text-muted-foreground"
+          class="mb-3 text-sm text-muted-foreground"
         >
           {{ summaryResults.summary.expired }} matching snapshots expired under retention limits. Their statistics are included above.
         </p>
@@ -508,7 +571,7 @@ onUnmounted(() => {
       <p
         v-if="state.kind === 'loading'"
         role="status"
-        class="rounded-lg border p-4 text-sm text-muted-foreground"
+        class="rounded-xl border px-4 py-10 text-center text-sm text-muted-foreground"
       >
         Loading executions…
       </p>
@@ -529,165 +592,215 @@ onUnmounted(() => {
         <p
           v-if="!state.results.page.executions.length"
           role="status"
-          class="rounded-lg border p-4 text-sm text-muted-foreground"
+          class="rounded-xl border px-4 py-10 text-center text-sm text-muted-foreground"
         >
           {{ state.results.cursors.length === 1 ? state.results.summary.expired ? 'No snapshots remain for this selection.' : 'No executions match these filters.' : 'No executions on this page. Refresh to see the latest matches.' }}
         </p>
         <template v-else>
-          <div class="hidden overflow-hidden rounded-lg border lg:block">
-            <Table>
+          <div class="hidden overflow-hidden rounded-xl border lg:block">
+            <Table class="table-fixed">
               <TableCaption class="sr-only">
-                Execution history
+                Execution history, newest first. Select a flow name to open its execution.
               </TableCaption>
               <TableHeader>
-                <TableRow class="bg-muted/40">
-                  <TableHead aria-sort="descending">
-                    Created <span class="text-xs">(newest)</span>
+                <TableRow class="hover:bg-transparent [&>th]:font-normal [&>th]:text-muted-foreground">
+                  <TableHead
+                    aria-sort="descending"
+                    class="w-34 ps-5"
+                  >
+                    Created
                   </TableHead>
                   <TableHead>Flow</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Trigger node</TableHead>
-                  <TableHead>Source</TableHead>
-                  <TableHead>Worker</TableHead>
-                  <TableHead class="text-right">
-                    Elapsed
+                  <TableHead class="w-36">
+                    Status
                   </TableHead>
-                  <TableHead><span class="sr-only">Execution actions</span></TableHead>
+                  <TableHead class="w-36">
+                    Source
+                  </TableHead>
+                  <TableHead class="w-36">
+                    Worker
+                  </TableHead>
+                  <TableHead class="w-24 text-right">
+                    Duration
+                  </TableHead>
+                  <TableHead class="w-24">
+                    <span class="sr-only">Execution actions</span>
+                  </TableHead>
                 </TableRow>
               </TableHeader>
-              <TableBody>
+              <TableBody
+                v-for="day in days"
+                :key="day.key"
+                class="not-last:border-b"
+              >
+                <TableRow class="bg-muted/40 hover:bg-muted/40">
+                  <th
+                    colspan="7"
+                    scope="rowgroup"
+                    class="px-5 py-2 text-left text-sm font-medium"
+                  >
+                    {{ day.label }}
+                  </th>
+                </TableRow>
                 <TableRow
-                  v-for="row in state.results.page.executions"
+                  v-for="row in day.rows"
                   :key="row.id"
+                  class="group/row relative [&>td]:py-3"
                 >
-                  <TableCell class="tabular-nums">
-                    <time :datetime="row.createdAt">{{ formatTime(row.createdAt) }}</time>
+                  <TableCell class="ps-5 text-muted-foreground tabular-nums">
+                    <time
+                      :datetime="row.createdAt"
+                      :title="formatTime(row.createdAt)"
+                    >{{ clockTime(row.createdAt) }}</time>
                   </TableCell>
-                  <TableCell class="max-w-56 font-medium whitespace-normal wrap-break-word">
-                    {{ row.flowName }}
-                  </TableCell>
-                  <TableCell><StatusBadge :status="row.status" /></TableCell>
-                  <TableCell class="max-w-64 whitespace-normal wrap-break-word">
-                    <div class="font-medium">
-                      {{ triggerName(row) }}
-                    </div>
-                    <div
-                      v-if="row.triggerNodeType"
-                      class="text-xs text-muted-foreground"
+                  <TableCell class="pe-6 whitespace-normal wrap-break-word">
+                    <!-- The link covers the row, so a click anywhere opens the execution. -->
+                    <RouterLink
+                      :to="executionLink(row)"
+                      :aria-label="openLabel(row)"
+                      class="font-medium outline-none group-hover/row:underline after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
                     >
-                      {{ row.triggerNodeType }}
+                      {{ row.flowName }}
+                    </RouterLink>
+                    <div
+                      class="mt-0.5 text-muted-foreground"
+                      :title="row.triggerNodeType || undefined"
+                    >
+                      {{ triggerName(row) }}
                     </div>
                   </TableCell>
                   <TableCell>
-                    <div>{{ sourceLabel(row.source) }}</div>
+                    <StatusBadge
+                      :status="row.status"
+                      :class="cn('-ms-2 text-sm', badgeClass(row.status))"
+                    />
+                  </TableCell>
+                  <TableCell class="whitespace-normal">
+                    {{ sourceLabel(row.source) }}
+                    <Badge
+                      v-if="row.retry"
+                      variant="outline"
+                      class="ms-1"
+                    >
+                      Retry
+                    </Badge>
+                  </TableCell>
+                  <TableCell class="text-muted-foreground">
+                    <!-- Above the row link, so the full ID can be hovered and selected. -->
+                    <div
+                      class="relative z-10 w-fit max-w-full truncate"
+                      :title="row.workerId"
+                    >
+                      <ExecutionWorker :worker-id="row.workerId" />
+                    </div>
+                  </TableCell>
+                  <TableCell class="text-right tabular-nums">
+                    {{ elapsed(row.elapsedSeconds) }}
+                  </TableCell>
+                  <TableCell class="pe-4">
+                    <div class="flex items-center justify-end gap-1 text-muted-foreground">
+                      <Button
+                        v-if="canDebug(row)"
+                        as-child
+                        size="icon-sm"
+                        variant="ghost"
+                        class="relative z-10"
+                      >
+                        <RouterLink
+                          :to="executionLink(row, true)"
+                          :aria-label="openLabel(row, true)"
+                          title="Copy to canvas"
+                        >
+                          <SquarePen aria-hidden="true" />
+                        </RouterLink>
+                      </Button>
+                      <ChevronRight
+                        class="size-4"
+                        aria-hidden="true"
+                      />
+                    </div>
+                  </TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+          </div>
+          <div class="space-y-6 lg:hidden">
+            <section
+              v-for="day in days"
+              :key="day.key"
+            >
+              <h3 class="mb-2 text-sm font-medium">
+                {{ day.label }}
+              </h3>
+              <ul class="divide-y overflow-hidden rounded-xl border">
+                <li
+                  v-for="row in day.rows"
+                  :key="row.id"
+                  class="relative space-y-2 p-4 text-sm"
+                >
+                  <div class="flex items-start justify-between gap-3">
+                    <div class="min-w-0 wrap-break-word">
+                      <RouterLink
+                        :to="executionLink(row)"
+                        :aria-label="openLabel(row)"
+                        class="text-base font-medium outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
+                      >
+                        {{ row.flowName }}
+                      </RouterLink>
+                      <div class="text-muted-foreground">
+                        {{ triggerName(row) }}
+                      </div>
+                    </div>
+                    <StatusBadge
+                      :status="row.status"
+                      :class="badgeClass(row.status)"
+                    />
+                  </div>
+                  <div class="flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums">
+                    <time
+                      :datetime="row.createdAt"
+                      :title="formatTime(row.createdAt)"
+                    >{{ clockTime(row.createdAt) }}</time>
+                    <span><span class="sr-only">Duration: </span>{{ elapsed(row.elapsedSeconds) }}</span>
+                    <span><span class="sr-only">Source: </span>{{ sourceLabel(row.source) }}</span>
                     <Badge
                       v-if="row.retry"
                       variant="outline"
                     >
                       Retry
                     </Badge>
-                  </TableCell>
-                  <TableCell class="max-w-48 whitespace-normal">
-                    <ExecutionWorker :worker-id="row.workerId" />
-                  </TableCell>
-                  <TableCell class="text-right tabular-nums">
-                    {{ elapsed(row.elapsedSeconds) }}
-                  </TableCell>
-                  <TableCell class="text-right whitespace-nowrap">
-                    <Button
-                      as-child
-                      size="sm"
-                      variant="ghost"
+                  </div>
+                  <div class="flex items-center justify-between gap-3 text-muted-foreground">
+                    <div
+                      class="relative z-10 min-w-0 truncate"
+                      :title="row.workerId"
                     >
-                      <RouterLink
-                        :to="executionLink(row)"
-                        :aria-label="openLabel(row)"
-                      >Open</RouterLink>
-                    </Button>
+                      Worker: <ExecutionWorker :worker-id="row.workerId" />
+                    </div>
                     <Button
                       v-if="canDebug(row)"
                       as-child
                       size="sm"
-                      variant="ghost"
+                      variant="outline"
+                      class="relative z-10 text-foreground"
                     >
                       <RouterLink
                         :to="executionLink(row, true)"
                         :aria-label="openLabel(row, true)"
-                      >Copy to canvas</RouterLink>
+                      >
+                        Copy to canvas
+                      </RouterLink>
                     </Button>
-                  </TableCell>
-                </TableRow>
-              </TableBody>
-            </Table>
+                  </div>
+                </li>
+              </ul>
+            </section>
           </div>
-          <ul class="space-y-2 lg:hidden">
-            <li
-              v-for="row in state.results.page.executions"
-              :key="row.id"
-              class="space-y-2 rounded-lg border p-3 text-sm"
-            >
-              <div class="flex items-start justify-between gap-2">
-                <span class="min-w-0 font-medium wrap-break-word">{{ row.flowName }}</span>
-                <StatusBadge :status="row.status" />
-              </div>
-              <div class="flex justify-between gap-2 text-xs text-muted-foreground">
-                <time :datetime="row.createdAt">{{ formatTime(row.createdAt) }}</time>
-                <span class="tabular-nums">{{ elapsed(row.elapsedSeconds) }}</span>
-              </div>
-              <div class="wrap-break-word">
-                <div><span class="text-muted-foreground">Trigger node:</span> <span class="font-medium">{{ triggerName(row) }}</span></div>
-                <div
-                  v-if="row.triggerNodeType"
-                  class="text-xs text-muted-foreground"
-                >
-                  {{ row.triggerNodeType }}
-                </div>
-              </div>
-              <div>
-                <span class="text-muted-foreground">Worker:</span> <ExecutionWorker :worker-id="row.workerId" />
-              </div>
-              <div class="flex items-center justify-between gap-2">
-                <div>
-                  <span class="text-muted-foreground">Source:</span> {{ sourceLabel(row.source) }}
-                  <Badge
-                    v-if="row.retry"
-                    variant="outline"
-                    class="ms-1"
-                  >
-                    Retry
-                  </Badge>
-                </div>
-                <div class="flex flex-wrap justify-end">
-                  <Button
-                    as-child
-                    size="sm"
-                    variant="ghost"
-                  >
-                    <RouterLink
-                      :to="executionLink(row)"
-                      :aria-label="openLabel(row)"
-                    >Open</RouterLink>
-                  </Button>
-                  <Button
-                    v-if="canDebug(row)"
-                    as-child
-                    size="sm"
-                    variant="ghost"
-                  >
-                    <RouterLink
-                      :to="executionLink(row, true)"
-                      :aria-label="openLabel(row, true)"
-                    >Copy to canvas</RouterLink>
-                  </Button>
-                </div>
-              </div>
-            </li>
-          </ul>
         </template>
         <nav
           v-if="state.results.page.executions.length || state.results.cursors.length > 1"
           aria-label="Execution pages"
-          class="mt-3 flex flex-wrap items-center justify-between gap-2"
+          class="mt-4 flex flex-wrap items-center justify-between gap-2"
         >
           <span class="text-sm text-muted-foreground">Page {{ state.results.cursors.length }}</span>
           <div class="flex gap-2">

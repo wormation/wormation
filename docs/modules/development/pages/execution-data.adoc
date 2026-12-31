@@ -21,7 +21,7 @@ Workers use a generated UUID unless you set `WORMATION_WORKER_ID`.
 Several processes can share a configured ID. Use a label safe to share with
 everyone who can read executions, including API clients.
 
-Choose *Open*, open the trigger and select *Input* to see its ordered input items.
+Select a run, open the trigger and select *Input* to see its ordered input items.
 When the input has been split or wrapped, select *Original event ($run.input)* to inspect the complete event.
 If repeated request or record metadata exceeds 16 MiB on one input page, later rows show
 `truncated` and `page metadata limit`. Inspect the original event or request a smaller page.
