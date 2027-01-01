@@ -4,6 +4,91 @@ Plan 386 measures local builds through verification of all three images for
 both CPUs. Track GHCR transfers, anonymous pulls and GitHub Release creation
 separately. A cache hit alone cannot establish a release speedup.
 
+## Release dependency cache (plan 510, 2027-01-01)
+
+[v0.84.0](https://github.com/wormation/wormation/actions/runs/53137100688)
+ran without a persistent release cache. Both jobs ran concurrently:
+
+| Linux CPU | Build and verify | Native Cargo dependencies | Workspace libraries | Final Cargo build |
+|---|---:|---:|---:|---:|
+| AMD64 | 1,054 s | 535 s | 142 s | 264 s |
+| ARM64 | 1,045 s | 507 s | 145 s | 287 s |
+
+The last three columns use Cargo's elapsed times. The Wasm and UI stages
+overlap the native build. The separate publish job took 92 seconds.
+
+### Operating the cache
+
+The `RELEASE_CACHE` Actions repository variable controls `images_publish.yml`:
+
+| Value | Stable tag | Manual rehearsal on `main` |
+|---|---|---|
+| unset or `off` | Skip all cache transfers | Skip all cache transfers |
+| `read` | Import if available | Import if available |
+| `write` | Import; seed on a miss after verification | Import only |
+
+Rehearse with `read` before enabling `write`. Keep the GHCR package
+`wormation/wormation-buildcache` private and grant this repository Actions
+access. Only trusted publishers may write: BuildKit reuses executable code.
+The native jobs have read access and the existing publish job copies the
+verified layouts only after publishing the three indexes. The first eligible
+tag seeds each missing CPU; check the next tag for `CACHED` on both
+`cargo chef cook` lines. Local builds and the benchmark use separate paths.
+
+Each `rust-<arch>-<hash>` tag identifies a Dockerfile and `cargo chef`
+recipe. Different recipes cannot overwrite one another. BuildKit checks its
+own layer keys too. The planner disables implicit test and example discovery
+in workspace crates under `crates/`; it retains explicit targets. The audit
+and application build use the original manifests. The exported cache includes
+intermediate source layers, so keep secrets out of the Docker build context.
+
+Cache artifacts expire after one day. During package maintenance remove
+unused recipe versions from **wormation-buildcache** only, keeping the latest
+working recipe for each CPU. For suspected corruption, set `RELEASE_CACHE`
+to `off`, remove the affected cache version and re-enable `write` after
+checking package access. A cache miss or failed transfer logs a warning;
+the standard image, notice, restart and release checks remain mandatory.
+
+### Reproducing the comparison
+
+Apply the same candidate Dockerfile to isolated v0.83.0 and v0.84.0 trees.
+For each tree, use an independent `docker-container` builder and run:
+
+```sh
+docker buildx build -f docker/Dockerfile --target release-recipe \
+  --output type=local,dest=.wormation/recipe .
+shasum -a 256 .wormation/recipe/recipe.json
+```
+
+Both trees produced the same recipe on Linux AMD64 (emulated) and ARM64
+(native) on Apple silicon. On ARM64 the v0.83.0 native and Wasm dependency
+stages took 121.7 s and 33.1 s on a clean builder. A loopback registry
+round trip with `regctl` 0.12.0 restored the v0.83.0 cache on a separate
+builder for v0.84.0. Both dependency stages reported `CACHED`.
+
+A fresh ARM64 builder then ran the full v0.84.0 Bake group with `--pull`
+and the restored cache on `server` and `worker`. Bake took 224.5 s, excluding
+cache retrieval and runtime checks. Both cooks hit; the application compiled
+from the new sources. All three images passed the notice checks. Start → Code
+survived container recreation and both binaries reported v0.84.0 at `e45ed95b`.
+The original local cache contained 1,595,003,506 compressed layer bytes.
+A separate forced zstd recompression trial transferred 1,436,671,967 bytes
+through the local registry. Production requests zstd level 1 for new layers
+and lets BuildKit reuse existing compressed layers.
+
+In a separate ARM64 profiling build, add `--timings` to both native
+`cargo build` commands and export `/src/target/cargo-timings/` from the
+`build` stage. The longest library units were integrations (47.3 s), nodes
+(40.7 s) and plugin-host (37.5 s). The final build was dominated by the
+server binary (75.7 s), MCP library (40.8 s) and worker binary (33.4 s).
+These units overlap. Cargo did not isolate linker time for the binaries.
+
+For hosted trials compare disabled, empty and previous-revision caches on
+the same runner classes with matching base digests. Record three trials per
+case, including cache export, artifact transfer and promotion, the slower
+build job and elapsed time through image publication. Local transfer times
+do not establish a GitHub Actions speedup.
+
 ## Starting point, 2026-12-24
 
 The original amd64-only workflow reports these durations for “Build and verify

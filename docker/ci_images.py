@@ -9,6 +9,7 @@ import tomllib
 
 import images
 import local_images as local
+import release_cache as cache
 import releases
 from images import ARCHES, SERVICES, require
 
@@ -17,9 +18,15 @@ def build(root, arch, tag, commit, rehearsal):
     require(local.architectures("native") == [arch], f"Expected a native {arch} Docker engine")
     require(local.release_commit(tag, rehearsal=rehearsal) == commit, "Unexpected checkout")
     root.mkdir(parents=True, exist_ok=False)
-    local.build(root, tag, commit, [arch], True, rehearsal=rehearsal)
+    mode = os.environ.get("RELEASE_CACHE", "off")
+    key, source = None, None
+    if mode in ("read", "write"):
+        key, source = cache.optional(cache.restore, cache.ROOT, arch) or (None, None)
+    local.build(root, tag, commit, [arch], True, rehearsal=rehearsal, cache_from=source)
     # Each job uploads only its own CPU directory, including the final checksums.
     (root / "verified.json").rename(root / arch / "verified.json")
+    if not rehearsal and mode == "write" and key and not source:
+        cache.optional(cache.export, cache.ROOT / "output", arch, key, commit)
 
 
 def collect(root, tag, commit):

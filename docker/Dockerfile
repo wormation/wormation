@@ -19,7 +19,17 @@ COPY examples/plugins/code examples/plugins/code
 COPY examples/plugins/hello examples/plugins/hello
 
 FROM workspace AS planner
-RUN cargo chef prepare
+# Only change Cargo's discovery in the planner. Explicit targets, the license
+# inventory and the real build still use the checked-in workspace.
+RUN for manifest in crates/*/Cargo.toml; do \
+        for key in autotests autoexamples; do \
+            grep -q "^${key}[[:space:]]*=" "$manifest" || \
+                sed -i "/^\[package\]$/a ${key} = false" "$manifest" || exit 1; \
+        done; \
+    done && cargo chef prepare
+
+FROM scratch AS release-recipe
+COPY --from=planner /src/recipe.json /
 
 # Fetch and audit the locked graph without invalidating the UI for Rust edits.
 # Preserve Cargo's auto-discovered target names, with empty source placeholders.
@@ -60,20 +70,30 @@ COPY examples/node-smoke-tests/fixtures/*.json examples/node-smoke-tests/fixture
 RUN pnpm -C admin-ui typecheck
 
 # Keep dependencies in reusable BuildKit layers.
-FROM chef AS wasm
+FROM chef AS wasm-deps
 RUN rustup target add wasm32-wasip2
 COPY --from=planner /src/recipe.json .
 RUN cargo chef cook --release --locked --target wasm32-wasip2 -p wormation-code-plugin
+
+FROM wasm-deps AS wasm
 # Only these workspace members participate in the guest build.
 COPY Cargo.toml Cargo.lock ./
 COPY crates/expr crates/expr
 COPY examples/plugins/code examples/plugins/code
 RUN cargo build --release --locked --target wasm32-wasip2 -p wormation-code-plugin
 
-FROM ${CHEF_IMAGE} AS build
+FROM ${CHEF_IMAGE} AS native-deps
 WORKDIR /src
 COPY --from=planner /src/recipe.json .
 RUN cargo chef cook --release --locked -p wormation-server -p wormation-worker
+
+# Export both dependency graphs from the same builder, without compiling
+# the application or running a second license/UI build.
+FROM scratch AS release-deps
+COPY --from=native-deps /src/recipe.json /native.json
+COPY --from=wasm-deps /src/recipe.json /wasm.json
+
+FROM native-deps AS build
 # Compile the workspace libraries before the two crates that embed the Git
 # revision. Cargo Chef supplies a temporary worker library; discard it before
 # copying the real sources so even older checkout timestamps are safe.
