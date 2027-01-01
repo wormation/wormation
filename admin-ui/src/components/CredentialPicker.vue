@@ -2,12 +2,12 @@
 import { KeyRound, Pencil, Plus } from '@lucide/vue'
 import { computed, onMounted, ref, watch, type AriaAttributes } from 'vue'
 
-import { credentialClient, errorMessage } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { CredentialOAuthStatus, type Credential } from '@/gen/wormation/v1/credential_pb'
 import { useAuthStore } from '@/stores/auth'
 
 import CredentialEditor from './CredentialEditor.vue'
+import { credentialOptions } from './credentialOptions'
 import SimpleSelect from './SimpleSelect.vue'
 
 const props = defineProps<{
@@ -20,6 +20,8 @@ const props = defineProps<{
   fixedBaseUrl?: string
   control?: AriaAttributes
   needsApproval?: boolean
+  sharedOptions?: ReturnType<typeof credentialOptions>
+  unavailableMessage?: string
 }>()
 const emit = defineEmits<{
   picked: [credential: Credential | undefined]
@@ -28,13 +30,10 @@ const emit = defineEmits<{
 }>()
 const model = defineModel<string>()
 const auth = useAuthStore()
-const credentials = ref<Credential[]>([])
-const savedOnly = ref<string[]>([])
+const { credentials, savedOnly, error, loading, remember, ensure } = props.sharedOptions ?? credentialOptions()
 const creationTypes = computed(() => props.types.filter(type => !savedOnly.value.includes(type)))
-const error = ref('')
 const open = ref(false)
 const editing = ref<Credential>()
-const loading = ref(true)
 function restoreFocus(event: Event) {
   const picker = document.getElementById(props.inputId)
   if (!picker || open.value) return
@@ -55,6 +54,8 @@ const options = computed(() => {
 const selected = computed(() => credentials.value.find((item) => item.id === model.value))
 watch(selected, credential => emit('resolved', credential))
 const missing = computed(() => !loading.value && !error.value && !!model.value && !options.value.some((item) => item.value === model.value))
+const noTargetAccount = computed(() => !!props.sharedOptions && !loading.value && !error.value &&
+  !options.value.some(option => option.value !== 'anonymous'))
 const canEdit = computed(() => auth.administrator && !!selected.value && !missing.value && !props.disabled)
 const editableOAuthId = computed(() => canEdit.value && selected.value?.oauthAuthorizedAt ? selected.value.id : undefined)
 const selection = computed(() => {
@@ -69,6 +70,9 @@ const accessHint = computed(() => {
   }
   if (props.needsApproval || !props.types.length) {
     return 'Ask an administrator to approve the destination and credential type under Plugins → Manage capabilities.'
+  }
+  if (auth.administrator && noTargetAccount.value) {
+    return 'No matching accounts yet. Use + to create a connection for this release.'
   }
   if (!auth.administrator && !options.value.some(option => option.value !== 'anonymous')) {
     return props.types.some(type => type.startsWith('plugin:'))
@@ -108,17 +112,7 @@ const oauthNotice = computed(() => {
   return undefined
 })
 
-onMounted(async () => {
-  try {
-    const result = await credentialClient.listCredentials({})
-    credentials.value = result.credentials
-    savedOnly.value = result.savedOnlyPluginTypes ?? []
-  } catch (err) {
-    error.value = errorMessage(err)
-  } finally {
-    loading.value = false
-  }
-})
+onMounted(ensure)
 
 function openCreate() {
   editing.value = undefined
@@ -133,9 +127,7 @@ function openEdit() {
 defineExpose({ editableOAuthId, openEdit })
 
 function onSaved(credential: Credential) {
-  const index = credentials.value.findIndex((item) => item.id === credential.id)
-  if (index >= 0) credentials.value[index] = credential
-  else credentials.value.push(credential)
+  remember(credential)
   if (!editing.value) pick(credential.id)
   else emit('edited', credential)
 }
@@ -159,8 +151,8 @@ function pick(value?: string) {
       :model-value="selection"
       class="min-w-0 flex-1 [&_[data-slot=select-value]]:truncate"
       :options="options"
-      :disabled="disabled"
-      :placeholder="missing ? 'Unavailable credential' : 'Select credential…'"
+      :disabled="disabled || (noTargetAccount && !options.length)"
+      :placeholder="noTargetAccount && !options.length ? 'No matching accounts' : missing ? 'Unavailable credential' : 'Select credential…'"
       @update:model-value="pick"
     >
       <template #selected="{ option }">
@@ -197,7 +189,7 @@ function pick(value?: string) {
     role="alert"
     class="text-xs text-destructive"
   >
-    {{ error || 'The selected credential is no longer available.' }}
+    {{ error || unavailableMessage || 'The selected credential is no longer available.' }}
   </p>
   <div
     v-else-if="oauthNotice"

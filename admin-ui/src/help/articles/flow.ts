@@ -37,8 +37,9 @@ export default {
       title: 'Review plugin upgrades',
       paragraphs: [
         'The toolbar shows Review plugin upgrades when a newer stable release is enabled for at least one node. The count includes each eligible node once. To switch to another enabled version manually, open the node settings.',
-        'Select an installed release and the nodes to change. Check digest prefixes and origins. Review selection shows changed fields and disconnected ports. Edit the temporary JSON or ask the Flow Assistant for field mappings. Accept a mapping only if the fields mean the same thing.',
-        'Deselect blocked nodes or correct them, then review again. Apply to draft makes one undoable edit. Test downstream expressions before publishing. Keep the old installation and grants for rollback.',
+        'Select an installed release and the nodes to change. Check digest prefixes and origins. Review selection shows which nodes are ready and what needs attention. Expand Release changes to see field and permission changes.',
+        'Choose a Target connection by name. Check that the account can perform the operation. If other selected nodes use the same previous account, choose “Use this connection for…” to update the listed nodes too. If an account is missing, ask an administrator to check Manage capabilities on the target release, then choose Refresh connections.',
+        'Use Advanced configuration for manual JSON corrections or ask the Flow Assistant for field mappings. Accept a mapping only if the fields mean the same thing. Review ready nodes only lets you leave the others on their current version. Apply to draft makes one undoable edit. Test downstream expressions before publishing. Keep the old installation and grants for rollback.',
       ],
     },
     {

@@ -1001,11 +1001,25 @@ Check the source, version and digest. Select up to 100 nodes for one installed
 release. An older version can be selected explicitly. Missing exports cannot
 be mapped automatically.
 
-Choose *Review selection*. Correct required fields in the temporary JSON,
-or deselect nodes with incompatible connections. Ask an administrator to
-approve credential reuse in *Manage capabilities* if needed.
+Choose *Review selection*. Each node shows its status and any issues to
+resolve. Expand *Release changes* to see field and permission changes.
+
+If a connection is unavailable, choose a *Target connection* by name.
+Check that the account can perform each operation, especially writes.
+To use it on other selected nodes of the same target type that still use
+the same original account, check the node names and choose *Use this
+connection for…*. Changing a connection triggers a new review.
+If the account is missing, an administrator can check *Manage capabilities*
+on the target release and approve reuse where supported. Choose *Refresh
+connections* afterward. If the releases have incompatible credential
+definitions, the administrator can create and authorize a target account
+using the plus button. Account changes are separate from draft edits.
+
+Use *Advanced configuration* for other corrections to the temporary JSON.
+To leave unresolved nodes on their current release, choose *Review ready
+nodes only*. Check the new selection before applying.
 *Apply to draft* rechecks the selection and updates it as one undoable edit.
-Cancel discards the temporary changes. Test sample inputs, downstream
+Cancel discards the temporary node changes. Test sample inputs, downstream
 expressions and error paths before publishing. Retain the old installation
 and grants for paused runs and rollback. To roll back a publication, restore
 the previous revision, test it and publish it again.

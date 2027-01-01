@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Fixed
+
+- Choose a connection by name during a plugin upgrade, reuse the choice across matching nodes and review ready nodes separately. The flow editor now shows blockers beside each node and groups shared release notes.
+
 ## [0.84.0] - 2027-01-01
 
 ### Added

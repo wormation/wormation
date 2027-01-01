@@ -32,13 +32,22 @@ export type EdgeData = {
 export const NODE_COMPONENT = 'wormation'
 
 export function parseConfig(json: string): Config {
-  if (!json.trim()) return {}
+  return tryParseConfig(json) ?? {}
+}
+
+/** Temporary edits need to distinguish malformed input from an empty object. */
+export function tryParseConfig(json: string): Config | undefined {
+  if (!json.trim()) return undefined
   try {
     const value: unknown = JSON.parse(json)
-    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Config) : {}
+    if (isConfig(value)) return value
   } catch {
-    return {}
+    return undefined
   }
+}
+
+function isConfig(value: unknown): value is Config {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
 export function port(p: string | null | undefined): string {
