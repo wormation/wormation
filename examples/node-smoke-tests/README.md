@@ -1,6 +1,6 @@
 # Node smoke test flows
 
-Import these flow bundles using **Flows → Import JSON** or **Environments → Flow bundles → Import bundle**.
+As a tenant admin or owner, import these flow bundles using **Admin settings → Environments → Flow bundles → Import bundle**.
 
 ## Approval v2
 

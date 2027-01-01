@@ -98,7 +98,7 @@ async fn admin_grant_obeys_live_policy(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
-    wormation_app::environments::create(&pool, other, None, "foreign")
+    wormation_app::environments::create(&pool, other, None, "foreign", false)
         .await
         .unwrap();
     assert_eq!(
@@ -190,12 +190,20 @@ async fn admin_grant_obeys_live_policy(pool: PgPool) {
     .unwrap();
     assert_eq!(event, json!({"tool":"purge_archived_flows"}));
     // Narrow the grant while the caller still has the full tenant role.
+    call(
+        "set_environment_protection",
+        json!({"name":"qa", "protected":true}),
+    )
+    .await;
+    let variable = json!({"environment":"qa","name":"flag","value_json":"true"});
+    call("set_environment_variable", variable.clone()).await;
     let limited = [
         "get_management_context",
         "list_workflow_endpoints",
         "create_environment",
         "purge_archived_flows",
         "list_environments",
+        "set_environment_variable",
     ]
     .map(String::from);
     assert!(
@@ -204,6 +212,15 @@ async fn admin_grant_obeys_live_policy(pool: PgPool) {
             .unwrap()
     );
     assert!(client.list_prompts(None).await.unwrap().prompts.is_empty());
+    assert!(
+        client
+            .call_tool(tool(
+                "set_environment_protection",
+                json!({"name":"qa", "protected":false})
+            ))
+            .await
+            .failed()
+    );
     assert!(
         client
             .read_resource(ReadResourceRequestParams::new(
@@ -239,6 +256,16 @@ async fn admin_grant_obeys_live_policy(pool: PgPool) {
                 .contains("Tool unavailable")
         );
     }
+    assert!(
+        client
+            .call_tool(tool("set_environment_variable", variable.clone()))
+            .await
+            .failed()
+    );
+    wormation_app::environments::set_protection(&pool, tenant, None, "qa", false)
+        .await
+        .unwrap();
+    call("set_environment_variable", variable.clone()).await;
     let info = call("get_management_context", json!({})).await;
     assert!(
         !info["tools"]
@@ -258,6 +285,12 @@ async fn admin_grant_obeys_live_policy(pool: PgPool) {
     assert!(
         client
             .call_tool(tool("get_management_context", json!({})))
+            .await
+            .is_err()
+    );
+    assert!(
+        client
+            .call_tool(tool("set_environment_variable", variable))
             .await
             .is_err()
     );

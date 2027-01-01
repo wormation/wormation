@@ -469,12 +469,13 @@ test('discover an MCP tool, pin a skill and execute the agent', async ({ page, b
   expect(bundleJson).toContain('"format": 5')
   expect(bundleJson).toContain('order-support@1')
   expect(bundleJson).not.toContain(server.id)
-  await page.goto('/flows')
+  await page.goto('/admin/settings/environments')
   const review = page.getByRole('dialog', { name: 'Review bundled skills' })
   const conflict = bundleJson.replace('Use find_order to check the status.', 'Changed instructions')
   await page.locator('input[type="file"]').setInputFiles({
     name: 'conflict.json', mimeType: 'application/json', buffer: Buffer.from(conflict),
   })
+  await page.getByRole('button', { name: 'Import bundle' }).click()
   await expect(review).toContainText('Changed instructions')
   await expect(review.getByRole('button', { name: 'Confirm import' })).toBeDisabled()
   await review.getByLabel('Destination').selectOption('create')
@@ -485,8 +486,10 @@ test('discover an MCP tool, pin a skill and execute the agent', async ({ page, b
   await page
     .locator('input[type="file"]')
     .setInputFiles({ name: 'agent.json', mimeType: 'application/json', buffer: Buffer.from(bundleJson) })
+  await page.getByRole('button', { name: 'Import bundle' }).click()
   await expect(review).toContainText('Reuse identical revision v1')
   await review.getByRole('button', { name: 'Confirm import' }).click()
+  await page.getByRole('link', { name: 'Open imported draft' }).click()
   await expect(page).toHaveURL(/\/flows\/[^/]+$/)
   await expect(page.locator('.rm-node')).toHaveCount(2)
 })

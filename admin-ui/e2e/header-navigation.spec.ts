@@ -95,7 +95,7 @@ test('the header groups its links, adapts to the space and follows every design 
   await page.getByLabel('Password', { exact: true }).fill(admin.password)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   const nav = page.locator('header').getByRole('navigation', { name: 'Main navigation' })
-  const labels = ['Flows', 'Library', 'Executions', 'Approvals', 'Chat', 'Tables', 'KV', 'Dashboards', 'AI', 'Credentials', 'Environments']
+  const labels = ['Flows', 'Library', 'Executions', 'Approvals', 'Chat', 'Tables', 'KV', 'Dashboards', 'AI', 'Credentials', 'Variables']
   await expect(nav.getByRole('link')).toHaveText(labels)
   await expect(nav.locator('[data-nav-separator]')).toHaveCount(3)
 

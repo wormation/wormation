@@ -35,12 +35,14 @@ test('load a gRPC definition by reflection and upload, call the method and build
     }
     const flowId = () => new URL(page.url()).pathname.split('/').at(-1) ?? ''
 
-    await page.goto('/flows')
+    await page.goto('/admin/settings/environments')
     await page.getByLabel('Email', { exact: true }).fill(account.email)
     await page.getByLabel('Password', { exact: true }).fill(account.password)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
     const importFlow = (path: string) => page.locator('input[type="file"]').setInputFiles(path)
     await importFlow(resolve(import.meta.dirname, '../../examples/node-smoke-tests/67-grpc-request.json'))
+    await page.getByRole('button', { name: 'Import bundle' }).click()
+    await page.getByRole('link', { name: 'Open imported draft' }).click()
     await expect(page).toHaveURL(/\/flows\/[^/]+$/)
     const id = flowId()
     expect(await execute(id, '{}', 'order')).toEqual([{ id: '7', status: 'ready' }])

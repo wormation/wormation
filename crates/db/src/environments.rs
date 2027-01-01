@@ -21,11 +21,30 @@ impl Variable {
     }
 }
 
-pub async fn list_names(pool: &PgPool, tenant: Uuid) -> Result<Vec<String>> {
-    Ok(sqlx::query_scalar(
-        "SELECT name FROM environments WHERE tenant_id = $1
-         UNION
-         SELECT name FROM referenced_environments WHERE tenant_id = $1 AND name <> ''",
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    ReadOnly,
+    Editor,
+    Admin,
+}
+
+#[derive(sqlx::FromRow)]
+pub struct Environment {
+    pub name: String,
+    /// None means the name is only referenced, e.g. by a saved draft.
+    pub protected: Option<bool>,
+}
+
+pub async fn catalog(pool: &PgPool, tenant: Uuid) -> Result<Vec<Environment>> {
+    Ok(sqlx::query_as(
+        "WITH names AS (
+            SELECT name FROM environments WHERE tenant_id = $1
+            UNION
+            SELECT name FROM referenced_environments WHERE tenant_id = $1 AND name <> ''
+         )
+         SELECT n.name, e.protected FROM names n
+         LEFT JOIN environments e ON e.tenant_id = $1 AND e.name = n.name
+         ORDER BY n.name <> 'default', n.name COLLATE \"C\"",
     )
     .bind(tenant)
     .fetch_all(pool)
@@ -36,15 +55,49 @@ pub async fn register(
     tx: &mut Transaction<'_, Postgres>,
     tenant: Uuid,
     name: &str,
+    protected: bool,
 ) -> Result<bool> {
     let result = sqlx::query(
-        "INSERT INTO environments (tenant_id, name) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        "INSERT INTO environments (tenant_id, name, protected) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
     )
     .bind(tenant)
     .bind(name)
+    .bind(protected)
     .execute(&mut **tx)
     .await?;
     Ok(result.rows_affected() != 0)
+}
+
+pub async fn protection(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Uuid,
+    name: &str,
+) -> Result<Option<bool>> {
+    Ok(
+        sqlx::query_scalar("SELECT protected FROM environments WHERE tenant_id=$1 AND name=$2")
+            .bind(tenant)
+            .bind(name)
+            .fetch_optional(&mut **tx)
+            .await?,
+    )
+}
+
+pub async fn set_protection(
+    tx: &mut Transaction<'_, Postgres>,
+    tenant: Uuid,
+    name: &str,
+    protected: bool,
+) -> Result<bool> {
+    Ok(
+        sqlx::query("UPDATE environments SET protected=$3 WHERE tenant_id=$1 AND name=$2")
+            .bind(tenant)
+            .bind(name)
+            .bind(protected)
+            .execute(&mut **tx)
+            .await?
+            .rows_affected()
+            == 1,
+    )
 }
 
 pub async fn list(pool: &PgPool, tenant: Uuid, environment: Option<&str>) -> Result<Vec<Variable>> {
@@ -115,9 +168,6 @@ pub async fn change(
         .bind(tenant).bind(&variable.environment).bind(&variable.name).bind(&variable.value)
         .execute(&mut **tx).await?
     };
-    if !remove && updated.rows_affected() != 0 && variable.environment != "default" {
-        register(tx, tenant, &variable.environment).await?;
-    }
     Ok(updated.rows_affected() != 0)
 }
 

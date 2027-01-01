@@ -2,11 +2,12 @@ import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 
 import { errorMessage, versionClient } from '@/api/client'
+import type { EnvironmentInfo } from '@/gen/wormation/v1/version_pb'
 import { useAuthStore } from '@/stores/auth'
 
 type Catalog =
   | { status: 'idle' | 'loading' }
-  | { status: 'ready'; names: string[] }
+  | { status: 'ready'; names: string[]; environments: EnvironmentInfo[] }
   | { status: 'error'; message: string }
 
 export const useEnvironmentStore = defineStore('environments', () => {
@@ -23,8 +24,8 @@ export const useEnvironmentStore = defineStore('environments', () => {
 
   async function fetchNames(signal: AbortSignal) {
     try {
-      const { names } = await versionClient.listEnvironments({}, { signal })
-      if (!signal.aborted) catalog.value = { status: 'ready', names }
+      const { names, environments } = await versionClient.listEnvironments({}, { signal })
+      if (!signal.aborted) catalog.value = { status: 'ready', names, environments }
     } catch (failure) {
       if (!signal.aborted) catalog.value = { status: 'error', message: errorMessage(failure) }
     } finally {

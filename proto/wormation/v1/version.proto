@@ -17,6 +17,7 @@ service VersionService {
   rpc SetFlowActive(SetFlowActiveRequest) returns (SetFlowActiveResponse);
   rpc ListEnvironments(ListEnvironmentsRequest) returns (ListEnvironmentsResponse);
   rpc CreateEnvironment(CreateEnvironmentRequest) returns (CreateEnvironmentResponse);
+  rpc SetEnvironmentProtection(SetEnvironmentProtectionRequest) returns (SetEnvironmentProtectionResponse);
   rpc ListVariables(ListVariablesRequest) returns (ListVariablesResponse);
   rpc ListWorkflowVariables(ListWorkflowVariablesRequest) returns (ListWorkflowVariablesResponse);
   rpc GetWorkflowVariable(GetWorkflowVariableRequest) returns (GetWorkflowVariableResponse);
@@ -180,10 +181,28 @@ message SetFlowActiveRequest {
 message SetFlowActiveResponse { Flow flow = 1; }
 
 message ListEnvironmentsRequest {}
-message ListEnvironmentsResponse { repeated string names = 1; }
+message EnvironmentInfo {
+  string name = 1;
+  bool registered = 2;
+  bool protected = 3;
+  bool can_write = 4;
+}
 
-message CreateEnvironmentRequest { string name = 1; }
+message ListEnvironmentsResponse {
+  repeated string names = 1;
+  repeated EnvironmentInfo environments = 2;
+}
+
+message CreateEnvironmentRequest {
+  string name = 1;
+  bool protected = 2;
+}
 message CreateEnvironmentResponse {}
+message SetEnvironmentProtectionRequest {
+  string name = 1;
+  optional bool protected = 2;
+}
+message SetEnvironmentProtectionResponse {}
 
 message WorkflowVariableScope {
   optional string flow_id = 1;

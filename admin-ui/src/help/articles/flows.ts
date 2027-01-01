@@ -7,7 +7,7 @@ export default {
       title: 'Create or import a flow',
       steps: [
         'Select New flow to open an editor with a Start node. Open an existing flow by selecting its name.',
-        'Use Import JSON for a flow or flow bundle file. Imported flows are drafts; review them in the editor before you publish or activate them.',
+        'Use Import JSON for one flow. Tenant admins and owners import bundles under Admin settings → Environments. Review imported drafts before publishing or activating them.',
         'If a bundle credential has no unique match by name and type, the draft opens with a warning on the affected node. Double-click the node and choose or create a credential, then save the draft.',
       ],
     },
@@ -42,7 +42,7 @@ export default {
         'Open Node updates to find outdated nodes in drafts and published flows. Use the Built-in upgrade assistant to review and save several drafts together. Publish each tested draft separately.',
         'Open Data Flow Map to see which systems your published flows use and follow the paths between steps.',
         'Operators and higher roles can open Health in the same overview to check published versions, triggers, dependencies, and recent production activity, including for inactive flows.',
-        'Editors and higher roles can use Export published flows on Health to download a bundle of published versions.',
+        'Tenant admins and owners can export published versions under Admin settings → Environments.',
       ],
     },
   ],

@@ -13,7 +13,7 @@ const updates = useUpdatesStore()
 const groups = computed(() => {
   const sections = visibleAdminSettings(auth)
   return [
-    { label: 'Current tenant', name: auth.activeTenant?.name, sections: sections.filter(({ access }) => access === 'administrator') },
+    { label: 'Current tenant', name: auth.activeTenant?.name, sections: sections.filter(({ access }) => access !== 'installationAdmin') },
     { label: 'Installation', name: undefined, sections: sections.filter(({ access }) => access === 'installationAdmin') },
   ].filter((group) => group.sections.length)
 })

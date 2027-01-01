@@ -96,8 +96,10 @@ test('pick an MCP tool, map its arguments, run it and create the same node over 
   if (!agentFlow) throw new Error('Expected the flow created over MCP')
   expect(await execute(agentFlow.id, '{}')).toContain('Ready to collect')
 
-  await page.goto('/flows')
+  await page.goto('/admin/settings/environments')
   await page.locator('input[type="file"]').setInputFiles(resolve(import.meta.dirname, '../../examples/node-smoke-tests/66-mcp-tool-call.json'))
+  await page.getByRole('button', { name: 'Import bundle' }).click()
+  await page.getByRole('link', { name: 'Open imported draft' }).click()
   await expect(page).toHaveURL(/\/flows\/[^/]+$/)
   const example = new URL(page.url()).pathname.split('/').at(-1) ?? ''
   expect(await execute(example, '{}', 'lookup')).toContain('Ready to collect')

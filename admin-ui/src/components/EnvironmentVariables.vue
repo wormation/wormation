@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Check, Database, Plus, Search } from '@lucide/vue'
+import { Code, ConnectError } from '@connectrpc/connect'
+import { Check, Database, LockKeyhole, Plus, Search } from '@lucide/vue'
 import { computed, onScopeDispose, ref, useId, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
@@ -17,7 +18,7 @@ import type { EnvironmentVariable } from '@/gen/wormation/v1/version_pb'
 import { useAuthStore } from '@/stores/auth'
 import { useEnvironmentStore } from '@/stores/environments'
 
-const props = defineProps<{ editable?: boolean }>()
+const props = defineProps<{ manage?: boolean }>()
 const auth = useAuthStore()
 const store = useEnvironmentStore()
 const route = useRoute()
@@ -29,18 +30,19 @@ const revision = ref(0)
 const busy = ref(false)
 const saveError = ref('')
 const tenant = computed(() => store.tenantId)
-const canEdit = computed(() => props.editable && auth.administrator && !!tenant.value)
+const canManage = computed(() => props.manage && auth.administrator && !!tenant.value)
 const environment = computed(() => {
   const requested = route.query.environment
   if (requested === undefined) return 'default'
   return typeof requested === 'string' ? requested : ''
 })
 const available = computed(() => store.catalog.status === 'ready' && store.catalog.names.includes(environment.value))
-const names = computed(() => {
+const entries = computed(() => store.catalog.status === 'ready' ? store.catalog.environments : [])
+const selected = computed(() => entries.value.find(entry => entry.name === environment.value))
+const canEdit = computed(() => auth.editor && !!tenant.value && selected.value?.registered && selected.value.canWrite)
+const filtered = computed(() => {
   const filter = search.value.trim().toLowerCase()
-  return store.catalog.status === 'ready'
-    ? store.catalog.names.filter((name) => name.toLowerCase().includes(filter))
-    : []
+  return entries.value.filter(entry => entry.name.toLowerCase().includes(filter))
 })
 
 type VariableList =
@@ -49,7 +51,7 @@ type VariableList =
   | { status: 'error'; message: string }
 
 type Draft =
-  | { kind: 'environment'; name: string }
+  | { kind: 'environment'; name: string; protected: boolean }
   | { kind: 'add' | 'edit'; name: string; valueJson: string }
 
 const variables = ref<VariableList>({ status: 'idle' })
@@ -58,6 +60,7 @@ let disposed = false
 onScopeDispose(() => { disposed = true })
 
 watch(tenant, () => store.load(true), { immediate: true })
+watch(tenant, () => { search.value = '' })
 watch([tenant, environment], () => { editor.value = undefined }, { flush: 'sync' })
 watch([tenant, environment, available, revision], async ([tenantId, name, exists], _, cleanup) => {
   if (!tenantId || !exists) {
@@ -93,11 +96,30 @@ function close(open: boolean) {
   if (!open && !busy.value) editor.value = undefined
 }
 
+async function toggleProtection() {
+  const entry = selected.value
+  const tenantId = tenant.value
+  if (!canManage.value || !entry?.registered || busy.value) return
+  busy.value = true
+  try {
+    await versionClient.setEnvironmentProtection({ name: entry.name, protected: !entry.protected })
+    if (!disposed && tenantId === tenant.value) await store.load(true)
+  } catch (error) {
+    if (!disposed && tenantId === tenant.value) notifyError('Could not change environment protection', { error })
+  } finally {
+    busy.value = false
+  }
+}
+
+function refreshIfDenied(error: unknown) {
+  if (error instanceof ConnectError && error.code === Code.PermissionDenied) void store.load(true)
+}
+
 async function save() {
   const draft = editor.value
   const tenantId = tenant.value
   const name = environment.value
-  if (!draft || !tenantId || !canEdit.value || busy.value) return
+  if (!draft || !tenantId || busy.value || !(draft.kind === 'environment' ? canManage.value : canEdit.value)) return
 
   saveError.value = ''
   if (!/^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$/.test(draft.name)) {
@@ -108,7 +130,7 @@ async function save() {
   busy.value = true
   try {
     if (draft.kind === 'environment') {
-      await versionClient.createEnvironment({ name: draft.name })
+      await versionClient.createEnvironment({ name: draft.name, protected: draft.protected })
       if (disposed || tenantId !== tenant.value) return
       const refresh = store.load(true)
       if (editor.value === draft) {
@@ -129,7 +151,10 @@ async function save() {
       toast.success('Variable saved')
     }
   } catch (failure) {
-    if (editor.value === draft) saveError.value = errorMessage(failure)
+    if (editor.value === draft) {
+      saveError.value = errorMessage(failure)
+      refreshIfDenied(failure)
+    }
   } finally {
     busy.value = false
   }
@@ -153,7 +178,10 @@ async function remove(variable: EnvironmentVariable) {
     if (environment.value === variable.environment) reloadVariables()
     toast.success('Variable removed')
   } catch (failure) {
-    if (!disposed && tenantId === tenant.value) notifyError('Could not remove the variable', { error: failure })
+    if (!disposed && tenantId === tenant.value) {
+      notifyError('Could not remove the variable', { error: failure })
+      refreshIfDenied(failure)
+    }
   } finally {
     busy.value = false
   }
@@ -168,13 +196,13 @@ async function remove(variable: EnvironmentVariable) {
           <Database class="size-4 text-muted-foreground" /> Environments
         </h2>
         <Button
-          v-if="canEdit"
+          v-if="canManage"
           size="icon-sm"
           variant="outline"
           aria-label="New environment"
           title="New environment"
           :disabled="busy"
-          @click="begin({ kind: 'environment', name: '' })"
+          @click="begin({ kind: 'environment', name: '', protected: false })"
         >
           <Plus />
         </Button>
@@ -215,7 +243,7 @@ async function remove(variable: EnvironmentVariable) {
         Loading environments…
       </p>
       <p
-        v-else-if="!names.length"
+        v-else-if="!filtered.length"
         class="text-sm text-muted-foreground"
       >
         No matching environments.
@@ -226,7 +254,7 @@ async function remove(variable: EnvironmentVariable) {
         class="max-h-64 space-y-0.5 overflow-auto p-0.5 md:max-h-[28rem]"
       >
         <RouterLink
-          v-for="name in names"
+          v-for="{ name, protected: locked } in filtered"
           :key="name"
           v-slot="{ href, navigate }"
           :to="{ query: { ...route.query, environment: name } }"
@@ -240,6 +268,12 @@ async function remove(variable: EnvironmentVariable) {
             @click="navigate"
           >
             <span class="min-w-0 wrap-anywhere">{{ name }}</span>
+            <LockKeyhole
+              v-if="locked"
+              role="img"
+              aria-label="Protected"
+              class="ms-auto size-4 shrink-0 text-muted-foreground"
+            />
             <Check
               v-if="environment === name"
               class="size-4 shrink-0 text-primary-text"
@@ -268,22 +302,40 @@ async function remove(variable: EnvironmentVariable) {
             {{ variables.rows.length }} {{ variables.rows.length === 1 ? 'variable' : 'variables' }}
           </p>
         </div>
-        <template v-if="available">
-          <Button
-            v-if="canEdit"
-            size="sm"
-            variant="outline"
-            :disabled="busy || variables.status !== 'ready'"
-            @click="begin({ kind: 'add', name: '', valueJson: '&quot;&quot;' })"
-          >
-            <Plus /> Add variable
-          </Button>
-          <slot
-            name="actions"
-            :environment="environment"
-          />
-        </template>
+        <label
+          v-if="canManage && selected?.registered"
+          class="flex items-center gap-2 text-sm"
+        >
+          <input
+            type="checkbox"
+            :checked="selected.protected"
+            :disabled="busy"
+            @click.prevent="toggleProtection"
+          > Protected
+        </label>
+        <Button
+          v-if="available && canEdit"
+          size="sm"
+          variant="outline"
+          :disabled="busy || variables.status !== 'ready'"
+          @click="begin({ kind: 'add', name: '', valueJson: '&quot;&quot;' })"
+        >
+          <Plus /> Add variable
+        </Button>
       </header>
+      <p
+        v-if="selected && !selected.registered"
+        class="mb-3 text-sm text-muted-foreground"
+      >
+        This name is referenced by a workflow or setting. A tenant admin must register it before variables can be edited.
+      </p>
+      <p
+        v-else-if="selected?.protected || (canManage && selected)"
+        class="mb-3 text-sm text-muted-foreground"
+      >
+        {{ selected.protected ? 'Protected. Only tenant admins and owners can change variables.' : 'Protection immediately stops editor changes.' }}
+        Editors can still read all values.
+      </p>
       <p
         v-if="!available && store.catalog.status === 'ready'"
         class="text-sm text-muted-foreground"
@@ -430,8 +482,17 @@ async function remove(variable: EnvironmentVariable) {
                 spellcheck="false"
               />
             </div>
+            <label
+              v-if="editor.kind === 'environment'"
+              class="flex items-center gap-2 text-sm"
+            >
+              <input
+                v-model="editor.protected"
+                type="checkbox"
+              > Protected
+            </label>
             <div
-              v-if="editor.kind !== 'environment'"
+              v-else
               class="space-y-2"
             >
               <Label :for="`${id}-json`">Value (JSON)</Label>
@@ -456,7 +517,10 @@ async function remove(variable: EnvironmentVariable) {
               >
                 Cancel
               </Button>
-              <Button type="submit">
+              <Button
+                type="submit"
+                :disabled="editor.kind === 'environment' ? !canManage : !canEdit"
+              >
                 {{ editor.kind === 'environment' ? 'Create environment' : 'Save variable' }}
               </Button>
             </DialogFooter>

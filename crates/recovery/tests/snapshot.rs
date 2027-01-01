@@ -8,6 +8,67 @@ use wormation_db::{
 use wormation_recovery::{snapshot, verify};
 use zeroize::Zeroizing;
 
+#[sqlx::test(migrations = false)]
+#[ignore = "needs Postgres (just test-db)"]
+async fn fresh_db_restores_implicit_default_and_legacy_environments_as_protected(pool: PgPool) {
+    wormation_db::MIGRATOR
+        .run_to(20270101090000, &pool)
+        .await
+        .unwrap();
+    let owner: Uuid = sqlx::query_scalar(
+        "INSERT INTO users(tenant_id,email,password_hash,super_admin)
+         VALUES($1,'owner@example.test','unused',true) RETURNING id",
+    )
+    .bind(TENANT)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO environments(tenant_id,name) VALUES ($1,'qa')")
+        .bind(TENANT)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let op = recovery::freeze(&pool, TENANT, owner, &[2; 32], false)
+        .await
+        .unwrap();
+    snapshot::backup(
+        pool.clone(),
+        TENANT,
+        op,
+        dir.path().to_owned(),
+        Zeroizing::new([3; 32]),
+    )
+    .await
+    .unwrap();
+    let path = dir.path().join(format!("{op}.wormation-backup"));
+    wormation_db::MIGRATOR.run(&pool).await.unwrap();
+    let (_, digest, _) =
+        wormation_recovery::restore::inspect(&path, &[3; 32], path.metadata().unwrap().len())
+            .unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    let restored = wormation_recovery::restore::apply(
+        &mut tx,
+        &path,
+        &[3; 32],
+        wormation_recovery::restore::Destination {
+            owner,
+            slug: "legacy",
+            name: "Legacy",
+            expected: &digest,
+        },
+    )
+    .await
+    .unwrap();
+    let policies: Vec<(String, bool)> =
+        sqlx::query_as("SELECT name,protected FROM environments WHERE tenant_id=$1 ORDER BY name")
+            .bind(restored)
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(policies, [("default".into(), true), ("qa".into(), true)]);
+}
+
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
 async fn indexed_tables_restore_across_majors(pool: PgPool) {
@@ -424,6 +485,13 @@ async fn linked_table(
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
 async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: PgPool) {
+    sqlx::query("UPDATE environments SET protected=false WHERE tenant_id=$1 AND name='default'")
+        .bind(TENANT)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO environments(tenant_id,name,protected) VALUES ($1,'qa',false),($1,'prod',true)")
+        .bind(TENANT).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO kv_entries(tenant_id,manual,key,value,bytes,writer,expires_at)
         SELECT $1,mode,'orders.pageSize','50',2,'user',now()+interval '1 day' FROM unnest(ARRAY[true,false]) mode")
         .bind(TENANT).execute(&pool).await.unwrap();
@@ -681,6 +749,20 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         .unwrap();
     tx.commit().await.unwrap();
     assert_ne!(TENANT, restored);
+    let policies: Vec<(String, bool)> =
+        sqlx::query_as("SELECT name,protected FROM environments WHERE tenant_id=$1 ORDER BY name")
+            .bind(restored)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        policies,
+        [
+            ("default".into(), false),
+            ("prod".into(), true),
+            ("qa".into(), false)
+        ]
+    );
     let restored_keys: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM kv_entries a JOIN kv_entries b
         ON a.manual=b.manual AND a.key=b.key AND a.value=b.value AND a.expires_at=b.expires_at

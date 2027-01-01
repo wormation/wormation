@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { ChevronRight, CircleCheck, CircleX, Download, PowerOff, RefreshCw, TriangleAlert } from '@lucide/vue'
+import { ChevronRight, CircleCheck, CircleX, PowerOff, RefreshCw, TriangleAlert } from '@lucide/vue'
 import { refDebounced } from '@vueuse/core'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
-import { errorMessage, flowClient, versionClient } from '@/api/client'
+import { errorMessage, flowClient } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import FlowActivityBars from '@/flow/FlowActivityBars.vue'
@@ -14,8 +14,6 @@ import OverviewGroup from '@/flow/OverviewGroup.vue'
 import OverviewVerdict from '@/flow/OverviewVerdict.vue'
 import { sum } from '@/flow/health'
 import { FlowHealthState, type ListFlowHealthResponse } from '@/gen/wormation/v1/flow_pb'
-import { downloadJson } from '@/lib/download'
-import { notifyError } from '@/lib/errorNotifications'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -28,7 +26,6 @@ const checkedAt = ref<Date>()
 const loading = ref(false)
 const failure = ref('')
 const revision = ref(0)
-const exporting = ref(false)
 
 const { FAILING, WARNING, HEALTHY, INACTIVE } = FlowHealthState
 const groups = [
@@ -124,17 +121,6 @@ const successRate = computed(() => {
   return total ? `${Math.floor(succeeded.value / total * 1000) / 10}%` : ''
 })
 
-async function exportPublishedFlows() {
-  exporting.value = true
-  try {
-    const { bundleJson } = await versionClient.exportBundle({ publishedFleet: true })
-    downloadJson(bundleJson, 'wormation-published-fleet.bundle.json')
-  } catch (error) {
-    notifyError('Could not export published flows', { error })
-  } finally {
-    exporting.value = false
-  }
-}
 </script>
 
 <template>
@@ -163,15 +149,6 @@ async function exportPublishedFlows() {
         >
           <RefreshCw :class="{ 'motion-safe:animate-spin': loading }" />
           Refresh
-        </Button>
-        <Button
-          v-if="auth.editor"
-          variant="outline"
-          :disabled="exporting"
-          @click="exportPublishedFlows"
-        >
-          <Download />
-          Export published flows
         </Button>
       </div>
     </div>

@@ -223,11 +223,25 @@ IDs. Catalog reads require `flows:read`; setting or clearing the icon requires
 
 == Variables
 
-In *Environments*, editors can search the tenant's environments and look up
-non-secret JSON values. Use *Manage variables* to open the selected environment
-in *Admin settings* → *Environment variables*. Tenant administrators can create
-environments and add, edit, or remove variables there. An environment remains
-available when it has no variables. Every tenant has a `default` environment.
+Open *Variables* in the main menu. Editors, tenant administrators and owners
+can search environments and add, edit or remove non-secret JSON values.
+Editors can change keys only in registered, unprotected environments.
+A name referenced by a draft or setting alone requires registration first.
+Removing the last key leaves the environment registered.
+
+Tenant administrators and owners create environments in *Admin settings* →
+*Environments*. Select *Protected* at creation or toggle it later, including
+on `default`. Protection immediately blocks editor changes to all keys,
+including new ones. Editors can still read the values. New environments
+start unprotected unless you select *Protected*.
+
+On upgrade, existing environments and `default` start protected. Restoring
+an older backup without a protection policy also preserves admin-only writes.
+New backups retain each setting. Bookmarks for `/environments` and
+`/admin/settings/environment-variables` keep `?environment=…` and open
+*Variables* for editors or *Environments* for tenant admins and owners.
+Upgrade all server replicas before deploying the UI or granting access.
+Older replicas still allow editors to transfer bundles.
 
 Choose an environment in *Flow settings → Runs*. Simply browsing the
 environment list does not change any flow. The flow's draft uses the choice once
@@ -239,7 +253,10 @@ Credentials are the place for passwords and tokens.
 
 == Flow bundles
 
-In *Environments* → *Flow bundles*, export one or more draft flows and
+Only tenant administrators and owners can transfer bundles, even without
+variables. Delegated bundle transfers require both `admin` and `flows:write`.
+In *Admin settings* → *Environments* → *Flow bundles*, select draft flows
+or leave the selection empty for all drafts. You can
 optionally include the non-secret variables from a source environment.
 Include referenced subflows and error flows in the same
 bundle so the importer can remap their IDs. The bundle stores credential names
@@ -253,7 +270,8 @@ each tenant. Tags travel with the flow.
 
 Import into the intended tenant and choose the target environment. Imports add
 inactive drafts. If the bundle includes variables, a tenant administrator
-applies those values to the target environment. A tenant can hold one flow per
+applies those values without changing the target environment's protection.
+A tenant can hold one flow per
 bundle flow key; use a different tenant for a separate deployment copy.
 
 == Flow archive
@@ -420,11 +438,12 @@ Both need `flows:read` and `runs:read`. The full inventory of all published flow
 available with the `list_published_fleet` MCP tool and the same scopes. Use `next_after` to
 page workflows, or set `flow_id` and `detail_offset` to continue a workflow's details.
 
-Editors can use *Export published flows* on *Health* to download all published graphs
+Tenant admins and owners can use *Admin settings* → *Environments* →
+*Export published flows* to download all published graphs
 in a single portable bundle of up to 200 flows and 2 MiB. Its batches of at
 most 50 flows share one ID map, so a workflow can refer to a target in
 another batch. Missing or unpublished dependencies block the export.
-Import the file through *Environments* → *Flow bundles*. All batches are
+Import the file through *Admin settings* → *Environments* → *Flow bundles*. All batches are
 imported together as inactive drafts. The export excludes environment
 variables and uses credential names and types; provision matching
 credentials in the destination tenant first. For full-instance recovery,

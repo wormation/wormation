@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use wormation_app::{
     Error, bundles,
-    environments::{self, VariableChange},
+    environments::{self, Access, VariableChange},
 };
 use wormation_db::{
     DEFAULT_TENANT_ID as TENANT, MIGRATOR, PgPool, Uuid,
@@ -33,6 +33,122 @@ async fn save_flow(pool: &PgPool, id: Option<Uuid>, environment: &str) -> Uuid {
     .unwrap()
     .unwrap()
     .id
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn protection_is_checked_under_the_write_lock(pool: PgPool) {
+    let other: Uuid =
+        sqlx::query_scalar("INSERT INTO tenants (slug,name) VALUES ('other','Other') RETURNING id")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    environments::create(&pool, other, None, "foreign", false)
+        .await
+        .unwrap();
+    save_flow(&pool, None, "draft_only").await;
+    environments::create(&pool, TENANT, None, "prod", true)
+        .await
+        .unwrap();
+    environments::create(&pool, TENANT, None, "qa", false)
+        .await
+        .unwrap();
+    let write = |tenant, access, name: &str, mode| {
+        environments::change(
+            &pool,
+            tenant,
+            None,
+            access,
+            Variable::new(name.into(), "region".into(), json!("west")),
+            mode,
+        )
+    };
+    for name in ["prod", "missing", "draft_only", "foreign", "default"] {
+        for mode in [
+            VariableChange::Create,
+            VariableChange::Upsert,
+            VariableChange::Remove,
+        ] {
+            assert!(matches!(
+                write(TENANT, Access::Editor, name, mode).await,
+                Err(Error::Permission(_))
+            ));
+        }
+    }
+    let entries = environments::catalog(&pool, TENANT, Access::Editor)
+        .await
+        .unwrap();
+    assert_eq!(
+        entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+        ["default", "draft_only", "prod", "qa"]
+    );
+    assert!(!entries[1].registered && !entries[1].can_write);
+    assert!(entries[2].protected && !entries[2].can_write);
+    assert!(entries[3].registered && entries[3].can_write);
+    write(other, Access::Editor, "default", VariableChange::Create)
+        .await
+        .unwrap();
+    write(TENANT, Access::Admin, "prod", VariableChange::Create)
+        .await
+        .unwrap();
+    assert!(matches!(
+        write(TENANT, Access::ReadOnly, "qa", VariableChange::Create).await,
+        Err(Error::Permission(_))
+    ));
+    let mut tx = pool.begin().await.unwrap();
+    wormation_db::environments::lock(&mut tx, TENANT)
+        .await
+        .unwrap();
+    wormation_db::environments::set_protection(&mut tx, TENANT, "qa", true)
+        .await
+        .unwrap();
+    let pending = write(TENANT, Access::Editor, "qa", VariableChange::Create);
+    tokio::pin!(pending);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut pending)
+            .await
+            .is_err()
+    );
+    tx.commit().await.unwrap();
+    assert!(matches!(pending.await, Err(Error::Permission(_))));
+    assert_eq!(
+        environments::values(&pool, TENANT, Some("qa"))
+            .await
+            .unwrap(),
+        json!({})
+    );
+    environments::set_protection(&pool, TENANT, None, "qa", false)
+        .await
+        .unwrap();
+    write(TENANT, Access::Editor, "qa", VariableChange::Create)
+        .await
+        .unwrap();
+    write(TENANT, Access::Editor, "qa", VariableChange::Remove)
+        .await
+        .unwrap();
+    write(TENANT, Access::Editor, "qa", VariableChange::Create)
+        .await
+        .unwrap();
+    let mut import = pool.begin().await.unwrap();
+    bundles::write_variables(
+        &mut import,
+        TENANT,
+        "prod",
+        [("region".into(), json!("east"))].into(),
+    )
+    .await
+    .unwrap();
+    import.commit().await.unwrap();
+    assert!(matches!(
+        write(TENANT, Access::Editor, "prod", VariableChange::Remove).await,
+        Err(Error::Permission(_))
+    ));
+    assert_eq!(
+        environments::values(&pool, TENANT, Some("prod"))
+            .await
+            .unwrap(),
+        json!({"region":"east"})
+    );
 }
 
 #[sqlx::test(migrations = false)]
@@ -97,12 +213,20 @@ async fn fresh_db_environment_catalog_backfills_current_references(pool: PgPool)
     assert_eq!(
         registered,
         [
+            "default",
             "draft_only",
             "git_only",
             "package_only",
             "published_only",
             "variables_only"
         ]
+    );
+    assert!(
+        environments::catalog(&pool, TENANT, Access::Editor)
+            .await
+            .unwrap()
+            .iter()
+            .all(|e| e.protected && !e.can_write)
     );
     assert_eq!(
         environments::values(&pool, TENANT, Some("variables_only"))
@@ -127,8 +251,8 @@ async fn environment_writes_are_tenant_scoped_atomic_and_keep_run_snapshots(pool
     .await
     .unwrap();
     let (a, b) = tokio::join!(
-        environments::create(&pool, TENANT, None, "qa"),
-        environments::create(&pool, TENANT, None, "qa")
+        environments::create(&pool, TENANT, None, "qa", false),
+        environments::create(&pool, TENANT, None, "qa", false)
     );
     assert!(a.is_ok() || b.is_ok());
     assert!(matches!(a.and(b), Err(Error::AlreadyExists(_))));
@@ -145,6 +269,7 @@ async fn environment_writes_are_tenant_scoped_atomic_and_keep_run_snapshots(pool
             &pool,
             TENANT,
             None,
+            Access::Editor,
             variable("qa", json!(1)),
             VariableChange::Create
         ),
@@ -152,6 +277,7 @@ async fn environment_writes_are_tenant_scoped_atomic_and_keep_run_snapshots(pool
             &pool,
             TENANT,
             None,
+            Access::Editor,
             variable("qa", json!(1)),
             VariableChange::Create
         )
@@ -214,6 +340,7 @@ async fn environment_writes_are_tenant_scoped_atomic_and_keep_run_snapshots(pool
         &pool,
         TENANT,
         None,
+        Access::Editor,
         variable("qa", json!(2)),
         VariableChange::Upsert,
     )
@@ -235,6 +362,7 @@ async fn environment_writes_are_tenant_scoped_atomic_and_keep_run_snapshots(pool
         &pool,
         TENANT,
         None,
+        Access::Editor,
         variable("qa", Value::Null),
         VariableChange::Remove,
     )
@@ -271,6 +399,7 @@ async fn variable_limits_allow_editing_at_capacity(pool: PgPool) {
             &pool,
             TENANT,
             None,
+            Access::Editor,
             variable("new_key", Value::Null),
             VariableChange::Create
         )
@@ -282,6 +411,7 @@ async fn variable_limits_allow_editing_at_capacity(pool: PgPool) {
             &pool,
             TENANT,
             None,
+            Access::Editor,
             variable("key_0", json!("x".repeat(4095))),
             VariableChange::Upsert
         )
@@ -298,6 +428,7 @@ async fn variable_limits_allow_editing_at_capacity(pool: PgPool) {
         &pool,
         TENANT,
         None,
+        Access::Editor,
         variable("key_0", Value::Null),
         VariableChange::Upsert,
     )

@@ -15,6 +15,13 @@ export default {
       links: [mcpGuide],
     },
     {
+      title: 'Edit environment variables',
+      paragraphs: [
+        'Request environment-variables:write and approve set_environment_variable to change keys in registered, unprotected environments. To inspect names and values, also request flows:write and approve list_environments and list_environment_variables.',
+        'Protected changes require a tenant admin or owner and confirmed admin scope. Approve create_environment or set_environment_protection separately if you want the agent to manage environments.',
+      ],
+    },
+    {
       title: 'Change access',
       paragraphs: [
         'Select a connection, search for a tool and uncheck it. Save restrictions to block new calls, even if the agent has cached the tool list. Revoke stops all new calls for this grant.',

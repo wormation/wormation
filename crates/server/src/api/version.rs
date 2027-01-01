@@ -509,11 +509,25 @@ impl VersionService for VersionApi {
         &self,
         req: Request<pb::ListEnvironmentsRequest>,
     ) -> Result<Response<pb::ListEnvironmentsResponse>, Status> {
-        let tenant = auth::tenant(&req)?;
-        let names = environments::list(&self.0.pool, tenant)
-            .await
-            .map_err(app_err)?;
-        Ok(Response::new(pb::ListEnvironmentsResponse { names }))
+        let caller = auth::principal(&req)?;
+        let catalog =
+            environments::catalog(&self.0.pool, caller.tenant_id, caller.environment_access())
+                .await
+                .map_err(app_err)?;
+        let names = catalog.iter().map(|e| e.name.clone()).collect();
+        let environments = catalog
+            .into_iter()
+            .map(|e| pb::EnvironmentInfo {
+                name: e.name,
+                registered: e.registered,
+                protected: e.protected,
+                can_write: e.can_write,
+            })
+            .collect();
+        Ok(Response::new(pb::ListEnvironmentsResponse {
+            names,
+            environments,
+        }))
     }
 
     async fn create_environment(
@@ -526,10 +540,32 @@ impl VersionService for VersionApi {
             caller.tenant_id,
             caller.user_id,
             &req.get_ref().name,
+            req.get_ref().protected,
         )
         .await
         .map_err(app_err)?;
         Ok(Response::new(pb::CreateEnvironmentResponse {}))
+    }
+
+    async fn set_environment_protection(
+        &self,
+        req: Request<pb::SetEnvironmentProtectionRequest>,
+    ) -> Result<Response<pb::SetEnvironmentProtectionResponse>, Status> {
+        let caller = auth::principal(&req)?;
+        let input = req.get_ref();
+        let protected = input
+            .protected
+            .ok_or_else(|| Status::invalid_argument("protected required"))?;
+        environments::set_protection(
+            &self.0.pool,
+            caller.tenant_id,
+            caller.user_id,
+            &input.name,
+            protected,
+        )
+        .await
+        .map_err(app_err)?;
+        Ok(Response::new(pb::SetEnvironmentProtectionResponse {}))
     }
 
     async fn list_workflow_variables(
@@ -637,6 +673,7 @@ impl VersionService for VersionApi {
             &self.0.pool,
             caller.tenant_id,
             caller.user_id,
+            caller.environment_access(),
             variable_store::Variable::new(
                 variable.environment.clone(),
                 variable.name.clone(),
@@ -789,9 +826,6 @@ impl VersionService for VersionApi {
         if bundles::skills::included(&bundle.flows) {
             auth::require_scope(&req, Scope::FlowsRead)?;
         }
-        if !bundle.variables.is_empty() {
-            auth::require_scope(&req, Scope::Admin)?;
-        }
         let environment = if input.environment.is_empty() {
             environments::DEFAULT
         } else {
@@ -827,6 +861,16 @@ impl VersionService for VersionApi {
             bundles::prepare_draft_import(bundle.flows, Some(environment), &metadata, &registry)
                 .map_err(app_err)?;
         if !bundle.variables.is_empty() {
+            wormation_db::team::audit(
+                &mut *tx,
+                tenant,
+                caller.user_id,
+                "environment.variables_import",
+                None,
+                &serde_json::json!({"environment":environment, "count":bundle.variables.len()}),
+            )
+            .await
+            .map_err(db_err)?;
             bundles::write_variables(&mut tx, tenant, environment, bundle.variables)
                 .await
                 .map_err(app_err)?;

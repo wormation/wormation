@@ -133,7 +133,7 @@ function declare() {
         @update:model-value="add"
       />
       <RouterLink
-        :to="{ name: 'environments' }"
+        :to="{ name: 'variables' }"
         class="text-sm text-primary-text hover:underline"
       >
         View environment variables

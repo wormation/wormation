@@ -42,6 +42,13 @@ test.each([true, false])('an exported agent asks before calling tools (text: %s)
   expect(agent.nodes[0].configJson).toBe(configJson)
 })
 
+test('directs drafts with pinned skills to the admin bundle exporter', async () => {
+  const agent = create(FlowSchema, {
+    nodes: [{ id: 'a', type: 'ai.agent', configJson: '{"skills":[{"name":"support","revision":1}]}' }],
+  })
+  await expect(downloadFlow(agent)).rejects.toThrow('Admin settings → Environments')
+})
+
 test('names an unnamed flow and warns about development plugins', async () => {
   expect(portableFlow(create(FlowSchema)).filename).toBe('flow.json')
   vi.stubGlobal('URL', { createObjectURL: () => 'blob:', revokeObjectURL: vi.fn() })

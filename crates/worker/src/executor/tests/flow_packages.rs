@@ -1415,6 +1415,7 @@ async fn develops_a_package_node_with_retained_input_from_a_private_helper(pool:
         &pool,
         SOURCE,
         None,
+        environments::Access::Admin,
         variable(1),
         environments::VariableChange::Upsert,
     )
@@ -1548,6 +1549,7 @@ async fn develops_a_package_node_with_retained_input_from_a_private_helper(pool:
         &pool,
         SOURCE,
         None,
+        environments::Access::Admin,
         variable(2),
         environments::VariableChange::Upsert,
     )

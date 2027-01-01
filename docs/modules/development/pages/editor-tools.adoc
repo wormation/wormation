@@ -462,6 +462,10 @@ omits the folder, error flow, versions and run history. It includes pinned
 data and references to credentials, but no credential secrets or samples captured from
 a trigger. Remove sensitive pinned data before you share it.
 
+Flows with pinned agent skills require a bundle. Save the draft, then have
+a tenant admin or owner export it under *Admin settings → Environments →
+Flow bundles*. Use that same section to import any bundle.
+
 Use *Undo* and *Redo* in the flow toolbar to step through
 edits. With the canvas focused, press Ctrl+Z to undo and Ctrl+Shift+Z to redo
 (Cmd+Z and Cmd+Shift+Z on macOS). Returning to the saved draft disables *Save draft*.

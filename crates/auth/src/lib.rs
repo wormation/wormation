@@ -46,6 +46,17 @@ pub struct Principal {
 }
 
 impl Principal {
+    pub fn environment_access(&self) -> wormation_db::environments::Access {
+        use wormation_db::environments::Access;
+        if self.allows(Scope::Admin) {
+            Access::Admin
+        } else if self.allows(Scope::EnvironmentVariablesWrite) {
+            Access::Editor
+        } else {
+            Access::ReadOnly
+        }
+    }
+
     pub fn internal_table_authority(&self) -> wormation_db::internal_tables::Authority {
         use wormation_db::internal_tables::{Access, Authority};
         let access = if !self.allows(Scope::TablesRead) {

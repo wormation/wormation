@@ -19,6 +19,21 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
   which ready branch goes first. Matching numbers appear on the canvas while
   the list is open. MCP clients can use `reorder_outputs` in `patch_flow`.
 
+### Changed
+
+- **Variables:** Editors, tenant admins and owners can manage non-secret
+  environment values from the main menu. Editors can change keys only in
+  registered, unprotected environments. Existing environments (including
+  `default`) and older backups start protected. New environments start
+  unprotected unless an admin selects **Protected**. Delegate editor-level
+  changes with `environment-variables:write`. `flows:write` alone grants no edits.
+- **Environments:** Only tenant admins and owners can create or protect
+  environments and transfer flow bundles, including selected drafts and
+  published flows. Find these actions under **Admin settings → Environments**.
+  Old bookmarks preserve the selection and open **Variables** for editors
+  or **Environments** for admins. Update every server replica before enabling
+  the new UI or granting access.
+
 ### Fixed
 
 - **Flow packages:** A rejected execution cleanup now releases the retention

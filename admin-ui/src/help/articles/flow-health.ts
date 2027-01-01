@@ -40,7 +40,7 @@ export default {
     {
       id: 'export',
       title: 'Export published flows',
-      paragraphs: ['Editors and higher roles can use Export published flows to download the published versions in a single bundle. To export selected drafts, use the bundle action in Flows.'],
+      paragraphs: ['Tenant admins and owners can open Admin settings → Environments → Flow bundles and select Export published flows. Use Export bundle there for selected drafts.'],
     },
   ],
 } satisfies GuideArticle

@@ -1,7 +1,7 @@
 = Environment variables
 
 Look up the variables that configure the server, workers, Admin UI and command-line tools.
-To set values that workflows read, use *Environment variables* in the Admin UI instead.
+To set values that workflows read, open *Admin settings → Environments* in the Admin UI.
 
 == Set a variable
 

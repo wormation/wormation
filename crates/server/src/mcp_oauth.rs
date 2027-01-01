@@ -26,7 +26,7 @@ use wormation_mcp::ManagementTool;
 
 const READ: &str = "flows:read";
 const GRANTS: [&str; 2] = ["authorization_code", "refresh_token"];
-const SCOPES: [(Scope, &str); 14] = [
+const SCOPES: [(Scope, &str); 15] = [
     (Scope::FlowsRead, "Read and validate flows"),
     (
         Scope::FlowsWrite,
@@ -42,6 +42,10 @@ const SCOPES: [(Scope, &str); 14] = [
     (Scope::TablesWrite, "Create, edit and delete rows"),
     (Scope::TablesManage, "Change table schemas"),
     (Scope::KvRead, "Read Test and Live key-value entries"),
+    (
+        Scope::EnvironmentVariablesWrite,
+        "Add, edit and remove variables in registered, unprotected environments",
+    ),
     (
         Scope::KvWrite,
         "Change Test and Live key-value entries (requires kv:read)",
@@ -331,10 +335,11 @@ fn profile_button(profile: &Profile<'_>, scopes: &[String], initial: bool) -> St
 fn picker(tools: &[ManagementTool], scopes: &[String], selected: &[String]) -> String {
     let mut result = String::new();
     let mut category = "";
-    for tool in tools
-        .iter()
-        .filter(|t| t.scopes.iter().all(|s| has(scopes, *s)))
-    {
+    for tool in tools.iter().filter(|t| {
+        t.scopes
+            .iter()
+            .all(|s| wormation_mcp::satisfies_tool_scope(*s, |s| has(scopes, s)))
+    }) {
         if tool.category != category {
             if !category.is_empty() {
                 result.push_str("</section>");
@@ -353,7 +358,13 @@ fn picker(tools: &[ManagementTool], scopes: &[String], selected: &[String]) -> S
              <code>{name}</code><small class=\"scopes\">{}</small><small>{}</small></label>",
             tool.scopes
                 .iter()
-                .map(|s| s.as_str())
+                .map(
+                    |s| if *s == Scope::EnvironmentVariablesWrite && !has(scopes, *s) {
+                        "admin"
+                    } else {
+                        s.as_str()
+                    }
+                )
                 .collect::<Vec<_>>()
                 .join(" "),
             html(&tool.description)
@@ -518,7 +529,12 @@ fn approved_access(
     }
     let tools: Vec<_> = wormation_mcp::management_tools()
         .into_iter()
-        .filter(|t| form.tools.contains_key(&t.name) && t.scopes.iter().all(|s| has(&scopes, *s)))
+        .filter(|t| {
+            form.tools.contains_key(&t.name)
+                && t.scopes
+                    .iter()
+                    .all(|s| wormation_mcp::satisfies_tool_scope(*s, |s| has(&scopes, s)))
+        })
         .map(|t| t.name)
         .collect();
     if scopes.is_empty() || tools.is_empty() || tools.len() != form.tools.len() {
@@ -764,6 +780,22 @@ mod tests {
         };
         let requested = || vec![READ.into(), "admin".into(), "flows:purge".into()];
         assert!(approved_access(requested(), &form).is_err());
+        form.tools
+            .insert("set_environment_variable".into(), "on".into());
+        assert!(approved_access(vec!["flows:write".into()], &form).is_err());
+        assert!(approved_access(requested(), &form).is_err());
+        let write = "environment-variables:write";
+        assert_eq!(
+            approved_access(vec![write.into()], &form).unwrap().0,
+            [write]
+        );
+        form.confirm_admin = Some("yes".into());
+        assert_eq!(
+            approved_access(requested(), &form).unwrap().0,
+            [READ, "admin"]
+        );
+        form.confirm_admin = None;
+        form.tools.clear();
         form.tools.insert("get_flow".into(), "on".into());
         assert_eq!(approved_access(requested(), &form).unwrap().0, [READ]);
         form.confirm_admin = Some("yes".into());

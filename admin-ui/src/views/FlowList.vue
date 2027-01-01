@@ -7,7 +7,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { toast } from 'vue-sonner'
 
-import { errorMessage, flowClient, loadFlowIconChoices, versionClient } from '@/api/client'
+import { errorMessage, flowClient, loadFlowIconChoices } from '@/api/client'
 import IconPicker from '@/components/IconPicker.vue'
 import { notifyError } from '@/lib/errorNotifications'
 import SegmentedControl from '@/components/SegmentedControl.vue'
@@ -20,7 +20,6 @@ import { Input } from '@/components/ui/input'
 import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useConfirm } from '@/composables/useConfirm'
 import { confirmTenantReferences } from '@/flow/variableImport'
-import SkillImport from '@/components/ai/SkillImport.vue'
 import { registerQuickActions } from '@/composables/useQuickActions'
 import FlowDragHandle from '@/flow/FlowDragHandle.vue'
 import FlowFolderDialog from '@/flow/FlowFolderDialog.vue'
@@ -38,7 +37,6 @@ import { directoryRequest, flowListQuery, folderSelection, folderTrail, hasFlowC
 import { formatTime } from '@/flow/runview'
 import { useDirectoryDrag, type DirectoryItem } from '@/flow/useDirectoryDrag'
 import { FlowActivityFilter, FlowDirectoryFiltersSchema, FlowListStateSchema, FlowSchema, FlowVersionView, SubflowRole, type Flow, type FlowFolder, type FlowListState, type SavedFlowListView } from '@/gen/wormation/v1/flow_pb'
-import { downloadJson } from '@/lib/download'
 import { useAuthStore } from '@/stores/auth'
 
 type ListDialog =
@@ -629,20 +627,6 @@ async function exportFlow(id: string) {
   }
 }
 
-async function exportSelectedFlows() {
-  if (!selectedIds.size || selectionLocked.value || transferBusy.value) return
-  transferBusy.value = true
-  try {
-    const { bundleJson } = await versionClient.exportBundle({ flowIds: [...selectedIds] })
-    downloadJson(bundleJson, 'wormation-flows.bundle.json')
-  } catch (error) {
-    notifyError('Could not export the selected flows', { error })
-  } finally {
-    transferBusy.value = false
-  }
-}
-
-const skillImport = ref<InstanceType<typeof SkillImport>>()
 async function importFlow() {
   const input = importFile.value
   const file = input?.files?.[0]
@@ -656,34 +640,22 @@ async function importFlow() {
     }
     const text = await file.text()
     const document: unknown = JSON.parse(text)
-    if (!await confirmTenantReferences(document)) return
     if (document && typeof document === 'object' && ('flows' in document || 'batches' in document)) {
-      const variables = 'variables' in document ? document.variables : undefined
-      if (variables && typeof variables === 'object' && Object.keys(variables).length > 0) {
-        notifyError('Could not import the flow bundle', {
-          message: 'Use Environments → Flow bundles to choose where to import this bundle’s variables.',
-        })
-        return
-      }
-      const skillChoices = await skillImport.value?.review(document)
-      if (!skillChoices) return
-      const { flowIds } = await versionClient.importBundle({ bundleJson: text, skillChoices })
-      const [id] = flowIds
-      if (flowIds.length === 1 && id) {
-        await router.push(`/flows/${id}`)
-      } else {
-        refresh()
-        toast.success(`Imported ${flowIds.length} inactive drafts`)
-      }
+      notifyError('This file is a flow bundle', {
+        message: auth.administrator
+          ? 'Import it under Admin settings → Environments → Flow bundles.'
+          : 'Ask a tenant admin or owner to import this bundle.',
+      })
       return
     }
+    if (!await confirmTenantReferences(document)) return
     const flow = resetPreviewPolicy(fromJsonString(FlowSchema, text))
     if (flow.settings) flow.settings.errorFlowId = ''
     const destination = folderValue.value === 'unfiled' ? '' : folderId.value || undefined
     await saveCopy(flow, flow.name || 'Imported flow', destination, true)
   } catch (error) {
     notifyError('Could not import the flow', {
-      error, message: error instanceof ConnectError ? undefined : 'Choose a valid Wormation flow or flow bundle JSON file.',
+      error, message: error instanceof ConnectError ? undefined : 'Choose a valid Wormation single-flow JSON file.',
     })
   } finally {
     transferBusy.value = false
@@ -736,7 +708,6 @@ registerQuickActions('Flow list actions', [
     ref="directory"
     class="p-5"
   >
-    <SkillImport ref="skillImport" />
     <header class="mb-4 flex flex-wrap items-center justify-between gap-3">
       <h1
         ref="heading"
@@ -1016,14 +987,6 @@ registerQuickActions('Flow list actions', [
           @click="openBulkMove"
         >
           <FolderInput /> Move to folder
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          :disabled="selectionLocked || transferBusy"
-          @click="exportSelectedFlows"
-        >
-          <Download /> {{ version === 'published' ? 'Export draft bundle' : 'Export bundle' }}
         </Button>
         <Button
           size="sm"

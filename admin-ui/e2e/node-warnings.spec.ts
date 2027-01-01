@@ -13,12 +13,14 @@ test('repair imported credentials and inspect other node configuration errors', 
   const account = { email: 'smoke@example.test', password: 'browser-smoke-password' }
   const login = await createClient(AuthService, transport).login(account)
   const caller = { headers: { Authorization: `Bearer ${login.token}` } }
-  await page.goto('/flows')
+  await page.goto('/admin/settings/environments')
   await page.getByLabel('Email', { exact: true }).fill(account.email)
   await page.getByLabel('Password', { exact: true }).fill(account.password)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   const file = page.locator('input[type="file"]')
   await file.setInputFiles(fileURLToPath(new URL('../../examples/agent-skills/order-support.json', import.meta.url)))
+  await page.getByRole('button', { name: 'Import bundle' }).click()
+  await page.getByRole('link', { name: 'Open imported draft' }).click()
   const warnings = page.getByRole('img', { name: /^Configuration warning:/ })
   await expect(warnings).toHaveCount(1)
   await expect(warnings).toHaveAccessibleName(/Order support model/)

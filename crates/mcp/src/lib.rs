@@ -29,7 +29,7 @@ mod permissions;
 mod resources;
 mod starter;
 use permissions::Policy;
-pub use permissions::{ManagementTool, management_tools};
+pub use permissions::{ManagementTool, management_tools, satisfies_tool_scope};
 mod tools;
 mod workflow_endpoints;
 
@@ -155,7 +155,9 @@ async fn authenticate(
                         .is_some_and(|m| m == "tools/call")
                     && let Some(name) = req.headers().get("Mcp-Name").and_then(|v| v.to_str().ok())
                     && let Some((_, required)) = permissions::requirements(name)
-                    && required.iter().any(|s| !identity.principal.allows(*s))
+                    && required.iter().any(|s| {
+                        !satisfies_tool_scope(*s, |scope| identity.principal.allows(scope))
+                    })
                     && required.iter().all(|s| identity.principal.role.allows(*s))
                     && let Some(url) = resource
                         .as_ref()

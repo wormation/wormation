@@ -1076,8 +1076,8 @@ test('open Flow health from Flows, inspect a version, and export published flows
   if (await active.isChecked()) await active.click()
   await expect(active).not.toBeChecked()
 
-  await page.goto(folderUrl)
-  await page.locator('input[type="file"]').setInputFiles({
+  await page.goto('/admin/settings/environments')
+  await page.getByLabel('Bundle JSON').setInputFiles({
     name: 'draft-only.bundle.json',
     mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify({
@@ -1092,6 +1092,8 @@ test('open Flow health from Flows, inspect a version, and export published flows
       }],
     })),
   })
+  await page.getByRole('button', { name: 'Import bundle' }).click()
+  await page.getByRole('link', { name: 'Open imported draft' }).click()
   await expect(page.getByRole('textbox', { name: 'Flow name' })).toHaveValue(draft)
   await expect(page.getByRole('switch', { name: 'Active', exact: true })).toBeDisabled()
 
@@ -1134,6 +1136,8 @@ test('open Flow health from Flows, inspect a version, and export published flows
   await row.getByText('Details', { exact: true }).click()
   await expect(row.getByText('On demand', { exact: true })).toBeVisible()
   await expect(row.getByText('trigger.start', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Export published flows' })).toHaveCount(0)
+  await page.goto('/admin/settings/environments')
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Export published flows' }).click()
   const file = await download

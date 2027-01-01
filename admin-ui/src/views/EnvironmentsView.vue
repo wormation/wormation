@@ -7,6 +7,7 @@ import { errorMessage, versionClient } from '@/api/client'
 import SkillImport from '@/components/ai/SkillImport.vue'
 import EnvironmentSelect from '@/components/EnvironmentSelect.vue'
 import EnvironmentVariables from '@/components/EnvironmentVariables.vue'
+import WorkflowVariables from '@/components/WorkflowVariables.vue'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import FlowIcon from '@/flow/FlowIcon.vue'
@@ -25,6 +26,7 @@ const bundleFile = useTemplateRef('bundleFile')
 const includeVariables = ref(false)
 const exportEnvironment = ref('')
 const target = ref('default')
+const importedDraft = ref<string>()
 const selection = ref<string[]>([])
 const flowsReady = ref(false)
 const flowsError = ref('')
@@ -72,12 +74,20 @@ function exportBundle() {
 }
 
 const skillImport = useTemplateRef('skillImport')
+function exportPublishedFlows() {
+  return action('Could not export published flows', async () => {
+    const { bundleJson } = await versionClient.exportBundle({ publishedFleet: true })
+    downloadJson(bundleJson, 'wormation-published-fleet.bundle.json')
+  })
+}
+
 function importBundle() {
   const input = bundleFile.value
   const file = input?.files?.[0]
   if (!input || !file) return
   const environment = target.value
   return action('Could not import the flow bundle', async () => {
+    importedDraft.value = undefined
     if (file.size > 2 * 1024 * 1024) {
       notifyError('Could not import the flow bundle', { message: 'Bundles are limited to 2 MiB.' })
       return
@@ -89,6 +99,7 @@ function importBundle() {
     if (!skillChoices) return
     const { flowIds } = await versionClient.importBundle({ bundleJson, environment, skillChoices })
     input.value = ''
+    importedDraft.value = flowIds.length === 1 ? flowIds[0] : undefined
     toast.success(`Imported ${flowIds.length} inactive draft(s)`)
     await Promise.all([catalog.load(true), loadFlows()])
   })
@@ -96,7 +107,7 @@ function importBundle() {
 </script>
 
 <template>
-  <div class="h-full overflow-auto">
+  <div>
     <SkillImport ref="skillImport" />
     <div class="space-y-8 p-5">
       <h1 class="text-2xl font-semibold">
@@ -104,24 +115,24 @@ function importBundle() {
       </h1>
       <section class="space-y-3">
         <p class="text-sm text-muted-foreground">
-          Look up non-secret values for <code>$vars</code> expressions. Store secrets in Credentials.
+          Use <code>$vars</code> to read values from the selected environment.
+          Changes apply to future runs. Queued and running executions keep their original values.
+          Store secrets in
+          <RouterLink
+            to="/credentials"
+            class="text-primary-text underline underline-offset-2"
+          >Credentials</RouterLink>.
         </p>
-        <EnvironmentVariables>
-          <template
-            v-if="auth.administrator"
-            #actions="{ environment }"
-          >
-            <Button
-              as-child
-              variant="outline"
-              size="sm"
-            >
-              <RouterLink :to="{ name: 'environment-variables', query: { environment } }">
-                Manage variables
-              </RouterLink>
-            </Button>
-          </template>
-        </EnvironmentVariables>
+        <EnvironmentVariables manage />
+        <div
+          v-if="auth.administrator"
+          class="flex flex-wrap items-center gap-3 rounded-lg border p-3"
+        >
+          <WorkflowVariables tenant />
+          <p class="text-sm">
+            Tenant variables are shared across workflows and can change during a run.
+          </p>
+        </div>
       </section>
       <section class="space-y-3 border-t pt-6">
         <h2 class="text-lg font-semibold">
@@ -200,8 +211,15 @@ function importBundle() {
             </Button>
           </fieldset>
         </form>
+        <Button
+          variant="outline"
+          :disabled="busy"
+          @click="exportPublishedFlows"
+        >
+          Export published flows
+        </Button>
         <p class="pt-2 text-sm text-muted-foreground">
-          Import a bundle as inactive drafts. Only tenant administrators can import bundles containing variables.
+          Import a bundle as inactive drafts. Imported variables keep the target environment’s protection policy.
         </p>
         <form @submit.prevent="importBundle">
           <fieldset
@@ -230,6 +248,13 @@ function importBundle() {
             <Button type="submit">
               Import bundle
             </Button>
+            <RouterLink
+              v-if="importedDraft"
+              :to="`/flows/${importedDraft}`"
+              class="text-sm text-primary-text underline underline-offset-2"
+            >
+              Open imported draft
+            </RouterLink>
           </fieldset>
         </form>
       </section>

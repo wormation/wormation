@@ -33,6 +33,7 @@ impl Role {
             | Scope::CredentialsRead
             | Scope::TablesWrite
             | Scope::KvWrite
+            | Scope::EnvironmentVariablesWrite
             | Scope::DashboardsWrite => Self::Editor,
             Scope::Admin | Scope::FlowsPurge | Scope::TablesManage => Self::Admin,
         };
@@ -96,6 +97,7 @@ mod tests {
                     Scope::DashboardsWrite,
                     Scope::KvRead,
                     Scope::KvWrite,
+                    Scope::EnvironmentVariablesWrite,
                 ],
             ),
             (Role::Admin, Scope::ALL.to_vec()),

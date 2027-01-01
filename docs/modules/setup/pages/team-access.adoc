@@ -45,8 +45,12 @@ after seven days.
 |===
 
 The *Admin settings* sidebar separates settings for the current tenant from
-settings for the whole installation. Tenant administrators and owners see
-*Team*, *Plugins*, *Environment variables*, and *Git sync*. Installation
+settings for the whole installation. Editors, tenant administrators and
+owners can open *Variables* in the main menu. Editors can change values
+in registered, unprotected environments and read protected values.
+Only tenant administrators and owners can open *Environments* to create or
+protect environments and transfer flow bundles. They also have access to
+*Team*, *Plugins* and *Git sync*. Installation
 administrators see *System overview*, *Changelog*, *Workers*, *Tenants*, *Deployment environment*, and *Platform appearance*
 independently of their role in the active tenant.
 

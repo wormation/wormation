@@ -227,7 +227,7 @@ For *Admin*, use a client that can explicitly request these scopes:
 
 [source,text]
 ----
-flows:read flows:write flows:purge runs:read runs:execute credentials:read admin tables:read tables:write tables:manage dashboards:read dashboards:write kv:read kv:write
+flows:read flows:write flows:purge runs:read runs:execute credentials:read admin tables:read tables:write tables:manage dashboards:read dashboards:write kv:read kv:write environment-variables:write
 ----
 
 [WARNING]
@@ -569,7 +569,8 @@ to manual API tokens.
 |===
 |Scope |Allows
 |`flows:read` |List and read flows, inspect node types, read guides and validate graphs.
-|`flows:write` |Create and edit drafts, publish when permitted and change production triggers.
+|`flows:write` |Create and edit drafts, publish when permitted and change production triggers. Read environment names and values with `list_environments` and `list_environment_variables`.
+|`environment-variables:write` |Use `set_environment_variable` to create, edit or remove keys in registered, unprotected environments. Requires editor or higher. Even admins with only this scope have editor limits. Existing clients need a new grant. With OAuth, approve the tool at consent.
 |`runs:execute` |Queue, retry or cancel runs. Draft runs also require `flows:write`. Allows `POST /hooks/\{flow_id}` for an enabled flow.
 |`runs:read` |Read execution history, statuses, retained data and traces.
 |`credentials:read` |Read credential names, IDs and types. Secret values stay private.
@@ -579,7 +580,7 @@ to manual API tokens.
 |`kv:read` |Read shared keys and JSON values in either mode.
 |`kv:write` |Also requires `kv:read`. Choose `set_kv_key` to create a key with `value_json`. Pass the current revision to update it or call `delete_kv_key`. See xref:nodes:nodes.adoc#kv-store[KV Store].
 |`flows:purge` |Preview and permanently purge archived flows, versions and execution history. See xref:development:versioning.adoc[Flow archive].
-|`admin` |Issue service tokens, delete retained executions over gRPC and administer MCP workflow endpoints. Other scopes remain separate.
+|`admin` |Tenant admins and owners can change protected values with `set_environment_variable`, create environments with `create_environment` and change protection with `set_environment_protection`. Approve each OAuth tool separately. Also covers retained execution cleanup with run access and administration of MCP workflow endpoints.
 |===
 
 == Troubleshooting

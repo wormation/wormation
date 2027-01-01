@@ -41,7 +41,8 @@ const groups = computed(() => {
 
 function reason(connection: McpConnection, tool: McpTool) {
   if (!tool.permitted) return 'Unavailable for your role or tenant policy'
-  if (!tool.requiredScopes.every(scope => connection.scopes.includes(scope))) return 'Missing scope'
+  if (!tool.requiredScopes.every(scope => connection.scopes.includes(scope)
+    || (scope === 'environment-variables:write' && connection.scopes.includes('admin')))) return 'Missing scope'
   return connection.tools.includes(tool.name) ? '' : 'Requires new consent'
 }
 

@@ -137,9 +137,9 @@ test('guide contents follow the signed-in menu while standalone articles preserv
       if (role === 'editor' || role === 'admin') primary.push('Package draft')
       if (role !== 'viewer') primary.push('Executions', 'Approvals', 'Chat')
       primary.push('Tables', 'Table', 'KV', 'Dashboards')
-      if (role === 'editor' || role === 'admin') primary.push('AI', 'Credentials', 'Environments')
+      if (role === 'editor' || role === 'admin') primary.push('AI', 'Credentials', 'Variables')
       const settings = role === 'admin'
-        ? ['Admin settings', 'Team', 'Tenant profile', 'Retention', 'Plugins', 'Environment variables', 'Git sync', 'MCP workflow endpoints', 'Flow assistant', 'OAuth apps', 'Secret managers']
+        ? ['Admin settings', 'Team', 'Tenant profile', 'Retention', 'Plugins', 'Environments', 'Git sync', 'MCP workflow endpoints', 'Flow assistant', 'OAuth apps', 'Secret managers']
         : []
       await expect(contents.getByRole('link')).toHaveText([
         'Guide contents', ...primary, 'My profile', ...settings, 'API tokens', 'MCP connections', 'Open-source licenses', 'Account controls', 'Sign in', 'Invitation',
@@ -186,7 +186,11 @@ test('guide contents follow the signed-in menu while standalone articles preserv
       } else {
         await healthLink.click()
         await expect(signedIn).toHaveURL(/\/flows\/health$/)
-        await expect(signedIn.getByRole('button', { name: 'Export published flows' })).toHaveCount(role === 'operator' ? 0 : 1)
+        await expect(signedIn.getByRole('button', { name: 'Export published flows' })).toHaveCount(0)
+        if (role === 'admin') {
+          await signedIn.goto('/admin/settings/environments')
+          await expect(signedIn.getByRole('button', { name: 'Export published flows' })).toBeVisible()
+        }
       }
     } finally {
       await context.close()

@@ -5,21 +5,58 @@ use wormation_db::{
 };
 
 use crate::{Error, Result};
+pub use wormation_db::environments::Access;
 
 pub const DEFAULT: &str = "default";
 
-pub async fn list(pool: &PgPool, tenant: Uuid) -> Result<Vec<String>> {
-    let mut names = environments::list_names(pool, tenant).await?;
-    names.retain(|name| name != DEFAULT);
-    names.sort_unstable();
-    names.insert(0, DEFAULT.into());
-    Ok(names)
+#[derive(serde::Serialize)]
+pub struct Environment {
+    pub name: String,
+    pub registered: bool,
+    pub protected: bool,
+    pub can_write: bool,
 }
 
-pub async fn create(pool: &PgPool, tenant: Uuid, actor: Option<Uuid>, name: &str) -> Result<()> {
+fn can_write(access: Access, protected: Option<bool>) -> bool {
+    match access {
+        Access::Admin => true,
+        Access::Editor => protected == Some(false),
+        Access::ReadOnly => false,
+    }
+}
+
+pub async fn catalog(pool: &PgPool, tenant: Uuid, access: Access) -> Result<Vec<Environment>> {
+    Ok(environments::catalog(pool, tenant)
+        .await?
+        .into_iter()
+        .map(|row| Environment {
+            name: row.name,
+            registered: row.protected.is_some(),
+            protected: row.protected.unwrap_or(false),
+            can_write: can_write(access, row.protected),
+        })
+        .collect())
+}
+
+pub async fn list(pool: &PgPool, tenant: Uuid) -> Result<Vec<String>> {
+    Ok(environments::catalog(pool, tenant)
+        .await?
+        .into_iter()
+        .map(|row| row.name)
+        .collect())
+}
+
+pub async fn create(
+    pool: &PgPool,
+    tenant: Uuid,
+    actor: Option<Uuid>,
+    name: &str,
+    protected: bool,
+) -> Result<()> {
     validate_name(name)?;
     let mut tx = pool.begin().await.map_err(wormation_db::DbError::from)?;
-    if name == DEFAULT || !environments::register(&mut tx, tenant, name).await? {
+    environments::lock(&mut tx, tenant).await?;
+    if name == DEFAULT || !environments::register(&mut tx, tenant, name, protected).await? {
         return Err(Error::AlreadyExists("this environment already exists"));
     }
     wormation_db::team::audit(
@@ -28,10 +65,36 @@ pub async fn create(pool: &PgPool, tenant: Uuid, actor: Option<Uuid>, name: &str
         actor,
         "environment.create",
         None,
-        &serde_json::json!({ "environment": name }),
+        &serde_json::json!({ "environment": name, "protected": protected }),
     )
     .await?;
     tx.commit().await.map_err(wormation_db::DbError::from)?;
+    Ok(())
+}
+
+pub async fn set_protection(
+    pool: &PgPool,
+    tenant: Uuid,
+    actor: Option<Uuid>,
+    name: &str,
+    protected: bool,
+) -> Result<()> {
+    validate_name(name)?;
+    let mut tx = pool.begin().await?;
+    environments::lock(&mut tx, tenant).await?;
+    if !environments::set_protection(&mut tx, tenant, name, protected).await? {
+        return Err(Error::NotFound("registered environment"));
+    }
+    wormation_db::team::audit(
+        &mut *tx,
+        tenant,
+        actor,
+        "environment.protection_change",
+        None,
+        &serde_json::json!({"environment": name, "protected": protected}),
+    )
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -104,18 +167,31 @@ pub async fn change(
     pool: &PgPool,
     tenant: Uuid,
     actor: Option<Uuid>,
+    access: Access,
     variable: Variable,
     mode: VariableChange,
 ) -> Result<()> {
     validate_variable(&variable)?;
     let mut tx = pool.begin().await.map_err(wormation_db::DbError::from)?;
     environments::lock(&mut tx, tenant).await?;
+    // Read after acquiring the lock: a concurrent protection change may have
+    // committed while this request waited. Draft references are not grants.
+    let protected = environments::protection(&mut tx, tenant, &variable.environment).await?;
+    if !can_write(access, protected) {
+        return Err(Error::Permission(
+            "Variable changes require an unprotected, registered environment or tenant admin access.",
+        ));
+    }
     if matches!(mode, VariableChange::Create)
         && environments::contains(&mut tx, tenant, &variable).await?
     {
         return Err(Error::AlreadyExists("this variable already exists"));
     }
     let remove = matches!(mode, VariableChange::Remove);
+    if !remove && protected.is_none() {
+        // Preserve the admin upsert contract for older clients.
+        environments::register(&mut tx, tenant, &variable.environment, false).await?;
+    }
     let changed = environments::change(&mut tx, tenant, &variable, remove).await?;
     if !changed && !remove {
         return Err(Error::Conflict(

@@ -230,7 +230,7 @@ run history. Store secrets in credentials.
   output. A later failure does not undo it; make external effects idempotent.
 
 Use *Flow settings → Runs → Variables* or *Manage variables* on a node. Administrators
-can also open *Admin settings → Environment variables → Variables*. Choose
+can also open *Admin settings → Environments → Variables*. Choose
 the lane before editing. A save is immediate and independent of publishing.
 History pruning, archiving and rollback preserve state; hard deletion removes
 the flow's values. New copies and imports have fresh flow state. Tenant

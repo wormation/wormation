@@ -760,6 +760,9 @@ pub async fn write_variables(
     values: BTreeMap<String, Value>,
 ) -> Result<()> {
     store_env::lock(tx, tenant).await?;
+    if !values.is_empty() {
+        store_env::register(tx, tenant, environment, false).await?;
+    }
     for (name, value) in values {
         let variable = store_env::Variable {
             environment: environment.into(),

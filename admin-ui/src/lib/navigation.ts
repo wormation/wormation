@@ -1,5 +1,5 @@
 import { Activity, Bot, Braces, Building2, ClipboardCheck, GitBranch, History, KeyRound, LayoutDashboard, MessageSquare, Package, Palette, Plug, Server, Settings, ShieldCheck, SlidersHorizontal, Sparkles, Table2, Terminal, Ticket, Users, Vault, Workflow, type LucideIcon } from '@lucide/vue'
-import { Network, Scale, ScrollText, UserRound } from '@lucide/vue'
+import { Network, Scale, ScrollText, UserRound, Variable } from '@lucide/vue'
 import type { RouteComponent } from 'vue-router'
 
 import type { useAuthStore } from '@/stores/auth'
@@ -21,7 +21,7 @@ interface AdminSettingsSection {
   path: string
   label: string
   icon: LucideIcon
-  access: 'administrator' | 'installationAdmin'
+  access: 'editor' | 'administrator' | 'installationAdmin'
   component: () => Promise<RouteComponent>
 }
 
@@ -30,7 +30,7 @@ export const adminSettingsSections = [
   { path: 'tenant-profile', label: 'Tenant profile', icon: Building2, access: 'administrator', component: () => import('@/views/TenantProfileView.vue') },
   { path: 'retention', label: 'Retention', icon: History, access: 'administrator', component: () => import('@/components/RetentionPolicy.vue') },
   { path: 'plugins', label: 'Plugins', icon: Plug, access: 'administrator', component: () => import('@/views/PluginsView.vue') },
-  { path: 'environment-variables', label: 'Environment variables', icon: Braces, access: 'administrator', component: () => import('@/views/EnvironmentVariablesView.vue') },
+  { path: 'environments', label: 'Environments', icon: SlidersHorizontal, access: 'administrator', component: () => import('@/views/EnvironmentsView.vue') },
   { path: 'git-sync', label: 'Git sync', icon: GitBranch, access: 'administrator', component: () => import('@/views/GitSyncView.vue') },
   { path: 'workflow-endpoints', label: 'MCP workflow endpoints', icon: Workflow, access: 'administrator', component: () => import('@/views/WorkflowEndpointsView.vue') },
   { path: 'flow-assistant', label: 'Flow assistant', icon: Sparkles, access: 'administrator', component: () => import('@/views/FlowAssistantSettingsView.vue') },
@@ -61,7 +61,7 @@ export const navigation: readonly NavigationEntry[] = [
   { to: '/dashboards', label: 'Dashboards', icon: LayoutDashboard, visible: () => true, group: 'primary', section: 'data' },
   { to: '/ai', label: 'AI', icon: Bot, visible: (auth) => auth.editor, group: 'primary', section: 'configure' },
   { to: '/credentials', label: 'Credentials', icon: KeyRound, visible: (auth) => auth.editor, group: 'primary', section: 'configure' },
-  { to: '/environments', label: 'Environments', icon: SlidersHorizontal, visible: (auth) => auth.editor, group: 'primary', section: 'configure' },
+  { to: '/variables', label: 'Variables', icon: Variable, visible: (auth) => auth.editor, group: 'primary', section: 'configure' },
   { to: '/profile', label: 'My profile', icon: UserRound, visible: () => true, group: 'account' },
   { to: adminSettingsPath, label: 'Admin settings', icon: Settings, visible: (auth) => visibleAdminSettings(auth).length > 0, group: 'account' },
   { to: '/api-tokens', label: 'API tokens', icon: Ticket, visible: () => true, group: 'account' },

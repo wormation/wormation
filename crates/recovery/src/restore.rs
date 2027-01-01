@@ -270,6 +270,25 @@ pub async fn apply(
     .execute(&mut **tx)
     .await?;
     // jsonb_populate_record supplies NULL for columns absent in old archives.
+    // Replace the newly provisioned default with the archived policy.
+    // Pre-511 archives had an implicit, admin-only default environment.
+    sqlx::query(
+        "UPDATE environments SET protected = COALESCE((
+        SELECT (body->>'protected')::boolean FROM pg_temp.recovery_rows
+        WHERE category='environments' AND body->>'name'='default'), true)
+        WHERE tenant_id=$1 AND name='default'",
+    )
+    .bind(target)
+    .execute(&mut **tx)
+    .await?;
+    sqlx::query("DELETE FROM pg_temp.recovery_rows WHERE category='environments' AND body->>'name'='default'")
+        .execute(&mut **tx).await?;
+    sqlx::query(
+        "UPDATE pg_temp.recovery_rows SET body = body || '{\"protected\":true}'::jsonb
+        WHERE category='environments' AND NOT (body ? 'protected')",
+    )
+    .execute(&mut **tx)
+    .await?;
     // Preserve historical costs without assigning a source retroactively.
     sqlx::query(
         r#"UPDATE pg_temp.recovery_rows SET body =

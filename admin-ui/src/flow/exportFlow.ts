@@ -41,10 +41,7 @@ export async function downloadFlow(flow: Flow) {
     const config: unknown = JSON.parse(n.configJson || '{}')
     return record(config) && entries(config.skills).length > 0
   })) {
-    const { versionClient } = await import('@/api/client')
-    const { bundleJson } = await versionClient.exportAgentDraft({ draft: flow })
-    downloadJson(bundleJson, filename)
-    return
+    throw new Error('Pinned skills require a flow bundle. Save the draft, then have a tenant admin export it under Admin settings → Environments.')
   }
   downloadJson(json, filename)
 }

@@ -93,7 +93,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.WorkflowEndpointService/IssueWorkflowEndpointToken"
         | "/wormation.v1.WorkflowEndpointService/RevokeWorkflowEndpointToken"
         | "/wormation.v1.VersionService/CreateEnvironment"
-        | "/wormation.v1.VersionService/SetVariable"
+        | "/wormation.v1.VersionService/SetEnvironmentProtection"
         | "/wormation.v1.VersionService/GetGitConfig"
         | "/wormation.v1.VersionService/SaveGitConfig"
         | "/wormation.v1.VersionService/StartGitSync"
@@ -260,9 +260,14 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.VersionService/RestoreVersion"
         | "/wormation.v1.VersionService/PublishFlow"
         | "/wormation.v1.VersionService/SetFlowActive"
-        | "/wormation.v1.VersionService/ExportBundle"
-        | "/wormation.v1.VersionService/ImportBundle"
         | "/wormation.v1.FlowService/RotateLegacyWebhookSecret" => scoped(Scope::FlowsWrite),
+        "/wormation.v1.VersionService/ExportBundle"
+        | "/wormation.v1.VersionService/ImportBundle" => {
+            scoped(Scope::Admin) && scoped(Scope::FlowsWrite)
+        }
+        "/wormation.v1.VersionService/SetVariable" => {
+            scoped(Scope::Admin) || scoped(Scope::EnvironmentVariablesWrite)
+        }
         "/wormation.v1.FlowService/PurgeArchivedFlows" => scoped(Scope::FlowsPurge),
         "/wormation.v1.KvService/ListKeys" | "/wormation.v1.KvService/GetKey" => {
             scoped(Scope::KvRead)
@@ -366,9 +371,14 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         "/wormation.v1.CredentialService/GetAiOverview"
         | "/wormation.v1.CredentialService/ListUsedModels"
         | "/wormation.v1.CredentialService/ListAiModelReferences"
-        | "/wormation.v1.CredentialService/GetAiUsageDetails"
-        | "/wormation.v1.VersionService/ExportAgentDraft" => {
+        | "/wormation.v1.CredentialService/GetAiUsageDetails" => {
             scoped(Scope::FlowsRead) && scoped(Scope::FlowsWrite) && scoped(Scope::CredentialsRead)
+        }
+        "/wormation.v1.VersionService/ExportAgentDraft" => {
+            scoped(Scope::Admin)
+                && scoped(Scope::FlowsRead)
+                && scoped(Scope::FlowsWrite)
+                && scoped(Scope::CredentialsRead)
         }
         "/wormation.v1.CredentialService/GetAiUsage" => scoped(Scope::FlowsWrite),
         "/wormation.v1.CredentialService/AgentLibrary"
@@ -689,8 +699,11 @@ mod tests {
                     "{operation}"
                 );
             }
+            assert_eq!(
+                permitted("/wormation.v1.VersionService/ExportAgentDraft", &caller),
+                role >= Role::Admin
+            );
             for path in [
-                "/wormation.v1.VersionService/ExportAgentDraft",
                 "/wormation.v1.RunService/GetAgentPreview",
                 "/wormation.v1.RunService/DecideAgentTool",
             ] {
@@ -981,6 +994,76 @@ mod tests {
         });
         assert!(permitted(preview, &principal));
         assert!(!permitted(cleanup, &principal));
+    }
+
+    #[test]
+    fn environment_permissions_intersect_role_and_delegated_scopes() {
+        use wormation_db::environments::Access;
+        let mut caller = Principal {
+            user_id: Some(Uuid::new_v4()),
+            tenant_id: Uuid::new_v4(),
+            email: String::new(),
+            display_name: String::new(),
+            api_token: None,
+            role: Role::Editor,
+            super_admin: true,
+        };
+        let allowed = |caller: &Principal, method: &str| {
+            permitted(&format!("/wormation.v1.VersionService/{method}"), caller)
+        };
+        assert!(allowed(&caller, "SetVariable"));
+        for method in [
+            "CreateEnvironment",
+            "SetEnvironmentProtection",
+            "ExportBundle",
+            "ImportBundle",
+        ] {
+            assert!(!allowed(&caller, method));
+        }
+        for (role, scopes, access, bundle) in [
+            (
+                Role::Editor,
+                vec![Scope::FlowsWrite],
+                Access::ReadOnly,
+                false,
+            ),
+            (
+                Role::Editor,
+                vec![Scope::EnvironmentVariablesWrite],
+                Access::Editor,
+                false,
+            ),
+            (
+                Role::Operator,
+                vec![Scope::EnvironmentVariablesWrite],
+                Access::ReadOnly,
+                false,
+            ),
+            (
+                Role::Owner,
+                vec![Scope::EnvironmentVariablesWrite],
+                Access::Editor,
+                false,
+            ),
+            (Role::Admin, vec![Scope::Admin], Access::Admin, false),
+            (
+                Role::Admin,
+                vec![Scope::Admin, Scope::FlowsWrite],
+                Access::Admin,
+                true,
+            ),
+        ] {
+            caller.role = role;
+            caller.api_token = Some(ApiToken {
+                id: Uuid::new_v4(),
+                scopes: scopes.into_iter().collect(),
+            });
+            assert!(caller.environment_access() == access);
+            assert_eq!(allowed(&caller, "SetVariable"), access != Access::ReadOnly);
+            for method in ["ExportBundle", "ImportBundle"] {
+                assert_eq!(allowed(&caller, method), bundle);
+            }
+        }
     }
 
     #[test]

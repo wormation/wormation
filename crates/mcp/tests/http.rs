@@ -953,7 +953,7 @@ async fn check_scoped_mcp_roundtrip(pool: PgPool) {
     )
     .await
     .unwrap();
-    wormation_app::environments::create(&pool, other.tenant_id, other.user_id, "other_only")
+    wormation_app::environments::create(&pool, other.tenant_id, other.user_id, "other_only", false)
         .await
         .unwrap();
     let mut registry = Registry::with_builtins(&BuiltinOptions::default());
@@ -2830,6 +2830,83 @@ async fn check_scoped_mcp_roundtrip(pool: PgPool) {
         .unwrap()
         .status();
     assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
+    server.abort();
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
+async fn delegated_environment_changes_require_live_access(pool: PgPool) {
+    let owner = user(&pool, "default").await;
+    let other: wormation_db::Uuid =
+        sqlx::query_scalar("INSERT INTO tenants (slug,name) VALUES ('other','Other') RETURNING id")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    wormation_app::environments::create(&pool, other, None, "other_only", false)
+        .await
+        .unwrap();
+    wormation_app::environments::create(&pool, owner.tenant_id, None, "qa", false)
+        .await
+        .unwrap();
+    let router = wormation_mcp::router(
+        pool.clone(),
+        Registry::with_builtins(&BuiltinOptions::default()),
+        RunEvents::start(pool.clone()),
+        vec![],
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let connect = async |scope: Scope| {
+        let (token, _) =
+            api_tokens::issue(&pool, &owner, scope.as_str(), false, [scope].into(), None)
+                .await
+                .unwrap();
+        ().serve(StreamableHttpClientTransport::with_client(
+            reqwest::Client::new(),
+            StreamableHttpClientTransportConfig::with_uri(url.clone()).auth_header(token),
+        ))
+        .await
+        .unwrap()
+    };
+    let limited = connect(Scope::EnvironmentVariablesWrite).await;
+    let writer = connect(Scope::FlowsWrite).await;
+    let admin = connect(Scope::Admin).await;
+    let tools = limited.list_all_tools().await.unwrap();
+    assert!(tools.iter().any(|t| t.name == "set_environment_variable"));
+    assert!(!tools.iter().any(|t| matches!(
+        t.name.as_ref(),
+        "create_environment" | "set_environment_protection"
+    )));
+    let set = |env: &str, remove: bool, create: bool| {
+        tool(
+            "set_environment_variable",
+            json!({"environment":env, "name":"flag", "value_json":"42", "remove":remove, "create_only":create}),
+        )
+    };
+    assert!(writer.call_tool(set("qa", false, false)).await.failed());
+    for env in ["other_only", "unknown", "default"] {
+        assert!(limited.call_tool(set(env, false, false)).await.failed());
+    }
+    limited.call_tool(set("qa", false, true)).await.unwrap();
+    limited.call_tool(set("qa", false, false)).await.unwrap();
+    let protect = |protected: bool| {
+        tool(
+            "set_environment_protection",
+            json!({"name":"qa", "protected":protected}),
+        )
+    };
+    assert!(limited.call_tool(protect(true)).await.failed());
+    admin.call_tool(protect(true)).await.unwrap();
+    for (remove, create) in [(true, false), (false, true), (false, false)] {
+        assert!(limited.call_tool(set("qa", remove, create)).await.failed());
+    }
+    admin.call_tool(set("qa", false, false)).await.unwrap();
+    admin.call_tool(protect(false)).await.unwrap();
+    limited.call_tool(set("qa", true, false)).await.unwrap();
+    limited.cancel().await.unwrap();
+    writer.cancel().await.unwrap();
+    admin.cancel().await.unwrap();
     server.abort();
 }
 

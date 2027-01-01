@@ -393,6 +393,14 @@ fn table_authority(parts: &Parts) -> table_store::Authority {
 #[derive(Deserialize, JsonSchema)]
 struct EnvironmentName {
     name: String,
+    #[serde(default)]
+    protected: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct EnvironmentProtection {
+    name: String,
+    protected: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -2193,7 +2201,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "List available workflow environment names in the authenticated tenant. Requires flow write scope."
+        description = "List workflow environments with registration, protection and effective variable write access. Requires flow write scope."
     )]
     async fn list_environments(
         &self,
@@ -2201,14 +2209,26 @@ impl Mcp {
         Parameters(input): Parameters<EnvironmentPage>,
     ) -> Tool {
         let tenant = tenant(&parts, Scope::FlowsWrite)?;
-        let names = environments::list(&self.pool, tenant)
+        let caller = parts
+            .extensions
+            .get::<wormation_auth::Principal>()
+            .ok_or_else(|| ErrorData::invalid_request("authentication required", None))?;
+        let access =
+            if crate::permissions::policy(&parts)?.permits(caller, "set_environment_variable") {
+                caller.environment_access()
+            } else {
+                environments::Access::ReadOnly
+            };
+        let catalog = environments::catalog(&self.pool, tenant, access)
             .await
             .map_err(app_error)?;
-        let offset = input.offset.unwrap_or_default().min(names.len());
-        let end = (offset + 100).min(names.len());
+        let offset = input.offset.unwrap_or_default().min(catalog.len());
+        let end = (offset + 100).min(catalog.len());
+        let page = &catalog[offset..end];
         output(json!({
-            "names": &names[offset..end],
-            "next_offset": (end < names.len()).then_some(end),
+            "names": page.iter().map(|e| &e.name).collect::<Vec<_>>(),
+            "environments": page,
+            "next_offset": (end < catalog.len()).then_some(end),
         }))
     }
 
@@ -2650,10 +2670,38 @@ impl Mcp {
         Parameters(input): Parameters<EnvironmentName>,
     ) -> Tool {
         let tenant = tenant(&parts, Scope::Admin)?;
-        environments::create(&self.pool, tenant, actor(&parts), &input.name)
-            .await
-            .map_err(app_error)?;
-        output(json!({ "name": input.name }))
+        environments::create(
+            &self.pool,
+            tenant,
+            actor(&parts),
+            &input.name,
+            input.protected,
+        )
+        .await
+        .map_err(app_error)?;
+        output(json!({ "name": input.name, "protected": input.protected }))
+    }
+
+    #[tool(
+        description = "Protect or unprotect an existing environment. Only tenant admins and owners can change protected variables. Requires admin scope.",
+        annotations(destructive_hint = true, open_world_hint = false)
+    )]
+    async fn set_environment_protection(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(input): Parameters<EnvironmentProtection>,
+    ) -> Tool {
+        let tenant = tenant(&parts, Scope::Admin)?;
+        environments::set_protection(
+            &self.pool,
+            tenant,
+            actor(&parts),
+            &input.name,
+            input.protected,
+        )
+        .await
+        .map_err(app_error)?;
+        output(json!({ "name": input.name, "protected": input.protected }))
     }
 
     #[tool(
@@ -2833,7 +2881,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Set or remove a non-secret variable in the authenticated tenant. Set create_only to reject an existing key. Requires admin scope.",
+        description = "Set or remove a non-secret environment variable. Use create_only to reject existing keys. Requires environment-variables:write for registered, unprotected environments or admin for full access including protected values.",
         annotations(destructive_hint = true, open_world_hint = false)
     )]
     async fn set_environment_variable(
@@ -2841,7 +2889,17 @@ impl Mcp {
         Extension(parts): Extension<Parts>,
         Parameters(input): Parameters<SetEnvironmentVariable>,
     ) -> Tool {
-        let tenant = tenant(&parts, Scope::Admin)?;
+        let caller = parts
+            .extensions
+            .get::<wormation_auth::Principal>()
+            .ok_or_else(|| ErrorData::invalid_request("authentication required", None))?;
+        let access = caller.environment_access();
+        if access == environments::Access::ReadOnly {
+            return Err(ErrorData::invalid_request(
+                "Requires environment-variables:write or admin scope",
+                None,
+            ));
+        }
         let mode = environments::VariableChange::from_flags(input.remove, input.create_only)
             .map_err(app_error)?;
         let value = mode
@@ -2849,8 +2907,9 @@ impl Mcp {
             .map_err(app_error)?;
         environments::change(
             &self.pool,
-            tenant,
+            caller.tenant_id,
             actor(&parts),
+            access,
             wormation_db::environments::Variable::new(input.environment, input.name, value),
             mode,
         )

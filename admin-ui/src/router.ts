@@ -27,6 +27,7 @@ export const router = createRouter({
     { path: '/login', name: 'login', component: () => import('./views/LoginView.vue'), meta: { title: 'Sign in', public: true, help: 'login' } },
     { path: '/invite', name: 'invite', component: () => import('./views/InvitationView.vue'), meta: { title: 'Invitation', public: true, help: 'invite' } },
     { path: '/help/published-fleet', redirect: { name: 'guide', params: { topic: ['flows', 'health'] } } },
+    { path: '/help/admin-settings/environment-variables', redirect: '/help/variables' },
     { path: '/help/:topic(.*)*', name: 'guide', component: () => import('./help/GuideLanding.vue'), meta: { title: 'User Guide' } },
     {
       path: '/flows',
@@ -66,7 +67,7 @@ export const router = createRouter({
     { path: '/published-fleet', redirect: { name: 'flow-health' } },
     { path: '/approvals', name: 'approvals', component: () => import('./views/ApprovalsView.vue'), meta: { title: 'Approvals', operator: true, help: 'approvals' } },
     { path: '/credentials', name: 'credentials', component: () => import('./views/CredentialsView.vue'), meta: { title: 'Credentials', editor: true, help: 'credentials' } },
-    { path: '/environments', name: 'environments', component: () => import('./views/EnvironmentsView.vue'), meta: { title: 'Environments', editor: true, help: 'environments' } },
+    { path: '/variables', name: 'variables', component: () => import('./views/VariablesView.vue'), meta: { title: 'Variables', editor: true, help: 'variables' } },
     { path: '/profile', name: 'profile', component: () => import('./views/ProfileView.vue'), meta: { title: 'My profile', help: 'profile' } },
     { path: '/api-tokens', name: 'api-tokens', component: () => import('./views/ApiTokensView.vue'), meta: { title: 'API tokens', help: 'api-tokens' } },
     { path: '/mcp-connections', name: 'mcp-connections', component: () => import('./views/McpConnectionsView.vue'), meta: { title: 'MCP connections', help: 'mcp-connections' } },
@@ -81,6 +82,7 @@ export const router = createRouter({
     },
     { path: '/team', redirect: { name: 'team' } },
     { path: '/plugins', redirect: { name: 'plugins' } },
+    { path: '/environments', alias: `${adminSettingsPath}/environment-variables`, name: 'legacy-environments', redirect: { name: 'variables' } },
     { path: '/system', redirect: { name: 'system' } },
     // Review page for node icons, only in dev builds.
     ...(import.meta.env.DEV
@@ -97,6 +99,9 @@ function isPublicRoute(to: Pick<typeof router.currentRoute.value, 'name' | 'meta
 // Only public routes and public guide topics can be opened without a session.
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
+  // Resolve legacy bookmarks only after login and tenant selection establish the role.
+  const legacy = to.redirectedFrom?.name === 'legacy-environments' ? to.redirectedFrom : undefined
+  const destination = legacy?.fullPath ?? to.fullPath
   if (!await auth.restore() && !isPublicRoute(to)) {
     // Retry once, so a brief outage or a request cancelled by leaving the page shows no error.
     await new Promise((resolve) => { setTimeout(resolve, 1000) })
@@ -104,10 +109,13 @@ router.beforeEach(async (to) => {
   }
   if (auth.needsTenantSelection && !to.meta.requiresAuthOnly && to.name !== 'guide'
     && (to.name === 'login' || !isPublicRoute(to))) {
-    return { name: 'select-tenant', query: { redirect: safeDestination(to.name === 'login' ? to.query.redirect : to.fullPath) } }
+    return { name: 'select-tenant', query: { redirect: safeDestination(to.name === 'login' ? to.query.redirect : destination) } }
   }
   if (isPublicRoute(to)) return auth.loggedIn && to.name === 'login' ? '/flows' : true
-  if (!auth.loggedIn) return { name: 'login', query: { redirect: to.fullPath } }
+  if (!auth.loggedIn) return { name: 'login', query: { redirect: destination } }
+  if (legacy && to.name === 'variables' && auth.administrator) {
+    return { name: 'environments', query: to.query, hash: to.hash }
+  }
   if (to.name === 'admin-settings') {
     const [first] = visibleAdminSettings(auth)
     return first ? { name: first.path, query: to.query, hash: to.hash } : '/flows'

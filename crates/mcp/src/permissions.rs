@@ -180,12 +180,19 @@ reviewed_tools! {
         | "remove_unused_plugin" => ("Plugin administration", vec![Admin]),
         "list_plugin_credentials" | "review_plugin_credentials" =>
             ("Plugin administration", vec![Admin, CredentialsRead]),
-        "create_environment" | "set_environment_variable" => ("Environments", vec![Admin]),
+        "create_environment" | "set_environment_protection" => ("Environments", vec![Admin]),
+        "set_environment_variable" => ("Environments", vec![EnvironmentVariablesWrite]),
         "list_workflow_endpoints"
         | "get_workflow_endpoint"
         | "publish_workflow_endpoint"
         | "unpublish_workflow_endpoint" => ("Workflow endpoints", vec![Admin]),
         "purge_archived_flows" => ("Permanent deletion", vec![FlowsPurge]),
+}
+
+// Existing admin grants can still use the variable tool. Keep the alternative
+// local to this operation; admin is not a wildcard for any other scope.
+pub fn satisfies_tool_scope(scope: Scope, allows: impl Fn(Scope) -> bool) -> bool {
+    allows(scope) || (scope == Scope::EnvironmentVariablesWrite && allows(Scope::Admin))
 }
 
 pub fn management_tools() -> Vec<ManagementTool> {
@@ -227,8 +234,11 @@ impl Policy {
         self.tools
             .as_ref()
             .is_none_or(|tools| tools.iter().any(|t| t == name))
-            && requirements(name)
-                .is_some_and(|(_, scopes)| scopes.iter().all(|s| principal.allows(*s)))
+            && requirements(name).is_some_and(|(_, scopes)| {
+                scopes
+                    .iter()
+                    .all(|s| satisfies_tool_scope(*s, |scope| principal.allows(scope)))
+            })
     }
 }
 
@@ -295,7 +305,12 @@ fn admin_dispatch_requires_both_tool_and_scope() {
         require_tool(&parts, &tool.name).unwrap();
         for &scope in &tool.scopes {
             token(&mut parts).scopes.remove(&scope);
+            if scope == Scope::EnvironmentVariablesWrite {
+                require_tool(&parts, &tool.name).unwrap();
+                token(&mut parts).scopes.remove(&Scope::Admin);
+            }
             assert!(require_tool(&parts, &tool.name).is_err(), "{}", tool.name);
+            token(&mut parts).scopes.insert(Scope::Admin);
             token(&mut parts).scopes.insert(scope);
         }
     }

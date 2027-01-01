@@ -138,7 +138,7 @@ test('import both smoke flows, discover and run routed drafts via MCP', async ({
   const { caller, auth, credential, flows, transport } = await setup(baseURL, 'Decision fixture')
   const runs = createClient(RunService, transport)
   const credentials = createClient(CredentialService, transport)
-  await login(page, '/flows')
+  await login(page, '/admin/settings/environments')
   const grant = await auth.issueApiToken(
     {
       name: 'Decision smoke',
@@ -165,6 +165,8 @@ test('import both smoke flows, discover and run routed drafts via MCP', async ({
       await page
         .locator('input[type="file"]')
         .setInputFiles(resolve(import.meta.dirname, `../../examples/node-smoke-tests/${file}.json`))
+      await page.getByRole('button', { name: 'Import bundle' }).click()
+      await page.getByRole('link', { name: 'Open imported draft' }).click()
       await expect(page).toHaveURL(/\/flows\/[^/]+$/)
       const id = new URL(page.url()).pathname.split('/').at(-1)
       const { flow } = await flows.getFlow({ id }, caller)
@@ -288,7 +290,7 @@ test('import both smoke flows, discover and run routed drafts via MCP', async ({
       } finally {
         await credentials.setAiBudget({ change: { case: 'remove', value: true } }, caller)
       }
-      await page.goto('/flows')
+      await page.goto('/admin/settings/environments')
     }
   } finally {
     await auth.revokeApiToken({ id: grant.metadata?.id }, caller)
