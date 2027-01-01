@@ -129,10 +129,13 @@ for (const [kind, version] of Object.entries({ postgres: 3, mysql: 3, mariadb: 3
     const dialog = page.getByRole('alertdialog')
     for (const loss of ['true → yes', 'false → no', 'Pinned output: true']) await expect(dialog).toContainText(loss)
     await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
     await expect(output).toContainText('True and false')
     await expect(edges).toHaveCount(6)
     await choose(page, '#db-existsOutput', 'Filter')
     await dialog.getByRole('button', { name: 'Apply change' }).click()
+    // Let the dialog restore focus before Undo refits the canvas.
+    await expect(dialog).toHaveCount(0)
     await expect(output).toContainText('Filter')
     await expect(page.locator('#db-passWhen')).toContainText('A row exists')
     await expect(edges).toHaveCount(4)
