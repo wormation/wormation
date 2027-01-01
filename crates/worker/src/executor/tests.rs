@@ -1791,6 +1791,39 @@ fn branching_flow() -> FlowDefinition {
 
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
+async fn output_priority_changes_the_walk_but_preserves_join_items(pool: PgPool) {
+    use wormation_app::flows::{Patch, apply};
+
+    let mut definition = branching_flow();
+    definition.nodes[4] = node("merge", "core.noop", Value::Null);
+    for edge in &mut definition.edges[3..] {
+        edge.to_port = MAIN.into();
+    }
+    for (first, second) in [("minor", "adult"), ("adult", "minor")] {
+        apply(
+            &mut String::new(),
+            &mut definition,
+            vec![Patch::ReorderOutputs {
+                node: "check".into(),
+                targets: vec![first.into(), second.into()],
+            }],
+        )
+        .unwrap();
+        let run = start(&pool, definition.clone(), json!([{"age":20},{"age":9}])).await;
+        let id = run.id;
+        assert_eq!(execute(&pool, run).await, Outcome::Succeeded);
+        let state = states(&pool, id).await;
+        assert!(state[first].finished_at.unwrap() <= state[second].started_at);
+        let rows = queue::port_items(&pool, DEFAULT_TENANT_ID, id, "merge", MAIN)
+            .await
+            .unwrap();
+        assert_eq!(rows[0]["kind"], "adult");
+        assert_eq!(rows[1]["kind"], "minor");
+    }
+}
+
+#[sqlx::test(migrator = "wormation_db::MIGRATOR")]
+#[ignore = "needs Postgres (just test-db)"]
 async fn disabled_http_forwards_items_and_can_be_reused(pool: PgPool) {
     use wormation_app::runs::{self, Start};
 

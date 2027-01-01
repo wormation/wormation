@@ -29,5 +29,9 @@ export function draftDiff(local: Flow, remote: Flow): string[] {
   const right = new Set(remote.edges.map(label))
   for (const edge of left) if (!right.has(edge)) changes.push(`Local connection only: ${edge}`)
   for (const edge of right) if (!left.has(edge)) changes.push(`Saved connection only: ${edge}`)
+  const shared = [...left].filter(edge => right.has(edge))
+  if ([...right].filter(edge => left.has(edge)).some((edge, index) => edge !== shared[index])) {
+    changes.push('Connection order differs')
+  }
   return changes
 }

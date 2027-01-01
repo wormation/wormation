@@ -4,6 +4,19 @@ export default {
   intro: 'Build workflows by connecting nodes on the canvas. Test the current draft, inspect its data, and publish a version when it is ready for production.',
   sections: [
     {
+      title: 'Choose which branch goes first',
+      steps: [
+        'Double-click a node with several outgoing connections. In Parameters, find Output Order. The numbers next to the steps match the numbers on the canvas.',
+        'Drag a step by its grip, press Up or Down on the grip, or use the arrow buttons. The numbers update immediately. Close the sidebar to hide them. Moving nodes on the canvas only changes the layout.',
+        'Use Undo to reverse a move. Test the draft, then save and publish it when ready.',
+      ],
+      paragraphs: [
+        'Priority 1 goes first when several steps become ready together. A step can wait for other inputs, and a route with no items may be skipped. With Run nodes in parallel enabled, independent steps can overlap.',
+        'Changing priority can leave a step without data it reads from another branch. If it always needs that data, connect the steps so it waits for the output.',
+        'If several connections lead from this node to the same step, the list is read-only. A move that would change the order of items arriving at an input is also blocked.',
+      ],
+    },
+    {
       title: 'Configure a plugin node',
       steps: [
         'Open the node. If it uses a connection, choose a saved credential at the top. Anonymous is available for optional connections. Administrators can use + to create a credential or the pencil to edit it.',

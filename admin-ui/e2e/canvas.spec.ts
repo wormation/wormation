@@ -1,5 +1,5 @@
 import { createClient } from '@connectrpc/connect'
-import { chooseFlowAction } from './flowActions'
+import { chooseFlowAction, enableAutosave } from './flowActions'
 import { createTestTransport } from './transport'
 import { mcpClient } from './mcpClient'
 import { expect, test, type Locator, type Page } from '@playwright/test'
@@ -29,9 +29,10 @@ async function box(element: Locator) {
 
 const normalize = { keepOnlySet: true, assignments: [{ name: 'order', value: 'Order {{ $json.id }}' }] }
 const saveOrder = { keepOnlySet: true, assignments: [{ name: 'saved', value: '{{ $json.order }}' }] }
-async function open(page: Page, baseUrl: string | undefined, role?: 'editor' | 'viewer', sample?: 'orders' | 'pinned') {
+async function open(page: Page, baseUrl: string | undefined, role?: 'editor' | 'viewer', sample?: 'orders' | 'pinned' | 'split' | 'schedule') {
   if (!baseUrl) throw new Error('Missing base URL')
   const orders = sample === 'orders'
+  const split = sample === 'split' || sample === 'schedule'
   const transport = createTestTransport(baseUrl)
   const password = 'browser-smoke-password'
   let email = 'smoke@example.test'
@@ -41,18 +42,19 @@ async function open(page: Page, baseUrl: string | undefined, role?: 'editor' | '
     flow: {
       name: `Canvas ${crypto.randomUUID()}`,
       nodes: [
-        { id: 'start', type: 'trigger.start' },
+        sample === 'schedule' ? { id: 'start', type: 'trigger.cron', configJson: '{"expression":"0 9 * * *"}' }
+          : { id: 'start', type: 'trigger.start' },
         orders ? { id: 'a', name: 'Normalize order', type: 'core.set', configJson: JSON.stringify(normalize), x: 250 }
-          : { id: 'a', type: 'core.noop', x: 250, pinDataJson: sample === 'pinned' ? '{"main":[{"id":99}]}' : '' },
+          : { id: 'a', name: sample === 'schedule' ? 'Price' : '', type: 'core.noop', x: 250, pinDataJson: sample === 'pinned' ? '{"main":[{"id":99}]}' : '' },
         orders ? { id: 'b', type: 'core.set', configJson: JSON.stringify(saveOrder), x: 500 }
-          : { id: 'b', type: 'core.noop', x: 500 },
+          : { id: 'b', name: sample === 'schedule' ? 'Shipping' : '', type: 'core.noop', x: split ? 250 : 500, y: split ? 200 : 0 },
         { id: 'note', type: 'core.note', y: 240 },
       ],
-      edges: [{ from: 'start', to: 'a' }, { from: 'a', to: 'b' }],
+      edges: [{ from: 'start', to: 'a' }, { from: split ? 'start' : 'a', to: 'b' }],
     },
   }, caller)
   if (!flow) throw new Error('Missing test flow')
-  if (orders) await createClient(VersionService, transport).publishFlow({ flowId: flow.id, expectedDraftVersion: flow.draftVersion }, caller)
+  if (orders || sample === 'schedule') await createClient(VersionService, transport).publishFlow({ flowId: flow.id, expectedDraftVersion: flow.draftVersion }, caller)
   if (role) {
     const team = createClient(TeamService, transport)
     email = `canvas-${crypto.randomUUID()}@example.test`
@@ -120,6 +122,116 @@ test('failed and cancelled runtime port inspections leave replacement untouched'
   await delayed
   await expect(node(page, 'a')).toContainText('No Operation')
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
+})
+
+test('output order follows the sidebar, persists and changes the ordered worker walk', async ({ page, baseURL }) => {
+  const { flow, caller, transport } = await open(page, baseURL, undefined, 'split')
+  const flows = createClient(FlowService, transport)
+  const runs = createClient(RunService, transport)
+  async function visitOrder() {
+    const { flow: draft } = await flows.getFlow({ id: flow.id }, caller)
+    const { runId } = await runs.startRun({ flowId: flow.id, draft, inputJson: '{}' }, caller)
+    await expect.poll(async () => (await runs.getRun({ runId }, caller)).state?.run?.status).toBe('succeeded')
+    const { state } = await runs.getRun({ runId }, caller)
+    return state?.nodes.filter(n => n.status === 'succeeded')
+      .sort((a, b) => a.startedAt.localeCompare(b.startedAt)).map(n => n.nodeId)
+  }
+  expect(await visitOrder()).toEqual(['start', 'b', 'a'])
+  const original = await positions(page)
+  const priority = (id: string) => node(page, id).getByRole('img', { name: /Output priority/ })
+  const panel = page.getByRole('region', { name: 'Output Order' })
+  const save = page.getByRole('button', { name: /^Save draft/ })
+  await expect(priority('a')).toHaveCount(0)
+  await node(page, 'start').dblclick()
+  await expect(priority('b')).toHaveText('1')
+  await expect(priority('a')).toHaveText('2')
+  await expect(priority('start')).toHaveCount(0)
+  await expect(save).toBeDisabled()
+  const grip = panel.getByRole('button', { name: 'Reorder a', exact: true })
+  await grip.dragTo(panel.getByRole('listitem').first())
+  await expect(priority('a')).toHaveText('1')
+  await expect(priority('b')).toHaveText('2')
+  await expect(save).toBeEnabled()
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(priority('b')).toHaveText('1')
+  await expect(save).toBeDisabled()
+  await page.getByRole('button', { name: 'Redo', exact: true }).click()
+  await expect(priority('a')).toHaveText('1')
+  await grip.press('ArrowDown')
+  await expect(grip).toBeFocused()
+  await expect(priority('a')).toHaveText('2')
+  await panel.getByRole('button', { name: 'Move a up' }).click()
+  await expect(priority('a')).toHaveText('1')
+  await page.getByRole('tab', { name: 'Settings', exact: true }).click()
+  await expect(priority('a')).toHaveCount(0)
+  await page.getByRole('tab', { name: 'Parameters', exact: true }).click()
+  await expect(priority('a')).toHaveText('1')
+  await page.locator('aside').getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(priority('a')).toHaveCount(0)
+  expect(await positions(page)).toEqual(original)
+  await save.click()
+  await expect(page.getByText('Saved', { exact: true }).first()).toBeVisible()
+  const saved = (await flows.getFlow({ id: flow.id }, caller)).flow
+  expect(saved?.edges).toEqual([...flow.edges].reverse())
+  expect(await visitOrder()).toEqual(['start', 'a', 'b'])
+  await page.reload()
+  await node(page, 'start').dblclick()
+  await expect(priority('a')).toHaveText('1')
+  await expect(save).toBeDisabled()
+})
+
+test('output order survives autosave, publication review, duplication and JSON import', async ({ page, baseURL }) => {
+  const { flow, caller, transport } = await open(page, baseURL, undefined, 'schedule')
+  const flows = createClient(FlowService, transport)
+  const first = node(page, 'a').getByRole('img', { name: 'Output priority 1 of 2' })
+  await enableAutosave(page)
+  await node(page, 'start').dblclick()
+  await page.getByRole('button', { name: 'Expand node details' }).click()
+  await page.getByRole('button', { name: 'Move Price up' }).click()
+  await page.getByRole('button', { name: 'Restore sidebar' }).click()
+  await expect(first).toHaveText('1')
+  await page.locator('[data-close-details]').click()
+  await expect.poll(async () => (await flows.getFlow({ id: flow.id }, caller)).flow?.edges,
+    { timeout: 10000 }).toEqual([...flow.edges].reverse())
+  await page.getByRole('button', { name: 'Publish', exact: true }).click()
+  await expect(page.getByText('Connection order changed.', { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  const download = page.waitForEvent('download')
+  await chooseFlowAction(page, 'Export JSON')
+  const file = await (await download).path()
+  if (!file) throw Error('Missing flow export')
+  await page.goto('/flows?view=flat')
+  await page.getByRole('button', { name: `Actions for flow ${flow.name}`, exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Duplicate', exact: true }).click()
+  await expect(page.getByLabel('Flow name', { exact: true })).toHaveValue(`${flow.name} copy`)
+  await node(page, 'start').dblclick()
+  await expect(first).toHaveText('1')
+  await page.goto('/flows?view=flat')
+  await page.locator('input[type="file"]').setInputFiles(file)
+  await node(page, 'start').dblclick()
+  await expect(first).toHaveText('1')
+})
+
+test('output order checks MCP permissions and draft version and reports an order-only conflict', async ({ page, baseURL }) => {
+  const { flow, caller, transport } = await open(page, baseURL, undefined, 'split')
+  const auth = createClient(AuthService, transport)
+  const patch = async (scopes: string[], version: number) => {
+    const api = await auth.issueApiToken({ name: `Order ${crypto.randomUUID()}`, scopes }, caller)
+    const tool = mcpClient('http://127.0.0.1:18380/mcp', api.token)
+    return tool('patch_flow', { id: flow.id, expected_draft_version: version,
+      operations: [{ op: 'reorder_outputs', node: 'start', targets: ['a', 'b'] }] })
+  }
+  const version = Number(flow.draftVersion)
+  const write = ['flows:read', 'flows:write']
+  expect((await patch(['flows:read'], version)).isError).toBeTruthy()
+  expect((await patch(write, version + 1)).isError).toBeTruthy()
+  await page.getByLabel('Flow name', { exact: true }).fill('My local name')
+  expect((await patch(write, version)).isError).toBeFalsy()
+  await page.getByRole('button', { name: 'Compare', exact: true }).click()
+  await expect(page.getByText('Connection order differs', { exact: true })).toBeVisible()
+  const saved = (await createClient(FlowService, transport).getFlow({ id: flow.id }, caller)).flow
+  expect(saved?.edges).toEqual([...flow.edges].reverse())
+  expect(saved?.draftVersion).toBe(flow.draftVersion + 1n)
 })
 
 test('toolbar and shortcuts share undo history and save only changed drafts', async ({ page, baseURL }) => {

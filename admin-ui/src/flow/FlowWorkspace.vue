@@ -75,6 +75,8 @@ import { isLink, leadsTo, linkAllowed, linkEdge, linkPeers, type LinkRole, linkR
 import { absolute, arrangeFrames, descendants, GROUP, LOOP, members, steps, type Tile } from './frames'
 import QuickAddPopup from './QuickAddPopup.vue'
 import NodeSidePanel from './NodeSidePanel.vue'
+import OutputOrderPanel from './OutputOrderPanel.vue'
+import { outputOrder, reorderOutputs, type OutputOrder } from './outputOrder'
 import PluginReplacement from './PluginReplacement.vue'
 import PackageMemberTestDialog from './PackageMemberTestDialog.vue'
 import TriggerInput from './TriggerInput.vue'
@@ -3537,6 +3539,34 @@ const zoneChanged = computed(() => timezone.value.preference === 'tenant'
   && !!notice.value.publishedTimezone && notice.value.publishedTimezone !== timezone.value.effective)
 const canSaveDraft = computed(() => canWrite.value && dirty.value && !saving.value && !archivingFlow.value)
 const changes = computed(() => comparing.value ? draftDiff(draft(), comparing.value) : [])
+
+const branchOrder = computed(() => {
+  if (!detailsOpen.value || !selected.value || stash.value) return
+  return outputOrder(selected.value, edges.value, canvasNodes.value, incomingByNode.value)
+})
+const branchNumbers = computed(() => {
+  const order = branchOrder.value
+  if (!nodePanel.value?.parametersActive || !order || order.repeated) return
+  return new Map(order.rows.map((row, i) => [row.id, i + 1]))
+})
+const canReorder = computed(() => canWrite.value && !paused.value && !applyingHistory.value
+  && !batching.value && !dragging.value && !resizing.value && !extracting.value)
+
+function reorderBranches(order: OutputOrder, targets: string[]) {
+  // A drag may outlive the selected source or the revision it started on.
+  if (!canReorder.value || !nodePanel.value?.parametersActive || order !== branchOrder.value) return
+  const result = reorderOutputs(edges.value, order, targets)
+  if (!result) return
+  if (result.error) {
+    toast.error(result.error)
+    return
+  }
+  if (result.edges) {
+    flushNote()
+    edges.value = result.edges
+  }
+}
+
 watch(stale, value => { if (value) showVersions.value = false })
 async function reloadLatest() {
   if (await confirm({ title: 'Reload latest draft?', message: 'Discard your local changes and load the saved draft?', confirmLabel: 'Discard and reload' })) {
@@ -4144,6 +4174,12 @@ async function copyLocal() {
               @toggle="toggleFrame(node.id)"
               @unwrap="unwrap(node.id)"
             >
+              <span
+                v-if="branchNumbers?.has(node.id)"
+                class="pointer-events-none mr-1 min-w-6 rounded-full bg-primary px-1 text-center text-sm/6 font-semibold text-primary-foreground"
+                role="img"
+                :aria-label="`Output priority ${branchNumbers.get(node.id)} of ${branchNumbers.size}`"
+              >{{ branchNumbers.get(node.id) }}</span>
               <NodeActions
                 :open="nodeMenu?.id === node.id"
                 :point="nodeMenu?.id === node.id ? nodeMenu.point : undefined"
@@ -4183,6 +4219,12 @@ async function copyLocal() {
               @edit="openNodeDetails(node.id)"
             >
               <template #actions>
+                <span
+                  v-if="branchNumbers?.has(node.id)"
+                  class="pointer-events-none absolute -top-5 -left-2 z-10 min-w-6 rounded-full bg-primary px-1 text-center text-sm/6 font-semibold text-primary-foreground ring-2 ring-background"
+                  role="img"
+                  :aria-label="`Output priority ${branchNumbers.get(node.id)} of ${branchNumbers.size}`"
+                >{{ branchNumbers.get(node.id) }}</span>
                 <NodeActions
                   :open="nodeMenu?.id === node.id"
                   :point="nodeMenu?.id === node.id ? nodeMenu.point : undefined"
@@ -4525,6 +4567,13 @@ async function copyLocal() {
         />
       </template>
       <template #parameters>
+        <OutputOrderPanel
+          v-if="branchOrder"
+          :order="branchOrder"
+          :readonly="!canReorder"
+          :parallel="flowSettings.parallelNodes"
+          @reorder="reorderBranches"
+        />
         <LinkPanel
           v-if="selectedLink"
           :key="selected.id"

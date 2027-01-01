@@ -66,6 +66,27 @@ order. Use a connection to enforce an order that matters, such as creating a rec
 before notifying another system about it. Moving a node higher on the canvas is a
 layout change.
 
+== Change branch priority
+
+Double-click the source node and open *Parameters → Output Order*. Drag a step
+to the top, press the up or down arrow on its grip, or use the move buttons.
+The canvas shows the same numbers on the destination nodes until you leave
+Parameters or close the sidebar. Test your draft and publish it to change
+production runs.
+
+The list covers direct destinations across all output ports, including both
+outputs of an *If*. A loop's body belongs to a child run and stays out of
+the list. Priority 1 wins when several steps become ready together. A step
+can still wait for another input. Use a connection to express a dependency
+that must hold even when independent steps run in parallel.
+
+For MCP, use `patch_flow` with the current `expected_draft_version` and an
+operation such as `{"op":"reorder_outputs","node":"start","targets":["price","shipping"]}`.
+Supply every direct target ID once, in first-to-last order. The editor and
+MCP write the connections back in reverse priority order at the same positions
+in the edge list. Both block edits when the source connects to a destination
+more than once or a move would change the order of items at an input.
+
 == Example: A branch sends no items
 
 An *If* node routes items to `true` or `false`. If all items go to `true`, *Notify team*

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -594,6 +596,12 @@ pub enum Patch {
         from_port: Option<String>,
         to_port: Option<String>,
     },
+    /// List all distinct direct targets in priority order, first to last.
+    /// Exclude loop body ownership. A move cannot reorder items on an input.
+    ReorderOutputs {
+        node: String,
+        targets: Vec<String>,
+    },
     /// Change a node's ID and the references to it. Later operations use the new ID.
     SetNodeId {
         node: String,
@@ -869,6 +877,9 @@ fn apply_edits(
                     })?;
                 definition.edges.remove(index);
             }
+            Patch::ReorderOutputs { node, targets } => {
+                reorder_outputs(definition, &node, &targets)?;
+            }
             Patch::SetNodeId { node, id } => {
                 renames.push(node_rename::rename(definition, &node, &id)?);
             }
@@ -883,6 +894,61 @@ fn apply_edits(
         }
     }
     Ok(renames)
+}
+
+fn reorder_outputs(graph: &mut FlowDefinition, node: &str, targets: &[String]) -> Result<()> {
+    let is_loop =
+        graph.node(node).ok_or_else(|| missing(node))?.kind == wormation_engine::LOOP_KIND;
+    let mut slots = Vec::new();
+    let mut by_target = HashMap::new();
+    for (index, edge) in graph.edges.iter().enumerate() {
+        if edge.from != node || (is_loop && edge.from_port == "body") {
+            continue;
+        }
+        if by_target.insert(edge.to.as_str(), index).is_some() {
+            return Err(Error::Invalid(format!(
+                "multiple connections from `{node}` to `{}` cannot be ranked separately",
+                edge.to
+            )));
+        }
+        slots.push(index);
+    }
+    let invalid = || {
+        Error::Invalid(format!(
+            "list all outgoing targets of `{node}` exactly once (at least two)"
+        ))
+    };
+    if slots.len() < 2 || targets.len() != slots.len() {
+        return Err(invalid());
+    }
+    // The last ready successor pushed is visited first. Only refill this source's slots.
+    let mut order: Vec<_> = (0..graph.edges.len()).collect();
+    for (&slot, target) in slots.iter().rev().zip(targets) {
+        order[slot] = by_target.remove(target.as_str()).ok_or_else(invalid)?;
+    }
+    // A moved edge can cross a different source feeding the same input.
+    // Original indices must still increase within every input.
+    let mut last = HashMap::new();
+    for &index in &order {
+        let edge = &graph.edges[index];
+        if last
+            .insert((&edge.to, &edge.to_port), index)
+            .is_some_and(|previous| previous > index)
+        {
+            return Err(Error::Invalid(format!(
+                "moving this branch would change the item order at {} · {}",
+                edge.to, edge.to_port
+            )));
+        }
+    }
+    let replacements: Vec<_> = slots
+        .iter()
+        .map(|&slot| graph.edges[order[slot]].clone())
+        .collect();
+    for (slot, edge) in slots.into_iter().zip(replacements) {
+        graph.edges[slot] = edge;
+    }
+    Ok(())
 }
 
 fn edge(from: String, to: String, source: Option<String>, target: Option<String>) -> Edge {

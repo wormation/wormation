@@ -943,7 +943,7 @@ mod tests {
 
     #[test]
     fn orders_diamond() {
-        let flow = FlowDefinition {
+        let mut flow = FlowDefinition {
             nodes: vec![
                 node("d", "noop"),
                 node("b", "noop"),
@@ -957,14 +957,23 @@ mod tests {
                 edge("c", "d"),
             ],
         };
-        let order: Vec<_> = flow
-            .execution_order()
-            .unwrap()
-            .iter()
-            .map(|n| n.id.as_str())
-            .collect();
-        assert_eq!(order.first(), Some(&"a"));
-        assert_eq!(order.last(), Some(&"d"));
+        let order = |graph: &FlowDefinition| {
+            graph
+                .execution_order()
+                .unwrap()
+                .iter()
+                .map(|n| n.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(order(&flow), ["a", "c", "b", "d"]);
+        flow.edges.swap(0, 1);
+        assert_eq!(order(&flow), ["a", "b", "c", "d"]);
+        flow.edges[0].from_port = "true".into();
+        flow.edges[1].from_port = "false".into();
+        assert_eq!(order(&flow), ["a", "b", "c", "d"]);
+        // Even the last connection cannot release a join that's waiting on b.
+        flow.edges.push(edge("a", "d"));
+        assert_eq!(order(&flow), ["a", "b", "c", "d"]);
     }
 
     #[test]

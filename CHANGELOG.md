@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- **Flow editor:** Drag next steps in **Parameters → Output Order** to choose
+  which ready branch goes first. Matching numbers appear on the canvas while
+  the list is open. MCP clients can use `reorder_outputs` in `patch_flow`.
+
 ## [0.83.0] - 2027-01-01
 
 ### Added

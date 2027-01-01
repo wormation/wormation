@@ -205,7 +205,8 @@ function openParameters() {
   tab.value = 'params'
 }
 
-defineExpose({ openOutput, openInput, openParameters, focusError, validateForTest })
+const parametersActive = computed(() => tab.value === 'params')
+defineExpose({ openOutput, openInput, openParameters, parametersActive, focusError, validateForTest })
 
 const assistant = inject(editorAssistant)
 const MIN_EDITOR_WIDTH = 320

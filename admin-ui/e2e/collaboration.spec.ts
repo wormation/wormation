@@ -9,6 +9,45 @@ import { AuthService } from '../src/gen/wormation/v1/auth_pb'
 import { FlowService } from '../src/gen/wormation/v1/flow_pb'
 import { VersionService } from '../src/gen/wormation/v1/version_pb'
 
+test('concurrent output order edits keep the local order for comparison', async ({ page, context, baseURL }) => {
+  if (!baseURL) throw Error('Missing base URL')
+  const transport = createTestTransport(baseURL)
+  const email = 'smoke@example.test'
+  const password = 'browser-smoke-password'
+  const { token } = await createClient(AuthService, transport).login({ email, password })
+  const caller = { headers: { Authorization: `Bearer ${token}` } }
+  const flows = createClient(FlowService, transport)
+  const targets = ['price', 'shipping', 'stock']
+  const { flow } = await flows.saveFlow({ flow: {
+    name: `Order ${crypto.randomUUID()}`,
+    nodes: [{ id: 'start', type: 'trigger.start' },
+      ...targets.map((id, i) => ({ id, type: 'core.noop', x: 250, y: i * 180 }))],
+    edges: targets.map(to => ({ from: 'start', to })),
+  } }, caller)
+  if (!flow) throw Error('Missing flow')
+  const path = `/flows/${flow.id}`
+  await page.goto(path)
+  await page.getByLabel('Email', { exact: true }).fill(email)
+  await page.getByLabel('Password', { exact: true }).fill(password)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  const source = (p: Page) => p.locator('.vue-flow__node[data-id="start"]')
+  await source(page).dblclick()
+  const peer = await context.newPage()
+  await peer.goto(path)
+  await source(peer).dblclick()
+  await page.getByRole('button', { name: 'Move shipping up' }).click()
+  await peer.getByRole('button', { name: 'Move price up' }).click()
+  await page.getByRole('button', { name: /^Save draft/ }).click()
+  await peer.getByRole('button', { name: 'Compare', exact: true }).click()
+  await expect(peer.getByRole('dialog').getByRole('listitem')).toHaveText(['Connection order differs'])
+  await peer.getByText('Keep editing', { exact: true }).click()
+  await expect(peer.locator('.vue-flow__node[data-id="price"]').getByRole('img', { name: 'Output priority 2 of 3' })).toBeVisible()
+  await expect(peer.getByRole('button', { name: 'Move price up' })).toHaveCount(0)
+  await expect(peer.getByRole('button', { name: /^Save draft/ })).toBeDisabled()
+  const saved = (await flows.getFlow({ id: flow.id }, caller)).flow
+  expect(saved?.edges.map(e => e.to)).toEqual(['price', 'stock', 'shipping'])
+})
+
 test('shared drafts through nginx across replicas', async ({ browser, baseURL }) => {
   test.skip(process.env.E2E_COLLABORATION !== '1', 'Run with E2E_COLLABORATION=1')
   test.setTimeout(90000)
