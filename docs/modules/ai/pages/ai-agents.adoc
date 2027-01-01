@@ -61,10 +61,10 @@ with their default settings and an API token:
 [cols="2,1,1",options="header"]
 |===
 |Client |Version |Tested
-|OpenCode |2.6.7 |2026-12-25
-|Mistral Vibe |3.2.9 |2026-12-25
+|OpenCode |2.7.0 |2027-01-01
+|Mistral Vibe |3.2.9 |2027-01-01
 |Antigravity CLI (`agy`) |1.6.4 |2026-12-25
-|Claude Code |2.1.358 |2026-12-25
+|Claude Code |2.1.358 |2027-01-01
 |===
 
 The other setups follow the linked client documentation.
