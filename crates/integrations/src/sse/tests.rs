@@ -448,12 +448,18 @@ async fn pause_disable_republish_and_shutdown_close_connections(pool: PgPool) {
         .await
         .unwrap();
     connected(&server, 1).await;
+    // Accepting the socket precedes reading and recording its HTTP headers.
+    eventually(5, "resume request", async || server.requests().len() >= 2).await;
     assert!(server.requests()[1].contains("last-event-id: 7\r\n"));
 
     // Another address starts without the old position.
     publish(&pool, flow, json!({"url":other.url})).await;
     connected(&server, 0).await;
     connected(&other, 1).await;
+    eventually(5, "new address request", async || {
+        !other.requests().is_empty()
+    })
+    .await;
     assert!(!other.requests()[0].contains("last-event-id"));
 
     set_active(&pool, flow, false).await;

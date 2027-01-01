@@ -882,6 +882,11 @@ async fn oauth_management(pool: PgPool) {
 #[sqlx::test(migrator = "wormation_db::MIGRATOR")]
 #[ignore = "needs Postgres (just test-db)"]
 async fn scoped_mcp_roundtrip(pool: PgPool) {
+    // Keep the large roundtrip future off the SQLx test runner's stack.
+    Box::pin(check_scoped_mcp_roundtrip(pool)).await;
+}
+
+async fn check_scoped_mcp_roundtrip(pool: PgPool) {
     sqlx::query("INSERT INTO tenants (slug, name) VALUES ('other', 'Other')")
         .execute(&pool)
         .await
