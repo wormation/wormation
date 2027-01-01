@@ -114,16 +114,33 @@ pub async fn clean_up_package_executions(
             "Confirm one page of package executions and the retention override".into(),
         ));
     }
+    let mut tx = history::maintenance_tx(pool, tenant).await?;
+    let result = clean_up_locked(&mut tx, tenant, actor, input).await;
+    // Drop queues a rollback. A corrected request on another connection can
+    // otherwise arrive while the rejected request still holds the retention lock.
+    if result.is_err() {
+        tx.rollback().await?;
+    } else {
+        tx.commit().await?;
+    }
+    result
+}
+
+async fn clean_up_locked(
+    db: &mut sqlx::PgConnection,
+    tenant: Uuid,
+    actor: Option<Uuid>,
+    input: CleanUpPackageExecutions,
+) -> Result<u32> {
     let key = Release {
         package: input.package,
         version: input.version,
         digest: input.digest,
     };
-    let mut tx = history::maintenance_tx(pool, tenant).await?;
-    let release = release_id(&mut tx, tenant, &key).await?;
+    let release = release_id(db, tenant, &key).await?;
     // Fail fast behind a deployment or deletion while holding the maintenance lock.
     sqlx::query("SELECT id FROM flow_package_releases WHERE tenant_id=$1 AND id=$2 AND NOT removed FOR SHARE NOWAIT")
-        .bind(tenant).bind(release).fetch_optional(&mut *tx).await.map_err(history::lock_error)?
+        .bind(tenant).bind(release).fetch_optional(&mut *db).await.map_err(history::lock_error)?
         .ok_or(Error::NotFound("package release"))?;
     let flows: Vec<Uuid> = sqlx::query_scalar(
         "SELECT f.id FROM flows f JOIN flow_package_releases d
@@ -133,7 +150,7 @@ pub async fn clean_up_package_executions(
     )
     .bind(tenant)
     .bind(release)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut *db)
     .await
     .map_err(history::lock_error)?;
     // Rebuild only the completed page under lock. Never trust a client-supplied
@@ -150,7 +167,7 @@ pub async fn clean_up_package_executions(
     .bind(&flows)
     .bind(i64::from(PAGE))
     .bind(i64::from(input.offset))
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut *db)
     .await
     .map_err(history::lock_error)?;
     if ids != input.run_ids {
@@ -158,9 +175,9 @@ pub async fn clean_up_package_executions(
             "Package history changed. Review the executions again.",
         ));
     }
-    let deleted = history::expire_locked(&mut tx, tenant, &flows, &ids).await?;
+    let deleted = history::expire_locked(db, tenant, &flows, &ids).await?;
     wormation_db::team::audit(
-        &mut *tx,
+        db,
         tenant,
         actor,
         "package.executions.cleanup",
@@ -168,6 +185,5 @@ pub async fn clean_up_package_executions(
         &json!({"deleted":deleted,"ignore_retention":true}),
     )
     .await?;
-    tx.commit().await?;
     Ok(deleted)
 }

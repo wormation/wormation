@@ -974,8 +974,17 @@ async fn review_and_clean_up_package_history(pool: PgPool) {
     let ids: Vec<_> = completed.items.iter().map(|r| r.run_id.unwrap()).collect();
     assert_eq!(ids.len(), 2);
     assert!(cleanup(SOURCE, ids.clone(), false).await.is_err());
-    assert!(cleanup(other, ids.clone(), true).await.is_err());
-    assert!(cleanup(SOURCE, vec![child, parent], true).await.is_err());
+    // Both rejections must release the retention lock before the next request.
+    assert!(matches!(
+        cleanup(other, ids.clone(), true).await,
+        Err(Error::NotFound("package release"))
+    ));
+    assert!(matches!(
+        cleanup(SOURCE, vec![child, parent], true).await,
+        Err(Error::Conflict(
+            "Package history changed. Review the executions again."
+        ))
+    ));
     assert_eq!(cleanup(SOURCE, ids.clone(), true).await.unwrap(), 2);
     assert!(cleanup(SOURCE, ids.clone(), true).await.is_err());
     let callers = review("callers").await.unwrap();
