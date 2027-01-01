@@ -6,9 +6,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.84.1] - 2027-01-01
+
 ### Fixed
 
-- Choose a connection by name during a plugin upgrade, reuse the choice across matching nodes and review ready nodes separately. The flow editor now shows blockers beside each node and groups shared release notes.
+- **Flow editor:** Choose a connection by name during a plugin upgrade,
+  reuse the choice across matching nodes and review ready nodes separately.
+  The editor shows blockers beside each node and groups shared release notes.
 
 ## [0.84.0] - 2027-01-01
 
@@ -1964,7 +1968,8 @@ Initial release.
 - Manage tenant access with roles, invitations, audit logs, and local or OpenID Connect sign-in.
 - Deploy with Docker Compose or Helm, scale API replicas and workers independently, and monitor the installation with Prometheus metrics and OpenTelemetry traces.
 
-[Unreleased]: https://github.com/wormation/wormation/compare/v0.84.0...main
+[Unreleased]: https://github.com/wormation/wormation/compare/v0.84.1...main
+[0.84.1]: https://github.com/wormation/wormation/compare/v0.84.0...v0.84.1
 [0.84.0]: https://github.com/wormation/wormation/compare/v0.83.0...v0.84.0
 [0.83.0]: https://github.com/wormation/wormation/compare/v0.82.0...v0.83.0
 [0.82.0]: https://github.com/wormation/wormation/compare/v0.81.0...v0.82.0
