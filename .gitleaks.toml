@@ -49,3 +49,12 @@ condition = "AND"
 commits = ["672201f81a1c07771ab41e81c4543c38e854ab53"]
 paths = ['''^crates/nodes/src/builtin/oauth1\.rs$''']
 regexes = ['''^(nnch734d00sl2jdk|pfkkdhi9sl3r4s00)$''']
+
+[[allowlists]]
+description = "Public Rust dependency cache name for the benchmark driver"
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["c91d038f514873ebd309a6aebff76b2b1ed45585"]
+paths = ['''^\.github/workflows/ci\.yml$''']
+regexTarget = "line"
+regexes = ['''^\s*shared-key: wormation-bench-v1\s*$''']
