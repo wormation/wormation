@@ -458,3 +458,60 @@ it('updates the compiled size once a plugin is loaded', async () => {
     vi.useRealTimers()
   }
 })
+
+it('asks for added HTTP access per account and clears it when the selection changes', async () => {
+  const added = [{ method: 'DELETE', path: '/v3/calendars' }]
+  vi.mocked(pluginClient.listPluginCredentials).mockResolvedValueOnce(create(ListPluginCredentialsResponseSchema, {
+    installation: 'instance', signer: 'verified', candidates: [
+      { id: 'read', name: 'Reader', origin: 'https://example.org', targetType: 'plugin:demo', revision: 'r1',
+        routes: { id: 'read-review', access: 'read', accessLabel: 'Read only' } },
+      { id: 'edit', name: 'Editor', origin: 'https://example.org', targetType: 'plugin:demo', revision: 'r2',
+        routes: { id: 'edit-review', access: 'edit', accessLabel: 'Read and write', added } },
+    ],
+  }))
+  const plugin = create(PluginVersionSchema, {
+    package: 'demo', version: '2.1.0', requestedHosts: ['example.org'], approvedHosts: ['example.org'], approvedTypes: ['plugin:demo'],
+    credentialRequests: [{ id: 'plugin:demo', label: 'Demo API', origin: 'https://example.org' }],
+  })
+  vi.mocked(pluginClient.listPlugins).mockResolvedValue(create(ListPluginsResponseSchema, { plugins: [plugin] }))
+  const activate = vi.mocked(pluginClient.setPluginActivation).mockClear()
+  const view = mount(PluginsView, {
+    attachTo: document.body, global: { plugins: [createPinia()], stubs: { PluginMarketplace: true } },
+  })
+  try {
+    await flushPromises()
+    view.getComponent({ name: 'PluginMarketplace' }).vm.$emit('installed', plugin)
+    await flushPromises()
+    const box = (text: string) => Array.from(document.querySelectorAll('[role="dialog"] label'))
+      .find(l => l.textContent.trim().startsWith(text))?.querySelector('input')
+    const toggle = async (text: string) => {
+      const input = box(text)
+      if (!input) throw new Error(`Missing ${text}`)
+      input.click()
+      await flushPromises()
+    }
+    const enable = () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'))
+      .find(b => b.textContent.trim() === 'Enable')
+    await toggle('Reader')
+    expect(box('Allow this additional')).toBeUndefined()
+    expect(enable()?.disabled).toBe(false)
+    await toggle('Editor')
+    expect(document.body.textContent).toContain('DELETE /v3/calendars and every path below it')
+    expect(enable()?.disabled).toBe(true)
+    await toggle('Allow this additional')
+    expect(enable()?.disabled).toBe(false)
+    await toggle('Editor')
+    await toggle('Editor')
+    expect(box('Allow this additional')?.checked).toBe(false)
+    expect(enable()?.disabled).toBe(true)
+    await toggle('Allow this additional')
+    enable()?.click()
+    await flushPromises()
+    expect(activate.mock.lastCall?.[0].changes).toEqual([
+      { id: 'read', revision: 'r1', targetType: 'plugin:demo', grant: true },
+      { id: 'edit', revision: 'r2', targetType: 'plugin:demo', grant: true, routeReview: 'edit-review' },
+    ])
+  } finally {
+    view.unmount()
+  }
+})

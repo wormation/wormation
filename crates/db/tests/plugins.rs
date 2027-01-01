@@ -216,7 +216,15 @@ async fn removal_pages_match_the_locked_check(pool: PgPool) {
     assert!(page(Uuid::new_v4(), true, pin, None).await.is_none());
     let (first, _) = page(tenant, true, pin, None).await.unwrap();
     assert_eq!(first.len(), 26);
-    assert_eq!(first[0].guidance(&target), Some((false, true, false)));
+    assert_eq!(
+        first[0].guidance(&target),
+        Some(plugins::ReuseGuidance {
+            type_approved: false,
+            destination_approved: true,
+            linked: false,
+            route_review: false,
+        })
+    );
     assert!(first[0].guidance(&incompatible).is_none());
     let cursor = Some(first[24].id);
     let (last, _) = page(tenant, true, pin, cursor).await.unwrap();

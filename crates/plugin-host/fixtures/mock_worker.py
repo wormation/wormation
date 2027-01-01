@@ -48,7 +48,8 @@ def build(working_tree=False):
             source.extractall(work, filter="data")
         if working_tree:
             # Include local host changes and new migrations in the disposable worker only.
-            diff = subprocess.check_output(["git", "diff", "--binary", revision, "--", "crates", "proto"])
+            diff = subprocess.check_output(["git", "diff", "--binary", revision, "--",
+                                            "Cargo.toml", "Cargo.lock", "crates", "proto"])
             for path in subprocess.check_output(
                     ["git", "ls-files", "--others", "--exclude-standard", "-z", "--", "crates/db/migrations/*.sql"]
             ).decode().split("\0"):
@@ -106,5 +107,5 @@ def build(working_tree=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--working-tree", action="store_true", help="include tracked changes in crates and proto and new SQL migrations")
+    parser.add_argument("--working-tree", action="store_true", help="include tracked changes in the Cargo manifests, crates and proto and new SQL migrations")
     build(parser.parse_args().working_tree)

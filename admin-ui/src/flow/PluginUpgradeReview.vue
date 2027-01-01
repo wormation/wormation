@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { clone, equals } from '@bufbuild/protobuf'
-import { assistantClient, errorMessage, flowClient } from '@/api/client'
+import { assistantClient, errorMessage, flowClient, pluginClient } from '@/api/client'
 import CredentialPicker from '@/components/CredentialPicker.vue'
 import { credentialOptions } from '@/components/credentialOptions'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { AssistantPurpose } from '@/gen/wormation/v1/assistant_pb'
 import type { Credential } from '@/gen/wormation/v1/credential_pb'
+import type { PluginCredentialCandidate } from '@/gen/wormation/v1/plugin_pb'
 import { FlowSchema, type Flow, type PluginUpgradeCandidate, type ReviewPluginUpgradeResponse } from '@/gen/wormation/v1/flow_pb'
 import { useAuthStore } from '@/stores/auth'
 import { useFlowStore } from '@/stores/flows'
@@ -15,7 +16,8 @@ import { toast } from 'vue-sonner'
 import { parseConfig, tryParseConfig } from './convert'
 import { needsPluginApproval } from './schema'
 import { mappings, safeUpgradeField, type Mapping } from './upgradeMappings'
-import { useUpgradeReuseReasons } from './useUpgradeReuseReasons'
+import UpgradeReuse from './UpgradeReuse.vue'
+import { useUpgradeReuse } from './useUpgradeReuse'
 
 const props = defineProps<{
   initial: { id?: string, target?: string }
@@ -53,7 +55,7 @@ const choices = computed(() => candidates.value.filter(c => pin(c)===release.val
 const selection = computed(() => choices.value.filter(c=>selectedIds.value.has(c.nodeId)).map(c=>({
   nodeId:c.nodeId,source:c.source,target:c.target,configJson:edits.value.get(c.nodeId),
 })))
-const reuse = useUpgradeReuseReasons(
+const reuse = useUpgradeReuse(
   () => auth.administrator && selection.value.length ? releases.value.get(release.value) : undefined,
   () => new Set(choices.value.flatMap(c => previousAccounts.get(c.nodeId) || [])),
 )
@@ -80,6 +82,28 @@ const rows = computed(() => {
   })
 })
 type Row = typeof rows.value[number]
+// Selected nodes that keep an original account the target release cannot use yet.
+const unlinked = computed(() => {
+  const saved = new Map(accounts.credentials.value.map(c => [c.id, c]))
+  const groups = new Map<string, { id: string, name: string, nodes: string[] }>()
+  for (const { c, binding, id, original } of rows.value) {
+    const account = id && id === original ? saved.get(id) : undefined
+    if (!binding || !account?.type.startsWith('plugin:') ||
+      account.linkedPluginTypes.some(type => binding.types.includes(type))) continue
+    const group = groups.get(account.id) ?? { id: account.id, name: account.name, nodes: [] }
+    group.nodes.push(c.nodeId)
+    groups.set(account.id, group)
+  }
+  return [...groups.values()]
+})
+const reusable = computed(() => unlinked.value.flatMap(group => {
+  const candidate = reuse.links.value.accounts.get(group.id)
+  return candidate && !candidate.reason ? [{ ...group, candidate }] : []
+}))
+const targetName = computed(() => {
+  const target = releases.value.get(release.value)
+  return target ? `${target.package} ${target.targetVersion}` : ''
+})
 const invalid = computed(() => rows.value.some(row => row.selected && !row.config))
 const ready = computed(() => rows.value.filter(row => row.selected && row.diagnostic?.status === 'Ready'))
 const canApply = computed(() => !!preview.value?.review && selection.value.length > 0 &&
@@ -116,6 +140,31 @@ function reviewReady() {
   selectedIds.value = new Set(ready.value.map(row => row.c.nodeId))
   reset()
   void run(() => review())
+}
+
+async function grantReuse(candidate: PluginCredentialCandidate, approval: { acknowledgeUnsigned: boolean, routeReview: string, moveHere: boolean }) {
+  if (busy.value) return
+  const { installation } = reuse.links.value
+  let granted = false
+  await run(async () => {
+    try {
+      await pluginClient.reviewPluginCredentials({
+        installation, acknowledgeUnsigned: approval.acknowledgeUnsigned,
+        changes: [{
+          id: candidate.id, targetType: candidate.targetType, revision: candidate.revision,
+          grant: true, routeReview: approval.routeReview, moveHere: approval.moveHere,
+        }],
+      }, options)
+      granted = true
+    } catch (failure) {
+      // Never retry with an acknowledgement for a review that may have changed.
+      reuse.refresh()
+      throw failure
+    }
+  })
+  if (!granted || controller.signal.aborted) return
+  toast.success(`${candidate.name} is now available to ${targetName.value}.`)
+  refreshConnections()
 }
 
 function refreshConnections() {
@@ -271,7 +320,7 @@ function accept(id:string,from:string,to:string){
         >
           <p>Choose a connection with the access each operation needs.</p>
           <p v-if="auth.administrator">
-            To share an eligible account, open <a
+            To change access for other accounts, open <a
               href="/plugins"
               target="_blank"
               rel="noopener"
@@ -287,6 +336,26 @@ function accept(id:string,from:string,to:string){
             Refresh connections
           </Button>
         </div>
+        <template v-if="auth.administrator">
+          <UpgradeReuse
+            v-for="account in reusable"
+            :key="account.id"
+            :candidate="account.candidate"
+            :nodes="account.nodes"
+            :target="targetName"
+            :signer="reuse.links.value.signer"
+            :disabled="busy || blocked"
+            @grant="grantReuse(account.candidate, $event)"
+          />
+        </template>
+        <p
+          v-for="account in auth.administrator ? [] : unlinked"
+          :key="account.id"
+          class="rounded-lg border p-3"
+        >
+          To keep {{ account.name }} for {{ account.nodes.join(', ') }}, ask an administrator to review its reuse
+          with {{ targetName }}. Then choose Refresh connections.
+        </p>
         <section
           v-for="row in rows"
           :key="row.c.target + row.c.nodeId"

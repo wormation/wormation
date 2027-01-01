@@ -696,17 +696,29 @@ pub struct BlockingCredential {
     pub provider_owned: bool,
     contract: Option<sqlx::types::Json<crate::plugin_links::Contract>>,
     origin: String,
+    access: Option<String>,
     links: Vec<Uuid>,
 }
 
+/// What is still missing before another version can keep an account.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReuseGuidance {
+    pub type_approved: bool,
+    pub destination_approved: bool,
+    pub linked: bool,
+    /// Additional HTTP access must be accepted together with the link.
+    pub route_review: bool,
+}
+
 impl BlockingCredential {
-    pub fn guidance(&self, v: &Version) -> Option<(bool, bool, bool)> {
+    pub fn guidance(&self, v: &Version) -> Option<ReuseGuidance> {
         use wormation_credentials::plugin::{Destinations, approved_origin};
         let contract = self.contract.as_ref()?;
-        let (recipe, reason) = contract.compatibility(v, false);
-        if self.provider_owned || v.kinds.is_empty() || !reason.is_empty() {
+        let (recipe, result) = contract.compatibility(v, false, self.access.as_deref());
+        if self.provider_owned || v.kinds.is_empty() {
             return None;
         }
+        let routes = result.ok()?;
         let destination = approved_origin(
             contract.origin(&self.origin),
             Destinations {
@@ -721,11 +733,13 @@ impl BlockingCredential {
                 .auth
                 .token_host()
                 .is_none_or(|host| v.approved_hosts.iter().any(|h| h == host));
-        Some((
-            v.approved_types.iter().any(|id| id == recipe),
-            destination,
-            self.links.contains(&v.installation),
-        ))
+        let linked = self.links.contains(&v.installation);
+        Some(ReuseGuidance {
+            type_approved: v.approved_types.iter().any(|id| id == recipe),
+            destination_approved: destination,
+            linked,
+            route_review: !linked && routes.is_some_and(|r| !r.added.is_empty()),
+        })
     }
 }
 
@@ -758,6 +772,7 @@ pub async fn removal_credentials(
         "SELECT b.* FROM plugin_versions p CROSS JOIN LATERAL (
          SELECT c.id,c.name,coalesce(c.provider_installation=p.installation,false) provider_owned,
           c.plugin_contract contract, coalesce(c.public_meta->>'origin','') origin,
+          c.public_meta->>'access' AS access,
           ARRAY(SELECT l.installation FROM plugin_credential_links l WHERE l.tenant_id=$1
             AND l.credential_id=c.id AND l.revoked_at IS NULL) links",
         blocking_credentials!(),

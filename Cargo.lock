@@ -10048,6 +10048,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "futures-util",
+ "hex",
  "schemars 1.2.3",
  "serde",
  "serde_json",

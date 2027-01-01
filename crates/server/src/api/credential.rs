@@ -4001,6 +4001,8 @@ mod tests {
                 target_type: target.into(),
                 grant,
                 revision: page.candidates[0].revision.clone(),
+                route_review: None,
+                move_here: false,
             }],
         };
         let types = [target.to_string()];
@@ -4314,6 +4316,8 @@ mod tests {
                         target_type: c.target_type.clone(),
                         grant: true,
                         revision: c.revision.clone(),
+                        route_review: None,
+                        move_here: false,
                     }],
                 },
                 None,

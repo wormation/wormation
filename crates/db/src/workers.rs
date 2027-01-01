@@ -6,6 +6,8 @@ const ONLINE_SECONDS: i32 = 30;
 
 pub const PLUGIN_CREDENTIALS: &str = "host:plugin-credentials-v1";
 pub const PLUGIN_REUSE: &str = "host:plugin-credential-reuse-v1";
+/// Links that rely on a reviewed OAuth route change (plan 507).
+pub const PLUGIN_ROUTE_REUSE: &str = "host:plugin-route-reuse-v1";
 pub const PLUGIN_CHOICES: &str = "host:plugin-declared-choices-v1";
 pub const A1_HEADER_CHOICES: &str = "host:plugin-a1-header-choices-v1";
 pub const SCOPED_CHOICES: &str = "host:plugin-scoped-choices-v1";

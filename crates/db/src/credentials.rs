@@ -709,8 +709,8 @@ pub async fn rotate(pool: &PgPool, old: &OpenKey, new: &OpenKey) -> Result<u64> 
     Ok(count)
 }
 
-/// The plugin credential type a stored credential was created with (its
-/// immutable source contract), for worker-side token refresh.
+/// The contract of the plugin version that owns a stored credential, for
+/// worker-side token refresh. Only an explicit move changes it.
 pub async fn plugin_definition(
     pool: &PgPool,
     address: Address,

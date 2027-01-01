@@ -662,6 +662,66 @@ path. Labels, field order and unrelated types may change. Legacy installations
 without a recorded verification key cannot establish a match to a signed
 release. Create a separate credential if the contracts do not match.
 
+[#reuse-changed-routes]
+==== Reuse OAuth accounts after route changes
+
+A plugin-owned OAuth authorization code type with a fixed `origin` and an
+`access` choice can also be reused if only its `routes` changed. Wormation
+compares the routes of the account's saved access level. A route covers the
+same method on its path and everything below it: `GET /events` covers
+`GET /events/one`, but not `GET /events2` or `DELETE /events`.
+
+[cols="1,2"]
+|===
+|Change for the saved access level |Result
+
+|No additional access
+|Select the account as usual. Routes that the release no longer uses are listed.
+
+|Additional methods or paths
+|Check each listed method and path, then select *Allow this additional HTTP access*. This is separate from trusting an unsigned version and from node permissions.
+
+|Different scopes, access choices, endpoints, fields, destination, lookup, test path or signing identity
+|Create and authorize a new credential. The dialog names the reason.
+|===
+
+For example, Google Calendar 0.3.0 adds `DELETE /calendar/v3/calendars` to
+*Read and write*. An existing read-only account needs no extra approval. The
+saved account keeps its ID and consent. Each release can use only its own
+routes. Calendar still requires *Confirm deletion* on the node.
+
+The approval covers one account and one installation. Changing the account,
+revoking the link or reinstalling the release requires another review.
+Uncheck the account to revoke access without reviewing it again.
+
+[#move-credential]
+==== Move an account to another version
+
+Sharing an account does not change which version it belongs to. After an
+upgrade, open *Credentials*, choose the account's actions menu and select
+*Move to* with the plugin version. You can also check this option next to
+*Grant access* when reviewing plugin upgrades in the editor.
+
+Moving keeps the ID, secrets and authorization. Flows need no edits. Nodes on
+the previous version keep working until you revoke that version's access
+under *Manage capabilities*. Only administrators can move accounts, and only
+to an enabled version that can already use them.
+
+Later versions are then compared with the version that owns the account, so
+added routes you already accepted are not reviewed again. If you move back,
+later versions that add those routes need another review. A move is refused if
+another linked version would need a new review. Revoke that version's access
+first. Shared provider accounts and linked development plugins cannot be moved.
+
+==== Upgrade and downgrade Wormation
+
+Upgrade all servers and workers before granting links with changed routes. An older live
+worker blocks new grants. Before returning to older workers, revoke the
+links that added or removed routes. The account and its original version stay
+usable. An older server does not start on the upgraded database. To downgrade
+the server, restore the xref:setup:backup-restore.adoc[backup] made before the
+upgrade. Links granted after that backup are not included.
+
 Reload the editor. On a credential-bound node choose *Switch draft to*
 for the target release. Review and test before publishing. Retain the previous
 version for pinned runs. A reinstall needs fresh links.
@@ -670,8 +730,10 @@ Uncheck an account and save capabilities to revoke its link. A disabled
 version cannot use links, but disabling alone does not remove them.
 For automation, MCP `list_plugin_credentials` returns up to 50 candidates
 and a cursor. Pass the installation ID and reviewed revisions to
-`review_plugin_credentials` (up to 100 changes). Both require admin and
-credential read scopes. MCP cannot expand the target's capabilities.
+`review_plugin_credentials` (up to 100 changes). If `routes.added` is not
+empty, review every route and pass `routes.id` as `route_review`. Set `move_here`
+to also move the account to this version. Both require
+admin and credential read scopes. MCP cannot expand the target's capabilities.
 
 [#shared-provider]
 === Share credentials between independent packages

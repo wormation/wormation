@@ -19,6 +19,9 @@ service PluginService {
   rpc PreviewDevPlugin(PreviewDevPluginRequest) returns (PreviewDevPluginResponse);
   // Deprecated: builds apply automatically. Always returns FAILED_PRECONDITION.
   rpc ReviewDevPlugin(ReviewDevPluginRequest) returns (ReviewDevPluginResponse);
+  // Grants or revokes links on an installation whose capabilities are already
+  // approved. Changes no host, type or node permission.
+  rpc ReviewPluginCredentials(ReviewPluginCredentialsRequest) returns (ReviewPluginCredentialsResponse);
   rpc ListPluginCredentials(ListPluginCredentialsRequest) returns (ListPluginCredentialsResponse);
   rpc SaveMarketplaceInstance(SaveMarketplaceInstanceRequest) returns (SaveMarketplaceInstanceResponse);
   rpc RemoveMarketplaceInstance(RemoveMarketplaceInstanceRequest) returns (RemoveMarketplaceInstanceResponse);
@@ -655,13 +658,50 @@ message PluginCredentialCandidate {
   string reason = 7;
   string revision = 8;
   string source_package = 9;
+  string target_version = 10;
+  enum Compatibility {
+    COMPATIBILITY_UNSPECIFIED = 0;
+    COMPATIBILITY_EXACT = 1;
+    COMPATIBILITY_ROUTES = 2; // Only HTTP routes differ, see `routes`.
+    COMPATIBILITY_BLOCKED = 3; // See `reason`.
+  }
+  Compatibility compatibility = 11;
+  PluginRouteReview routes = 12;
 }
+
+// A method and path prefix. The prefix covers the path and everything below it.
+message PluginRoute {
+  string method = 1;
+  string path = 2;
+}
+
+// HTTP access that changes for the saved access choice of one account.
+message PluginRouteReview {
+  string id = 1;
+  string access = 2;
+  string access_label = 3;
+  repeated PluginRoute added = 4;
+  repeated PluginRoute removed = 5;
+}
+
+message ReviewPluginCredentialsRequest {
+  string installation = 1;
+  bool acknowledge_unsigned = 2;
+  repeated PluginCredentialChange changes = 3;
+}
+
+message ReviewPluginCredentialsResponse {}
 
 message PluginCredentialChange {
   string id = 1;
   string target_type = 2;
   string revision = 3;
   bool grant = 4;
+  // PluginRouteReview.id. Required to grant additional routes.
+  string route_review = 5;
+  // Also make this version the owner of the account. Requires grant. The ID,
+  // secrets and consent are kept, and the previous version stays linked.
+  bool move_here = 6;
 }
 
 message SetPluginActivationRequest {
@@ -709,6 +749,8 @@ message PluginReuseTarget {
   bool destination_approved = 5;
   bool linked = 6;
   string package = 7;
+  // Linking also requires accepting additional HTTP access.
+  bool route_review = 8;
 }
 
 message PluginRemovalCredential {

@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- **Plugins:** Keep a saved OAuth account when a plugin release changes only
+  its HTTP routes. *Reuse existing credentials* shows the methods and paths
+  added for that account's access level. Additional access needs a separate
+  confirmation. Administrators can also choose **Review reuse** while
+  reviewing plugin upgrades in the editor. Upgrade all servers and workers
+  first. MCP clients pass `route_review` to `review_plugin_credentials`.
+- **Credentials:** Move a plugin account to another version after an upgrade
+  with **Move to** in its actions menu. The ID, secrets and authorization stay
+  the same, and nodes on the previous version keep working. MCP clients pass
+  `move_here` to `review_plugin_credentials`.
+
 ## [0.84.1] - 2027-01-01
 
 ### Fixed

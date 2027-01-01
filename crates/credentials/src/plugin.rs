@@ -3,6 +3,8 @@ use crate::{Error, ExternalFields, PublicMeta, Resolved, SecretFields, descripto
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+pub mod reuse;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Field {
@@ -65,7 +67,7 @@ pub struct FieldOption {
     pub label: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Route {
     pub method: String,

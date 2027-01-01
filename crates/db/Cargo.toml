@@ -20,6 +20,7 @@ wormation-dashboards.workspace = true
 wormation-triggers.workspace = true
 wormation-ai.workspace = true
 wormation-observability.workspace = true
+hex.workspace = true
 sqlx.workspace = true
 serde.workspace = true
 serde_json.workspace = true

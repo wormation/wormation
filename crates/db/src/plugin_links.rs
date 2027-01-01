@@ -3,10 +3,19 @@ use crate::{PgPool, Result, Uuid, plugins::Version};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{PgConnection, types::Json};
-use wormation_credentials::plugin::Definition;
+use wormation_credentials::plugin::{
+    Definition, Route,
+    reuse::{self, Routes},
+};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub(crate) struct Contract {
+    #[serde(default)]
+    package: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    installation: String,
     provider_pin: Option<String>,
     definition: Definition,
     tenant_hosts: bool,
@@ -53,6 +62,47 @@ struct Source {
     contract: Json<Contract>,
     linked: bool,
     revision: String,
+    access: Option<String>,
+}
+
+/// How a saved account relates to another version of its type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Compatibility {
+    /// The contracts match. An ordinary link is enough.
+    Exact,
+    /// Only HTTP routes differ. `routes` has the details.
+    Routes,
+    /// See `reason`. No acknowledgement can override it.
+    Blocked,
+}
+
+/// The route change an administrator reviews. Accepting `added` means
+/// returning `id` with the grant.
+#[derive(Clone, Serialize)]
+pub struct RouteReview {
+    pub id: String,
+    #[serde(flatten)]
+    pub routes: Routes,
+}
+
+/// Stored with the link as evidence of the accepted change.
+#[derive(Deserialize, Serialize)]
+pub struct AcceptedRoutes {
+    pub id: String,
+    pub access: String,
+    pub source_package: String,
+    pub source_version: String,
+    pub source_installation: String,
+    pub target_version: String,
+    pub added: Vec<Route>,
+    pub removed: Vec<Route>,
+}
+
+impl AcceptedRoutes {
+    fn covers(&self, routes: &Routes) -> bool {
+        self.access == routes.access && routes.added.iter().all(|r| self.added.contains(r))
+    }
 }
 
 #[derive(Serialize)]
@@ -66,44 +116,92 @@ pub struct Candidate {
     pub linked: bool,
     pub reason: String,
     pub revision: String,
+    pub target_version: String,
+    pub compatibility: Compatibility,
+    pub routes: Option<RouteReview>,
+    #[serde(skip)]
+    source_installation: String,
+}
+
+impl Candidate {
+    /// The evidence to store when this link is granted.
+    pub fn accepted(&self) -> Option<AcceptedRoutes> {
+        let review = self.routes.as_ref()?;
+        Some(AcceptedRoutes {
+            id: review.id.clone(),
+            access: review.routes.access.clone(),
+            source_package: self.source_package.clone(),
+            source_version: self.source_version.clone(),
+            source_installation: self.source_installation.clone(),
+            target_version: self.target_version.clone(),
+            added: review.routes.added.clone(),
+            removed: review.routes.removed.clone(),
+        })
+    }
 }
 
 impl Contract {
+    /// The one comparison behind previews, grants, edits and removal guidance.
+    /// `None` is an exact match. Otherwise only routes differ.
+    fn compare(
+        &self,
+        target: &Definition,
+        tenant_hosts: bool,
+        from_credentials: bool,
+        access: Option<&str>,
+    ) -> std::result::Result<Option<Routes>, &'static str> {
+        if fingerprint(
+            &self.definition,
+            self.tenant_hosts,
+            self.hosts_from_credentials,
+        ) == fingerprint(target, tenant_hosts, from_credentials)
+        {
+            return Ok(None);
+        }
+        // Accounts of a shared provider keep the exact comparison.
+        if self.provider_pin.is_some()
+            || !reuse::eligible(&self.definition)
+            || !reuse::eligible(target)
+        {
+            return Err("Fields, authentication, destination policy or test path changed");
+        }
+        if self.tenant_hosts != tenant_hosts || self.hosts_from_credentials != from_credentials {
+            return Err("Destination policy changed");
+        }
+        reuse::compare(&self.definition, target, access).map(Some)
+    }
+
     pub(crate) fn compatibility<'a>(
         &self,
         version: &'a Version,
         suspended: bool,
-    ) -> (&'a str, &'static str) {
+        access: Option<&str>,
+    ) -> (&'a str, std::result::Result<Option<Routes>, &'static str>) {
         let c = self;
         let d = &c.definition;
         let target = version
             .credential_recipes
             .iter()
             .find(|(_, r)| r.definition.id == d.id);
-        let reason = match target {
-            None => "Credential type removed or renamed",
+        let result = match target {
+            None => Err("Credential type removed or renamed"),
             Some(_) if c.provider_pin != version.provider_pin => {
-                "Different credential provider contract"
+                Err("Different credential provider contract")
             }
-            Some(_) if c.signer != version.signer => "Different signing identity",
+            Some(_) if c.signer != version.signer => Err("Different signing identity"),
             Some(_) if suspended => {
-                "Approve the type and destination on the credential provider first"
+                Err("Approve the type and destination on the credential provider first")
             }
-            Some((_, r))
-                if fingerprint(d, c.tenant_hosts, c.hosts_from_credentials)
-                    != fingerprint(
-                        &r.definition,
-                        version.tenant_hosts,
-                        version.hosts_from_credentials,
-                    ) =>
-            {
-                "Fields, authentication, destination policy or test path changed"
-            }
-            _ => "",
+            Some((_, r)) => c.compare(
+                &r.definition,
+                version.tenant_hosts,
+                version.hosts_from_credentials,
+                access,
+            ),
         };
         (
             target.map(|(id, _)| id.as_str()).unwrap_or_default(),
-            reason,
+            result,
         )
     }
 
@@ -113,23 +211,51 @@ impl Contract {
 }
 
 impl Source {
-    fn compare(self, version: &Version) -> Candidate {
-        let (target, reason) = self.contract.compatibility(version, self.suspended);
+    fn compare(self, tenant: Uuid, version: &Version) -> Candidate {
+        let (target, result) =
+            self.contract
+                .compatibility(version, self.suspended, self.access.as_deref());
+        let (compatibility, reason, routes) = match result {
+            _ if version.legacy_google() && !self.linked => (
+                Compatibility::Blocked,
+                crate::plugins::GOOGLE_PROVIDER_RETIRED,
+                None,
+            ),
+            Err(reason) => (Compatibility::Blocked, reason, None),
+            Ok(None) => (Compatibility::Exact, "", None),
+            Ok(Some(routes)) => {
+                let id = self.review_id(tenant, version, target, &routes);
+                (Compatibility::Routes, "", Some(RouteReview { id, routes }))
+            }
+        };
         Candidate {
+            origin: self.contract.origin(&self.origin).to_owned(),
+            source_installation: self.contract.installation.clone(),
             source_package: self.source_package,
             id: self.id,
             name: self.name,
-            origin: self.contract.origin(&self.origin).to_owned(),
             source_version: self.source_version,
             target_type: target.to_owned(),
             linked: self.linked,
-            reason: if version.legacy_google() && !self.linked {
-                crate::plugins::GOOGLE_PROVIDER_RETIRED.into()
-            } else {
-                reason.into()
-            },
+            reason: reason.into(),
             revision: self.revision,
+            target_version: version.version.clone(),
+            compatibility,
+            routes,
         }
+    }
+
+    /// Changes with anything the administrator saw or relied on.
+    fn review_id(&self, tenant: Uuid, target: &Version, recipe: &str, routes: &Routes) -> String {
+        let bytes = serde_json::to_vec(&(
+            "plugin-route-review-v1",
+            (tenant, self.id, &self.revision),
+            &self.contract.0,
+            (target.installation, &target.digest, recipe),
+            routes,
+        ))
+        .expect("serializable plugin contract");
+        hex::encode(Sha256::digest(bytes))
     }
 }
 
@@ -151,7 +277,7 @@ pub async fn candidates(
               AND NOT EXISTS (SELECT FROM approved_provider_accounts a
                  WHERE a.tenant_id=$1 AND a.id=c.id) suspended,
             c.plugin_contract->>'package' source_package,c.plugin_contract->>'version' source_version,c.plugin_contract contract,
-            l.recipe IS NOT NULL AND l.revoked_at IS NULL linked,
+            l.recipe IS NOT NULL AND l.revoked_at IS NULL linked,c.public_meta->>'access' access,
             concat(extract(epoch from c.updated_at),':',extract(epoch from l.granted_at),':',extract(epoch from l.revoked_at)) revision
          FROM credentials c LEFT JOIN plugin_credential_links l
            ON l.tenant_id=c.tenant_id AND l.credential_id=c.id AND l.installation=$2
@@ -162,7 +288,138 @@ pub async fn candidates(
          ORDER BY c.id LIMIT 51 FOR SHARE OF c")
         .bind(tenant).bind(v.installation).bind(&v.package).bind(after).bind(only).bind(&v.provider_pin)
         .fetch_all(db).await?;
-    Ok(rows.into_iter().map(|row| row.compare(v)).collect())
+    Ok(rows.into_iter().map(|row| row.compare(tenant, v)).collect())
+}
+
+/// Lock every version of the package in the order that removal uses, then the
+/// accounts. A move touches several installations at once.
+pub async fn lock_for_move(
+    db: &mut PgConnection,
+    tenant: Uuid,
+    installation: &str,
+    accounts: &[Uuid],
+) -> Result<()> {
+    sqlx::query(
+        "SELECT installation FROM plugin_versions WHERE tenant_id=$1 AND package=(
+            SELECT package FROM plugin_versions WHERE tenant_id=$1 AND installation::text=$2)
+         ORDER BY installation FOR UPDATE",
+    )
+    .bind(tenant)
+    .bind(installation)
+    .execute(&mut *db)
+    .await?;
+    sqlx::query(
+        "SELECT id FROM credentials WHERE tenant_id=$1 AND id=ANY($2) ORDER BY id FOR UPDATE",
+    )
+    .bind(tenant)
+    .bind(accounts)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Make a linked installation the owner of an account (plan 514). Its contract
+/// becomes the baseline for every other link. The caller holds `lock_for_move`,
+/// has checked the link and rolls back if a reason is returned.
+pub async fn move_to(
+    db: &mut PgConnection,
+    tenant: Uuid,
+    id: Uuid,
+    target: &Version,
+    recipe: &str,
+    actor: Option<Uuid>,
+) -> Result<std::result::Result<(), String>> {
+    let (source_recipe, Json(source)): (String, Json<Contract>) =
+        sqlx::query_as("SELECT type,plugin_contract FROM credentials WHERE tenant_id=$1 AND id=$2")
+            .bind(tenant)
+            .bind(id)
+            .fetch_one(&mut *db)
+            .await?;
+    if source.provider_pin.is_some() || target.provider_pin.is_some() {
+        return Ok(Err(
+            "Accounts of a shared credential provider cannot be moved".into(),
+        ));
+    }
+    sqlx::query(
+        "UPDATE credentials c SET type=$4, updated_at=clock_timestamp(),
+            plugin_contract=plugin_contract(p,$4) || jsonb_build_object('provider_pin',p.provider_pin)
+         FROM plugin_versions p
+         WHERE c.tenant_id=$1 AND c.id=$2 AND p.tenant_id=$1 AND p.installation=$3",
+    )
+    .bind(tenant)
+    .bind(id)
+    .bind(target.installation)
+    .bind(recipe)
+    .execute(&mut *db)
+    .await?;
+    sqlx::query(
+        "DELETE FROM plugin_credential_links WHERE tenant_id=$1 AND credential_id=$2 AND installation=$3",
+    )
+    .bind(tenant)
+    .bind(id)
+    .bind(target.installation)
+    .execute(&mut *db)
+    .await?;
+    // Flows pinned to the previous version keep the access they already had.
+    sqlx::query(
+        "INSERT INTO plugin_credential_links(tenant_id,credential_id,installation,recipe,actor)
+         SELECT $1,$2,installation,$4,$5 FROM plugin_versions WHERE tenant_id=$1 AND installation::text=$3
+         ON CONFLICT (tenant_id,credential_id,installation) DO UPDATE SET recipe=excluded.recipe,
+            granted_at=clock_timestamp(),revoked_at=NULL,actor=excluded.actor,route_review=NULL",
+    )
+    .bind(tenant)
+    .bind(id)
+    .bind(&source.installation)
+    .bind(&source_recipe)
+    .bind(actor)
+    .execute(&mut *db)
+    .await?;
+    let links: Vec<(Uuid, Option<Json<AcceptedRoutes>>)> = sqlx::query_as(
+        "SELECT installation,route_review FROM plugin_credential_links
+         WHERE tenant_id=$1 AND credential_id=$2 AND revoked_at IS NULL ORDER BY installation",
+    )
+    .bind(tenant)
+    .bind(id)
+    .fetch_all(&mut *db)
+    .await?;
+    for (installation, review) in links {
+        let Some(version) =
+            crate::plugins::lock(&mut *db, tenant, &installation.to_string()).await?
+        else {
+            continue;
+        };
+        let label = format!("{} {}", version.package, version.version);
+        let Some(link) = candidates(&mut *db, tenant, &version, None, Some(id))
+            .await?
+            .pop()
+        else {
+            return Ok(Err(format!("{label} has a different contract")));
+        };
+        if !link.reason.is_empty() {
+            return Ok(Err(format!("{label}: {}", link.reason)));
+        }
+        let previous = installation.to_string() == source.installation;
+        if let Some(routes) = &link.routes
+            && !routes.routes.added.is_empty()
+            && !previous
+            && !review.is_some_and(|r| r.covers(&routes.routes))
+        {
+            return Ok(Err(format!(
+                "{label} would need another HTTP access review. Revoke its access first"
+            )));
+        }
+        sqlx::query(
+            "UPDATE plugin_credential_links SET route_review=$4
+             WHERE tenant_id=$1 AND credential_id=$2 AND installation=$3",
+        )
+        .bind(tenant)
+        .bind(id)
+        .bind(installation)
+        .bind(link.accepted().map(Json))
+        .execute(&mut *db)
+        .await?;
+    }
+    Ok(Ok(()))
 }
 
 pub async fn allowed(pool: &PgPool, tenant: Uuid, id: Uuid, recipe: &str) -> Result<bool> {
@@ -200,6 +457,7 @@ pub async fn incompatible_edit(
         hosts: Vec<String>,
         from_credentials: bool,
         approved: bool,
+        route_review: Option<Json<AcceptedRoutes>>,
     }
     let links = sqlx::query_as::<_, Link>(
         "WITH affected AS (
@@ -214,12 +472,14 @@ pub async fn incompatible_edit(
                plugin_contract(p,a.recipe) || jsonb_build_object('provider_pin',p.provider_pin) AS installed,
                p.credential_recipes->a.recipe->'definition' AS definition,
                p.approved_hosts AS hosts, p.hosts_from_credentials AS from_credentials,
-               a.recipe=ANY(p.approved_types) AS approved
+               a.recipe=ANY(p.approved_types) AS approved, l.route_review
           FROM affected a JOIN plugin_versions p USING(tenant_id,installation)
           JOIN credentials c ON c.tenant_id=a.tenant_id AND c.id=$2
+          LEFT JOIN plugin_credential_links l ON l.tenant_id=a.tenant_id AND l.credential_id=$2
+           AND l.installation=a.installation AND l.recipe=a.recipe AND l.revoked_at IS NULL
         UNION ALL
         SELECT d.package || '@dev', a.recipe, NULL, NULL, d.credential_recipes->a.recipe->'definition',
-               d.approved_hosts, d.hosts_from_credentials, a.recipe=ANY(d.approved_types)
+               d.approved_hosts, d.hosts_from_credentials, a.recipe=ANY(d.approved_types), NULL
           FROM affected a JOIN enabled_dev_plugins d USING(tenant_id,installation)"
     ).bind(address.tenant).bind(address.credential).fetch_all(db).await?;
     let mut found = false;
@@ -228,20 +488,22 @@ pub async fn incompatible_edit(
         let Some(Json(definition)) = link.definition else {
             return Ok(Some(link.label));
         };
-        if let (Some(original), Some(installed)) = (&link.original, &link.installed)
-            && (original.signer != installed.signer
-                || original.provider_pin != installed.provider_pin
-                || fingerprint(
-                    &original.definition,
-                    original.tenant_hosts,
-                    original.hosts_from_credentials,
-                ) != fingerprint(
+        if let (Some(original), Some(installed)) = (&link.original, &link.installed) {
+            let compatible = original.signer == installed.signer
+                && original.provider_pin == installed.provider_pin
+                && match original.compare(
                     &definition,
                     installed.tenant_hosts,
                     installed.hosts_from_credentials,
-                ))
-        {
-            return Ok(Some(link.label));
+                    public.get("access").map(String::as_str),
+                ) {
+                    Ok(None) => true,
+                    Ok(Some(routes)) => link.route_review.is_some_and(|r| r.covers(&routes)),
+                    Err(_) => false,
+                };
+            if !compatible {
+                return Ok(Some(link.label));
+            }
         }
         let destinations = Destinations {
             hosts: &link.hosts,

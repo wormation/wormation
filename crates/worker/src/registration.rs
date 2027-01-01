@@ -39,6 +39,7 @@ pub async fn report(
 ) {
     capabilities.push(workers::PLUGIN_CREDENTIALS.into());
     capabilities.push(workers::PLUGIN_REUSE.into());
+    capabilities.push(workers::PLUGIN_ROUTE_REUSE.into());
     capabilities.push(workers::PLUGIN_CHOICES.into());
     capabilities.push(workers::A1_HEADER_CHOICES.into());
     capabilities.push(workers::SCOPED_CHOICES.into());

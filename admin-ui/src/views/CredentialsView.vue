@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Code, ConnectError } from '@connectrpc/connect'
-import { Activity, ChevronRight, ExternalLink, KeyRound, Pencil, Plus, Search, Trash2 } from '@lucide/vue'
+import { Activity, ArrowRightLeft, ChevronRight, ExternalLink, KeyRound, Pencil, Plus, Search, Trash2 } from '@lucide/vue'
 import { useStorage } from '@vueuse/core'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
@@ -8,6 +8,7 @@ import { toast } from 'vue-sonner'
 
 import { credentialClient, errorMessage } from '@/api/client'
 import CredentialEditor from '@/components/CredentialEditor.vue'
+import { moveTargets, useCredentialMove } from '@/components/plugins/useCredentialMove'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import SimpleSelect from '@/components/SimpleSelect.vue'
 import { Badge } from '@/components/ui/badge'
@@ -374,6 +375,7 @@ async function load() {
 }
 
 onMounted(load)
+const moveCredential = useCredentialMove(load)
 
 function edit(item?: Credential) {
   editing.value = item
@@ -499,6 +501,15 @@ function rowActions(item: Credential): RowAction[] {
   }
   if (!item.encryptionKeyMismatch && item.webhookVerification && item.webhookVerification.state !== 'local') {
     actions.push({ label: 'Recheck secret', icon: Activity, run: () => recheckWebhook(item) })
+  }
+  for (const { type, label, linked } of moveTargets(item, types.value)) {
+    actions.push(linked
+      ? { label: `Move to ${label}`, icon: ArrowRightLeft, run: () => moveCredential(item, type) }
+      : {
+          label: `Allow ${label}…`, icon: ArrowRightLeft,
+          description: 'Opens Plugins. Choose Manage capabilities there.',
+          run: () => { void router.push({ name: 'plugins' }) },
+        })
   }
   actions.push({ label: 'Delete', icon: Trash2, run: () => remove(item), destructive: true, disabled: deleting.value })
   return actions

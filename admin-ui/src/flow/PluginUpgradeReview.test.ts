@@ -9,7 +9,7 @@ import { CredentialSchema, ListCredentialsResponseSchema } from '@/gen/wormation
 import {
   FlowSchema, ListNodeTypesResponseSchema, ReviewPluginUpgradeResponseSchema, type Flow,
 } from '@/gen/wormation/v1/flow_pb'
-import { ListPluginCredentialsResponseSchema } from '@/gen/wormation/v1/plugin_pb'
+import { ListPluginCredentialsResponseSchema, ReviewPluginCredentialsResponseSchema } from '@/gen/wormation/v1/plugin_pb'
 import PluginUpgradeReview from './PluginUpgradeReview.vue'
 import { parseConfig } from './convert'
 
@@ -17,7 +17,7 @@ const auth = vi.hoisted(() => ({ administrator: false }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 vi.mock('@/api/client', () => ({
   flowClient: { listNodeTypes: vi.fn(), reviewPluginUpgrade: vi.fn() },
-  pluginClient: { listPluginCredentials: vi.fn() },
+  pluginClient: { listPluginCredentials: vi.fn(), reviewPluginCredentials: vi.fn() },
   credentialClient: { listCredentials: vi.fn() }, errorMessage: String,
 }))
 enableAutoUnmount(afterEach)
@@ -204,4 +204,65 @@ it('preserves invalid manual edits, invalidates the preview and rejects a change
   await click('Apply to draft')
   expect(view.text()).toContain('Review changed')
   expect(apply).not.toHaveBeenCalled()
+})
+
+const expansion = {
+  id: 'old', name: 'Previous account', revision: 'r1', targetType: 'plugin:new', sourceVersion: '0.2.0', targetVersion: '0.3.0',
+  routes: { id: 'review', access: 'edit', accessLabel: 'Read and write', added: [{ method: 'DELETE', path: '/calendar/v3/calendars' }] },
+}
+
+it('grants one reviewed account for both nodes and keeps the connection and expressions', async () => {
+  auth.administrator = true
+  vi.mocked(pluginClient.listPluginCredentials).mockResolvedValue(create(ListPluginCredentialsResponseSchema, {
+    installation: 'target', candidates: [expansion],
+  }))
+  const grant = vi.mocked(pluginClient.reviewPluginCredentials)
+    .mockRejectedValueOnce(new Error('credential changed; reload capabilities'))
+    .mockResolvedValue(create(ReviewPluginCredentialsResponseSchema))
+  const { view, click, button, apply } = await openReview()
+  const before = view.findAll('textarea').map(t => t.element.value)
+  const panel = view.get('[aria-label="Reuse Previous account"]')
+  expect(panel.text()).toContain('Used by bestand, eintragen')
+  async function accept() {
+    await click('Review reuse')
+    expect(button('Grant access').attributes('disabled')).toBeDefined()
+    // Selecting the account, the added routes and the unsigned plugin are separate decisions.
+    for (const label of ['Previous account', 'Allow this additional HTTP access', 'I trust this unsigned version']) {
+      const box = view.get('[aria-label="Reuse Previous account"]').findAll('label').find(l => l.text().startsWith(label))
+      if (!box) throw new Error(`Missing ${label}`)
+      expect(button('Grant access').attributes('disabled')).toBeDefined()
+      await box.get('input').setValue(true)
+    }
+    expect(button('Grant access').attributes('disabled')).toBeUndefined()
+  }
+  await accept()
+  expect(view.text()).toContain('DELETE /calendar/v3/calendars and every path below it')
+  await click('Grant access')
+  expect(view.text()).toContain('credential changed')
+  // The refreshed review starts closed and unchecked.
+  expect(view.text()).not.toContain('Grant access')
+  await accept()
+  vi.mocked(credentialClient.listCredentials).mockResolvedValueOnce(create(ListCredentialsResponseSchema, {
+    credentials: [{ id: 'old', name: 'Previous account', type: 'plugin:old', linkedPluginTypes: ['plugin:old', 'plugin:new'] }],
+  }))
+  const move = view.get('[aria-label="Reuse Previous account"]').findAll('label').find(l => l.text().startsWith('Also move'))
+  if (!move) throw new Error('Missing move option')
+  expect(move.get<HTMLInputElement>('input').element.checked).toBe(false)
+  await move.get('input').setValue(true)
+  await click('Grant access')
+  expect(grant.mock.lastCall?.[0]).toEqual({
+    installation: 'target', acknowledgeUnsigned: true,
+    changes: [{ id: 'old', targetType: 'plugin:new', revision: 'r1', grant: true, routeReview: 'review', moveHere: true }],
+  })
+  expect(view.find('[aria-label="Reuse Previous account"]').exists()).toBe(false)
+  expect(view.findAll('textarea').map(t => t.element.value)).toEqual(before)
+  expect(vi.mocked(flowClient.reviewPluginUpgrade).mock.lastCall?.[0].selection).toHaveLength(2)
+  expect(apply).not.toHaveBeenCalled()
+})
+
+it('tells editors whom to ask and never offers them a grant', async () => {
+  const { view } = await openReview()
+  expect(view.text()).toContain('To keep Previous account for bestand, eintragen, ask an administrator')
+  expect(view.text()).not.toContain('Review reuse')
+  expect(pluginClient.listPluginCredentials).not.toHaveBeenCalled()
 })

@@ -50,6 +50,15 @@ pub struct Change {
     pub target_type: String,
     pub grant: bool,
     pub revision: String,
+    /// Accepts the additional HTTP access of this exact account and version.
+    /// Copy `routes.id` from list_plugin_credentials after reviewing every
+    /// route in `routes.added`. Each path includes everything below it.
+    #[serde(default)]
+    pub route_review: Option<String>,
+    /// Also make this version the account's owner. Needs `grant`. The ID,
+    /// secrets and consent stay the same, and the previous version keeps access.
+    #[serde(default)]
+    pub move_here: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -78,10 +87,24 @@ pub async fn apply(
             "start a worker and upgrade all live workers before sharing credentials",
         ));
     }
+    if review.changes.iter().any(|c| c.move_here && !c.grant) {
+        return Err(Error::Invalid(
+            "a credential can only be moved to a version that may use it".into(),
+        ));
+    }
     let enabling = activation
         .as_ref()
         .is_some_and(|(update, _)| update.enabled);
     let mut tx = pool.begin().await?;
+    let moving: Vec<Uuid> = review
+        .changes
+        .iter()
+        .filter(|c| c.move_here)
+        .filter_map(|c| c.id.parse().ok())
+        .collect();
+    if !moving.is_empty() {
+        plugin_links::lock_for_move(&mut tx, tenant, &review.installation, &moving).await?;
+    }
     let version = if let Some((update, grants)) = activation {
         let mut row=plugins::activate_in(&mut *tx, tenant, update).await?
             .ok_or(Error::Conflict("plugin not installed or capability not requested"))?;
@@ -185,13 +208,38 @@ pub async fn apply(
         {
             return Err(Error::Conflict("incompatible plugin credential"));
         }
-        if change.grant == candidate.linked {
+        if change.grant == candidate.linked && !change.move_here {
             continue;
         }
         if change.revision != candidate.revision {
             return Err(Error::Conflict("credential changed; reload capabilities"));
         }
+        if change.grant == candidate.linked {
+            move_account(&mut tx, tenant, actor, &version, &candidate).await?;
+            continue;
+        }
+        let accepted = candidate.accepted().filter(|_| change.grant);
         if change.grant {
+            if let Some(routes) = &candidate.routes {
+                if !workers::supports(&mut *tx, workers::PLUGIN_ROUTE_REUSE).await? {
+                    return Err(Error::Conflict(
+                        "start a worker and upgrade all live workers before sharing credentials with changed HTTP access",
+                    ));
+                }
+                match change.route_review.as_deref().filter(|id| !id.is_empty()) {
+                    None if !routes.routes.added.is_empty() => {
+                        return Err(Error::Conflict(
+                            "review and accept the additional HTTP access before sharing this credential",
+                        ));
+                    }
+                    Some(id) if id != routes.id => {
+                        return Err(Error::Conflict(
+                            "HTTP access review is out of date; reload capabilities",
+                        ));
+                    }
+                    _ => {}
+                }
+            }
             if version.signer.is_none() && !review.acknowledge_unsigned {
                 return Err(Error::Conflict(
                     "confirm the unsigned plugin before sharing",
@@ -209,10 +257,10 @@ pub async fn apply(
                     "enable the version and approve the credential type and destination",
                 ));
             }
-            sqlx::query("INSERT INTO plugin_credential_links(tenant_id,credential_id,installation,recipe,actor)
-                VALUES ($1,$2,$3,$4,$5) ON CONFLICT (tenant_id,credential_id,installation)
-                DO UPDATE SET granted_at=clock_timestamp(),revoked_at=NULL,actor=excluded.actor").bind(tenant).bind(id).bind(version.installation).bind(&change.target_type)
-                .bind(actor).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO plugin_credential_links(tenant_id,credential_id,installation,recipe,actor,route_review)
+                VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (tenant_id,credential_id,installation)
+                DO UPDATE SET granted_at=clock_timestamp(),revoked_at=NULL,actor=excluded.actor,route_review=excluded.route_review").bind(tenant).bind(id).bind(version.installation).bind(&change.target_type)
+                .bind(actor).bind(accepted.as_ref().map(sqlx::types::Json)).execute(&mut *tx).await?;
         } else {
             sqlx::query("UPDATE plugin_credential_links SET revoked_at=clock_timestamp() WHERE tenant_id=$1 AND credential_id=$2 AND installation=$3")
                 .bind(tenant).bind(id).bind(version.installation).execute(&mut *tx).await?;
@@ -222,14 +270,66 @@ pub async fn apply(
         } else {
             "plugin.credential.revoke"
         };
-        let details = serde_json::json!({
+        let mut details = serde_json::json!({
             "package":version.package,"version":version.version,
             "installation":version.installation,"recipe":change.target_type
         });
+        if let Some(accepted) = &accepted {
+            details["route_review"] = serde_json::json!(accepted);
+        }
         team::audit(&mut *tx, tenant, actor, action, Some(id), &details).await?;
+        if change.move_here {
+            move_account(&mut tx, tenant, actor, &version, &candidate).await?;
+        }
     }
     tx.commit().await?;
     Ok(version)
+}
+
+/// The link must work right now. A move never adds access of its own.
+async fn move_account(
+    tx: &mut sqlx::PgConnection,
+    tenant: Uuid,
+    actor: Option<Uuid>,
+    version: &plugins::Version,
+    candidate: &plugin_links::Candidate,
+) -> Result<()> {
+    let destinations = Destinations {
+        hosts: &version.approved_hosts,
+        from_credentials: version.hosts_from_credentials,
+    };
+    if !version.enabled
+        || !version.approved_types.contains(&candidate.target_type)
+        || approved_origin(&candidate.origin, destinations).is_none()
+    {
+        return Err(Error::Conflict(
+            "enable the version and approve the credential type and destination",
+        ));
+    }
+    plugin_links::move_to(
+        &mut *tx,
+        tenant,
+        candidate.id,
+        version,
+        &candidate.target_type,
+        actor,
+    )
+    .await?
+    .map_err(Error::Invalid)?;
+    team::audit(
+        &mut *tx,
+        tenant,
+        actor,
+        "plugin.credential.move",
+        Some(candidate.id),
+        &serde_json::json!({
+            "package":version.package,"from_version":candidate.source_version,
+            "version":version.version,"installation":version.installation,
+            "recipe":candidate.target_type
+        }),
+    )
+    .await?;
+    Ok(())
 }
 
 #[cfg(test)]

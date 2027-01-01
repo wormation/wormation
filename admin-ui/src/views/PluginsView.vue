@@ -20,6 +20,7 @@ import InstalledPlugins from '@/components/plugins/InstalledPlugins.vue'
 import LinkPluginSource from '@/components/plugins/LinkPluginSource.vue'
 import type { PluginJob } from '@/lib/pluginFetch'
 import { PluginOriginSchema, type CuratedPlugin, type ListPluginSourcesResponse, type PluginCredentialCandidate, type PluginCredentialRequest, type PluginVersion } from '@/gen/wormation/v1/plugin_pb'
+import CredentialReuse from '@/components/plugins/CredentialReuse.vue'
 import PluginPermissions from '@/components/PluginPermissions.vue'
 import { operationKey } from '@/lib/lookupReviews'
 import { shortKind } from '@/lib/pluginPermissions'
@@ -80,6 +81,8 @@ const selectedIds = ref<string[]>([])
 const installation = ref('')
 const signer = ref('')
 const acknowledged = ref(false)
+// Review IDs whose additional HTTP access was accepted.
+const acceptedRoutes = ref(new Set<string>())
 const cursor = ref('')
 const loadingLinks = ref(false)
 const linkError = ref('')
@@ -89,8 +92,22 @@ const changes = computed(() => candidates.value.flatMap(candidate => {
   const grant = selectedIds.value.includes(candidate.id)
   return grant === candidate.linked ? [] : [{
     id: candidate.id, revision: candidate.revision, targetType: candidate.targetType, grant,
+    ...(grant && candidate.routes && acceptedRoutes.value.has(candidate.routes.id) ? { routeReview: candidate.routes.id } : {}),
   }]
 }))
+const missingRouteReview = computed(() => candidates.value.some(candidate => !candidate.linked &&
+  selectedIds.value.includes(candidate.id) && !!candidate.routes?.added.length &&
+  !acceptedRoutes.value.has(candidate.routes.id)))
+function selectAccount(id: string, selected: boolean) {
+  selectedIds.value = selectedIds.value.filter(other => other !== id)
+  if (selected) selectedIds.value.push(id)
+}
+function acceptRoutes(candidate: PluginCredentialCandidate, accepted: boolean) {
+  const id = candidate.routes?.id
+  if (!id) return
+  if (accepted) acceptedRoutes.value.add(id)
+  else acceptedRoutes.value.delete(id)
+}
 function eligible(candidate: PluginCredentialCandidate) {
   const request = editing.value?.credentialRequests.find(r => r.id === candidate.targetType)
   return !!request && !candidate.reason && approvedTypes.value.includes(candidate.targetType)
@@ -255,6 +272,10 @@ async function perform(action: () => Promise<unknown>, activationReview?: number
         discardStaleReview()
         return
       }
+      if (/credential changed|review is out of date/i.test(errorMessage(failure)) && editing.value) {
+        resetLinks()
+        void loadLinks(editing.value)
+      }
     }
     error.value = errorMessage(failure)
   } finally {
@@ -302,13 +323,18 @@ function promptActivation(plugin: PluginVersion | undefined) {
   else toast.success('Plugin installed.')
 }
 
+function resetLinks() {
+  candidates.value = []
+  selectedIds.value = []
+  acceptedRoutes.value.clear()
+  installation.value = signer.value = cursor.value = linkError.value = ''
+  acknowledged.value = loadingLinks.value = false
+}
+
 function open(plugin: PluginVersion, afterInstall = false) {
   toast.dismiss(activationNotice)
   review++
-  candidates.value = []
-  selectedIds.value = []
-  installation.value = signer.value = cursor.value = linkError.value = ''
-  acknowledged.value = loadingLinks.value = false
+  resetLinks()
   if (!plugin.credentialProvider && plugin.credentialRequests.length) void loadLinks(plugin)
   justInstalled.value = afterInstall
   editing.value = plugin
@@ -675,33 +701,16 @@ async function reloadPlugins(removed: boolean) {
               <p v-else>
                 Edits affect all linked versions. Uncheck a credential to revoke this version’s access when saving. Dependent runs may fail.
               </p>
-              <label
+              <CredentialReuse
                 v-for="candidate in candidates"
                 :key="candidate.id"
-                class="flex items-start gap-2 rounded-md border p-3"
-              >
-                <input
-                  v-model="selectedIds"
-                  type="checkbox"
-                  :value="candidate.id"
-                  :disabled="!candidate.linked && !eligible(candidate)"
-                >
-                <span class="min-w-0 break-words">
-                  {{ candidate.name }} · {{ candidate.sourcePackage }} {{ candidate.sourceVersion }}<br>
-                  {{ candidate.origin }}
-                  <a
-                    v-if="candidate.linked"
-                    class="block underline"
-                    :href="`/credentials?credential=${encodeURIComponent(candidate.id)}`"
-                    target="_blank"
-                    rel="noopener"
-                  >Review flows using this credential</a>
-                  <span
-                    v-if="!eligible(candidate)"
-                    class="block text-muted-foreground"
-                  >{{ candidate.reason || 'Approve the matching type and destination to allow access.' }}</span>
-                </span>
-              </label>
+                :candidate="candidate"
+                :eligible="!!eligible(candidate)"
+                :selected="selectedIds.includes(candidate.id)"
+                :accepted="!!candidate.routes && acceptedRoutes.has(candidate.routes.id)"
+                @update:selected="selectAccount(candidate.id, $event)"
+                @update:accepted="acceptRoutes(candidate, $event)"
+              />
               <label
                 v-if="!signer && changes.some(change => change.grant)"
                 class="flex gap-2"
@@ -768,7 +777,7 @@ async function reloadPlugins(removed: boolean) {
               Disable
             </Button>
             <Button
-              :disabled="busy || loadingLinks || changes.length > 100 || (!signer && !acknowledged && changes.some(change => change.grant))"
+              :disabled="busy || loadingLinks || changes.length > 100 || missingRouteReview || (!signer && !acknowledged && changes.some(change => change.grant))"
               @click="activate(true)"
             >
               {{ editing.credentialProvider ? 'Save approvals' : editing.enabled ? 'Save capabilities' : 'Enable' }}

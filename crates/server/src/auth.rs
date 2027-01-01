@@ -360,6 +360,7 @@ fn permitted(path: &str, principal: &Principal) -> bool {
         | "/wormation.v1.PluginService/LinkPluginSource"
         | "/wormation.v1.PluginService/InstallPlugin" => session && scoped(Scope::Admin),
         "/wormation.v1.PluginService/ListPluginCredentials"
+        | "/wormation.v1.PluginService/ReviewPluginCredentials"
         | "/wormation.v1.PluginService/ListPluginRemovalCredentials" => {
             scoped(Scope::Admin) && scoped(Scope::CredentialsRead)
         }

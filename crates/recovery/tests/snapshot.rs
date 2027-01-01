@@ -639,6 +639,22 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
     sqlx::query("INSERT INTO plugin_versions(tenant_id,package,version,digest,kinds,requested_hosts,approved_hosts,enabled,component)
         VALUES($1,'example','1.0.0',sha256('fixture'::bytea),'{example.test}','{example.test}','{example.test}',true,'fixture')")
         .bind(TENANT).execute(&pool).await.unwrap();
+    // A reviewed OAuth route change stays evidence and is never granted again (plan 507).
+    let route_review = serde_json::json!({"id":"review","access":"edit",
+        "added":[{"method":"DELETE","path":"/calendar/v3/calendars"}]});
+    let linked = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO credentials (id,tenant_id,name,type,sealed_fields,key_id,public_meta)
+        VALUES ($2,$1,'Linked account','plugin:fixture','{}','','{}')",
+    )
+    .bind(TENANT)
+    .bind(linked)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO plugin_credential_links (tenant_id,credential_id,installation,recipe,route_review)
+        SELECT $1,$2,installation,'plugin:target',$3 FROM plugin_versions WHERE tenant_id=$1 AND package='example'")
+        .bind(TENANT).bind(linked).bind(&route_review).execute(&pool).await.unwrap();
     sqlx::query("WITH release AS (INSERT INTO flow_package_releases
         (tenant_id,name,version,digest,major,minor,patch,summary,artifact,environment,variables)
         VALUES($1,'fixture','1.0.0','fixture',1,0,0,'{}','{}','dev','{}') RETURNING id)
@@ -749,6 +765,16 @@ async fn restore_alongside_source_keeps_revision_and_disables_execution(pool: Pg
         .unwrap();
     tx.commit().await.unwrap();
     assert_ne!(TENANT, restored);
+    let (kept, live): (serde_json::Value, i64) = sqlx::query_as(
+        "SELECT (SELECT body->'route_review' FROM recovery_dependencies
+            WHERE subject=$1 AND category='plugin_credential_links'),
+            (SELECT count(*) FROM plugin_credential_links WHERE tenant_id=$1)",
+    )
+    .bind(restored)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((kept, live), (route_review, 0));
     let policies: Vec<(String, bool)> =
         sqlx::query_as("SELECT name,protected FROM environments WHERE tenant_id=$1 ORDER BY name")
             .bind(restored)

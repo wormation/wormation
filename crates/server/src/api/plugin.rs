@@ -5,6 +5,7 @@ use wormation_app::marketplace::installation::{self, Confirmation, Disposition, 
 use wormation_app::marketplace::{self, Listing, Release, Task};
 use wormation_app::plugin_credentials::{self, Change, Preview, Review};
 use wormation_auth::Scope;
+use wormation_db::plugin_links::Compatibility;
 use wormation_db::{Uuid, marketplace as jobs, plugins, team};
 use wormation_plugin_host::installer::Package;
 
@@ -653,6 +654,30 @@ fn installed(result: plugins::UploadResult) -> Result<pb::PluginVersion, Status>
             "this package version is already installed",
         )),
     }
+}
+
+fn link_changes(changes: Vec<pb::PluginCredentialChange>) -> Vec<Change> {
+    changes
+        .into_iter()
+        .map(|c| Change {
+            id: c.id,
+            target_type: c.target_type,
+            grant: c.grant,
+            revision: c.revision,
+            route_review: (!c.route_review.is_empty()).then_some(c.route_review),
+            move_here: c.move_here,
+        })
+        .collect()
+}
+
+fn routes_pb(routes: Vec<wormation_credentials::plugin::Route>) -> Vec<pb::PluginRoute> {
+    routes
+        .into_iter()
+        .map(|r| pb::PluginRoute {
+            method: r.method,
+            path: r.path,
+        })
+        .collect()
 }
 
 #[tonic::async_trait]
@@ -2097,9 +2122,52 @@ impl PluginService for PluginApi {
                     linked: c.linked,
                     reason: c.reason,
                     revision: c.revision,
+                    target_version: c.target_version,
+                    compatibility: match c.compatibility {
+                        Compatibility::Exact => {
+                            pb::plugin_credential_candidate::Compatibility::Exact
+                        }
+                        Compatibility::Routes => {
+                            pb::plugin_credential_candidate::Compatibility::Routes
+                        }
+                        Compatibility::Blocked => {
+                            pb::plugin_credential_candidate::Compatibility::Blocked
+                        }
+                    } as i32,
+                    routes: c.routes.map(|r| pb::PluginRouteReview {
+                        id: r.id,
+                        access: r.routes.access,
+                        access_label: r.routes.access_label,
+                        added: routes_pb(r.routes.added),
+                        removed: routes_pb(r.routes.removed),
+                    }),
                 })
                 .collect(),
         }))
+    }
+
+    async fn review_plugin_credentials(
+        &self,
+        req: Request<pb::ReviewPluginCredentialsRequest>,
+    ) -> Result<Response<pb::ReviewPluginCredentialsResponse>, Status> {
+        auth::require_scope(&req, Scope::CredentialsRead)?;
+        let principal = auth::require_scope(&req, Scope::Admin)?;
+        let (tenant, actor) = (principal.tenant_id, principal.user_id);
+        let req = req.into_inner();
+        plugin_credentials::apply(
+            &self.0.pool,
+            tenant,
+            actor,
+            Review {
+                installation: req.installation,
+                acknowledge_unsigned: req.acknowledge_unsigned,
+                changes: link_changes(req.changes),
+            },
+            None,
+        )
+        .await
+        .map_err(super::app_err)?;
+        Ok(Response::new(pb::ReviewPluginCredentialsResponse {}))
     }
 
     async fn set_plugin_activation(
@@ -2169,16 +2237,7 @@ impl PluginService for PluginApi {
             Review {
                 installation: req.installation,
                 acknowledge_unsigned: req.acknowledge_unsigned,
-                changes: req
-                    .changes
-                    .into_iter()
-                    .map(|c| Change {
-                        id: c.id,
-                        target_type: c.target_type,
-                        grant: c.grant,
-                        revision: c.revision,
-                    })
-                    .collect(),
+                changes: link_changes(req.changes),
             },
             Some((
                 plugins::Activation {
@@ -2271,15 +2330,16 @@ impl PluginService for PluginApi {
                     .iter()
                     .filter(|v| v.installation != pin)
                     .filter_map(|v| {
-                        let (type_approved, destination_approved, linked) = row.guidance(v)?;
+                        let guidance = row.guidance(v)?;
                         Some(pb::PluginReuseTarget {
                             package: v.package.clone(),
                             version: v.version.clone(),
                             digest: hex::encode(&v.digest),
                             enabled: v.enabled,
-                            type_approved,
-                            destination_approved,
-                            linked,
+                            type_approved: guidance.type_approved,
+                            destination_approved: guidance.destination_approved,
+                            linked: guidance.linked,
+                            route_review: guidance.route_review,
                         })
                     })
                     .take(4)

@@ -2623,7 +2623,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Preview credential reuse for an installed plugin. Admin only. Returns public metadata and review revisions."
+        description = "Preview credential reuse for an installed plugin. Admin only. Returns public metadata and review revisions. routes.added lists HTTP access the account gains, including every path below it."
     )]
     async fn list_plugin_credentials(
         &self,
@@ -2640,7 +2640,7 @@ impl Mcp {
     }
 
     #[tool(
-        description = "Grant or revoke credential links using list_plugin_credentials revisions. Admin only. Requires existing plugin capabilities."
+        description = "Grant or revoke credential links using list_plugin_credentials revisions. Admin only. Requires existing plugin capabilities. If routes.added is not empty, get the user's approval for those routes, then pass routes.id as route_review. move_here also makes this version the account's owner."
     )]
     async fn review_plugin_credentials(
         &self,

@@ -187,6 +187,7 @@ onUnmounted(() => generation++)
                 {{ !target.enabled ? 'Enable this version.' : '' }}
                 {{ !target.typeApproved ? 'Approve the type.' : '' }}
                 {{ !target.destinationApproved ? 'Approve the destination.' : '' }}
+                {{ target.routeReview ? 'Review the additional HTTP access.' : '' }}
                 {{ target.linked ? 'Existing grant is inactive.' : 'Select Reuse existing credentials and save.' }}
               </p>
               <Button
